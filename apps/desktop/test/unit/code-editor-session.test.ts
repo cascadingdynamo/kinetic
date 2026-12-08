@@ -16,6 +16,8 @@ function disk(files: Record<string, string>) {
   /** Holds the next apply until released (a save in flight). */
   let gate: Promise<void> | undefined;
   let refuseNext: Refusal | undefined;
+  /** Refuses every write of a file until cleared (a full disk, a lock that stays). */
+  let refuseAll: Refusal | undefined;
   const refused = (code: string): { refusal: Refusal } => ({ refusal: { code, message: code } });
   const deps: SessionDeps = {
     read: async (file): Promise<CodeFile | { refusal: Refusal }> =>
@@ -30,6 +32,7 @@ function disk(files: Record<string, string>) {
         refuseNext = undefined;
         return { refusal: r };
       }
+      if (refuseAll && change.kind === "write") return { refusal: refuseAll };
       const now = files[change.file];
       if ("expect" in change && (now === undefined || hashOf(now) !== change.expect))
         return refused(now === undefined ? "code.missing" : "code.changed");
@@ -96,6 +99,13 @@ function disk(files: Record<string, string>) {
     },
     refuseNext(code: string) {
       refuseNext = { code, message: `${code} message` };
+    },
+    refuseAll(code: string | null) {
+      refuseAll = code === null ? undefined : { code, message: `${code} message` };
+    },
+    /** Another program saves the file (no history entry, the session isn't told). */
+    otherProgram(file: string, text: string) {
+      files[file] = text;
     },
   };
 }
@@ -226,7 +236,7 @@ describe("saving", () => {
     await settle();
     expect(done).toBe(true);
     s.typed(T, "abc");
-    d.refuseNext("code.ioFailed");
+    d.refuseAll("code.ioFailed");
     await s.save(T, "abc");
     expect(await s.settled()).toBe(false);
   });
@@ -366,5 +376,182 @@ describe("create, rename and delete", () => {
     await s.open(T);
     s.reset();
     expect(s.get()).toEqual({ tabs: [], active: null });
+  });
+});
+
+describe("a refused save is tried again before it counts as lost (review 48B I1)", () => {
+  it("settled() saves each tab whose save was refused once more: a lock that cleared saves it", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    d.refuseNext("code.busy");
+    await s.save(T, "ab");
+    expect(s.get().tabs[0]?.save).toBe("failed");
+    expect(await s.settled()).toBe(true);
+    expect(d.files[T]).toBe("ab");
+    expect(s.get().tabs[0]).toMatchObject({ dirty: false, save: "saved" });
+  });
+
+  it("one retry only: a refusal that stays answers false, after one more write", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    d.refuseAll("code.diskFull");
+    await s.save(T, "ab");
+    const writes = d.calls.length;
+    expect(await s.settled()).toBe(false);
+    expect(d.calls.length).toBe(writes + 1);
+    // the retry says nothing new: the first refusal was said
+    expect(d.deps.say).toHaveBeenCalledTimes(1);
+  });
+
+  it("failedFiles() lists the tabs whose typing a refused save holds", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    expect(s.failedFiles()).toEqual([]);
+    s.typed(T, "a!");
+    d.refuseAll("code.readOnly");
+    await s.save(T, "a!");
+    expect(s.failedFiles()).toEqual([T]);
+    // the user chose to quit without it: no longer counted (the ending still tries once more)
+    s.acceptLoss();
+    expect(s.failedFiles()).toEqual([]);
+    // a new refusal counts again
+    s.typed(T, "a!!");
+    await s.save(T, "a!!");
+    expect(s.failedFiles()).toEqual([T]);
+  });
+});
+
+describe("closing or deleting a tab whose typing isn't saved (review 48B C1)", () => {
+  it("close keeps a tab whose save stays refused and answers unsaved; with drop it closes", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    s.activate(T);
+    s.typed(T, "typed");
+    d.refuseAll("code.readOnly");
+    await s.save(T, "typed");
+    expect(await s.close(T)).toEqual({ unsaved: true });
+    expect(s.get().tabs.map((t) => t.file)).toEqual([T, L]);
+    expect(s.get().tabs[0]?.text).toBe("typed");
+    expect(await s.close(T, { drop: true })).toEqual({ closed: true });
+    expect(s.get().tabs.map((t) => t.file)).toEqual([L]);
+    expect(d.files[T]).toBe("a");
+  });
+
+  it("close of a refused tab tries once more first: a lock that cleared saves it and it closes", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "typed");
+    d.refuseNext("code.busy");
+    await s.save(T, "typed");
+    expect(await s.close(T)).toEqual({ closed: true });
+    expect(d.files[T]).toBe("typed");
+  });
+
+  it("delete of a tab whose save stays refused deletes nothing and answers unsaved; with drop it deletes", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "typed");
+    d.refuseAll("code.busy");
+    await s.save(T, "typed");
+    expect(await s.remove(T)).toEqual({ unsaved: true });
+    expect(d.files[T]).toBe("a");
+    expect(s.get().tabs).toHaveLength(1);
+    expect(await s.remove(T, { drop: true })).toEqual({ ok: true });
+    expect(d.files[T]).toBeUndefined();
+    expect(s.get().tabs).toHaveLength(0);
+  });
+
+  it("delete with drop of a file another program changed deletes what is on the disk now", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.otherProgram(T, "theirs");
+    s.typed(T, "mine");
+    await s.save(T, "mine");
+    expect(await s.remove(T)).toEqual({ unsaved: true });
+    expect(await s.remove(T, { drop: true })).toEqual({ ok: true });
+    expect(d.files[T]).toBeUndefined();
+  });
+});
+
+describe("another program changed the file (review 48B I2, M4)", () => {
+  it("a refused save says which: the tab's refusal is code.changed", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.otherProgram(T, "theirs");
+    s.typed(T, "mine");
+    await s.save(T, "mine");
+    expect(s.get().tabs[0]).toMatchObject({ save: "failed", refusal: "code.changed" });
+  });
+
+  it("keepMine writes the typing over the file now on the disk, as one write", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.otherProgram(T, "theirs");
+    s.typed(T, "mine");
+    await s.save(T, "mine");
+    const writes = d.calls.length;
+    expect(await s.keepMine(T)).toEqual({ ok: true });
+    expect(d.files[T]).toBe("mine");
+    expect(d.calls.length).toBe(writes + 1);
+    expect(s.get().tabs[0]).toMatchObject({
+      dirty: false,
+      save: "saved",
+      refusal: null,
+      text: "mine",
+    });
+    // later saves go on from those bytes
+    s.typed(T, "mine!");
+    await s.save(T, "mine!");
+    expect(d.files[T]).toBe("mine!");
+  });
+
+  it("takeDisk drops the typing and shows the file on the disk (the view is told)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    const shown = vi.fn();
+    s.onShown(shown);
+    await s.open(T);
+    d.otherProgram(T, "theirs");
+    s.typed(T, "mine");
+    await s.save(T, "mine");
+    expect(await s.takeDisk(T)).toEqual({ ok: true });
+    expect(s.get().tabs[0]).toMatchObject({
+      text: "theirs",
+      dirty: false,
+      save: "saved",
+      refusal: null,
+    });
+    expect(shown).toHaveBeenCalledWith(T, "theirs");
+    expect(d.files[T]).toBe("theirs");
+    s.typed(T, "theirs!");
+    await s.save(T, "theirs!");
+    expect(d.files[T]).toBe("theirs!");
+  });
+
+  it("a tab with typing not saved keeps its hash when the history changes the file: the next save is refused, not written over it (M4)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "typed");
+    d.outside({ kind: "write", file: T, text: "undone", expect: "x" });
+    await settle();
+    await settle();
+    expect(s.get().tabs[0]).toMatchObject({ text: "typed", dirty: true });
+    await s.save(T, "typed");
+    expect(d.files[T]).toBe("undone");
+    expect(s.get().tabs[0]).toMatchObject({ save: "failed", refusal: "code.changed" });
   });
 });

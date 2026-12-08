@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
+import type { CreateResult, NewProjectRequest } from "../shared/templates/index.js";
 import { reportFailure } from "./command-errors.js";
 import { sendDiag } from "./diagnostics.js";
 import {
@@ -150,9 +151,9 @@ export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
 const leaving = new Set<() => Promise<boolean>>();
 
 /**
- * Adds a step that runs before the open project closes (Close Project, opening another): the
- * Code Editor saves its typing there, and asks when a save was refused. A step that answers false
- * keeps the project open. Returns its removal.
+ * Adds a step that runs before the open project closes (Close Project, opening another, New
+ * Project): the Code Editor saves its typing there. A step that answers false keeps the project
+ * open. Returns its removal.
  */
 export function onProjectLeaving(step: () => Promise<boolean>): () => void {
   leaving.add(step);
@@ -161,11 +162,28 @@ export function onProjectLeaving(step: () => Promise<boolean>): () => void {
   };
 }
 
-/** Runs the leaving steps in turn; false as soon as one keeps the project open. */
-async function readyToLeave(): Promise<boolean> {
-  if (useStore.getState().project === null) return true;
-  for (const step of [...leaving]) if (!(await step())) return false;
-  return true;
+/**
+ * The one gate before the open project gives way to another or to none (review 48B I3): every
+ * path that changes the project calls it (Close Project, Open, a recent project, a drop, a second
+ * launch, the crash dialog's reopen, New Project's Create). It runs the leaving steps in turn,
+ * then asks the one "Close without saving changes?" question about what a disk refused (Task 20's,
+ * the Code Editor's typing too). True to go on; with no project open there are no steps.
+ */
+export async function leaveProject(): Promise<boolean> {
+  if (useStore.getState().project !== null)
+    for (const step of [...leaving]) if (!(await step())) return false;
+  return confirmLoseUnsaved("close");
+}
+
+/** Runs `fn`, a call that opens a project (an open, a create), as one the page asked for: the
+    open payload it brings is expected (nothing unsaved is dropped unasked). */
+export async function asOpening<T>(fn: () => Promise<T>): Promise<T> {
+  opening++;
+  try {
+    return await fn();
+  } finally {
+    opening--;
+  }
 }
 
 /** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
@@ -177,22 +195,25 @@ export async function openProjectFolder(
   slot: StartSlot = "actions",
 ): Promise<boolean> {
   clearStartFailure();
-  // opening another project closes this one: the Code Editor's typing is saved, and changes a
-  // disk error kept unsaved ask first
-  if (!(await readyToLeave())) return false;
-  if (!(await confirmLoseUnsaved("close"))) return false;
-  opening++;
+  // opening another project closes this one: the leaving gate saves and asks first
+  if (!(await leaveProject())) return false;
   try {
-    const r = await window.kinetic.project.open(dir);
+    const r = await asOpening(() => window.kinetic.project.open(dir));
     if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
     return r.ok;
   } catch (e) {
     reportFailure({ id: "file.open", title: t("command.file.open") }, e);
     return false;
   } finally {
-    opening--;
     void refreshRecent();
   }
+}
+
+/** New Project's Create: makes the project and opens it, once the leaving gate let the open
+    project go. Null when the user kept it (nothing made). */
+export async function createProject(req: NewProjectRequest): Promise<CreateResult | null> {
+  if (!(await leaveProject())) return null;
+  return asOpening(() => window.kinetic.project.create(req));
 }
 
 /** Shows the folder picker, then opens the chosen folder. */
@@ -208,8 +229,7 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
-  if (!(await readyToLeave())) return;
-  if (!(await confirmLoseUnsaved("close"))) return;
+  if (!(await leaveProject())) return;
   await window.kinetic.project.close();
   clearHistory();
   clearProjectValues();

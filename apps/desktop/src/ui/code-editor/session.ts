@@ -9,15 +9,25 @@
  *   `ui/code/view/`); `save` writes the text on the bytes the tab last read or wrote (`expect`),
  *   so another program's save is never written over unseen. One write of a file at a time: a
  *   text asked while one is in flight waits, and a later one takes its place (only the latest is
- *   written). A refused save keeps the typing (the tab stays dirty, its state `failed`), says so
- *   once (`say`) until a save of it succeeds again, and the next save tries again.
+ *   written). A refused save keeps the typing (the tab stays dirty, its state `failed`, the
+ *   refusal's code in `refusal`), says so once (`say`) until a save of it succeeds again, and the
+ *   next save tries again; so do `settled`, closing a tab and deleting its file, once each.
+ * - **Another program changed the file** (`code.changed`): every save is refused until the user
+ *   picks one side, `keepMine` (the typing written over the file now on the disk) or `takeDisk`
+ *   (the typing dropped, the disk's text shown).
+ * - **Typing a save can't keep**: closing its tab or deleting its file answers `{ unsaved }` and
+ *   changes nothing, unless asked with `drop` (the window asks the user first). `failedFiles`
+ *   lists those tabs for the quit's question (Task 20's held close); `acceptLoss` stops counting
+ *   them once the user chose to quit without them.
  * - **What the history changes** (Undo, Redo of a code entry: `onApplied`): a file a tab shows is
  *   read again and its text put there in place (`onShown`: the view keeps the cursor); a file
  *   gone marks its tab `gone`, a rename moves the tab to the new name. The editor's own saves are
  *   not read back, so typing that came while one was in flight is never replaced. A tab with
- *   typing not saved yet keeps it (Task 26 decides between the two texts).
- * - **settled** asks the mounted view for its typing (`setFlusher`), waits for every save, and
- *   answers whether all typing is saved: the window's close and the app's ending use it.
+ *   typing not saved yet keeps it and the bytes it last read, so its next save is refused as
+ *   another program's change is (`code.changed`), never written over the history's text unseen.
+ * - **settled** asks the mounted view for its typing (`setFlusher`), saves once more each tab a
+ *   save refused, waits for every save, and answers whether all typing is saved: the window's
+ *   close, leaving the project and the app's ending use it.
  */
 import type { Refusal } from "@kinetic/project";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../shared/code-files.js";
@@ -34,6 +44,9 @@ export interface EditorTab {
   save: "saved" | "saving" | "failed";
   /** The file is no longer there (deleted, or renamed by another program). */
   gone: boolean;
+  /** The code of the last save's refusal (`code.changed`: another program changed the file);
+      null once a save succeeds. */
+  refusal: string | null;
 }
 
 export interface EditorState {
@@ -52,6 +65,8 @@ export interface SessionDeps {
 }
 
 export type Done = { ok: true } | { refusal: Refusal };
+/** A tab not closed (nor its file deleted): a refused save holds typing; ask with `drop`. */
+export type Unsaved = { unsaved: true };
 
 export interface EditorSession {
   get(): EditorState;
@@ -59,21 +74,34 @@ export interface EditorSession {
   /** Opens `file` as the active tab (already open: makes it active). */
   open(file: string): Promise<Done>;
   activate(file: string): void;
-  /** Closes a tab; its typing is saved first (the view's flush), and a save in flight ends. */
-  close(file: string): Promise<void>;
+  /** Closes a tab; its typing is saved first (the view's flush, a refused save tried once more).
+      Typing still not saved keeps the tab open (`unsaved`) unless `drop`. */
+  close(file: string, opts?: { drop?: boolean }): Promise<{ closed: true } | Unsaved>;
   /** The view's text changed (typing, the editor's own undo). */
   typed(file: string, text: string): void;
   /** Writes `text` to `file` (the view's save). */
   save(file: string, text: string): Promise<void>;
   /** The mounted view's flush (hands over the typing of its pause now); null when none. */
   setFlusher(fn: (() => void) | null): void;
-  /** Flushes, waits for every save; true when no typing is left unsaved. */
+  /** Flushes, saves each refused tab once more, waits for every save; true when no typing is
+      left unsaved. */
   settled(): Promise<boolean>;
+  /** The files whose typing a refused save holds (not yet let go by `acceptLoss`). */
+  failedFiles(): string[];
+  /** The user chose to go on without that typing (the quit's question): it no longer counts
+      until a save of it is refused again. */
+  acceptLoss(): void;
+  /** Another program changed the file: writes the tab's text over what the disk holds now. */
+  keepMine(file: string): Promise<Done>;
+  /** Another program changed the file: drops the typing and shows the disk's text. */
+  takeDisk(file: string): Promise<Done>;
   /** Calls `fn(file, text)` when the history put a new text in a tab (the view shows it). */
   onShown(fn: (file: string, text: string) => void): () => void;
   create(file: string): Promise<Done>;
   rename(file: string, to: string): Promise<Done>;
-  remove(file: string): Promise<Done>;
+  /** Deletes the file (its typing saved first); typing a refused save holds keeps it (`unsaved`)
+      unless `drop`. */
+  remove(file: string, opts?: { drop?: boolean }): Promise<Done | Unsaved>;
   /** Closes every tab, saving nothing (the window closed, another project). */
   reset(): void;
 }
@@ -89,6 +117,8 @@ interface Held extends EditorTab {
   next?: string;
   /** A refusal was said since the last save that succeeded. */
   said?: boolean;
+  /** The user chose to go on without its typing (`acceptLoss`). */
+  accepted?: boolean;
 }
 
 export function createEditorSession(deps: SessionDeps): EditorSession {
@@ -106,13 +136,14 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   const changed = () => {
     state = {
-      tabs: tabs.map(({ id, file, text, dirty, save, gone }) => ({
+      tabs: tabs.map(({ id, file, text, dirty, save, gone, refusal }) => ({
         id,
         file,
         text,
         dirty,
         save,
         gone,
+        refusal,
       })),
       active,
     };
@@ -141,6 +172,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       if (mark !== epoch) return;
       if ("refusal" in r) {
         tab.save = "failed";
+        tab.refusal = r.refusal.code;
+        tab.accepted = false;
         if (!tab.said) {
           tab.said = true;
           deps.say(tab.file, r.refusal);
@@ -149,6 +182,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         tab.hash = r.hash ?? tab.hash;
         tab.saved = text;
         tab.save = "saved";
+        tab.refusal = null;
         tab.said = false;
       }
       tab.dirty = tab.text !== tab.saved;
@@ -182,10 +216,11 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       return;
     }
     tab.gone = false;
+    // typing not saved yet stays, on the bytes it last read: its next save is refused
+    // (code.changed) and the user picks a side, never written over this text unseen
+    if (tab.dirty) return changed();
     tab.hash = r.hash;
     tab.saved = r.text;
-    // typing not saved yet stays (Task 26 decides between the two)
-    if (tab.dirty) return changed();
     tab.text = r.text;
     changed();
     for (const fn of [...shownListeners]) fn(file, r.text);
@@ -209,26 +244,51 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   const neighbour = (i: number) => (tabs[i] ?? tabs[i - 1])?.file ?? null;
 
-  async function close(file: string): Promise<void> {
-    if (active === file) flusher?.();
-    const tab = tabOf(file);
-    if (!tab) return;
-    await tab.inflight;
+  /** Waits until no save of `of` is in flight (a save may ask for another while it runs). */
+  async function idle(of: () => Held[]): Promise<void> {
+    for (;;) {
+      const busy = of().flatMap((t) => (t.inflight ? [t.inflight] : []));
+      if (busy.length === 0) return;
+      await Promise.all(busy);
+    }
+  }
+
+  /** Hands over the view's typing, saves once more each of `of` a save refused (typing not in
+      flight), then waits for them. */
+  async function saveNow(of: () => Held[]): Promise<void> {
+    flusher?.();
+    for (const t of of()) if (t.dirty && !t.inflight) void save(t.file, t.text);
+    await idle(of);
+  }
+
+  function drop(tab: Held): void {
     const i = tabs.indexOf(tab);
     if (i < 0) return;
     tabs = tabs.filter((t) => t !== tab);
-    if (active === file) active = neighbour(i);
+    if (active === tab.file) active = neighbour(i);
     changed();
   }
 
-  async function settled(): Promise<boolean> {
-    flusher?.();
-    // a save may ask for another while it runs: wait until none is in flight
-    for (;;) {
-      const busy = tabs.flatMap((t) => (t.inflight ? [t.inflight] : []));
-      if (busy.length === 0) break;
-      await Promise.all(busy);
+  async function close(
+    file: string,
+    opts: { drop?: boolean } = {},
+  ): Promise<{ closed: true } | Unsaved> {
+    const tab = tabOf(file);
+    if (!tab) return { closed: true };
+    if (opts.drop) {
+      // its pending typing is handed over (and dropped with the tab); a save in flight ends
+      if (active === file) flusher?.();
+      await idle(() => [tab]);
+    } else {
+      await saveNow(() => (tabs.includes(tab) ? [tab] : []));
+      if (tab.dirty && tabs.includes(tab)) return { unsaved: true };
     }
+    drop(tab);
+    return { closed: true };
+  }
+
+  async function settled(): Promise<boolean> {
+    await saveNow(() => tabs);
     return tabs.every((t) => !t.dirty);
   }
 
@@ -242,6 +302,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         dirty: false,
         save: "saved",
         gone: false,
+        refusal: null,
         hash: f.hash,
         saved: f.text,
       },
@@ -298,6 +359,48 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       flusher = fn;
     },
     settled,
+    failedFiles: () =>
+      tabs.filter((t) => t.dirty && t.save === "failed" && !t.accepted).map((t) => t.file),
+    acceptLoss() {
+      for (const t of tabs) if (t.save === "failed") t.accepted = true;
+      changed();
+    },
+    async keepMine(file) {
+      const tab = tabOf(file);
+      if (!tab) return { ok: true };
+      await idle(() => [tab]);
+      const r = await deps.read(file);
+      if ("refusal" in r) return r;
+      if (!tabs.includes(tab)) return { ok: true };
+      // the bytes on the disk now are the ones the write replaces (one write, one entry)
+      tab.hash = r.hash;
+      tab.saved = r.text;
+      await save(file, tab.text);
+      return tab.save === "failed" && tab.refusal
+        ? { refusal: { code: tab.refusal, message: tab.refusal } }
+        : { ok: true };
+    },
+    async takeDisk(file) {
+      const tab = tabOf(file);
+      if (!tab) return { ok: true };
+      await idle(() => [tab]);
+      const r = await deps.read(file);
+      if ("refusal" in r) return r;
+      if (!tabs.includes(tab)) return { ok: true };
+      Object.assign(tab, {
+        hash: r.hash,
+        saved: r.text,
+        text: r.text,
+        dirty: false,
+        save: "saved",
+        refusal: null,
+        said: false,
+        gone: false,
+      });
+      changed();
+      for (const fn of [...shownListeners]) fn(tab.file, r.text);
+      return { ok: true };
+    },
     onShown(fn) {
       shownListeners.add(fn);
       return () => shownListeners.delete(fn);
@@ -328,20 +431,22 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       }
       return { ok: true };
     },
-    async remove(file) {
-      // its typing saved first: the delete's Undo brings back what was typed
-      await settled();
-      const expect = await hashOf(file);
+    async remove(file, opts = {}) {
+      // its typing saved first, so the delete's Undo brings back what was typed; typing a refused
+      // save holds is deleted only when the user said so (`drop`), the disk's bytes then
+      const held = tabOf(file);
+      if (held && !opts.drop) {
+        await saveNow(() => (tabs.includes(held) ? [held] : []));
+        if (held.dirty && tabs.includes(held)) return { unsaved: true };
+      }
+      if (held && opts.drop) await idle(() => [held]);
+      const disk = opts.drop ? await deps.read(file) : null;
+      const expect = disk ? ("refusal" in disk ? disk : disk.hash) : await hashOf(file);
       if (typeof expect !== "string") return expect;
       const r = await apply({ kind: "delete", file, expect });
       if ("refusal" in r) return r;
       const tab = tabOf(file);
-      if (tab) {
-        const i = tabs.indexOf(tab);
-        tabs = tabs.filter((t) => t !== tab);
-        if (active === file) active = neighbour(i);
-        changed();
-      }
+      if (tab) drop(tab);
       return { ok: true };
     },
     reset() {

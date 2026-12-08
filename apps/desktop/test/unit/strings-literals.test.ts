@@ -77,6 +77,8 @@ const EXTENSION_ERROR =
 const EXTENSION_NAME =
   "an extension module's own name (ExtensionModule.title, plain text in kineticApi 0.x, read before it has an api.t); shown only in the 'didn't start' toast, quoted as the module's name";
 const OPT_OUTS: Record<string, OptOut> = {
+  'code-editor/window.ts: throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);':
+    "the ending step's failure: English for the diagnostics log, never shown (the ending's windows are hidden); it names the files whose typing a refused save held, as Output does",
   'extension-api/host.ts: findings.map((f) => `${f.key}: ${f.rule}: ${f.message}`).join("\\n");':
     EXTENSION_ERROR,
   'extension-api/host.ts: throw new Error(`${what} must be one of ${list.join(", ")}`);':

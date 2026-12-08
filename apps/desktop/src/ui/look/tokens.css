@@ -314,7 +314,8 @@
   --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */
   --k-tlclip-name-w: 88px; /* the clip's name label (a longer name ends in …) */
   --k-filetab-name-w: 128px; /* a FileTabs tab's name (a longer one ends in …) */
-  --k-filetab-slot: 18px; /* a FileTabs tab's dirty dot or close X, kept while empty */
+  --k-filetab-slot: 24px; /* a FileTabs tab's dirty dot or close X, kept while empty: the X a 24px target (WCAG 2.5.8) */
+  --k-filetab-dot: 8px; /* a FileTabs tab's dirty dot, inside its slot */
   --k-codegoto-w: 168px; /* the Code Editor's Go to File button at the end of its tab row */
   --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
   --k-tlclip-name-line: 13px;

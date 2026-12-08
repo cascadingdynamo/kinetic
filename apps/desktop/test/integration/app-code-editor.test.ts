@@ -4,7 +4,11 @@
  * history entry per save on your track; New, Rename and Delete are one entry each and undo; a
  * name outside components/ or project.json is refused under the field; Undo outside the code
  * shows the file's text in place, the cursor kept; the Code panel shows each save; a question in
- * the editor window blocks the main window; a quit saves the typing first. The window is a real
+ * the editor window blocks the main window; a quit saves the typing first. Review 48B: arrows keep
+ * the keyboard in the tab strip; the tab's X, Go to File and Keep on Top are 24 px targets; tabs
+ * with no room go into a More list; typing a save refused is never dropped unasked (a tab's close,
+ * a delete, the quit, Close Project: one question each); another program's change offers Keep My
+ * Version and Use the File on Disk. The window is a real
  * one only on the private display or GitHub's Windows runner (extra-windows.ts); elsewhere these
  * skip.
  */
@@ -26,6 +30,15 @@ const DOC = `(${VIEW}?.state.doc.toString() ?? null)`;
 const HEAD = `(${VIEW}?.state.selection.main.head ?? null)`;
 const ACTIVE = `(document.querySelector('[data-code-editor] [role=tab][aria-selected=true]')?.title || document.querySelector('[data-code-editor] [role=tab][aria-selected=true] .k-filetab-name')?.textContent || null)`;
 const SAVE = `(document.querySelector("[data-code-editor] [data-save]")?.dataset.save ?? null)`;
+/** The open question's title in a window (null: none). */
+const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textContent ?? null)`;
+/** How many questions are open in a window. */
+const QUESTIONS = `document.querySelectorAll('dialog[open]').length`;
+/** Clicks the open question's button named `name`. */
+const answer = (name: string) =>
+  `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click(), 0)`;
+/** Starts counting the code writes main makes (each save, create, rename, delete). */
+const COUNT_WRITES = `(window.__codeWrites = [], window.__kineticTest.history.onCodeApplied((c) => window.__codeWrites.push(c.kind + ":" + c.file)), 0)`;
 const CODE_ENTRIES = `window.__kineticTest.history.entries().filter((e) => typeof e.target === "object")`;
 /** Where to keep screenshots for the look review (unset: none kept). */
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
@@ -35,12 +48,16 @@ afterAll(() => {
   for (const d of temps.splice(0)) removeTestDir(d);
 });
 
-/** A fresh copy of the example project. */
+/** Extra code files, for the tab strip's tests. */
+const EXTRA = ["Alpha.ts", "Bravo.ts", "Charlie.ts", "Delta.ts"];
+
+/** A fresh copy of the example project, with the extra code files. */
 function project(): string {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-code-editor-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
   copyExample(proj);
+  for (const name of EXTRA) writeFileSync(join(proj, "components", name), `// ${name}\n`);
   return proj;
 }
 
@@ -61,6 +78,18 @@ async function openEditor(a: AppHarness): Promise<WindowDriver> {
   const s = a.win(KEY);
   await s.waitFor(`${DOC} !== null && ${DOC}.length > 0`, { label: "the code shown" });
   return s;
+}
+
+/** Opens a code file by its name through Go to File. */
+async function goTo(s: WindowDriver, name: string): Promise<void> {
+  press(s, "p", ["control"]);
+  await s.waitFor(`!!document.querySelector('.k-menu--filter input')`, {
+    label: "Go to File open",
+  });
+  typeText(s, name);
+  await s.settle();
+  press(s, "Enter");
+  await s.waitFor(`${ACTIVE}?.includes(${JSON.stringify(name)})`, { label: `${name} shown` });
 }
 
 const onDisk = (proj: string, file: string) =>
@@ -113,6 +142,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
 
   it("typing, then the pause: one write and one entry on your track; the Code panel shows it", async () => {
     const before = (await app.ui(`${CODE_ENTRIES}.length`)) as number;
+    await app.ui(COUNT_WRITES);
     await s.ui(`(${VIEW}.focus(), 0)`);
     press(s, "Home", ["control"]);
     typeText(s, "// a ");
@@ -122,6 +152,8 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await shoot(s, "dirty-tab");
     await s.waitFor(`${SAVE} === "saved"`, { label: "saved shown" });
     expect(await settledText(app, proj, TITLE)).toBe(`// a ${original}`);
+    // one write (entries of one file join within 10 s, so the writes are counted themselves)
+    expect(await app.ui("window.__codeWrites")).toEqual([`write:${TITLE}`]);
     const entries = (await app.ui(CODE_ENTRIES)) as { by: string; track: string }[];
     expect(entries.length).toBe(before + 1);
     expect(entries.at(-1)).toMatchObject({ by: "you", track: "you", target: { file: TITLE } });
@@ -153,17 +185,21 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     typeText(s, "zz");
     await saved(s);
     expect((await settledText(app, proj, TITLE))?.startsWith("zz")).toBe(true);
-    // the cursor at the end: it stays there when the text above it changes
-    press(s, "End", ["control"]);
-    await s.settle();
-    expect(await s.ui(`${HEAD} === ${DOC}.length`)).toBe(true);
+    // the cursor mid-file, below the line that changes: it stays at its place in the text (a
+    // whole-document replace would put it at the end)
+    await s.ui(
+      `(${VIEW}.dispatch({ selection: { anchor: Math.floor(${DOC}.length / 2) } }), ${VIEW}.focus(), 0)`,
+    );
+    const mid = (await s.ui(HEAD)) as number;
+    const after = (await s.ui(`${DOC}.slice(${mid})`)) as string;
     // the keyboard on the active tab: Ctrl+Z is the shared history's
     await s.ui(
       `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
     );
     press(s, "z", ["control"]);
     await s.waitFor(`!${DOC}.startsWith("zz")`, { label: "the undone text shown" });
-    expect(await s.ui(`${HEAD} === ${DOC}.length`)).toBe(true);
+    expect(await s.ui(HEAD)).toBe(mid - 2);
+    expect(await s.ui(`${DOC}.slice(${HEAD})`)).toBe(after);
     expect((await settledText(app, proj, TITLE))?.startsWith("zz")).toBe(false);
   });
 
@@ -246,19 +282,121 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     expect(await s.ui(pressed)).toBe("false");
     await run(app, "codeEditor.keepOnTop");
     await s.waitFor(`${pressed} === "true"`, { label: "kept on top" });
+    // the pressed look painted (the shot shows it), not only the attribute
+    await s.waitFor(
+      `getComputedStyle(document.querySelector('[data-command="codeEditor.keepOnTop"]')).backgroundColor !== "rgba(0, 0, 0, 0)"`,
+      { label: "the pressed look painted" },
+    );
+    await s.ui(
+      "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))",
+    );
     await shoot(s, "keep-on-top");
     await run(app, "codeEditor.keepOnTop");
     await s.waitFor(`${pressed} === "false"`, { label: "off again" });
   });
 
+  it("the tab's X, Go to File and Keep on Top are 24 px targets; tabs announce Ctrl+W (I6)", async () => {
+    const box = (sel: string) =>
+      s.ui(
+        `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.width, r.height]; })()`,
+      ) as Promise<[number, number]>;
+    for (const sel of [
+      "[data-code-editor] [role=tab][aria-selected=true] .k-filetab-x",
+      "[data-code-editor] .k-ce-goto",
+      '[data-code-editor] [data-command="codeEditor.keepOnTop"]',
+    ]) {
+      const [w, h] = await box(sel);
+      expect(w, sel).toBeGreaterThanOrEqual(24);
+      expect(h, sel).toBeGreaterThanOrEqual(24);
+    }
+    expect(
+      await s.ui(
+        `[...document.querySelectorAll("[data-code-editor] [role=tab]")].every((t) => t.getAttribute("aria-keyshortcuts") === "Control+W")`,
+      ),
+    ).toBe(true);
+  });
+
+  it("arrow keys keep the keyboard in the tab strip (I5)", async () => {
+    await goTo(s, "Alpha");
+    const tabs = `[...document.querySelectorAll("[data-code-editor] [role=tab]")]`;
+    expect(await s.ui(`${tabs}.length`)).toBe(3);
+    // the keyboard on the shown tab (the last), then Home: the first, the keyboard still there
+    await s.ui(`(${tabs}[2].focus(), 0)`);
+    press(s, "Home");
+    await s.waitFor(`${tabs}[0].getAttribute("aria-selected") === "true"`, { label: "first" });
+    await s.settle();
+    expect(await s.ui(`document.activeElement === ${tabs}[0]`)).toBe(true);
+    press(s, "ArrowRight");
+    await s.waitFor(`${tabs}[1].getAttribute("aria-selected") === "true"`, { label: "second" });
+    press(s, "ArrowRight");
+    await s.waitFor(`${tabs}[2].getAttribute("aria-selected") === "true"`, { label: "third" });
+    await s.settle();
+    expect(await s.ui(`document.activeElement === ${tabs}[2]`)).toBe(true);
+  });
+
+  it("tabs with no room go into the More list; the shown one always shows (I4)", async () => {
+    for (const name of ["Bravo", "Charlie", "Delta"]) await goTo(s, name);
+    const tabs = `[...document.querySelectorAll("[data-code-editor] [role=tab]")]`;
+    const out = `${tabs}.filter((t) => t.hasAttribute("data-out")).length`;
+    const more = `document.querySelector("[data-code-editor] .k-filetabs-more")`;
+    // narrow: the row holds one or two whole tabs
+    const was = await s.contentSize();
+    await s.setContentSize({ width: 480, height: was.height });
+    await s.waitFor(`${out} > 0`, { label: "some tabs have no room" });
+    const active = `${tabs}.find((t) => t.getAttribute("aria-selected") === "true")`;
+    expect(await s.ui(`${active}.hasAttribute("data-out")`)).toBe(false);
+    // the shown tab whole, inside the strip, clear of the button
+    expect(
+      await s.ui(
+        `${active}.getBoundingClientRect().right <= ${more}.getBoundingClientRect().left + 0.5`,
+      ),
+    ).toBe(true);
+    expect(await s.ui(`${more}.getAttribute("aria-label")`)).toMatch(/more file/);
+    // the list: a hidden file shown from it, whole in the strip
+    await s.ui(`(${more}.click(), 0)`);
+    await s.waitFor(`!!document.querySelector('.k-menu [role=menuitem]')`, { label: "list open" });
+    const name = (await s.ui(
+      `document.querySelector('.k-menu [role=menuitem]').textContent.trim()`,
+    )) as string;
+    await s.ui(`(document.querySelector('.k-menu [role=menuitem]').click(), 0)`);
+    await s.waitFor(`${active}?.textContent.includes(${JSON.stringify(name)})`, {
+      label: "the listed file shown",
+    });
+    expect(await s.ui(`${active}.hasAttribute("data-out")`)).toBe(false);
+    await shoot(s, "tab-overflow");
+    await s.setContentSize(was);
+    await s.waitFor(`${out} === 0`, { label: "every tab back" });
+  });
+
+  it("blur saves the typing at once, before the pause", async () => {
+    await s.ui(`(${VIEW}.focus(), 0)`);
+    press(s, "End", ["control"]);
+    typeText(s, "//b");
+    await s.waitFor(`${DOC}.endsWith("//b")`, { label: "typed" });
+    await app.ui(COUNT_WRITES);
+    // the keyboard leaves the code (to the tab strip): the save goes at once, not after the
+    // 500 ms pause
+    await s.ui(
+      `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
+    );
+    await app.waitFor("window.__codeWrites.length === 1", {
+      label: "written on blur",
+      timeoutMs: 450,
+    });
+    await s.waitFor(`${SAVE} === "saved"`, { label: "saved shown" });
+  });
+
   it("closing the window saves typing it hadn't saved yet", async () => {
+    const name = (await s.ui(
+      `document.querySelector("[data-code-editor] [role=tab][aria-selected=true] .k-filetab-name").textContent`,
+    )) as string;
     await s.ui(`(${VIEW}.focus(), 0)`);
     press(s, "End", ["control"]);
     typeText(s, "//q");
     await s.waitFor(`${DOC}.endsWith("//q")`, { label: "typed" });
     await s.closeWindow();
     await app.waitFor(`!${OPEN}`, { label: "closed" });
-    expect((await settledText(app, proj, "components/BarChart.ts"))?.endsWith("//q")).toBe(true);
+    expect((await settledText(app, proj, `components/${name}`))?.endsWith("//q")).toBe(true);
   });
 });
 
@@ -268,40 +406,116 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     await app?.quit();
   });
 
-  it("a refused save asks in the editor window, and that question blocks the main window", async () => {
+  it.skipIf(process.platform === "win32")(
+    "a refused save is never dropped unasked: the window's close, a tab's close, a delete, Close Project and the quit each ask once (C1, C2)",
+    async () => {
+      // the folder read-only: the save (a new file renamed over the old) is refused (Linux;
+      // Windows ignores the mode on folders)
+      const proj = project();
+      const a = await launchApp({ size: [1280, 800], folder: proj });
+      app = a;
+      await a.waitFor("!!window.__kineticPreview.store.getState().project", {
+        label: "the project opened",
+      });
+      const s = await openEditor(a);
+      const cancel = async (w: WindowDriver | AppHarness, title: string) => {
+        await w.waitFor(`${QUESTION} === ${JSON.stringify(title)}`, { label: `asked: ${title}` });
+        expect(await w.ui(QUESTIONS)).toBe(1);
+        await w.ui(answer("Cancel"));
+        await w.waitFor(`${QUESTIONS} === 0`, { label: "Cancel" });
+      };
+      chmodSync(join(proj, "components"), 0o555);
+      try {
+        await s.ui(`(${VIEW}.focus(), 0)`);
+        typeText(s, "x");
+        await s.waitFor(`${SAVE} === "failed"`, { label: "the save refused", timeoutMs: 8000 });
+        // the window's X: asked in the editor window, which blocks the main window
+        expect(await s.closeWindow()).toBe(true);
+        await s.waitFor(`!!document.querySelector('[data-confirm-host] dialog[open]')`, {
+          label: "asked in the editor window",
+        });
+        await a.waitFor(`!!document.querySelector("[data-blocked]")`, {
+          label: "the main window blocked",
+        });
+        await cancel(s, "Close without saving?");
+        expect(await a.ui(OPEN)).toBe(true);
+        // Ctrl+W on the tab: asked, Cancel keeps the tab and its typing
+        await s.ui(`(${VIEW}.focus(), 0)`);
+        press(s, "w", ["control"]);
+        await cancel(s, "Close “TitleSlam.ts” without saving?");
+        expect(
+          await s.ui(`document.querySelectorAll("[data-code-editor] [role=tab]").length`),
+        ).toBe(1);
+        expect((await s.ui(DOC)) as string).toMatch(/x/);
+        // Delete Code File: asked, Cancel keeps the file
+        await run(a, "codeEditor.deleteFile");
+        await cancel(s, "Delete “TitleSlam.ts” without saving?");
+        expect(existsSync(join(proj, TITLE))).toBe(true);
+        // Close Project: the project's one question (no second one from the editor)
+        await run(a, "file.close");
+        await cancel(a, "Close without saving changes?");
+        expect(await a.ui("!!window.__kineticPreview.store.getState().project")).toBe(true);
+        // the user's quit (the main window's X): held, and the one question names the file
+        expect(await a.closeWindow()).toBe(true);
+        await a.waitFor(`${QUESTION} === "Quit without saving changes?"`, {
+          label: "the quit asks",
+        });
+        expect(
+          await a.ui(`document.querySelector("dialog[open]").textContent.includes("TitleSlam.ts")`),
+        ).toBe(true);
+        await a.ui(answer("Cancel"));
+        await a.waitFor(`${QUESTIONS} === 0`, { label: "Cancel" });
+        // the X on the tab, answered Close Without Saving: the tab goes, the file untouched
+        const before = onDisk(proj, TITLE);
+        await s.ui(`(${VIEW}.focus(), 0)`);
+        press(s, "w", ["control"]);
+        await s.waitFor(`${QUESTION} !== null`, { label: "asked" });
+        await s.ui(answer("Close Without Saving"));
+        await s.waitFor(`document.querySelectorAll("[data-code-editor] [role=tab]").length === 0`, {
+          label: "the tab closed",
+        });
+        expect(onDisk(proj, TITLE)).toBe(before);
+        // nothing typed is left: the keyboard is on the empty state's button, not in the code
+        expect(await s.ui(`!!document.activeElement?.closest(".k-ce-over")`)).toBe(true);
+      } finally {
+        chmodSync(join(proj, "components"), 0o755);
+      }
+    },
+  );
+
+  it("another program's change: Keep My Version saves over it, Use the File on Disk drops the typing (I2)", async () => {
+    await app?.quit();
     const proj = project();
     app = await launchApp({ size: [1280, 800], folder: proj });
     await app.waitFor("!!window.__kineticPreview.store.getState().project", {
       label: "the project opened",
     });
     const s = await openEditor(app);
-    // the folder read-only: the save (a new file renamed over the old) is refused (Linux;
-    // Windows ignores the mode on folders)
-    if (process.platform === "win32") return;
-    chmodSync(join(proj, "components"), 0o555);
-    try {
-      await s.ui(`(${VIEW}.focus(), 0)`);
-      typeText(s, "x");
-      await s.waitFor(`${SAVE} === "failed"`, { label: "the save refused", timeoutMs: 8000 });
-      expect(await s.closeWindow()).toBe(true);
-      await s.waitFor(`!!document.querySelector('[data-confirm-host] dialog[open]')`, {
-        label: "asked in the editor window",
-      });
-      await app.waitFor(`!!document.querySelector("[data-blocked]")`, {
-        label: "the main window blocked",
-      });
-      press(s, "Escape");
-      await s.waitFor(`!document.querySelector('[data-confirm-host] dialog[open]')`, {
-        label: "Cancel",
-      });
-      expect(await app.ui(OPEN)).toBe(true);
-    } finally {
-      chmodSync(join(proj, "components"), 0o755);
-    }
-    // the disk writable again, the next pause saves
+    const actions = `document.querySelector("[data-code-changed]")`;
+    // another program saves the file, then the user types: the save is refused, two actions
+    writeFileSync(join(proj, TITLE), "// theirs\n");
     await s.ui(`(${VIEW}.focus(), 0)`);
-    typeText(s, "y");
-    await s.waitFor(`${SAVE} === "saved"`, { label: "saved again", timeoutMs: 8000 });
+    press(s, "Home", ["control"]);
+    typeText(s, "mine");
+    await s.waitFor(`${SAVE} === "failed"`, { label: "refused", timeoutMs: 8000 });
+    await s.waitFor(`!!${actions}`, { label: "the two actions shown" });
+    await shoot(s, "changed-actions");
+    const mine = (await s.ui(DOC)) as string;
+    await s.ui(`([...${actions}.querySelectorAll("button")][0].click(), 0)`);
+    await s.waitFor(`${SAVE} === "saved"`, { label: "kept" });
+    expect(await settledText(app, proj, TITLE)).toBe(mine);
+    expect(await s.ui(`!${actions}`)).toBe(true);
+    // again; this time the file on the disk wins, after a question
+    writeFileSync(join(proj, TITLE), "// theirs again\n");
+    await s.ui(`(${VIEW}.focus(), 0)`);
+    typeText(s, "!");
+    await s.waitFor(`!!${actions}`, { label: "the two actions again", timeoutMs: 8000 });
+    await s.ui(`([...${actions}.querySelectorAll("button")][1].click(), 0)`);
+    await s.waitFor(`${QUESTION} !== null`, { label: "asked" });
+    await s.ui(answer("Use the File on Disk"));
+    await s.waitFor(`${DOC} === "// theirs again\\n"`, { label: "the disk's text shown" });
+    expect(await s.ui(SAVE)).toBe("saved");
+    expect(await settledText(app, proj, TITLE)).toBe("// theirs again\n");
   });
 
   it("quitting with typing not saved yet saves it first", async () => {

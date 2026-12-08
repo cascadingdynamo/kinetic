@@ -791,16 +791,24 @@ export function KitShowcase({
               value={fileTab}
               onChange={setFileTab}
               onClose={() => {}}
+              closeKeys="Control+W"
+              more={{
+                label: (n) => u(`${n} more files`),
+                list: u("More open files"),
+                close: (tab) => u(`Close ${tab.value}`),
+              }}
               tabs={[
                 {
                   value: "title",
                   name: u("TitleSlam.ts"),
+                  listName: u("TitleSlam.ts"),
                   icon: <CodeIcon size="sm" />,
                   tip: u("components/TitleSlam.ts"),
                 },
                 {
                   value: "chart",
                   name: u("BarChart.ts"),
+                  listName: u("BarChart.ts"),
                   icon: <CodeIcon size="sm" />,
                   tip: u("components/BarChart.ts: not saved yet"),
                   dirty: true,

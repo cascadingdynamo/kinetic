@@ -7,18 +7,23 @@
  * - **Tabs**: the kit's FileTabs (one strip with an orientation, so Task 49 can stand it on its
  *   side): a fixed width name that ends in "…", the whole path in the tooltip, one slot for the
  *   dirty dot or the close X (pointer only: Ctrl+W closes from the keyboard). Arrows move between
- *   tabs; Tab goes on to the code.
+ *   tabs and keep the keyboard there; a click, Go to File or the list of tabs with no room puts
+ *   it in the code. Tab goes on to the code. Tabs with no room go into the strip's More list.
  * - **The code** is the shared code view in edit mode (`ui/code/view/`), made once: another tab
  *   shows in the same view (`open`); a tab renamed goes on in place; a new text from the history
  *   (Undo, Redo) shows in place, the cursor kept (`setDoc`). Its saves go to the session.
  * - **Nothing moves**: the row, the code area and the status bar keep their size in every state;
- *   the empty state and "File not found" lie over the code area, which stays mounted.
+ *   the empty state and "File not found" lie over the code area, which stays mounted but takes no
+ *   keys (`inert`): the keyboard goes to the overlay's button, or the strip.
+ * - **Another program changed the file**: the status bar's Not saved badge has two actions after
+ *   it, Keep My Version and Use the File on Disk (`actions.ts`).
  */
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import { type CodeViewHandle, loadCodeView } from "../code/load.js";
 import { CommandButton } from "../commands/CommandButton.js";
 import { formatShortcut } from "../commands/keys.js";
+import { getCommands, shortcutIn } from "../commands/registry.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -32,9 +37,11 @@ import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import { FileTabs, fileTabId } from "../look/kit/FileTabs.js";
+import { type FileTabHow, FileTabs, fileTabId } from "../look/kit/FileTabs.js";
 import { Kbd } from "../look/kit/Kbd.js";
+import { ariaKeyShortcuts } from "../look/kit/Tooltip.js";
 import { keepOnTop, subscribeWindows } from "../windows/index.js";
+import { closeTab, keepMine, openCodeFile, takeDisk } from "./actions.js";
 import { editorAsks } from "./asks.js";
 import "./code-editor.css";
 import { codeEditor } from "./editor.js";
@@ -45,6 +52,8 @@ import { nameOf } from "./words.js";
 
 /** Puts the keyboard in the code (the mounted view's), after Go to File picked a file. */
 let focusCode: (() => void) | null = null;
+/** The next tab shown came from a key in the strip: the keyboard stays there (review 48B I5). */
+let keyedSwitch = false;
 
 const languageOf = (file: string) =>
   /\.(ts|tsx|mts|cts)$/i.test(file) ? "typescript" : "javascript";
@@ -56,14 +65,28 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
   const goTo = useRef<HTMLSpanElement>(null);
   const shown = tabs.find((tab) => tab.file === active) ?? null;
   const panel = useId();
+  const root = useRef<HTMLDivElement>(null);
+  /** An overlay covers the code (no file, or its file gone): the code takes no keys. */
+  const covered = tabs.length === 0 || !!shown?.gone;
+  // the keyboard leaves the covered code: to the empty state's Go to File, else the strip
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!covered || !el) return;
+    const a = el.ownerDocument.activeElement;
+    if (a && a !== el.ownerDocument.body && !a.closest(".k-ce-code")) return;
+    const to =
+      el.querySelector<HTMLElement>(".k-ce-over button") ??
+      el.querySelector<HTMLElement>('[role=tab][aria-selected="true"]');
+    to?.focus();
+  }, [covered]);
   return (
-    <div className="k-code-editor" data-code-editor>
+    <div className="k-code-editor" data-code-editor ref={root}>
       <div className="k-ce-row">
         <Tabs tabs={tabs} active={active} panel={panel} />
         <span className="k-ce-goto-box" ref={goTo}>
           <Button
             variant="ghost"
-            size="sm"
+            size="row"
             className="k-ce-goto"
             icon={<SearchIcon />}
             aria-haspopup="menu"
@@ -77,7 +100,7 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
         </span>
         <CommandButton
           id="codeEditor.keepOnTop"
-          size="sm"
+          size="row"
           icon={<KeepOnTopIcon />}
           pressed={onTop}
         />
@@ -88,7 +111,7 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
         role="tabpanel"
         {...(shown ? { "aria-labelledby": fileTabId(panel, String(shown.id)) } : {})}
       >
-        <CodeHost />
+        <CodeHost covered={covered} />
         {tabs.length === 0 ? (
           <div className="k-ce-over">
             <EmptyState
@@ -111,6 +134,16 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
       </div>
       <div className="k-ce-status">
         <SaveState tab={shown} />
+        {shown?.save === "failed" && shown.refusal === "code.changed" && (
+          <span className="k-ce-changed" data-code-changed>
+            <Button size="row" onClick={() => void keepMine(shown.file)}>
+              {t("codeEditor.changed.keep")}
+            </Button>
+            <Button size="row" onClick={() => void takeDisk(shown.file)}>
+              {t("codeEditor.changed.disk")}
+            </Button>
+          </span>
+        )}
       </div>
       {asks.files && (
         <FilesMenu
@@ -119,13 +152,22 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
           onNew={() => editorAsks.set({ name: { kind: "new" } })}
           onPick={(file: string) => {
             editorAsks.set({});
-            void codeEditor.open(file).then(() => focusCode?.());
+            void openCodeFile(file).then((ok) => {
+              if (ok) focusCode?.();
+            });
           }}
         />
       )}
       {asks.name && <NameDialog ask={asks.name} onClose={() => editorAsks.set({})} />}
     </div>
   );
+}
+
+/** The keys of Close File as the tabs announce them ("Control+W"), from the command's own. */
+function closeKeys(): string | undefined {
+  const c = getCommands().find((x) => x.id === "codeEditor.closeFile");
+  const key = c ? shortcutIn(c).shortcut : undefined;
+  return key ? ariaKeyShortcuts(formatShortcut(key)) : undefined;
 }
 
 /** The row of file tabs (the kit's FileTabs; Task 49 may stand it on its side). */
@@ -145,21 +187,32 @@ function Tabs({
       label={t("codeEditor.tabs")}
       panel={panel}
       value={tabs.find((tab) => tab.file === active)?.id.toString() ?? null}
-      onChange={(v) => {
+      closeKeys={closeKeys()}
+      more={{
+        label: (count) => t("codeEditor.more.count", { count }),
+        list: t("codeEditor.more.list"),
+        close: (tab) => t("codeEditor.tab.close", { file: tab.name }),
+      }}
+      onChange={(v, how: FileTabHow) => {
         const tab = byId(v);
-        if (tab) codeEditor.activate(tab.file);
+        if (!tab) return;
+        keyedSwitch = how === "key";
+        codeEditor.activate(tab.file);
       }}
       onClose={(v) => {
         const tab = byId(v);
-        if (tab) void codeEditor.close(tab.file);
+        if (tab) void closeTab(tab.file);
       }}
       tabs={tabs.map((tab) => ({
         value: String(tab.id),
         name: userText(nameOf(tab.file)),
+        listName: userText(nameOf(tab.file)),
         icon: <CodeIcon size="sm" />,
-        tip: tab.dirty
-          ? t("codeEditor.tab.unsaved", { file: userText(tab.file) })
-          : userText(tab.file),
+        tip: tab.gone
+          ? t("codeEditor.tab.gone", { file: userText(tab.file) })
+          : tab.dirty
+            ? t("codeEditor.tab.unsaved", { file: userText(tab.file) })
+            : userText(tab.file),
         dirty: tab.dirty,
         gone: tab.gone,
       }))}
@@ -219,7 +272,7 @@ function SaveState({ tab }: { tab: EditorTab | null }) {
  * tab through `open`, at its top), its typing goes to the session (`typed`), its saves too
  * (`save`), and the session's new texts from the history show in place (`setDoc`).
  */
-function CodeHost() {
+function CodeHost({ covered }: { covered: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<CodeViewHandle | undefined>(undefined);
   /** The tab the view shows (its id, and its file now: a rename changes the file). */
@@ -287,7 +340,9 @@ function CodeHost() {
     // the view tells and saves what was pending for the tab it showed, then shows this one
     v.open({ doc: tab.text, language: languageOf(tab.file), label: tab.file });
     showing.current = { id: tab.id, file: tab.file };
-    v.focus();
+    // a key in the strip keeps the keyboard there; a click, Go to File, a closed tab put it here
+    if (keyedSwitch) keyedSwitch = false;
+    else v.focus();
   }, [tab]);
 
   if (failed)
@@ -298,5 +353,5 @@ function CodeHost() {
         hint={t("code.viewer.why.noView")}
       />
     );
-  return <div ref={host} className="k-ce-code" />;
+  return <div ref={host} className="k-ce-code" inert={covered} />;
 }

@@ -11,6 +11,7 @@ import { fileOf, followedClip } from "../panels/code/follow.js";
 import { codeViewer } from "../panels/code/viewer.js";
 import { useStore } from "../store.js";
 import { keepOnTop, setKeepOnTop } from "../windows/index.js";
+import { closeTab, deleteCodeFile } from "./actions.js";
 import { editorAsks } from "./asks.js";
 import { bringCodeEditor, CODE_EDITOR_WINDOW, codeEditor } from "./window.js";
 
@@ -108,7 +109,7 @@ export function registerCodeEditorCommands(): () => void {
       when: () => activeFile() !== null,
       run: async () => {
         const file = activeFile();
-        if (file) await codeEditor.remove(file);
+        if (file) await deleteCodeFile(file);
       },
     }),
     registerCommand({
@@ -126,7 +127,7 @@ export function registerCodeEditorCommands(): () => void {
       when: () => codeEditor.get().active !== null,
       run: async () => {
         const file = codeEditor.get().active;
-        if (file) await codeEditor.close(file);
+        if (file) await closeTab(file);
       },
     }),
     registerCommand({

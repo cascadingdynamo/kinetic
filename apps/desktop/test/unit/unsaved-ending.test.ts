@@ -155,3 +155,74 @@ describe("unsaved changes at the end", () => {
     expect(closeRequests).toEqual(["settings"]);
   });
 });
+
+describe("the Code Editor's typing a save refused joins the one question (review 48B C2)", () => {
+  /** A source like the Code Editor's: files a refused save holds. */
+  function source(files: string[]) {
+    const fns = new Set<() => void>();
+    let held = [...files];
+    const src = {
+      files: () => held,
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      discard: vi.fn(() => {
+        held = [];
+        for (const fn of fns) fn();
+      }),
+    };
+    return {
+      src,
+      set(next: string[]) {
+        held = next;
+        for (const fn of fns) fn();
+      },
+    };
+  }
+
+  it("holds the main window's close while a source holds a file, and counts it", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const s = source([]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    expect(held.at(-1)).toBe(false);
+    s.set(["components/Title.ts"]);
+    expect(held.at(-1)).toBe(true);
+    expect(counts.at(-1)).toBe(1);
+    offSrc();
+    expect(held.at(-1)).toBe(false);
+    off();
+  });
+
+  it("the quit asks once, naming the file; Quit Without Saving lets it go and quits", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const s = source(["components/Title.ts"]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    await ending.closeBlocked();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Quit without saving changes?",
+      body: "Your typing in Title.ts isn't in the file.",
+    });
+    expect(closed).toBe(0);
+    answer = true;
+    await ending.closeBlocked();
+    expect(s.src.discard).toHaveBeenCalledTimes(1);
+    expect(closed).toBe(1);
+    offSrc();
+    off();
+  });
+
+  it("with project changes too, one question names both", async () => {
+    await keepOne();
+    const s = source(["components/Title.ts", "components/Logo.ts"]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    expect(await ending.confirmLoseUnsaved("close")).toBe(false);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Close without saving changes?",
+      body: "1 change isn't in project.json, and your typing in 2 code files isn't in them.",
+    });
+    offSrc();
+  });
+});

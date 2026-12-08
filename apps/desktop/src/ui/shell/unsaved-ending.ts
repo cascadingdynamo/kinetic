@@ -7,14 +7,53 @@
  * (`discardUnsaved`) and goes on; Cancel keeps everything, and Retry Save is still there. A quit
  * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
+ *
+ * Other things whose saves a disk refused join the same count and the same one question
+ * (`registerUnsavedSource`): the Code Editor's typing (plan Task 48). Each names its files so the
+ * question can (`files`), and lets go of them when the user chose to go on without (`discard`).
  */
-import { t } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import { discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
+
+/** Something besides the project's changes that a refused save holds (the Code Editor's typing). */
+export interface UnsavedSource {
+  /** The files whose changes a refused save holds (empty: none). */
+  files(): readonly string[];
+  subscribe(fn: () => void): () => void;
+  /** The user chose to go on without them (they stop counting; the ending still tries once). */
+  discard(): void;
+}
+
+const sources = new Set<UnsavedSource>();
+const sourceListeners = new Set<() => void>();
+const sourcesChanged = () => {
+  for (const fn of [...sourceListeners]) fn();
+};
+const sourceSubs = new Map<UnsavedSource, () => void>();
+
+/** Adds a source of unsaved changes to the held close and its question; returns its removal. */
+export function registerUnsavedSource(src: UnsavedSource): () => void {
+  sources.add(src);
+  sourceSubs.set(src, src.subscribe(sourcesChanged));
+  sourcesChanged();
+  return () => {
+    sources.delete(src);
+    sourceSubs.get(src)?.();
+    sourceSubs.delete(src);
+    sourcesChanged();
+  };
+}
+
+/** The files the sources hold unsaved, in order. */
+const sourceFiles = (): string[] => [...sources].flatMap((src) => [...src.files()]);
+
+/** Everything unsaved: the project's changes and each source's files. */
+export const unsavedTotal = (): number => unsavedCount() + sourceFiles().length;
 
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
@@ -24,7 +63,7 @@ let reported: string | undefined;
 /** Tells main whether to hold the window's close (a question open, or changes unsaved) and how
     many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
-  const count = unsavedCount();
+  const count = unsavedTotal();
   const on = question || count > 0;
   if (`${on}/${count}` === reported) return Promise.resolve();
   reported = `${on}/${count}`;
@@ -41,20 +80,40 @@ export function questionHeld(on: boolean): void {
 export function holdCloseWhileUnsaved(): () => void {
   reported = undefined;
   void report();
-  return subscribeHistory(() => void report());
+  const offHistory = subscribeHistory(() => void report());
+  const offSources = (() => {
+    const fn = () => void report();
+    sourceListeners.add(fn);
+    return () => sourceListeners.delete(fn);
+  })();
+  return () => {
+    offHistory();
+    offSources();
+  };
+}
+
+/** The question's line: the project's changes, the files a source holds, or both. */
+function body(count: number, files: readonly string[]) {
+  const first = files[0] ?? "";
+  const file = userText(first.slice(first.lastIndexOf("/") + 1));
+  if (files.length === 0) return t("project.unsaved.body", { count });
+  if (count === 0) return t("project.unsaved.codeBody", { files: files.length, file });
+  return t("project.unsaved.bothBody", { count, files: files.length, file });
 }
 
 /** True when the project may close (nothing unsaved, or the user chose to drop them). */
 export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolean> {
   const count = unsavedCount();
-  if (count === 0) return true;
+  const files = sourceFiles();
+  if (count === 0 && files.length === 0) return true;
   const yes = await confirm({
     title: kind === "quit" ? t("project.unsaved.quit.title") : t("project.unsaved.close.title"),
-    body: t("project.unsaved.body", { count }),
+    body: body(count, files),
     action: kind === "quit" ? t("project.unsaved.quit.action") : t("project.unsaved.close.action"),
     variant: "danger",
   });
   if (!yes) return false;
+  for (const src of [...sources]) src.discard();
   await discardUnsaved();
   return true;
 }
@@ -70,9 +129,9 @@ export async function closeBlocked(key: string = MAIN_WINDOW): Promise<void> {
     await requestCloseWindow(key);
     return;
   }
-  if (unsavedCount() === 0) return;
+  if (unsavedTotal() === 0) return;
   if (!(await confirmLoseUnsaved("quit"))) return;
   // main must know before the close comes back: the window's close then quits the app
   await report();
-  if (!question && unsavedCount() === 0) mainWindow().close();
+  if (!question && unsavedTotal() === 0) mainWindow().close();
 }

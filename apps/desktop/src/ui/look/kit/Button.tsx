@@ -9,7 +9,9 @@ import type { Text } from "./text.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "primary" | "ghost" | "danger";
-  size?: "md" | "sm";
+  /** "row": the compact look at a 24px height, a WCAG 2.5.8 target in a tight row (a status
+      bar, the Code Editor's tab row). */
+  size?: "md" | "sm" | "row";
   icon?: ReactNode;
   /** A tooltip, or the name of the command the button runs. */
   tooltip?: Text<"tooltip" | "menu">;
@@ -30,7 +32,8 @@ export function Button({
   const cls = [
     "k-btn",
     variant !== "default" && `k-btn--${variant}`,
-    size === "sm" && "k-btn--sm",
+    size !== "md" && "k-btn--sm",
+    size === "row" && "k-btn--row",
     className,
   ]
     .filter(Boolean)

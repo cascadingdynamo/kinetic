@@ -1,4 +1,5 @@
-/* Which tabs a narrow strip shows (#93). Pure: the strip measures, this decides. A tab is shown
+/* Which tabs a narrow strip shows (#93): the dock's (layout/tab-overflow.ts) and the kit's
+   FileTabs. Pure: the strip measures, this decides. A tab is shown
    whole or not at all, and the group's shown tab always is. The tabs the strip showed before stay
    while they still fit (in strip order, so a narrower strip lets the later ones go first): a click
    on a shown tab never hides another one. Room left over is filled in strip order, unless a kept

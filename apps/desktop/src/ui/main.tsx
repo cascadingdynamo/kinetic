@@ -19,7 +19,14 @@ import {
   setSaveFailedReporter,
 } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
-import { applyBatch, historyEntries, saveUnsavedForEnding, undo, unsavedCount } from "./history.js";
+import {
+  applyBatch,
+  historyEntries,
+  onCodeApplied,
+  saveUnsavedForEnding,
+  undo,
+  unsavedCount,
+} from "./history.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
@@ -107,6 +114,8 @@ exposeForTests("__kineticTest", {
     applyBatch,
     undo,
     unsavedCount,
+    /** Every code change written (the Code Editor's saves too): a test counts the writes. */
+    onCodeApplied,
     entries: () =>
       historyEntries().map((e) => ({
         by: e.by,

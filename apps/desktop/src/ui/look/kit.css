@@ -325,6 +325,10 @@ textarea {
   font-size: var(--k-text-sm);
   gap: var(--k-space-1);
 }
+/* compact, at a 24px target height (WCAG 2.5.8) */
+.k-btn--row {
+  height: var(--k-space-5);
+}
 .k-btn:disabled,
 .k-btn:disabled:hover {
   background: var(--k-panel-2);
@@ -2037,15 +2041,42 @@ textarea {
 /* A strip of open things: every tab one make, its name at one width and one slot after it (the
    dirty dot or the close X), so nothing moves when a tab turns dirty, is hovered or is shown. */
 .k-filetabs {
+  position: relative;
   display: flex;
   min-width: 0;
+  min-height: 0;
+}
+.k-filetabs-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
-.k-filetabs--vertical {
+.k-filetabs--vertical,
+.k-filetabs--vertical > .k-filetabs-strip {
   flex-direction: column;
 }
-.k-filetabs > .k-tip-anchor {
+.k-filetabs-strip > .k-tip-anchor {
   display: flex;
+}
+/* a tab with no room is in the More list only (FileTabs, tab-fit.ts) */
+.k-filetabs-strip > .k-tip-anchor:has(> .k-filetab[data-out]) {
+  display: none;
+}
+/* the More button lies over the strip's empty end: nothing moves when it comes or goes */
+.k-filetabs-more {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+.k-filetabs--vertical > .k-filetabs-more {
+  top: auto;
+  bottom: 0;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
 }
 .k-filetab {
   display: flex;
@@ -2102,8 +2133,8 @@ textarea {
   visibility: hidden;
 }
 .k-filetab-dot {
-  width: calc(var(--k-filetab-slot) / 2.5);
-  height: calc(var(--k-filetab-slot) / 2.5);
+  width: var(--k-filetab-dot);
+  height: var(--k-filetab-dot);
   border-radius: var(--k-radius-full);
   background: currentColor;
 }

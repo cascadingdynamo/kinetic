@@ -76,3 +76,11 @@
   border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
+/* Keep My Version and Use the File on Disk, after the Not saved badge (only while another
+   program's change refuses the saves): nothing follows them, so nothing moves */
+.k-ce-changed {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  margin-left: var(--k-space-2);
+}

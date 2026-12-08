@@ -40,7 +40,7 @@ export const codeEditor = {
   "command.codeEditor.closeFile": {
     text: "Close File",
     slot: "menu",
-    note: "Command in the Code Editor window (Ctrl+W): closes the tab of the file shown; its typing is saved first.",
+    note: "Command in the Code Editor window (Ctrl+W): closes the tab of the file shown; its typing is saved first, and it asks first when that save is refused.",
   },
   "command.codeEditor.keepOnTop": {
     text: "Keep on Top",
@@ -212,25 +212,90 @@ export const codeEditor = {
     slot: "confirm",
     note: "Title of the question in the Code Editor window when it is closed while a save of the typing was refused (a full or read-only disk, a locked file).",
   },
-  "codeEditor.unsaved.project.title": {
-    text: "Close the project without saving code?",
-    slot: "confirm",
-    note: "Title of the question in the Code Editor window when the project closes (or another opens) while a save of the editor's typing was refused.",
-  },
   "codeEditor.unsaved.body": {
-    text: "{count, plural, one {Your typing in {file} isn't in the file. To keep it, choose “Cancel” and save it again.} other {Your typing in # files isn't in them. To keep it, choose “Cancel” and save it again.}}",
+    text: "{count, plural, one {Your typing in {file} isn't in the file. Closing the window drops it.} other {Your typing in # files isn't in them. Closing the window drops it.}}",
     slot: "description",
-    note: "Line under 'Close without saving?' in the Code Editor. {count}: how many files hold typing not saved; {file}: the file's name (one file).",
+    note: "Line under 'Close without saving?' when the Code Editor window closes while a save of the typing was refused. {count}: how many files hold typing not saved; {file}: the file's name (one file), like Title.ts.",
+  },
+  "codeEditor.unsaved.tab.title": {
+    text: "Close “{file}” without saving?",
+    slot: "confirm",
+    note: "Title of the question in the Code Editor window when a file's tab is closed (Ctrl+W, its X, a middle click) while a save of its typing was refused. {file} is the file's name, like Title.ts.",
+  },
+  "codeEditor.unsaved.tab.body": {
+    text: "Your typing in it isn't in the file. Closing the tab drops it.",
+    slot: "description",
+    note: "Line under 'Close “{file}” without saving?'.",
+  },
+  "codeEditor.unsaved.tab.action": {
+    text: "Close Without Saving",
+    slot: "button",
+    note: "Danger button of 'Close “{file}” without saving?': drops the typing not saved and closes the tab. Next to Cancel.",
+  },
+  "codeEditor.unsaved.delete.title": {
+    text: "Delete “{file}” without saving?",
+    slot: "confirm",
+    note: "Title of the question in the Code Editor window when Delete Code File is chosen while a save of the file's typing was refused. {file} is the file's name, like Title.ts.",
+  },
+  "codeEditor.unsaved.delete.body": {
+    text: "Your typing in it isn't in the file. Undo brings the file back without that typing.",
+    slot: "description",
+    note: "Line under 'Delete “{file}” without saving?'. Undo (the shared history) brings back the file as it was on the disk.",
+  },
+  "codeEditor.unsaved.delete.action": {
+    text: "Delete Without Saving",
+    slot: "button",
+    note: "Danger button of 'Delete “{file}” without saving?': deletes the file and drops the typing not saved. Next to Cancel.",
+  },
+  "codeEditor.changed.keep": {
+    text: "Keep My Version",
+    slot: "button",
+    note: "Button in the Code Editor's status bar while saves of the file shown are refused because another program changed it: saves the typing over the other program's version (one history entry, so Undo brings that version back).",
+  },
+  "codeEditor.changed.disk": {
+    text: "Use the File on Disk",
+    slot: "button",
+    note: "Button in the Code Editor's status bar while saves of the file shown are refused because another program changed it: drops the typing and shows the file as the other program saved it (asks first).",
+  },
+  "codeEditor.changed.disk.title": {
+    text: "Drop your typing in “{file}”?",
+    slot: "confirm",
+    note: "Title of the question after 'Use the File on Disk' in the Code Editor. {file} is the file's name, like Title.ts.",
+  },
+  "codeEditor.changed.disk.body": {
+    text: "The editor shows the file as the other program saved it. Your typing isn't kept.",
+    slot: "description",
+    note: "Line under 'Drop your typing in “{file}”?'.",
+  },
+  "codeEditor.changed.disk.action": {
+    text: "Use the File on Disk",
+    slot: "button",
+    note: "Danger button of 'Drop your typing in “{file}”?': drops the typing and shows the file on the disk. Next to Cancel.",
+  },
+  "codeEditor.tab.gone": {
+    text: "{file}: file not found",
+    slot: "tooltip",
+    note: "Tooltip of a Code Editor file tab whose file was deleted or moved (its name is struck through). {file} is the file's path, like components/Title.ts.",
+  },
+  "codeEditor.more.count": {
+    text: "{count, plural, one {# more file} other {# more files}}",
+    slot: "tooltip",
+    note: "Name and tooltip of the button at the end of the Code Editor's file tabs when some tabs have no room: opens the list of those files.",
+  },
+  "codeEditor.more.list": {
+    text: "More Open Files",
+    slot: "aria",
+    note: "Accessible name of the list of the Code Editor's file tabs that have no room in the row.",
+  },
+  "codeEditor.tab.close": {
+    text: "Close {file}",
+    slot: "aria",
+    note: "Accessible name of the X on a row of the Code Editor's list of tabs with no room: closes that file's tab. {file} is the file's name, like Title.ts.",
   },
   "codeEditor.unsaved.close.action": {
     text: "Close Without Saving",
     slot: "button",
     note: "Danger button of the Code Editor's 'Close without saving?': drops the typing not saved and closes the window. Next to Cancel.",
-  },
-  "codeEditor.unsaved.project.action": {
-    text: "Close Without Saving",
-    slot: "button",
-    note: "Danger button of 'Close the project without saving code?': drops the Code Editor's typing not saved and closes the project (or opens the other). Next to Cancel.",
   },
   "command.code.edit.does": {
     text: "Opens the file in the Code Editor window",
@@ -258,7 +323,7 @@ export const codeEditor = {
     note: "The line under the command palette's list: what Enter does on Delete Code File.",
   },
   "command.codeEditor.closeFile.does": {
-    text: "Closes the tab of the file shown, its typing saved",
+    text: "Closes the tab of the file shown; asks first when its last save was refused",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Close File.",
   },

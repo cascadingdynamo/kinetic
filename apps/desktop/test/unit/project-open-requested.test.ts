@@ -4,6 +4,9 @@
  * own Open does, so changes a disk error kept unsaved ask first and are never dropped unasked. An
  * open payload the page didn't ask for while changes are unsaved is logged (it would drop them).
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 
@@ -22,6 +25,8 @@ const { connectProject } = await import("../../src/ui/project.js");
 let requested: (dir: string) => void;
 let push: (p: ProjectPayload) => void;
 let open: ReturnType<typeof vi.fn>;
+let close: ReturnType<typeof vi.fn>;
+let create: ReturnType<typeof vi.fn>;
 let sent: { type: string; payload: { level?: string; msg?: string } }[];
 let off: () => void;
 
@@ -40,10 +45,14 @@ beforeEach(() => {
   allow = true;
   sent = [];
   open = vi.fn(async () => ({ ok: true }));
+  close = vi.fn(async () => {});
+  create = vi.fn(async () => ({ ok: true }));
   vi.stubGlobal("window", {
     kinetic: {
       project: {
         open,
+        close,
+        create,
         onError: () => () => {},
         onOutside: () => () => {},
         onPayload: (cb: (p: ProjectPayload) => void) => {
@@ -121,5 +130,64 @@ describe("leaving steps (the Code Editor's typing, plan Task 48)", () => {
     requested("/q");
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith("/q"));
     expect(step).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the one leaving gate (review 48B I3): every path that changes the project", () => {
+  const paths = {
+    open: async (p: typeof import("../../src/ui/project.js")) =>
+      void (await p.openProjectFolder("/q")),
+    close: async (p: typeof import("../../src/ui/project.js")) => p.closeProject(),
+    create: async (p: typeof import("../../src/ui/project.js")) =>
+      void (await p.createProject({ name: "n", parent: "/", template: "blank" } as never)),
+  };
+  const calls = () => ({
+    open: open.mock.calls.length,
+    close: close.mock.calls.length,
+    create: create.mock.calls.length,
+  });
+
+  for (const [name, go] of Object.entries(paths)) {
+    it(`${name}: the leaving steps run, then the one question; Cancel changes nothing`, async () => {
+      const p = await import("../../src/ui/project.js");
+      const { confirmLoseUnsaved } = await import("../../src/ui/shell/unsaved-ending.js");
+      vi.mocked(confirmLoseUnsaved).mockClear();
+      push(payload());
+      const order: string[] = [];
+      const offStep = p.onProjectLeaving(async () => {
+        order.push("step");
+        return true;
+      });
+      vi.mocked(confirmLoseUnsaved).mockImplementationOnce(async () => {
+        order.push("question");
+        return false;
+      });
+      await go(p);
+      expect(order).toEqual(["step", "question"]);
+      expect(confirmLoseUnsaved).toHaveBeenCalledWith("close");
+      expect(calls()).toEqual({ open: 0, close: 0, create: 0 });
+      // the user lets the changes go: the project changes
+      await go(p);
+      expect(calls()[name as keyof ReturnType<typeof calls>]).toBe(1);
+      offStep();
+    });
+  }
+
+  it("only ui/project.ts calls main to open, create or close a project, each behind leaveProject()", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../src/ui");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((f) =>
+      /\.tsx?$/.test(f),
+    );
+    const call = /kinetic\.project\.(open|create|close)\(/;
+    const callers = files.filter((f) => call.test(readFileSync(join(root, f), "utf8")));
+    expect(callers.map((f) => f.replaceAll("\\", "/"))).toEqual(["project.ts"]);
+    const src = readFileSync(join(root, "project.ts"), "utf8");
+    for (const fn of src.split(/\nexport (?:async )?function /).slice(1)) {
+      const at = fn.search(call);
+      if (at < 0) continue;
+      const gate = fn.indexOf("leaveProject()");
+      expect(gate, fn.slice(0, fn.indexOf("("))).toBeGreaterThanOrEqual(0);
+      expect(gate).toBeLessThan(at);
+    }
   });
 });

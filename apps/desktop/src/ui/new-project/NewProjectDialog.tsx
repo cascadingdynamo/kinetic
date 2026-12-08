@@ -51,7 +51,7 @@ import { Select } from "../look/kit/Select.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
-import { failOpenRequest } from "../project.js";
+import { createProject, failOpenRequest } from "../project.js";
 import { sizeText } from "../size-text.js";
 import {
   afterTaken,
@@ -154,6 +154,8 @@ export function NewProjectDialog({ open }: { open: boolean }) {
     );
     try {
       let result = await send(press.send);
+      // the user kept the open project: the dialog stays as it was
+      if (result === null) return;
       if (!result.ok && result.reason === "taken" && !form.nameTyped) {
         // a name the user did not type: take the next free one, once
         const takenName = press.send.name;
@@ -162,7 +164,7 @@ export function NewProjectDialog({ open }: { open: boolean }) {
         if (mine === opening.current) update((f) => afterTaken(f, takenName));
         if ("send" in again) {
           press = again;
-          result = await send(again.send);
+          result = (await send(again.send)) ?? result;
         }
       }
       release();
@@ -455,10 +457,11 @@ function NewProjectBody({
   );
 }
 
-/** The create call; a call that throws is an `io` failure. */
-async function send(req: NewProjectRequest): Promise<CreateResult> {
+/** The create call, through the leaving gate (null: the user kept the open project); a call
+    that throws is an `io` failure. */
+async function send(req: NewProjectRequest): Promise<CreateResult | null> {
   try {
-    return await window.kinetic.project.create(req);
+    return await createProject(req);
   } catch (error) {
     return { ok: false, reason: "io", message: String(error) };
   }
