@@ -74,6 +74,35 @@ describe("Delete and Close Gap", () => {
     expect(after.d).toEqual([10, 20]);
   });
 
+  it("per track (M6): a clip after a moved group member on another track stays, so a gap opens there", () => {
+    // c and d grouped; y follows d on Over (50–60). Deleting b moves c back 30 and d with it;
+    // y is not after any cut on its own track, so it stays (the coordinator's per-track rule)
+    const doc = docWith({ c: { group: "g" }, d: { group: "g" } }) as unknown as {
+      tracks: { id: string; clips: Obj[] }[];
+    };
+    doc.tracks
+      .find((t) => t.id === "over")
+      ?.clips.push({ id: "y", component: "Rect", from: 50, duration: 10, props: {} });
+    const d = doc as unknown as ProjectDoc;
+    const after = spans(applied(d, rippleDeleteCalls(buildTimeline(d), ["b"])));
+    expect(after.d).toEqual([10, 20]);
+    expect(after.y).toEqual([50, 60]);
+  });
+
+  it("a moved group member that would land on a clip: refused whole, the clips named (M6)", () => {
+    // c and d grouped; x sits on Over at 15–20, where d (40–50) would land moving back 30
+    const doc = docWith({ c: { group: "g" }, d: { group: "g" } }) as unknown as {
+      tracks: { id: string; clips: Obj[] }[];
+    };
+    doc.tracks
+      .find((t) => t.id === "over")
+      ?.clips.unshift({ id: "x", component: "Rect", from: 15, duration: 5, props: {} });
+    const d = doc as unknown as ProjectDoc;
+    const r = applyBatch(d, rippleDeleteCalls(buildTimeline(d), ["b"]), ctx());
+    expect("refusal" in r && r.refusal.code).toBe("clip.overlap");
+    expect("refusal" in r && r.refusal.message).toMatch(/Clip "d" would overlap clip "x"/);
+  });
+
   it("a linked pair cut together closes each track's gap once", () => {
     // a and s are a linked pair at the start; b and d after them, linked too
     const doc = docWith({
@@ -154,6 +183,16 @@ describe("ripple trim to the playhead", () => {
       { type: "trimClip", payload: { clip: "b", edge: "start", frame: 60 } },
     ]);
     expect(spans(applied(doc, calls))).toMatchObject({ b: [60, 100], c: [110, 120] });
+  });
+
+  it("a cut clip keeps its own move in a group whose members move differently (M5)", () => {
+    // b 60–90 and d 40–50 grouped, both selected; the playhead at 45 is before b and inside d
+    const doc = docWith({ b: { group: "g" }, d: { group: "g" } });
+    const after = spans(applied(doc, rippleTrimCalls(buildTimeline(doc), ["b", "d"], "start", 45)));
+    // d loses 40–45 and keeps its first frame's place; b shows 15 hidden frames, keeping its own
+    expect(after.d).toEqual([40, 45]);
+    expect(after.b).toEqual([60, 105]);
+    expect(after.c).toEqual([115, 125]);
   });
 
   it("a playhead that would leave no clip trims nothing", () => {

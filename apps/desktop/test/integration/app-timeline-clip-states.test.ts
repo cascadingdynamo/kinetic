@@ -1,7 +1,9 @@
 /**
  * Clip names, colour labels, off clips and groups in the real window (plan Task 37; #56, #57,
  * #11): a colour label is a quiet tint of the whole body (no border, no stripe) under which the
- * name keeps 4.5:1, an off clip is hatched and dimmed and its name still reads, a long name ends
+ * name keeps 4.5:1, an off clip keeps its tint under a strong hatch with a dimmer name that still
+ * reads (owner pick B), a grouped clip shows a link badge in a slot every clip keeps and pointing
+ * at it rings its group's other clips, a long name ends
  * in an ellipsis inside its fixed-width label with the whole name in the accessible name, grouped
  * clips select and drag together (a second click goes in to one clip), and Shift+E, Ctrl+G and the Inspector's Color Label are one
  * entry each. Set KINETIC_SHOTS_DIR to save clip-states.png (the lanes) and inspector-clip-section.png
@@ -122,7 +124,7 @@ describe("clip states on the Timeline", () => {
     }
   });
 
-  it("hatches and dims an off clip, its tint kept and its name still 4.5:1, on the hatch lines too", async () => {
+  it("hatches an off clip, its tint kept whole and its name dimmer, still 4.5:1 on the hatch lines too (pick B)", async () => {
     const a = await open();
     for (const l of LABELS) {
       const sel = body(`off-${l}`);
@@ -133,8 +135,12 @@ describe("clip states on the Timeline", () => {
         l,
       ).toMatch(/repeating-linear-gradient/);
       const bg = await rgbOf(a, sel, "backgroundColor");
-      expect(lum(bg), l).toBeLessThan(lum(await rgbOf(a, body(`on-${l}`), "backgroundColor")));
+      // the colour label's full tint, the same as on
+      expect(bg, l).toEqual(await rgbOf(a, body(`on-${l}`), "backgroundColor"));
       const name = await rgbOf(a, `${sel} .k-tlclip-name`, "color");
+      // a dimmer name than an on clip's
+      const onName = await rgbOf(a, `${body(`on-${l}`)} .k-tlclip-name`, "color");
+      expect(lum(name), l).toBeLessThan(lum(onName));
       expect(contrast(name, bg), l).toBeGreaterThanOrEqual(4.5);
       // where a hatch line crosses the name too
       const line = (await a.ui(`(${ON_LINE})(${JSON.stringify(sel)})`)) as number[];
@@ -152,6 +158,49 @@ describe("clip states on the Timeline", () => {
         };
       writeFileSync(join(SHOTS, "clip-states.png"), await a.capture(r));
     }
+  });
+
+  it("every clip keeps the group badge's slot; only a clip of a 2+ group shows it (pick B)", async () => {
+    const a = await open();
+    const facts = (await a.ui(`[...document.querySelectorAll('${TL} [data-clip]')].map((e) => {
+      const name = e.querySelector('.k-tlclip-name').getBoundingClientRect();
+      const slot = e.querySelector('.k-tlclip-group').getBoundingClientRect();
+      return { id: e.dataset.clip, nameW: name.width, slotX: slot.x - e.getBoundingClientRect().x,
+        slotW: slot.width, badge: !!e.querySelector('.k-tlclip-group svg') };
+    })`)) as { id: string; nameW: number; slotX: number; slotW: number; badge: boolean }[];
+    const by = new Map(facts.map((f) => [f.id, f]));
+    // the badge: on the pair's clips only (not a lone or plain clip)
+    expect(
+      facts
+        .filter((f) => f.badge)
+        .map((f) => f.id)
+        .sort(),
+    ).toEqual(["g1", "g2"]);
+    // the slot is there on every clip, in the same place and size whether filled or not
+    for (const f of facts) expect(f.slotW, f.id).toBeGreaterThan(0);
+    expect(by.get("g1")?.slotX).toBe(by.get("lone")?.slotX);
+    expect(by.get("g1")?.nameW).toBe(by.get("lone")?.nameW);
+  });
+
+  it("pointing at a grouped clip rings its group's other clips, only while pointed at (pick B)", async () => {
+    const a = await open();
+    const ringed = `[...document.querySelectorAll('${TL} .k-tlclip--mate')].map((e) => e.dataset.clip)`;
+    expect(await a.ui(ringed)).toEqual([]);
+    const at =
+      (await a.ui(`(() => { const r = document.querySelector('${body("g1")}').getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`)) as { x: number; y: number };
+    const zoom = await a.zoom();
+    a.input({ type: "mouseMove", x: Math.round(at.x * zoom), y: Math.round(at.y * zoom) });
+    await a.waitFor(`${ringed}.join() === "g2"`, { label: "g2 ringed" });
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('${body("g2")}')).boxShadow`),
+    ).not.toBe("none");
+    // the pointer on a lone clip rings nothing; nothing stays ringed
+    const lone =
+      (await a.ui(`(() => { const r = document.querySelector('${body("lone")}').getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`)) as { x: number; y: number };
+    a.input({ type: "mouseMove", x: Math.round(lone.x * zoom), y: Math.round(lone.y * zoom) });
+    await a.waitFor(`${ringed}.length === 0`, { label: "no ring" });
   });
 
   it("cuts a long name with an ellipsis in its fixed label; the whole name is its accessible name", async () => {

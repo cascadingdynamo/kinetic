@@ -14,7 +14,8 @@ export const removeClip: Operation<RemoveClipPayload> = {
   about: {
     summary:
       "Removes a clip and the checks muted for it. Undo puts both back, at the same place, with the same ids.",
-    whenToUse: "To take a clip out. To hide it but keep it use setClipMeta with enabled false.",
+    whenToUse:
+      "To take a clip out. To hide it but keep it use setClipMeta with enabled false. To delete and close the gap (a ripple delete), send one batch: removeClip, then moveClips of the later clips on its track (and the clips grouped with them) by minus its duration.",
     verify: { kind: "frames", why: "Render the frames the clip covered." },
     fields: { clip: "The id of the clip to remove." },
     example: { clip: "box" },

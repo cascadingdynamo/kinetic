@@ -244,7 +244,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.preview.playRange.title",
     applies: "live",
     agent: "allowed",
-    since: "0.26.0",
+    since: "0.27.0",
   }),
   defineSetting({
     // the soloed tracks of this project on this computer; no row (json): the Timeline's Solo

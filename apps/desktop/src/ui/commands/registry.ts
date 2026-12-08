@@ -777,6 +777,9 @@ type Target = {
   isContentEditable?: boolean;
   getAttribute?: (n: string) => string | null;
   closest?: (s: string) => unknown;
+  scrollHeight?: number;
+  clientHeight?: number;
+  ownerDocument?: { defaultView: Pick<Window, "getComputedStyle"> | null } | null;
 } | null;
 
 /** Input types the user types into: Space and Enter (and every other key but Esc) are typing.
@@ -843,7 +846,7 @@ function isControl(t: unknown): boolean {
   return role != null && CONTROL_ROLES.has(role);
 }
 
-/** Keys a focused native range or select moves itself with. */
+/** Keys a focused native range or select moves itself with (a scroll region: `SCROLL_KEYS`). */
 const NAV_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
@@ -854,10 +857,30 @@ const NAV_KEYS = new Set([
   "PageUp",
   "PageDown",
 ]);
-function ownsNavKeys(t: unknown): boolean {
+/** The keys a vertical scroll region (the Output log, a list) scrolls itself with. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+function ownsNavKeys(t: unknown, key: string): boolean {
   const el = t as Target;
   if (!el) return false;
-  return el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range");
+  if (el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range")) return true;
+  return SCROLL_KEYS.has(key) && scrollsVertically(el);
+}
+
+/**
+ * Whether a focused element is a vertical scroll region: a log (`role="log"`), or a box that
+ * scrolls on y and holds more than it shows. Its own keys scroll it (WCAG 2.1.1), as Chromium
+ * makes such a box keyboard-focusable; a focused control inside one (a clip in the Timeline's
+ * lanes) is not the region, so its shortcuts stay. Left and Right stay frame steps everywhere.
+ */
+function scrollsVertically(el: NonNullable<Target>): boolean {
+  if (typeof el.getAttribute === "function" && el.getAttribute("role") === "log") return true;
+  if (!(el.scrollHeight !== undefined && el.clientHeight !== undefined)) return false;
+  if (el.scrollHeight <= el.clientHeight) return false;
+  // the element's own window (a pop-out's element is styled there, ADR 0016)
+  const view = el.ownerDocument?.defaultView;
+  if (!view) return false;
+  const y = view.getComputedStyle(el as unknown as Element).overflowY;
+  return y === "auto" || y === "scroll";
 }
 
 /** A select picks an option from a typed letter (type-ahead), so plain printable keys are its own. */
@@ -881,7 +904,9 @@ function insideDialog(t: unknown): boolean {
  * - Space and Enter go to a focused control only when the keyboard put the focus there and the
  *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
  * - Keys typed into a text field (or a date or time field) are left alone (except Esc); a focused
- *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
+ *   native range or select keeps its arrows and paging keys, a focused vertical scroll region
+ *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
+ *   type-ahead letters.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -898,7 +923,7 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       if (plain && (e.key === " " || e.key === "Enter")) {
         // The control presses itself; running a shortcut as well would act twice.
         if (isControl(e.target) && focusedByKeyboard(e.target)) return;
-      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target)) return;
+      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target, e.key)) return;
       else if (ownsTypeAhead(e.target, e)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }

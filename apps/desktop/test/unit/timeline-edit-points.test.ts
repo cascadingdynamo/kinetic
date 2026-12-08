@@ -25,11 +25,27 @@ describe("edit points", () => {
     expect(editPoint(m, 100, -1, 299)).toBe(90);
   });
 
-  it("none past the ends: no edge after the last, before the first, or past the last frame", () => {
+  it("none past the ends: no edge after the last or before the first", () => {
     expect(editPoint(m, 210, 1, 299)).toBeNull();
     expect(editPoint(m, 0, -1, 299)).toBeNull();
-    // the frame after the last clip is past a project 205 frames long: not an edit point
-    expect(editPoint(m, 200, 1, 204)).toBeNull();
+  });
+
+  it("the end of the last clip is reached, on the project's last frame (M3)", () => {
+    // e ends at 210: the project is 210 frames long, its last frame 209
+    expect(editPoint(m, 200, 1, 209)).toBe(209);
+    expect(editPoint(m, 209, 1, 209)).toBeNull();
+    // an edge past a shorter project's end lands on its last frame, once
+    expect(editPoint(m, 110, 1, 204)).toBe(200);
+    expect(editPoint(m, 200, 1, 204)).toBe(204);
+    expect(editPoint(m, 204, -1, 204)).toBe(200);
+  });
+
+  it("an off clip's edges count, as in other editors (M8): it still sits on the lane", () => {
+    const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    for (const t of doc.tracks) for (const c of t.clips) if (c.id === "d") c.enabled = false;
+    const off = buildTimeline(doc as never);
+    expect(editPoint(off, 30, 1, 299)).toBe(40);
+    expect(editPoint(off, 45, 1, 299)).toBe(50);
   });
 });
 

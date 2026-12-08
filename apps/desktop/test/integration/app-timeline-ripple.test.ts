@@ -36,6 +36,26 @@ const PROJECT = timelineProject([
   { id: "over", name: "Over", kind: "visual", clips: [rect("d", 70, 10)] },
 ]);
 
+/** PROJECT with c grouped with y on a locked track, Held (y 70–80). */
+const LOCKED = timelineProject([
+  {
+    id: "main",
+    name: "Main",
+    kind: "visual",
+    clips: [rect("a", 0, 30), rect("b", 30, 30), { ...rect("c", 60, 30), group: "g" }],
+  },
+  {
+    id: "held",
+    name: "Held",
+    kind: "visual",
+    locked: true,
+    clips: [{ ...rect("y", 70, 10), group: "g" }],
+  },
+]);
+
+const ENTRIES = "window.__kineticTest.history.entries().length";
+const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
+
 const { project, openTimeline } = timelineWindows();
 const undo = (a: AppHarness) =>
   a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
@@ -75,7 +95,51 @@ describe("ripple edits", () => {
   });
 });
 
+describe("a ripple a lock refuses (I3)", () => {
+  it("Shift+Delete whose follower sits on a locked track: one toast naming the lock, no entry", async () => {
+    const dir = project(LOCKED);
+    const a = await openTimeline(dir);
+    await a.whenSettled();
+    const before = readFileSync(join(dir, "project.json"), "utf8");
+    const n0 = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    press(a, "Delete", ["shift"]);
+    await a.waitFor(`${BAD_TOASTS}.length > 0`);
+    await a.whenSettled();
+    const toasts = (await a.ui(BAD_TOASTS)) as string[];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/track “Held” is locked/);
+    expect(toasts[0]).toMatch(/Turn off “Lock Track” on “Held”/);
+    expect(toasts[0]).not.toMatch(/See Output/);
+    // refused whole: b still there, nothing moved, no entry, the file untouched
+    expect(await a.ui(`${DOC}.tracks[0].clips.map((c) => c.id + c.from).join()`)).toBe(
+      "a0,b30,c60",
+    );
+    expect(await a.ui(ENTRIES)).toBe(n0);
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+  });
+});
+
 describe("edit points", () => {
+  it("a focused Output log keeps ArrowDown: it scrolls, the playhead stays (I1)", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await frame(a, 0);
+    await a.ui(
+      "(Array.from({ length: 120 }, (_, i) => window.__kineticTest.appendOutput('line ' + i)), 0)",
+    );
+    await a.ui("window.__kineticLayout.showPanel('output'), 0");
+    const log = "document.querySelector('.k-output-scroll')";
+    await a.waitFor(`!!${log} && ${log}.scrollHeight > ${log}.clientHeight`, {
+      label: "the Output log scrolls",
+    });
+    await a.ui(`(${log}.scrollTop = 0, ${log}.focus(), 0)`);
+    await a.waitFor(`document.activeElement === ${log} && ${log}.scrollTop === 0`);
+    press(a, "ArrowDown");
+    await a.waitFor(`${log}.scrollTop > 0`, { label: "ArrowDown scrolled the log" });
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(0);
+  });
+
   it("ArrowDown and ArrowUp walk the clip edges on every track", async () => {
     const a = await openTimeline(project(PROJECT));
     await frame(a, 0);
@@ -112,6 +176,27 @@ describe("the play range", () => {
     await a.waitFor(
       `document.querySelectorAll('[role="slider"][aria-label="In Point"]').length === 2`,
     );
+    await frame(a, 35); // the playhead away from the brackets
+    await a.settle();
+    // each bracket's pointer target is at least 24 × 24 px (WCAG 2.5.8): the kit's grab area
+    // reaches past the drawn bracket; probed at the target's edges, not its drawn box
+    const hits =
+      (await a.ui(`[...document.querySelectorAll('${TL} [role="slider"][aria-label$="Point"]')].map((h) => {
+      const r = h.getBoundingClientRect();
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      const on = (x, y) => { const at = document.elementFromPoint(x, y); return at === h || h.contains(at); };
+      let left = 0; while (on(cx - left - 1, cy) && left < 40) left++;
+      let right = 0; while (on(cx + right + 1, cy) && right < 40) right++;
+      let up = 0; while (on(cx, cy - up - 1) && up < 40) up++;
+      let down = 0; while (on(cx, cy + down + 1) && down < 40) down++;
+      return { w: left + right + 1, h: up + down + 1 };
+    })`)) as { w: number; h: number }[];
+    expect(hits).toHaveLength(2);
+    for (const hit of hits) {
+      expect(hit.w).toBeGreaterThanOrEqual(24);
+      expect(hit.h).toBeGreaterThanOrEqual(24);
+    }
     await a.whenSettled();
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [RANGE]: { in: 20, out: 50 },

@@ -36,6 +36,7 @@ import {
   InfoIcon,
   KeyframeIcon,
   LayoutIcon,
+  LinkIcon,
   LockIcon,
   LoopIcon,
   MagnetIcon,
@@ -879,10 +880,12 @@ export function KitShowcase({
                 y={0}
                 selected={false}
                 enabled={false}
+                grouped
                 keys={[]}
                 onSelect={() => {}}
               />
-              {/* colour labels (Task 37): a tint of the body; off keeps it under the hatch */}
+              {/* colour labels (Task 37): a tint of the body; off keeps it whole under the hatch.
+                  Grouped (pick B): the link badge; Outro rings as the pointed-at Logo's mate */}
               <TimelineClip
                 id="lower-third"
                 name={u("Lower third")}
@@ -906,6 +909,8 @@ export function KitShowcase({
                 selected={false}
                 enabled={false}
                 tint="teal"
+                grouped
+                mate
                 keys={[]}
                 onSelect={() => {}}
               />
@@ -1236,6 +1241,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="SpeakerOffIcon">
             <SpeakerOffIcon />
+          </Tile>
+          <Tile name="LinkIcon">
+            <LinkIcon />
           </Tile>
           <Tile name="SoloIcon">
             <SoloIcon />

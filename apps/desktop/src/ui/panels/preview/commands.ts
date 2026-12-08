@@ -6,7 +6,7 @@ import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
-import { canPlay, useStore } from "../../store.js";
+import { canPlay, setPlayRangeSource, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
 import { activeRange, playRangeCommands } from "../play-range.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
@@ -28,17 +28,10 @@ function second(): number {
   return Math.max(1, Math.round(s().project?.fps ?? 30));
 }
 
+/** Play or Pause; where Play starts (outside the play range, from the end) is the store's one
+    rule, `playStartFrame`, shared with the shuttle keys. */
 export function togglePlayback(): void {
-  const st = s();
-  // Play from the end starts again from the beginning (unless looping, which wraps anyway); with
-  // a play range (Task 38), its ends stand for the project's, and Play from outside it starts at
-  // its in point
-  const r = activeRange();
-  const lo = r?.in ?? 0;
-  const hi = r?.out ?? last();
-  const f = st.playback.frame;
-  if (!st.playback.playing && (f < lo || f > hi || (!st.playback.loop && f >= hi))) st.setFrame(lo);
-  st.togglePlay();
+  s().togglePlay();
 }
 
 export function registerPlaybackCommands(): () => void {
@@ -274,7 +267,10 @@ export function registerPlaybackCommands(): () => void {
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
   const offSafeZones = registerSafeZoneCommands();
+  // playback starts inside the play range (Play, the shuttle keys, Loop: `playStartFrame`)
+  const offRange = setPlayRangeSource(activeRange);
   return () => {
+    offRange();
     offSafeZones();
     for (const off of offs) off();
     offValues();

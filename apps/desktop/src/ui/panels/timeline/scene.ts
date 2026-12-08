@@ -52,6 +52,8 @@ export interface DrawnClip {
   readonly enabled: boolean;
   /** In a group (it selects and moves with the group's other clips). */
   readonly grouped: boolean;
+  /** Its group's id, while the group has two or more clips (pointing at it rings the others). */
+  readonly group?: string;
   readonly selected: boolean;
   /** On a locked track. */
   readonly locked: boolean;
@@ -149,6 +151,8 @@ export function timelineScene(o: SceneInput): Scene {
       keys.push({ frame: k.frame, x: inside });
     }
     const t = model.tracks[c.track];
+    // a group of one (its other clips deleted) is not called grouped
+    const grouped = groupOf(model, c.id).length > 1;
     clips.push({
       id: c.id,
       name: c.name,
@@ -157,8 +161,8 @@ export function timelineScene(o: SceneInput): Scene {
       end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
-      // a group of one (its other clips deleted) is not called grouped
-      grouped: groupOf(model, c.id).length > 1,
+      grouped,
+      ...(grouped && c.group !== undefined ? { group: c.group } : {}),
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,
@@ -169,4 +173,16 @@ export function timelineScene(o: SceneInput): Scene {
     });
   }
   return { lanes, clips, height: layout.height };
+}
+
+/** The clips the pointer's clip `pointed` rings (owner pick, Task 37 step 0c): its group's other
+    clips, so several groups that look alike tell apart while pointed at. None for a clip in no
+    group, or no clip. */
+export function matesOf(
+  clips: readonly { readonly id: string; readonly group?: string | undefined }[],
+  pointed: string | null,
+): ReadonlySet<string> {
+  const group = pointed === null ? undefined : clips.find((c) => c.id === pointed)?.group;
+  if (group === undefined) return new Set();
+  return new Set(clips.filter((c) => c.group === group && c.id !== pointed).map((c) => c.id));
 }

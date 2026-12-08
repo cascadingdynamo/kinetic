@@ -43,4 +43,22 @@ describe("the kit TimelineClip", () => {
     expect(s).toContain('<span class="k-tlclip-name">A long clip name that the label cuts</span>');
     expect(s).toContain('aria-label="A long clip name that the label cuts, Main, 0 to 30"');
   });
+
+  it("every clip reserves the group badge's slot after its name; only a grouped one fills it", () => {
+    const slot = /<span class="k-tlclip-group"[^>]*>(.*?)<\/span><\/span>/;
+    const plain = html({});
+    const grouped = html({ grouped: true });
+    // the slot is there either way (nothing shifts when a clip joins a group)
+    expect(plain).toMatch(/class="k-tlclip-group"/);
+    expect(grouped).toMatch(/class="k-tlclip-group"/);
+    expect(slot.exec(plain)?.[1] ?? "").toBe("");
+    expect(grouped).toMatch(/class="k-tlclip-group"[^>]*><svg/);
+    // a picture: the accessible name says Grouped (clipLabel), so the badge is hidden from it
+    expect(grouped).toMatch(/class="k-tlclip-group" aria-hidden="true"/);
+  });
+
+  it("a mate of the pointed-at clip is ringed; nothing else is", () => {
+    expect(classOf(html({ mate: true })).split(" ")).toContain("k-tlclip--mate");
+    expect(classOf(html({}))).not.toMatch(/mate/);
+  });
 });

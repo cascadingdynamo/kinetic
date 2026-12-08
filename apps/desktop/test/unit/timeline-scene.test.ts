@@ -10,6 +10,7 @@ import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
 import {
   KEY_HALF_PX,
+  matesOf,
   OVERSCAN_PX,
   TIMELINE_DIMS,
   timelineScene,
@@ -70,6 +71,23 @@ describe("the Timeline's scene", () => {
     expect(b?.id).toBe(doc.tracks[0]?.clips[1]?.id);
     expect(b).toMatchObject({ enabled: true, grouped: false });
     expect(b?.label).toBeUndefined();
+    // the group's id, for pointing at one clip to ring the others: only a real group's
+    expect(s.clips.find((c) => c.id === "a")?.group).toBe("g");
+    expect(b?.group).toBeUndefined();
+  });
+
+  it("pointing at a grouped clip rings its group's other clips, not itself or other groups", () => {
+    const clips = [
+      { id: "a", group: "g" },
+      { id: "b", group: "g" },
+      { id: "c", group: "g" },
+      { id: "d", group: "h" },
+      { id: "e" },
+    ];
+    expect([...matesOf(clips, "a")].sort()).toEqual(["b", "c"]);
+    expect(matesOf(clips, "e").size).toBe(0);
+    expect(matesOf(clips, null).size).toBe(0);
+    expect(matesOf(clips, "gone").size).toBe(0);
   });
 
   it("draws a clip's diamonds from its own left", () => {

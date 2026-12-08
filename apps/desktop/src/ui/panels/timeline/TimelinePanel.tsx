@@ -77,7 +77,7 @@ import { frameX, lineX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
-import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import { type DrawnClip, type DrawnLane, matesOf, TIMELINE_DIMS, timelineScene } from "./scene.js";
 import { setTrackFlag } from "./track-toggles.js";
 import { useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
@@ -221,6 +221,9 @@ function TimelineBody() {
   // one function for every clip and every render, so a memoised clip stays as it was
   const modelRef = useRef(model);
   modelRef.current = model;
+  // the clip the pointer is on: its group's other clips are ringed (owner pick B), hover only
+  const [pointed, setPointed] = useState<string | null>(null);
+  const mates = useMemo(() => matesOf(scene.clips, pointed), [scene.clips, pointed]);
   const onClipKey = useCallback((id: string, keys: { shift: boolean; ctrl: boolean }) => {
     const m = modelRef.current.clips.get(id);
     const track = m ? modelRef.current.tracks[m.track]?.id : undefined;
@@ -298,7 +301,15 @@ function TimelineBody() {
             ))}
             {!empty && <EndLine view={view} frames={length} />}
             {scene.clips.map((c) => (
-              <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
+              <Clip
+                key={c.id}
+                clip={c}
+                fps={fps}
+                format={format}
+                onSelect={onClipKey}
+                mate={mates.has(c.id)}
+                onHover={setPointed}
+              />
             ))}
             <PlayheadLine view={view} />
             {/* T3 A: an outline where the pointer asked, if it landed elsewhere; the snap line */}
@@ -342,7 +353,7 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
   const format = useTimeFormat();
   const scrub = usePlayheadScrub(p.fps, format);
   // the play range's brackets (Task 38), while one is set
-  const range = useRangeBrackets();
+  const range = useRangeBrackets(scrub);
   const shown = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
   return (
     <Scrubber
@@ -399,11 +410,15 @@ const Clip = memo(function Clip({
   fps,
   format,
   onSelect,
+  mate,
+  onHover,
 }: {
   clip: DrawnClip;
   fps: number;
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
+  mate: boolean;
+  onHover: (id: string | null) => void;
 }) {
   const now = useStore((s) =>
     c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
@@ -433,6 +448,9 @@ const Clip = memo(function Clip({
       selected={c.selected}
       enabled={c.enabled}
       tint={c.label}
+      grouped={c.grouped}
+      mate={mate}
+      onHover={onHover}
       keys={c.keys}
       now={now}
       onSelect={onSelect}

@@ -6,7 +6,7 @@
  * - Per track: the clips after a cut on the same track move by what was cut (a removed clip's
  *   length; a trim's change). Several cuts on one track add up for the clips after them all.
  * - Groups (#11): a moved clip takes its group with it, on any track, so a linked sound keeps in
- *   step. A group moves by its member's largest move.
+ *   step. A group moves by its member's largest move; a clip a trim cuts keeps its own move.
  * - Nothing here checks a lock (#309's one lock rule): a ripple that would remove, trim or move a
  *   clip on a locked track is sent whole, and the operations refuse it whole, the lock the cause.
  * - The order keeps every call legal on its own: what makes room (removals, shortening trims)
@@ -33,8 +33,14 @@ function after(
     if (x.from >= at && x !== c && !skip.has(x.id)) moves.set(x.id, (moves.get(x.id) ?? 0) + by);
 }
 
-/** Every clip's move once its group joins it: a group moves by its member's largest move. */
-function withGroups(m: TimelineModel, own: Moves, skip: ReadonlySet<string>): Moves {
+/** Every clip's move once its group joins it: a group moves by its member's largest move, but a
+    clip that is itself cut (`cut`) keeps its own, so a trimmed start keeps its place (M5). */
+function withGroups(
+  m: TimelineModel,
+  own: Moves,
+  skip: ReadonlySet<string>,
+  cut: ReadonlySet<string> = skip,
+): Moves {
   const out: Moves = new Map();
   for (const id of own.keys()) {
     if (out.has(id)) continue;
@@ -44,7 +50,7 @@ function withGroups(m: TimelineModel, own: Moves, skip: ReadonlySet<string>): Mo
       const b = own.get(x) ?? 0;
       if (Math.abs(b) > Math.abs(by)) by = b;
     }
-    for (const x of members) out.set(x, by);
+    for (const x of members) out.set(x, cut.has(x) ? (own.get(x) ?? 0) : by);
   }
   return out;
 }
@@ -114,7 +120,7 @@ export function rippleTrimCalls(
     after(m, c, c.end, by, own, none);
     if (edge === "start") own.set(c.id, (own.get(c.id) ?? 0) + by);
   }
-  const moves = withGroups(m, own, none);
+  const moves = withGroups(m, own, none, new Set(cut.map((c) => c.id)));
   const trim = (c: ClipBox, to: number): OperationCall => ({
     type: "trimClip",
     payload: { clip: c.id, edge, frame: to },

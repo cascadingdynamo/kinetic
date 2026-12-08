@@ -370,6 +370,16 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Grouped (a clip in a group of two or more, #11): two links of a chain. */
+export function LinkIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M7 9.5a2.5 2.5 0 0 0 3.5 0l2-2a2.5 2.5 0 0 0-3.5-3.5l-.75.75" />
+      <path d="M9 6.5a2.5 2.5 0 0 0-3.5 0l-2 2a2.5 2.5 0 0 0 3.5 3.5l.75-.75" />
+    </Svg>
+  );
+}
+
 /** Shown (a track drawn; Hide Track while off): an eye. */
 export function EyeIcon({ size }: IconProps) {
   return (

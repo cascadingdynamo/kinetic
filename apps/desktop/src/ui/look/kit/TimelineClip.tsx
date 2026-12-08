@@ -6,7 +6,10 @@
  * meets, not all of them. Selected: an accent ring inside the box (one rule for one
  * clip or many; the clip's own body and its diamonds stay readable). A colour label (`tint`, one of
  * the `--k-label-*` hues) is a quiet tint of the whole body, never a stripe or a border. Off
- * (`enabled` false): hatched and dimmed, its tint kept under the hatch.
+ * (`enabled` false, owner pick B): its tint kept whole, a strong hatch over it and a dimmer name.
+ * Grouped (owner pick B): a link badge after the name, in a slot every clip keeps (nothing moves
+ * when a clip joins a group); the pointer on a grouped clip rings its group's other clips
+ * (`mate`, the caller's: `onHover` says which clip the pointer is on), hover only.
  *
  * Its place is the caller's numbers, in pixels: `x` and `w` along the lane, `y` its lane's top
  * (the Timeline's scene, `panels/timeline/scene.ts`); they reach the CSS as custom properties,
@@ -20,7 +23,7 @@
  * accessible name.
  */
 import { type CSSProperties, memo } from "react";
-import { KeyframeIcon } from "../icons.js";
+import { KeyframeIcon, LinkIcon } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
@@ -46,6 +49,13 @@ export interface TimelineClipProps {
   nameX?: number;
   selected: boolean;
   enabled: boolean;
+  /** In a group of two or more: the link badge shows in its slot. */
+  grouped?: boolean;
+  /** Another clip of the pointed-at clip's group: ringed while the pointer is there. */
+  mate?: boolean;
+  /** The pointer came onto this clip (its id) or left it (null). Keep it the same function
+      between renders, or every clip draws again. */
+  onHover?: (id: string | null) => void;
   /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
   tint?: string | undefined;
   keys: readonly TimelineClipKey[];
@@ -70,12 +80,17 @@ export const TimelineClip = memo(function TimelineClip({
   keys,
   now = null,
   onSelect,
+  grouped = false,
+  mate = false,
+  onHover,
 }: TimelineClipProps) {
-  const cls = `k-tlclip${selected ? " k-tlclip--selected" : ""}${enabled ? "" : " k-tlclip--off"}${tint ? ` k-tlclip--tint-${tint}` : ""}`;
+  const cls = `k-tlclip${selected ? " k-tlclip--selected" : ""}${enabled ? "" : " k-tlclip--off"}${tint ? ` k-tlclip--tint-${tint}` : ""}${mate ? " k-tlclip--mate" : ""}`;
   return (
     <div
       className={cls}
       data-clip={id}
+      onPointerEnter={onHover ? () => onHover(id) : undefined}
+      onPointerLeave={onHover ? () => onHover(null) : undefined}
       style={
         {
           "--k-tlclip-x": x,
@@ -96,7 +111,12 @@ export const TimelineClip = memo(function TimelineClip({
             if (e.detail === 0) onSelect(id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
           }}
         >
-          <span className="k-tlclip-name">{name}</span>
+          <span className="k-tlclip-title">
+            <span className="k-tlclip-name">{name}</span>
+            <span className="k-tlclip-group" aria-hidden="true">
+              {grouped && <LinkIcon size="xs" />}
+            </span>
+          </span>
           {keys.length > 0 && (
             <span className="k-tlclip-keys" aria-hidden="true">
               {keys.map((k) => (

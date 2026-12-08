@@ -1851,32 +1851,48 @@ textarea {
 .k-tlclip--tint-gray {
   --k-tlclip-hue: var(--k-label-gray);
 }
-/* off: dimmed (the body sunk toward the panel, its tint kept) and hatched; the name a step down
+/* off (owner pick B): the tint kept whole, a strong hatch over it, the name a step down
    (--k-tlclip-off-name: 4.5:1 on the hatch lines too), the keys --k-dim */
 .k-tlclip--off .k-tlclip-body,
 .k-tlclip--off .k-tlclip-body:hover {
   color: var(--k-dim);
-  background-color: color-mix(
-    in oklab,
-    var(--k-tlclip-fill) var(--k-tlclip-off-strength),
-    var(--k-panel)
-  );
   background-image: var(--k-tlclip-hatch);
 }
 .k-tlclip--off .k-tlclip-name {
   color: var(--k-tlclip-off-name);
 }
-.k-tlclip-name {
+/* the name's fixed-width label, then the group badge's slot, which every clip keeps (owner
+   pick B): a clip that joins a group shows the badge and nothing moves */
+.k-tlclip-title {
   position: absolute;
   top: var(--k-tlclip-name-top);
   left: calc(var(--k-tlclip-pad) + var(--k-tlclip-name-x, 0) * var(--k-geom-px));
-  width: var(--k-tlclip-name-w);
+  display: flex;
+  align-items: center;
+  gap: var(--k-tlclip-group-gap);
   max-width: calc(100% - var(--k-tlclip-pad) - var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  height: var(--k-tlclip-name-line);
+}
+.k-tlclip-name {
+  flex: 0 1 var(--k-tlclip-name-w);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--k-text-xs);
   line-height: var(--k-tlclip-name-line);
+}
+.k-tlclip-group {
+  display: flex;
+  flex: none;
+  width: var(--k-icon-xs);
+  height: var(--k-icon-xs);
+  color: var(--k-dim);
+}
+/* pointing at a grouped clip rings its group's other clips (hover only, never a lasting state);
+   a selected mate keeps the selection's ring */
+.k-tlclip--mate:not(.k-tlclip--selected) .k-tlclip-body {
+  box-shadow: var(--k-shadow-tlclip-mate);
 }
 .k-tlclip-keys {
   position: absolute;

@@ -141,7 +141,7 @@ export function ScrubBar() {
   const fps = project?.fps ?? 30;
   const scrub = usePlayheadScrub(fps, format);
   // the play range's brackets (Task 38), while one is set
-  const range = useRangeBrackets();
+  const range = useRangeBrackets(scrub);
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber

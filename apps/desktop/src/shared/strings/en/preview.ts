@@ -208,7 +208,7 @@ export const preview = {
   "command.playback.setIn.does": {
     text: "Starts the play range at the playhead",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Mark In.",
+    note: "The line under the command palette's list: what Enter does on Mark In. A range is at least two frames, so on the project's last frame the in point goes one frame before it (the ruler's bracket shows where).",
   },
   "command.playback.setOut": {
     text: "Mark Out",

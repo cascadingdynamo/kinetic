@@ -5,8 +5,10 @@
  */
 import type { TimelineModel } from "./model.js";
 
-/** The nearest edit point after `frame` (`dir` 1) or before it (-1), at most `last` (the
-    project's last frame); null when there is none. */
+/** The nearest edit point after `frame` (`dir` 1) or before it (-1); null when there is none.
+    An edge past the project's last frame (the frame after the last clip, `last` + 1) stands on
+    `last`, so Next Edit Point reaches the end (M3). An off clip's edges count too: it still sits
+    on its lane, as in other editors (M8). */
 export function editPoint(
   m: TimelineModel,
   frame: number,
@@ -15,9 +17,10 @@ export function editPoint(
 ): number | null {
   let found: number | null = null;
   for (const e of m.edges) {
-    if (e.frame > last) break;
-    if (dir === 1 && e.frame > frame) return e.frame;
-    if (dir === -1 && e.frame < frame) found = e.frame;
+    const at = Math.min(e.frame, last);
+    if (dir === 1 && at > frame) return at;
+    if (dir === -1 && at < frame) found = at;
+    if (e.frame >= last) break;
   }
   return found;
 }

@@ -288,7 +288,7 @@ describe("the core settings", () => {
         {
           "kinetic.editing.timeFormat": "0.11.0",
           "kinetic.appearance.paletteRows": "0.19.0",
-          "kinetic.preview.playRange": "0.26.0",
+          "kinetic.preview.playRange": "0.27.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [

@@ -1,8 +1,9 @@
 /**
  * The play range (plan Task 38, #46): an in point and an out point the Preview plays or loops
- * inside, as After Effects' work area does. While it is set, Play starts at its in point from
- * outside it (or from its out point, not looping), playback stops at its out point, and Loop wraps
- * inside it (`nextFrame`'s `range`). The Timeline's ruler and the Preview's scrub bar show it as
+ * inside, as After Effects' work area does. While it is set, Play and the shuttle keys start
+ * inside it (the store's one rule, `playStartFrame`: from outside it, at the end playback heads
+ * away from), playback stops at its out point, and Loop wraps inside it (`nextFrame`'s `range`).
+ * The Timeline's ruler and the Preview's scrub bar show it as
  * brackets with the outside dimmed (the kit Scrubber), and a bracket's drag sets it.
  *
  * It is view state, project-local (`kinetic.preview.playRange`, `.kinetic/prefs.json`): this
@@ -13,11 +14,14 @@
  * Commands (Playback): Mark In (I) and Mark Out (O) at the playhead, Clear Play Range
  * (Alt+X, only while a range is set): the names video editors use.
  */
+
+import { useState } from "react";
 import { PLAY_RANGE_ID } from "../../shared/settings/core.js";
 import { t } from "../../shared/strings/index.js";
 import type { Command } from "../commands/registry.js";
 import type { ScrubberProps } from "../look/kit/Scrubber.js";
-import { getValue, setValue } from "../settings/registry.js";
+import { saveSetting } from "../settings/feedback.js";
+import { getValue, listSettings } from "../settings/registry.js";
 import { useSetting } from "../settings/use-setting.js";
 import { useStore } from "../store.js";
 
@@ -40,7 +44,9 @@ export function rangeOf(v: unknown, last: number): PlayRange | null {
 }
 
 /** The range with its in point at `frame`: the out point kept, or the last frame when there is
-    none or it isn't after `frame`. Null when the project has fewer than two frames. */
+    none or it isn't after `frame`. Null when the project has fewer than two frames. A range is
+    at least two frames, so I on the last frame puts the in point one frame before it (M4: kept,
+    said in the string's note; the ruler's bracket shows where it went). */
 export function withIn(r: PlayRange | null, frame: number, last: number): PlayRange | null {
   if (last < 1) return null;
   const at = Math.min(Math.max(0, Math.round(frame)), last - 1);
@@ -70,22 +76,71 @@ export function usePlayRange(): PlayRange | null {
   return rangeOf(stored, Math.max(0, length - 1));
 }
 
-/** The range as a time ruler's brackets (the kit Scrubber's in and out), a bracket's drag
-    setting it; nothing while no range is set (no brackets). */
-export function useRangeBrackets(): Pick<ScrubberProps, "inPoint" | "outPoint" | "onRangeChange"> {
-  const r = usePlayRange();
-  return r
-    ? {
-        inPoint: r.in,
-        outPoint: r.out,
-        onRangeChange: (a, b) => void setPlayRange({ in: a, out: b }),
-      }
-    : {};
+/**
+ * A bracket drag as one gesture (M1: one write per gesture, as the clip drags): each step shows
+ * the range live (`show`), the release writes it once (`write`); Esc (the kit gives the start
+ * value back, then ends uncommitted) writes nothing. A change outside a drag (a key on a focused
+ * bracket) writes at once. The Scrubber's gesture is shared with the playhead's drag, so a
+ * gesture that moved no bracket writes nothing.
+ */
+export function rangeGesture(
+  show: (r: PlayRange | null) => void,
+  write: (r: PlayRange) => void,
+): { start: () => void; change: (a: number, b: number) => void; end: (ok: boolean) => void } {
+  let dragging = false;
+  let live: PlayRange | null = null;
+  return {
+    start: () => {
+      dragging = true;
+      live = null;
+    },
+    change: (a, b) => {
+      if (!dragging) return write({ in: a, out: b });
+      live = { in: a, out: b };
+      show(live);
+    },
+    end: (ok) => {
+      const r = live;
+      dragging = false;
+      live = null;
+      if (r && ok) write(r);
+      if (r) show(null);
+    },
+  };
 }
 
-/** Sets (or clears, null) the range. Remembering it is view state: a failed write only logs. */
+/** The range as a time ruler's brackets (the kit Scrubber's in and out), a bracket's drag
+    setting it (`rangeGesture`); nothing while no range is set (no brackets). `scrub`: the
+    playhead's own gesture handlers, which share the Scrubber's gesture. */
+export function useRangeBrackets(
+  scrub: Pick<ScrubberProps, "onGestureStart" | "onGestureEnd">,
+): Pick<
+  ScrubberProps,
+  "inPoint" | "outPoint" | "onRangeChange" | "onGestureStart" | "onGestureEnd"
+> {
+  const stored = usePlayRange();
+  const [live, setLive] = useState<PlayRange | null>(null);
+  const [g] = useState(() => rangeGesture(setLive, (r) => void setPlayRange(r)));
+  const r = live ?? stored;
+  return {
+    onGestureStart: () => {
+      g.start();
+      scrub.onGestureStart?.();
+    },
+    onGestureEnd: (ok) => {
+      g.end(ok);
+      scrub.onGestureEnd?.(ok);
+    },
+    ...(r ? { inPoint: r.in, outPoint: r.out, onRangeChange: g.change } : {}),
+  };
+}
+
+/** Sets (or clears, null) the range; a failed save is said by the settings' one route
+    (`saveSetting`, docs/guide/settings.md). */
 export function setPlayRange(r: PlayRange | null): Promise<void> {
-  return setValue(PLAY_RANGE_ID, r).catch(() => {});
+  const def = listSettings().find((d) => d.id === PLAY_RANGE_ID);
+  if (!def) return Promise.resolve();
+  return saveSetting(def, r).then(() => {});
 }
 
 export function playRangeCommands(): Command[] {
