@@ -104,6 +104,23 @@ const HISTORY_TIMEOUT_MS =
   INTEGRATION_TIMEOUT_MS + slowWritesMs(8, Number(process.env.KINETIC_SLOW_IO || 0));
 
 describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
+  it("dispatches Undo in the same turn as the first edit on each track (#274)", async () => {
+    const a = await openWithHistory();
+    for (const [i, by] of ["you", "agent:editor"].entries()) {
+      // Dispatch in this turn, before the bridge can possibly answer.
+      await a.ui(`(() => {
+        const saved = ${set("pending", i + 1, by)};
+        document.body.dispatchEvent(new KeyboardEvent("keydown", {
+          key:"z",code:"KeyZ",ctrlKey:true,altKey:${i === 1},bubbles:true,cancelable:true
+        }));
+        return saved;
+      })()`);
+      await a.waitFor(`${H}.entries().filter(e=>!e.done).length === ${i + 1}`, {
+        label: `Undo of ${by}'s first edit`,
+      });
+    }
+  });
+
   it("lists both tracks newest first; choosing a row undoes its track back to it, nothing moves", async () => {
     const a = await openWithHistory();
     // empty: no rows, both buttons disabled

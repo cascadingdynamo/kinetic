@@ -1342,6 +1342,97 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
     };
   }
 
+  it.each([
+    ["you", "you"],
+    ["agent:editor", "others"],
+  ] as const)(
+    "accepts Undo of the first edit by %s before the answer (#274)",
+    async (by, track) => {
+      const release = holdAnswers();
+      const edit = h.applyBatch([move("c1", 5)], { by });
+      await Promise.resolve();
+      expect(h.canUndo(track)).toBe(true);
+      expect(h.canUndo(track === "you" ? "others" : "you")).toBe(false);
+      expect(h.historyEntries()).toHaveLength(0);
+      const undo = h.undo(track);
+      release();
+      await Promise.all([edit, undo]);
+      expect(clip(disk(), "c1").from).toBe(0);
+      expect(h.canRedo(track)).toBe(true);
+    },
+  );
+
+  it.each(["refused", "unchanged", "rejected"])(
+    "never undoes an older edit when the next write is %s (#274)",
+    async (answer) => {
+      await h.applyBatch([move("c1", 4)], { by: "you" });
+      if (answer === "refused") refuseNext = { key: "project.write.hasErrors" };
+      if (answer === "rejected")
+        vi.mocked(window.kinetic.project.applyBatch).mockRejectedValueOnce(new Error("closed"));
+      const edit = h.applyBatch([move("c1", answer === "unchanged" ? 4 : 5)], { by: "you" });
+      await Promise.allSettled([edit, h.undo()]);
+      expect(clip(disk(), "c1").from).toBe(4);
+      expect(h.canUndo()).toBe(true);
+      expect(h.canRedo()).toBe(false);
+    },
+  );
+
+  it("queues two presses behind two writes and accepts a new edit behind Undo (#274)", async () => {
+    const release = holdAnswers();
+    const first = h.applyBatch([move("c1", 3)], { by: "you" });
+    const second = h.applyBatch([move("c1", 4)], { by: "you" });
+    const take = h.undo();
+    expect(h.canUndo()).toBe(true);
+    const both = h.undo();
+    const again = h.applyBatch([move("c1", 5)], { by: "you" });
+    expect(h.canUndo()).toBe(true);
+    const last = h.undo();
+    release();
+    await Promise.all([first, second, take, both, again, last]);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(metas.map((m) => m.step)).toEqual([
+      "change",
+      "change",
+      "undo",
+      "undo",
+      "change",
+      "undo",
+    ]);
+  });
+
+  it("a queued Undo cannot cross into another project (#274)", async () => {
+    const release = holdAnswers();
+    const edit = h.applyBatch([move("c1", 4)], { by: "agent:editor" });
+    const undo = h.undo("others");
+    h.clearHistory();
+    open();
+    expect(h.canUndo("others")).toBe(false);
+    h.recordOutside({
+      write: 1,
+      exact: { before: "old", after: "new" },
+      inverse: [move("c1", 2)],
+      touched: [{ clip: "c1", path: ["from"] }],
+    });
+    release();
+    await Promise.all([edit, undo]);
+    expect(h.canUndo("others")).toBe(true);
+    expect(metas).toHaveLength(0);
+  });
+
+  it("disables Undo again after a claimed first write is refused (#274)", async () => {
+    const release = holdAnswers();
+    const seen: boolean[] = [];
+    const off = h.subscribeHistory(() => seen.push(h.canUndo()));
+    refuseNext = { key: "project.write.hasErrors" };
+    const write = h.applyBatch([move("c1", 4)], { by: "you" });
+    expect(seen.at(-1)).toBe(true);
+    const undo = h.undo();
+    release();
+    await Promise.all([write, undo]);
+    off();
+    expect(seen.at(-1)).toBe(false);
+  });
+
   it("rapid nudges show each step before any answer", () => {
     holdAnswers();
     for (const from of [1, 2, 3]) {
