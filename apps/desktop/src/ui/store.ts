@@ -32,6 +32,8 @@ export interface SafeZonesView {
 }
 
 export interface ProjectState {
+  /** Files behind the last reload. A local document preview keeps its existing assets. */
+  reloadedFiles?: ProjectPayload["changed"];
   sessionId?: number | undefined;
   waveSources?: ProjectPayload["waveSources"];
   dir: string;
@@ -269,6 +271,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           fps,
           length,
           sessionId: p.sessionId,
+          ...(p.reason === "reload" ? { reloadedFiles: p.changed } : {}),
           waveSources: p.waveSources,
         },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,

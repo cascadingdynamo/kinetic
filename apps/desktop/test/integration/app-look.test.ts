@@ -399,10 +399,16 @@ describe("kit behaviour", () => {
       a.ui(
         `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label:not(.k-scrubber-label--under):not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
       ) as Promise<string>;
-    // The showcase wraps differently with each platform's fonts and file tabs.
-    // Give the 15-second ruler enough room for marks every one or two seconds,
-    // including the bracket at second two and unobstructed labels beyond it.
-    await a.ui(`(document.querySelector('[data-kit-scrubbers]').style.flex = '0 0 960px', true)`);
+    // Leave room for multiple timecodes regardless of how the showcase wraps.
+    // Put the in bracket one frame into the first label. Later tick positions
+    // depend on the system font, so a bracket at two seconds may miss every label.
+    const bracket = JSON.stringify(`${RULER} .k-scrubber-handle--in`);
+    await a.ui(`(document.querySelector('[data-kit-scrubbers]').style.flex = '0 0 960px',
+      document.querySelector(${bracket}).focus(), true)`);
+    press(a, "Home");
+    await a.waitFor(`document.querySelector(${bracket}).getAttribute("aria-valuenow") === "0"`);
+    press(a, "Right");
+    await a.waitFor(`document.querySelector(${bracket}).getAttribute("aria-valuenow") === "1"`);
     await a.settle();
     const before = [await hidden(), await shown()];
     expect(before[0]).not.toBe(""); // something is hidden under a bracket

@@ -182,6 +182,7 @@ export {
   valueUndoCall,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
+export { sameDocument } from "./operations/self-check.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
 export {
