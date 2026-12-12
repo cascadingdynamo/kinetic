@@ -1723,23 +1723,37 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
     });
 
   /**
-   * The longest time the page went without a turn while `run` ran, as calibration loops: a
-   * timer chain notes each turn it gets (the planning yields with the same timers, so they take
-   * turns), and the loop is timed in the same process right after.
+   * Measure each stretch of work, including setup and the final publication (#314). A timer
+   * gap includes however long the OS kept the process waiting after a yield, and a timer chain
+   * misses the last stretch. Wrap the real yield, excluding only the wait for its timer.
    */
   async function longestBlock(run: () => Promise<unknown>): Promise<number> {
-    let last = performance.now();
+    // beforeEach resets modules: spy on the same scheduler this history imported.
+    const turns = await import("../../src/ui/history-turn.js");
+    const next = turns.nextTurn;
     let longest = 0;
-    let on = true;
-    const beat = () => {
-      const now = performance.now();
-      longest = Math.max(longest, now - last);
-      last = now;
-      if (on) setTimeout(beat, 0);
+    let last = 0;
+    const measure = () => {
+      longest = Math.max(longest, performance.now() - last);
     };
-    setTimeout(beat, 0);
-    await run();
-    on = false;
+    const turn = vi.spyOn(turns, "nextTurn").mockImplementation(async () => {
+      measure();
+      await next();
+      last = performance.now();
+    });
+    // An independent timer must run beyond the initial deferral of makePreview. Merely
+    // awaiting resolved promises between slices would still starve the page.
+    let beats = 0;
+    const timer = setInterval(() => beats++, 0);
+    try {
+      last = performance.now();
+      await run();
+      measure();
+      expect(beats).toBeGreaterThan(1);
+    } finally {
+      clearInterval(timer);
+      turn.mockRestore();
+    }
     const loops: number[] = [];
     for (let i = 0; i < 9; i++) {
       const t0 = performance.now();
@@ -1796,6 +1810,28 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
     },
     RELATIVE_COST_HANG_MS,
   );
+
+  it("N3: a preview gives the page a turn after an expensive entry (#314)", async () => {
+    await you(addTitle());
+    for (let i = 0; i < 12; i++) await you(setH(i + 2));
+    const first = h.historyEntries()[0];
+    if (!first) throw new Error("no entry");
+    const turns = await import("../../src/ui/history-turn.js");
+    const turn = vi.spyOn(turns, "nextTurn");
+    // Each plan checkpoint costs over half a 60 Hz frame. Leave room for rendering and
+    // input instead of starting another entry and spending the whole frame on planning.
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 9));
+    try {
+      h.aimUndoPreview(first.id);
+      await previewReady(first.id);
+      expect(turn.mock.calls.length).toBeGreaterThanOrEqual(h.historyEntries().length);
+    } finally {
+      h.aimUndoPreview(null);
+      clock.mockRestore();
+      turn.mockRestore();
+    }
+  });
 
   it("N3: no preview is made while an undo is planned; it is made once the undo ends", async () => {
     await you(addTitle());
