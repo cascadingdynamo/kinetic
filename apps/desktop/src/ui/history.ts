@@ -1578,13 +1578,17 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
   };
   let doc = top();
   const tally = new Tally();
-  let cursor = steps.length;
+  // A delayed outside save can splice into the middle of steps at any yield. heardBefore
+  // excludes the new write, but only a stable order keeps the cursor from skipping an old one.
+  const oldest = order.at(-1);
+  const later = oldest ? steps.slice(firstAfter(steps, oldest.pos)) : [];
+  let cursor = later.length;
   for (const [i, e] of order.entries()) {
     yield;
     // every write after this entry's last one: the ones after the entry before it are in already
     let scanned = 0;
-    while (cursor > 0 && isAfter((steps[cursor - 1] as Step).at, e.pos)) {
-      const s = steps[--cursor] as Step;
+    while (cursor > 0 && isAfter((later[cursor - 1] as Step).at, e.pos)) {
+      const s = later[--cursor] as Step;
       if (heardBefore(s, upto)) tally.add(s);
       if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
     }
@@ -1713,7 +1717,8 @@ function* laterDone(
     if (first && (!from || comparePos(first, from) < 0)) from = first;
   }
   if (!from) return;
-  for (const r of entries) {
+  // As in planUndo, a save inserted before the current entry must not shift this traversal.
+  for (const r of entries.slice()) {
     if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
     if (r.undoneSeq !== undefined || fresh.has(r.id) || !isAfter(r.pos, from)) continue;
     // made after the plan started: `canChange` tells whether it matters

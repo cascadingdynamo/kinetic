@@ -1833,6 +1833,44 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
     }
   });
 
+  it("N4: a delayed unrelated save between scan chunks cannot hide the move at step 65", async () => {
+    await agent(addTitle(), anim(40), key(50, 5));
+    await you(key(50, 9, keyAt(50)));
+    // Main made this save before the move, but the page hears of it during planning.
+    const outside = vi.spyOn(h, "recordOutside").mockImplementationOnce(() => {});
+    renameTrackTwo();
+    const delayed = outside.mock.calls[0]?.[0];
+    outside.mockRestore();
+    if (!delayed) throw new Error("missing outside save");
+    for (let i = 0; i < 65; i++) setTitleH(i + 2);
+    await agent(move(100));
+    for (let i = 0; i < 64; i++) setTitleH(i + 100);
+
+    const asked = chooser(false);
+    const turns = await import("../../src/ui/history-turn.js");
+    let checkpoints = 0;
+    const turn = vi.spyOn(turns, "nextTurn").mockImplementation(async () => {
+      // The first checkpoint opens the one chosen entry. The second follows 64 later writes.
+      if (++checkpoints === 2) h.recordOutside(delayed);
+    });
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 9));
+    try {
+      await h.undo("you");
+      expect(checkpoints).toBeGreaterThanOrEqual(3);
+      expect(asked).not.toHaveBeenCalled();
+      expect(w()).toEqual([
+        [100, 1],
+        [110, 5],
+      ]);
+      expect(title()?.props.h).toBe(163);
+      expect(JSON.parse(file).tracks[1].name).toBe("Two 1");
+    } finally {
+      clock.mockRestore();
+      turn.mockRestore();
+    }
+  });
+
   it("N3: no preview is made while an undo is planned; it is made once the undo ends", async () => {
     await you(addTitle());
     for (let i = 0; i < 6; i++) await you(setH(i + 2));
