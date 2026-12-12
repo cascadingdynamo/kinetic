@@ -426,9 +426,9 @@ export class SettingsService {
   }
 }
 
-/** Puts `dir` first, drops earlier copies of it, then trims the list. */
-export function addRecent(list: string[], dir: string): string[] {
-  return [dir, ...list.filter((d) => d !== dir)].slice(0, MAX_RECENT);
+/** Puts the opened folder first, dropping duplicates and the shortcut Locate replaced before trimming. */
+export function addRecent(list: string[], dir: string, replaceRecent?: string): string[] {
+  return [dir, ...list.filter((d) => d !== dir && d !== replaceRecent)].slice(0, MAX_RECENT);
 }
 
 const area = (r: Rect) => Math.max(0, r.width) * Math.max(0, r.height);

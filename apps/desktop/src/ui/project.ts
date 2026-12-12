@@ -6,7 +6,13 @@
 import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
-import { t, type UiText, userText } from "../shared/strings/index.js";
+import {
+  currentLocale,
+  subscribeLocale,
+  t,
+  type UiText,
+  userText,
+} from "../shared/strings/index.js";
 import type { CreateResult, NewProjectRequest } from "../shared/templates/index.js";
 import { reportFailure } from "./command-errors.js";
 import { sendDiag } from "./diagnostics.js";
@@ -49,6 +55,26 @@ export function subscribeRecent(l: () => void): () => void {
 export function useRecent(): string[] {
   return useSyncExternalStore(subscribeRecent, getRecent);
 }
+/** A modal supplies its own visible error outlet. The normal shell uses a toast. */
+export type ProjectActionError = (message: UiText<"toast">) => void;
+const actionToast: ProjectActionError = (message) => useStore.getState().toast(message, "bad");
+
+/** Remove just the shortcut. A failed write keeps the old row and recovery options. */
+export async function removeRecent(
+  dir: string,
+  report: ProjectActionError = actionToast,
+): Promise<boolean> {
+  try {
+    await window.kinetic.project.removeRecent(dir);
+    await refreshRecent();
+    if (startFailure?.dir === dir) clearStartFailure();
+    return true;
+  } catch {
+    report(t("start.recent.removeFailed"));
+    return false;
+  }
+}
+
 export async function refreshRecent(): Promise<void> {
   try {
     setRecent((await window.kinetic.state.get()).recent);
@@ -73,13 +99,15 @@ export function parentPath(dir: string): string {
     that did not start there: the command line, a second launch, the last project, a drop). */
 export type StartSlot = "actions" | "recent";
 
-/** A project that failed to open while the start screen was up, shown where the user acted. */
+/** An open failure shown on Start or while recovering a recent entry. */
 export interface StartFailure {
   /** What failed and what to do, in the window's language (E16); Output has main's English. */
   text: { what: UiText<"errorWhat">; fix?: UiText<"errorFix"> };
   slot: StartSlot;
   /** The recent row's folder (slot "recent"). */
   dir?: string;
+  /** A failed replacement. Keep the old folder for retry and removal. */
+  attempted?: string;
 }
 
 let startFailure: StartFailure | null = null;
@@ -95,11 +123,13 @@ export function getStartFailure(): StartFailure | null {
 export function clearStartFailure(): void {
   setStartFailure(null);
 }
+export function subscribeStartFailure(l: () => void): () => void {
+  failureListeners.add(l);
+  return () => failureListeners.delete(l);
+}
 export function useStartFailure(): StartFailure | null {
-  return useSyncExternalStore((l) => {
-    failureListeners.add(l);
-    return () => failureListeners.delete(l);
-  }, getStartFailure);
+  useSyncExternalStore(subscribeLocale, currentLocale, currentLocale);
+  return useSyncExternalStore(subscribeStartFailure, getStartFailure);
 }
 
 /**
@@ -115,11 +145,29 @@ function failOpen(
   slot: StartSlot = "actions",
   dir?: string,
 ): void {
-  if (r.project && useStore.getState().project === null) {
-    const text = openFailureText(r.dir ?? dir, r.cause);
-    setStartFailure({ text, slot, ...(slot === "recent" && dir ? { dir } : {}) });
+  const path = r.dir ?? dir;
+  if (r.project && (slot === "recent" || useStore.getState().project === null)) {
+    setStartFailure({
+      // Resolve the wording at render time. A language switch keeps the path and reason.
+      get text() {
+        return openFailureText(path, r.cause);
+      },
+      slot,
+      ...(slot === "recent" && dir
+        ? { dir, ...(path && path !== dir ? { attempted: path } : {}) }
+        : {}),
+    });
   }
-  reportFailure({ id, title }, r.project ? new ProjectError(r.message) : new Error(r.message));
+  // Keep the summary short. Output's expanded detail includes the full attempted path.
+  const detail = path && !r.message.includes(path) ? `${r.message}\n${path}` : r.message;
+  reportFailure({ id, title }, r.project ? new ProjectError(detail) : new Error(r.message));
+}
+
+/** Full wording shared by the row tooltip and recovery announcement. */
+export function failureWords({ text }: StartFailure): string {
+  return text.fix === undefined
+    ? text.what
+    : t("app.error.toast", { what: text.what, fix: text.fix });
 }
 
 /** The start screen's words for a project that didn't open (E16): the folder, and what to do. */
@@ -212,21 +260,32 @@ export async function asOpening<T>(fn: () => Promise<T>): Promise<T> {
 /** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
 let opening = 0;
 
+// Main only installs the latest open, and a superseded success also returns ok.
+// Ignore late replies in the page too, so they cannot show or dismiss recovery.
+let latestOpen = 0;
+
 /** Opens a project folder. Resolves true when it opened. `slot`: where on the start screen. */
 export async function openProjectFolder(
   dir: string,
   slot: StartSlot = "actions",
+  replaceRecent?: string,
 ): Promise<boolean> {
   return duringSwitch(async () => {
-    clearStartFailure();
+    if (slot !== "recent") clearStartFailure();
     // opening another project closes this one: the leaving gate saves and asks first
     if (!(await leaveProject())) return false;
+    const mine = ++latestOpen;
     try {
-      const r = await asOpening(() => window.kinetic.project.open(dir));
-      if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
+      const project = window.kinetic.project;
+      const r = await asOpening(() =>
+        replaceRecent === undefined ? project.open(dir) : project.open(dir, replaceRecent),
+      );
+      if (mine !== latestOpen) return false;
+      if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, replaceRecent ?? dir);
+      else clearStartFailure();
       return r.ok;
     } catch (e) {
-      reportFailure({ id: "file.open", title: t("command.file.open") }, e);
+      if (mine === latestOpen) reportFailure({ id: "file.open", title: t("command.file.open") }, e);
       return false;
     } finally {
       void refreshRecent();
@@ -239,25 +298,30 @@ export async function openProjectFolder(
 export async function createProject(req: NewProjectRequest): Promise<CreateResult | null> {
   return duringSwitch(async () => {
     if (!(await leaveProject())) return null;
+    latestOpen++;
     return asOpening(() => window.kinetic.project.create(req));
   });
 }
 
-/** Shows the folder picker, then opens the chosen folder. */
-export async function chooseAndOpenProject(): Promise<void> {
+/** Open and Locate use the same picker, validation and unsaved-changes gate. */
+export async function chooseAndOpenProject(
+  replaceRecent?: string,
+  report: ProjectActionError = actionToast,
+): Promise<void> {
   let dir: string | null;
   try {
-    dir = await window.kinetic.project.openDialog();
+    dir = await window.kinetic.project.openDialog(t("start.title"));
   } catch {
-    useStore.getState().toast(t("project.pickerFailed"), "bad");
+    report(t("project.pickerFailed"));
     return;
   }
-  if (dir) await openProjectFolder(dir);
+  if (dir) await openProjectFolder(dir, replaceRecent ? "recent" : "actions", replaceRecent);
 }
 
 export async function closeProject(): Promise<void> {
   return duringSwitch(async () => {
     if (!(await leaveProject())) return;
+    latestOpen++;
     await window.kinetic.project.close();
     clearHistory();
     clearProjectValues();

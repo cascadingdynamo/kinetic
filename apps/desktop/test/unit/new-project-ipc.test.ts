@@ -234,6 +234,12 @@ describe("project:create", () => {
 });
 
 describe("project:chooseParent", () => {
+  it("forwards the selected language to both native project pickers", async () => {
+    await call("project:openDialog", "Projekt öffnen");
+    expect(picked.options).toMatchObject({ title: "Projekt öffnen" });
+    await call("project:chooseParent", docs, "Neues Projekt");
+    expect(picked.options).toMatchObject({ title: "Neues Projekt" });
+  });
   it("shows the system picker at the start folder; null when cancelled", async () => {
     expect(await call("project:chooseParent", docs)).toBeNull();
     expect(picked.options).toMatchObject({

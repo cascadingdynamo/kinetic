@@ -9,6 +9,8 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import { getPanel, getPanels, panelName, subscribePanels } from "../panels/registry.js";
+import { showStartPanel } from "../panels/start-panel-command.js";
+import { useStore } from "../store.js";
 import { layout } from "./api.js";
 import { BUILT_IN_PRESETS, type BuiltInPreset, isBuiltInPreset } from "./presets.js";
 
@@ -148,8 +150,11 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         },
         category: "Window",
         windows: "main",
-        needsProject: true,
-        run: () => layout.showPanel(p.id),
+        ...(p.availableOnStart ? {} : { needsProject: true }),
+        run: () => {
+          if (p.availableOnStart && useStore.getState().project === null) showStartPanel(p.id);
+          else layout.showPanel(p.id);
+        },
       }),
     );
   };

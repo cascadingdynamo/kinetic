@@ -435,7 +435,7 @@ function NewProjectBody({
               label={t("newProject.chooseFolder")}
               data-np-choose-folder
               onClick={() => {
-                void window.kinetic.project.chooseParent(form.parent).then(
+                void window.kinetic.project.chooseParent(form.parent, t("newProject.title")).then(
                   (dir) => {
                     if (dir !== null) onFolder(dir, true);
                   },
