@@ -116,6 +116,16 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save project.json: …' (another program holds it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
   },
+  "project.write.legacyLock.what": {
+    text: "An older Kinetic lock blocked the save. Changes are kept.",
+    slot: "errorWhat",
+    note: "An old lock file remains in the project folder. The change stays on screen, unsaved.",
+  },
+  "project.write.legacyLock.fix": {
+    text: "Stop other writes, move .kinetic/write.lock aside, then retry.",
+    slot: "errorFix",
+    note: "Move the file only once other Kinetic writers have stopped. Keep the relative file path unchanged.",
+  },
   "project.write.locked.what": {
     text: "Couldn't save project.json: another Kinetic is writing it.",
     slot: "errorWhat",

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ioOf } from "../../src/main/atomic-file.js";
+import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
@@ -949,7 +949,8 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        writeNew: async () => {
+        writeNew: async (path, bytes) => {
+          if (!path.endsWith("project.json.backup")) return REAL_IO.writeNew(path, bytes);
           throw Object.assign(new Error("no space"), { code: "ENOSPC" });
         },
       }),
@@ -971,7 +972,8 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        writeNew: async () => {
+        writeNew: async (path, bytes) => {
+          if (!path.endsWith("project.json.backup")) return REAL_IO.writeNew(path, bytes);
           throw new Error("odd");
         },
       }),
@@ -1135,7 +1137,8 @@ describe("the snapshot before a write (plan Task 21)", () => {
       dir,
       [set("test.prefs.flag", true)],
       ioOf({
-        writeNew: async () => {
+        writeNew: async (path, bytes) => {
+          if (!path.endsWith("project.json.backup")) return REAL_IO.writeNew(path, bytes);
           throw new Error("odd");
         },
       }),

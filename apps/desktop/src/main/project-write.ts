@@ -74,7 +74,7 @@ import {
   readOnlyOf,
   upgradeForReading,
 } from "./project-upgrade.js";
-import { WriteLocked, type WriteLockSeam, withWriteLock } from "./write-lock.js";
+import { WriteLocked, WriteLockFailed, type WriteLockSeam, withWriteLock } from "./write-lock.js";
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
@@ -779,7 +779,12 @@ export async function applyProjectBatch(
         ...o.lock,
       });
     } catch (e) {
-      if (e instanceof WriteLocked) return refuse({ key: "project.write.locked" }, e.message);
+      if (e instanceof WriteLockFailed) return diskRefusal(e.cause, "Couldn't lock project.json");
+      if (e instanceof WriteLocked)
+        return refuse(
+          { key: e.legacy ? "project.write.legacyLock" : "project.write.locked" },
+          e.message,
+        );
       throw e;
     }
   });
