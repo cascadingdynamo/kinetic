@@ -963,6 +963,19 @@ textarea {
   margin-right: var(--k-space-2);
 }
 
+/* Keep related rows full width even when a short row would fit beside the legend. */
+.k-fieldset--stacked {
+  min-inline-size: 0;
+  flex-flow: column nowrap;
+  align-items: stretch;
+}
+.k-fieldset--stacked > legend {
+  float: none;
+  margin: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Fields: TextField, NumberField, Select ---------- */
 
 .k-field {
