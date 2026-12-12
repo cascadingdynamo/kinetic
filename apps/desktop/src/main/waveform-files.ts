@@ -6,8 +6,9 @@ import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { WaveformKey } from "../shared/bridge.js";
+import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
 
-const MAX_BYTES = 200_000_000;
+const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
 const identity = (file: string, s: BigIntStats) =>
   createHash("sha256")
     .update(

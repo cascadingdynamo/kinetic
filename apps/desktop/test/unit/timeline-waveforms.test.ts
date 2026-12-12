@@ -5,7 +5,7 @@
  * can't decode draws flat with one Output line and no toast; two clips of one file decode it once.
  * The same audio file keeps its identity across reloads. Only cache misses request bytes.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listOutput } from "../../src/ui/output/log.js";
 import { PEAKS_PER_SECOND, writePeaksFile } from "../../src/ui/panels/timeline/waveform/peaks.js";
 import {
@@ -18,6 +18,11 @@ import {
   waveformOf,
 } from "../../src/ui/panels/timeline/waveform/waveforms.js";
 import { useStore } from "../../src/ui/store.js";
+
+vi.mock("../../src/shared/waveform-limits.js", () => ({
+  MAX_WAVEFORM_MB: 1,
+  MAX_WAVEFORM_MINUTES: 2,
+}));
 
 let cache: Map<string, Uint8Array>;
 let decodes: number;
@@ -253,16 +258,29 @@ describe("waveforms", () => {
     setWaveIo({ ...world, key: async () => ({ reason }) });
     expect((await settled({ id: "long", bytes: Uint8Array.of(1) })).kind).toBe("flat");
     expect(reads).toBe(0);
-    expect(listOutput().at(-1)?.text).toMatch(reason === "size" ? /200 MB/ : /read/);
+    expect(listOutput().at(-1)?.text).toMatch(reason === "size" ? /over 1 MB/ : /read/);
   });
 
-  it("checks duration before decoding and permits exactly twenty minutes", async () => {
-    setWaveIo({ ...world, duration: async () => 1200.01 });
+  it("checks duration before decoding and permits exactly the shared limit", async () => {
+    setWaveIo({ ...world, duration: async () => 120.01 });
     expect((await settled({ id: "long", bytes: Uint8Array.of(1) })).kind).toBe("flat");
     expect(decodes).toBe(0);
-    expect(listOutput().at(-1)?.text).toMatch(/20 minutes/);
-    setWaveIo({ ...world, duration: async () => 1200 });
-    expect((await settled({ id: "ok", bytes: Uint8Array.of(2) })).kind).toBe("ready");
+    expect(listOutput().at(-1)?.text).toMatch(/over 2 minutes/);
+    setWaveIo({ ...world, duration: async () => 120 });
+    expect((await settled({ id: "ok", bytes: Uint8Array.of(120) })).kind).toBe("ready");
+  });
+
+  it("rejects an extra sample after decode even when the reported duration fits", async () => {
+    setWaveIo({
+      ...world,
+      decode: async () => ({
+        sampleRate: 100,
+        channels: [new Float32Array(12_000), new Float32Array(12_001)],
+      }),
+    });
+    expect((await settled({ id: "long", bytes: Uint8Array.of(1) })).kind).toBe("flat");
+    expect(listOutput().at(-1)?.text).toMatch(/over 2 minutes/);
+    expect(writes).toEqual([]);
   });
 
   it("a cached file is read, not decoded", async () => {

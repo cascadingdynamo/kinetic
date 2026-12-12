@@ -5,6 +5,7 @@
  */
 import { ALL_FORMATS, BufferSource, HLS, Input } from "mediabunny";
 import type { WaveformKey } from "../../../../shared/bridge.js";
+import { MAX_WAVEFORM_MB, MAX_WAVEFORM_MINUTES } from "../../../../shared/waveform-limits.js";
 import { appendOutput } from "../../../output/log.js";
 import { foldPeaks, type Peaks, readPeaksFile, writePeaksFile } from "./peaks.js";
 
@@ -60,7 +61,8 @@ const pageIo: WaveIo = {
   write: (name, bytes, session) => window.kinetic.project.cacheWrite(name, bytes, session),
 };
 const FLAT: Waveform = { kind: "flat" };
-const MAX_SECONDS = 20 * 60;
+const MAX_SECONDS = MAX_WAVEFORM_MINUTES * 60;
+const TOO_LONG = `the recording is over ${MAX_WAVEFORM_MINUTES} minutes`;
 let io: WaveIo = pageIo;
 const listeners = new Set<() => void>();
 let queue = Promise.resolve();
@@ -106,7 +108,9 @@ async function draw(
   const key = await world.key(source, session).catch(() => ({ reason: "read" as const }));
   if (!current() || !key) return FLAT;
   if ("reason" in key)
-    return key.reason === "size" ? "the file is over 200 MB" : "the file could not be read";
+    return key.reason === "size"
+      ? `the file is over ${MAX_WAVEFORM_MB} MB`
+      : "the file could not be read";
   const name = `waveform-${key.hash}.bin`;
   const cached = await world.read(name, session).catch(() => null);
   if (!current()) return FLAT;
@@ -118,11 +122,10 @@ async function draw(
   const duration = await world.duration(bytes);
   if (!current()) return FLAT;
   if (!Number.isFinite(duration) || duration < 0) return "the length could not be read";
-  if (duration > MAX_SECONDS) return "the recording is over 20 minutes";
+  if (duration > MAX_SECONDS) return TOO_LONG;
   const decoded = await world.decode(bytes);
   if (!current()) return FLAT;
-  if (decoded.channels.some((c) => c.length > MAX_SECONDS * decoded.sampleRate))
-    return "the recording is over 20 minutes";
+  if (decoded.channels.some((c) => c.length > MAX_SECONDS * decoded.sampleRate)) return TOO_LONG;
   const folded = await foldPeaks(decoded.channels, decoded.sampleRate);
   if (current()) await world.write(name, writePeaksFile(folded), session).catch(() => {});
   return { kind: "ready", peaks: folded };

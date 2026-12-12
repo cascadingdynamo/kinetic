@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
+
+vi.mock("../../src/shared/waveform-limits.js", () => ({
+  MAX_WAVEFORM_MB: 1,
+  MAX_WAVEFORM_MINUTES: 2,
+}));
 
 let dir: string;
 let path: string;
@@ -45,9 +50,17 @@ describe("waveform identity in main", () => {
     expect(await files.key(next)).toBeNull();
   });
 
+  it("hashes and reads exactly the shared byte limit", async () => {
+    writeFileSync(path, "");
+    truncateSync(path, 1_000_000);
+    const source = await load();
+    expect(await files.key(source)).toHaveProperty("hash");
+    expect((await files.bytes(source))?.byteLength).toBe(1_000_000);
+  });
+
   it("reports an oversized file before hashing or reading bytes", async () => {
     writeFileSync(path, "");
-    truncateSync(path, 200_000_001);
+    truncateSync(path, 1_000_001);
     const source = await load();
     expect(await files.key(source)).toEqual({ reason: "size" });
     expect(await files.bytes(source)).toBeNull();
