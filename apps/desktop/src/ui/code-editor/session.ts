@@ -458,12 +458,15 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     changed();
   }
 
-  // An open that read before a move must not install the old bytes afterwards.
+  // An open can still be reading when history or a project reload changes the
+  // file. It has no tab yet for those events to refresh, so retry its read.
   const naming = new Map<string, Promise<CodeAnswer>>();
-  let namesRevision = 0;
+  let openRevision = 0;
   deps.onApplied((change, restoredDraft) => {
-    if (change.kind !== "write") namesRevision++;
-    if (mine.has(change)) return;
+    const own = mine.has(change);
+    // Our own typing can only update a file that already has a tab.
+    if (!own || change.kind !== "write") openRevision++;
+    if (own) return;
     if (restoredDraft !== undefined) {
       recovered(change.file, restoredDraft);
       recoveries.add({ file: change.file, text: restoredDraft });
@@ -619,10 +622,10 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
           await pending;
           continue;
         }
-        const revision = namesRevision;
+        const revision = openRevision;
         const r = await deps.read(file);
         if (mark !== epoch) break;
-        if (revision !== namesRevision || naming.has(file) || tabOf(file)) continue;
+        if (revision !== openRevision || naming.has(file) || tabOf(file)) continue;
         if ("refusal" in r) return r;
         addTab(r);
         break;
@@ -646,6 +649,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     },
     save,
     async reload() {
+      openRevision++;
       await Promise.all(
         tabs.map((tab) => {
           tab.reload = true;
