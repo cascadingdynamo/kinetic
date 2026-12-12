@@ -152,7 +152,10 @@ export interface EditorDeps {
  */
 export function programFile(
   p: string,
-  fs: { statSync: typeof statSync; lstatSync: typeof lstatSync } = { statSync, lstatSync },
+  fs: { statSync: typeof statSync; lstatSync: typeof lstatSync } = {
+    statSync,
+    lstatSync,
+  },
 ): boolean {
   try {
     return fs.statSync(p).isFile();
@@ -229,8 +232,16 @@ export function spawnDetached(
   return new Promise((ok, fail) => {
     // the program as the user wrote it (kate, code), for the window's words; English for Output
     const command = basename(cmd);
+    // no such program (spawn's ENOENT, the Windows lookup miss) is "find" on every OS; a program
+    // that is there but fails is "start"
     const cannot = (english = `Couldn't start ${cmd}. Check the editor command in Settings.`) =>
       new CodedError("notStarted", { command }, english);
+    const notFound = () =>
+      new CodedError(
+        "notFound",
+        { command },
+        `Couldn't find ${cmd}. Check the editor command in Settings.`,
+      );
     let child: ReturnType<typeof spawn>;
     let l: WinLaunch;
     try {
@@ -244,10 +255,13 @@ export function spawnDetached(
       });
     } catch (e) {
       // spawn itself can throw (EINVAL on Windows); never show that raw text
-      fail(e instanceof EditorLaunchError ? cannot(e.message) : cannot());
+      if (e instanceof EditorLaunchError) fail(e.notFound ? notFound() : cannot(e.message));
+      else fail(cannot());
       return;
     }
-    child.once("error", () => fail(cannot()));
+    child.once("error", (err: NodeJS.ErrnoException) =>
+      fail(err.code === "ENOENT" ? notFound() : cannot()),
+    );
     child.once("spawn", () => {
       child.unref();
       if (!l.verbatim) {
@@ -316,7 +330,10 @@ export async function findClipSource(
       const m = name.exec(text);
       if (!m) continue;
       const draw = /\bdraw\s*[(:]/.exec(text.slice(m.index));
-      return { file: `components/${f}`, line: lineAt(text, m.index + (draw?.index ?? 0)) };
+      return {
+        file: `components/${f}`,
+        line: lineAt(text, m.index + (draw?.index ?? 0)),
+      };
     }
   }
   const text = await readFile(join(dir, "project.json"), "utf8").catch(() => "");

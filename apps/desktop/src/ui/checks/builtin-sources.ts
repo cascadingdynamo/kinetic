@@ -31,6 +31,11 @@ export function editorFailureText(e: unknown): UiText<"toast"> | null {
   switch (coded.code) {
     case "noEditor":
       return error(t("editor.noEditor.what"), t("editor.noEditor.fix"));
+    case "notFound":
+      return error(
+        t("editor.notFound.what", { command: userText(v.command ?? "") }),
+        t("editor.command.fix"),
+      );
     case "notStarted":
       return error(
         t("editor.notStarted.what", { command: userText(v.command ?? "") }),
@@ -67,9 +72,15 @@ export async function openSource(file: string, line?: number): Promise<void> {
     }
     // the user's own setup (an editor, a file): its English details belong in Output
     appendOutput({ level: "error", source: "Editor", text: ipcMessage(e) });
-    // No editor yet, or one that doesn't start: the way forward is one click away, in Settings.
+    // No editor yet, or one that isn't there or doesn't start: the way forward is one click away,
+    // in Settings.
     const settings = ipcCode(e)?.code;
-    if (settings === "noEditor" || settings === "notStarted" || settings === "badCommand") {
+    if (
+      settings === "noEditor" ||
+      settings === "notFound" ||
+      settings === "notStarted" ||
+      settings === "badCommand"
+    ) {
       useStore.getState().toast(text, "warn", [
         {
           label: t("checks.openSettings"),

@@ -108,6 +108,7 @@ import {
   redoAfterUndoneText,
   redoRefusedText,
 } from "./history-names.js";
+import { nextTurn } from "./history-turn.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { pageComponents, setPageComponents, subscribePageComponents } from "./page-components.js";
@@ -1831,6 +1832,9 @@ const prep = (e: Entry): Prep => ({
   unfollowable: unfollowableClips(e.inverse),
 });
 
+/** At most this many candidates in a long inner scan before checking the slice clock (#314). */
+const PLAN_SCAN_CHUNK = 64;
+
 /**
  * Writes gathered entry by entry, with the entries that have an odd number of them (`laterOf`):
  * a plan adds the writes after each entry it flips as it goes back, so it reads each write once.
@@ -1888,21 +1892,37 @@ class Tally {
     return [...this.counted.values()].filter((l) => l.entry !== skip);
   }
 
-  /** The ones of them flipping `p.e` takes back part of (`clashes`). */
-  clashing(p: Prep): Later[] {
-    const ids = new Set<number>();
-    const look = (k: string) => {
-      for (const id of this.index.get(k) ?? []) ids.add(id);
-    };
+  /** Candidate ids for a clash, in index order. A broad reach checks every counted write. */
+  private *candidates(p: Prep): Generator<number> {
+    const keys = new Set<string>();
     for (const x of p.reach) {
-      const keys = reachKeys(x);
-      if (!keys) return this.view(p.e.id).filter((l) => clashes(p, l));
-      keys.forEach(look);
+      const at = reachKeys(x);
+      if (!at) {
+        yield* this.counted.keys();
+        return;
+      }
+      for (const k of at) keys.add(k);
     }
-    if (p.unfollowable === "all") look("M");
-    else for (const clip of p.unfollowable) look(`M|${clip}`);
-    ids.delete(p.e.id);
-    return [...ids].map((id) => this.counted.get(id) as Later).filter((l) => clashes(p, l));
+    if (p.unfollowable === "all") keys.add("M");
+    else for (const clip of p.unfollowable) keys.add(`M|${clip}`);
+    for (const k of keys) {
+      const ids = this.index.get(k);
+      if (ids) yield* ids;
+    }
+  }
+
+  /** Visit each clash once. A single clip's removal may reach thousands of later moves:
+      check the clock during the scan, before collecting all those clashes would block a turn. */
+  *clashing(p: Prep, take: (l: Later) => void): Generator<void> {
+    const seen = new Set<number>();
+    let n = 0;
+    for (const id of this.candidates(p)) {
+      if (++n % PLAN_SCAN_CHUNK === 0) yield;
+      if (id === p.e.id || seen.has(id)) continue;
+      seen.add(id);
+      const l = this.counted.get(id) as Later;
+      if (clashes(p, l)) take(l);
+    }
   }
 
   /** `p.e`'s calls made to follow them all (`followCalls`), from the sums. */
@@ -2074,13 +2094,19 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
   };
   let doc = top();
   const tally = new Tally();
-  let cursor = steps.length;
+  // A delayed outside save can splice into the middle of steps at any yield. heardBefore
+  // excludes the new write, but only a stable order keeps the cursor from skipping an old one.
+  const oldest = order.at(-1);
+  const later = oldest ? steps.slice(firstAfter(steps, oldest.pos)) : [];
+  let cursor = later.length;
   for (const [i, e] of order.entries()) {
     yield;
     // every write after this entry's last one: the ones after the entry before it are in already
-    while (cursor > 0 && isAfter((steps[cursor - 1] as Step).at, e.pos)) {
-      const s = steps[--cursor] as Step;
+    let scanned = 0;
+    while (cursor > 0 && isAfter((later[cursor - 1] as Step).at, e.pos)) {
+      const s = later[--cursor] as Step;
       if (heardBefore(s, upto)) tally.add(s);
+      if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
     }
     const p = prep(e);
     const own = tally.follow(p) ?? e.inverse;
@@ -2103,7 +2129,7 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
       continue;
     }
     const next = run && !("problem" in run) ? run.doc : undefined;
-    for (const l of tally.clashing(p)) pullOrBlock(e, l);
+    yield* tally.clashing(p, (l) => pullOrBlock(e, l));
     // calls made to follow a change that the operations refuse: that change comes along instead
     if (!next && moved) for (const l of followed(e, tally.view(e.id))) pullOrBlock(e, l);
     // its own calls refused (a later change took the place it goes back to, say): the done
@@ -2123,6 +2149,7 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
   if (pull.size === 0 && !plan.blocked && plan.locked === undefined)
     yield* laterDone(set, plan, doc, pull, upto);
   // oldest first, as the question names them
+  if (pull.size) yield;
   plan.pull = [...pull].sort(byPos);
   return plan;
 }
@@ -2194,17 +2221,22 @@ function* laterDone(
   pull: Set<Entry>,
   upto: Upto,
 ): Generator<void, void> {
-  const inSet = new Set(set);
-  const fresh = new Map(plan.order.map((e, i) => [e.id, plan.steps[i] as Step]));
-  // before the first write of every entry of the set, none of them was done
+  // The fresh steps also identify the entries in the set. Build the index in chunks: even a
+  // plan covering the entire history (no later entries to check) needs turns here.
+  const fresh = new Map<number, Step>();
   let from: Pos | undefined;
-  for (const e of set) {
+  let scanned = 0;
+  for (const [i, e] of plan.order.entries()) {
+    if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
+    fresh.set(e.id, plan.steps[i] as Step);
     const first = stepsOf.get(e.id)?.[0]?.at;
     if (first && (!from || comparePos(first, from) < 0)) from = first;
   }
   if (!from) return;
-  for (const r of entries) {
-    if (r.undoneSeq !== undefined || inSet.has(r) || !isAfter(r.pos, from)) continue;
+  // As in planUndo, a save inserted before the current entry must not shift this traversal.
+  for (const r of entries.slice()) {
+    if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
+    if (r.undoneSeq !== undefined || fresh.has(r.id) || !isAfter(r.pos, from)) continue;
     // a code entry's undo changes a file, never the project's values
     if (isCode(r)) continue;
     // made after the plan started: `canChange` tells whether it matters
@@ -2216,6 +2248,7 @@ function* laterDone(
     const added: Later[] = [];
     const gone: Later[] = [];
     for (const f of set) {
+      if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
       const since = stepsAfter(f.id, r.pos);
       if (since.length % 2 === 0) added.push(laterFrom(f.id, [...since, fresh.get(f.id) as Step]));
       else gone.push(laterFrom(f.id, since));
@@ -2299,6 +2332,7 @@ function* closureOf(chosen: Entry[]): Generator<void, Closure> {
     if (plan.blocked) return { chosenCount, set, plan, rewind: rewindOf(chosen, upto) };
     // each round adds at least one entry, so this ends
     if (plan.pull.length === 0) return { chosenCount, set, plan };
+    yield;
     set = [...set, ...plan.pull];
   }
 }
@@ -2316,9 +2350,8 @@ function closure(chosen: Entry[]): Closure {
 /** How long a plan runs before the history says it is busy (`historyBusy`): a quicker one never
     shows it, so it doesn't flash. */
 const BUSY_AFTER_MS = 200;
-/** How long a plan runs between the page's turns (so the busy cursor shows and input is read). */
-const SLICE_MS = 16;
-const nextTurn = () => new Promise<void>((done) => setTimeout(done, 0));
+/** Half a 60 Hz frame for planning, leaving room for the last step, input and drawing (#314). */
+const SLICE_MS = 8;
 
 /**
  * Runs `g` in `SLICE_MS` slices with a turn of the page between them (re-review 2, m2). `stop`,

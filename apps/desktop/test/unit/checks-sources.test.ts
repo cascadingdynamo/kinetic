@@ -7,6 +7,7 @@ import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 const initial = useStore.getState();
 const schema: Problem = {
@@ -158,7 +159,7 @@ describe("openSource", () => {
   beforeEach(() => clearOutput());
 
   it("a failure main gave no code is an application issue: diagnostics, and the internal-error toast with its folder", async () => {
-    const sent = withBridge(new Error("Error invoking remote method 'x': Error: boom"));
+    const sent = withBridge(acrossIpc(new Error("boom")));
     await openSource("components/A.tsx", 3);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({

@@ -4,6 +4,7 @@
  * main, preload and UI: no Node, no electron.
  */
 import { z } from "zod";
+import { MAX_RECENT } from "./recent-projects.js";
 import { SavedPlaceSchema } from "./windows.js";
 
 export const WindowStateSchema = z.object({
@@ -19,11 +20,10 @@ export const WindowStateSchema = z.object({
 export const StateSchema = z.looseObject({
   version: z.number().int().min(1).default(1),
   window: WindowStateSchema.default({ width: 1280, height: 800, maximized: false }),
-  /** Recently opened project folders, newest first (at most 10; a longer list is cut, not
-      treated as a broken file). */
+  /** Recently opened project folders, newest first. Trim excess entries on read. */
   recent: z
     .array(z.string())
-    .transform((a) => a.slice(0, 10))
+    .transform((a) => a.slice(0, MAX_RECENT))
     .default([]),
   lastProject: z.string().optional(),
   /** The folder the last new project was made in (New Project's Location starts here). */

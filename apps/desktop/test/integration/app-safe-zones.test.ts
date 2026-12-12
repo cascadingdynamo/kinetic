@@ -481,9 +481,9 @@ describe("safe zones: library and keyboard", () => {
     const a = await open([1280, 800], dir);
     expect(existsSync(lib)).toBe(false);
     await choose(a, "Show Safe Zones Folder");
-    await a.waitFor(
-      `window.kinetic.library.safeZones().then((f) => Array.isArray(f) && f.length === 0)`,
-    );
+    // A missing library is empty too. Wait for the folder command itself (#354).
+    await a.whenSettled();
+    expect(await a.ui("window.kinetic.library.safeZones()")).toEqual([]);
     expect(existsSync(lib)).toBe(true);
     expect(await a.errors()).toEqual([]);
   }, 90000);

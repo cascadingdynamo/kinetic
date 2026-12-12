@@ -30,7 +30,15 @@ const SHIM = /\.(cmd|bat)$/i;
 const UNPASSABLE = /["\x00-\x1f]/;
 
 /** An error whose message is meant for the user as it is. */
-export class EditorLaunchError extends Error {}
+export class EditorLaunchError extends Error {
+  /** `notFound`: no such program (the lookup missed), else it is there but can't be started. */
+  constructor(
+    message: string,
+    readonly notFound = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * The full path Windows would run for `name`: with a folder, that file; else the first match in
@@ -133,7 +141,10 @@ export function windowsLaunch(
   const name = win32.basename(cmd);
   const found = findWindowsProgram(cmd, env, exists);
   if (!found) {
-    throw new EditorLaunchError(`Couldn't find ${cmd}. Check the editor command in Settings.`);
+    throw new EditorLaunchError(
+      `Couldn't find ${cmd}. Check the editor command in Settings.`,
+      true,
+    );
   }
   if (!SHIM.test(found)) return { file: found, args, verbatim: false };
   const shim = found;

@@ -10,7 +10,7 @@ import {
   spawnDetached,
   splitCommand,
 } from "../../src/main/editor.js";
-import { EditorLaunchError } from "../../src/main/win-command.js";
+import { EditorLaunchError, windowsLaunch } from "../../src/main/win-command.js";
 import { codeOf } from "../../src/shared/coded-error.js";
 
 const temps: string[] = [];
@@ -165,7 +165,11 @@ describe("openInEditor", () => {
   it("accepts only a positive whole number as the line", async () => {
     const d = project();
     const dir = join(d, "proj");
-    const deps = { dir, spawn: vi.fn(async () => {}), onPath: async () => true };
+    const deps = {
+      dir,
+      spawn: vi.fn(async () => {}),
+      onPath: async () => true,
+    };
     for (const bad of [0, -1, 1.5, Number.NaN, "3", 1e12]) {
       await expect(openInEditor(deps, "components/c.ts", bad as unknown as number)).rejects.toThrow(
         /line/,
@@ -233,21 +237,49 @@ describe("every failure carries its code", () => {
     ).toEqual({ code: "noEditor", values: {} });
   });
 
-  it("an editor that doesn't start, from spawn or from the Windows launcher (English kept)", async () => {
+  it("an editor program that doesn't exist: spawn's ENOENT and the Windows lookup miss say find", async () => {
     const missing = join(project(), "no-such-editor");
-    expect(await failure(spawnDetached(missing, []))).toEqual({
-      code: "notStarted",
+    const err = await spawnDetached(missing, []).catch((e: Error) => e);
+    expect(codeOf((err as Error).message)).toEqual({
+      code: "notFound",
       values: { command: "no-such-editor" },
     });
+    expect(
+      (err as Error).message.endsWith(
+        `\nCouldn't find ${missing}. Check the editor command in Settings.`,
+      ),
+    ).toBe(true);
+    const notOnPath = (cmd: string) => windowsLaunch(cmd, [], { PATH: "C:\\none" }, () => false);
+    const win = await spawnDetached("ghost", [], notOnPath).catch((e: Error) => e);
+    expect(codeOf((win as Error).message)).toEqual({
+      code: "notFound",
+      values: { command: "ghost" },
+    });
+    expect((win as Error).message).toMatch(
+      /\nCouldn't find ghost\. Check the editor command in Settings\.$/,
+    );
+  });
+
+  it("an editor program that exists but can't start says start (English kept)", async () => {
     const refuse = () => {
-      throw new EditorLaunchError("Couldn't find code.cmd on PATH");
+      throw new EditorLaunchError("Couldn't start code.cmd: its folder path has a % sign.");
     };
     const err = await spawnDetached("tools/code.cmd", [], refuse).catch((e: Error) => e);
     expect(codeOf((err as Error).message)).toEqual({
       code: "notStarted",
       values: { command: "code.cmd" },
     });
-    expect((err as Error).message).toMatch(/\nCouldn't find code\.cmd on PATH$/);
+    expect((err as Error).message).toMatch(
+      /\nCouldn't start code\.cmd: its folder path has a % sign\.$/,
+    );
+    // a file that is there but isn't a program: spawn fails with EACCES, not ENOENT (Linux, macOS)
+    const notProgram = join(project(), "proj", "components", "c.ts");
+    if (process.platform === "win32") return;
+    const eacces = await spawnDetached(notProgram, []).catch((e: Error) => e);
+    expect(codeOf((eacces as Error).message)).toEqual({
+      code: "notStarted",
+      values: { command: "c.ts" },
+    });
   });
 });
 
@@ -264,16 +296,28 @@ describe("findClipSource", () => {
       '{\n  "tracks": [{\n    "clips": [\n      { "id": "c9", "component": "Nope" }\n    ]\n  }]\n}\n',
     );
     expect(
-      await findClipSource(dir, { clipId: "c1", component: "Boom", kind: "draw-threw" }),
+      await findClipSource(dir, {
+        clipId: "c1",
+        component: "Boom",
+        kind: "draw-threw",
+      }),
     ).toEqual({
       file: "components/Boom.ts",
       line: 5,
     });
     expect(
-      await findClipSource(dir, { clipId: "c9", component: "Nope", kind: "unknown-component" }),
+      await findClipSource(dir, {
+        clipId: "c9",
+        component: "Nope",
+        kind: "unknown-component",
+      }),
     ).toEqual({ file: "project.json", line: 4 });
-    expect(await findClipSource(dir, { clipId: "x", component: "Zzz", kind: "draw-threw" })).toBe(
-      null,
-    );
+    expect(
+      await findClipSource(dir, {
+        clipId: "x",
+        component: "Zzz",
+        kind: "draw-threw",
+      }),
+    ).toBe(null);
   });
 });

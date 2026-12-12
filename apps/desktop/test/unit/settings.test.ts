@@ -32,6 +32,7 @@ import {
   SettingsStores,
 } from "../../src/main/settings.js";
 import { StateStore } from "../../src/main/state.js";
+import { MAX_RECENT } from "../../src/shared/recent-projects.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
 import { samePath } from "../helpers/same-path.js";
@@ -150,15 +151,15 @@ describe("StateStore.load", () => {
     await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
-  it("more than 10 recent projects → the list is cut to 10, the rest kept", async () => {
-    const recent = Array.from({ length: 11 }, (_, i) => `/p${i}`);
+  it("trims an oversized recent list without resetting the rest of the state", async () => {
+    const recent = Array.from({ length: MAX_RECENT + 1 }, (_, i) => `/p${i}`);
     writeFileSync(
       join(dir, "state.json"),
       JSON.stringify({ version: 1, recent, dismissedCompactHint: true }),
     );
     const r = await StateStore.load(dir);
     expect(r.notice).toBeUndefined();
-    expect(r.store.get().recent).toEqual(recent.slice(0, 10));
+    expect(r.store.get().recent).toEqual(recent.slice(0, MAX_RECENT));
     expect(r.store.get().dismissedCompactHint).toBe(true);
   });
 
@@ -673,13 +674,11 @@ describe("SettingsService", () => {
 });
 
 describe("addRecent", () => {
-  it("dedupes, puts newest first, caps at 10", () => {
+  it("dedupes, puts newest first and drops the oldest when full", () => {
     expect(addRecent(["/a", "/b", "/c"], "/b")).toEqual(["/b", "/a", "/c"]);
-    const many = Array.from({ length: 10 }, (_, i) => `/p${i}`);
+    const many = Array.from({ length: MAX_RECENT }, (_, i) => `/p${i}`);
     const out = addRecent(many, "/new");
-    expect(out).toHaveLength(10);
-    expect(out[0]).toBe("/new");
-    expect(out).not.toContain("/p9");
+    expect(out).toEqual(["/new", ...many.slice(0, -1)]);
   });
 });
 
