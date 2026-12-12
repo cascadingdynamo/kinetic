@@ -15,6 +15,7 @@
  * kept bytes to what it wrote, so a reload that reads them finds nothing new: ours are told from
  * others' by content, never by timing.
  */
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
@@ -31,7 +32,7 @@ import {
   type WriteWatch,
   whileNoWrite,
 } from "./project-write.js";
-import { WaveformFiles } from "./waveform-files.js";
+import { WaveformFiles, type WaveformSource } from "./waveform-files.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
 const FS_WORDS: Record<string, (what: string) => string> = {
@@ -147,18 +148,20 @@ export function prefsOf(json: unknown): Record<string, unknown> | undefined {
 }
 
 /** Checked audio files by id. A denial carries only a diagnostic, never an unchecked path. */
-function audioFilesOf(loaded: LoadedProject): Map<string, string | null> {
-  const out = new Map<string, string | null>();
+function audioFilesOf(loaded: LoadedProject): Map<string, WaveformSource> {
+  const out = new Map<string, WaveformSource>();
   const denied = new Set(
     loaded.problems.filter((p) => p.code === "unreadable-asset-file").map((p) => p.path[1]),
   );
   const declared = (loaded.json as { assets?: unknown } | null)?.assets;
   for (const [index, a] of (Array.isArray(declared) ? declared : []).entries()) {
-    const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
+    const { id, type, path } = (a ?? {}) as { id?: unknown; type?: unknown; path?: unknown };
     if (type !== "audio" || typeof id !== "string") continue;
     const file = loaded.assetFiles.get(id);
-    if (denied.has(index)) out.set(id, null);
-    else if (file) out.set(id, file);
+    if (denied.has(index)) {
+      if (typeof path === "string")
+        out.set(id, { denied: createHash("sha256").update(path).digest("hex") });
+    } else if (file) out.set(id, file);
   }
   return out;
 }

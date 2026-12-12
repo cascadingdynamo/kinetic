@@ -22,18 +22,21 @@ const identity = (file: string, s: BigIntStats) =>
     )
     .digest("hex");
 
+/** A denied declaration identifies a notice only. It can never become a readable path. */
+export type WaveformSource = string | { denied: string };
+
 export class WaveformFiles {
   private files = new Map<string, string | null>();
   private hashes = new Map<string, Promise<WaveformKey>>();
   private closed = false;
 
-  async refresh(files: ReadonlyMap<string, string | null>): Promise<Record<string, string>> {
+  async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
     const sources = new Map<string, string>();
     for (const [id, file] of files) {
       if (this.closed) return {};
-      if (file === null) {
-        const token = `denied:${id}`;
+      if (typeof file !== "string") {
+        const token = `denied:${file.denied}`;
         paths.set(token, null);
         sources.set(id, token);
         continue;

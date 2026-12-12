@@ -72,7 +72,11 @@ describe("ProjectSession", () => {
       writeFileSync(join(folder, "tone.wav"), "audio");
       const path = join(dir, "project.json");
       const json = JSON.parse(readFileSync(path, "utf8"));
-      json.assets = [{ id: "tone", type: "audio", path: "assets/tone.wav" }];
+      json.assets = [
+        { id: "tone", type: "audio", path: "assets/tone.wav" },
+        { id: "alias", type: "audio", path: "assets/tone.wav" },
+        { id: "other", type: "audio", path: "assets/other.wav" },
+      ];
       writeFileSync(path, JSON.stringify(json));
       const got: ProjectPayload[] = [];
       chmodSync(folder, 0o000);
@@ -87,6 +91,10 @@ describe("ProjectSession", () => {
         );
         const source = got[0]?.waveSources?.tone;
         expect(source).toBeDefined();
+        expect(got[0]?.waveSources?.alias).toBe(source);
+        expect(got[0]?.waveSources?.other).toBeDefined();
+        expect(got[0]?.waveSources?.other).not.toBe(source);
+        expect(source).not.toContain("tone");
         chmodSync(folder, 0o755);
         expect(await session.waveformKey(source)).toEqual({ reason: "read" });
         expect(await session.audioBytes(source)).toBeNull();
