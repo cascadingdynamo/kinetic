@@ -18,7 +18,7 @@
  * accessible name.
  */
 import { type CSSProperties, memo } from "react";
-import { listText } from "../../../shared/strings/index.js";
+import { listText, t } from "../../../shared/strings/index.js";
 import { KeyframeIcon, type KeyframeShape } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -94,7 +94,12 @@ export const TimelineClip = memo(function TimelineClip({
           className="k-tlclip-body"
           aria-label={label}
           aria-pressed={selected}
-          aria-description={keyRowNames ? listText(keyRowNames) : undefined}
+          aria-description={
+            keys.length || keyRowNames?.length
+              ? listText([t("timeline.key.step"), ...(keyRowNames ?? [])])
+              : undefined
+          }
+          aria-keyshortcuts={keys.length ? "ArrowUp ArrowDown Shift+F10" : undefined}
           onClick={(e) => {
             // a press is the lanes' (it hit-tests); only the keyboard's click (no pointer) is ours
             if (e.detail === 0) onSelect(id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });

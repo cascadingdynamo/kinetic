@@ -560,6 +560,7 @@ textarea {
   flex-direction: column;
   overflow: hidden;
 }
+.k-menu--filter > .k-field,
 .k-menu--filter > .k-searchfield {
   flex: none;
   margin-bottom: var(--k-space-1);

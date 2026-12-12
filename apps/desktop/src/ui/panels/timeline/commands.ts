@@ -24,6 +24,7 @@ import { soloedNow, turnOffSolo } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
+import { moveKeys, resolveKeyEdit } from "./model/key-edits.js";
 import type { TimelineModel } from "./model/model.js";
 import { currentTimelineModel } from "./use-model.js";
 import { type TimelineViewport, timelineViewport } from "./viewport-handle.js";
@@ -58,7 +59,23 @@ function def(
 
 export function registerTimelineCommands(): () => void {
   const q = 0.25;
-  const defs = [
+  const defs: Command[] = [
+    {
+      id: "timeline.keyMenu",
+      category: "Edit",
+      menu: false,
+      opens: true,
+      needsProject: true,
+      needsPanel: "timeline",
+      get title() {
+        return t("command.timeline.keyMenu");
+      },
+      get does() {
+        return t("command.timeline.keyMenu.does");
+      },
+      when: () => useStore.getState().selection.keyframes.length > 0,
+      run: () => timelineViewport()?.keyMenu?.(),
+    },
     def(
       "timeline.zoomIn",
       "Alt+=",
@@ -179,7 +196,9 @@ function edit(
     shortcut,
     ...o,
     needsProject: true,
-    when: () => selected().length > 0,
+    when: () =>
+      selected().length > 0 ||
+      (id.startsWith("clip.nudge") && useStore.getState().selection.keyframes.length > 0),
     run: () => run(currentTimelineModel(), selected()),
   };
 }
@@ -188,6 +207,19 @@ function edit(
 const NUDGE_MERGE = "timeline.nudge:";
 
 const nudge = (by: number) => (m: TimelineModel, clips: readonly string[]) => {
+  const {
+    selection: { keyframes },
+    project,
+  } = useStore.getState();
+  const key = keyframes.at(-1);
+  if (key !== undefined) {
+    const edit = resolveKeyEdit(m, project?.load.project, key, keyframes);
+    if (!edit) return Promise.resolve();
+    return write(
+      moveKeys(edit, edit.pressed.key.frame + by).calls,
+      `timeline.keyNudge:${JSON.stringify([...keyframes].sort())}`,
+    );
+  }
   const [first, ...rest] = clips;
   if (first === undefined) return Promise.resolve();
   return write([nudgeCall(m, first, by, rest)], NUDGE_MERGE + [...clips].sort().join());

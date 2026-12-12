@@ -32,6 +32,7 @@ import { useIsCut } from "./use-is-cut.js";
 type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
 
 export interface TextFieldProps {
+  inputRef?: React.Ref<HTMLInputElement>;
   label: Text<"label" | "aria">;
   value: string;
   onChange: (value: string) => void;
@@ -83,6 +84,7 @@ export interface TextFieldProps {
 }
 
 export function TextField({
+  inputRef,
   label,
   value,
   onChange,
@@ -126,6 +128,7 @@ export function TextField({
   const note = errorText ?? (own ? hint : undefined);
   const input = (
     <input
+      ref={inputRef}
       id={id}
       className={figures ? "k-input k-input--figures" : "k-input"}
       type="text"

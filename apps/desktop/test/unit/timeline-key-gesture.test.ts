@@ -132,6 +132,29 @@ function press({ x = 608, y = 44, shift = false, ctrl = false } = {}) {
   };
 }
 describe("Timeline key gestures", () => {
+  it("nudges only selected keys through the command registry, even without a selected clip", async () => {
+    const { registerTimelineCommands } = await import("../../src/ui/panels/timeline/commands.js");
+    const { runCommand, getCommands } = await import("../../src/ui/commands/registry.js");
+    const off = registerTimelineCommands();
+    try {
+      store.useStore.setState({ selection: { clips: [], keyframes: ["k1", "k4"] } });
+      expect(getCommands().some((c) => c.id === "timeline.keyMenu")).toBe(true);
+      await runCommand("clip.nudgeRight");
+      await h.retrySave();
+      expect(frames()).toEqual([
+        ["k1", 61],
+        ["k2", 75],
+        ["k4", 76],
+        ["k5", 80],
+      ]);
+      expect(writes).toBe(1);
+      await h.undo();
+      await h.retrySave();
+      expect(JSON.parse(file)).toEqual(JSON.parse(start));
+    } finally {
+      off();
+    }
+  });
   it("can drag a group back after a selected peer crossed the trim", async () => {
     select("k2", "k5");
     const out = press({ x: 750 });

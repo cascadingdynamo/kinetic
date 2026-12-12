@@ -117,6 +117,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "clip.toNextTrack": { project: "needs" },
   "timeline.magnet": { project: "free" },
   "timeline.soloOff": needs, // the open project's solo (project-local), with or without the Timeline
+  "timeline.keyMenu": { project: "needs", panel: "timeline" },
   "timeline.zoomIn": { project: "needs", panel: "timeline" },
   "timeline.zoomOut": { project: "needs", panel: "timeline" },
   "timeline.zoomFit": { project: "needs", panel: "timeline" },
