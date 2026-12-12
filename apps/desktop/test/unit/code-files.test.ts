@@ -31,6 +31,7 @@ import {
   type CodeAnswer,
   type CodeChange,
   codeFileRefusal,
+  codeLanguage,
   MAX_CODE_BYTES,
   newCodeFileRefusal,
   sameCodeName,
@@ -923,5 +924,14 @@ describe("refusals", () => {
       .filter(({ lint }) => lint.hard.length > 0 || lint.defaults.length > 0)
       .map(({ r, lint }) => `${r.code}: ${r.message} -> ${[...lint.hard, ...lint.defaults]}`);
     expect(problems).toEqual([]);
+  });
+});
+
+describe("the viewer and editor's source language", () => {
+  it.each(["ts", "TsX", "mts", "CTS"])("recognises an existing .%s file", (ext) => {
+    expect(codeLanguage(`components/lib/a.${ext}`)).toBe("typescript");
+  });
+  it.each(["js", "cjs", "mjs", "jsx", "ts.js", "txt"])("keeps the .%s fallback", (ext) => {
+    expect(codeLanguage(`components/lib/a.${ext}`)).toBe("javascript");
   });
 });

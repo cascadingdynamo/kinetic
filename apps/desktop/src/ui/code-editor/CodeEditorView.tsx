@@ -1,3 +1,4 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 /**
  * The Code Editor window's content (plan Task 48; look picks C3 A and C4 A): the system draws the
  * title bar; the window's own row holds the file tabs, then Go to File (Ctrl+P) and Keep on Top
@@ -18,8 +19,10 @@
  * - **Another program changed the file**: the status bar's Not saved badge has two actions after
  *   it, Keep My Version and Use the File on Disk (`actions.ts`).
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { codeLanguage } from "../../shared/code-files.js";
 import { t, userText } from "../../shared/strings/index.js";
+import { typingLines } from "../checks/grace.js";
+import { watchErrors } from "../code/errors.js";
 import { type CodeViewHandle, loadCodeView } from "../code/load.js";
 import { CommandButton } from "../commands/CommandButton.js";
 import { formatShortcut } from "../commands/keys.js";
@@ -55,9 +58,6 @@ import { nameOf } from "./words.js";
 let focusCode: (() => void) | null = null;
 /** The next tab shown came from a key in the strip: the keyboard stays there (review 48B I5). */
 let keyedSwitch = false;
-
-const languageOf = (file: string) =>
-  /\.(ts|tsx|mts|cts)$/i.test(file) ? "typescript" : "javascript";
 
 export function CodeEditorView({ windowKey }: { windowKey: string }) {
   const { tabs, active } = useSyncExternalStore(codeEditor.subscribe, codeEditor.get);
@@ -277,6 +277,7 @@ function SaveState({ tab }: { tab: EditorTab | null }) {
 function CodeHost({ covered }: { covered: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<CodeViewHandle | undefined>(undefined);
+  const errors = useRef<ReturnType<typeof watchErrors> | undefined>(undefined);
   /** The tab the view shows (its id, and its file now: a rename changes the file). */
   const showing = useRef<{ id: number; file: string } | null>(null);
   const { tabs, active } = useSyncExternalStore(codeEditor.subscribe, codeEditor.get);
@@ -295,10 +296,14 @@ function CodeHost({ covered }: { covered: boolean }) {
         const first = now.tabs.find((x) => x.file === now.active && !x.gone);
         made = create(el, {
           doc: first?.text ?? "",
-          language: languageOf(first?.file ?? ".ts"),
+          language: codeLanguage(first?.file ?? ".ts"),
           label: first?.file ?? "",
           mode: "edit",
+          onTypingLines: (ranges, composing) => {
+            if (showing.current) typingLines(showing.current.file, ranges, composing);
+          },
           onComposition: (open) => {
+            if (!open && showing.current) typingLines(showing.current.file, [], false);
             if (showing.current) codeEditor.composing(showing.current.file, open);
           },
           onOutsideHeld: () => {
@@ -313,6 +318,7 @@ function CodeHost({ covered }: { covered: boolean }) {
         });
         showing.current = first ? { id: first.id, file: first.file } : null;
         view.current = made;
+        errors.current = watchErrors(made, () => showing.current?.file);
         codeEditor.setFlusher(() => made?.flush());
         focusCode = () => made?.focus();
         // the first file is shown: put the keyboard in it
@@ -323,13 +329,18 @@ function CodeHost({ covered }: { covered: boolean }) {
       },
     );
     const offShown = codeEditor.onShown((file, text, recovery) => {
-      if (showing.current?.file === file) view.current?.setDoc(text, recovery);
+      if (showing.current?.file === file) {
+        view.current?.setDoc(text, recovery);
+        errors.current?.refresh();
+      }
     });
     return () => {
       gone = true;
       offShown();
       codeEditor.setFlusher(null);
       focusCode = null;
+      errors.current?.dispose();
+      errors.current = undefined;
       made?.destroy();
       view.current = undefined;
       showing.current = null;
@@ -339,6 +350,7 @@ function CodeHost({ covered }: { covered: boolean }) {
   useEffect(() => {
     const v = view.current;
     if (!v || !tab) return;
+    errors.current?.refresh();
     const was = showing.current;
     if (was?.id === tab.id) {
       // the same tab: renamed, or the same file
@@ -346,7 +358,7 @@ function CodeHost({ covered }: { covered: boolean }) {
       return;
     }
     // the view tells and saves what was pending for the tab it showed, then shows this one
-    v.open({ doc: tab.text, language: languageOf(tab.file), label: tab.file });
+    v.open({ doc: tab.text, language: codeLanguage(tab.file), label: tab.file });
     showing.current = { id: tab.id, file: tab.file };
     // a key in the strip keeps the keyboard there; a click, Go to File, a closed tab put it here
     if (keyedSwitch) keyedSwitch = false;

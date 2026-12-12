@@ -14,9 +14,11 @@
  * known, and offers Try Again when the cause may pass. Edit (the pencil, Edit in Code Editor)
  * opens the file in the Code Editor window (Task 48).
  */
+
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { MAX_CODE_BYTES } from "../../../shared/code-files.js";
+import { codeLanguage, MAX_CODE_BYTES } from "../../../shared/code-files.js";
 import { t, userText } from "../../../shared/strings/index.js";
+import { watchErrors } from "../../code/errors.js";
 import { type CodeViewHandle, loadCodeView } from "../../code/load.js";
 import { CommandButton } from "../../commands/CommandButton.js";
 import { CodeIcon, EditIcon, FileMissingIcon, LockIcon, PinIcon } from "../../look/icons.js";
@@ -159,9 +161,6 @@ function whyText(why: UnreadableWhy, file: string) {
   }
 }
 
-const languageOf = (file: string) =>
-  /\.(ts|tsx|mts|cts)$/i.test(file) ? "typescript" : "javascript";
-
 /**
  * The shared code view in read mode, made once per panel: another file is shown in the same view
  * (`open`, at its top), a new text of the same file in place (`setDoc`: the scroll and any
@@ -171,6 +170,7 @@ const languageOf = (file: string) =>
 function CodeHost({ file, text }: { file: string; text: string }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<CodeViewHandle | undefined>(undefined);
+  const errors = useRef<ReturnType<typeof watchErrors> | undefined>(undefined);
   /** The file and text given now (read when the view is made, after the module loads). */
   const given = useRef({ file, text });
   given.current = { file, text };
@@ -192,7 +192,7 @@ function CodeHost({ file, text }: { file: string; text: string }) {
         const scrollTo = codeViewerWiring.scrollFor(now.file, now.text);
         made = create(el, {
           doc: now.text,
-          language: languageOf(now.file),
+          language: codeLanguage(now.file),
           mode: "read",
           label: now.file,
           ...(scrollTo ? { scrollTo } : {}),
@@ -204,6 +204,7 @@ function CodeHost({ file, text }: { file: string; text: string }) {
         });
         view.current = made;
         shown.current = now;
+        errors.current = watchErrors(made, () => shown.current?.file);
       },
       () => {
         if (!gone) setFailedOn(given.current.file);
@@ -211,6 +212,8 @@ function CodeHost({ file, text }: { file: string; text: string }) {
     );
     return () => {
       gone = true;
+      errors.current?.dispose();
+      errors.current = undefined;
       made?.destroy();
       view.current = undefined;
       shown.current = undefined;
@@ -229,9 +232,10 @@ function CodeHost({ file, text }: { file: string; text: string }) {
     const was = shown.current;
     if (!v || !was || (was.file === file && was.text === text)) return;
     shown.current = { file, text };
+    errors.current?.refresh();
     if (was.file !== file) {
       // another file opens at its top; its first scroll event keeps the mark
-      v.open({ doc: text, language: languageOf(file), label: file });
+      v.open({ doc: text, language: codeLanguage(file), label: file });
       return;
     }
     v.setDoc(text);

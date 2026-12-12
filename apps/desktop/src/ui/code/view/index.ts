@@ -48,6 +48,7 @@ import { textChanges } from "./diff.js";
 import { createEditGate } from "./gate.js";
 import { EDIT_KEYS, READ_KEYS } from "./keys.js";
 import { lineEndOf, toShown, toTold } from "./line-ends.js";
+import { errorNumbers, type LineError, showErrors } from "./markers.js";
 import { codeTheme } from "./theme.js";
 
 /** The pause in typing after which an edit view asks to save (plan Task 48, owner answer 2). */
@@ -74,6 +75,9 @@ export interface CodeViewOptions extends CodeViewFile {
   onScroll?: (mark: ScrollMark) => void;
   /** CodeMirror's own words (fold markers, announcements), in the page's language. */
   phrases: Record<string, string>;
+  /** Inclusive, one-based lines in the new text, before onChange. Includes
+      composition updates without sharing their unfinished text. */
+  onTypingLines?: (ranges: readonly { from: number; to: number }[], composing: boolean) => void;
   /** The user changed the text (edit mode; never mid-composition). */
   onChange?: (doc: string) => void;
   /** Time to save: a pause in typing, the view losing the keyboard, `flush` or `destroy` (edit
@@ -91,6 +95,8 @@ export interface CodeViewOptions extends CodeViewFile {
 }
 
 export interface CodeViewHandle {
+  /** Replace the one-based gutter findings until the text changes or another file opens. */
+  setErrors(errors: readonly LineError[]): void;
   /** Shows `doc` in place: the cursor, selection and scroll stay where they can.
       Only a replacement that displaced typing gets a local Undo. "held" while a
       composition is open: it is handed to `onOutsideHeld` once that ends. */
@@ -193,6 +199,7 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   const dark = isDark(parent);
   const common = (f: CodeViewFile): Extension[] => [
     lineNumbers(),
+    errorNumbers,
     foldGutter(),
     javascript({ typescript: f.language === "typescript" }),
     codeTheme(dark),
@@ -217,8 +224,19 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
           const typed = u.transactions.some(
             (tr) => tr.docChanged && tr.annotation(Transaction.remote) !== true,
           );
-          if (typed) gate.edited();
-          else afterComposition();
+          if (!typed) return afterComposition();
+          if (o.onTypingLines) {
+            const ranges: { from: number; to: number }[] = [];
+            // One range per change, even for a paste spanning thousands of lines.
+            u.changes.iterChangedRanges((_oldFrom, _oldTo, from, to) => {
+              ranges.push({
+                from: u.state.doc.lineAt(from).number,
+                to: u.state.doc.lineAt(to).number,
+              });
+            });
+            o.onTypingLines(ranges, composing || u.view.compositionStarted);
+          }
+          gate.edited();
         }),
         EditorView.domEventHandlers({
           compositionstart: () => {
@@ -294,6 +312,12 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   };
 
   return {
+    setErrors(errors) {
+      view?.dispatch({
+        effects: showErrors.of(errors),
+        annotations: Transaction.addToHistory.of(false),
+      });
+    },
     setDoc(doc, recoverTyping) {
       dropPendingScroll();
       if (v.compositionStarted) {

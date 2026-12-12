@@ -58,6 +58,15 @@ export const CODE_THEME: Record<string, Record<string, string>> = {
     minWidth: "calc(5ch + var(--k-space-3))",
     padding: "0 var(--k-space-1) 0 var(--k-space-2)",
   },
+  // Ring the number, including on the active line. The padding extends into
+  // the gutter's reserved space, keeping the number and the code in place.
+  ".cm-lineNumbers .cm-codeError": {
+    color: "var(--k-syntax-invalid)",
+    outline: "var(--k-line-w) solid var(--k-syntax-invalid)",
+    borderRadius: "var(--k-radius-sm)",
+    padding: "0 var(--k-space-1)",
+    margin: "0 calc(-1 * var(--k-space-1))",
+  },
   ".cm-foldPlaceholder": {
     backgroundColor: "var(--k-panel-2)",
     border: "none",

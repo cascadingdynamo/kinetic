@@ -52,6 +52,46 @@ const registry = (...defs: ComponentRegistry extends ReadonlyMap<string, infer D
   new Map(defs.map((d) => [d.name, d])) as ComponentRegistry;
 
 describe("renderFrame", () => {
+  it("locates only failures and keeps exceptions out of the result", () => {
+    const { ctx } = fakeCtx();
+    const location = { file: "components/Boom.ts", line: 4, column: 11 };
+    const caught: unknown[] = [];
+    const { errors } = renderFrame(
+      list(item("a", "Mark"), item("b", "Boom")),
+      ctx,
+      registry(Mark, Boom),
+      assets,
+      {
+        locateError(error) {
+          caught.push(error);
+          return location;
+        },
+      },
+    );
+    expect(caught).toEqual([new Error("kaboom")]);
+    expect(errors).toEqual([
+      {
+        clipId: "b",
+        component: "Boom",
+        frame: 3,
+        kind: "draw-threw",
+        message: "kaboom",
+        location,
+      },
+    ]);
+  });
+
+  it("still reports a clip if locating its error throws", () => {
+    const { ctx } = fakeCtx();
+    const { errors } = renderFrame(list(item("b", "Boom")), ctx, registry(Boom), assets, {
+      locateError() {
+        throw new Error("unreadable stack");
+      },
+    });
+    expect(errors[0]?.message).toBe("kaboom");
+    expect(errors[0]).not.toHaveProperty("location");
+  });
+
   it("fills the background first", () => {
     const { ctx, calls } = fakeCtx();
     renderFrame(list(), ctx, registry(), assets);

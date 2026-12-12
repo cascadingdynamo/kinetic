@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
+import { codeLineHash } from "../../src/shared/code-line-hash.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 
@@ -53,6 +54,7 @@ describe("bundleComponents", () => {
     expect(pr?.file).toBe("components/Bad.ts");
     expect(pr?.line).toBe(1);
     expect(pr?.column).toBeGreaterThan(0);
+    expect(pr?.lineHash).toBe(codeLineHash("export default defineComponent({ name: ;"));
   });
 
   it("reports a file without a default export", async () => {

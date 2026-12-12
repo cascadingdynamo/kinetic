@@ -3,6 +3,7 @@ import { builtinModules } from "node:module";
 import { join, relative, sep } from "node:path";
 import { componentHints, type Problem } from "@kinetic/project";
 import type { Message, Plugin } from "esbuild";
+import { codeLineHash } from "../shared/code-line-hash.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
@@ -77,6 +78,7 @@ function toProblem(m: Message, fallbackFile: string | undefined): Problem {
   if (loc && loc.file !== "<stdin>") {
     problem.line = loc.line;
     problem.column = loc.column + 1;
+    problem.lineHash = codeLineHash(loc.lineText);
   }
   return problem;
 }

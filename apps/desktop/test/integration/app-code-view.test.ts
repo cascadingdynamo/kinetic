@@ -49,7 +49,9 @@ async function mount(
     const told = { changes: [], saves: [], held: [] };
     const compositions = [];
     window.__compositions = compositions;
+    window.__typing = [];
     const handle = create(host, {
+      onTypingLines: (ranges, composing) => window.__typing.push({ ranges, composing }),
       onComposition: (open) => compositions.push([open, told.changes.at(-1) ?? null]),
       doc: ${JSON.stringify(doc)},
       language: "typescript",
@@ -183,6 +185,10 @@ describe("the shared code view", () => {
     await app.ime({ compose: "かん" });
     await app.settle();
     expect(await text()).toBe("aかん");
+    expect(await app.ui("window.__typing.at(-1)")).toEqual({
+      ranges: [{ from: 1, to: 1 }],
+      composing: true,
+    });
     // mid-composition nothing is told, and past the save pause still nothing is saved
     await pastPageTimers(800);
     expect(await told()).toEqual({ changes: [], saves: [], held: [] });
@@ -311,6 +317,59 @@ describe("the shared code view", () => {
     press(app, "z", ["control"]);
     await app.settle();
     expect(await text()).toBe(next);
+  });
+
+  it.each(["read", "edit"] as const)(
+    "%s: groups errors without moving code or focus",
+    async (mode) => {
+      await mount(mode, lines(3));
+      const marks = `[...${HOST}.querySelectorAll(".cm-lineNumbers .cm-codeError")].map(m => [m.textContent, m.title])`;
+      const left = `${HOST}.querySelector(".cm-content").getBoundingClientRect().left`;
+      const before = await app.ui(left);
+      await app.ui(`window.__cv.handle.focus(); window.__cv.handle.setErrors([
+      { line: 3, message: "last" }, { line: 2, message: "first" },
+      { line: 2, message: "second" }, { line: 0, message: "zero" },
+      { line: 4, message: "past" }, { line: 1.5, message: "fraction" }
+    ]); true`);
+      await app.settle();
+      expect(await app.ui(marks)).toEqual([
+        ["2", "first\nsecond"],
+        ["3", "last"],
+      ]);
+      expect(await app.ui(left)).toBe(before);
+      expect(await app.ui(`document.activeElement === ${HOST}.querySelector(".cm-content")`)).toBe(
+        true,
+      );
+      await app.ui("window.__cv.handle.setDoc('updated'); true");
+      expect(await app.ui(marks)).toEqual([]);
+      await app.ui(`window.__cv.handle.setErrors([{ line: 1, message: "old" }]);
+      window.__cv.handle.open({ label: "new", doc: "updated", language: "javascript" }); true`);
+      expect(await app.ui(marks)).toEqual([]);
+      expect(await app.ui("window.__typing")).toEqual([]);
+    },
+  );
+
+  it("edit: reports inclusive changed lines, drops stale errors and leaves Undo alone", async () => {
+    await mount("edit", "a\nb");
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    await app.settle();
+    await app.ui(`(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "c\\nd\\ne");
+      return ${HOST}.querySelector(".cm-content").dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    })()`);
+    expect(await text()).toBe("a\nbc\nd\ne");
+    expect(await app.ui("window.__typing")).toEqual([
+      { ranges: [{ from: 2, to: 4 }], composing: false },
+    ]);
+    await app.ui("window.__cv.handle.setErrors([{ line: 3, message: 'old' }]); true");
+    expect(await app.ui(`!!${HOST}.querySelector(".cm-codeError")`)).toBe(true);
+    press(app, "z", ["control"]);
+    await app.settle();
+    expect(await text()).toBe("a\nb");
+    expect(await app.ui(`!!${HOST}.querySelector(".cm-codeError")`)).toBe(false);
   });
 
   it("the line numbers never move the text as the file grows (9, 10, 99, 100, 999, 1000 lines)", async () => {

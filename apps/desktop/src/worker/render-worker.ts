@@ -37,6 +37,7 @@ import {
   type LoadAsset,
   type ToWorker,
 } from "./protocol.js";
+import { renderLocator } from "./render-location.js";
 
 interface WorkerScope {
   postMessage(m: FromWorker, transfer?: Transferable[]): void;
@@ -107,6 +108,7 @@ Object.defineProperty(globalThis, "__KINETIC__", {
 });
 
 interface Loaded {
+  locateError: ReturnType<typeof renderLocator>;
   project: Project;
   components: ComponentRegistry;
   assets: RenderAssets;
@@ -142,10 +144,11 @@ function componentProblem(v: unknown): string | undefined {
   return undefined;
 }
 
-async function loadComponents(code: string, problems: Problem[]): Promise<ComponentRegistry> {
+async function loadComponents(code: string, problems: Problem[]) {
   // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
   const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
   try {
     // Only the synchronous start of evaluation is inside the sandbox; module code that runs after
@@ -160,7 +163,7 @@ async function loadComponents(code: string, problems: Problem[]): Promise<Compon
       message: `Component code failed to load: ${messageOf(e)}`,
       path: [],
     });
-    return registry;
+    return { components: registry, locateError };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -192,7 +195,7 @@ async function loadComponents(code: string, problems: Problem[]): Promise<Compon
     }
     registry.set(def.name, def);
   }
-  return registry;
+  return { components: registry, locateError };
 }
 
 async function loadAssets(
@@ -237,7 +240,7 @@ async function loadAssets(
 
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   const problems: Problem[] = [];
-  const components = await loadComponents(m.componentCode, problems);
+  const { components, locateError } = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
   try {
     v = validateProject(m.project, components, BUILTIN_MODIFIERS);
@@ -260,6 +263,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     const assets = await loadAssets(m.assets, m.project, problems);
     loaded = {
       project: v.project,
+      locateError,
       components,
       assets,
       canvas,
@@ -308,7 +312,7 @@ function drawFrame(
   const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
-  const opts = { skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
+  const opts = { locateError: l.locateError, skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
   const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
   const bounds: ClipBoundsMap = {};

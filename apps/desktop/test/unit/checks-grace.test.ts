@@ -4,11 +4,19 @@
  * already listed for that clip stays listed; other clips, and agents' changes, wait for nothing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GRACE_MS, heldBack, startChecksGrace, subscribeGrace } from "../../src/ui/checks/grace.js";
+import { bindCodeLocation, codeLocation } from "../../src/ui/checks/code-location.js";
+import {
+  GRACE_MS,
+  heldBack,
+  startChecksGrace,
+  subscribeGrace,
+  typingLines,
+} from "../../src/ui/checks/grace.js";
 import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { ApiCheck } from "../../src/ui/extension-api/index.js";
 import type { Editing } from "../../src/ui/history.js";
+import { useStore } from "../../src/ui/store.js";
 
 let checks: ApiCheck[] = [];
 const sourceListeners = new Set<() => void>();
@@ -158,5 +166,65 @@ describe("Live Checks' grace", () => {
     setChecks([onClip("c1", "b")]);
     for (const off of offs.splice(1).reverse()) off();
     expect(listed()).toEqual(["b on c1"]);
+  });
+});
+
+describe("grace on typed lines", () => {
+  const file = "components/a.tsx";
+  const lines = [
+    { from: 2, to: 3 },
+    { from: 5, to: 5 },
+  ];
+  function at(line: number, message: string, path = file): ApiCheck {
+    return bindCodeLocation(
+      { severity: "error", code: "build", message, open: () => {} },
+      { file: path, line, lineHash: 42 },
+    );
+  }
+
+  it("keeps precise locations across registry validation and holds only new rows on touched lines", () => {
+    setChecks([at(2, "old")]);
+    expect(listChecks().map(codeLocation)).toEqual([{ file, line: 2, lineHash: 42 }]);
+    typingLines(file, lines, false);
+    setChecks([
+      at(2, "old"),
+      at(2, "new"),
+      at(3, "last"),
+      at(4, "gap"),
+      at(5, "second"),
+      at(2, "other", "b.tsx"),
+    ]);
+    expect(checkCounts().errors).toBe(6);
+    expect(listed()).toEqual(["old", "gap", "other"]);
+    const spy = vi.fn();
+    offs.push(subscribeGrace(spy));
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    typingLines(file, [{ from: 2, to: 2 }], false);
+    vi.advanceTimersByTime(1);
+    expect(spy).toHaveBeenCalled();
+    expect(listed()).toEqual(["old", "last", "gap", "second", "other"]);
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(listed()).toContain("new");
+  });
+
+  it("waits for both the pause and composition end in the matching file", () => {
+    typingLines(file, lines, true);
+    typingLines("b.tsx", lines, true);
+    setChecks([at(2, "a"), at(3, "b", "b.tsx")]);
+    typingLines(file, [], false);
+    expect(listed()).toEqual([]);
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(listed()).toEqual(["a"]);
+    typingLines("b.tsx", [], false);
+    expect(listed()).toEqual(["a", "b"]);
+  });
+
+  it("drops timers and composition on reopening the same project", () => {
+    typingLines(file, lines, true);
+    setChecks([at(2, "a")]);
+    expect(listed()).toEqual([]);
+    useStore.setState((s) => ({ opens: s.opens + 1 }));
+    expect(listed()).toEqual(["a"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

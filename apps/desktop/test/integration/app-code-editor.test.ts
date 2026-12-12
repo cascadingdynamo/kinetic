@@ -16,6 +16,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { GRACE_MS } from "../../src/ui/checks/grace.js";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, launchApp, press, typeText, type WindowDriver } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -52,12 +53,12 @@ afterAll(() => {
 const EXTRA = ["Alpha.ts", "Bravo.ts", "Charlie.ts", "Delta.ts"];
 
 /** A fresh copy of the example project, with the extra code files. */
-function project(): string {
+function project(extra = EXTRA): string {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-code-editor-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
   copyExample(proj);
-  for (const name of EXTRA) writeFileSync(join(proj, "components", name), `// ${name}\n`);
+  for (const name of extra) writeFileSync(join(proj, "components", name), `// ${name}\n`);
   return proj;
 }
 
@@ -345,11 +346,11 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     const tabs = `[...document.querySelectorAll("[data-code-editor] [role=tab]")]`;
     const out = `${tabs}.filter((t) => t.hasAttribute("data-out")).length`;
     const more = `document.querySelector("[data-code-editor] .k-filetabs-more")`;
-    // narrow: the row holds one or two whole tabs
+    // Six tabs can overflow even at the original width. Wait for the strip to refit.
+    const wide = (await s.ui(out)) as number;
     const was = await s.contentSize();
     await s.setContentSize({ width: 480, height: was.height });
-    await s.waitFor(`${out} > 0`, { label: "some tabs have no room" });
-    const narrow = (await s.ui(out)) as number;
+    await s.waitFor(`${out} > ${wide}`, { label: "more tabs have no room" });
     const active = `${tabs}.find((t) => t.getAttribute("aria-selected") === "true")`;
     expect(await s.ui(`${active}.hasAttribute("data-out")`)).toBe(false);
     // the shown tab whole, inside the strip, clear of the button
@@ -372,7 +373,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     expect(await s.ui(`${active}.hasAttribute("data-out")`)).toBe(false);
     await shoot(s, "tab-overflow");
     await s.setContentSize(was);
-    await s.waitFor(`${out} < ${narrow}`, { label: "tabs back with the room" });
+    await s.waitFor(`${out} === ${wide}`, { label: "tabs back with the room" });
   });
 
   it("blur saves the typing at once, before the pause", async () => {
@@ -404,6 +405,128 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await s.closeWindow();
     await app.waitFor(`!${OPEN}`, { label: "closed" });
     expect((await settledText(app, proj, `components/${name}`))?.endsWith("//q")).toBe(true);
+  });
+});
+
+describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
+  let app: AppHarness;
+  afterAll(async () => {
+    await app?.quit();
+  });
+
+  let original: string;
+  let proj: string;
+  beforeAll(() => {
+    proj = project([]);
+    const file = join(proj, TITLE);
+    // Keep the example's props and bounds. A different colour on frame 1 distinguishes
+    // rendering the last build from leaving a frozen picture on the canvas.
+    const source = readFileSync(file, "utf8");
+    const draw = source.indexOf("  draw(ctx, props, time, h) {");
+    expect(draw).toBeGreaterThan(0);
+    original = `function paint(ctx, props, time) {
+//throw new Error("title paint failed");
+  ctx.fillStyle = time.clipFrame === 0 ? "#ff0000" : "#00ff00";
+  ctx.fillRect(0, 0, time.width, time.height);
+}
+${source.slice(0, draw)}  draw: paint,
+});
+`;
+    writeFileSync(file, original);
+  });
+
+  it("holds typed errors, marks both views, keeps drawing the last build and clears each fix", async () => {
+    app = await launchApp({ size: [1280, 800], folder: proj });
+    const store = "window.__kineticPreview.store.getState()";
+    const canvas = 'document.querySelector("[data-preview-canvas]")';
+    const pixel = `(() => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.drawImage(${canvas}, 0, 0, 1, 1, 0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    })()`;
+    await app.waitFor(`${canvas}?.dataset.shown === "0"`, { label: "title drawn" });
+    expect(await app.ui(pixel)).toEqual([255, 0, 0, 255]);
+    await run(app, "window.show.code");
+    const s = await openEditor(app);
+    const viewer =
+      'document.querySelector(".code-viewer .cm-content")?.cmTile?.root?.view?.state.doc.toString()';
+    const marker = (host: string) =>
+      `document.querySelector("${host} .cm-lineNumbers .cm-codeError")`;
+    const editorMark = marker("[data-code-editor]");
+    const viewerMark = marker(".code-viewer");
+    const build = 'document.querySelector("[data-check=component-build] button.k-check-row")';
+    const thrown =
+      'document.querySelector("[data-check-group=title] [data-check=draw-threw] button.k-check-row")';
+    const count = "window.__kineticTest.api.checks.counts().errors";
+    const check = async (row: string, line: number, where: string) => {
+      await app.waitFor(`!!${row} && ${viewerMark}?.textContent === "${line}"`, {
+        label: `Live Checks and viewer at ${where}`,
+      });
+      await s.waitFor(`${editorMark}?.textContent === "${line}"`, { label: `editor line ${line}` });
+      const message = (await s.ui(`${editorMark}.title`)) as string;
+      expect(message).toBeTruthy();
+      expect(await app.ui(`${viewerMark}.title`)).toBe(message);
+      const name = await app.ui(`${row}.getAttribute("aria-label")`);
+      expect(name).toContain("Error");
+      expect(name).toContain(message);
+      expect(name).toContain(where);
+    };
+    const cleared = async (row: string) => {
+      await app.waitFor(
+        `${count} === 0 && !${row} && !${viewerMark} && ${viewer} === ${JSON.stringify(original)}`,
+        {
+          label: "Live Checks and the corrected viewer clear",
+        },
+      );
+      await s.waitFor(
+        `!${editorMark} && ${SAVE} === "saved" && ${DOC} === ${JSON.stringify(original)}`,
+        {
+          label: "the corrected editor clear",
+        },
+      );
+    };
+
+    // Gate the grace callback in the main realm. A slow save/build can take longer
+    // than the pause, so never race the timer to inspect the counted-but-quiet state.
+    await app.ui(`(() => {
+      const timer = window.setTimeout;
+      const gate = new Promise(resolve => { window.__releaseGrace = resolve; });
+      window.setTimeout = function (fn, ms, ...args) {
+        if (ms !== ${GRACE_MS}) return timer(fn, ms, ...args);
+        return timer(() => gate.then(() => fn(...args)), ms);
+      };
+      window.__restoreGrace = () => { window.setTimeout = timer; window.__releaseGrace(); };
+      return 0;
+    })()`);
+    try {
+      await s.ui(`(${VIEW}.focus(), 0)`);
+      press(s, "Home", ["control"]);
+      typeText(s, "]");
+      await app.waitFor(`${count} === 1 && ${viewer}?.startsWith("]function")`, {
+        label: "the saved syntax error counted during grace",
+      });
+      await s.settle();
+      expect(await app.ui(`!${build} && !${viewerMark}`)).toBe(true);
+      expect(await s.ui(`!${editorMark}`)).toBe(true);
+    } finally {
+      await app.ui("(window.__restoreGrace(), 0)");
+    }
+    await check(build, 1, `${TITLE}:1:1`);
+    await app.ui(`(${store}.setFrame(1), 0)`);
+    await app.waitFor(`${canvas}?.dataset.shown === "1"`, { label: "last build draws frame 1" });
+    expect(await app.ui(pixel)).toEqual([0, 255, 0, 255]);
+    press(s, "Backspace");
+    await cleared(build);
+
+    // Uncomment the throw on line 2, then put the comment back.
+    press(s, "ArrowDown");
+    press(s, "Home");
+    press(s, "Delete");
+    press(s, "Delete");
+    await check(thrown, 2, `${TITLE}:2:`);
+    typeText(s, "//");
+    await cleared(thrown);
+    await app.waitFor(`${pixel}[1] === 255`, { label: "title drawing again" });
   });
 });
 

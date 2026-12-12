@@ -22,6 +22,12 @@ export const MAX_CODE_BYTES = 1024 * 1024;
 export const MAX_CODE_NAME = 1024;
 const MAX_PART = 255;
 
+/** Highlight existing source files in both code surfaces. The list of
+    extensions allowed for creating files is a separate policy. */
+export function codeLanguage(file: string): "typescript" | "javascript" {
+  return /\.(ts|tsx|mts|cts)$/i.test(file) ? "typescript" : "javascript";
+}
+
 /** The kinds of file Kinetic makes or renames to (by extension, any case): code and text. A file
     of another kind that is already there can still be read, written and deleted when it is text. */
 export const CODE_EXTENSIONS: readonly string[] = [
