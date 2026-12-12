@@ -322,7 +322,9 @@ export async function closeProject(): Promise<void> {
   return duringSwitch(async () => {
     if (!(await leaveProject())) return;
     latestOpen++;
-    await window.kinetic.project.close();
+    const closed = await window.kinetic.project.close();
+    // A later open can install a new session or fail while the close answer is in flight.
+    if (closed === null || closed !== useStore.getState().project?.sessionId) return;
     clearHistory();
     clearProjectValues();
     useStore.getState().closeProject();

@@ -56,12 +56,14 @@ const call = (e: unknown, channel: string, ...args: unknown[]) => {
 let home: string;
 let project: string;
 let dispose: () => void;
-/** Each rename the service makes waits while `hold` is set (a slow disk, for one test). */
+/** Hold only the code write, never the snapshot publication that close must drain. */
 let hold: Promise<void> | undefined;
+let writing: (() => void) | undefined;
 
 beforeEach(async () => {
   handlers.clear();
   hold = undefined;
+  writing = undefined;
   home = realTempDir("kinetic-code-ipc-home-");
   project = realTempDir("kinetic-code-ipc-");
   writeFileSync(join(project, "project.json"), "{}");
@@ -74,7 +76,10 @@ beforeEach(async () => {
     io: {
       ...REAL_IO,
       rename: async (from, to) => {
-        await hold;
+        if (to === join(project, "components", "Title.ts")) {
+          writing?.();
+          await hold;
+        }
         await REAL_IO.rename(from, to);
       },
     },
@@ -130,6 +135,8 @@ describe("code:* and the open project", () => {
 
   it("a change asked before the same folder was opened again is refused, not written", async () => {
     await call(ui, "project:open", project);
+    const started = Promise.withResolvers<void>();
+    writing = started.resolve;
     let release: () => void = () => {};
     hold = new Promise<void>((r) => (release = r));
     // the first holds the disk; the second is queued behind it, asked in the first open
@@ -144,10 +151,12 @@ describe("code:* and the open project", () => {
       file: "components/New.ts",
       text: "new\n",
     });
-    await new Promise((r) => setTimeout(r, 20));
-    await call(ui, "project:close");
-    await call(ui, "project:open", project);
+    await started.promise;
+    const closing = call(ui, "project:close");
+    await Promise.resolve();
     release();
+    await closing;
+    await call(ui, "project:open", project);
     await first;
     expect(await second).toMatchObject({ refusal: { code: "code.noProject" } });
     expect(() => readFileSync(join(project, "components", "New.ts"))).toThrow();

@@ -167,9 +167,9 @@ describe("a project that won't open, with the start screen up", () => {
     await a.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
     await until(a, `!${START}`);
     await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    // No test-side wait between Close and rename, also on slow storage (#283).
+    await a.moveFolder(dir, `${dir}-renamed`, "closed");
     await until(a, `${START} && !!${row}`);
-    // The opening snapshot may still hold the folder on Windows.
-    await a.moveFolder(dir, `${dir}-renamed`);
   }
 
   it("a moved recent keeps its place, announces once and can be located without a duplicate", async () => {

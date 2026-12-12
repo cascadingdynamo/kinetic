@@ -309,6 +309,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const creates = new CreatesInFlight();
   handlers = registerBridgeHandlers({
     creates,
+    snapshotWaitMs: flushBoundMs(slowMs),
     settings,
     settingsAtStart,
     restart: async (open) => {
@@ -520,6 +521,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       waits: [
         () => settings.whenWritten(),
         whenPrefsWritten,
+        bridge.finishSnapshots,
         () => endingWork.writes(lateAfterMs ?? boundMs),
       ],
       log: endingLog,

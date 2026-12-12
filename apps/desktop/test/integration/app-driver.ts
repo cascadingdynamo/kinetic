@@ -53,6 +53,7 @@ type Cmd =
   | { id: number; cmd: "launchArrives"; folder?: string }
   | { id: number; cmd: "endingNotes" }
   | { id: number; cmd: "releaseLibraryReads" }
+  | { id: number; cmd: "snapshotCount" }
   | { id: number; cmd: "snapshotsTaken"; timeoutMs: number }
   | {
       id: number;
@@ -921,6 +922,8 @@ startWindowApp({
       case "releaseLibraryReads":
         releaseLibrary();
         return { ok: true };
+      case "snapshotCount":
+        return snapshotWork.running().length;
       case "snapshotsTaken":
         await snapshotWork.idle(c.timeoutMs);
         return { ok: true };

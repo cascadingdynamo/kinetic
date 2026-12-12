@@ -452,7 +452,7 @@ export interface AppHarness {
   slowIoMs(): Promise<number>;
   /**
    * Resolves once every project snapshot asked for so far has ended (the open's own runs on after
-   * the open, and after its project closed; `whenSettled()` does not wait for it). Before a test
+   * the open; `whenSettled()` does not wait for it). Before a test
    * reads the snapshots folder or moves the project's folder (on Windows, open files hold it).
    * Bound: OPEN_WAIT_MS (what an open writes) plus, in the slow-disk mode, `SNAPSHOT_STEPS` slowed
    * steps.
@@ -464,9 +464,10 @@ export interface AppHarness {
    * snapshots (`snapshotsTaken()`), since on Windows a file the app still has open inside the
    * folder makes the rename fail with EPERM (#310: the open's snapshot, still copying into
    * `<project>/.kinetic/snapshots/`). The one way an integration test moves a folder
-   * (scripts/test/no-bare-folder-move.test.ts).
+   * (scripts/test/no-bare-folder-move.test.ts). After a real close the app itself must
+   * have drained its snapshots: rename immediately and check without waiting (#283).
    */
-  moveFolder(from: string, to: string): Promise<void>;
+  moveFolder(from: string, to: string, state?: "closed"): Promise<void>;
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
@@ -733,7 +734,13 @@ export async function launchApp(o: {
         OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
       await driver.call({ cmd: "snapshotsTaken", timeoutMs });
     },
-    async moveFolder(from, to) {
+    async moveFolder(from, to, state) {
+      if (state === "closed") {
+        renameSync(from, to);
+        if (await driver.call<number>({ cmd: "snapshotCount" }))
+          throw new Error("Snapshot still running after Close Project");
+        return;
+      }
       await harness.whenSettled();
       await harness.snapshotsTaken();
       renameSync(from, to);

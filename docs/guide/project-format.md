@@ -31,6 +31,8 @@ Each copy includes project.json and the text files in the components folder, inc
 
 Kinetic takes a snapshot on open, before a format upgrade and at most once every ten minutes while editing. Project edits capture the state just before the write. Code-only edits use the same interval. A normal save still succeeds if a snapshot fails. Output explains the failure. The CLI takes a copy before every `kinetic apply` write and reports its name. It retries the copy if another program saves before it obtains the lock.
 
+Close Project and switching projects wait for snapshot cleanup before releasing the folder. An unfinished opening copy can be cancelled if the project has no edits. A stalled copy keeps the current project open for retry. Quit and restart use the same cleanup within the [shared ending deadline](app-shell.md#ending-the-app).
+
 **Snapshots Kept** in Project settings (`kinetic.project.snapshotsKept`) defaults to 30 on this computer. An exact duplicate of the newest copy consumes no slot. The copier publishes a complete folder by renaming a private partial directory. It removes old abandoned partials after an hour. It only prunes snapshot names and never follows links.
 
 **File → Snapshots** shows the frame at the playhead using the selected copy's code and the live assets. Restore requires a successful backup of the current files, even if only code changed. The selected bytes stay available until the restore finishes, including when retention is one. A failed restore leaves the backup available. See [Snapshot restore](app-shell.md#snapshot-restore) for Undo and crash recovery.

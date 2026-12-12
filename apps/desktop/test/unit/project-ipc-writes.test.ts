@@ -10,8 +10,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
-import { listSnapshots, snapshotName } from "../../src/main/snapshots.js";
+import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
+import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
+import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
@@ -31,6 +34,7 @@ vi.mock("electron", () => ({
 }));
 
 /** Where the open session tells of another program's save (`tellOutside` in a test). */
+let watcher: (data: unknown) => void = () => {};
 let tellOutside: (c: unknown) => void = () => {};
 
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
@@ -44,6 +48,7 @@ vi.mock("../../src/main/project-session.js", () => {
       o: { onOutside?: (c: unknown) => void } = {},
     ) {
       send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      watcher = send;
       const s = new FakeSession(dir);
       tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
       return s;
@@ -127,6 +132,10 @@ let project: string;
 let dispose: () => void;
 /** Resolves once the snapshots asked for so far have ended. */
 let snapshotsTaken: () => Promise<void>;
+let finishSnapshots: () => Promise<void>;
+let creates: CreatesInFlight;
+let stalled = false;
+let holdCopy: (() => Promise<void>) | undefined;
 /** Main's own open request (launch folder, second launch, last project). */
 let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
@@ -173,8 +182,19 @@ beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
+  creates = new CreatesInFlight();
   const h = registerBridgeHandlers({
+    creates,
     settings: service,
+    get snapshotWaitMs() {
+      return stalled ? 0 : FLUSH_WAIT_MS;
+    },
+    io: ioOf({
+      async writeNew(path, data) {
+        if (path.includes(".partial-") && path.endsWith("project.json")) await holdCopy?.();
+        await REAL_IO.writeNew(path, data);
+      },
+    }),
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
     restart: async (open) => {
@@ -185,6 +205,7 @@ beforeEach(async () => {
   });
   dispose = () => h.dispose();
   snapshotsTaken = () => h.whenSnapshotsTaken();
+  finishSnapshots = h.finishSnapshots;
   openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
@@ -243,9 +264,11 @@ describe("project:applyBatch and the open project", () => {
     // asked while the first open is current, queued behind the first write
     const second = call("project:applyBatch", [set(2)], { by: "you" });
     await turn();
-    await call("project:close");
-    expect(await call("project:open", project)).toEqual({ ok: true });
+    const closing = call("project:close");
+    await turn();
     writes[0]?.finish();
+    await closing;
+    expect(await call("project:open", project)).toEqual({ ok: true });
     await first;
     await turn();
     expect(writes).toHaveLength(1); // the second change never reached the file
@@ -625,8 +648,9 @@ describe("issued writes only (#205, Task 18 fix round 1)", () => {
     });
     const first = call("project:applyBatch", [change], { by: "you" });
     await writeStarted(1);
-    expect(await call("project:open", project)).toEqual({ ok: true });
+    const reopening = call("project:open", project);
     writes[0]?.finish();
+    expect(await reopening).toEqual({ ok: true });
     await first;
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
@@ -636,6 +660,156 @@ describe("issued writes only (#205, Task 18 fix round 1)", () => {
 
 describe("snapshots of the open project (plan Task 21)", () => {
   const outputLines = () => sent.filter((m) => m.channel === "output:line").map((m) => m.data);
+
+  it.each(["close", "switch", "reopen", "ending"])(
+    "%s drains a slow opening snapshot before releasing its folder (#283)",
+    async (mode) => {
+      writeFileSync(join(project, "project.json"), "{}");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      holdCopy = () => {
+        started.resolve();
+        return release.promise;
+      };
+      expect(await call("project:open", project)).toEqual({ ok: true });
+      await started.promise;
+      const waiting = Promise.withResolvers<void>();
+      const original = ProjectSnapshots.prototype.whenIdle;
+      const idle = vi.spyOn(ProjectSnapshots.prototype, "whenIdle").mockImplementation(function (
+        this: ProjectSnapshots,
+      ) {
+        waiting.resolve();
+        return original.call(this);
+      });
+      const action =
+        mode === "ending"
+          ? finishSnapshots()
+          : mode === "close"
+            ? call("project:close")
+            : call("project:open", mode === "switch" ? home : project);
+      try {
+        expect(
+          await Promise.race([
+            action.then(() => "released"),
+            waiting.promise.then(() => "waiting"),
+          ]),
+        ).toBe("waiting");
+      } finally {
+        holdCopy = undefined;
+        release.resolve();
+        idle.mockRestore();
+        await action;
+      }
+    },
+  );
+
+  it.each(["reload", "invalid", "gone"])(
+    "keeps a candidate's %s while the old copy drains (#283)",
+    async (event) => {
+      await call("project:open", project);
+      const drain = ProjectSnapshots.prototype.finishOpening;
+      const wait = vi
+        .spyOn(ProjectSnapshots.prototype, "finishOpening")
+        .mockImplementationOnce(function (this: ProjectSnapshots) {
+          watcher({
+            dir: home,
+            name: "updated",
+            changed: ["project.json"],
+            reason: event === "gone" ? "gone" : "reload",
+            load: event === "reload" ? { revision: 2 } : null,
+            writes: 1,
+            problems: [],
+          });
+          return drain.call(this);
+        });
+      try {
+        const result = await call("project:open", home);
+        const payloads = sent.filter((m) => m.channel === "project:payload");
+        if (event === "reload") {
+          expect(result).toEqual({ ok: true });
+          expect(payloads.at(-1)?.data).toMatchObject({
+            reason: "open",
+            dir: home,
+            changed: [],
+            load: { revision: 2 },
+            writes: 1,
+          });
+        } else {
+          expect(result).toMatchObject({
+            ok: false,
+            cause: event === "gone" ? "missing" : "errors",
+          });
+          expect(payloads).toHaveLength(1);
+        }
+      } finally {
+        wait.mockRestore();
+      }
+    },
+  );
+
+  it("a late open cannot start a new copy after the ending drained it (#283)", async () => {
+    const take = vi.spyOn(ProjectSnapshots.prototype, "take");
+    try {
+      const opening = call("project:open", project);
+      creates.close();
+      await finishSnapshots();
+      await opening;
+      expect(take).not.toHaveBeenCalled();
+    } finally {
+      take.mockRestore();
+    }
+  });
+
+  it.each(["ending", "close"])(
+    "%s includes backups requested by an in-flight write (#283)",
+    async (mode) => {
+      await call("project:open", project);
+      await snapshotsTaken();
+      const write = call("project:applyBatch", [set(1)], { by: "you" });
+      await writeStarted(1);
+      let finished = false;
+      const finish = (mode === "close" ? call("project:close") : finishSnapshots()).then(() => {
+        finished = true;
+      });
+      try {
+        await turn();
+        expect(finished).toBe(false);
+        await options[0]?.beforeWrite?.({ bytes: Buffer.from("upgrade"), upgrade: true });
+      } finally {
+        writes[0]?.finish();
+        await Promise.all([write, finish]);
+      }
+      expect(await listSnapshots(project)).toHaveLength(2);
+    },
+  );
+
+  it("on a stalled snapshot keeps the active project available for retry (#283)", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    holdCopy = () => {
+      started.resolve();
+      return release.promise;
+    };
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await started.promise;
+    const payload = sent.find((m) => m.channel === "project:payload")?.data as {
+      sessionId: number;
+    };
+    const current = () => call("project:waveformKey", "tone", payload.sessionId);
+    try {
+      stalled = true;
+      await expect(call("project:close")).rejects.toThrow(/snapshot/);
+      expect(await call("project:open", home)).toMatchObject({ ok: false, project: true });
+      expect(await current()).toEqual({ hash: "abc" });
+    } finally {
+      stalled = false;
+      holdCopy = undefined;
+      release.resolve();
+      await snapshotsTaken();
+    }
+    await call("project:close");
+    expect(await current()).toBeNull();
+  });
 
   it("opening a project takes one; the newest N are kept, as its .kinetic/prefs.json says", async () => {
     writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
