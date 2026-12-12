@@ -18,11 +18,15 @@
  * accessible name.
  */
 import { type CSSProperties, memo } from "react";
-import { KeyframeIcon } from "../icons.js";
+import { listText } from "../../../shared/strings/index.js";
+import { KeyframeIcon, type KeyframeShape } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
 export interface TimelineClipKey {
+  readonly id: string;
+  readonly shape: KeyframeShape;
+  readonly selected: boolean;
   readonly frame: number;
   /** From the clip's left edge, in pixels. */
   readonly x: number;
@@ -45,6 +49,8 @@ export interface TimelineClipProps {
   selected: boolean;
   enabled: boolean;
   keys: readonly TimelineClipKey[];
+  keyRowNames?: readonly Text<"tooltip">[] | undefined;
+  keyRows?: readonly (readonly TimelineClipKey[])[];
   /** The frame of the key the playhead is on, if it is on one (its diamond is filled). */
   now?: number | null;
   /** The keyboard chose it (Enter or Space on the focused clip): its id and the keys held. Keep
@@ -63,6 +69,8 @@ export const TimelineClip = memo(function TimelineClip({
   selected,
   enabled,
   keys,
+  keyRows,
+  keyRowNames,
   now = null,
   onSelect,
 }: TimelineClipProps) {
@@ -86,6 +94,7 @@ export const TimelineClip = memo(function TimelineClip({
           className="k-tlclip-body"
           aria-label={label}
           aria-pressed={selected}
+          aria-description={keyRowNames ? listText(keyRowNames) : undefined}
           onClick={(e) => {
             // a press is the lanes' (it hit-tests); only the keyboard's click (no pointer) is ours
             if (e.detail === 0) onSelect(id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
@@ -94,23 +103,36 @@ export const TimelineClip = memo(function TimelineClip({
           <span className="k-tlclip-name">{name}</span>
           {keys.length > 0 && (
             <span className="k-tlclip-keys" aria-hidden="true">
-              {keys.map((k) => (
-                <span
-                  key={k.frame}
-                  className={k.frame === now ? "k-tlclip-key k-tlclip-key--now" : "k-tlclip-key"}
-                  style={{ "--k-tlclip-key-x": k.x } as CSSProperties}
-                >
-                  <KeyframeIcon
-                    size="xs"
-                    shape="linear"
-                    mark={k.frame === now ? "on-key" : "off"}
-                  />
-                </span>
-              ))}
+              <Marks keys={keys} now={now} />
             </span>
           )}
         </button>
       </Tooltip>
+      {keyRows && keyRows.length > 0 && (
+        <div className="k-tlclip-rows" aria-hidden="true">
+          {keyRows.map((row, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
+            <Tooltip key={i} title={keyRowNames?.[i] ?? name}>
+              <span className="k-tlclip-row" data-key-row={i}>
+                <Marks keys={row} now={now} />
+              </span>
+            </Tooltip>
+          ))}
+        </div>
+      )}
     </div>
   );
 });
+
+function Marks({ keys, now }: { keys: readonly TimelineClipKey[]; now: number | null }) {
+  return keys.map((k) => (
+    <span
+      key={k.id}
+      data-key={k.id}
+      className={`k-tlclip-key${k.frame === now ? " k-tlclip-key--now" : ""}${k.selected ? " k-tlclip-key--selected" : ""}`}
+      style={{ "--k-tlclip-key-x": k.x } as CSSProperties}
+    >
+      <KeyframeIcon size="xs" shape={k.shape} mark={k.frame === now ? "on-key" : "off"} />
+    </span>
+  ));
+}

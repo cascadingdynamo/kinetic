@@ -58,7 +58,7 @@ describe("the Timeline's scene", () => {
     const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
     const b = s.clips.find((c) => c.id === "b");
     // keys at 60 and 75 on x, 75 on w, the Shadow's at 80: one diamond per frame in the clip row
-    expect(b?.keys).toEqual([
+    expect(b?.keys).toMatchObject([
       { frame: 60, x: KEY_HALF_PX },
       { frame: 75, x: 60 },
       { frame: 80, x: 80 },
@@ -69,7 +69,7 @@ describe("the Timeline's scene", () => {
     // 4 px a frame: c0_1 (20–35) at x = 80, 60 wide; keys on its first frame (20) and last (34)
     const s = sceneOf(bigProject(1, 3), { view: view(4, 0), width: 400, height: 100 });
     const c = s.clips.find((x) => x.id === "c0_1");
-    expect(c?.keys).toEqual([
+    expect(c?.keys).toMatchObject([
       { frame: 20, x: KEY_HALF_PX },
       { frame: 34, x: 60 - KEY_HALF_PX },
     ]);
@@ -129,10 +129,12 @@ describe("the Timeline's scene", () => {
     expect(c?.x).toBe(-OVERSCAN_PX);
     expect((c?.x ?? 0) + (c?.w ?? 0)).toBe(400 + OVERSCAN_PX);
     // its keys (20 and 34) are both off what is drawn
-    expect(c?.keys).toEqual([]);
+    expect(c?.keys).toMatchObject([]);
     // from x = 50: its key at 20 is at its left, the one at 34 (x = 1450) is cut off
     const right = sceneOf(doc, { view: view(100, -1950), width: 400, height: 100 });
-    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([{ frame: 20, x: KEY_HALF_PX }]);
+    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toMatchObject([
+      { frame: 20, x: KEY_HALF_PX },
+    ]);
   });
 
   it("gives a clip under a pixel wide room to be seen and hit", () => {

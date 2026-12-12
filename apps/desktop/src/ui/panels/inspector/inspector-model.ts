@@ -22,6 +22,7 @@ import {
   parseTime,
   type TimeFormat,
 } from "../../../shared/time-format.js";
+import { interpolationOf } from "../../editing/key-schema.js";
 import { isAnimated, type ValueInterp } from "../../editing/keyframes.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 
@@ -52,11 +53,6 @@ const CONTROLS: Record<ApiPropDef["kind"], Control> = {
 };
 
 export const controlOf = (def: Pick<ApiPropDef, "kind">): Control => CONTROLS[def.kind];
-
-/** Fields, diamonds and section badges all interpret the same stored keys. */
-export function interpolationOf(kind: ApiPropDef["kind"]): ValueInterp {
-  return kind === "color" || kind === "number" || kind === "int" ? kind : "discrete";
-}
 
 export type SectionField = { path: string[] } & (
   | { kind: ApiPropDef["kind"]; raw: unknown }

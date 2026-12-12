@@ -22,6 +22,16 @@ export const timeline = {
     slot: "aria",
     note: "Accessible name of the Timeline's area of clips, one row per track.",
   },
+  "timeline.keyRows": {
+    text: "Show Keyframe Rows",
+    slot: "button",
+    note: "Timeline toggle. Shows one row per animated value under each selected clip. Press again to collapse.",
+  },
+  "timeline.keyRows.disabled": {
+    text: "Select a clip with keyframes",
+    slot: "tooltip",
+    note: "Explains why the Timeline keyframe rows toggle is unavailable.",
+  },
   "timeline.track.hide": {
     text: "Hide Track",
     slot: "button",

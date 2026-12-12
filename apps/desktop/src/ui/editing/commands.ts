@@ -11,7 +11,9 @@
  */
 import { t } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
+import { pageComponents } from "../page-components.js";
 import { useStore } from "../store.js";
+import { keySchema } from "./key-schema.js";
 import { isAnimated, keyNeighbours, keysOf, valueIn } from "./keyframes.js";
 import { selectedClips } from "./selected-clips.js";
 
@@ -34,8 +36,15 @@ function neighbours() {
   const s = useStore.getState();
   const clips = selectedClips(s.project?.load.project, s.selection.clips).map((c) => c.clip);
   const focused = s.selection.focusedValue;
-  const values = focused ? clips.map((c) => valueIn(c, focused.path)) : clips.flatMap(everyValue);
-  const keys = values.filter((r) => isAnimated(r)).flatMap(keysOf);
+  const schema = keySchema(pageComponents());
+  const keys = clips.flatMap((clip) => {
+    if (!focused)
+      return everyValue(clip)
+        .filter((raw) => isAnimated(raw))
+        .flatMap(keysOf);
+    const raw = valueIn(clip, focused.path);
+    return isAnimated(raw, schema(clip, focused.path)) ? keysOf(raw) : [];
+  });
   return keyNeighbours(keys, s.playback.frame, s.project?.length ?? 0);
 }
 

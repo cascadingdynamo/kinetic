@@ -277,6 +277,7 @@
   /* the Timeline (look picks T1 A compact, T4 A headers): geometry the scene (panels/timeline/
      scene.ts) gives as plain numbers reaches CSS as calc(var(--n) * var(--k-geom-px)) */
   --k-geom-px: 1px;
+  --k-tl-key-row-h: 20px; /* TIMELINE_DIMS.rowHeight */
   --k-tl-lane-h: 34px; /* a track's height: the scene's TIMELINE_DIMS.laneHeight */
   /* the track header column: its padding, the name and the three toggle slots, so none is cut */
   --k-tl-head-w: calc(

@@ -63,6 +63,27 @@ describe("keyframe commands (#52)", () => {
     expect(c("keyframe.next")?.needsProject).toBe(true);
   });
 
+  it("skips the same malformed focused color keys as the Inspector", async () => {
+    const data = doc();
+    const clip = data.tracks[0]?.clips[0];
+    if (!clip) throw Error("missing fixture");
+    Object.assign(clip.props, {
+      fill: {
+        keyframes: [
+          { id: "start", frame: 0, value: "bad" },
+          { id: "end", frame: 10, value: "#ffffff" },
+        ],
+      },
+    });
+    useStore.setState({ project: { length: 300, fps: 30, load: { project: data } } as never });
+    select(["a"], { clip: "a", path: ["props", "fill"] });
+    at(5);
+    await runCommand("keyframe.next");
+    expect(playhead()).toBe(5);
+    await runCommand("keyframe.previous");
+    expect(playhead()).toBe(5);
+  });
+
   it("finds both neighbours without spreading a long animation into function arguments", async () => {
     const count = 145_000;
     const keyframes = Array.from({ length: count }, (_, i) => ({

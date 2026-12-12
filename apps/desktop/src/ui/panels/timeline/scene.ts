@@ -16,17 +16,13 @@
  * so a zoomed-in Timeline still says what each clip is.
  */
 import type { ClipLabel } from "@kinetic/project";
+import { keySchema } from "../../editing/key-schema.js";
+import { keyShape } from "../../editing/keyframes.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
-import { type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
-import { type TimelineModel, visibleClips } from "./model/model.js";
+import { keyX, type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
+import { preferStackKey, type TimelineModel, visibleClips } from "./model/model.js";
 
-/**
- * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
- * expanded, the diamonds' centre 24 px into the lane, under the name (`--k-tlclip-keys-top` and
- * the clip's inset put them there: 3 + 15 + half of 12).
- */
-export const TIMELINE_DIMS: LaneDims = { laneHeight: 34, rowHeight: 20, keyRow: 24 };
 /** Drawn around the box on every side, so a small scroll or pan shows what is already there. */
 export const OVERSCAN_PX = 64;
 /** The narrowest a clip is drawn. */
@@ -34,8 +30,22 @@ export const MIN_CLIP_PX = 2;
 /** Half a diamond (`--k-icon-xs`): a diamond's centre stays this far inside its clip, so one on a
     clip's first or last frame shows whole and doesn't meet the next clip's. */
 export const KEY_HALF_PX = 6;
+/**
+ * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
+ * expanded, the diamonds' centre 24 px into the lane, under the name (`--k-tlclip-keys-top` and
+ * the clip's inset put them there: 3 + 15 + half of 12).
+ */
+export const TIMELINE_DIMS: LaneDims = {
+  laneHeight: 34,
+  rowHeight: 20,
+  keyRow: 24,
+  keyInset: KEY_HALF_PX,
+};
 
 export interface DrawnKey {
+  readonly id: string;
+  readonly shape: ReturnType<typeof keyShape>;
+  readonly selected: boolean;
   readonly frame: number;
   /** From the drawn clip's left edge. */
   readonly x: number;
@@ -62,6 +72,7 @@ export interface DrawnClip {
   readonly nameX: number;
   /** Its clip row's diamonds, one per frame that has keys, inside what is drawn. */
   readonly keys: readonly DrawnKey[];
+  readonly keyRows: readonly (readonly DrawnKey[])[];
 }
 
 export interface DrawnLane {
@@ -93,7 +104,11 @@ export interface SceneInput {
   scrollTop: number;
   viewHeight: number;
   selected: ReadonlySet<string>;
+  selectedKeys?: ReadonlySet<string>;
+  schema?: ReturnType<typeof keySchema>;
 }
+
+const builtins = keySchema(null);
 
 export function timelineScene(o: SceneInput): Scene {
   const { model, layout, view } = o;
@@ -137,14 +152,23 @@ export function timelineScene(o: SceneInput): Scene {
       w = MIN_CLIP_PX;
     }
     const keys: DrawnKey[] = [];
+    const keyRows: DrawnKey[][] = layout.expanded.has(c.id) ? c.rows.map(() => []) : [];
+    const schema = o.schema ?? builtins;
+    const discrete = c.rows.map((path) => schema(c.source, path) === "discrete");
     for (const k of c.keys) {
-      if (keys.at(-1)?.frame === k.frame) continue;
       const kx = frameX(view, k.frame) - x;
       if (kx < 0 || kx > w) continue;
-      // inside the clip (a clip narrower than a diamond: its middle)
-      const inside =
-        w < 2 * KEY_HALF_PX ? w / 2 : Math.min(Math.max(kx, KEY_HALF_PX), w - KEY_HALF_PX);
-      keys.push({ frame: k.frame, x: inside });
+      const mark: DrawnKey = {
+        id: k.id,
+        frame: k.frame,
+        x: keyX(kx, w, TIMELINE_DIMS),
+        shape: keyShape(k.easing, discrete[k.row] === true),
+        selected: o.selectedKeys?.has(k.id) === true,
+      };
+      // Different frames can share a centre near the clip's inset edges.
+      addMark(keys, mark, o.selectedKeys);
+      const row = keyRows[k.row];
+      if (row) addMark(row, mark, o.selectedKeys);
     }
     const t = model.tracks[c.track];
     clips.push({
@@ -162,7 +186,14 @@ export function timelineScene(o: SceneInput): Scene {
       top: layout.lanes[c.track]?.y ?? 0,
       nameX: Math.max(0, -x),
       keys,
+      keyRows,
     });
   }
   return { lanes, clips, height: layout.height };
+}
+
+function addMark(row: DrawnKey[], mark: DrawnKey, selected: ReadonlySet<string> | undefined): void {
+  const previous = row.at(-1);
+  if (previous?.x !== mark.x) row.push(mark);
+  else if (preferStackKey(previous, mark, selected)) row[row.length - 1] = mark;
 }

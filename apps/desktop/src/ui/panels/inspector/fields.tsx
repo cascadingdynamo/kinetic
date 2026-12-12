@@ -14,6 +14,7 @@ import type { OperationCall, Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import { editValue } from "../../editing/edit-value.js";
+import { interpolationOf } from "../../editing/key-schema.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
@@ -36,7 +37,6 @@ import {
   controlOf,
   type FieldPath,
   fieldFindings,
-  interpolationOf,
   itemDefault,
   KEPT_PLACES,
   type ListChange,

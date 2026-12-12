@@ -40,10 +40,13 @@ import { silencedBy, trackShown } from "../../../shared/solo.js";
 import { listText, t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
+import { keySchema } from "../../editing/key-schema.js";
 import { gestureInProgress, onTrackLockRefused, subscribeGesture } from "../../history.js";
+import { valueName } from "../../history-names.js";
 import {
   EyeIcon,
   EyeOffIcon,
+  KeyframeIcon,
   LockIcon,
   MagnetIcon,
   SelectionIcon,
@@ -62,6 +65,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
+import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
@@ -108,7 +112,36 @@ function TimelineBody() {
   const format = useTimeFormat();
 
   const model = useTimelineModel(doc);
-  const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
+  const components = useSyncExternalStore(subscribePageComponents, pageComponents);
+  const schema = useMemo(() => keySchema(components), [components]);
+  const selectedKeys = useMemo(() => new Set(selection.keyframes), [selection.keyframes]);
+  // Expansion is a view choice. Selecting a different clip should never move a lane.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS, expanded), [model, expanded]);
+  const rowNames = useMemo(() => {
+    const names = new Map<string, ReturnType<typeof userText>[]>();
+    for (const id of expanded) {
+      const box = model.clips.get(id);
+      if (box)
+        names.set(
+          id,
+          box.rows.map((path) =>
+            userText(valueName(path, id, { doc, components }) ?? path.at(-1) ?? id),
+          ),
+        );
+    }
+    return names;
+  }, [model, doc, components, expanded]);
+  const keyed = selection.clips.filter((id) => model.clips.get(id)?.rows.length);
+  const showing = keyed.length > 0 && keyed.every((id) => expanded.has(id));
+  const toggleRows = () => {
+    const next = new Set(expanded);
+    for (const id of keyed) {
+      if (showing) next.delete(id);
+      else next.add(id);
+    }
+    setExpanded(next);
+  };
   const selected = useMemo(() => new Set(selection.clips), [selection.clips]);
 
   // The lanes' extent: the project's end and a tail of room after it, held still while a gesture
@@ -212,8 +245,10 @@ function TimelineBody() {
         scrollTop: shown.top,
         viewHeight: shown.h,
         selected,
+        selectedKeys,
+        schema,
       }),
-    [model, layout, view, vp.size.w, shown, selected],
+    [model, layout, view, vp.size.w, shown, selected, selectedKeys, schema],
   );
   // one function for every clip and every render, so a memoised clip stays as it was
   const modelRef = useRef(model);
@@ -232,7 +267,7 @@ function TimelineBody() {
   }, []);
 
   // a press selects; a press that moves drags (a move or a trim), written once at release
-  const lanesPointer = useLanesPointer({ model, layout, view, frames, fps });
+  const lanesPointer = useLanesPointer({ doc, model, layout, view, frames, fps });
   const show = lanesPointer.show;
 
   // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
@@ -255,6 +290,15 @@ function TimelineBody() {
         <div className="k-tl-corner">
           {/* the magnet's state stays in view (a lasting state); N is its key */}
           <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
+          <IconButton
+            size="row"
+            icon={<KeyframeIcon shape="linear" mark={showing ? "on-key" : "off"} />}
+            label={t("timeline.keyRows")}
+            pressed={showing}
+            {...(keyed.length === 0 ? { disabledReason: t("timeline.keyRows.disabled") } : {})}
+            onPointerDown={keepFocus}
+            onClick={toggleRows}
+          />
           {/* the count, said when it changes (the badge is a picture) */}
           <Announce>{count > 1 ? t("timeline.selected", { count }) : ""}</Announce>
           <BadgeSlot>
@@ -294,7 +338,14 @@ function TimelineBody() {
             ))}
             {!empty && <EndLine view={view} frames={length} />}
             {scene.clips.map((c) => (
-              <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
+              <Clip
+                key={c.id}
+                clip={c}
+                rowNames={rowNames.get(c.id)}
+                fps={fps}
+                format={format}
+                onSelect={onClipKey}
+              />
             ))}
             <PlayheadLine view={view} />
             {/* T3 A: an outline where the pointer asked, if it landed elsewhere; the snap line */}
@@ -389,11 +440,13 @@ function EndLine({ view, frames }: { view: View; frames: number }) {
  */
 const Clip = memo(function Clip({
   clip: c,
+  rowNames,
   fps,
   format,
   onSelect,
 }: {
   clip: DrawnClip;
+  rowNames: readonly ReturnType<typeof userText>[] | undefined;
   fps: number;
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
@@ -424,6 +477,8 @@ const Clip = memo(function Clip({
       selected={c.selected}
       enabled={c.enabled}
       keys={c.keys}
+      keyRows={c.keyRows}
+      keyRowNames={rowNames}
       now={now}
       onSelect={onSelect}
     />

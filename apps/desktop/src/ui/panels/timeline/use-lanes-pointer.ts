@@ -1,7 +1,7 @@
 /**
  * The lanes' pointer (plan Task 28): a press selects what it hits (`hitTest`, then
  * `selectionAfterClick`), and a press that then moves by DRAG_START_PX drags. A clip moves (the
- * other selected clips with it) and an edge trims. Each step is previewed in the store through a
+ * other selected clips with it), an edge trims and a key takes its selected peers. Each step is previewed in the store through a
  * history gesture and the last one written once at release: one entry per drag, none when it
  * changed nothing. The pointer is wired by the kit's `wireScrub`, as every drag in the app: Esc, a
  * lost pointer, a move with no button held and the panel unmounting cancel it with nothing
@@ -51,7 +51,7 @@ import { TIMELINE_DIMS } from "./scene.js";
 /** A clip edge's grab zone (at most a third of the clip; `hitTest`), and how far from a diamond's
     centre still hits it (pixels). The edge's cursor zone is the same (`--k-tlclip-edge`). */
 export const EDGE_PX = 6;
-const KEY_PX = 6;
+export const KEY_PX = 12;
 /** How far a press moves before it drags (a click wobbles a little). */
 const DRAG_START_PX = 3;
 /** How near a snap target must be, on screen. */
@@ -65,13 +65,19 @@ export interface LanesShow {
 
 const NOTHING: LanesShow = { ghost: null, snapX: null, refused: null };
 
-export function useLanesPointer(o: {
+interface LanesInput {
+  doc: unknown;
   model: TimelineModel;
   layout: LaneLayout;
   view: View;
   frames: number;
   fps: number;
-}): { onPress: (e: ReactPointerEvent<HTMLDivElement>) => void; show: LanesShow } {
+}
+
+export function useLanesPointer(o: LanesInput): {
+  onPress: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  show: LanesShow;
+} {
   const [show, setShow] = useState<LanesShow>(NOTHING);
   const latest = useRef(o);
   latest.current = o;
@@ -84,85 +90,130 @@ export function useLanesPointer(o: {
     e.preventDefault();
     const had = e.currentTarget.ownerDocument.activeElement;
     if (isHTMLElement(had) && e.currentTarget.contains(had)) had.blur();
-    const { model, layout, view } = latest.current;
     const box = e.currentTarget.getBoundingClientRect();
-    const at = (x: number, y: number) => ({ x: x - box.left, y: y - box.top });
-    const p0 = at(e.clientX, e.clientY);
-    const hit = hitTest(model, layout, TIMELINE_DIMS, view, p0, {
-      edgePx: EDGE_PX,
-      keyPx: KEY_PX,
-    });
-    const keys = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
-    const before = getProjectSelection();
-    const onSelected =
-      (hit.kind === "clip" || hit.kind === "edge") && before.clips.includes(hit.clip);
-    const plainOnSelected = onSelected && !keys.shift && !keys.ctrl;
-    if (!plainOnSelected) setProjectSelection(selectionAfterClick(before, hit, keys));
-    // Ctrl toggles; a key is selected, not dragged (key drags are Task 34's)
-    if (keys.ctrl || (hit.kind !== "clip" && hit.kind !== "edge")) return;
-    const drag: Drag | null = startDrag(
-      model,
-      layout,
-      hit,
-      getProjectSelection().clips,
-      rawFrameAtX(view, p0.x),
-    );
-    if (!drag) return;
-
-    const x0 = e.clientX;
-    const y0 = e.clientY;
-    let id: GestureId | null = null;
-    let cued = false;
-    const done = () => {
-      abort.current = null;
-      setShow(NOTHING);
-    };
-    const move = (x: number, y: number) => {
-      if (id === null) {
-        if (Math.hypot(x - x0, y - y0) < DRAG_START_PX) return;
-        id = beginGesture({ onCancel: () => abort.current?.() });
-      }
-      const { view: v, frames, fps } = latest.current;
-      const s = dragStep(drag, at(x, y), v, {
-        magnet: magnetOn(),
-        thresholdPx: SNAP_PX,
-        scale: v.scale,
-        playhead: useStore.getState().playback.frame,
-        grid: rulerGrid(v.scale, fps, Math.max(0, frames - 1)),
-      });
-      const locked = previewGesture(id, s.call ? [s.call] : []);
-      if (locked !== undefined) {
-        if (!cued) cueLock(locked);
-        cued = true;
-        setShow({ ghost: s.asked, snapX: null, refused: locked });
-        return;
-      }
-      setShow({ ghost: s.ghost, snapX: s.snapX, refused: s.refused?.track ?? null });
-    };
-    abort.current = wireScrub({
+    abort.current = wireLanePress({
       target: e.currentTarget,
-      keys: hostWindow(e.currentTarget),
+      keyboard: hostWindow(e.currentTarget),
       pointerId: e.pointerId,
-      // a click with no drag on a clip of the selection: only that clip
-      onClick: plainOnSelected
-        ? () => setProjectSelection(selectionAfterClick(getProjectSelection(), hit, keys))
-        : undefined,
-      scrub: {
-        get started() {
-          return id !== null;
-        },
-        move: (x, _keys, y) => move(x, y ?? y0),
-        end: () => {
-          done();
-          if (id !== null) void commitGesture(id, { by: "you" });
-        },
-        cancel: () => {
-          done();
-          if (id !== null) cancelGesture(id);
-        },
+      origin: { x: e.clientX - box.left, y: e.clientY - box.top },
+      client: { x: e.clientX, y: e.clientY },
+      keys: { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey },
+      latest: () => latest.current,
+      show: setShow,
+      done: () => {
+        abort.current = null;
       },
     });
   }, []);
-
   return { onPress, show };
+}
+
+/** Wire one press through the real scrub, selection and history. The geometry is
+    relative to the lanes, while pointer capture reports window coordinates. */
+export function wireLanePress(o: {
+  target: EventTarget;
+  keyboard: EventTarget;
+  pointerId: number;
+  origin: { x: number; y: number };
+  client?: { x: number; y: number };
+  keys: { shift: boolean; ctrl: boolean };
+  latest: () => LanesInput;
+  show: (value: LanesShow) => void;
+  done: () => void;
+}): (() => void) | null {
+  const { model, layout, view, doc } = o.latest();
+  const { keys, origin: p0 } = o;
+  const { x: x0, y: y0 } = o.client ?? p0;
+  const at = (x: number, y: number) => ({ x: p0.x + x - x0, y: p0.y + y - y0 });
+  const before = getProjectSelection();
+  const hit = hitTest(model, layout, TIMELINE_DIMS, view, p0, {
+    edgePx: EDGE_PX,
+    keyPx: KEY_PX,
+    selectedKeys: new Set(before.keyframes),
+  });
+  if (hit.kind === "keyframe" && doc !== useStore.getState().project?.load.project) return null;
+  const onSelected =
+    hit.kind === "keyframe"
+      ? before.keyframes.includes(hit.key)
+      : (hit.kind === "clip" || hit.kind === "edge") && before.clips.includes(hit.clip);
+  const plainOnSelected = onSelected && !keys.shift && !keys.ctrl;
+  if (!plainOnSelected) setProjectSelection(selectionAfterClick(before, hit, keys));
+  if (keys.ctrl) return null;
+  const selection = getProjectSelection();
+  const drag: Drag | null = startDrag(
+    model,
+    layout,
+    hit,
+    selection.clips,
+    rawFrameAtX(view, p0.x),
+    { doc, keyframes: selection.keyframes },
+  );
+  if (!drag) return null;
+  let id: GestureId | null = null;
+  let cued = false;
+  let previewing = false;
+  let unsubscribe: (() => void) | undefined;
+  const done = () => {
+    unsubscribe?.();
+    o.done();
+    o.show(NOTHING);
+  };
+  const move = (x: number, y: number) => {
+    if (id === null) {
+      if (Math.hypot(x - x0, y - y0) < DRAG_START_PX) return;
+      id = beginGesture({ onCancel: () => abort() });
+    }
+    const { view: v, frames, fps } = o.latest();
+    const s = dragStep(drag, at(x, y), v, {
+      magnet: magnetOn(),
+      thresholdPx: SNAP_PX,
+      scale: v.scale,
+      playhead: useStore.getState().playback.frame,
+      grid: rulerGrid(v.scale, fps, Math.max(0, frames - 1)),
+    });
+    let locked: string | undefined;
+    previewing = true;
+    try {
+      locked = previewGesture(id, s.calls);
+    } finally {
+      previewing = false;
+    }
+    if (locked !== undefined) {
+      if (!cued) cueLock(locked);
+      cued = true;
+      o.show({ ghost: s.asked, snapX: null, refused: locked });
+      return;
+    }
+    o.show({ ghost: s.ghost, snapX: s.snapX, refused: s.refused?.track ?? null });
+  };
+  const abort = wireScrub({
+    target: o.target,
+    keys: o.keyboard,
+    pointerId: o.pointerId,
+    // Only a click collapses the selected clips or keys to the one pressed.
+    onClick: plainOnSelected
+      ? () => setProjectSelection(selectionAfterClick(getProjectSelection(), hit, keys))
+      : undefined,
+    scrub: {
+      get started() {
+        return id !== null;
+      },
+      move: (x, _keys, y) => move(x, y ?? y0),
+      end: () => {
+        done();
+        if (id !== null) void commitGesture(id, { by: "you" });
+      },
+      cancel: () => {
+        done();
+        if (id !== null) cancelGesture(id);
+      },
+    },
+  });
+  // Even before the threshold there is a snapshot containing the original
+  // key values. A late payload can replace them without an outside write event.
+  if (drag.keys)
+    unsubscribe = useStore.subscribe((state, before) => {
+      if (!previewing && state.project?.load.project !== before.project?.load.project) abort();
+    });
+  return abort;
 }
