@@ -447,13 +447,14 @@ describe("the scrub bar and the time format", () => {
       bar.style.setProperty('--k-text-sm', '14px');
     })()`);
     // The real default dock, then a little less room as on a narrower host.
-    for (const width of ["", "600px"]) {
+    for (const width of ["", "520px", "600px"]) {
       await a.ui(`document.querySelector('[data-transport-bar]').style.width = "${width}"`);
       let play: Rect | undefined;
       for (const format of ["seconds", "timecode", "frames"]) {
         await setFormat(a, format);
         await pageFrames(a, 3);
         const current = await rect(a, "[data-transport=toggle]");
+        const room = (await rect(a, ".k-transport-row"))[2];
         play ??= current;
         expect.soft(current, format).toEqual(play);
         expect
@@ -461,7 +462,7 @@ describe("the scrub bar and the time format", () => {
             await a.ui(
               `[...document.querySelectorAll('.k-transport-options button')].filter(b => b.checkVisibility({ visibilityProperty: true })).map(b=>b.getAttribute('aria-label'))`,
             ),
-            format,
+            format + " at " + room,
           )
           .toEqual([
             "Loop Playback",
@@ -470,8 +471,9 @@ describe("the scrub bar and the time format", () => {
             expect.stringContaining("Full Screen"),
           ]);
       }
+      await a.ui("document.querySelector('[data-transport=toggle]').focus()");
+      await tabInto(a, "[data-transport=loop]");
     }
-    await tabInto(a, "[data-transport=loop]");
   });
 
   // Changing the time format is a deliberate settings change, not something done mid-use: the

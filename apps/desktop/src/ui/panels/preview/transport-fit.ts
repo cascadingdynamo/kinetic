@@ -4,6 +4,8 @@ import { hostWindow } from "../../look/kit/host-window.js";
 
 const wide = { detail: true, tools: true, readout: true, time: true, ends: true, steps: true };
 const lean = { ...wide, detail: false };
+const noEnds = { ...lean, ends: false };
+const playOnly = { ...noEnds, steps: false };
 const folded = { ...wide, tools: false };
 const compact = { ...folded, detail: false, readout: false };
 const short = { ...compact, ends: false };
@@ -20,10 +22,16 @@ function fitTransport(
   readout: number,
   tools: number,
   more: number,
+  toolsGap: number,
 ) {
   const controls = play + 2 * pair;
   if (room >= controls + readout + tools) return wide;
   if (room >= controls + frame + tools) return lean;
+  // Keep the choosers and toggles directly accessible in the default dock.
+  // With one more cut, all four move together and the step buttons fit again.
+  const side = frame + tools + toolsGap + more;
+  if (room >= play + pair + side) return noEnds;
+  if (room >= play + side) return playOnly;
   if (room >= controls + readout + more) return folded;
   if (room >= controls + time + more) return compact;
   if (room >= play + pair + time + more) return short;
@@ -64,6 +72,7 @@ export function useTransportFit() {
         frame + measure(".k-timecode-total") + measure(".k-transport-speed") + gap(left),
         measure(".k-transport-options"),
         measure(".k-transport-more"),
+        gap(part(".k-transport-tools")),
       );
       if (next === fit) return;
       follow.current = el.contains(el.ownerDocument.activeElement);
@@ -90,7 +99,7 @@ export function useTransportFit() {
     )
       return;
     el.querySelector<HTMLElement>(
-      fit.tools ? "[data-transport=toggle]" : ".k-transport-more button",
+      fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
     )?.focus();
   }, [fit]);
   return { row, fit };

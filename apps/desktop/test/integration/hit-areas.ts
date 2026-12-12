@@ -21,8 +21,13 @@ export function hitAreas(row: Element, selector: string) {
       if (r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)
         problems.push(`${name(el)} overlaps ${name(other)}`);
     }
-    if (!el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)))
-      problems.push(`${name(el)} misses`);
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!el.contains(hit))
+      problems.push(
+        `${name(el)} at ${x},${y} hit ${hit ? name(hit) : "nothing"} in ${innerWidth}×${innerHeight}`,
+      );
   }
   return problems;
 }

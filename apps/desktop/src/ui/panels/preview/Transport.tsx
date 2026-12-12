@@ -239,6 +239,13 @@ function FrameReadout({
   );
 }
 
+function ownsChooser(trigger: HTMLElement) {
+  return (
+    trigger.checkVisibility({ visibilityProperty: true }) &&
+    !trigger.closest("[data-navigation-only]")
+  );
+}
+
 /**
  * A small icon button, or one showing a short value (`text`) or an icon and a name (`caption`),
  * that opens a menu above itself. Click, Enter, Space or Up opens it. `beforeOpen` runs first
@@ -297,7 +304,7 @@ function useChooser({
         clearTimeout(timer);
         setBusy(false);
       }
-      if (!el.checkVisibility({ visibilityProperty: true })) return;
+      if (!ownsChooser(el)) return;
       const r = el.getBoundingClientRect();
       onOpenChange?.(true);
       setAt({ x: r.left, y: r.top - 4, trigger: el });
@@ -306,7 +313,7 @@ function useChooser({
     }
   };
   useLayoutEffect(() => {
-    if (at && !at.trigger.checkVisibility({ visibilityProperty: true })) {
+    if (at && !ownsChooser(at.trigger)) {
       setAt(null);
       onOpenChange?.(false);
     }
@@ -433,11 +440,11 @@ export function Transport({ fitScale }: { fitScale: number }) {
     ? t("command.view.exitPreviewFullscreen")
     : t("command.view.previewFullscreen");
   const overflow: MenuEntry[] = [];
+  if (!fit.readout) overflow.push(commandItem("playback.goTo"));
+  if (!fit.steps)
+    overflow.push(commandItem("playback.stepBack"), commandItem("playback.stepForward"));
+  if (!fit.ends) overflow.push(commandItem("playback.start"), commandItem("playback.end"));
   if (!fit.tools) {
-    if (!fit.readout) overflow.push(commandItem("playback.goTo"));
-    if (!fit.steps)
-      overflow.push(commandItem("playback.stepBack"), commandItem("playback.stepForward"));
-    if (!fit.ends) overflow.push(commandItem("playback.start"), commandItem("playback.end"));
     overflow.push(
       commandItem("playback.loop"),
       {
@@ -530,7 +537,12 @@ export function Transport({ fitScale }: { fitScale: number }) {
               label={fullscreen}
             />
           </div>
-          <div className="k-transport-more" data-out={fit.tools || undefined} data-more-compact="">
+          <div
+            className="k-transport-more"
+            data-navigation-only={fit.tools || undefined}
+            data-out={overflow.length === 0 || undefined}
+            data-more-compact=""
+          >
             <MoreButton
               ref={more}
               count={overflow.length}

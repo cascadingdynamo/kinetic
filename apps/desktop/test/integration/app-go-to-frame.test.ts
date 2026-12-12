@@ -688,6 +688,25 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.ui(`${STORE}.setLoop(true); 0`);
   await setWidth(720);
   await tabInto(a, "[data-transport=loop]");
+  // With four tools still on the bar, folded jumps have their own menu entries.
+  await a.ui(`(() => {const bar=document.querySelector('[data-transport-bar]');
+    bar.style.setProperty('--k-text-lg','17px');
+    bar.style.setProperty('--k-text-sm','14px');})()`);
+  await setWidth(520);
+  await a.waitFor(`document.querySelector('${more}')?.checkVisibility({visibilityProperty:true})`, {
+    label: "the jumps moved to More",
+  });
+  expect(await a.ui(focused("[data-transport=loop]"))).toBe(true);
+  await tabInto(a, more);
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "jump menu" });
+  expect(await a.ui(`document.querySelector('${menu}').textContent`)).toContain("Go to End");
+  expect(await a.ui(`document.querySelector('${menu}').textContent`)).not.toContain(
+    "Loop Playback",
+  );
+  press(a, "Escape");
+  await a.waitFor(focused(more), { label: "back to More" });
+  await a.ui("document.querySelector('[data-transport=loop]').focus()");
   await setWidth(60);
   await a.waitFor(focused(more), { label: "Loop folded into More" });
   press(a, "Enter");
@@ -712,6 +731,24 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   ).toBe("true");
   press(a, "Escape");
   await a.waitFor(focused(more), { label: "Escape returns to More" });
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "chooser entries" });
+  await clickOn(a, {
+    js: `[...document.querySelectorAll('${menu} .k-menu-label')].find(e=>e.textContent==="Zoom")`,
+  });
+  await a.waitFor(`!!document.querySelector('${menu}[aria-label="Zoom"]')`, {
+    label: "Zoom via More",
+  });
+  await setWidth(520);
+  await a.waitFor(
+    `document.querySelector('[data-transport=loop]').checkVisibility({visibilityProperty:true}) && !document.querySelector('${menu}')`,
+    { label: "More no longer owns Zoom" },
+  );
+  await setWidth(60);
+  await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
+    label: "folded again",
+  });
+  await tabInto(a, more);
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened from keyboard" });
   await setWidth(460);
