@@ -1,13 +1,16 @@
 /**
  * Snapshots (plan Task 21, spec §4.5): protection against mistakes, not saving (every edit is
  * saved as it happens). `<project>/.kinetic/snapshots/<time>/` holds `project.json` and the text
- * files of `components/` (never the assets, never a binary file among the components).
+ * files of `components/` (never the assets, never a binary file among the components). New copies
+ * include a manifest of the content digest, paths deliberately omitted and the number of
+ * observed edits. The manifest is published atomically and never restored into the project.
  *
  * One is taken when a project opens (`take`), at most one every `SNAPSHOT_EVERY_MS` while edits
  * happen, and one just before a migration write (both `beforeWrite`, which the writer calls once
  * a change is known to be written, with the bytes it read). The newest N are kept
  * (`kinetic.project.snapshotsKept`, project-local); older ones, and copies an ended run left half
- * made, are removed after each new one. Only folders named as snapshots are ever removed, and a
+ * made, are removed after each new one (for a restore, only after the change commits).
+ * Only folders named as snapshots are ever removed, and a
  * link is never followed: not into `.kinetic`, `snapshots/` or `components/`, and never when
  * pruning.
  *
@@ -24,8 +27,8 @@
  * A snapshot is made in a `.partial-<pid>-<random>` folder, then renamed to its name (the next
  * number when another window took that one first), so a half-made copy is never listed; one left
  * by a run that ended mid-copy is removed once its process is gone (a running one may be another
- * window's copy in progress), never judged by a clock. A snapshot that can't be taken never stops
- * anything: `take` and `beforeWrite` never reject; the reason goes to `onFailure` (main shows it as
+ * window's copy in progress), never judged by a clock. A failed copy stops only a restore, which requires a backup.
+ * Otherwise `take` and `beforeWrite` never reject; the reason goes to `onFailure` (main shows it as
  * one Output line), and the next try waits its 10 minutes like a snapshot, so a broken folder
  * gives one line, not one per edit. Components too many or too large to copy (`MAX_SNAPSHOT_FILES`,
  * `MAX_SNAPSHOT_BYTES`) are such a failure.
@@ -34,7 +37,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { CORE_SETTINGS, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import { resolveValue } from "../shared/settings/define.js";
-import { type FileIo, ioOf, renameWithRetry, TargetChanged } from "./atomic-file.js";
+import { type FileIo, ioOf, isTempName, renameWithRetry, TargetChanged } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
 import { reasonOf } from "./keyed-file.js";
 import {
@@ -44,6 +47,7 @@ import {
   LOCAL_DIR,
   NotAFolderError,
 } from "./project-local.js";
+import { snapshotDigest } from "./snapshot-digest.js";
 
 /** At most one snapshot this often while edits happen (spec §4.5). */
 export const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
@@ -56,6 +60,12 @@ export const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 export const MAX_SNAPSHOT_FILES = 2000;
 export const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 
+const MANIFEST = ".snapshot.json";
+interface Manifest {
+  digest: string;
+  skipped: string[];
+  edits: number | null;
+}
 const PARTIAL = ".partial-";
 /** A snapshot's folder name: its number (6 digits or more), then its UTC time. */
 const NAME = /^(\d{6,})-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z$/;
@@ -68,6 +78,13 @@ export function snapshotName(n: number, ms: number): string {
 
 /** A snapshot name's number (NaN for any other name). */
 const numberOf = (name: string): number => Number(NAME.exec(name)?.[1] ?? Number.NaN);
+
+/** A round trip rejects dates that roll over (such as February 30). */
+function snapshotTime(name: string): number {
+  const iso = name.slice(name.indexOf("-") + 1).replace(/T(\d\d)-(\d\d)-(\d\d)-/, "T$1:$2:$3.");
+  const time = Date.parse(iso);
+  return Number.isFinite(time) && snapshotName(numberOf(name), time) === name ? time : Number.NaN;
+}
 
 const KEPT = CORE_SETTINGS.find((d) => d.id === SNAPSHOTS_KEPT_ID);
 
@@ -88,6 +105,7 @@ export async function listSnapshots(
   const dir = join(projectDir, LOCAL_DIR, SNAPSHOTS_DIR);
   let names: string[];
   try {
+    if ((await kindOf(io, join(projectDir, LOCAL_DIR))) !== "dir") return [];
     if ((await kindOf(io, dir)) !== "dir") return [];
     names = await ioOf(io).readdir(dir);
   } catch {
@@ -97,7 +115,7 @@ export async function listSnapshots(
 }
 
 /** Why a snapshot was taken (for the log). */
-export type SnapshotWhy = "open" | "edit" | "upgrade";
+export type SnapshotWhy = "open" | "edit" | "upgrade" | "restore";
 
 export type SnapshotResult = { ok: true; name: string } | { ok: false; reason: string };
 
@@ -136,12 +154,6 @@ function isText(bytes: Buffer): boolean {
 /** A snapshot's files by their path inside it ("project.json", "components/lib/easing.ts"). */
 type Files = Map<string, Buffer>;
 
-function sameFiles(a: Files, b: Files): boolean {
-  if (a.size !== b.size) return false;
-  for (const [path, bytes] of a) if (!b.get(path)?.equals(bytes)) return false;
-  return true;
-}
-
 /** An error that means another run got there first (a name taken, a folder already gone). */
 const raced = (e: unknown) => {
   const code = (e as NodeJS.ErrnoException | null)?.code;
@@ -160,6 +172,8 @@ export class ProjectSnapshots {
   private lastTry = Number.NEGATIVE_INFINITY;
   /** One snapshot at a time, in the order asked. */
   private queue: Promise<unknown> = Promise.resolve();
+  private edits = 0;
+  private publishedAt = 0;
 
   constructor(
     private readonly projectDir: string,
@@ -173,6 +187,93 @@ export class ProjectSnapshots {
     this.folder = join(this.local, SNAPSHOTS_DIR);
   }
 
+  /** Called after a successful edit. A queued copy counts only the edits already made
+      when it was requested. Failed and duplicate copies leave the count alone. */
+  edited(): void {
+    this.edits++;
+  }
+
+  /** The browser uses publication order, even if the system clock changed. No count is
+      available for legacy copies or changes made while this project was closed. */
+  async list(): Promise<{ name: string; time: number; edits: number | null }[]> {
+    await this.whenIdle();
+    const rows = [];
+    for (const name of (await listSnapshots(this.projectDir, this.io)).reverse()) {
+      const time = snapshotTime(name);
+      const dir = join(this.folder, name);
+      if (!Number.isFinite(time) || (await kindOf(this.io, dir)) !== "dir") continue;
+      const edits = (await this.manifest(dir).catch(() => null))?.edits ?? null;
+      rows.push({ name, time, edits });
+    }
+    return rows;
+  }
+
+  private async manifest(dir: string): Promise<Manifest | null> {
+    const path = join(dir, MANIFEST);
+    if ((await kindOf(this.io, path)) === "missing") return null; // created before Task 42
+    const st = await this.io.lstat(path);
+    if (!st.isFile() || st.size > MAX_TEXT_BYTES) throw new Error("Invalid snapshot manifest");
+    const data = await this.io.readFile(path);
+    if (data.length > MAX_TEXT_BYTES) throw new Error("Oversized snapshot manifest");
+    const meta: Partial<Manifest> = JSON.parse(data.toString());
+    if (
+      !meta ||
+      typeof meta.digest !== "string" ||
+      !Array.isArray(meta.skipped) ||
+      meta.skipped.length > MAX_SNAPSHOT_FILES ||
+      !meta.skipped.every((path) => typeof path === "string") ||
+      !(
+        meta.edits === null ||
+        (typeof meta.edits === "number" && Number.isSafeInteger(meta.edits) && meta.edits >= 0)
+      )
+    )
+      throw new Error("Invalid snapshot manifest");
+    return { digest: meta.digest, skipped: meta.skipped, edits: meta.edits };
+  }
+
+  /** Read only an exact member of this project's published snapshots. Never restore
+      part of a damaged copy: a missing file would be mistaken for a deletion. */
+  async read(name: string): Promise<Files> {
+    const { files, skipped } = await this.readCopy(name);
+    if (skipped.length) {
+      // A file that was too large or binary may now be ordinary source. Its absence
+      // from this copy cannot authorize deleting it or any file under an omitted link.
+      const paths = new Set(skipped);
+      for (const path of (await this.current()).keys()) {
+        for (let prefix = path; prefix; prefix = prefix.substring(0, prefix.lastIndexOf("/"))) {
+          if (paths.has(prefix)) throw new Error("The snapshot omitted a current component");
+        }
+      }
+    }
+    return files;
+  }
+
+  private async readCopy(name: string) {
+    if (
+      !Number.isFinite(snapshotTime(name)) ||
+      !(await listSnapshots(this.projectDir, this.io)).includes(name)
+    )
+      throw new Error("Unknown snapshot");
+    const dir = join(this.folder, name);
+    if ((await kindOf(this.io, dir)) !== "dir") throw new Error("Invalid snapshot folder");
+    for (const entry of await this.io.readdir(dir)) {
+      if (entry === "project.json" || entry === "components") continue;
+      if (entry !== MANIFEST) throw new Error("Unexpected snapshot entry");
+    }
+    const meta = await this.manifest(dir);
+    const files = await this.filesOf(dir, "snapshot");
+    const skipped = meta?.skipped ?? [];
+    const digest = snapshotDigest(files, skipped);
+    if (meta && digest !== meta.digest) throw new Error("Snapshot contents have changed");
+    return { files, skipped, digest };
+  }
+
+  /** The live bytes used to plan and verify a restore, including malformed project.json
+      during crash recovery. Assets and binary component files stay outside the plan. */
+  current(): Promise<Files> {
+    return this.filesOf(this.projectDir, "restore");
+  }
+
   /**
    * Takes a snapshot now: of `bytes` as project.json (what the writer read), else of the file as
    * it is. When the newest snapshot already holds exactly these files, none is added (opening an
@@ -181,7 +282,8 @@ export class ProjectSnapshots {
    */
   take(why: SnapshotWhy, bytes?: Buffer): Promise<SnapshotResult> {
     this.lastTry = this.elapsed();
-    const run = this.queue.then(() => this.takeNow(why, bytes));
+    const atEdit = this.edits;
+    const run = this.queue.then(() => this.takeNow(why, bytes, atEdit));
     this.queue = run.catch(() => {});
     return run;
   }
@@ -192,8 +294,19 @@ export class ProjectSnapshots {
    * minutes old. Resolves once it is taken (or failed, or not due). Never rejects.
    */
   async beforeWrite(w: { bytes: Buffer; upgrade: boolean }): Promise<void> {
-    if (!w.upgrade && this.elapsed() - this.lastTry < SNAPSHOT_EVERY_MS) return;
-    await this.take(w.upgrade ? "upgrade" : "edit", w.bytes);
+    if (w.upgrade) await this.take("upgrade", w.bytes);
+    else await this.whenDue(w.bytes);
+  }
+
+  /** Code-only edits have no document preimage. Capture the completed code write
+      and read project.json from disk, on the same schedule as document edits. */
+  afterCodeWrite(): Promise<void> {
+    this.edited();
+    return this.whenDue();
+  }
+
+  private async whenDue(bytes?: Buffer): Promise<void> {
+    if (this.elapsed() - this.lastTry >= SNAPSHOT_EVERY_MS) await this.take("edit", bytes);
   }
 
   /** Resolves once every snapshot asked for so far has ended. */
@@ -201,7 +314,11 @@ export class ProjectSnapshots {
     return this.queue.then(() => {});
   }
 
-  private async takeNow(why: SnapshotWhy, bytes: Buffer | undefined): Promise<SnapshotResult> {
+  private async takeNow(
+    why: SnapshotWhy,
+    bytes: Buffer | undefined,
+    atEdit: number,
+  ): Promise<SnapshotResult> {
     const at = this.now();
     const partial = join(this.folder, `${PARTIAL}${process.pid}-${randomBytes(4).toString("hex")}`);
     let made = false;
@@ -209,15 +326,20 @@ export class ProjectSnapshots {
     try {
       await ensureLocalFolder(this.io, this.local);
       await ensurePlainFolder(this.io, this.folder);
-      const files: Files = new Map([
-        ["project.json", bytes ?? (await this.io.readFile(join(this.projectDir, "project.json")))],
-      ]);
-      // counted while reading: past the cap nothing more is read (a huge folder costs no more)
-      const tally = { bytes: (files.get("project.json") as Buffer).length };
-      await this.readText(join(this.projectDir, "components"), "components", files, tally);
+      const skipped: string[] = [];
+      const files = await this.filesOf(
+        this.projectDir,
+        why === "restore" ? "restore" : "copy",
+        bytes,
+        skipped,
+      );
+      const digest = snapshotDigest(files, skipped);
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
-      if (newest !== undefined && sameFiles(files, await this.readSnapshot(newest)))
-        return { ok: true, name: newest };
+      if (newest !== undefined) {
+        // A damaged or unreadable newest copy must not suppress a fresh backup.
+        const previous = await this.readCopy(newest).catch(() => null);
+        if (previous?.digest === digest) return { ok: true, name: newest };
+      }
       await this.io.mkdir(partial, false);
       made = true;
       for (const [path, data] of files) {
@@ -228,19 +350,39 @@ export class ProjectSnapshots {
         }
         await this.io.writeNew(join(partial, ...parts), data);
       }
+      const meta: Manifest = { digest, skipped, edits: atEdit - this.publishedAt || null };
+      const manifest = JSON.stringify(meta);
+      if (Buffer.byteLength(manifest) > MAX_TEXT_BYTES)
+        throw new TooBig("Snapshot manifest is too large");
+      await this.io.writeNew(join(partial, MANIFEST), manifest);
       name = await this.publish(partial, at);
+      this.publishedAt = atEdit;
       made = false;
     } catch (e) {
       if (made) await this.removeTree(partial).catch(() => {});
       return this.failed(e, why);
     }
+    // Retention may be one. Never discard a good recovery point in favour of
+    // a damaged file before its replacement has actually reached disk.
+    if (why !== "restore") await this.pruneSafely(name);
+    return { ok: true, name };
+  }
+
+  /** Prune only once the restored project is on disk. Failed restores leave
+      the backup and the original choice available until the next edit. */
+  finishRestore(name: string): Promise<void> {
+    const run = this.queue.then(() => this.pruneSafely(name));
+    this.queue = run;
+    return run;
+  }
+
+  private async pruneSafely(name: string): Promise<void> {
     try {
       await this.prune(name);
     } catch (e) {
       // the snapshot is there; only older ones stay for now (the next one tries again)
       this.failed(e, "prune");
     }
-    return { ok: true, name };
   }
 
   private failed(e: unknown, why: SnapshotWhy | "prune"): { ok: false; reason: string } {
@@ -274,53 +416,76 @@ export class ProjectSnapshots {
     }
   }
 
-  /** Reads the text files under `from` (links never followed) into `files`, as `<as>/<path>`,
-      adding their bytes to `tally`. Rejects with `TooBig` before reading a file that would pass
-      `MAX_SNAPSHOT_FILES` or `MAX_SNAPSHOT_BYTES` (by its size on disk). */
-  private async readText(
-    from: string,
-    as: string,
-    files: Files,
-    tally: { bytes: number },
-  ): Promise<void> {
-    if ((await kindOf(this.io, from)) !== "dir") return;
-    for (const name of (await this.io.readdir(from)).sort()) {
-      const src = join(from, name);
-      const kind = await kindOf(this.io, src);
-      if (kind === "dir") await this.readText(src, `${as}/${name}`, files, tally);
-      else if (kind === "file") {
-        const size = (await this.io.lstat(src)).size;
-        if (size > MAX_TEXT_BYTES) continue;
-        if (files.size + 1 > MAX_SNAPSHOT_FILES || tally.bytes + size > MAX_SNAPSHOT_BYTES)
-          throw new TooBig(
-            `the project's components are too many or too large to copy (at most ${MAX_SNAPSHOT_FILES} files and ${MAX_SNAPSHOT_BYTES / 1024 / 1024} MB)`,
-          );
-        const data = await this.io.readFile(src);
-        if (!isText(data)) continue;
-        files.set(`${as}/${name}`, data);
-        // as the check counted it (a file that grew since its size was read counts as it is now)
-        tally.bytes += Math.max(size, data.length);
-      }
-    }
-  }
-
-  /** The files of snapshot `name` (links never followed). */
-  private async readSnapshot(name: string): Promise<Files> {
+  /** One set of limits for copy, live comparison and restore. Normal copies skip
+      links and oversized components. A restore cannot safely guess what they contain.
+      Check sizes before reading, and again in case a file grew while being read. */
+  private async filesOf(
+    root: string,
+    mode: "copy" | "restore" | "snapshot",
+    bytes?: Buffer,
+    skipped: string[] = [],
+  ): Promise<Files> {
+    const omit = (path: string) => {
+      if (skipped.length >= MAX_SNAPSHOT_FILES) throw new TooBig("Too many omitted snapshot files");
+      skipped.push(path);
+    };
     const files: Files = new Map();
-    const walk = async (dir: string, as: string): Promise<void> => {
-      for (const n of await this.io.readdir(dir)) {
-        const path = join(dir, n);
-        const rel = as === "" ? n : `${as}/${n}`;
-        const kind = await kindOf(this.io, path);
-        if (kind === "dir") await walk(path, rel);
-        else if (kind === "file") files.set(rel, await this.io.readFile(path));
-        else files.set(rel, Buffer.alloc(0)); // a link: never the same as a file
+    let total = 0;
+    const check = (size: number) => {
+      if (files.size >= MAX_SNAPSHOT_FILES || total + size > MAX_SNAPSHOT_BYTES)
+        throw new TooBig(
+          `the project's components are too many or too large to copy (at most ${MAX_SNAPSHOT_FILES} files and ${MAX_SNAPSHOT_BYTES / 1024 / 1024} MB)`,
+        );
+    };
+
+    const json = join(root, "project.json");
+    if (!bytes || mode !== "copy") {
+      const info = await this.io.lstat(json);
+      if (!info.isFile()) throw new Error("Expected a plain project.json file");
+      check(info.size);
+    }
+    const document = bytes ?? (await this.io.readFile(json));
+    check(document.length);
+    files.set("project.json", document);
+    total = document.length;
+
+    const walk = async (dir: string, rel: string): Promise<void> => {
+      for (const name of (await this.io.readdir(dir)).sort()) {
+        if (isTempName(name)) continue;
+        const src = join(dir, name);
+        const path = `${rel}/${name}`;
+        const info = await this.io.lstat(src);
+        if (info.isDirectory()) {
+          await walk(src, path);
+          continue;
+        }
+        if (!info.isFile() || info.size > MAX_TEXT_BYTES) {
+          if (mode === "copy") {
+            omit(path);
+            continue;
+          }
+          throw new Error("Expected a plain component within the snapshot size limit");
+        }
+        check(info.size);
+        const data = await this.io.readFile(src);
+        const size = Math.max(info.size, data.length);
+        check(size);
+        if (data.length > MAX_TEXT_BYTES || !isText(data)) {
+          if (mode === "snapshot" || data.length > MAX_TEXT_BYTES)
+            throw new Error("Invalid snapshot component");
+          omit(path);
+          continue;
+        }
+        files.set(path, data);
+        total += size;
       }
     };
-    try {
-      await walk(join(this.folder, name), "");
-    } catch {
-      files.clear(); // unreadable (or a link named like one): never the same
+    const components = join(root, "components");
+    const kind = await kindOf(this.io, components);
+    if (kind === "dir") await walk(components, "components");
+    else if (kind !== "missing") {
+      if (mode !== "copy") throw new Error("Expected a plain components folder");
+      omit("components");
     }
     return files;
   }

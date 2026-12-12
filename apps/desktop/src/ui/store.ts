@@ -178,7 +178,7 @@ function startFrameOf(s: StoreState, dir: 1 | -1): number {
   return playStartFrame(s.playback.frame, dir, s.playback.loop, playRange(), last);
 }
 
-function clamp(n: number, duration: number): number {
+export function clampFrame(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
 
@@ -241,7 +241,7 @@ export const canPlay = (s: Pick<StoreState, "project">): boolean => (s.project?.
     when there is nothing to play (#273: a length of 0 never keeps playing, looping or not). */
 const followLength = (pb: PlaybackState, length: number): PlaybackState => ({
   ...pb,
-  frame: clamp(pb.frame, length),
+  frame: clampFrame(pb.frame, length),
   ...(length === 0 ? { playing: false, speed: 1 } : {}),
 });
 
@@ -351,7 +351,7 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   setFrame(n) {
     set((s) => ({
-      playback: { ...s.playback, frame: clamp(n, s.project?.length ?? 1) },
+      playback: { ...s.playback, frame: clampFrame(n, s.project?.length ?? 1) },
     }));
   },
 

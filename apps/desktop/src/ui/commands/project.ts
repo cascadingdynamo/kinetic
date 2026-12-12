@@ -50,7 +50,21 @@ export function registerProjectCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+O",
       opens: true,
-      run: chooseAndOpenProject,
+      run: () => chooseAndOpenProject(),
+    },
+    {
+      id: "file.snapshots",
+      get title() {
+        return t("command.file.snapshots");
+      },
+      get does() {
+        return t("command.file.snapshots.does");
+      },
+      category: "File",
+      needsProject: true,
+      when: isOpen,
+      opens: true,
+      run: () => setOverlay("snapshots", { in: MAIN_WINDOW }),
     },
     {
       id: "file.close",
@@ -116,7 +130,7 @@ export function registerProjectCommands(): () => void {
             return t("command.file.openRecent", { project: userText(folderName(dir)) });
           },
           category: "File",
-          run: async () => void (await openProjectFolder(dir)),
+          run: async () => void (await openProjectFolder(dir, "recent")),
         });
       });
   };

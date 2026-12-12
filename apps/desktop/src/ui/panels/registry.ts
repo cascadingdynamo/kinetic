@@ -18,6 +18,8 @@ export interface PanelDef<P extends object = object> {
   props?: P;
   /** Where "Show <panel>" puts it when it is closed. */
   defaultPlacement: Placement;
+  /** The registered panel works without an open project, including on Start. */
+  availableOnStart?: boolean;
   /**
    * Set only when the tab-switch scroll test (test/integration/app-panel-scroll.test.ts) cannot
    * cover this panel: the reason, which the test lists.

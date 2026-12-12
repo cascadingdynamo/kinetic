@@ -8,7 +8,6 @@
  * The clock is the test's own (`now`), so no test waits: a "10 minutes later" is a number.
  */
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -18,8 +17,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import {
@@ -98,7 +96,7 @@ describe("taking a snapshot", () => {
       );
     expect(existsSync(join(at, "components", "thumb.png"))).toBe(false);
     expect(existsSync(join(at, "assets"))).toBe(false);
-    expect(readdirSync(at).sort()).toEqual(["components", "project.json"]);
+    expect(readdirSync(at).sort()).toEqual([".snapshot.json", "components", "project.json"]);
     // .kinetic stays out of the user's version control
     expect(readFileSync(join(dir, ".kinetic", ".gitignore"), "utf8")).toBe("*\n");
     // nothing half-made is left beside it
@@ -180,7 +178,10 @@ describe("taking a snapshot", () => {
     rmSync(join(dir, "components"), { recursive: true });
     const { s } = snapshots(dir);
     expect(await s.take("open")).toMatchObject({ ok: true });
-    expect(readdirSync(join(snapDir(dir), snapshotName(1, T0)))).toEqual(["project.json"]);
+    expect(readdirSync(join(snapDir(dir), snapshotName(1, T0))).sort()).toEqual([
+      ".snapshot.json",
+      "project.json",
+    ]);
   });
 
   it("never follows a link out of components/", async () => {
@@ -488,4 +489,213 @@ describe("the Snapshots Kept setting", () => {
     );
     expect(doc).toMatch(/Snapshots Kept \| `kinetic\.project\.snapshotsKept` \| project-local \|/);
   });
+});
+
+describe("browsing and preparing a restore (Task 42)", () => {
+  it("lists the newest first across clock changes, with only the edits before each copy", async () => {
+    const dir = project();
+    const { s, clock } = snapshots(dir);
+    await s.take("open");
+    clock.skew = -MIN;
+    s.edited();
+    s.edited();
+    const copying = s.take("edit", saved(dir, 1));
+    s.edited();
+    await copying;
+    // No new copy, and its pending edit is still counted in the next different copy.
+    await s.take("edit");
+    clock.skew = MIN;
+    await s.take("restore", saved(dir, 2));
+    const again = snapshots(dir).s;
+    expect(await again.list()).toEqual([
+      { name: snapshotName(3, T0 + MIN), time: T0 + MIN, edits: 1 },
+      { name: snapshotName(2, T0 - MIN), time: T0 - MIN, edits: 2 },
+      { name: snapshotName(1, T0), time: T0, edits: null },
+    ]);
+    expect(await again.read(snapshotName(3, T0 + MIN))).toEqual(await again.current());
+  });
+
+  it("keeps edit counts across a failed copy", async () => {
+    const dir = project();
+    let broken = false;
+    const { s } = snapshots(dir, {
+      io: {
+        writeNew: async (file, data) => {
+          if (broken) throw new Error("no space");
+          await ioOf().writeNew(file, data);
+        },
+      },
+    });
+    await s.take("open");
+    s.edited();
+    broken = true;
+    expect(await s.take("restore", saved(dir, 1))).toMatchObject({ ok: false });
+    broken = false;
+    s.edited();
+    await s.take("restore", saved(dir, 2));
+    expect((await s.list())[0]?.edits).toBe(2);
+  });
+
+  it("retains raw JSON even for crash recovery and keeps component BOM and line endings", async () => {
+    const dir = project();
+    const { s } = snapshots(dir, { kept: 1 });
+    await s.take("open");
+    const chosen = await s.read(snapshotName(1, T0));
+    const bad = Buffer.from("{");
+    const code = Buffer.from("\ufeff// newest\r\n");
+    writeFileSync(join(dir, "project.json"), bad);
+    writeFileSync(join(dir, "components", "TitleSlam.ts"), code);
+    writeFileSync(join(dir, "components", "thumbnail.bin"), Buffer.from([0, 255]));
+    const before = await s.current();
+    expect(before.get("project.json")).toEqual(bad);
+    expect(before.get("components/TitleSlam.ts")).toEqual(code);
+    expect(before.has("components/thumbnail.bin")).toBe(false);
+    expect(await s.take("restore", bad)).toEqual({ ok: true, name: snapshotName(2, T0) });
+    expect(await s.read(snapshotName(2, T0))).toEqual(before);
+    expect(chosen.get("project.json")).not.toEqual(bad);
+    expect(await s.read(snapshotName(1, T0))).toEqual(chosen);
+    await s.finishRestore(snapshotName(2, T0));
+    await expect(s.read(snapshotName(1, T0))).rejects.toThrow();
+  });
+
+  it("refuses unlisted paths and never follows a link at any level", async () => {
+    const dir = project();
+    const { s } = snapshots(dir);
+    await s.take("open");
+    const name = snapshotName(1, T0);
+    for (const path of [
+      "",
+      "..",
+      `../snapshots/${name}`,
+      ".partial-23",
+      `${name}/.`,
+      join(snapDir(dir), name),
+    ])
+      await expect(s.read(path)).rejects.toThrow();
+    const at = join(snapDir(dir), name);
+    for (const rel of [
+      "components/lib/easing.ts",
+      "components/lib",
+      "components",
+      "project.json",
+      "",
+      "..",
+      "../..",
+    ]) {
+      const file = join(at, rel);
+      const target = `${file}-hidden`;
+      renameSync(file, target);
+      symlinkSync(target, file, rel.endsWith(".ts") || rel === "project.json" ? "file" : "dir");
+      await expect(s.read(name)).rejects.toThrow();
+      if (["", "..", "../.."].includes(rel)) expect(await s.list()).toEqual([]);
+      rmSync(file);
+      renameSync(target, file);
+    }
+    symlinkSync(join(dir, "project.json"), join(dir, "components", "link.ts"));
+    await expect(s.current()).rejects.toThrow();
+    expect(await s.take("restore")).toMatchObject({ ok: false });
+  });
+
+  it("does not trust a damaged copy or read oversized snapshot files", async () => {
+    const dir = project();
+    const { s } = snapshots(dir);
+    await s.take("open");
+    const name = snapshotName(1, T0);
+    const at = join(snapDir(dir), name);
+    const component = join(at, "components", "TitleSlam.ts");
+    const json = join(at, "project.json");
+    for (const [file, limit] of [
+      [component, MAX_TEXT_BYTES],
+      [json, MAX_SNAPSHOT_BYTES],
+    ] as const) {
+      let read = false;
+      const real = ioOf();
+      const { s: limited } = snapshots(dir, {
+        io: {
+          lstat: async (path) => {
+            const st = await real.lstat(path);
+            return path === file ? Object.assign(Object.create(st), { size: limit + 1 }) : st;
+          },
+          readFile: async (path) => {
+            if (path === file) read = true;
+            return real.readFile(path);
+          },
+        },
+      });
+      await expect(limited.read(name)).rejects.toThrow();
+      expect(read).toBe(false);
+    }
+    writeFileSync(component, Buffer.from([0]));
+    await expect(s.read(name)).rejects.toThrow();
+    // A malformed newest copy never suppresses a fresh backup.
+    expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(2, T0) });
+    rmSync(json);
+    await expect(s.read(name)).rejects.toThrow();
+  });
+});
+
+describe("snapshot integrity and code-only edits", () => {
+  it("shares one interval across document and code saves and counts only completed writes", async () => {
+    const dir = project();
+    const { s, clock } = snapshots(dir);
+    const code = join(dir, "components", "TitleSlam.ts");
+    await s.take("open");
+    clock.now += SNAPSHOT_EVERY_MS - 1;
+    writeFileSync(code, "first");
+    await s.afterCodeWrite();
+    expect(await s.list()).toHaveLength(1);
+    clock.now++;
+    writeFileSync(code, "second");
+    await s.afterCodeWrite();
+    const [latest] = await s.list();
+    expect(latest?.edits).toBe(2);
+    expect((await s.read(latest?.name ?? "")).get("components/TitleSlam.ts")?.toString()).toBe(
+      "second",
+    );
+    await s.beforeWrite({ upgrade: false, bytes: saved(dir, 3) });
+    expect(await s.list()).toHaveLength(2);
+  });
+
+  it.each(["components/TitleSlam.ts", "components", "project.json"])(
+    "refuses a changed or missing %s before restore",
+    async (path) => {
+      const dir = project();
+      const { s } = snapshots(dir);
+      await s.take("open");
+      const name = snapshotName(1, T0);
+      const file = join(snapDir(dir), name, path);
+      if (path === "project.json") writeFileSync(file, "{}");
+      else rmSync(file, { recursive: true });
+      await expect(s.read(name)).rejects.toThrow();
+      // Corruption must not suppress an identical new backup.
+      expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(2, T0) });
+    },
+  );
+
+  it("still opens a legacy copy without metadata", async () => {
+    const dir = project();
+    const { s } = snapshots(dir);
+    const name = snapshotName(1, T0);
+    const folder = join(snapDir(dir), name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "project.json"), bytesOf(dir));
+    expect((await s.read(name)).get("project.json")).toEqual(bytesOf(dir));
+    expect(await s.list()).toEqual([{ name, time: T0, edits: null }]);
+  });
+
+  it.each([Buffer.from([0]), Buffer.alloc(MAX_TEXT_BYTES + 1, 120)])(
+    "never treats an omitted component as a deliberate deletion",
+    async (data) => {
+      const dir = project();
+      const { s } = snapshots(dir);
+      const code = join(dir, "components", "Draft.ts");
+      await s.take("open");
+      writeFileSync(code, data);
+      // The text files did not change but the omitted paths did.
+      const result = await s.take("edit");
+      expect(result).toEqual({ ok: true, name: snapshotName(2, T0) });
+      writeFileSync(code, "now within the size limit");
+      await expect(s.read(snapshotName(2, T0))).rejects.toThrow();
+    },
+  );
 });

@@ -35,7 +35,12 @@ import {
 import { WaveformFiles, type WaveformSource } from "./waveform-files.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
+const unavailable = (what: string) => `Kinetic can't read ${what}: storage unavailable`;
 const FS_WORDS: Record<string, (what: string) => string> = {
+  EIO: unavailable,
+  ENODEV: unavailable,
+  ESTALE: unavailable,
+  ENOTCONN: unavailable,
   EACCES: (what) => `Kinetic can't read ${what}: permission denied`,
   EPERM: (what) => `Kinetic can't read ${what}: permission denied`,
   ENOENT: (what) => `${what} disappeared while the project was opening`,
@@ -73,11 +78,21 @@ const present = (io: FileIo, path: string, kind: "file" | "dir", abs: string): P
     (e: unknown) => {
       const code = (e as { code?: unknown } | null)?.code;
       // Refused while looking into the folder: the folder is what Kinetic may not read.
-      if (code === "EACCES" || code === "EPERM")
-        throw projectFsError({ code, path: abs }, abs) ?? e;
-      return false;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
+      throw projectFsError({ code, path: abs }, abs) ?? e;
     },
   );
+
+/** The same folder check as Open. An inconclusive probe should never label a recent missing. */
+export async function missingRecentFolders(io: FileIo, recent: string[]): Promise<string[]> {
+  const missing = await Promise.all(
+    recent.map(async (dir) => {
+      const abs = resolve(dir);
+      return !(await present(io, abs, "dir", abs).catch(() => true));
+    }),
+  );
+  return recent.filter((_, i) => missing[i]);
+}
 
 /** Whether a file or folder is at `path`, a link followed. */
 const exists = (io: FileIo, path: string, kind: "file" | "dir"): Promise<boolean> =>
@@ -206,6 +221,13 @@ export class ProjectSession {
   /** project.json as the history accounts for it: the last good bytes read, or the app's own
       last write; null until a good version was read. */
   private known: Buffer | null = null;
+  private ownDocument: Buffer | null = null;
+
+  /** Undo may reformat a number while restoring its value. Only the exact
+      bytes written by this session qualify for that comparison. */
+  lastOwnDocument(): Buffer | null {
+    return this.ownDocument;
+  }
   private readonly onOutside: (c: OutsideChange) => void;
 
   private readonly io: FileIo;
@@ -415,6 +437,7 @@ export class ProjectSession {
     // still under the writes' lock: nothing else read or wrote meanwhile, but the session may
     // have closed
     if (this.closed || this.gone || this.known?.equals(bytes)) return null;
+    this.ownDocument = null;
     const was = this.known;
     this.known = bytes;
     // a note names one change, once: from the bytes kept to the agent's (the first read only
@@ -460,6 +483,7 @@ export class ProjectSession {
         return told ? told.touched : null;
       },
       wrote: (bytes) => {
+        this.ownDocument = bytes;
         this.known = bytes;
         return this.noteWrite();
       },

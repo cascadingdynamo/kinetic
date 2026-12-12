@@ -116,6 +116,25 @@ describe("StateStore.update", () => {
     expect(onDisk("state.json").lastProject).toBe("/p/1");
   });
 
+  it("a synchronous ending applies pending recent edits in order, including a held write", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    g.hold();
+    const first = store.update({ recent: ["/a", "/b", "/c"] });
+    await heldWriteStarted(g);
+    const removals = ["/a", "/c"].map((dir) =>
+      store.update(({ recent }) => ({ recent: recent.filter((path) => path !== dir) })),
+    );
+    try {
+      expect(store.flushSync()).toBe(true);
+      expect(onDisk("state.json").recent).toEqual(["/b"]);
+    } finally {
+      g.release();
+      await Promise.all([first, ...removals]);
+    }
+    expect(onDisk("state.json").recent).toEqual(["/b"]);
+  });
+
   it("whenWritten waits for the write in flight and the folded one", async () => {
     const { g, io, settle } = gatedIo("state.json");
     const { store } = await StateStore.load(dir, io);

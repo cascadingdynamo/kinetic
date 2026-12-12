@@ -9,7 +9,7 @@ import type { KineticApi, Unregister } from "../extension-api/index.js";
 import { ErrorIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
-import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
+import { subscribeOutput, unseenErrors } from "./log.js";
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
@@ -21,7 +21,6 @@ function OutputStatus({ api }: { api: KineticApi }) {
         onClick={() => {
           // showing a panel puts the keyboard in it (its log: data-autofocus)
           void api.runCommand("window.show.output");
-          markOutputSeen();
         }}
         badges={[
           n > 0 ? (

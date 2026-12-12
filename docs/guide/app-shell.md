@@ -56,6 +56,16 @@ If a rename or deletion encounters a busy file, each retry checks the source aga
 
 If Undo holds the only copy of typing displaced by another editor, closing the tab or editor keeps it in the project's history. Leaving the project or quitting asks before losing that draft. Saving another edit to the same file or restoring the draft clears that warning.
 
+### Snapshot restore
+
+Open **File → Snapshots** to browse the newest copies first. The preview draws in its own worker. Changing the selection discards a late frame from the previous copy. The list uses local time and distinguishes copies made within a second. [Project format](project-format.md#snapshots) describes which files are included.
+
+Restore waits for the Code Editor to finish saving. Main checks that the live files still match the preview, backs them up and applies the code changes and document as one History entry. Undo and Redo use the same write path. A pending draft or changed file can block the operation. Save or resolve the conflicting change and preview again. The editor's own typing history stays separate.
+
+After a crash, try **Reopen** first. If the recorded project fails to open and has saved copies, **Open Snapshots** offers recovery. Confirming recovery writes a backup and reopens the project. A new session starts with empty History. Recovery requires a readable current project file for the backup, even if its JSON is damaged.
+
+The main process owns the preview and Undo tokens in `apps/desktop/src/main/snapshot-session.ts`. Its transaction in `apps/desktop/src/main/snapshot-restore.ts` waits for both write queues and checks file revisions under the project lock. A failed document write reverses the component edits in reverse order. If a concurrent save prevents rollback, the recovery copy remains on disk.
+
 ## Overlays
 An overlay is a dialog a command opens: the palette, the shortcut list, New Project (Settings is its own window: [settings.md](settings.md#the-settings-window)). Each is registered in the overlay registry (`apps/desktop/src/ui/commands/overlay-registry.ts`) with `registerOverlay({ id, component })`, beside its component (`registerPaletteOverlay` in `apps/desktop/src/ui/palette/Palette.tsx`, and so on); `registerBuiltInOverlays` (`apps/desktop/src/ui/shell/builtin-overlays.ts`) calls those at startup, before the shell mounts. The shell mounts every registered overlay (`apps/desktop/src/ui/shell/Overlays.tsx`) and passes `open` while it is the open one; App.tsx names none. One is open at a time in each app window (`setOverlay(id, { in? })`, `toggleOverlay`, `useOverlay(windowKey)`, `getOverlay` in `apps/desktop/src/ui/commands/overlays.ts`; the current window unless `in` names one, and it goes when its window closes; New Project opens in the main window whichever window asks), an open question holds its overlay, and the palette's ask stage opens through `openPaletteAsk`. A second registration of an id throws, and opening an id nothing registered throws, as running an unknown command does; an overlay removed while open closes. The module declares its id for the types (`declare module "…/overlay-registry.js" { interface OverlayIds { palette: true } }`), so `setOverlay` takes only declared ids. `apps/desktop/test/unit/overlay-registry.test.ts` guards that App.tsx names no overlay and that every id `setOverlay` is called with is registered. The extension API has no overlays yet.
 
@@ -154,7 +164,16 @@ History (`apps/desktop/src/ui/panels/history/`, opened from Window or Ctrl+K; it
 
 Nothing moves under the pointer or the keyboard. Rows are one height in fixed columns, and pointing, undoing and redoing change only colours and marks. While the pointer or the keyboard is in the list, a change that arrives waits, and so does a row a new change drops (`heldRows`). They show when the pointer and the keyboard leave, with no notice. A click within 300 ms of the list changing is ignored.
 
+## Recent projects
+
+A missing project folder stays in Recent. Open the entry to see the previous path. If you moved the folder, choose **Locate Folder…** and select the new location. If you disconnected a drive, reconnect it and choose **Try Again**. Cancelling or choosing a folder that fails to open keeps the original entry. A successful replacement updates the shortcut.
+
+**Remove from Recents** forgets only the shortcut. The files stay on disk. Use the same recovery actions when a project fails to open from File → Open Recent.
+
 ## Output panel
+
+Click the error count to read the log. On the start screen, Output opens in a dialog. With a project open, it opens in the dock. Both hosts draw the same registered panel. A panel that works without a project opts in with `availableOnStart` in its registration. Reading the log resets the count and keeps the entries. Use Window → Show Output to read them again.
+
 Output shows the user's own code and project errors and events, such as a command that failed. App issues go to the diagnostics log and show one quiet "internal error" toast instead. The log is per run (one app launch) and saved as JSON lines for agents; where is in [diagnostics](diagnostics.md). A badge in the status bar counts new errors until you look, except a project error Live Checks shows (it gets its Output line too, but only the check count counts it while it lasts; a clip error, gone from Live Checks once the frame moves on, counts in both); clicking it opens Output with the keyboard in the log. Likewise clicking the check count opens Live Checks with the keyboard in it. The status bar is the one always-visible place for both counts: their tabs show no badge. A project that fails to open while the start screen is up also shows its error on the start screen, where you acted. Every way of opening (the start screen, Ctrl+O, the command line, a second launch, the last project) takes the same route. If a panel crashes, it shows "<Panel> stopped working" with a Try again button; if Try again fails too, it says "still isn't working".
 
 ## Settings

@@ -556,6 +556,8 @@ export async function launchApp(o: {
   localesDir?: string;
   /** The file settings export and import use instead of a dialog (test hooks only). */
   settingsFile?: string;
+  /** The project picker response in tests. An empty string cancels. */
+  pickedProject?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. "hold": that read waits until
       `releaseLibraryReads()`, however long the launch took. */
@@ -595,6 +597,7 @@ export async function launchApp(o: {
       ...(o.mode === "hidden" || o.mode === "shown" ? { KINETIC_WINDOW_MODE: o.mode } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
+      ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),

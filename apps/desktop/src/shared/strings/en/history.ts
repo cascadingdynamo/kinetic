@@ -2,6 +2,26 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: the History panel (ui/panels/history/). Merged with the other areas in ./index.ts. */
 export const history = {
+  "history.snapshot.restore": {
+    text: "Restore Snapshot",
+    slot: "label",
+    note: "History row for restoring the project and its component files together.",
+  },
+  "history.snapshot.dirty": {
+    text: "Save your changes before restoring a snapshot",
+    slot: "toast",
+    note: "Undo or Redo of a restore stopped to protect unsaved typing.",
+  },
+  "history.snapshot.different": {
+    text: "Redo needs the previous snapshot",
+    slot: "toast",
+    note: "A Redo on the other track would edit a different version of the project.",
+  },
+  "history.snapshot.refused": {
+    text: "Couldn't restore the snapshot. See Output for details",
+    slot: "toast",
+    note: "A restore could not be undone or redone. Output has the reason from disk.",
+  },
   "panel.history.title": {
     text: "History",
     slot: "title",

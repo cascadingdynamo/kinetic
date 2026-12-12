@@ -84,6 +84,7 @@ import type {
   ProjectChangeBy,
   ProjectOutsideChange,
   ProjectPayload,
+  SnapshotAnswer,
 } from "../shared/bridge.js";
 import {
   type CodeAnswer,
@@ -481,11 +482,11 @@ function enqueue<T>(job: () => Promise<T>, back = carryWindow()): Promise<T> {
 let flipsQueued = 0;
 
 /** `enqueue` for an undo or a redo (its calls are known only when its turn comes). */
-function enqueueFlip(job: () => Promise<void>): Promise<void> {
+function enqueueFlip<T>(job: () => Promise<T>): Promise<T> {
   flipsQueued++;
   return enqueue(async () => {
     try {
-      await job();
+      return await job();
     } finally {
       flipsQueued--;
     }
@@ -844,6 +845,7 @@ function listEntry(e: Entry): void {
   if (at < 0) entries.push(e);
   else entries.splice(at, 0, e);
   listed.add(e.id);
+  if (!documentOf.has(e)) documentOf.set(e, activeDocument);
 }
 
 /** A new change on `track` ends its redo: its undone entries leave the History (`known` keeps
@@ -1708,6 +1710,207 @@ export function onCodeApplied(
 ): Unregister {
   codeListeners.add(fn);
   return () => codeListeners.delete(fn);
+}
+
+// ---- snapshot restores (Task 42) ----
+
+/** Only main owns the bytes of an entire restore, including its code files.
+    Keep the single-use token out of the History rows and the operation API.
+    Like code entries these don't enter the project-only replay planner. */
+const snapshots = new WeakMap<Entry, string>();
+// A redo belongs to the document on which it was first done. Its position
+// alone is not enough: redoing a restore puts that restore after its edits.
+let activeDocument = 0;
+const documentOf = new WeakMap<Entry, number>();
+let snapshotReady = () => true;
+
+/** The editor checks for unsaved typing synchronously. Waiting for a save
+    inside the history queue could wait for the very job running this check. */
+export function setSnapshotGuard(ready: () => boolean): Unregister {
+  snapshotReady = ready;
+  return () => {
+    if (snapshotReady === ready) snapshotReady = () => true;
+  };
+}
+
+/** When main drops a preimage, the entry that would use it and every
+    change on a document we can no longer reach stay visible but inactive.
+    A restore links the document it started on to the one named by its id.
+    Undo and Redo move its position, so position alone cannot tell which
+    side of a lost link is still reachable. */
+function expireSnapshots(tokens: readonly string[]) {
+  const expired = new Set(tokens);
+  for (const e of entries) {
+    const token = snapshots.get(e);
+    if (token && expired.has(token)) goStale(e);
+  }
+  // Walk back from the current document to the oldest reachable one.
+  const reachable = new Set([activeDocument]);
+  let link = known.get(activeDocument);
+  while (link && !link.stale) {
+    const previous = documentOf.get(link) ?? 0;
+    reachable.add(previous);
+    link = known.get(previous);
+  }
+  // known is in creation order: every restore precedes its own edits.
+  for (const e of known.values()) {
+    if (!listed.has(e.id) || e.stale) continue;
+    if (!reachable.has(documentOf.get(e) ?? 0)) goStale(e);
+    else if (snapshots.has(e)) reachable.add(e.id);
+  }
+  preview = undefined;
+}
+
+async function writeSnapshot(token: string, mine: number): Promise<SnapshotAnswer> {
+  if (mine !== era) return { refusal: NO_PROJECT };
+  if (!snapshotReady())
+    return {
+      refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") },
+    };
+  const r = await window.kinetic.project.restoreSnapshot({ token });
+  if ("refusal" in r || mine !== era) return r;
+  if (r.expired?.length) {
+    // The inverse for this step replaces its old token in flipSnapshot.
+    expireSnapshots(r.expired.filter((id) => id !== token));
+    if (!r.undo) changed();
+  }
+  if (r.write !== undefined) {
+    latestWrite = Math.max(latestWrite, r.write);
+    clock = Math.max(clock, r.write);
+  }
+  // The load can be absent when a component no longer builds. The document
+  // and code entries must still reflect the actual bytes main wrote.
+  const doc = r.doc ?? r.load?.project;
+  if (isDoc(doc) && (r.write === undefined || r.write === latestWrite)) {
+    base = doc;
+    replay();
+    show();
+  }
+  for (const change of r.changes ?? []) notifyAll(codeListeners, "history code", change);
+  deliverHeld();
+  return r;
+}
+
+export function restoreSnapshot(token: string): Promise<SnapshotAnswer> {
+  const mine = era;
+  endGestureFirst();
+  return enqueueFlip(async (): Promise<SnapshotAnswer> => {
+    if (mine !== era) return { refusal: NO_PROJECT };
+    if (unsaved.length > 0)
+      return { refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") } };
+    const r = await writeSnapshot(token, mine);
+    if ("refusal" in r || !r.undo || mine !== era) return r;
+    endRedo("you");
+    undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== "you");
+    const e: Entry = {
+      id: nextId++,
+      by: "you",
+      track: "you",
+      target: "project",
+      label: "history.snapshot.restore",
+      calls: [],
+      inverse: [],
+      touched: r.touched,
+      at: Date.now(),
+      seq: codeSeq(),
+      pos: codePos(),
+    };
+    snapshots.set(e, r.undo);
+    known.set(e.id, e);
+    listEntry(e);
+    activeDocument = e.id;
+    changed();
+    return r;
+  });
+}
+
+async function flipSnapshot(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
+  const token = snapshots.get(e);
+  if (!token) return false;
+  const r = await writeSnapshot(token, mine);
+  if (mine !== era) return false;
+  if ("refusal" in r) {
+    const { code, message } = r.refusal;
+    appendOutput({
+      level: "warn",
+      source: "Project",
+      text: `Snapshot ${step} refused (${code}): ${message}`,
+    });
+    if (code === "snapshot.expired") {
+      expireSnapshots([token]);
+      changed();
+    }
+    askedIn(() =>
+      useStore
+        .getState()
+        .toast(
+          code === "snapshot.dirty" ? t("history.snapshot.dirty") : t("history.snapshot.refused"),
+          "bad",
+        ),
+    );
+    return false;
+  }
+  if (!r.undo) return false;
+  snapshots.set(e, r.undo);
+  activeDocument = step === "undo" ? (documentOf.get(e) ?? 0) : e.id;
+  e.pos = codePos();
+  if (step === "undo") e.undoneSeq = codeSeq();
+  else {
+    delete e.undoneSeq;
+    e.seq = codeSeq();
+  }
+  changed();
+  return true;
+}
+
+/** Undo across a whole-tree restore must return to exactly its postimage.
+    Later edits from either track are in the way, even on separate files.
+    Resolve them newest first and use their individual exact bytes. */
+function snapshotSpan(chosen: readonly Entry[]): Entry[] {
+  const first = chosen[0];
+  if (!first || !activeDocument) return [];
+  const active = entries.filter(
+    (e) => !e.stale && e.undoneSeq === undefined && !isAfter(first.pos, e.pos),
+  );
+  const boundary = active.filter((e) => snapshots.has(e)).sort(byPos)[0];
+  return boundary ? active.filter((e) => !isAfter(boundary.pos, e.pos)).sort(byPos) : [];
+}
+
+async function undoChosen(track: Track, chosen: Entry[], mine: number): Promise<void> {
+  const span = snapshotSpan(chosen);
+  if (span.length) {
+    const others = span.filter((e) => e.track !== track);
+    if (others.length) {
+      const question: Conflict = {
+        track,
+        chosen,
+        others,
+        values: sharedValues([{ path: [] }], others),
+      };
+      if ((await askedIn(() => chooser(question))) !== true || mine !== era) return;
+    }
+    // A save while the question was open must not join the undo unseen.
+    if (!sameIds(span, snapshotSpan(chosen))) return;
+    // Check before undoing even the first entry. The editor may have picked
+    // up unsaved typing while the other track's question was open.
+    if (!snapshotReady()) {
+      askedIn(() => useStore.getState().toast(t("history.snapshot.dirty"), "bad"));
+      return;
+    }
+    for (const e of span.reverse()) {
+      // A previous step may itself have used up the preimage budget.
+      if (mine !== era || e.stale) return;
+      if (snapshots.has(e)) {
+        if (!(await flipSnapshot(e, "undo", mine))) return;
+      } else if (e.code) {
+        if (!(await flipCode(e, "undo", mine))) return;
+      } else if ((await undoEntries(e.track, [e], mine)) !== "done") return;
+    }
+    chosen = chosen.filter((e) => !e.stale && e.undoneSeq === undefined);
+  }
+  if (!chosen.length || mine !== era) return;
+  if (chosen.some(isCode)) await undoMixed(track, chosen, mine);
+  else await undoEntries(track, chosen, mine);
 }
 
 // ---- undo and redo ----
@@ -2789,15 +2992,14 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
-    if (top?.code) await undoMixed(track, [top], era);
-    else if (top) await undoEntries(track, [top], era);
+    if (top) await undoChosen(track, [top], era);
   });
 }
 
 /** The entries `undoTo(entryId)` would take back of its own track (it and the track's later done
     ones), and none when it is undone or unknown. */
 function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | undefined {
-  const found = listed.has(entryId) ? known.get(entryId) : undefined;
+  const found = listedEntry(entryId);
   const target = found?.undoneSeq === undefined ? found : undefined;
   if (!target) return undefined;
   return {
@@ -2808,11 +3010,13 @@ function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | unde
 
 /** The project's entries of `chosen`: a code entry is undone on its own (`flipCode`), so no
     project undo plan reads it. */
-const projectOnly = (chosen: readonly Entry[]): Entry[] => chosen.filter((e) => !isCode(e));
+const projectOnly = (chosen: readonly Entry[]): Entry[] =>
+  chosen.filter((e) => !isCode(e) && !snapshots.has(e));
 
 /** Both previews show the same dependencies across the project and its source files. */
 function previewOthers(plan: Closure, chosen: readonly Entry[]): Set<number> {
-  return new Set([...othersOf(plan), ...codeOthers(chosen)].map((e) => e.id));
+  const crossed = snapshotSpan(chosen).filter((e) => e.track !== chosen[0]?.track);
+  return new Set([...othersOf(plan), ...codeOthers(chosen), ...crossed].map((e) => e.id));
 }
 
 /** Which rows an undoTo would undo, by entry id (`undoToReach`, `undoToPreview`). */
@@ -2836,9 +3040,11 @@ export function undoToReach(entryId: number): UndoReach {
   };
 }
 
-/** The entry `entryId` while it is on the History (made or undone), else undefined. */
-const listedEntry = (entryId: number): Entry | undefined =>
-  listed.has(entryId) ? known.get(entryId) : undefined;
+/** Direct Undo, Redo and Undo To must skip the same expired rows as the stacks. */
+function listedEntry(entryId: number): Entry | undefined {
+  const e = listed.has(entryId) ? known.get(entryId) : undefined;
+  return e?.stale ? undefined : e;
+}
 
 /**
  * Undoes the one entry `entryId` out of turn (Settings' undo of an edit made there: its Video
@@ -2860,7 +3066,15 @@ export function undoEntry(entryId: number): Promise<EntryStep> {
       did = "gone";
       return;
     }
-    did = await undoEntries(e.track, [e], era, { leaveOwnLater: true });
+    const span = snapshotSpan([e]);
+    if (span.length) {
+      const later = span.filter((other) => other !== e && other.track === e.track).at(-1);
+      if (later) did = { laterOwn: later };
+      else {
+        await undoChosen(e.track, [e], era);
+        did = e.undoneSeq === undefined ? "kept" : "done";
+      }
+    } else did = await undoEntries(e.track, [e], era, { leaveOwnLater: true });
   }).then(() => did);
 }
 
@@ -3028,8 +3242,7 @@ export function undoTo(entryId: number): Promise<void> {
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const at = undoToChosen(entryId);
     if (!at) return;
-    if (at.chosen.some(isCode)) await undoMixed(at.track, at.chosen, era);
-    else await undoEntries(at.track, at.chosen, era);
+    await undoChosen(at.track, at.chosen, era);
   });
 }
 
@@ -3081,6 +3294,11 @@ export function redo(track: Track = "you"): Promise<void> {
 
 /** Makes `e` (its track's newest undone entry) again; resolves whether it was written. */
 async function redoOne(e: Entry, mine: number): Promise<boolean> {
+  if (documentOf.get(e) !== activeDocument) {
+    askedIn(() => useStore.getState().toast(t("history.snapshot.different"), "bad"));
+    return false;
+  }
+  if (snapshots.has(e)) return flipSnapshot(e, "redo", mine);
   if (e.code) return flipCode(e, "redo", mine);
   // every write since its undo, flips included (`laterOf`): one that changed its values, or a
   // move it can't follow, refuses it; whole-clip moves (and its clip's start changed under it,
@@ -3214,6 +3432,7 @@ export function historyEra(): number {
 /** Forgets every change (a project opened or closed). */
 export function clearHistory(): void {
   era++;
+  activeDocument = 0;
   heard = [];
   preview = undefined;
   if (previewJob) previewJob.stop = true;

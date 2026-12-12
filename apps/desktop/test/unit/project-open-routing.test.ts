@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearOutput, listOutput, unseenErrors } from "../../src/ui/output/log.js";
 import {
+  chooseAndOpenProject,
   clearStartFailure,
   failOpenRequest,
   getStartFailure,
   openProjectFolder,
+  removeRecent,
 } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
@@ -26,6 +28,25 @@ beforeEach(() => {
   clearStartFailure();
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("recent action failures", () => {
+  it("reports picker and shortcut failures inside recovery, otherwise once by toast", async () => {
+    const refuse = async () => {
+      throw new Error("not available");
+    };
+    vi.stubGlobal("window", { kinetic: { project: { openDialog: refuse, removeRecent: refuse } } });
+    const report = vi.fn();
+    await chooseAndOpenProject("/p", report);
+    expect(await removeRecent("/p", report)).toBe(false);
+    expect(report.mock.calls).toEqual([
+      ["Couldn't show the folder picker"],
+      ["Couldn't remove the project from the recent list"],
+    ]);
+    expect(useStore.getState().toasts).toHaveLength(0);
+    await removeRecent("/p");
+    expect(useStore.getState().toasts).toHaveLength(1);
+  });
+});
 
 describe("a failed open takes the right route", () => {
   it("a project failure is one Output line, a diagnostics entry and no toast", async () => {
@@ -78,9 +99,36 @@ describe("one route for every way of opening", () => {
     });
     expect(listOutput().map((e) => e.text)).toEqual(["This folder doesn't exist"]);
     expect(listOutput()).toHaveLength(1);
+    expect(listOutput()[0]?.detail).toBe("This folder doesn't exist\n/p/gone");
     expect(unseenErrors()).toBe(1);
     expect(useStore.getState().toasts).toHaveLength(0);
   });
+
+  it.each([true, false])(
+    "an older open (ok: %s) cannot replace the latest recovery state",
+    async (slowOk) => {
+      const slow = Promise.withResolvers<unknown>();
+      const started = Promise.withResolvers<void>();
+      const missing = { ok: false, project: true, message: "Folder missing", cause: "missing" };
+      let first = true;
+      bridge(async () => {
+        if (first) {
+          first = false;
+          started.resolve();
+          return slow.promise;
+        }
+        return slowOk ? missing : { ok: true };
+      });
+      useStore.setState({ project: null });
+      const stale = openProjectFolder("/old", "recent");
+      await started.promise;
+      await openProjectFolder("/new", "recent");
+      slow.resolve(slowOk ? { ok: true } : missing);
+      await stale;
+      expect(getStartFailure()?.dir).toBe(slowOk ? "/new" : undefined);
+      expect(unseenErrors()).toBe(slowOk ? 1 : 0);
+    },
+  );
 
   it("a request from main (command line, second instance, last project) takes the same route", () => {
     useStore.setState({ project: null });

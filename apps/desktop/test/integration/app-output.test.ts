@@ -13,12 +13,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
+  press,
+  tabInto,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -199,6 +202,68 @@ describe("the Output item in the status bar", () => {
           document.activeElement.matches(':focus-visible')]; })()`),
     ).toEqual([true, true, false]);
   }
+
+  it("on Start, a missing recent opens readable Output by pointer and keyboard and keeps its details", async () => {
+    const userDataDir = newProfileDir();
+    temps.push(userDataDir);
+    const dir = join(temp(), "hello-short");
+    writeFileSync(join(userDataDir, "state.json"), JSON.stringify({ recent: [dir] }));
+    const a = await launchApp({ size: [1280, 800], userDataDir });
+    apps.push(a);
+    const row = "document.querySelector('.k-start-recent-item')";
+    const recovery = "document.querySelector('dialog[open] [data-recent-recovery]')";
+    const log = "document.querySelector('dialog[open] .k-output-scroll')";
+    const dismiss = async () => {
+      press(a, "Escape");
+      await a.waitFor(
+        "!document.querySelector('dialog[open]') && document.activeElement !== document.body",
+        {
+          label: "focus returned to Start",
+        },
+      );
+    };
+    const shown = () =>
+      a.waitFor(
+        `!!${log} && ${log}.clientHeight > 0 && document.activeElement === ${log} && ${STATUS}.dataset.count === '0'`,
+        { label: "acknowledged errors in the visible, focused Output dialog" },
+      );
+    await a.waitFor(`!!${row}`, { label: "the missing recent" });
+    for (const input of ["pointer", "keyboard"]) {
+      await clickOn(a, { js: row });
+      await a.waitFor(`!!${recovery}`, { label: "recovery for the missing folder" });
+      await dismiss();
+      await a.waitFor(`${STATUS}.dataset.count !== '0' && !!${STATUS}.querySelector('button')`, {
+        label: "unseen errors survive closing recovery",
+      });
+      if (input === "pointer") await clickOn(a, { js: `${STATUS}.querySelector('button')` });
+      else {
+        await tabInto(a, "[data-status=output] button");
+        press(a, "Enter");
+      }
+      await shown();
+      expect(
+        await a.ui(`${log}.querySelector('[data-level=error] .k-output-text').textContent`),
+      ).toBeTruthy();
+      await clickOn(a, { js: `${log}.querySelector('[data-level=error] button[aria-expanded]')` });
+      await a.waitFor(
+        `${log}.querySelector('.k-output-detail')?.textContent.includes(${JSON.stringify(dir)})`,
+        {
+          label: "attempted folder in the error details",
+        },
+      );
+      const shots = process.env.KINETIC_LOOK_SHOTS;
+      if (shots && input === "pointer") {
+        await a.waitFor(ANIMATIONS_DONE, { label: "Output dialog animations finished" });
+        mkdirSync(shots, { recursive: true });
+        writeFileSync(join(shots, "start-output.png"), await a.capture());
+      }
+      await dismiss();
+    }
+    await a.ui("window.__kineticTest.api.runCommand('window.show.output').then(() => 0)");
+    await shown();
+    expect(await a.ui(`!!${log}.querySelector('[data-level=error]')`)).toBe(true);
+    expect(await a.ui(`${L}.openPanels().includes('output')`)).toBe(false);
+  }, 60000);
 
   it("opens Output from closed, docked, with the keyboard in its log", async () => {
     const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });

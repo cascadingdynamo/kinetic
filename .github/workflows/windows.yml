@@ -1,7 +1,7 @@
 name: Windows
 # The app and its dev tooling on Windows: the hooks, check:fast, the heavy-job lock, the temp
 # guard and the integration runner, then every integration test of the real window. The owner
-# uses Windows as much as Linux and no developer machine runs it, so this job is its only Windows
+# uses Windows as much as Linux and no developer machine runs it, so these jobs are its only Windows
 # coverage (docs/guide/parallel-work.md, Windows). Pull requests that change the app, its
 # packages, its tests or the tooling: UI changes once reached main without a Windows run, and two
 # Windows-only failures came in that way. Not on pushes to main: that would test the merge result
@@ -27,6 +27,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   windows:
+    # One Electron test file per desktop at a time. Two windows on the same
+    # desktop can steal focus from each other between a command and its assertion.
+    name: windows (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -46,6 +53,7 @@ jobs:
       # runs them. check:fast runs here only, not again on its own. A branch, because the hook
       # refuses commits on main.
       - name: Commit through the hooks (runs check:fast)
+        if: matrix.shard == 1
         shell: bash
         run: |
           test "$(git config core.hooksPath)" = .githooks
@@ -71,4 +79,4 @@ jobs:
           if (-not $on) { exit 1 }
       # Electron runs on the runner's own desktop session; there is no virtual display on Windows.
       - name: Integration tests
-        run: npm run test:integration -- --silent=false
+        run: npm run test:integration -- --silent=false --balanced-shard=${{ matrix.shard }}/4 --maxWorkers=1

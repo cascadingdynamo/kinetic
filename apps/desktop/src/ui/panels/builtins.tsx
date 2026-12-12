@@ -62,6 +62,7 @@ export function registerBuiltInPanels(): void {
       return t("panel.output.title");
     },
     component: OutputPanel,
+    availableOnStart: true,
     defaultPlacement: "bottom",
   });
   registerPanel({
