@@ -411,6 +411,14 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
   },
   setClipErrors(clipErrors) {
+    // A reload clears the displayed errors. Compare against what is still visible,
+    // so the next frame can report the same failure again after a second reload.
+    const shown = get().clipErrors;
+    if (
+      shown.length === clipErrors.length &&
+      (shown.length === 0 || JSON.stringify(shown) === JSON.stringify(clipErrors))
+    )
+      return;
     set({ clipErrors });
   },
   setDropping(dropping) {
