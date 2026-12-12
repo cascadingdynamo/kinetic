@@ -146,6 +146,7 @@ export function kwinEnv(env, socket, kwin) {
   return {
     ...clean,
     WAYLAND_DISPLAY: socket,
+    XDG_SESSION_TYPE: "wayland",
     ELECTRON_OZONE_PLATFORM_HINT: "wayland",
     KINETIC_VDISPLAY_ACTIVE: "1",
     ...ownDisplayMarks("kwin", kwin),
@@ -155,10 +156,11 @@ export function kwinEnv(env, socket, kwin) {
 /** Env for the test run under xvfb-run; `xvfb`: the Xvfb server's path, for each test file's own
     display (as `kwinEnv`), or null (then every app shares xvfb-run's). */
 export function xvfbEnv(env, xvfb) {
-  const { WAYLAND_DISPLAY: _w, ...rest } = env;
+  const { WAYLAND_DISPLAY: _w, WAYLAND_SOCKET: _s, ...rest } = env;
   return {
     ...rest,
     KINETIC_VDISPLAY_ACTIVE: "1",
+    XDG_SESSION_TYPE: "x11",
     ELECTRON_OZONE_PLATFORM_HINT: "x11",
     ...ownDisplayMarks("xvfb", xvfb),
   };
