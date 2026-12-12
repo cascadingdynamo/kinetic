@@ -6,7 +6,13 @@
  * in the page's language.
  */
 import { t } from "../../shared/strings/index.js";
-import type { CodeViewHandle, CodeViewOptions, createCodeView, ScrollMark } from "./view/index.js";
+import type {
+  CodeViewHandle,
+  CodeViewOptions,
+  createCodeView,
+  mergeCode,
+  ScrollMark,
+} from "./view/index.js";
 
 export type { CodeViewHandle, ScrollMark };
 
@@ -17,6 +23,7 @@ export type CreateCodeView = (parent: HTMLElement, o: CodeViewArgs) => CodeViewH
 /** What the code view's module gives (its types only are imported here: an arch rule). */
 interface ViewModule {
   createCodeView: typeof createCodeView;
+  mergeCode: typeof mergeCode;
 }
 
 /** CodeMirror's English phrases (its own keys) to the app's strings, in the page's language:
@@ -37,17 +44,31 @@ export function codeMirrorPhrases(): Record<string, string> {
 
 let loading: Promise<ViewModule> | undefined;
 
-/**
- * The code view's `create`, once its bundle has loaded (once per page). Rejects when it can't
- * load (the next call tries again).
- */
-export async function loadCodeView(): Promise<CreateCodeView> {
+/** Load the editor and its shared line diff only on demand. */
+function loadModule(): Promise<ViewModule> {
   // a URL, not a module name, so the page's bundle leaves it to the browser (build.mjs)
   const url = new URL("code-view.js", document.baseURI).href;
   loading ??= (import(url) as Promise<ViewModule>).catch((e: unknown) => {
     loading = undefined;
     throw e;
   });
-  const mod = await loading;
+  return loading;
+}
+
+/** Resolve a simultaneous save with the same line diff the view uses to keep the cursor. */
+export async function mergeCodeText(
+  base: string,
+  typed: string,
+  disk: string,
+): Promise<string | null> {
+  return (await loadModule()).mergeCode(base, typed, disk);
+}
+
+/**
+ * The code view's `create`, once its bundle has loaded (once per page). Rejects when it can't
+ * load (the next call tries again).
+ */
+export async function loadCodeView(): Promise<CreateCodeView> {
+  const mod = await loadModule();
   return (parent, o) => mod.createCodeView(parent, { ...o, phrases: codeMirrorPhrases() });
 }

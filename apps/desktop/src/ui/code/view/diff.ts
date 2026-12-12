@@ -19,6 +19,47 @@ const MAX_EDITS = 500;
 
 /** The changes turning `from` into `to`, in order, none overlapping (empty when the same). */
 export function textChanges(from: string, to: string): TextChange[] {
+  const out: TextChange[] = [];
+  for (const h of lineChanges(from, to)) {
+    const c = minimalChange(from.slice(h.from, h.to), h.insert);
+    if (c) out.push({ from: h.from + c.from, to: h.from + c.to, insert: c.insert });
+  }
+  return out;
+}
+
+/**
+ * Combine typing and an outside save against the same last-read text (Task 26A).
+ * A null result means a conflict: leave the file alone and keep the typing for Undo.
+ * Compare whole lines before cursor trimming, so changes at opposite ends of one line
+ * still conflict. Both diffs use offsets in the base, even where a side added lines.
+ */
+export function mergeCode(base: string, typed: string, disk: string): string | null {
+  if (typed === disk || typed === base) return disk;
+  if (disk === base) return typed;
+  const changes = [...lineChanges(base, typed), ...lineChanges(base, disk)];
+  // At a boundary, insert first, then replace the line starting there.
+  changes.sort((a, b) => a.from - b.from || a.to - b.to);
+  const parts: string[] = [];
+  let previous: TextChange | undefined;
+  for (const change of changes) {
+    if (previous && previous.from === change.from && previous.to === change.to) {
+      if (previous.insert !== change.insert) return null;
+      continue;
+    }
+    const end = previous?.to ?? 0;
+    if (change.from < end) return null;
+    // One side removed the final line break, the other appended a line at that gap.
+    // Combining them would silently join two lines of code.
+    if (previous?.insert && change.from === end && !/[\r\n]$/.test(previous.insert)) return null;
+    parts.push(base.slice(end, change.from), change.insert);
+    previous = change;
+  }
+  parts.push(base.slice(previous?.to ?? 0));
+  return parts.join("");
+}
+
+/** Whole changed lines. Beyond the diff budget treat the entire differing span as touched. */
+function lineChanges(from: string, to: string): TextChange[] {
   if (from === to) return [];
   const a = linesOf(from);
   const b = linesOf(to);
@@ -36,20 +77,16 @@ export function textChanges(from: string, to: string): TextChange[] {
   const at = (i: number) => offsets[i] as number;
   const hunks = diffLines(a.slice(start, endA), b.slice(start, endB));
   const spans = hunks ?? [{ a: 0, aEnd: endA - start, b: 0, bEnd: endB - start }];
-  const out: TextChange[] = [];
-  for (const h of spans) {
-    const fromText = from.slice(at(start + h.a), at(start + h.aEnd));
-    const toText = b.slice(start + h.b, start + h.bEnd).join("");
-    const c = minimalChange(fromText, toText);
-    if (c)
-      out.push({ from: at(start + h.a) + c.from, to: at(start + h.a) + c.to, insert: c.insert });
-  }
-  return out;
+  return spans.map((h) => ({
+    from: at(start + h.a),
+    to: at(start + h.aEnd),
+    insert: b.slice(start + h.b, start + h.bEnd).join(""),
+  }));
 }
 
 /** Lines with their line ends kept, so joining them gives the text back. */
 function linesOf(text: string): string[] {
-  return text === "" ? [] : text.split(/(?<=\n)/);
+  return text === "" ? [] : text.split(/(?<=\n)|(?<=\r)(?!\n)/);
 }
 
 /** A run of lines that differ: `a[a..aEnd)` became `b[b..bEnd)`. */

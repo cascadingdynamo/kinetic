@@ -108,6 +108,8 @@ export interface CodeViewHandle {
   destroy(): void;
 }
 
+export { mergeCode } from "./diff.js";
+
 export type CreateCodeView = (parent: HTMLElement, o: CodeViewOptions) => CodeViewHandle;
 
 /**
