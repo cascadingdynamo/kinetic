@@ -338,6 +338,71 @@ describe("a file with a schema error is still checked where it parses (r3 I1)", 
       .problems.filter((x) => x.severity === "error")
       .map((x) => [x.code, x.path.join(".")]);
 
+  it("names the original places after skipping earlier broken tracks and clips (#276)", () => {
+    const j = minimal();
+    j.tracks = [
+      null,
+      {
+        id: 5,
+        kind: "visual",
+        name: "Broken",
+        clips: [
+          null,
+          clip("valid", 0, 30),
+          clip("", 5, 480, { props: { size: "big" }, group: "solo" }),
+          clip("selectable", 10, 20),
+        ],
+      },
+    ];
+    const before = structuredClone(j);
+    const { project, problems } = validateProject(j, registry, BUILTIN_MODIFIERS);
+    expect(project).toBeNull();
+    expect(j).toEqual(before);
+    const reports = problems.filter((p) => p.path[3] === 2);
+    for (const code of ["clip-overlap", "clip-out-of-range", "invalid-prop", "group-single-clip"]) {
+      const p = reports.find((p) => p.code === code);
+      expect(p?.message, code).toContain("Track 2, clip 3");
+      expect(p).not.toHaveProperty("clipId");
+    }
+    expect(
+      problems.find((p) => p.code === "clip-overlap" && p.clipId === "selectable"),
+    ).toMatchObject({
+      message: 'Clip "selectable" overlaps an earlier clip on track 2',
+      path: ["tracks", 1, "clips", 3],
+    });
+    for (const p of problems) expect(p.message).not.toContain("\u0000");
+  });
+
+  it("keeps malformed audio clip ids out of messages and mute targets (#276)", () => {
+    const j = minimal();
+    j.tracks = [
+      {
+        id: "sound",
+        name: "Sound",
+        kind: "audio",
+        clips: [{ from: 0, duration: 30, asset: "gone" }],
+      },
+    ];
+    const { problems } = validateProject(j, registry, BUILTIN_MODIFIERS, "project.json");
+    const p = problems.find((p) => p.code === "unknown-asset");
+    expect(p).toMatchObject({
+      message: 'Track 1, clip 1 uses unknown asset "gone"',
+      file: "project.json",
+      path: ["tracks", 0, "clips", 0, "asset"],
+    });
+    expect(p).not.toHaveProperty("clipId");
+  });
+
+  it("a real id matching a stand-in is still a distinct, targetable clip (#276)", () => {
+    const j = minimal();
+    const real = "\u0000clip 0 1";
+    setClips(j, [clip(real, 0, 30, { props: { size: "bad" } }), clip("", 5, 30)]);
+    const { problems } = validateProject(j, registry, BUILTIN_MODIFIERS);
+    expect(problems.some((p) => p.code === "duplicate-id")).toBe(false);
+    expect(problems.find((p) => p.code === "invalid-prop")?.clipId).toBe(real);
+    expect(problems.find((p) => p.code === "clip-overlap")).not.toHaveProperty("clipId");
+  });
+
   it("a broken setting doesn't hide a prop of the wrong kind", () => {
     const j = minimal();
     (j.settings as Json).fps = "fast";
