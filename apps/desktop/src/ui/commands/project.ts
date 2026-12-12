@@ -50,7 +50,7 @@ export function registerProjectCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+O",
       opens: true,
-      run: chooseAndOpenProject,
+      run: () => chooseAndOpenProject(),
     },
     {
       id: "file.snapshots",
@@ -130,7 +130,7 @@ export function registerProjectCommands(): () => void {
             return t("command.file.openRecent", { project: userText(folderName(dir)) });
           },
           category: "File",
-          run: async () => void (await openProjectFolder(dir)),
+          run: async () => void (await openProjectFolder(dir, "recent")),
         });
       });
   };

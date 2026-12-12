@@ -164,7 +164,16 @@ History (`apps/desktop/src/ui/panels/history/`, opened from Window or Ctrl+K; it
 
 Nothing moves under the pointer or the keyboard. Rows are one height in fixed columns, and pointing, undoing and redoing change only colours and marks. While the pointer or the keyboard is in the list, a change that arrives waits, and so does a row a new change drops (`heldRows`). They show when the pointer and the keyboard leave, with no notice. A click within 300 ms of the list changing is ignored.
 
+## Recent projects
+
+A missing project folder stays in Recent. Open the entry to see the previous path. If you moved the folder, choose **Locate Folder…** and select the new location. If you disconnected a drive, reconnect it and choose **Try Again**. Cancelling or choosing a folder that fails to open keeps the original entry. A successful replacement updates the shortcut.
+
+**Remove from Recents** forgets only the shortcut. The files stay on disk. Use the same recovery actions when a project fails to open from File → Open Recent.
+
 ## Output panel
+
+Click the error count to read the log. On the start screen, Output opens in a dialog. With a project open, it opens in the dock. Both hosts draw the same registered panel. A panel that works without a project opts in with `availableOnStart` in its registration. Reading the log resets the count and keeps the entries. Use Window → Show Output to read them again.
+
 Output shows the user's own code and project errors and events, such as a command that failed. App issues go to the diagnostics log and show one quiet "internal error" toast instead. The log is per run (one app launch) and saved as JSON lines for agents; where is in [diagnostics](diagnostics.md). A badge in the status bar counts new errors until you look, except a project error Live Checks shows (it gets its Output line too, but only the check count counts it while it lasts; a clip error, gone from Live Checks once the frame moves on, counts in both); clicking it opens Output with the keyboard in the log. Likewise clicking the check count opens Live Checks with the keyboard in it. The status bar is the one always-visible place for both counts: their tabs show no badge. A project that fails to open while the start screen is up also shows its error on the start screen, where you acted. Every way of opening (the start screen, Ctrl+O, the command line, a second launch, the last project) takes the same route. If a panel crashes, it shows "<Panel> stopped working" with a Try again button; if Try again fails too, it says "still isn't working".
 
 ## Settings

@@ -10,6 +10,7 @@ import "./output.css";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -27,6 +28,7 @@ import {
 import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { hostWindow } from "../look/kit/host-window.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Notice } from "../look/kit/Notice.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
@@ -76,7 +78,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
       <span className="k-output-text">{e.text}</span>
     </>
   );
-  const detailId = `k-output-detail-${e.id}`;
+  const detailId = useId();
   return (
     <li className="k-output-line" data-level={e.level} data-output-line>
       <div className="k-output-row">
@@ -106,6 +108,8 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
 const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM;
 
 export function OutputPanel() {
+  // A project change can uncover the dock without a change to the log.
+  const hasProject = useStore((s) => s.project !== null);
   const list = useSyncExternalStore(subscribeOutput, listOutput);
   const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set());
   const [noteKind, setNote] = useState<"" | "copied" | "failed">("");
@@ -120,8 +124,6 @@ export function OutputPanel() {
   const follow = useRef(true);
   const visibility = usePanelVisibility();
   const visible = useSyncExternalStore(visibility.subscribe, visibility.visible);
-  // Behind the start screen the dock is inert: nobody can see Output there.
-  const usable = useStore((s) => s.project !== null);
 
   // Only a scroller on the page has a real place: a late scroll event on a hidden (detached)
   // tab reads 0 everywhere and would look like "at the end".
@@ -154,8 +156,24 @@ export function OutputPanel() {
   // Errors count as seen while Output is shown where the user can see it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the log changes
   useEffect(() => {
-    if (visible && usable && !root.current?.closest("[inert]")) markOutputSeen();
-  }, [list, visible, usable]);
+    const el = root.current;
+    if (!visible || !el || el.closest("[inert]")) return;
+    // A newly mounted dock panel can still be detached in this effect.
+    // Only acknowledge after the host has actually given the log space.
+    const seen = () => {
+      if (!el.isConnected || el.clientHeight === 0 || el.closest("[inert]")) return false;
+      if (follow.current && scroller.current)
+        scroller.current.scrollTop = scroller.current.scrollHeight;
+      markOutputSeen();
+      return true;
+    };
+    if (seen()) return;
+    const observer = new (hostWindow(el).ResizeObserver)(() => {
+      if (seen()) observer.disconnect();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [list, visible, hasProject]);
 
   useEffect(() => {
     if (noteKind === "") return;

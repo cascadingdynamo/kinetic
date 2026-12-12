@@ -88,6 +88,78 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("recent project folders", () => {
+  it("keeps an unavailable folder and an existing folder without a project on failed opens", async () => {
+    await start([]);
+    const gone = join(dir, "gone");
+    const recent = [gone, dir];
+    await service.state.update({ recent });
+    expect(await call("project:missingRecents", ui)).toEqual([gone]);
+    expect(await call("project:open", ui, gone)).toMatchObject({ ok: false, cause: "missing" });
+    expect(await call("project:open", ui, dir, gone)).toMatchObject({
+      ok: false,
+      cause: "noProjectJson",
+    });
+    expect(service.state.get().recent).toEqual(recent);
+    mkdirSync(gone);
+    expect(await call("project:missingRecents", ui)).toEqual([]);
+  });
+
+  it.each(["EACCES", "EIO", "ENODEV", "ESTALE", "ENOTCONN"])(
+    "%s does not mark a folder missing",
+    async (code) => {
+      const { REAL_IO } = await import("../../src/main/atomic-file.js");
+      const denied = Object.assign(new Error("denied"), { code, path: dir });
+      await start(
+        [],
+        {},
+        {
+          io: {
+            ...REAL_IO,
+            realpath: async () => {
+              throw denied;
+            },
+          },
+        },
+      );
+      await service.state.update({ recent: [dir] });
+      expect(await call("project:missingRecents", ui)).toEqual([]);
+      expect(await call("project:open", ui, dir)).toMatchObject({ ok: false, cause: "unreadable" });
+    },
+  );
+
+  it("forgetting the last shortcut after a crash also stops automatic reopening", async () => {
+    await start([]);
+    await service.state.update({ recent: [dir], lastProject: dir });
+    await call("project:removeRecent", ui, dir);
+    expect(readJson("state.json")).not.toHaveProperty("lastProject");
+    expect(service.state.get().recent).toEqual([]);
+  });
+
+  it("two quick removals forget only those shortcuts and preserve project files", async () => {
+    await start([]);
+    const a = join(dir, "a");
+    const b = join(dir, "b");
+    mkdirSync(a);
+    writeFileSync(join(a, "project.json"), "unchanged");
+    await service.state.update({ recent: [a, b, dir], lastProject: dir });
+    await Promise.all([a, b].map((path) => call("project:removeRecent", ui, path)));
+    expect(readJson("state.json")).toMatchObject({ recent: [dir], lastProject: dir });
+    expect(readFileSync(join(a, "project.json"), "utf8")).toBe("unchanged");
+  });
+
+  it("refuses malformed requests and other frames", async () => {
+    await start([]);
+    await service.state.update({ recent: [dir] });
+    await expect(call("project:removeRecent", ui, {})).rejects.toThrow(/folder/);
+    await expect(call("project:open", ui, dir, {})).rejects.toThrow(/folder/);
+    await expect(call("project:removeRecent", other, dir)).rejects.toThrow(/Kinetic window/);
+    await expect(call("project:missingRecents", other)).rejects.toThrow(/Kinetic window/);
+    await expect(call("project:open", other, dir, dir)).rejects.toThrow(/Kinetic window/);
+    expect(service.state.get().recent).toEqual([dir]);
+  });
+});
+
 describe("settings:set", () => {
   it("stores uiScale 1.5 in user scope", async () => {
     await start([]);

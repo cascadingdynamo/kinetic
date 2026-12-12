@@ -63,6 +63,33 @@ const rowCount = (a: AppHarness) => a.ui("document.querySelectorAll('.k-check').
 const statusCount = (a: AppHarness) =>
   a.ui("document.querySelector('[data-status=checks]')?.dataset.count");
 
+// During reload the worker clears and republishes its findings. Inspect the
+// rows and their count together, including the identity of the survivor (#367).
+async function expectRemainingWarning(a: AppHarness, showMuted = false) {
+  await vi.waitFor(
+    async () => {
+      const shown = await a.ui(`(() => {
+      const muted = document.querySelector('[data-check-clip=c1][data-muted]');
+      return {
+        rows: document.querySelectorAll('.k-check').length,
+        other: !!document.querySelector('[data-check-clip=c2][data-check=unknown-prop]:not([data-muted])'),
+        count: document.querySelector('[data-status=checks]')?.dataset.count,
+        reason: muted?.textContent ?? null,
+        action: muted?.querySelector('[data-unmute]')?.getAttribute('aria-label') ?? null,
+      };
+    })()`);
+      expect(shown).toEqual({
+        rows: showMuted ? 2 : 1,
+        other: true,
+        count: "1",
+        reason: showMuted ? expect.stringContaining("Muted: flies in later") : null,
+        action: showMuted ? "Unmute “Unknown key” for “c1”" : null,
+      });
+    },
+    { timeout: INPUT_WAIT_MS },
+  );
+}
+
 /** Opens the filter menu and chooses the item named `label`. */
 async function chooseFilter(a: AppHarness, label: string): Promise<void> {
   await clickOn(a, "[data-checks-filter]");
@@ -186,8 +213,7 @@ describe("muting a check for a clip", () => {
     );
     typeText(a, "flies in later");
     press(a, "Enter");
-    await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
-    expect(await statusCount(a)).toBe("1");
+    await expectRemainingWarning(a);
     // the muted row left: the keyboard is on the row now in its place, not on the page
     await a.waitFor(
       "document.activeElement === document.querySelector('[data-check-clip=c2] [data-mute]')",
@@ -198,15 +224,8 @@ describe("muting a check for a clip", () => {
 
     // listed when the filter asks: dimmed, with the reason, and Unmute
     await chooseFilter(a, "Muted Checks");
-    await vi.waitFor(async () => expect(await rowCount(a)).toBe(2), { timeout: INPUT_WAIT_MS });
     const mutedRow = "[data-check-clip=c1][data-muted]";
-    expect(await a.ui(`document.querySelector('${mutedRow}').textContent`)).toContain(
-      "Muted: flies in later",
-    );
-    expect(
-      await a.ui(`document.querySelector('${mutedRow} [data-unmute]')?.getAttribute('aria-label')`),
-    ).toBe("Unmute “Unknown key” for “c1”");
-    expect(await statusCount(a)).toBe("1");
+    await expectRemainingWarning(a, true);
     await shoot(a, "task-40-muted-row.png");
 
     // Undo takes the mute back; Redo puts it back
@@ -265,9 +284,7 @@ describe("a muted clip removed (review I2)", () => {
     await a.whenSettled();
     expect(muted()).toBeUndefined();
     // only c2's warning: nothing about a muted check whose clip is missing
-    await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
-    expect(await a.ui("!!document.querySelector('[data-check=muted-clip-gone]')")).toBe(false);
-    expect(await statusCount(a)).toBe("1");
+    await expectRemainingWarning(a);
 
     await a.ui("document.activeElement?.blur()");
     press(a, "Z", ["control"]);
@@ -286,7 +303,7 @@ describe("a muted clip removed (review I2)", () => {
     );
     await a.whenSettled(); // main writes the file after
     expect(muted()).toEqual([{ check: "unknown-prop", clip: "c1", reason: "r" }]);
-    expect(await statusCount(a)).toBe("1");
+    await expectRemainingWarning(a);
   });
 
   it("a mute whose clip is missing (a hand edit) is a warning whose Unmute takes it out", async () => {

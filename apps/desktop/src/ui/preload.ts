@@ -136,11 +136,13 @@ const bridge: KineticBridge = {
     writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),
   },
   project: {
-    openDialog: () => ipcRenderer.invoke("project:openDialog"),
-    open: (dir) => ipcRenderer.invoke("project:open", dir),
+    openDialog: (title) => ipcRenderer.invoke("project:openDialog", title),
+    open: (dir, replaceRecent) => ipcRenderer.invoke("project:open", dir, replaceRecent),
+    missingRecents: () => ipcRenderer.invoke("project:missingRecents"),
+    removeRecent: (dir) => ipcRenderer.invoke("project:removeRecent", dir),
     newDefaults: (parent) => ipcRenderer.invoke("project:newDefaults", parent),
     create: (req) => ipcRenderer.invoke("project:create", req),
-    chooseParent: (start) => ipcRenderer.invoke("project:chooseParent", start),
+    chooseParent: (start, title) => ipcRenderer.invoke("project:chooseParent", start, title),
     close: () => ipcRenderer.invoke("project:close"),
     ...(testHooksFromArgv(process.argv)
       ? {

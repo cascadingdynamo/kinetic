@@ -374,8 +374,13 @@ export interface KineticBridge {
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
-    openDialog(): Promise<string | null>;
-    open(dir: string): Promise<OpenResult>;
+    openDialog(title: string): Promise<string | null>;
+    /** Locate replaces the old shortcut only once the chosen project has opened. */
+    open(dir: string, replaceRecent?: string): Promise<OpenResult>;
+    /** Missing folders in the saved list. A permission failure does not mean missing. */
+    missingRecents(): Promise<string[]>;
+    /** Forget the shortcut, leaving project files alone. */
+    removeRecent(dir: string): Promise<void>;
     /**
      * Where New Project starts: `parent` as given, else the folder the last new project was made
      * in, else Documents/Kinetic; and the names already in it (`taken`, files and folders), so
@@ -390,7 +395,7 @@ export interface KineticBridge {
      */
     create(req: NewProjectRequest): Promise<CreateResult>;
     /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */
-    chooseParent(start: string): Promise<string | null>;
+    chooseParent(start: string, title: string): Promise<string | null>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
     /**

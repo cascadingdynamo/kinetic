@@ -66,7 +66,7 @@ import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { readCache, writeCache } from "./project-cache.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
-import { ProjectSession } from "./project-session.js";
+import { missingRecentFolders, ProjectSession } from "./project-session.js";
 import {
   applyProjectBatch,
   forgetProjectBytes,
@@ -222,7 +222,7 @@ export interface BridgeHandlers {
   /**
    * Opens a project the app was asked to open (command line, second launch, last project).
    * Until the page listens, the newest request waits. A failure is sent to the page, which
-   * routes it like any failed open; a `restore` (the last project) is also dropped from recent.
+   * routes it like any failed open; a failed restore stops automatic reopening but keeps the shortcut.
    */
   openFolder(dir: string, opts?: { restore?: boolean }): void;
   /** A notice the page shows as a toast when it next starts (e.g. after a reload). */
@@ -272,6 +272,8 @@ const CHANNELS = [
   "library:showSafeZonesFolder",
   "project:openDialog",
   "project:open",
+  "project:removeRecent",
+  "project:missingRecents",
   "project:newDefaults",
   "project:create",
   "project:chooseParent",
@@ -299,8 +301,6 @@ const CHANNELS = [
   "help:openSandboxGuide",
   "app:restart",
 ] as const;
-
-const MISSING = "This folder doesn't exist";
 
 /** The most a published component description may weigh (plain JSON, UTF-8). */
 const MAX_COMPONENTS_BYTES = 4 * 1024 * 1024;
@@ -635,18 +635,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       operations the page may run (#205). */
   const issued = new IssuedCalls();
 
-  const forgetRecent = (dir: string) => {
-    const s = services.settings.state.get();
-    const recent = s.recent.filter((d) => d !== dir);
-    const patch: Partial<AppState> = { recent };
-    if (s.lastProject === dir) patch.lastProject = undefined;
-    return services.settings.state.update(patch).catch((err: unknown) => {
-      services.diagnostics?.log("warn", "Could not save the recent projects list", {
-        error: String(err),
-      });
-    });
-  };
-
   /**
    * Tells the page of another program's save (plan Task 19): its exact undo's bytes are kept and
    * its undo call becomes one main issued (#205), then the page records one outside entry.
@@ -670,7 +658,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     wc.send("project:outside", change);
   }
 
-  async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
+  async function openProject(
+    dir: string,
+    wc: WebContents,
+    replaceRecent?: string,
+  ): Promise<OpenResult> {
     const mine = ++latest;
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
@@ -703,7 +695,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       opened = true;
     } catch (e) {
       const message = ipcMessage(e);
-      if (message === MISSING) await forgetRecent(dir);
       if (!isProjectError(e)) return { ok: false, message, dir };
       const cause = e instanceof ProjectError ? e.openCause : undefined;
       return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
@@ -762,10 +753,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     for (const c of early.splice(0)) publishOutside(c, wc);
     await services.settings.state
-      .update({
-        recent: addRecent(services.settings.state.get().recent, next.dir),
+      .update(({ recent }) => ({
+        recent: addRecent(recent, next.dir, replaceRecent),
         lastProject: next.dir,
-      })
+      }))
       .catch((err: unknown) => {
         services.diagnostics?.log("warn", "Could not save the last project", {
           error: String(err),
@@ -805,11 +796,25 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   async function runRequest(dir: string, restore: boolean): Promise<void> {
     const wc = uiContents();
     if (!wc) return;
-    const r = await openProject(dir, wc);
-    if (r.ok) return;
+    const opening = openProject(dir, wc);
+    // openProject reserves its sequence before the first await. A failed
+    // restore must not overwrite a later recent's recovery or saved state.
+    const mine = latest;
+    const r = await opening;
+    if (r.ok || mine !== latest) return;
     // The page routes it like any other failed open (Output, the start screen or the toast).
     if (!wc.isDestroyed()) wc.send("project:error", r);
-    if (restore) await forgetRecent(dir);
+    if (restore) {
+      // Avoid reopening a broken shortcut on every launch, without forgetting it or
+      // overwriting a more recent successful open.
+      await services.settings.state
+        .update(({ lastProject }) => (lastProject === dir ? { lastProject: undefined } : {}))
+        .catch((err: unknown) => {
+          services.diagnostics?.log("warn", "Could not clear the last project", {
+            error: String(err),
+          });
+        });
+    }
   }
 
   ipcMain.on("project:listening", (e) => {
@@ -839,11 +844,31 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
     components.publish(dir, described);
   });
-  ipcMain.handle("project:openDialog", async (e) => {
+  ipcMain.handle("project:missingRecents", (e) => {
+    requireUi(e, "project:missingRecents");
+    return missingRecentFolders(services.io ?? REAL_IO, services.settings.state.get().recent);
+  });
+  ipcMain.handle("project:removeRecent", (e, dir: unknown) => {
+    requireUi(e, "project:removeRecent");
+    refuseWhileRestarting("project:removeRecent");
+    if (typeof dir !== "string") throw new Error("project:removeRecent expects a folder");
+    const onStart = !session;
+    return services.settings.state.update(
+      ({ recent, lastProject }) => ({
+        recent: recent.filter((d) => d !== dir),
+        ...(onStart && lastProject === dir ? { lastProject: undefined } : {}),
+      }),
+      { reported: true },
+    );
+  });
+  ipcMain.handle("project:openDialog", async (e, title: unknown) => {
+    requireUi(e, "project:openDialog");
+    if (services.testHooks && process.env.KINETIC_TEST_OPEN_FOLDER !== undefined)
+      return process.env.KINETIC_TEST_OPEN_FOLDER || null;
     const win = BrowserWindow.fromWebContents(e.sender);
     const last = services.settings.state.get().lastProject;
     const options = {
-      title: "Open project",
+      ...(typeof title === "string" ? { title } : {}),
       properties: ["openDirectory" as const],
       ...(last ? { defaultPath: dirname(last) } : {}),
     };
@@ -852,10 +877,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  ipcMain.handle("project:open", async (e, dir: unknown) => {
+  ipcMain.handle("project:open", async (e, dir: unknown, replaceRecent: unknown) => {
+    if (replaceRecent !== undefined) {
+      requireUi(e, "project:open");
+      refuseWhileRestarting("project:open");
+      if (typeof replaceRecent !== "string") throw new Error("project:open expects an old folder");
+    }
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
     if (!session) browser = undefined;
-    const opening = openProject(dir, e.sender);
+    const opening = openProject(dir, e.sender, replaceRecent);
     const mine = latest;
     const answer = await opening;
     // Only a failed reopen of the project recorded by main at the crash can
@@ -951,14 +981,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           },
         };
   });
-  ipcMain.handle("project:chooseParent", async (e, start: unknown) => {
+  ipcMain.handle("project:chooseParent", async (e, start: unknown, title: unknown) => {
     requireUi(e, "project:chooseParent");
     if (typeof start !== "string" || start === "") {
       throw new Error("project:chooseParent expects a folder");
     }
     const win = BrowserWindow.fromWebContents(e.sender);
     const options = {
-      title: "New project folder",
+      ...(typeof title === "string" ? { title } : {}),
       defaultPath: start,
       properties: ["openDirectory" as const, "createDirectory" as const],
     };
