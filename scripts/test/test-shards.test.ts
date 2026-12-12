@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -204,6 +204,21 @@ describe("the CI wiring and the checked-in list", () => {
     expect(slow).toEqual(slow.map((_, i) => i + 1));
     expect(ci).toContain(`--balanced-shard={0}/${slow.length}`);
     expect(ci).toContain(`(slow disk {0}/${slow.length})`);
+  });
+
+  it("Windows covers every integration file on isolated desktops", () => {
+    const workflow = readFileSync(join(root, ".github", "workflows", "windows.yml"), "utf8");
+    const matrix = /shard: (\[[0-9, ]+\])/.exec(workflow)?.[1];
+    const entries: number[] = JSON.parse(matrix ?? "[]");
+    expect(entries.length).toBeGreaterThan(0);
+    expect(workflow).toContain("--maxWorkers=1");
+    expect(workflow).toContain(`--balanced-shard=\${{ matrix.shard }}/${entries.length}`);
+    const files: string[] = listIntegrationFiles(root);
+    const durations = JSON.parse(
+      readFileSync(join(root, "scripts", "integration-durations.json"), "utf8"),
+    ).files;
+    const assigned = entries.flatMap((i) => shardFiles(files, durations, i, entries.length));
+    expect(assigned.sort()).toEqual(files.sort());
   });
 
   it("every integration test file has a time in the list, and the list names no gone file", () => {
