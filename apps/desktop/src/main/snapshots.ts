@@ -160,6 +160,14 @@ const raced = (e: unknown) => {
   return code === "ENOENT" || code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM";
 };
 
+interface OpeningCopy {
+  controller: AbortController;
+  tail: Promise<unknown>;
+  result: Promise<SnapshotResult>;
+  bytes: Buffer | undefined;
+  digest?: string;
+}
+
 export class ProjectSnapshots {
   private readonly io: FileIo;
   private readonly now: () => number;
@@ -173,7 +181,7 @@ export class ProjectSnapshots {
   /** One snapshot at a time, in the order asked. */
   private queue: Promise<unknown> = Promise.resolve();
   /** Only the opening copy may be abandoned. Never cancel a pre-edit or restore backup. */
-  private opening: { controller: AbortController; tail: Promise<unknown> } | undefined;
+  private opening: OpeningCopy | undefined;
   private edits = 0;
   private publishedAt = 0;
 
@@ -286,14 +294,30 @@ export class ProjectSnapshots {
     this.lastTry = this.elapsed();
     const atEdit = this.edits;
     const controller = why === "open" ? new AbortController() : undefined;
+    const open = this.opening;
+    const matching =
+      why === "upgrade" && bytes && open && open.tail === this.queue && open.bytes?.equals(bytes)
+        ? this.matchOpening(open, bytes)
+        : undefined;
     const run = this.queue
-      .then(() => this.takeNow(why, bytes, atEdit, controller?.signal))
+      .then(async () => (await matching) ?? this.takeNow(why, bytes, atEdit, controller?.signal))
       .finally(() => {
         if (controller && this.opening?.controller === controller) this.opening = undefined;
       });
     this.queue = run.catch(() => {});
-    if (controller) this.opening = { controller, tail: this.queue };
+    if (controller) this.opening = { controller, tail: this.queue, result: run, bytes };
     return run;
+  }
+
+  /** Check the upgrade's component files while the open copy is being published.
+      Only that same successful copy can satisfy both requests. */
+  private async matchOpening(open: OpeningCopy, bytes: Buffer) {
+    const skipped: string[] = [];
+    const files = await this.filesOf(this.projectDir, "copy", bytes, skipped).catch(() => null);
+    if (!files) return;
+    const digest = snapshotDigest(files, skipped);
+    const copy = await open.result;
+    if (copy.ok && open.digest === digest) return copy;
   }
 
   /**
@@ -364,6 +388,7 @@ export class ProjectSnapshots {
       );
       signal?.throwIfAborted();
       const digest = snapshotDigest(files, skipped);
+      if (signal && this.opening?.controller.signal === signal) this.opening.digest = digest;
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
       if (newest !== undefined) {
         // A damaged or unreadable newest copy must not suppress a fresh backup.

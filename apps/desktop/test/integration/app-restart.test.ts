@@ -10,6 +10,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { listSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
@@ -440,6 +441,7 @@ describe("the restart prompt and badge", () => {
     temps.push(dir);
     const proj = join(dir, "hello-short");
     copyExample(proj);
+    const original = readFileSync(join(proj, "project.json"));
     app = await launchApp({ size: [1280, 800], folder: proj });
     await app.waitFor("!!window.__kineticPreview.store.getState().project", {
       label: "the project opened",
@@ -461,6 +463,11 @@ describe("the restart prompt and badge", () => {
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     const files = steps[0]?.files as { project: { prefs?: Record<string, unknown> } };
     expect(files.project.prefs).toEqual({ "test.restart.flag": true });
+    const copies = await listSnapshots(proj);
+    expect(copies).toHaveLength(1);
+    expect(
+      readFileSync(join(proj, ".kinetic", "snapshots", copies[0] ?? "", "project.json")),
+    ).toEqual(original);
   });
 });
 

@@ -86,6 +86,54 @@ describe("leaving while snapshots are queued (#283)", () => {
     expect(failures).toEqual([]);
   });
 
+  it.each(["same", "new component", "different document", "failed open"])(
+    "verifies an overlapping upgrade during the open copy (%s)",
+    async (kind) => {
+      const dir = project();
+      const bytes = bytesOf(dir);
+      const ready = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const publishedReads: string[] = [];
+      let first = true;
+      const { s, failures } = snapshots(dir, {
+        io: {
+          async writeNew(path, data) {
+            if (first && path.endsWith("project.json")) {
+              first = false;
+              ready.resolve();
+              await release.promise;
+              if (kind === "failed open") throw new Error("disk error");
+            }
+            return REAL_IO.writeNew(path, data);
+          },
+          async readFile(path) {
+            if (path.includes(snapshotName(1, T0))) publishedReads.push(path);
+            return REAL_IO.readFile(path);
+          },
+        },
+      });
+      const open = s.take("open", bytes);
+      await ready.promise;
+      if (kind === "new component") writeFileSync(join(dir, "components", "New.ts"), "new");
+      const original = kind === "different document" ? Buffer.from("a different original") : bytes;
+      const upgrade = s.beforeWrite({ bytes: original, upgrade: true });
+      s.edited();
+      const draining = s.finishOpening();
+      release.resolve();
+      await draining;
+      await Promise.all([open, upgrade]);
+      if (kind === "same") expect(publishedReads).toEqual([]);
+      expect(failures).toHaveLength(kind === "failed open" ? 1 : 0);
+      const copies = await s.list();
+      expect(copies).toHaveLength(
+        kind === "new component" || kind === "different document" ? 2 : 1,
+      );
+      const latest = await s.read(copies[0]?.name ?? "");
+      expect(latest.get("project.json")).toEqual(original);
+      if (kind === "new component") expect(latest.get("components/New.ts")?.toString()).toBe("new");
+    },
+  );
+
   it("preserves the opening preimage when the project has been edited", async () => {
     const dir = project();
     const { s } = snapshots(dir);
