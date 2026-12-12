@@ -1,4 +1,4 @@
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, defaultTransform } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
 import {
@@ -39,7 +39,19 @@ class FakeWorker {
   /** Answers a bitmap request. */
   bitmap(frame: number, clipErrors: ClipError[] = []): void {
     const bitmap = { frame } as unknown as ImageBitmap;
-    this.reply({ type: "bitmap", frame, bitmap, clipErrors, bounds: {} });
+    this.reply({
+      type: "bitmap",
+      frame,
+      bitmap,
+      clipErrors,
+      clips: [
+        {
+          clipId: "fast",
+          transform: defaultTransform(1080, 1920),
+          bounds: { x: 0, y: 0, width: 5, height: 7 },
+        },
+      ],
+    });
   }
   requests(): Extract<ToWorker, { type: "bitmap" }>[] {
     return this.sent.filter((m) => m.type === "bitmap");
@@ -99,6 +111,13 @@ describe("PreviewWorker", () => {
     w.bitmap(7);
     const r = await f;
     expect(r.bitmap).toEqual({ frame: 7 });
+    expect(r.clips).toEqual([
+      {
+        clipId: "fast",
+        transform: defaultTransform(1080, 1920),
+        bounds: { x: 0, y: 0, width: 5, height: 7 },
+      },
+    ]);
     expect(r.clipErrors).toEqual([]);
   });
 

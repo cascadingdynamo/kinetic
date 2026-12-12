@@ -14,6 +14,8 @@ export interface LaneDims {
   /** The clip row's diamonds' centre, from the lane's top (the density's: under the name).
       Without it, the clip row's middle. */
   keyRow?: number;
+  /** Half a diamond for lanes drawing the first and last keys inside their clip. */
+  keyInset?: number;
 }
 
 export interface Lane {
@@ -27,6 +29,7 @@ export interface Lane {
 }
 
 export interface LaneLayout {
+  readonly expanded: ReadonlySet<string>;
   readonly lanes: readonly Lane[];
   /** Every lane's height together. */
   readonly height: number;
@@ -57,7 +60,7 @@ export function layoutLanes(
     y += height;
     bottoms.push(y);
   }
-  return { lanes, height: y, bottoms };
+  return { lanes, height: y, bottoms, expanded };
 }
 
 /** The index of the lane at `y`, or undefined above the first or below the last. */
@@ -88,4 +91,10 @@ export function lanesInY(
 export function keyY(lane: Lane, dims: LaneDims, row?: number): number {
   if (row === undefined) return lane.y + (dims.keyRow ?? dims.laneHeight / 2);
   return lane.y + dims.laneHeight + row * dims.rowHeight + dims.rowHeight / 2;
+}
+
+/** Shift edge diamonds inside the clip, sharing the drawn centre with hit testing. */
+export function keyX(x: number, width: number, dims: LaneDims): number {
+  const inset = Math.min(width / 2, dims.keyInset ?? 0);
+  return Math.min(Math.max(x, inset), width - inset);
 }

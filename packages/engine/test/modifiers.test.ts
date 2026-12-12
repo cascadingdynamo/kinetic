@@ -119,9 +119,9 @@ describe("built-in modifiers", () => {
     expect(errors).toEqual([]);
     // The clip (and its transform) went to layer 0, cleared first.
     const layer = made[0]?.calls ?? [];
-    expect(ops(layer, "clearRect", "fillRect", "scale").map((c) => c.op)).toEqual([
+    expect(ops(layer, "clearRect", "fillRect", "transform").map((c) => c.op)).toEqual([
       "clearRect",
-      "scale",
+      "transform",
       "fillRect",
     ]);
     expect(ops(calls, "fillRect")).toHaveLength(1); // only the background on the frame
@@ -142,7 +142,7 @@ describe("built-in modifiers", () => {
       ["drawImage", [{ layer: 0 }, 0, 0]],
     ]);
     // The frame's own transform is not applied again.
-    expect(ops(calls, "scale")).toEqual([]);
+    expect(ops(calls, "transform")).toEqual([]);
   });
 
   it("Blur draws the layer through a blur filter; radius 0 draws it plain", () => {

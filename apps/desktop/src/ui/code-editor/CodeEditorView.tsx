@@ -5,8 +5,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
  * at its end; the code fills the middle; the status bar at the bottom shows whether the file
  * shown is saved, as a badge with its short name (the main window keeps its own state there too).
  *
- * - **Tabs**: the kit's FileTabs (one strip with an orientation, so Task 49 can stand it on its
- *   side): a fixed width name that ends in "…", the whole path in the tooltip, one slot for the
+ * - **Tabs**: the kit's FileTabs (one strip above the code or down its left edge):
+ *   a fixed width name that ends in "…", the whole path in the tooltip, one slot for the
  *   dirty dot or the close X (pointer only: Ctrl+W closes from the keyboard). Arrows move between
  *   tabs and keep the keyboard there; a click, Go to File or the list of tabs with no room puts
  *   it in the code. Tab goes on to the code. Tabs with no room go into the strip's More list.
@@ -20,6 +20,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
  *   it, Keep My Version and Use the File on Disk (`actions.ts`).
  */
 import { codeLanguage } from "../../shared/code-files.js";
+import { CODE_TAB_POSITION_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { typingLines } from "../checks/grace.js";
 import { watchErrors } from "../code/errors.js";
@@ -43,13 +44,14 @@ import { EmptyState } from "../look/kit/EmptyState.js";
 import { type FileTabHow, FileTabs, fileTabId } from "../look/kit/FileTabs.js";
 import { Kbd } from "../look/kit/Kbd.js";
 import { ariaKeyShortcuts } from "../look/kit/Tooltip.js";
+import { useSetting } from "../settings/use-setting.js";
 import { keepOnTop, subscribeWindows } from "../windows/index.js";
 import { closeTab, keepMine, openCodeFile, takeDisk } from "./actions.js";
 import { editorAsks } from "./asks.js";
 import { trackEditorSwitch } from "./leaving.js";
 import "./code-editor.css";
 import { codeEditor } from "./editor.js";
-import { FilesMenu } from "./FilesMenu.js";
+import { FilesMenu, fileFilter, fileLabel } from "./FilesMenu.js";
 import { NameDialog } from "./NameDialog.js";
 import type { EditorTab } from "./session.js";
 import { nameOf } from "./words.js";
@@ -172,7 +174,7 @@ function closeKeys(): string | undefined {
   return key ? ariaKeyShortcuts(formatShortcut(key)) : undefined;
 }
 
-/** The row of file tabs (the kit's FileTabs; Task 49 may stand it on its side). */
+/** Switching sides keeps the same strip, focused tab and mounted code view. */
 function Tabs({
   tabs,
   active,
@@ -182,10 +184,12 @@ function Tabs({
   active: string | null;
   panel: string;
 }) {
+  const left = useSetting<string>(CODE_TAB_POSITION_ID) === "left";
   const byId = (v: string) => tabs.find((tab) => String(tab.id) === v);
   return (
     <FileTabs
-      className="k-ce-tabs"
+      className={left ? "k-ce-tabs--left" : "k-ce-tabs"}
+      orientation={left ? "vertical" : "horizontal"}
       label={t("codeEditor.tabs")}
       panel={panel}
       value={tabs.find((tab) => tab.file === active)?.id.toString() ?? null}
@@ -193,7 +197,8 @@ function Tabs({
       more={{
         label: (count) => t("codeEditor.more.count", { count }),
         list: t("codeEditor.more.list"),
-        close: (tab) => t("codeEditor.tab.close", { file: tab.name }),
+        filter: fileFilter(),
+        close: (tab) => t("codeEditor.tab.close", { file: tab.listName }),
       }}
       onChange={(v, how: FileTabHow) => {
         const tab = byId(v);
@@ -208,7 +213,7 @@ function Tabs({
       tabs={tabs.map((tab) => ({
         value: String(tab.id),
         name: userText(nameOf(tab.file)),
-        listName: userText(nameOf(tab.file)),
+        listName: fileLabel(tab.file),
         icon: <CodeIcon size="sm" />,
         tip: tab.gone
           ? t("codeEditor.tab.gone", { file: userText(tab.file) })
@@ -269,6 +274,10 @@ function SaveState({ tab }: { tab: EditorTab | null }) {
   );
 }
 
+function fileIdentity(file?: string) {
+  return { language: codeLanguage(file ?? ".ts"), label: file ?? "" };
+}
+
 /**
  * The shared code view in edit mode, made once per window: the active tab shows in it (another
  * tab through `open`, at its top), its typing goes to the session (`typed`), its saves too
@@ -296,8 +305,7 @@ function CodeHost({ covered }: { covered: boolean }) {
         const first = now.tabs.find((x) => x.file === now.active && !x.gone);
         made = create(el, {
           doc: first?.text ?? "",
-          language: codeLanguage(first?.file ?? ".ts"),
-          label: first?.file ?? "",
+          ...fileIdentity(first?.file),
           mode: "edit",
           onTypingLines: (ranges, composing) => {
             if (showing.current) typingLines(showing.current.file, ranges, composing);
@@ -353,12 +361,14 @@ function CodeHost({ covered }: { covered: boolean }) {
     errors.current?.refresh();
     const was = showing.current;
     if (was?.id === tab.id) {
-      // the same tab: renamed, or the same file
-      showing.current = { id: tab.id, file: tab.file };
+      if (was.file !== tab.file) {
+        showing.current = { id: tab.id, file: tab.file };
+        v.rename(fileIdentity(tab.file));
+      }
       return;
     }
     // the view tells and saves what was pending for the tab it showed, then shows this one
-    v.open({ doc: tab.text, language: codeLanguage(tab.file), label: tab.file });
+    v.open({ doc: tab.text, ...fileIdentity(tab.file) });
     showing.current = { id: tab.id, file: tab.file };
     // a key in the strip keeps the keyboard there; a click, Go to File, a closed tab put it here
     if (keyedSwitch) keyedSwitch = false;

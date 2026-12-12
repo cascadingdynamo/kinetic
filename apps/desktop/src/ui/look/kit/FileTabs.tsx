@@ -18,7 +18,7 @@
  * Tabs with no room (the dock strip's More pattern, #93, with its pure `fitTabs`): only whole
  * tabs show, the chosen one always; the tabs shown before stay while they fit. The kit
  * MoreButton lies over the strip's empty end, so nothing moves when it comes or goes; it lists the
- * hidden tabs (`more.label` names how many) in a kit Menu under the strip, a row's name shows
+ * hidden tabs (`more.label` names how many) below the row or beside the column. A name shows
  * that tab and its X closes it (`more.close`). An arrow onto a hidden tab shows it.
  */
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -27,8 +27,8 @@ import { createPortal } from "react-dom";
 import { CloseIcon } from "../icons.js";
 import { lastModality } from "./focus-modality.js";
 import { hostDocument } from "./host-window.js";
-import { Menu, type MenuEntry } from "./Menu.js";
-import { MoreButton } from "./MoreButton.js";
+import { type FilterWords, Menu, type MenuEntry } from "./Menu.js";
+import { MORE_COMPACT, MoreButton } from "./MoreButton.js";
 import { Tooltip } from "./Tooltip.js";
 import { fitTabs } from "./tab-fit.js";
 import type { Text } from "./text.js";
@@ -63,6 +63,7 @@ export interface FileTabsProps<V extends string> {
   more: {
     label: (count: number) => Text<"tooltip" | "aria">;
     list: Text<"aria">;
+    filter?: FilterWords;
     close: (tab: FileTab<V>) => Text<"button" | "aria">;
   };
   /** The id of the pane that shows the chosen tab. */
@@ -191,13 +192,14 @@ export function FileTabs<V extends string>({
     const b = moreBtn.current?.getBoundingClientRect();
     const s = strip.current?.getBoundingClientRect();
     if (!b || !s || hidden.length === 0) return;
-    setAt(at ? null : { x: b.right, y: s.bottom });
+    const anchor = vertical ? { x: s.right, y: b.bottom } : { x: b.right, y: s.bottom };
+    setAt(at ? null : anchor);
   };
 
   const base = vertical ? "k-filetabs k-filetabs--vertical" : "k-filetabs";
   const cls = className ? `${base} ${className}` : base;
   return (
-    <div ref={box} className={cls}>
+    <div ref={box} className={cls} {...(vertical ? { [MORE_COMPACT]: "" } : {})}>
       <div
         ref={strip}
         role="tablist"
@@ -258,10 +260,12 @@ export function FileTabs<V extends string>({
         createPortal(
           <Menu
             at={at}
-            align="end"
+            align={vertical ? "start" : "end"}
+            placement={vertical ? "above" : "below"}
             fixedSide
             opener={moreBtn.current}
             label={more.list}
+            {...(more.filter && items.length > 8 ? { filter: more.filter } : {})}
             items={items}
             onClose={() => setAt(null)}
           />,

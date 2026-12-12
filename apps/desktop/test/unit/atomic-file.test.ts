@@ -21,6 +21,7 @@ import {
   placeAtFree,
   REAL_IO,
   slowIo,
+  TargetChanged,
   unlinkWithRetry,
   writeTextAtomic,
 } from "../../src/main/atomic-file.js";
@@ -323,6 +324,35 @@ describe("placeAtFree", () => {
       });
     }
   });
+
+  it.each(["source", "destination"])(
+    "a busy fallback protects a changed %s without reading file contents",
+    async (side) => {
+      await inDir(async (dir, from, to) => {
+        let tries = 0;
+        const io = ioOf({
+          readFile: fail("EACCES"),
+          link: fail("EXDEV"),
+          rename: async (a, b) => {
+            if (++tries === 1) {
+              const other = join(dir, "outside");
+              writeFileSync(other, "theirs");
+              await REAL_IO.rename(other, side === "source" ? from : to);
+              await fail("EBUSY")();
+            }
+            await REAL_IO.rename(a, b);
+          },
+        });
+        const result = placeAtFree(io, from, to);
+        if (side === "source") await expect(result).rejects.toBeInstanceOf(TargetChanged);
+        else expect(await result).toBe("taken");
+        expect(tries).toBe(1);
+        expect(readFileSync(from, "utf8")).toBe(side === "source" ? "theirs" : "mine");
+        if (side === "destination") expect(readFileSync(to, "utf8")).toBe("theirs");
+        else expect(existsSync(to)).toBe(false);
+      });
+    },
+  );
 
   it("a look that fails for another cause (EIO) throws and moves nothing (#253)", async () => {
     await inDir(async (dir, from, to) => {

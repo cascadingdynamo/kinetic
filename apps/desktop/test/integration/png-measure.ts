@@ -1,7 +1,10 @@
 import type { PNG } from "pngjs";
 
 /** The smallest rect (pixel edges) holding every pixel `hit` accepts. */
-export function inkRect(png: PNG, hit: (r: number, g: number, b: number) => boolean) {
+export function inkRect(
+  png: PNG,
+  hit: (r: number, g: number, b: number, alpha: number) => boolean,
+) {
   let x0 = Number.POSITIVE_INFINITY;
   let y0 = Number.POSITIVE_INFINITY;
   let x1 = Number.NEGATIVE_INFINITY;
@@ -9,7 +12,8 @@ export function inkRect(png: PNG, hit: (r: number, g: number, b: number) => bool
   for (let y = 0; y < png.height; y++) {
     for (let x = 0; x < png.width; x++) {
       const i = (y * png.width + x) * 4;
-      if (!hit(png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0)) continue;
+      if (!hit(png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0, png.data[i + 3] ?? 0))
+        continue;
       x0 = Math.min(x0, x);
       y0 = Math.min(y0, y);
       x1 = Math.max(x1, x + 1);

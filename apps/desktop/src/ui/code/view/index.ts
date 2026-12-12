@@ -29,6 +29,7 @@ import { history, isolateHistory } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import {
+  Compartment,
   EditorState,
   type Extension,
   Prec,
@@ -104,6 +105,8 @@ export interface CodeViewHandle {
   /** Shows another file in this view, at its top (what was pending for the last one is told
       and saved first, as `destroy` does). */
   open(file: CodeViewFile): void;
+  /** Same document under a new name. Keep the selection and local undo history. */
+  rename(file: Pick<CodeViewFile, "label" | "language">): void;
   /** Where the view is scrolled to now, for a later view's `scrollTo`. */
   scrollMark(): ScrollMark;
   /** The text shown now, with the file's own line ends. */
@@ -197,14 +200,18 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   };
 
   const dark = isDark(parent);
+  const identity = new Compartment();
+  const fileExtensions = (f: Pick<CodeViewFile, "label" | "language">): Extension[] => [
+    javascript({ typescript: f.language === "typescript" }),
+    EditorView.contentAttributes.of({ "aria-label": f.label }),
+  ];
   const common = (f: CodeViewFile): Extension[] => [
     lineNumbers(),
     errorNumbers,
     foldGutter(),
-    javascript({ typescript: f.language === "typescript" }),
+    identity.of(fileExtensions(f)),
     codeTheme(dark),
     EditorState.phrases.of(o.phrases),
-    EditorView.contentAttributes.of({ "aria-label": f.label }),
     EditorView.editorAttributes.of({ "data-mode": o.mode }),
   ];
   const modeOnly: Extension[] = edit
@@ -334,6 +341,9 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
       end = lineEndOf(f.doc);
       v.setState(stateOf(f));
       v.dispatch({ effects: EditorView.scrollIntoView(0, { y: "start" }) });
+    },
+    rename(f) {
+      v.dispatch({ effects: identity.reconfigure(fileExtensions(f)) });
     },
     scrollMark: () => v.scrollSnapshot(),
     getDoc: told,

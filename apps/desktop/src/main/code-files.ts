@@ -13,7 +13,8 @@
  * - **Never over an unseen save.** Every change but a create names the hash of the bytes it was
  *   made on (`expect`); a file no longer so is refused (`code.changed`). A write reads the file
  *   once more just before its rename (`replaceIfUnchanged`, shared with project.json's writer),
- *   so another program's save then wins too.
+ *   so another program's save then wins too. Renames and deletes recheck the entry and its
+ *   bytes before each unlink or fallback rename, including retries after a busy file.
  * - **Atomic, through the one file seam** (`FileIo`): a write is a temp file, flushed, renamed
  *   over the file (retried while Windows reports it busy); a create is a temp file hard-linked to
  *   its name, which fails rather than replace a file there (a rename to the free name where links
@@ -44,12 +45,13 @@ import {
   shownName,
 } from "../shared/code-files.js";
 import {
+  entryGuard,
   type FileIo,
   isTempName,
   placeAtFree,
   REAL_IO,
   type ReplaceStep,
-  renameWithRetry,
+  renameToFree,
   replaceIfUnchanged,
   syncFolder,
   TargetChanged,
@@ -508,6 +510,24 @@ async function create(
   };
 }
 
+/** Keep both names of a move tied to the file the user read. The entry
+    check identifies a replacement, the bytes check catches edits in place. */
+function codeGuard(io: FileIo, f: Existing, source: Awaited<ReturnType<FileIo["lstat"]>>) {
+  const check = entryGuard(io, source);
+  return async (path: string) => {
+    await check(path);
+    const real = await io.realpath(path);
+    if (
+      !f.roots.components ||
+      !isInside(f.roots.components, real) ||
+      ((path === f.named || source.isSymbolicLink()) && real !== f.real) ||
+      (source.isSymbolicLink() && (await io.lstat(real)).size !== f.bytes.length) ||
+      !(await io.readFile(real)).equals(f.bytes)
+    )
+      throw new TargetChanged();
+  };
+}
+
 async function remove(
   dir: string,
   c: Extract<CodeChange, { kind: "delete" }>,
@@ -515,15 +535,11 @@ async function remove(
 ): Promise<CodeAnswer> {
   const f = await existing(dir, c.file, io);
   if (isRefused(f)) return f;
-  // A busy file may be replaced during the retry delay. The first read
-  // already checked the path and bytes. Repeat it after every wait.
-  let first = true;
+  if (f.hash !== c.expect) return changedRefusal(c.file);
   try {
+    const check = codeGuard(io, f, await io.lstat(f.named));
     await unlinkWithRetry(io, f.named, async (path) => {
-      const now = first ? f : await existing(dir, c.file, io);
-      first = false;
-      if (isRefused(now) || now.named !== path || now.real !== f.real || now.hash !== c.expect)
-        throw new TargetChanged();
+      await check(path);
       await io.unlink(path);
     });
   } catch (e) {
@@ -611,12 +627,13 @@ async function rename(
   if (f.hash !== c.expect) return changedRefusal(c.file);
   const undo: CodeChange = { kind: "rename", file: c.to, to: c.file, expect: f.hash };
   if (c.to === c.file) return { undo, touched: [], hash: f.hash };
-  let isLink: boolean;
+  let source: Awaited<ReturnType<FileIo["lstat"]>>;
   try {
-    isLink = (await io.lstat(f.named)).isSymbolicLink();
+    source = await io.lstat(f.named);
   } catch (e) {
     return diskRefusal(e, c.file, "rename");
   }
+  const isLink = source.isSymbolicLink();
   const to = pathIn(f.roots.root, c.to);
   // a link's target is read from its own folder: moved, a relative one would lead elsewhere
   if (isLink && dirname(to) !== dirname(f.named))
@@ -626,15 +643,17 @@ async function rename(
       field: "to",
     });
   // a link is moved by its name alone (a hard link of it would be its target on macOS)
-  const how = { link: !isLink };
+  const how = { source, link: !isLink, check: codeGuard(io, f, source) };
   if (sameCodeName(c.file, c.to, ignoreCase)) {
     // only the case changes, and the names' rule says that is one file; but a case-sensitive
     // folder (made by WSL, or a case-sensitive volume) may hold both: never rename onto `to`.
     // The file goes to a temp name first, then to `to` only while nothing is there.
     const tmp = tempBeside(f.named, true);
     try {
-      await renameWithRetry(io, f.named, tmp);
+      if ((await renameToFree(io, f.named, tmp, how.check)) === "taken")
+        return changedRefusal(c.file);
     } catch (e) {
+      if (e instanceof TargetChanged) return changedRefusal(c.file);
       return diskRefusal(e, c.file, "rename");
     }
     let placed: "placed" | "taken" | Error;
@@ -645,7 +664,11 @@ async function rename(
     }
     if (placed !== "placed") {
       const cause =
-        placed === "taken" ? existsRefusal(c.to, "to") : diskRefusal(placed, c.file, "rename");
+        placed === "taken"
+          ? existsRefusal(c.to, "to")
+          : placed instanceof TargetChanged
+            ? changedRefusal(c.file)
+            : diskRefusal(placed, c.file, "rename");
       // back to its own name (free a moment ago); never left hidden at the temp name
       if (await putBack(io, tmp, f.named, how)) return cause;
       return keptRefusal(c.file, tmp, f.named, io, how);
@@ -660,6 +683,7 @@ async function rename(
       }
     } catch (e) {
       await unmake(io, spot);
+      if (e instanceof TargetChanged) return changedRefusal(c.file);
       return diskRefusal(e, c.file, "rename");
     }
   }

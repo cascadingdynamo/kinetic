@@ -27,6 +27,7 @@ import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { useVideoSize } from "./format.js";
+import { usePreviewHandles } from "./PreviewHandles.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
 import { SafeZonesOverlay } from "./SafeZones.js";
 import { Transport } from "./Transport.js";
@@ -88,6 +89,11 @@ function PreviewBody({ full }: { full: boolean }) {
   useEffect(() => setPreviewViewport({ zoomBy, stepBy }), [zoomBy, stepBy]);
   const stageW = Math.round(width * view.scale);
   const stageH = Math.round(height * view.scale);
+  const handles = usePreviewHandles(
+    canvas,
+    { x: stageW / width, y: stageH / height },
+    { x: -view.offset.x, y: -view.offset.y, width: view.size.w, height: view.size.h },
+  );
 
   return (
     <div
@@ -96,7 +102,14 @@ function PreviewBody({ full }: { full: boolean }) {
       {...(full ? { "data-preview-full": "" } : {})}
     >
       <div className="k-preview-area">
-        <Viewport view={view} className="k-preview-viewport" onDoubleClick={view.fit}>
+        <Viewport
+          view={view}
+          className="k-preview-viewport"
+          onDoubleClick={view.fit}
+          onPress={handles.press}
+          focusable
+          label={t("preview.canvas")}
+        >
           <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>
             <canvas
               ref={canvas}
@@ -107,6 +120,7 @@ function PreviewBody({ full }: { full: boolean }) {
               aria-label={t("preview.canvas")}
             />
             <SafeZonesOverlay width={width} height={height} />
+            {handles.overlay}
           </div>
         </Viewport>
         {readOnly === "newer-version" && (

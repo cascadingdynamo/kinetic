@@ -77,6 +77,13 @@ export interface Range {
   outPoint: number;
 }
 
+/** Both widened targets can include the pointer. Compare against the actual frame
+    positions, so the last element in the DOM never hides the opposite end. */
+export function nearerBracket(x: number, range: Range, view: RulerWindow): "in" | "out" {
+  const middle = view.offset + ((range.inPoint + range.outPoint) / 2) * view.scale;
+  return x < middle ? "in" : "out";
+}
+
 /** The range with one end moved to `frame`: inside 0..last, the in point before the out point. */
 export function clampRange(end: "in" | "out", frame: number, r: Range, last: number): Range {
   if (end === "in")

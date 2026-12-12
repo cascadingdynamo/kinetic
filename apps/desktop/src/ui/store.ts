@@ -32,6 +32,8 @@ export interface SafeZonesView {
 }
 
 export interface ProjectState {
+  sessionId?: number | undefined;
+  waveSources?: ProjectPayload["waveSources"];
   dir: string;
   name: string;
   load: LoadPayload;
@@ -130,6 +132,50 @@ const gone = (): Problem => ({
 const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
 const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
 
+/** A play range (Task 38): the first and last frame playback keeps to. */
+export interface PlayBounds {
+  in: number;
+  out: number;
+}
+
+/**
+ * Where playback starts (Task 38, I2): the one rule for Play, the shuttle keys and Loop. From
+ * outside the range it starts at the end it heads away from (forward: the in point; backward: the
+ * out point); not looping, from the end it heads to it starts again from the other. Inside, it
+ * starts where it is. With no range the project's first and last frames stand for it.
+ */
+export function playStartFrame(
+  frame: number,
+  dir: 1 | -1,
+  loop: boolean,
+  range: PlayBounds | null,
+  last: number,
+): number {
+  const lo = range ? Math.min(Math.max(0, range.in), last) : 0;
+  const hi = range ? Math.min(Math.max(lo, range.out), last) : last;
+  if (frame < lo || frame > hi) return dir > 0 ? lo : hi;
+  if (!loop && dir > 0 && frame >= hi) return lo;
+  if (!loop && dir < 0 && frame <= lo) return hi;
+  return frame;
+}
+
+/** The play range playback keeps to: none until the play range's commands give theirs. */
+let playRange: () => PlayBounds | null = () => null;
+/** Gives the store the play range to start playback in (`playStartFrame`); returns a function
+    that takes it back. */
+export function setPlayRangeSource(source: () => PlayBounds | null): () => void {
+  playRange = source;
+  return () => {
+    if (playRange === source) playRange = () => null;
+  };
+}
+
+/** Where playback starting now in direction `dir` starts (`playStartFrame`). */
+function startFrameOf(s: StoreState, dir: 1 | -1): number {
+  const last = Math.max(0, (s.project?.length ?? 1) - 1);
+  return playStartFrame(s.playback.frame, dir, s.playback.loop, playRange(), last);
+}
+
 export function clampFrame(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
@@ -216,7 +262,15 @@ export const useStore = create<StoreState>()((set, get) => ({
     if (load && settings) {
       const { fps, length } = settings;
       set((s) => ({
-        project: { dir: p.dir, name: p.name, load, fps, length },
+        project: {
+          dir: p.dir,
+          name: p.name,
+          load,
+          fps,
+          length,
+          sessionId: p.sessionId,
+          waveSources: p.waveSources,
+        },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
         problems: p.problems,
         workerProblems: [],
@@ -304,7 +358,10 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) =>
       s.playback.playing
         ? s
-        : { playback: { ...s.playback, playing: true, playStart: s.playback.frame } },
+        : (() => {
+            const frame = startFrameOf(s, 1);
+            return { playback: { ...s.playback, playing: true, frame, playStart: frame } };
+          })(),
     );
   },
   pause() {
@@ -318,16 +375,19 @@ export const useStore = create<StoreState>()((set, get) => ({
     if (dir === 0) return get().pause();
     if (!canPlay(get())) return;
     set((s) => {
-      const { playing, speed, frame } = s.playback;
+      const { playing, speed } = s.playback;
       let next: Speed;
       if (!playing) next = dir === 1 ? 1 : -1;
       else if (dir === 1) next = speed > 0 ? (FASTER[speed] ?? 4) : 1;
       else next = speed < 0 ? (FASTER_BACK[speed] ?? -4) : -1;
+      // starting: where the one rule says (`playStartFrame`); already playing: where it is
+      const frame = playing ? s.playback.frame : startFrameOf(s, dir);
       return {
         playback: {
           ...s.playback,
           playing: true,
           speed: next,
+          frame,
           playStart: playing ? s.playback.playStart : frame,
         },
       };

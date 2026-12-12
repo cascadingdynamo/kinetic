@@ -16,23 +16,28 @@ export interface ClockInput {
   /** The project's length in frames; the last frame is duration - 1. */
   duration: number;
   loop: boolean;
+  /** The play range (Task 38): playback stays inside `from..to` (both played), wrapping when
+      looping, ending at `to` (backwards: `from`) when not. None: the whole project. */
+  range?: { from: number; to: number } | undefined;
 }
 
 /**
  * The frame to show at `nowMs`. A frame is shown once its time has fully arrived (never early).
  * Without loop, playback ends on the last frame (forward) or frame 0 (backward); with loop it
- * wraps around in either direction.
+ * wraps around in either direction. With a play range, its ends stand for the project's.
  */
 export function nextFrame(o: ClockInput): { frame: number; ended: boolean } {
   const last = Math.max(0, o.duration - 1);
+  const lo = o.range ? Math.min(Math.max(0, o.range.from), last) : 0;
+  const hi = o.range ? Math.min(Math.max(lo, o.range.to), last) : last;
   const raw = rawFrame(o);
   if (o.loop) {
-    const d = Math.max(1, o.duration);
-    return { frame: ((raw % d) + d) % d, ended: false };
+    const d = Math.max(1, hi - lo + 1);
+    return { frame: lo + ((((raw - lo) % d) + d) % d), ended: false };
   }
-  if (o.speed > 0 && raw >= last) return { frame: last, ended: true };
-  if (o.speed < 0 && raw <= 0) return { frame: 0, ended: true };
-  return { frame: Math.min(last, Math.max(0, raw)), ended: false };
+  if (o.speed > 0 && raw >= hi) return { frame: hi, ended: true };
+  if (o.speed < 0 && raw <= lo) return { frame: lo, ended: true };
+  return { frame: Math.min(hi, Math.max(lo, raw)), ended: false };
 }
 
 /** The clock's position before any wrap or stop: it keeps counting past either end. */

@@ -15,8 +15,15 @@
  */
 import type { Point, View } from "../../../look/kit/viewport-math.js";
 import { frameUnderX, frameX, rawFrameAtX } from "./frames.js";
-import { keyY, type Lane, type LaneDims, type LaneLayout, laneAtY } from "./lanes.js";
-import { type ClipBox, clipAtFrame, type KeyMark, type TimelineModel } from "./model.js";
+import { keyX, keyY, type LaneDims, type LaneLayout, laneAtY } from "./lanes.js";
+import {
+  type ClipBox,
+  clipAtFrame,
+  clipsInRange,
+  type KeyMark,
+  preferStackKey,
+  type TimelineModel,
+} from "./model.js";
 
 export type Hit =
   | {
@@ -37,8 +44,7 @@ export interface HitOptions {
   edgePx: number;
   /** How far from a diamond's centre still hits it, in pixels, each way. */
   keyPx: number;
-  /** The clips shown with their value rows. */
-  expanded?: ReadonlySet<string>;
+  selectedKeys?: ReadonlySet<string>;
 }
 
 /** The index of the first of a clip's keys at or after `frame` (they are by frame). */
@@ -60,18 +66,28 @@ function keyNear(
   x: number,
   keyPx: number,
   row: number | undefined,
-): KeyMark | undefined {
-  const hi = rawFrameAtX(v, x + keyPx);
-  let best: { k: KeyMark; d: number } | undefined;
+  dims: LaneDims,
+  selectedKeys: ReadonlySet<string> | undefined,
+): { key: KeyMark; d: number } | undefined {
+  const reach = keyPx + (dims.keyInset ?? 0);
+  const hi = rawFrameAtX(v, x + reach);
+  const left = frameX(v, c.from);
+  const width = (c.end - c.from) * v.scale;
+  let best: { k: KeyMark; d: number; centre: number } | undefined;
   // the keys in reach are a run: find its start, stop past its end
-  for (let i = firstKeyFrom(c.keys, rawFrameAtX(v, x - keyPx)); i < c.keys.length; i++) {
+  for (let i = firstKeyFrom(c.keys, rawFrameAtX(v, x - reach)); i < c.keys.length; i++) {
     const k = c.keys[i] as KeyMark;
     if (k.frame > hi) break;
     if (row !== undefined && k.row !== row) continue;
-    const d = Math.abs(frameX(v, k.frame) - x);
-    if (d <= keyPx && (!best || d < best.d)) best = { k, d };
+    const centre = left + keyX((k.frame - c.from) * v.scale, width, dims);
+    const d = Math.abs(centre - x);
+    if (
+      d <= keyPx &&
+      (!best || d < best.d || (centre === best.centre && preferStackKey(best.k, k, selectedKeys)))
+    )
+      best = { k, d, centre };
   }
-  return best?.k;
+  return best && { key: best.k, d: best.d };
 }
 
 /** What is at viewport point `p` (x on the view, y from the lanes' top). */
@@ -91,15 +107,25 @@ export function hitTest(
   const c = clipAtFrame(track, rawFrameAtX(v, p.x));
   const inRow = p.y - lane.y - dims.laneHeight;
   const row = inRow >= 0 ? Math.floor(inRow / dims.rowHeight) : undefined;
-  // a diamond: of the clip under the pointer, or of the next one when the pointer is within a
-  // diamond's reach of its start (the left half of a key on its first frame)
-  // the nearer diamond wins when both clips have one in reach (where two clips touch)
-  const next = clipAtFrame(track, rawFrameAtX(v, p.x + o.keyPx));
+  // Scan the entire grab width. At Fit it can include several short clips
+  // separated by gaps, with neither endpoint inside any of them.
   let hit: { clip: ClipBox; key: KeyMark; d: number } | undefined;
-  for (const k of next && next !== c ? [c, next] : [c]) {
-    const key = k && keyAt(k, lane, dims, v, p, o, row);
-    const d = key ? Math.abs(frameX(v, key.frame) - p.x) : Number.POSITIVE_INFINITY;
-    if (k && key && (!hit || d < hit.d)) hit = { clip: k, key, d };
+  // Shift the clip's full target up if it would spill into the next row.
+  // Value rows own their entire 20px, divided at the midpoint between keys.
+  const centre =
+    row === undefined
+      ? Math.min(keyY(lane, dims), lane.y + dims.laneHeight - o.keyPx)
+      : keyY(lane, dims, row);
+  if (Math.abs(p.y - centre) <= o.keyPx) {
+    const nearby = clipsInRange(track, {
+      from: Math.floor(rawFrameAtX(v, p.x - o.keyPx)),
+      to: Math.floor(rawFrameAtX(v, p.x + o.keyPx)) + 1,
+    });
+    for (const clip of nearby) {
+      if (row !== undefined && (!layout.expanded.has(clip.id) || row >= clip.rows.length)) continue;
+      const found = keyNear(clip, v, p.x, o.keyPx, row, dims, o.selectedKeys);
+      if (found && (!hit || found.d < hit.d)) hit = { clip, ...found };
+    }
   }
   if (hit)
     return {
@@ -113,7 +139,7 @@ export function hitTest(
   if (!c) return empty;
   if (row !== undefined) {
     // a value row: only an expanded clip has one
-    if (!o.expanded?.has(c.id) || row >= c.rows.length) return empty;
+    if (!layout.expanded.has(c.id) || row >= c.rows.length) return empty;
     return { kind: "clip", clip: c.id, track: track.id, frame };
   }
   const x0 = frameX(v, c.from);
@@ -122,19 +148,4 @@ export function hitTest(
   if (p.x - x0 < zone) return { kind: "edge", clip: c.id, edge: "start", track: track.id };
   if (x1 - p.x <= zone) return { kind: "edge", clip: c.id, edge: "end", track: track.id };
   return { kind: "clip", clip: c.id, track: track.id, frame };
-}
-
-/** The key of `c` whose diamond holds `p`: on the clip row, or on value row `row` when expanded. */
-function keyAt(
-  c: ClipBox,
-  lane: Lane,
-  dims: LaneDims,
-  v: View,
-  p: Point,
-  o: HitOptions,
-  row: number | undefined,
-): KeyMark | undefined {
-  if (row !== undefined && (!o.expanded?.has(c.id) || row >= c.rows.length)) return undefined;
-  if (Math.abs(p.y - keyY(lane, dims, row)) > o.keyPx) return undefined;
-  return keyNear(c, v, p.x, o.keyPx, row);
 }

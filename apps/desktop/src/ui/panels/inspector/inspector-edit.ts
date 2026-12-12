@@ -5,6 +5,7 @@
  * a lost pointer) drops it.
  */
 import type { OperationCall } from "@kinetic/project";
+import { valueMergeKey } from "../../editing/edit-value.js";
 import {
   applyBatch,
   beginGesture,
@@ -18,7 +19,10 @@ import {
     key within the history's window join one entry (a held arrow, quick typing). */
 export function commitCalls(calls: OperationCall[], merge?: string): void {
   if (calls.length > 0)
-    void applyBatch(calls, { by: "you", ...(merge !== undefined ? { merge } : {}) });
+    void applyBatch(calls, {
+      by: "you",
+      ...(merge !== undefined ? { merge: valueMergeKey(merge, calls) } : {}),
+    });
 }
 
 /** What a field that scrubs or drags (the kit's InlineNumber, ColorField) calls, in the kit's

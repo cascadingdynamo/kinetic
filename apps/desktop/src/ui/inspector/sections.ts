@@ -35,6 +35,8 @@ export interface InspectorSectionEntry {
   readonly host?: {
     titleOf?(selection: ProjectSelection): string;
     badgesOf?(selection: ProjectSelection): SectionBadges;
+    /** A control of the section's own in its header (the Clip section's on/off, design §7). */
+    Extra?: FC<{ selection: ProjectSelection }>;
   };
 }
 

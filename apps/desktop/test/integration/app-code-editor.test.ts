@@ -16,9 +16,17 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CODE_TAB_POSITION_ID } from "../../src/shared/settings/core.js";
 import { GRACE_MS } from "../../src/ui/checks/grace.js";
 import { copyExample } from "../helpers/example.js";
-import { type AppHarness, launchApp, press, typeText, type WindowDriver } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  launchApp,
+  press,
+  typeText,
+  type WindowDriver,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 
@@ -225,6 +233,21 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
     // its own name selected: typing replaces it, the folder and the ending kept
     typeText(s, "Moved");
+    // Enter confirms an IME candidate and Escape cancels it. Neither submits or dismisses
+    // Rename, and the browser still gets to perform the composition's default action.
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ["Enter", "Escape"]) {
+        expect(
+          await s.ui(`document.querySelector("[data-name-dialog] input").dispatchEvent(
+            new KeyboardEvent("keydown", ${JSON.stringify({ key, bubbles: true, cancelable: true, ...init })})
+          )`),
+        ).toBe(true);
+        await s.settle();
+        expect(await s.ui('document.activeElement.matches("[data-name-dialog] input")')).toBe(true);
+      }
+    }
+    expect(await settledText(app, proj, NEW)).toBe("");
+    expect(onDisk(proj, MOVED)).toBeNull();
     press(s, "Enter");
     await s.waitFor(`!document.querySelector("[data-name-dialog]")`, { label: "dialog closed" });
     expect(await settledText(app, proj, MOVED)).toBe("");
@@ -339,6 +362,117 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await s.waitFor(`${tabs}[2].getAttribute("aria-selected") === "true"`, { label: "third" });
     await s.settle();
     expect(await s.ui(`document.activeElement === ${tabs}[2]`)).toBe(true);
+  });
+
+  it("rename and Undo follow the active file's name and language without losing typing history", async () => {
+    const named = async (file: string, language: string) => {
+      await s.waitFor(
+        `!!document.querySelector('[data-code-editor] .cm-content[aria-label="${file}"][data-language="${language}"]')`,
+        { label: `${file} shown as ${language}` },
+      );
+    };
+    const file = "components/Alpha.ts";
+    await named(file, "typescript");
+    const before = await s.ui(DOC);
+    await s.ui(`(${VIEW}.focus(), 0)`);
+    press(s, "Home", ["control"]);
+    typeText(s, "// abc");
+    await saved(s);
+    const cursor = await s.ui(HEAD);
+    await run(app, "codeEditor.renameFile");
+    await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
+    press(s, "a", ["control"]);
+    typeText(s, "components/Renamed.js");
+    press(s, "Enter");
+    await named("components/Renamed.js", "javascript");
+    expect(await s.ui(HEAD)).toBe(cursor);
+    await app.ui("window.__kineticTest.history.undo().then(() => 0)");
+    await named(file, "typescript");
+    expect(await s.ui(HEAD)).toBe(cursor);
+    await s.ui(`(${VIEW}.focus(), 0)`);
+    press(s, "z", ["control"]);
+    await s.waitFor(`${DOC} === ${JSON.stringify(before)}`, {
+      label: "local Undo restored typing",
+    });
+    await saved(s);
+  });
+
+  it("moves tabs to the left without shifting text and follows the visible axis (Task 49)", async () => {
+    const strip = `document.querySelector("[data-code-editor] [role=tablist]")`;
+    const current = `${strip}.querySelector('[aria-selected=true]')`;
+    const orientation = `${strip}.getAttribute("aria-orientation")`;
+    const position = () =>
+      s.ui(`(() => {
+        const view = ${VIEW};
+        const { left, top } = view.coordsAtPos(view.state.selection.main.head);
+        return [left, top, ${HEAD}, ${DOC}];
+      })()`);
+    const set = (edge: "top" | "left") =>
+      app.ui(
+        `window.__kineticTest.settings.setValue("${CODE_TAB_POSITION_ID}", "${edge}").then(() => 0)`,
+      );
+    await s.settle();
+    expect(await s.ui(orientation)).toBe("horizontal");
+    const before = await position();
+    await set("left");
+    await s.waitFor(`${orientation} === "vertical"`, { label: "left tabs" });
+    await s.settle();
+    expect(await position()).toEqual(before);
+    expect(
+      await s.ui(
+        `${strip}.getBoundingClientRect().right <= document.querySelector(".k-ce-code").getBoundingClientRect().left`,
+      ),
+    ).toBe(true);
+    await shoot(s, "tabs-left");
+    await s.ui(`(${current}.focus(), 0)`);
+    press(s, "ArrowUp");
+    await s.waitFor(`${ACTIVE}?.includes("BarChart") && document.activeElement === ${current}`, {
+      label: "previous file above",
+    });
+    press(s, "ArrowDown");
+    await s.waitFor(`${ACTIVE}?.includes("Alpha") && document.activeElement === ${current}`, {
+      label: "next file below",
+    });
+
+    // At the minimum height the hidden files must still be reachable above More.
+    const was = await s.contentSize();
+    await s.setContentSize({ width: was.width, height: 320 });
+    const more = `document.querySelector(".k-filetabs-more")`;
+    await s.waitFor(`!!${strip}.querySelector("[data-out]")`, { label: "vertical overflow" });
+    expect(
+      await s.ui(
+        `${current}.getBoundingClientRect().bottom <= ${more}.getBoundingClientRect().top + 0.5`,
+      ),
+    ).toBe(true);
+    for (const target of [`${current}.querySelector(".k-filetab-x")`, more])
+      expect(
+        await s.ui(`Math.min(${target}.offsetWidth, ${target}.offsetHeight)`),
+      ).toBeGreaterThanOrEqual(24);
+    expect(
+      await s.ui(`(() => {
+      const r = ${more}.getBoundingClientRect();
+      return ${more}.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`),
+    ).toBe(true);
+    await clickOn(s, ".k-filetabs-more");
+    await s.waitFor(`document.querySelector('.k-menu [role=menuitem]')?.offsetHeight >= 24`, {
+      label: "hidden files above More",
+    });
+    await s.settle();
+    expect(
+      await s.ui(`(() => {
+      const item = document.querySelector('.k-menu [role=menuitem]');
+      const r = item.getBoundingClientRect();
+      return item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`),
+    ).toBe(true);
+    await shoot(s, "tabs-left-more");
+    press(s, "Escape");
+    await s.waitFor(`!document.querySelector(".k-menu")`, { label: "list closed" });
+    await s.setContentSize(was);
+    await set("top");
+    await s.waitFor(`${orientation} === "horizontal"`, { label: "top tabs again" });
+    await s.settle();
   });
 
   it("tabs with no room go into the More list; the shown one always shows (I4)", async () => {

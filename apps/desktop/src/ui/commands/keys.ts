@@ -56,6 +56,12 @@ export function canonicalShortcut(shortcut: string): string {
   return build(mods, k);
 }
 
+/** An IME or dictation tool owns these keys, including Enter and Escape (#249).
+ * Chromium can report the process key (229) before isComposing is set. */
+export function isCompositionKey(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229;
+}
+
 /** The shortcut a key press makes, in canonical form. */
 export function eventToShortcut(e: {
   key: string;

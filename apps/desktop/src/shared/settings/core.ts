@@ -8,6 +8,7 @@ import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 export const CORE_SECTIONS: SectionDef[] = [
   { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
   { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
+  { id: "codeEditor", title: "settings.section.codeEditor", tab: "app", order: 25 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
   { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
@@ -24,11 +25,16 @@ export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOption
 /** The Safe Zones chooser's set, remembered per project (project-local). */
 export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
 
+/** The play range, its in and out points, remembered per project (project-local; Task 38). */
+export const PLAY_RANGE_ID = "kinetic.preview.playRange";
 /** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
 export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
+
+/** Position of the Code Editor's file tabs (user). */
+export const CODE_TAB_POSITION_ID = "kinetic.codeEditor.tabPosition";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
@@ -48,6 +54,13 @@ const PresetsSchema = z
 const LastSetSchema = z.string().min(1).max(200).nullable();
 /** Track ids; a long list stays bounded. */
 const SoloSchema = z.array(z.string().min(1).max(200)).max(1000);
+
+/** A play range: whole frames, the in point before the out point; null: none. Loose, so a field
+    a newer build adds survives a write-back. */
+const PlayRangeSchema = z
+  .looseObject({ in: z.number().int().min(0), out: z.number().int().min(1) })
+  .refine((r) => r.in < r.out)
+  .nullable();
 
 /** Kinetic's own settings. */
 export const CORE_SETTINGS: AnySettingDef[] = [
@@ -131,6 +144,24 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "allowed",
     since: "0.11.0",
+  }),
+  defineSetting({
+    id: CODE_TAB_POSITION_ID,
+    section: "codeEditor",
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "top", title: "settings.codeEditor.tabPosition.top" },
+        { value: "left", title: "settings.codeEditor.tabPosition.left" },
+      ],
+    },
+    default: "top",
+    title: "settings.codeEditor.tabPosition.title",
+    keywords: ["file tabs", "vertical", "horizontal"],
+    applies: "live",
+    agent: "allowed",
+    since: "0.29.0",
   }),
   defineSetting({
     id: "kinetic.layout.presets",
@@ -222,6 +253,20 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "allowed",
     since: SINCE,
+  }),
+  defineSetting({
+    // the Preview's play range for this project on this computer (Task 38); no row (json): I, O,
+    // Alt+X and the ruler's brackets are where it changes
+    id: PLAY_RANGE_ID,
+    section: "preview",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: null,
+    schema: PlayRangeSchema,
+    title: "settings.preview.playRange.title",
+    applies: "live",
+    agent: "allowed",
+    since: "0.27.0",
   }),
   defineSetting({
     // the soloed tracks of this project on this computer; no row (json): the Timeline's Solo

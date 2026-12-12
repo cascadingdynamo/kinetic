@@ -327,17 +327,17 @@ describe("hit-testing", () => {
   it("finds a key on its own row in an expanded clip", () => {
     const ex = new Set(["b"]);
     const l = layoutLanes(m, dims, ex);
-    expect(at(300, 70, l, { expanded: ex })).toEqual({
+    expect(at(300, 70, l)).toEqual({
       kind: "keyframe",
       clip: "b",
       key: "k4",
       track: "main",
       path: ["props", "w"],
     });
-    expect(at(320, 90, l, { expanded: ex })).toMatchObject({ kind: "keyframe", key: "k5" });
-    expect(at(330, 90, l, { expanded: ex })).toMatchObject({ kind: "clip", clip: "b" });
+    expect(at(320, 90, l)).toMatchObject({ kind: "keyframe", key: "k5" });
+    expect(at(330, 90, l)).toMatchObject({ kind: "clip", clip: "b" });
     // below a clip that is not expanded, the rows are empty lane
-    expect(at(10, 70, l, { expanded: ex })).toEqual({ kind: "lane", track: "main", frame: 2 });
+    expect(at(10, 70, l)).toEqual({ kind: "lane", track: "main", frame: 2 });
   });
   it("finds an empty lane, and nothing below the last", () => {
     expect(at(200, 50)).toEqual({ kind: "lane", track: "over", frame: 50 });

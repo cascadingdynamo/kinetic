@@ -39,6 +39,10 @@ export interface FileIo {
   link(from: string, to: string): Promise<void>;
   /** What is at `path`, a symlink not followed (rejects when there is nothing). */
   lstat(path: string): Promise<{
+    /** Identity of the directory entry, including when another file has identical bytes. */
+    dev?: number;
+    ino?: number;
+    mtimeMs?: number;
     isSymbolicLink(): boolean;
     isDirectory(): boolean;
     isFile(): boolean;
@@ -323,13 +327,78 @@ export async function unlinkWithRetry(
   }
 }
 
+type FileEntry = Awaited<ReturnType<FileIo["lstat"]>>;
+type CheckEntry = (path: string) => Promise<void>;
+
+/** An unlink after a wait must still name the original file. Also check the
+    new hard link before trusting it or taking it back. No read access needed. */
+export function entryGuard(io: FileIo, original: FileEntry): CheckEntry {
+  return async (path) => {
+    const now = await io.lstat(path);
+    if (
+      now.dev !== original.dev ||
+      now.ino !== original.ino ||
+      now.size !== original.size ||
+      now.mtimeMs !== original.mtimeMs ||
+      now.isSymbolicLink() !== original.isSymbolicLink()
+    )
+      throw new TargetChanged();
+  };
+}
+
+/** An in-place edit changes both names. We can still remove the new name
+    if the old one keeps the edited file. Never infer identity from bytes. */
+function stillLinked(original: FileEntry, source: FileEntry, destination: FileEntry): boolean {
+  return (
+    original.dev !== undefined &&
+    !!original.ino &&
+    [original, source, destination].every(
+      (entry) =>
+        entry.isFile() &&
+        !entry.isSymbolicLink() &&
+        entry.dev === original.dev &&
+        entry.ino === original.ino,
+    )
+  );
+}
+
+/** A rename without hard links needs a fresh source and a free destination
+    on every attempt. Only ENOENT proves a destination is free. */
+export async function renameToFree(
+  io: FileIo,
+  from: string,
+  to: string,
+  check: CheckEntry,
+): Promise<"placed" | "taken"> {
+  let taken = false;
+  const free = async () => {
+    await check(from);
+    try {
+      await io.lstat(to);
+      taken = true;
+      return "changed" as const;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return "same" as const;
+    }
+  };
+  if ((await free()) === "changed") return "taken";
+  try {
+    await renameWithRetry(io, from, to, free);
+    return "placed";
+  } catch (e) {
+    if (taken && e instanceof TargetChanged) return "taken";
+    throw e;
+  }
+}
+
 /**
  * Puts `from` at `to`, never over anything there (the one step every "move to a free name" uses):
  * a hard link, then the unlink of `from` (`keep`: leave `from`, a temp file the caller removes).
  * Where hard links aren't allowed (FAT, exFAT, SMB, Linux's protected hard links for a file the
  * user doesn't own) a rename, only once a look at `to` finds nothing there (`ENOENT`): any other
  * answer to that look throws, since the name may hold a file. "taken" when something is at `to`.
- * A failed unlink of `from` takes `to` away again, so the file never keeps two names; both
+ * A failed unlink of `from` takes `to` away only while it is still our link. Both
  * unlinks are tried again while Windows reports the file busy. `link: false` goes straight to
  * the look and the rename (a symlink moved by its name: macOS's `link` would follow it).
  * Throws the step's error.
@@ -338,27 +407,44 @@ export async function placeAtFree(
   io: FileIo,
   from: string,
   to: string,
-  o: { keep?: boolean; link?: boolean; unlink?: (path: string) => Promise<void> } = {},
+  o: {
+    keep?: boolean;
+    link?: boolean;
+    unlink?: (path: string) => Promise<void>;
+    check?: CheckEntry;
+    source?: FileEntry;
+  } = {},
 ): Promise<"placed" | "taken"> {
   try {
     if (o.link === false) throw Object.assign(new Error("moved by its name"), { code: "ENOLINK" });
     await io.link(from, to);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return "taken";
-    try {
-      await io.lstat(to);
-      return "taken";
-    } catch (look) {
-      if ((look as NodeJS.ErrnoException).code !== "ENOENT") throw look;
-    }
-    await renameWithRetry(io, from, to);
-    return "placed";
+    return renameToFree(io, from, to, o.check ?? entryGuard(io, await io.lstat(from)));
   }
   if (!o.keep) {
+    const original = o.source ?? (await io.lstat(from));
+    const check = o.check ?? entryGuard(io, original);
     try {
-      await unlinkWithRetry(io, from, o.unlink);
+      await unlinkWithRetry(io, from, async (path) => {
+        await check(to);
+        await check(path);
+        if (o.unlink) await o.unlink(path);
+        else await io.unlink(path);
+      });
     } catch (e) {
-      await unlinkWithRetry(io, to).catch(() => {});
+      await unlinkWithRetry(io, to, async (path) => {
+        try {
+          await check(path);
+        } catch (error) {
+          if (
+            !(error instanceof TargetChanged) ||
+            !stillLinked(original, await io.lstat(from), await io.lstat(path))
+          )
+            throw error;
+        }
+        await io.unlink(path);
+      }).catch(() => {});
       throw e;
     }
   }

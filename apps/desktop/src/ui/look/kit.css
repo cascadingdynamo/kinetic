@@ -569,6 +569,7 @@ textarea {
   flex-direction: column;
   overflow: hidden;
 }
+.k-menu--filter > .k-field,
 .k-menu--filter > .k-searchfield {
   flex: none;
   margin-bottom: var(--k-space-1);
@@ -1774,6 +1775,11 @@ textarea {
   position: absolute;
   inset: 0;
 }
+.k-tlclip {
+  /* the body's fill: the clip's own, tinted by its colour label (below) */
+  --k-tlclip-fill: var(--k-tlclip-bg);
+  --k-tlclip-fill-hover: var(--k-tlclip-bg-hover);
+}
 .k-tlclip-body {
   position: absolute;
   inset: 0;
@@ -1781,7 +1787,7 @@ textarea {
   padding: 0;
   border: 0;
   border-radius: var(--k-radius-sm);
-  background: var(--k-tlclip-bg);
+  background: var(--k-tlclip-fill);
   color: var(--k-text);
   text-align: left;
   /* visible: the selected ring and the name clip themselves; the diamonds sit inside (scene.ts) */
@@ -1806,7 +1812,7 @@ textarea {
   right: 0;
 }
 .k-tlclip-body:hover {
-  background: var(--k-tlclip-bg-hover);
+  background: var(--k-tlclip-fill-hover);
 }
 .k-tlclip-body:focus-visible {
   outline: var(--k-focus);
@@ -1815,21 +1821,107 @@ textarea {
 .k-tlclip--selected .k-tlclip-body {
   box-shadow: var(--k-shadow-tlclip-selected);
 }
-.k-tlclip--off .k-tlclip-body {
-  color: var(--k-faint);
-  background: var(--k-hover);
+/* a colour label (Task 37): the whole body takes a quiet mix of its hue; no border, no stripe */
+[class*="k-tlclip--tint-"] {
+  --k-tlclip-fill: color-mix(
+    in oklab,
+    var(--k-tlclip-hue) var(--k-tlclip-tint),
+    var(--k-tlclip-bg)
+  );
+  --k-tlclip-fill-hover: color-mix(
+    in oklab,
+    var(--k-tlclip-hue) var(--k-tlclip-tint),
+    var(--k-tlclip-bg-hover)
+  );
 }
-.k-tlclip-name {
+.k-tlclip--tint-red {
+  --k-tlclip-hue: var(--k-label-red);
+}
+.k-tlclip--tint-orange {
+  --k-tlclip-hue: var(--k-label-orange);
+}
+.k-tlclip--tint-yellow {
+  --k-tlclip-hue: var(--k-label-yellow);
+}
+.k-tlclip--tint-green {
+  --k-tlclip-hue: var(--k-label-green);
+}
+.k-tlclip--tint-teal {
+  --k-tlclip-hue: var(--k-label-teal);
+}
+.k-tlclip--tint-blue {
+  --k-tlclip-hue: var(--k-label-blue);
+}
+.k-tlclip--tint-purple {
+  --k-tlclip-hue: var(--k-label-purple);
+}
+.k-tlclip--tint-pink {
+  --k-tlclip-hue: var(--k-label-pink);
+}
+.k-tlclip--tint-gray {
+  --k-tlclip-hue: var(--k-label-gray);
+}
+/* off (owner pick B): the tint kept whole, a strong hatch over it, the name a step down
+   (--k-tlclip-off-name: 4.5:1 on the hatch lines too), the keys --k-tlclip-wave */
+.k-tlclip--off .k-tlclip-body,
+.k-tlclip--off .k-tlclip-body:hover {
+  color: var(--k-dim);
+  background-image: var(--k-tlclip-hatch);
+}
+.k-tlclip--off .k-tlclip-name {
+  color: var(--k-tlclip-off-name);
+}
+/* the name's fixed-width label, then the group badge's slot, which every clip keeps (owner
+   pick B): a clip that joins a group shows the badge and nothing moves */
+.k-tlclip-title {
   position: absolute;
   top: var(--k-tlclip-name-top);
   left: calc(var(--k-tlclip-pad) + var(--k-tlclip-name-x, 0) * var(--k-geom-px));
-  width: var(--k-tlclip-name-w);
+  display: flex;
+  align-items: center;
+  gap: var(--k-tlclip-group-gap);
   max-width: calc(100% - var(--k-tlclip-pad) - var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  height: var(--k-tlclip-name-line);
+}
+.k-tlclip-name {
+  flex: 0 1 var(--k-tlclip-name-w);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--k-text-xs);
   line-height: var(--k-tlclip-name-line);
+}
+.k-tlclip-group {
+  display: flex;
+  flex: none;
+  width: var(--k-icon-xs);
+  height: var(--k-icon-xs);
+  color: var(--k-tlclip-wave);
+}
+/* pointing at a grouped clip rings its group's other clips (hover only, never a lasting state);
+   a selected mate keeps the selection's ring */
+.k-tlclip--mate:not(.k-tlclip--selected) .k-tlclip-body {
+  box-shadow: var(--k-shadow-tlclip-mate);
+}
+/* an audio clip's waveform (Task 39): in the diamonds' row (an audio clip has no keys),
+   stretched across the clip, around a centre line that alone marks a file with no sound */
+.k-tlclip-wave {
+  position: absolute;
+  top: var(--k-tlclip-keys-top);
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--k-tlclip-keys-top) - var(--k-tlclip-wave-gap));
+  overflow: visible;
+  pointer-events: none;
+}
+.k-tlclip-wave-mid {
+  stroke: var(--k-tlclip-wave);
+  stroke-width: var(--k-line-w);
+  vector-effect: non-scaling-stroke;
+}
+.k-tlclip-wave-shape {
+  fill: var(--k-tlclip-wave);
 }
 .k-tlclip-keys {
   position: absolute;
@@ -1837,7 +1929,7 @@ textarea {
   left: 0;
   right: 0;
   height: var(--k-icon-xs);
-  color: var(--k-dim);
+  color: var(--k-tlclip-wave);
 }
 .k-tlclip-key {
   position: absolute;
@@ -1845,6 +1937,31 @@ textarea {
   left: calc(var(--k-tlclip-key-x) * var(--k-geom-px));
   display: flex;
   translate: -50% 0;
+}
+.k-tlclip-rows {
+  position: absolute;
+  top: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset));
+  left: 0;
+  right: 0;
+  color: var(--k-dim);
+}
+.k-tlclip-rows > .k-tip-anchor,
+.k-tlclip-row {
+  display: block;
+}
+.k-tlclip-row {
+  position: relative;
+  height: calc(var(--k-tlclip-row-height) * var(--k-geom-px));
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow-strip);
+}
+.k-tlclip-row .k-tlclip-key {
+  top: calc((100% - var(--k-icon-xs)) / 2);
+}
+.k-tlclip-key--selected {
+  color: var(--k-accent);
+  outline: var(--k-line-w) solid currentColor;
+  border-radius: var(--k-radius-sm);
 }
 .k-tlclip-key--now {
   color: var(--k-accent);
@@ -2053,6 +2170,10 @@ textarea {
   min-height: 0;
   overflow: hidden;
 }
+.k-filetabs--vertical {
+  width: var(--k-tab-h);
+  background: var(--k-bg);
+}
 .k-filetabs--vertical,
 .k-filetabs--vertical > .k-filetabs-strip {
   flex-direction: column;
@@ -2067,11 +2188,14 @@ textarea {
 /* the More button lies over the strip's empty end: nothing moves when it comes or goes */
 .k-filetabs-more {
   position: absolute;
+  min-height: var(--k-filetab-slot);
   top: 50%;
   right: 0;
   transform: translateY(-50%);
 }
-.k-filetabs--vertical > .k-filetabs-more {
+.k-filetabs--vertical .k-filetabs-more {
+  min-width: var(--k-filetab-slot);
+  justify-content: center;
   top: auto;
   bottom: 0;
   left: 50%;
@@ -2083,8 +2207,9 @@ textarea {
   flex: none;
   align-items: center;
   gap: var(--k-space-1);
-  height: var(--k-tab-h);
-  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  block-size: var(--k-tab-h);
+  padding: 0;
+  padding-inline: var(--k-space-2) var(--k-space-1);
   border: 0;
   background: transparent;
   color: var(--k-dim);
@@ -2092,6 +2217,9 @@ textarea {
   font-size: var(--k-text-sm);
   white-space: nowrap;
   cursor: default;
+}
+.k-filetabs--vertical .k-filetab {
+  writing-mode: vertical-rl;
 }
 .k-filetab:hover {
   background: var(--k-hover);
@@ -2111,7 +2239,7 @@ textarea {
   flex: none;
 }
 .k-filetab-name {
-  width: var(--k-filetab-name-w);
+  inline-size: var(--k-filetab-name-w);
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;

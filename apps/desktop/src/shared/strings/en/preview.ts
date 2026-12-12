@@ -2,6 +2,46 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: Panels, the Preview panel, Playback and View commands. Merged with the other areas in ./index.ts. */
 export const preview = {
+  "command.preview.nudgeDown": {
+    text: "Nudge Down in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip down by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeDown.does": {
+    text: "Moves the selected clip down by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeUp": {
+    text: "Nudge Up in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip up by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeUp.does": {
+    text: "Moves the selected clip up by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeRight": {
+    text: "Nudge Right in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip right by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeRight.does": {
+    text: "Moves the selected clip right by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeLeft": {
+    text: "Nudge Left in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip left by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeLeft.does": {
+    text: "Moves the selected clip left by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
   // Panels (panels/builtins.tsx, Placeholder.tsx, PanelErrorBoundary.tsx)
   "panel.preview.title": {
     text: "Preview",
@@ -175,6 +215,16 @@ export const preview = {
     slot: "menu",
     note: "Command and menu item: goes to the last frame (End). Also the tooltip of its button under the Preview, followed by the shortcut.",
   },
+  "command.keyframe.previous": {
+    text: "Previous Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the previous keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+J).",
+  },
+  "command.keyframe.next": {
+    text: "Next Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the next keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+K).",
+  },
   "command.playback.shuttleBack": {
     text: "Play Reverse",
     slot: "menu",
@@ -205,6 +255,37 @@ export const preview = {
     slot: "menu",
     note: "Command and menu item: on/off item with a check: playback starts again at the end (Shift+L). Also the tooltip of its button under the Preview, followed by the shortcut.",
   },
+  "command.playback.setIn": {
+    text: "Mark In",
+    slot: "menu",
+    note: "Command and Playback menu item (I): the play range starts at the playhead ('Mark In', as in video editors). While a range is set, the Preview plays (or loops) only from its in point to its out point; the ruler shows it with brackets.",
+  },
+  "command.playback.setIn.does": {
+    text: "Starts the play range at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Mark In. A range is at least two frames, so on the project's last frame the in point goes one frame before it (the ruler's bracket shows where).",
+  },
+  "command.playback.setOut": {
+    text: "Mark Out",
+    slot: "menu",
+    note: "Command and Playback menu item (O): the play range ends at the playhead, that frame still played ('Mark Out', as in video editors).",
+  },
+  "command.playback.setOut.does": {
+    text: "Ends the play range at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Mark Out.",
+  },
+  "command.playback.clearRange": {
+    text: "Clear Play Range",
+    slot: "menu",
+    note: "Command and Playback menu item (Alt+X), shown while a play range is set: removes it, so the Preview plays the whole project again.",
+  },
+  "command.playback.clearRange.does": {
+    text: "Removes the play range, so the whole project plays",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Clear Play Range.",
+  },
+
   "command.view.previewFullscreen": {
     text: "Full Screen Preview",
     slot: "menu",

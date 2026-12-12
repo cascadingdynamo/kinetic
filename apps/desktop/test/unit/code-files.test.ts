@@ -918,6 +918,125 @@ describe("48A review fixes", () => {
     },
   );
 
+  const renameTitle = {
+    kind: "rename",
+    file: "components/Title.ts",
+    to: "components/Next.ts",
+    expect: h1,
+  } as const;
+  async function replaceName(path: string, data: string) {
+    put("components/replacement.ts", data);
+    await REAL_IO.rename(at("components/replacement.ts"), path);
+  }
+
+  it.each(["source", "destination"])(
+    "busy unlink after linking a rename preserves a new %s",
+    async (side) => {
+      const { file, to } = renameTitle;
+      let tries = 0;
+      const io = ioOf({
+        unlink: async (path) => {
+          if (path === at(file) && ++tries === 1) {
+            await replaceName(at(side === "source" ? file : to), "outside");
+            throw fail("EBUSY");
+          }
+          await REAL_IO.unlink(path);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, renameTitle, io)).code).toBe("code.changed");
+      expect(tries).toBe(1);
+      expect(text(file)).toBe(side === "source" ? "outside" : "export const a = 1;\n");
+      if (side === "destination") expect(text(to)).toBe("outside");
+      else expect(existsSync(at(to))).toBe(false);
+    },
+  );
+  it.each(["neither", "source", "destination"])(
+    "a busy rename preserves an in-place edit when %s is replaced afterwards",
+    async (replacement) => {
+      const { file, to } = renameTitle;
+      let tries = 0;
+      const io = ioOf({
+        unlink: async (path) => {
+          if (path === at(file) && ++tries === 1) {
+            writeFileSync(path, "outside");
+            if (replacement !== "neither")
+              await replaceName(at(replacement === "source" ? file : to), "new");
+            throw fail("EBUSY");
+          }
+          await REAL_IO.unlink(path);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, renameTitle, io)).code).toBe("code.changed");
+      expect(tries).toBe(1);
+      expect(text(file)).toBe(replacement === "source" ? "new" : "outside");
+      if (replacement === "neither") expect(existsSync(at(to))).toBe(false);
+      else expect(text(to)).toBe(replacement === "destination" ? "new" : "outside");
+    },
+  );
+  it.each(["outside", "export const a = 1;\n"])(
+    "a busy rollback only unlinks the link it made (%j)",
+    async (data) => {
+      const { file, to } = renameTitle;
+      let tries = 0;
+      const io = ioOf({
+        unlink: async (path) => {
+          if (path === at(file)) throw fail("EIO");
+          if (path === at(to) && ++tries === 1) {
+            await replaceName(path, data);
+            throw fail("EBUSY");
+          }
+          await REAL_IO.unlink(path);
+        },
+      });
+      refusalOf(await applyCodeChange(dir, renameTitle, io));
+      expect(tries).toBe(1);
+      expect(text(file)).toBe("export const a = 1;\n");
+      expect(text(to)).toBe(data);
+    },
+  );
+
+  it.each(["source", "destination"])(
+    "the rename fallback rechecks the %s before trying again",
+    async (side) => {
+      const { file, to } = renameTitle;
+      let tries = 0;
+      const io = ioOf({
+        link: async () => {
+          throw fail("EXDEV");
+        },
+        rename: async (from, target) => {
+          if (++tries === 1) {
+            await replaceName(side === "source" ? from : target, "outside");
+            throw fail("EBUSY");
+          }
+          await REAL_IO.rename(from, target);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, renameTitle, io)).code).toBe(
+        side === "source" ? "code.changed" : "code.exists",
+      );
+      expect(tries).toBe(1);
+      expect(text(file)).toBe(side === "source" ? "outside" : "export const a = 1;\n");
+      if (side === "destination") expect(text(to)).toBe("outside");
+      else expect(existsSync(at(to))).toBe(false);
+    },
+  );
+  it("the first step of a case-only rename refuses an outside save during a retry", async () => {
+    let tries = 0;
+    const io = ioOf({
+      rename: async (from, to) => {
+        if (++tries === 1) {
+          await replaceName(from, "outside");
+          throw fail("EBUSY");
+        }
+        await REAL_IO.rename(from, to);
+      },
+    });
+    const r = await applyCodeChange(dir, { ...renameTitle, to: "components/TITLE.ts" }, io, true);
+    expect(refusalOf(r).code).toBe("code.changed");
+    expect(tries).toBe(1);
+    expect(text(renameTitle.file)).toBe("outside");
+  });
   it("an unlink Windows reports busy is tried again (a rename leaves one name)", async () => {
     let tries = 0;
     const io = ioOf({

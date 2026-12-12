@@ -3,11 +3,12 @@
    hovered, closed or the file is gone. The code sits on --k-code-bg (the editor's own surface;
    the read-only viewer is one step darker, C1 A). */
 .k-code-editor {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--k-panel);
+  background: var(--k-code-bg);
 }
 
 /* ---------- the row: tabs, then Go to File and Keep on Top ---------- */
@@ -15,6 +16,7 @@
   display: flex;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--k-space-1);
   height: var(--k-tab-h);
   padding-right: var(--k-space-1);
@@ -24,6 +26,12 @@
 .k-ce-tabs {
   flex: 1;
   align-self: stretch;
+}
+/* The two positions share a corner and one tab's thickness. Both strips keep their
+   space so changing the setting never moves the caret or reflows the code. */
+.k-ce-row > .k-ce-tabs--left {
+  position: absolute;
+  inset: 0 auto var(--k-status-h) 0;
 }
 .k-ce-goto-box {
   display: flex;
@@ -49,6 +57,7 @@
 /* ---------- the code, and what lies over it ---------- */
 .k-ce-body {
   position: relative;
+  margin-left: var(--k-tab-h);
   display: flex;
   flex: 1;
   flex-direction: column;

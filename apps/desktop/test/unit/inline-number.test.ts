@@ -300,6 +300,18 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     const abort = wireScrub({ target: el, keys: win, scrub: r.s, onClick });
     return { el, win, ...r, onClick, abort };
   }
+  it("ignores moves, cancellation and releases from other pointers", () => {
+    const el = new EventTarget();
+    const r = scrub({ threshold: 0 });
+    wireScrub({ target: el, keys: new EventTarget(), scrub: r.s, pointerId: 7 });
+    for (const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+      el.dispatchEvent(Object.assign(pointer(type, 200), { pointerId: 8 }));
+    }
+    expect(r.calls).toEqual([]);
+    el.dispatchEvent(Object.assign(pointer("pointermove", 120), { pointerId: 7 }));
+    el.dispatchEvent(Object.assign(pointer("pointerup", 120), { pointerId: 7 }));
+    expect(r.calls).toEqual(["start", "value 15", "end true"]);
+  });
   it("a release keeps the scrub", () => {
     const w = wired();
     w.el.dispatchEvent(pointer("pointermove", 120));

@@ -1,0 +1,256 @@
+/**
+ * Ripple edits, edit points and the play range in the real window (plan Task 38; #11, #51, #46):
+ * Delete and Close Gap (Shift+Delete) and Ripple Trim Start (Q) are one Undo each; ArrowDown
+ * and ArrowUp walk the clip edges; I and O set a range kept in `.kinetic/prefs.json` (project.json
+ * untouched), drawn as brackets on the Timeline's ruler and the Preview's scrub bar; playing
+ * with Loop stays inside it, and without Loop stops at its out point. Set KINETIC_SHOTS_DIR to
+ * save play-range-timeline.png and play-range-preview.png there.
+ */
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type AppHarness, clickOn, press } from "./app-harness.js";
+import { timelineProject } from "./timeline-project.js";
+import { STORE, TL, timelineWindows } from "./timeline-window.js";
+
+const SHOTS = process.env.KINETIC_SHOTS_DIR;
+const DOC = `${STORE}.project.load.project`;
+const RANGE = "kinetic.preview.playRange";
+
+const rect = (id: string, from: number, duration: number) => ({
+  id,
+  component: "Rect",
+  from,
+  duration,
+  props: {},
+});
+
+/** main: a 0–30, b 30–60, c 60–90; over: d 70–80. 90 frames. */
+const PROJECT = timelineProject([
+  {
+    id: "main",
+    name: "Main",
+    kind: "visual",
+    clips: [rect("a", 0, 30), rect("b", 30, 30), rect("c", 60, 30)],
+  },
+  { id: "over", name: "Over", kind: "visual", clips: [rect("d", 70, 10)] },
+]);
+
+/** PROJECT with c grouped with y on a locked track, Held (y 70–80). */
+const LOCKED = timelineProject([
+  {
+    id: "main",
+    name: "Main",
+    kind: "visual",
+    clips: [rect("a", 0, 30), rect("b", 30, 30), { ...rect("c", 60, 30), group: "g" }],
+  },
+  {
+    id: "held",
+    name: "Held",
+    kind: "visual",
+    locked: true,
+    clips: [{ ...rect("y", 70, 10), group: "g" }],
+  },
+]);
+
+const ENTRIES = "window.__kineticTest.history.entries().length";
+const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
+
+const { project, openTimeline } = timelineWindows();
+const undo = (a: AppHarness) =>
+  a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
+const frame = (a: AppHarness, f: number) => a.ui(`${STORE}.setFrame(${f})`);
+const rect_ = async (a: AppHarness, sel: string) =>
+  (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`)) as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+
+describe("ripple edits", () => {
+  it("Shift+Delete deletes and closes the gap, Q ripple trims the start, each one Undo", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    press(a, "Delete", ["shift"]);
+    await a.waitFor(`${DOC}.tracks[0].clips.length === 2 && ${DOC}.tracks[0].clips[1].from === 30`);
+    await a.whenSettled();
+    await undo(a);
+    await a.waitFor(`${DOC}.tracks[0].clips.length === 3 && ${DOC}.tracks[0].clips[2].from === 60`);
+    await a.whenSettled();
+    // Q: b loses its first 10 frames and keeps its place; c follows
+    await frame(a, 40);
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    press(a, "Q");
+    await a.waitFor(
+      `${DOC}.tracks[0].clips[1].from === 30 && ${DOC}.tracks[0].clips[1].duration === 20 && ${DOC}.tracks[0].clips[2].from === 50`,
+    );
+    await a.whenSettled();
+    await undo(a);
+    await a.waitFor(
+      `${DOC}.tracks[0].clips[1].duration === 30 && ${DOC}.tracks[0].clips[2].from === 60`,
+    );
+  });
+});
+
+describe("a ripple a lock refuses (I3)", () => {
+  it("Shift+Delete whose follower sits on a locked track: one toast naming the lock, no entry", async () => {
+    const dir = project(LOCKED);
+    const a = await openTimeline(dir);
+    await a.whenSettled();
+    const before = readFileSync(join(dir, "project.json"), "utf8");
+    const n0 = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    press(a, "Delete", ["shift"]);
+    await a.waitFor(`${BAD_TOASTS}.length > 0`);
+    await a.whenSettled();
+    const toasts = (await a.ui(BAD_TOASTS)) as string[];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/track “Held” is locked/);
+    expect(toasts[0]).toMatch(/Turn off “Lock Track” on “Held”/);
+    expect(toasts[0]).not.toMatch(/See Output/);
+    // refused whole: b still there, nothing moved, no entry, the file untouched
+    expect(await a.ui(`${DOC}.tracks[0].clips.map((c) => c.id + c.from).join()`)).toBe(
+      "a0,b30,c60",
+    );
+    expect(await a.ui(ENTRIES)).toBe(n0);
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("edit points", () => {
+  it("a focused Output log keeps ArrowDown: it scrolls, the playhead stays (I1)", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await frame(a, 0);
+    await a.ui(
+      "(Array.from({ length: 120 }, (_, i) => window.__kineticTest.appendOutput('line ' + i)), 0)",
+    );
+    await a.ui("window.__kineticLayout.showPanel('output'), 0");
+    const log = "document.querySelector('.k-output-scroll')";
+    await a.waitFor(`!!${log} && ${log}.scrollHeight > ${log}.clientHeight`, {
+      label: "the Output log scrolls",
+    });
+    await a.ui(`(${log}.scrollTop = 0, ${log}.focus(), 0)`);
+    await a.waitFor(`document.activeElement === ${log} && ${log}.scrollTop === 0`);
+    press(a, "ArrowDown");
+    await a.waitFor(`${log}.scrollTop > 0`, { label: "ArrowDown scrolled the log" });
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(0);
+  });
+
+  it("ArrowDown and ArrowUp walk the clip edges on every track", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await frame(a, 0);
+    const walk: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const before = (await a.ui(`${STORE}.playback.frame`)) as number;
+      press(a, "ArrowDown");
+      await a.waitFor(`${STORE}.playback.frame !== ${before}`);
+      walk.push((await a.ui(`${STORE}.playback.frame`)) as number);
+    }
+    expect(walk).toEqual([30, 60, 70, 80]);
+    press(a, "ArrowUp");
+    await a.waitFor(`${STORE}.playback.frame === 70`);
+  });
+});
+
+describe("the play range", () => {
+  it("I and O set it in .kinetic/prefs.json, project.json untouched, and both rulers show it", async () => {
+    const dir = project(PROJECT);
+    const a = await openTimeline(dir);
+    await a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.preview.scrubBar.show", true).then(() => 0)`,
+    );
+    await a.whenSettled();
+    const before = readFileSync(join(dir, "project.json"), "utf8");
+    await frame(a, 20);
+    press(a, "I");
+    await frame(a, 50);
+    press(a, "O");
+    await a.waitFor(
+      `JSON.stringify(window.__kineticTest.settings.getValue(${JSON.stringify(RANGE)})) === '{"in":20,"out":50}'`,
+    );
+    // the brackets, on both rulers
+    await a.waitFor(
+      `document.querySelectorAll('[role="slider"][aria-label="In Point"]').length === 2`,
+    );
+    await frame(a, 35); // the playhead away from the brackets
+    await a.settle();
+    // each bracket's pointer target is at least 24 × 24 px (WCAG 2.5.8): the kit's grab area
+    // reaches past the drawn bracket; probed at the target's edges, not its drawn box
+    const hits =
+      (await a.ui(`[...document.querySelectorAll('${TL} [role="slider"][aria-label$="Point"]')].map((h) => {
+      const r = h.getBoundingClientRect();
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      const on = (x, y) => { const at = document.elementFromPoint(x, y); return at === h || h.contains(at); };
+      let left = 0; while (on(cx - left - 1, cy) && left < 40) left++;
+      let right = 0; while (on(cx + right + 1, cy) && right < 40) right++;
+      let up = 0; while (on(cx, cy - up - 1) && up < 40) up++;
+      let down = 0; while (on(cx, cy + down + 1) && down < 40) down++;
+      return { w: left + right + 1, h: up + down + 1 };
+    })`)) as { w: number; h: number }[];
+    expect(hits).toHaveLength(2);
+    for (const hit of hits) {
+      expect(hit.w).toBeGreaterThanOrEqual(24);
+      expect(hit.h).toBeGreaterThanOrEqual(24);
+    }
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
+      [RANGE]: { in: 20, out: 50 },
+    });
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+    if (SHOTS) {
+      await frame(a, 35);
+      await a.settle();
+      writeFileSync(
+        join(SHOTS, "play-range-timeline.png"),
+        await a.capture(await rect_(a, `${TL} .k-tl-top`)),
+      );
+      writeFileSync(
+        join(SHOTS, "play-range-preview.png"),
+        await a.capture(await rect_(a, "[data-scrub]")),
+      );
+    }
+    // Alt+X clears it: no brackets
+    press(a, "X", ["alt"]);
+    await a.waitFor(`document.querySelectorAll('[aria-label="In Point"]').length === 0`);
+  });
+
+  it("plays inside it: Loop wraps there, and without Loop it stops at the out point", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await a.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(RANGE)}, { in: 10, out: 25 }).then(() => 0)`,
+    );
+    // from outside the range, Play starts at its in point; looping, it never leaves it
+    await frame(a, 70);
+    await a.ui(`${STORE}.setLoop(true)`);
+    // every frame playback shows, kept in the page until it has wrapped twice
+    await a.ui(`(() => {
+      const seen = (window.__rangeSeen = []);
+      window.__rangeOff = window.__kineticPreview.store.subscribe((s) => {
+        if (s.playback.playing) seen.push(s.playback.frame);
+      });
+      return 0;
+    })()`);
+    press(a, "Space");
+    await a.waitFor(
+      "window.__rangeSeen.filter((f, i, all) => i > 0 && f < all[i - 1]).length >= 2",
+      { label: "playback wrapped twice" },
+    );
+    press(a, "Space");
+    const seen = (await a.ui("(window.__rangeOff(), window.__rangeSeen)")) as number[];
+    expect(seen[0]).toBe(10);
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(10);
+    expect(Math.max(...seen)).toBeLessThanOrEqual(25);
+    // not looping: it ends on the out point
+    await a.ui(`${STORE}.setLoop(false)`);
+    await frame(a, 12);
+    press(a, "Space");
+    await a.waitFor(`!${STORE}.playback.playing && ${STORE}.playback.frame === 25`, {
+      label: "stopped at the out point",
+    });
+  });
+});

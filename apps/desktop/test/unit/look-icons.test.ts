@@ -24,7 +24,12 @@ import {
 
 /** Opt-outs: `"<path>: <source line>"`: reason. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
+  'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">':
+    "Interactive transform geometry projected into the viewport in CSS pixels",
   "panels/preview/SafeZones.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
+  "look/kit/TimelineClip.tsx: <svg": "an audio clip's waveform, drawn from its sound, not an icon",
+  'look/kit/TimelineClip.tsx: <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />':
+    "the waveform's centre line, part of that drawing",
 };
 
 const ICONS = join(UI_DIR, "look", "icons.tsx");
@@ -246,8 +251,19 @@ describe("icon guard", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    expect(Object.keys(OPT_OUTS)).toEqual(["panels/preview/SafeZones.tsx: <svg"]);
+    expect(Object.keys(OPT_OUTS)).toEqual([
+      'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">',
+      "panels/preview/SafeZones.tsx: <svg",
+      "look/kit/TimelineClip.tsx: <svg",
+      'look/kit/TimelineClip.tsx: <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />',
+    ]);
+    expect(
+      OPT_OUTS[
+        'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">'
+      ],
+    ).toMatch(/transform geometry/);
     expect(OPT_OUTS["panels/preview/SafeZones.tsx: <svg"]).toMatch(/safe area/);
+    expect(OPT_OUTS["look/kit/TimelineClip.tsx: <svg"]).toMatch(/waveform/);
   });
 
   it("catches SVG drawn in every form", () => {

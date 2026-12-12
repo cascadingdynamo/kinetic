@@ -97,9 +97,13 @@ export { ImpureCallError, withSandbox } from "./sandbox.js";
 export {
   applyTransform,
   defaultTransform,
+  inverseTransformMatrix,
   TRANSFORM_KEYS,
   type Transform,
   type TransformKey,
+  type TransformMatrix,
+  transformMatrix,
+  transformPoint,
 } from "./transform.js";
 export {
   isUnitWord,

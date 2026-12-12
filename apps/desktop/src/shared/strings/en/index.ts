@@ -11,6 +11,7 @@ import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
 import { historyRewind } from "./history-rewind.js";
 import { inspector } from "./inspector.js";
+import { kit } from "./kit.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { newProject } from "./new-project.js";
@@ -22,6 +23,8 @@ import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
+import { timelineClips } from "./timeline-clips.js";
+import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
 import { videoSettings } from "./video-settings.js";
 
@@ -44,6 +47,7 @@ export const areas = {
   "safe-zones": safeZones,
   layout: layout,
   "output-checks": outputChecks,
+  kit: kit,
   "checks-view": checksView,
   "check-titles": checkTitles,
   "new-project": newProject,
@@ -55,6 +59,8 @@ export const areas = {
   "engine-modifiers": engineModifiers,
   history: history,
   timeline: timeline,
+  "timeline-clips": timelineClips,
+  "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
   "history-rewind": historyRewind,
 } as const;
@@ -78,6 +84,7 @@ export const en = {
   ...safeZones,
   ...layout,
   ...outputChecks,
+  ...kit,
   ...checksView,
   ...checkTitles,
   ...newProject,
@@ -89,6 +96,8 @@ export const en = {
   ...engineModifiers,
   ...history,
   ...timeline,
+  ...timelineClips,
+  ...timelineKeys,
   ...historyConflict,
   ...historyRewind,
 } as const;

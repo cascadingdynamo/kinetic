@@ -335,6 +335,16 @@ describe("read-without-settled", () => {
 });
 
 describe("poll-file", () => {
+  it.each(["readdirSync", "readdir", "existsSync", "exists", "stat", "lstatSync"])(
+    "finds %s in a polling helper",
+    (read) => {
+      const s = src(
+        `const files = () => ${read}(path);`,
+        "await vi.waitFor(() => expect(files()).toBeTruthy());",
+      );
+      expect(found(s, INTEGRATION)).toEqual([{ line: 2, rule: "poll-file" }]);
+    },
+  );
   it("finds a wait that polls a file for a value (#110 case 4)", () => {
     const s = src(
       "await second.whenSettled();",
@@ -393,7 +403,10 @@ describe("poll-file in unit tests", () => {
       "  await expect.poll(() => existsSync(f)).toBe(true);",
       "});",
     );
-    expect(found(s, UNIT)).toEqual([{ line: 3, rule: "poll-file" }]);
+    expect(found(s, UNIT)).toEqual([
+      { line: 3, rule: "poll-file" },
+      { line: 4, rule: "poll-file" },
+    ]);
   });
 });
 

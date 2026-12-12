@@ -20,9 +20,8 @@ import { FoldHeader } from "../../look/kit/FoldHeader.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu } from "../../look/kit/Menu.js";
 import { Quiet } from "../../look/kit/Quiet.js";
-import { Toggle } from "../../look/kit/Toggle.js";
+import { SectionSwitch } from "../../look/kit/SectionSwitch.js";
 import type { Text } from "../../look/kit/text.js";
-import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { modifierWords } from "../../prop-words.js";
 import { type MenuAt, type RowContext, under, ValueRows } from "./fields.js";
 import { inspectorFolds } from "./fold-memory.js";
@@ -47,22 +46,22 @@ const blockFoldKey = (clip: string, id: string) =>
 type At = MenuAt;
 
 function ModifierBlock({
-  clip,
+  source,
   m,
   section,
   list,
   ctx,
   kinds,
 }: {
-  clip: string;
+  source: RowContext["clips"][number]["clip"];
   m: ListedModifier;
   section: ApiSection | undefined;
   list: readonly ListedModifier[];
   ctx: RowContext;
   kinds: readonly string[];
 }) {
+  const clip = source.id;
   const bodyId = useId();
-  const nameId = useId();
   const [menu, setMenu] = useMenuFor<At>(clipsOwner(ctx.clips));
   const kind = modifierFoldKey(m.type);
   const key = blockFoldKey(clip, m.id);
@@ -72,10 +71,9 @@ function ModifierBlock({
   const down = moveCall(clip, list, m.id, 1);
   const extra = (
     <>
-      <VisuallyHidden id={nameId}>{title}</VisuallyHidden>
-      <Toggle
-        label={title as unknown as Text<"label">}
-        labelledBy={nameId}
+      <SectionSwitch
+        title={title}
+        tip={t("inspector.modifier.onOff.tip", { name: title })}
         checked={m.enabled}
         onChange={(on) => commitCalls([enableCall(clip, m.id, on)])}
       />
@@ -130,7 +128,8 @@ function ModifierBlock({
             },
             {
               label: t("inspector.modifier.reset"),
-              onSelect: () => commitCalls(resetCalls(clip, section?.fields ?? [])),
+              onSelect: () =>
+                commitCalls(resetCalls(source, section?.fields ?? [], ctx.playhead())),
             },
             {
               label: t("inspector.modifier.remove"),
@@ -166,7 +165,7 @@ export function ModifiersBody({
       {list.map((m) => (
         <ModifierBlock
           key={m.id}
-          clip={clip}
+          source={only.clip}
           m={m}
           section={sections.find((s) => s.id === m.id)}
           list={list}

@@ -15,18 +15,17 @@
  * and hit. A clip that starts left of the view keeps its name at the view's left edge (`nameX`),
  * so a zoomed-in Timeline still says what each clip is.
  */
+
 import type { ClipLabel } from "@kinetic/project";
+import { keySchema } from "../../editing/key-schema.js";
+import { keyShape } from "../../editing/keyframes.js";
+import { KEY_ROW_HEIGHT } from "../../look/kit/timeline-geometry.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
-import { type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
-import { type TimelineModel, visibleClips } from "./model/model.js";
+import { keyX, type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
+import { groupOf, preferStackKey, type TimelineModel, visibleClips } from "./model/model.js";
+import { WAVE_COLUMN_PX } from "./waveform/peaks.js";
 
-/**
- * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
- * expanded, the diamonds' centre 24 px into the lane, under the name (`--k-tlclip-keys-top` and
- * the clip's inset put them there: 3 + 15 + half of 12).
- */
-export const TIMELINE_DIMS: LaneDims = { laneHeight: 34, rowHeight: 20, keyRow: 24 };
 /** Drawn around the box on every side, so a small scroll or pan shows what is already there. */
 export const OVERSCAN_PX = 64;
 /** The narrowest a clip is drawn. */
@@ -34,8 +33,22 @@ export const MIN_CLIP_PX = 2;
 /** Half a diamond (`--k-icon-xs`): a diamond's centre stays this far inside its clip, so one on a
     clip's first or last frame shows whole and doesn't meet the next clip's. */
 export const KEY_HALF_PX = 6;
+/**
+ * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a row per value when a clip is
+ * expanded, the diamonds' centre 24 px into the lane, under the name (`--k-tlclip-keys-top` and
+ * the clip's inset put them there: 3 + 15 + half of 12).
+ */
+export const TIMELINE_DIMS: LaneDims = {
+  laneHeight: 34,
+  rowHeight: KEY_ROW_HEIGHT,
+  keyRow: 24,
+  keyInset: KEY_HALF_PX,
+};
 
 export interface DrawnKey {
+  readonly id: string;
+  readonly shape: ReturnType<typeof keyShape>;
+  readonly selected: boolean;
   readonly frame: number;
   /** From the drawn clip's left edge. */
   readonly x: number;
@@ -50,6 +63,13 @@ export interface DrawnClip {
   readonly end: number;
   readonly label?: ClipLabel;
   readonly enabled: boolean;
+  /** In a group (it selects and moves with the group's other clips). */
+  readonly grouped: boolean;
+  /** Its group's id, while the group has two or more clips (pointing at it rings the others). */
+  readonly group?: string;
+  /** An audio clip's sound (Task 39): its asset, and the content frames (fractional: drawing
+      only) its drawn box shows, from its left to its right. */
+  readonly sound?: { readonly asset: string; readonly from: number; readonly to: number };
   readonly selected: boolean;
   /** On a locked track. */
   readonly locked: boolean;
@@ -60,8 +80,9 @@ export interface DrawnClip {
   readonly top: number;
   /** How far right of its left edge its name sits: 0, or as far as the view's left edge. */
   readonly nameX: number;
-  /** Its clip row's diamonds, one per frame that has keys, inside what is drawn. */
+  /** Its clip row’s marks, one per drawn centre. */
   readonly keys: readonly DrawnKey[];
+  readonly keyRows: readonly (readonly DrawnKey[])[];
 }
 
 export interface DrawnLane {
@@ -93,7 +114,11 @@ export interface SceneInput {
   scrollTop: number;
   viewHeight: number;
   selected: ReadonlySet<string>;
+  selectedKeys?: ReadonlySet<string>;
+  schema?: ReturnType<typeof keySchema>;
 }
+
+const builtins = keySchema(null);
 
 export function timelineScene(o: SceneInput): Scene {
   const { model, layout, view } = o;
@@ -131,22 +156,35 @@ export function timelineScene(o: SceneInput): Scene {
     const x1 = x0 + framesPx(view, c.end - c.from);
     if (x1 <= left || x0 >= right) continue;
     let x = Math.max(x0, left);
+    // Overscan up to one extra column, anchoring the wave to absolute clip pixels.
+    if (c.sound && x > x0) x = x0 + Math.floor((x - x0) / WAVE_COLUMN_PX) * WAVE_COLUMN_PX;
     let w = Math.min(x1, right) - x;
     if (w < MIN_CLIP_PX) {
       x -= (MIN_CLIP_PX - w) / 2;
       w = MIN_CLIP_PX;
     }
     const keys: DrawnKey[] = [];
+    const keyRows: DrawnKey[][] = layout.expanded.has(c.id) ? c.rows.map(() => []) : [];
+    const schema = o.schema ?? builtins;
+    const discrete = c.rows.map((path) => schema(c.source, path) === "discrete");
     for (const k of c.keys) {
-      if (keys.at(-1)?.frame === k.frame) continue;
       const kx = frameX(view, k.frame) - x;
       if (kx < 0 || kx > w) continue;
-      // inside the clip (a clip narrower than a diamond: its middle)
-      const inside =
-        w < 2 * KEY_HALF_PX ? w / 2 : Math.min(Math.max(kx, KEY_HALF_PX), w - KEY_HALF_PX);
-      keys.push({ frame: k.frame, x: inside });
+      const mark: DrawnKey = {
+        id: k.id,
+        frame: k.frame,
+        x: keyX(kx, w, TIMELINE_DIMS),
+        shape: keyShape(k.easing, discrete[k.row] === true),
+        selected: o.selectedKeys?.has(k.id) === true,
+      };
+      // Different frames can share a centre near the clip's inset edges.
+      addMark(keys, mark, o.selectedKeys);
+      const row = keyRows[k.row];
+      if (row) addMark(row, mark, o.selectedKeys);
     }
     const t = model.tracks[c.track];
+    // a group of one (its other clips deleted) is not called grouped
+    const grouped = groupOf(model, c.id).length > 1;
     clips.push({
       id: c.id,
       name: c.name,
@@ -155,6 +193,18 @@ export function timelineScene(o: SceneInput): Scene {
       end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
+      grouped,
+      ...(grouped && c.group !== undefined ? { group: c.group } : {}),
+      ...(c.sound
+        ? {
+            sound: {
+              asset: c.sound.asset,
+              // a clip widened to its least width shows no more than its own frames
+              from: c.sound.offset + Math.max(0, (x - x0) / framesPx(view, 1)),
+              to: c.sound.offset + Math.min(c.end - c.from, (x + w - x0) / framesPx(view, 1)),
+            },
+          }
+        : {}),
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,
@@ -162,7 +212,34 @@ export function timelineScene(o: SceneInput): Scene {
       top: layout.lanes[c.track]?.y ?? 0,
       nameX: Math.max(0, -x),
       keys,
+      keyRows,
     });
   }
   return { lanes, clips, height: layout.height };
+}
+
+function addMark(row: DrawnKey[], mark: DrawnKey, selected: ReadonlySet<string> | undefined): void {
+  const previous = row.at(-1);
+  if (previous?.x !== mark.x) row.push(mark);
+  else if (preferStackKey(previous, mark, selected)) row[row.length - 1] = mark;
+}
+
+/** The only playhead state a drawn clip needs. */
+export function playheadKeyFrame(c: DrawnClip, frame: number): number | null {
+  // Inset marks at different frames can coincide in the summary, yet
+  // remain distinct on separate expanded rows.
+  if (c.keys.some((k) => k.frame === frame)) return frame;
+  return c.keyRows.some((row) => row.some((k) => k.frame === frame)) ? frame : null;
+}
+
+/** The clips the pointer's clip `pointed` rings (owner pick, Task 37 step 0c): its group's other
+    clips, so several groups that look alike tell apart while pointed at. None for a clip in no
+    group, or no clip. */
+export function matesOf(
+  clips: readonly { readonly id: string; readonly group?: string | undefined }[],
+  pointed: string | null,
+): ReadonlySet<string> {
+  const group = pointed === null ? undefined : clips.find((c) => c.id === pointed)?.group;
+  if (group === undefined) return new Set();
+  return new Set(clips.filter((c) => c.group === group && c.id !== pointed).map((c) => c.id));
 }

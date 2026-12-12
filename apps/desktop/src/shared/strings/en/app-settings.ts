@@ -13,6 +13,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with the editor command.",
   },
+  "settings.section.codeEditor": {
+    text: "Code Editor",
+    slot: "title",
+    note: "Settings window, App tab: section for the built-in Code Editor window.",
+  },
   "settings.section.layout": {
     text: "Layout",
     slot: "title",
@@ -93,6 +98,21 @@ export const appSettings = {
     text: "Frames",
     slot: "label",
     note: "A Time Format choice: times as the frame number, like 45.",
+  },
+  "settings.codeEditor.tabPosition.title": {
+    text: "Tab Position",
+    slot: "label",
+    note: "Settings row label: which edge of the Code Editor holds open files.",
+  },
+  "settings.codeEditor.tabPosition.top": {
+    text: "Top",
+    slot: "label",
+    note: "Tab Position choice: a horizontal row of file tabs above the code.",
+  },
+  "settings.codeEditor.tabPosition.left": {
+    text: "Left",
+    slot: "label",
+    note: "Tab Position choice: a vertical strip of file tabs to the left of the code.",
   },
   "settings.layout.presets.title": {
     text: "Layout Presets",
@@ -214,6 +234,11 @@ export const appSettings = {
     text: "Also hatch areas the chosen app covers only in some states, such as a shop sticker or a taller caption.",
     slot: "description",
     note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
+  },
+  "settings.preview.playRange.title": {
+    text: "Play Range",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, the in and out points the Preview plays or loops between; listed in the settings doc, changed only with I, O, Clear Play Range and the ruler's brackets.",
   },
   "settings.timeline.solo.title": {
     text: "Soloed Tracks",

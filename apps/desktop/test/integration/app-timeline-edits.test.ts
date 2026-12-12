@@ -12,6 +12,7 @@
  * track headers before and after Hide, Lock and Solo, #55), solo-headers.png and
  * solo-status-bar.png (a soloed track: the others' plain eyes and dim names, the status bar's badge) and
  * timeline-frame0-end.png (the playhead's line at frame 0 and the project's end, #301).
+ * Task 34 also captures timeline-keys-{before,during,after,menu,more,reopened}.png.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   INPUT_WAIT_MS,
@@ -26,9 +28,11 @@ import {
   OPEN_WAIT_MS,
   press,
   slowWritesMs,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
+import { clearShot } from "./timeline-window.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -65,11 +69,11 @@ const EDITS = timelineProject([
 /** The project folder the last open() made (for an outside save). */
 let projectDir = "";
 
-async function open(): Promise<AppHarness> {
+async function open(doc = EDITS): Promise<AppHarness> {
   const dir = copyExample();
   projectDir = dir;
   dirs.push(dirname(dir));
-  writeFileSync(join(dir, "project.json"), JSON.stringify(EDITS, null, 2));
+  writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
   const a = await launchApp({ size: [1280, 800], folder: dir });
   apps.push(a);
   await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
@@ -790,5 +794,208 @@ describe("Timeline edits", () => {
     await clickOn(a, magnet);
     press(a, "Space");
     await a.waitFor(`${STORE}.playback.playing`);
+  });
+});
+
+/** Task 34. The first X key starts with a custom curve. Y moves with it only
+    when selected. The other X key must stay put, even in the drag preview. */
+describe("Timeline keyframes", () => {
+  const keyed = timelineProject([
+    {
+      id: "main",
+      name: "Main",
+      kind: "visual",
+      clips: [
+        {
+          ...rect("a", 0, 30),
+          transform: {
+            x: {
+              keyframes: [
+                {
+                  id: "startX",
+                  frame: 4,
+                  value: 120,
+                  easing: { cubicBezier: [0.1, 0.2, 0.3, 0.4] },
+                },
+                { id: "endX", frame: 21, value: 720 },
+              ],
+            },
+            y: { keyframes: [{ id: "startY", frame: 13, value: 320 }] },
+          },
+        },
+        rect("b", 60, 30),
+      ],
+    },
+    { id: "over", name: "Over", kind: "visual", clips: [rect("d", 40, 10)] },
+  ]);
+  const body = `${TL} [data-clip="a"] .k-tlclip-body`;
+  const mark = (id: string) => `${body} [data-key="${id}"]`;
+  const rowMark = (id: string) => `${TL} [data-clip="a"] .k-tlclip-row [data-key="${id}"]`;
+  const transform = `${DOC}.tracks[0].clips[0].transform`;
+  const frames = `[...${transform}.x.keyframes,...${transform}.y.keyframes].map(k=>k.frame).join()`;
+  const selected = `${STORE}.selection.keyframes.join()`;
+  const field = ".k-menu input";
+  const editing = `document.activeElement?.matches('${field}')`;
+  const buttonFocus = `document.activeElement?.matches('${body}')`;
+  const more = '[role="menuitem"][aria-haspopup="menu"]';
+  const extra = '.k-menu[aria-label="More Easing"]';
+  const shot = async (a: AppHarness, stage: string) => {
+    if (!SHOTS) return;
+    if (stage === "reopened") await clearShot(a);
+    if (stage === "menu" || stage === "more")
+      await a.waitFor(ANIMATIONS_DONE, { label: "key menu animation finished" });
+    await a.settle();
+    writeFileSync(join(SHOTS, `timeline-keys-${stage}.png`), await a.capture());
+  };
+  const ready = async () => {
+    const a = await open(keyed);
+    if (SHOTS) await clearShot(a);
+    await a.waitFor(`!!document.querySelector('${mark("startX")}')`);
+    await a.whenSettled();
+    return a;
+  };
+  it("previews just the selected rows, writes once on release and undoes the whole drag", async () => {
+    const a = await ready();
+    await clickOn(a, mark("startX"));
+    await a.waitFor(`${selected}==="startX"`);
+    await clickOn(a, `${TL} [aria-label="Show Keyframe Rows"]`);
+    await a.waitFor(`!!document.querySelector('${rowMark("startY")}')`);
+    await clickOn(a, rowMark("startY"), { modifiers: ["shift"] });
+    await a.waitFor(`${selected}==="startX,startY"`);
+    const file = join(projectDir, "project.json");
+    await a.whenSettled();
+    const before = readFileSync(file, "utf8");
+    const count = await a.ui(ENTRIES);
+    const r = await box(a, rowMark("startX"));
+    const x = r.x + r.w / 2;
+    const y = r.y + r.h / 2;
+    const delta = 3 * (await ppf(a));
+    await shot(a, "before");
+    await drag(a, [x, y], [x + delta, y], async () => {
+      await a.waitFor(`${frames}==="7,21,16"`);
+      await a.whenSettled();
+      expect(readFileSync(file, "utf8")).toBe(before);
+      expect(await a.ui(ENTRIES)).toBe(count);
+      expect((await box(a, rowMark("startX"))).x).toBeCloseTo(r.x + delta, 0);
+      await shot(a, "during");
+    });
+    await a.waitFor(`${ENTRIES}===${Number(count) + 1}`);
+    await a.whenSettled();
+    const moved = JSON.parse(readFileSync(file, "utf8")).tracks[0].clips[0].transform;
+    await shot(a, "after");
+    expect(await a.ui(frames)).toBe("7,21,16");
+    expect(moved.x.keyframes[0]).toEqual({
+      id: "startX",
+      frame: 7,
+      value: 120,
+      easing: { cubicBezier: [0.1, 0.2, 0.3, 0.4] },
+    });
+    expect(moved.y.keyframes[0]).toEqual({ id: "startY", frame: 16, value: 320 });
+    await undo(a);
+    await a.waitFor(`${frames}==="4,21,13"`);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(before));
+  });
+
+  it("opens the same menu by keyboard and pointer, restores focus and reopens with the Inspector in sync", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(4, Number(process.env.KINETIC_SLOW_IO || 0)),
+  }, async () => {
+    const a = await ready();
+    await a.ui(`document.querySelector('${body}').focus()`);
+    press(a, "Down");
+    await a.waitFor(`${selected}==="startX"`);
+    press(a, "Right", ["alt"]);
+    await a.waitFor(`${frames}==="5,21,13"`);
+    await a.whenSettled();
+    expect(await clipOf(a, 0, 0)).toMatchObject({ from: 0, duration: 30 });
+    press(a, "F10", ["shift"]);
+    await a.waitFor(editing);
+    expect(await a.ui("document.activeElement.value")).toBe("5");
+    expect(
+      await a.ui(`document.querySelector('.k-menu [aria-checked="true"]')?.textContent.trim()`),
+    ).toBe("Custom");
+    await shot(a, "menu");
+    expect(await a.ui(editing)).toBe(true);
+    press(a, "Up");
+    await a.waitFor(`document.activeElement?.matches('${more}')`);
+    press(a, "Right");
+    await a.waitFor(`document.activeElement?.matches('${extra} [role="menuitemradio"]')`);
+    expect(await a.ui(`document.querySelectorAll('${extra} [role="menuitemradio"]').length`)).toBe(
+      6,
+    );
+    await shot(a, "more");
+    // A preset has no removal action. The window shortcuts must never
+    // delete the selected clip, step playback or nudge behind the menu.
+    const playhead = await a.ui(`${STORE}.playback.frame`);
+    press(a, "Delete");
+    press(a, "Right");
+    press(a, "Right", ["alt"]);
+    await a.settle();
+    expect(await a.ui(`${DOC}.tracks[0].clips[0].id`)).toBe("a");
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(playhead);
+    expect(await a.ui(frames)).toBe("5,21,13");
+    expect(await a.ui(`document.activeElement?.matches('${extra} [role="menuitemradio"]')`)).toBe(
+      true,
+    );
+    press(a, "Left");
+    await a.waitFor(`document.activeElement?.matches('${more}')`);
+    press(a, "Escape");
+    await a.waitFor(buttonFocus);
+
+    press(a, "Down", ["shift"]);
+    await a.waitFor(`${selected}==="startX,startY"`);
+    press(a, "F10", ["shift"]);
+    await a.waitFor(editing);
+    expect(await a.ui("document.activeElement.value")).toBe("13");
+    // Moving Y to 29 would put the selected X on the other X at 21.
+    typeText(a, "29");
+    press(a, "Enter");
+    await a.waitFor(`document.activeElement?.matches('${field}[aria-invalid="true"]')`);
+    expect(await a.ui(frames)).toBe("5,21,13");
+    press(a, "A", ["control"]);
+    typeText(a, "15");
+    press(a, "Enter");
+    await a.waitFor(`${frames}==="7,21,15" && ${buttonFocus}`);
+    await a.whenSettled();
+    await clickOn(a, mark("startX"), { button: "right" });
+    await a.waitFor(editing);
+    expect(await a.ui("document.activeElement.value")).toBe("7");
+    await clickOn(a, more);
+    await a.waitFor(`!!document.querySelector('${extra} [role="menuitemradio"]')`);
+    await clickOn(a, {
+      js: `[...document.querySelectorAll('${extra} [role="menuitemradio"]')].find(b=>b.textContent.trim()==="Quadratic In")`,
+    });
+    await a.waitFor(`${transform}.x.keyframes[0].easing==="easeInQuad"`);
+    await a.whenSettled();
+    expect(await a.ui(BAD_TOASTS)).toEqual([]);
+    await a.quit();
+    apps.splice(apps.indexOf(a), 1);
+
+    const b = await launchApp({ size: [1280, 800], folder: projectDir });
+    apps.push(b);
+    await b.waitFor(`!!${STORE}.project && !!document.querySelector('${mark("startX")}')`, {
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    expect(await b.ui(frames)).toBe("7,21,15");
+    expect(await b.ui(`${transform}.x.keyframes[0]`)).toEqual({
+      id: "startX",
+      frame: 7,
+      value: 120,
+      easing: "easeInQuad",
+    });
+    expect(await b.ui(`${transform}.y.keyframes[0]`)).toEqual({
+      id: "startY",
+      frame: 15,
+      value: 320,
+    });
+    await clickOn(b, mark("startX"));
+    await b.ui(`(${STORE}.setFrame(7),0)`);
+    const diamond = `document.querySelector('[data-inspector-section="inspector.transform"] .k-insp-key[aria-label="X"] .k-keybutton-key')`;
+    await b.waitFor(`${diamond}?.dataset.state==="on-key"`);
+    expect(await b.ui(`${diamond}.getAttribute("aria-description")`)).toBe("Eased");
+    expect(
+      await b.ui(`document.querySelector('${mark("startX")} svg path').getAttribute("d")`),
+    ).toBe(await b.ui(`${diamond}.querySelector("svg path").getAttribute("d")`));
+    await shot(b, "reopened");
   });
 });

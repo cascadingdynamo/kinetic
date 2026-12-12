@@ -16,6 +16,7 @@ function disk(files: Record<string, string>) {
   const calls: CodeChange[] = [];
   /** Holds the next apply until released (a save in flight). */
   let gate: Promise<void> | undefined;
+  let queued = false;
   let refuseNext: Refusal | undefined;
   /** Refuses every write of a file until cleared (a full disk, a lock that stays). */
   let refuseAll: Refusal | undefined;
@@ -25,9 +26,11 @@ function disk(files: Record<string, string>) {
       files[file] === undefined
         ? refused("code.missing")
         : { file, text: files[file] as string, hash: hashOf(files[file] as string) },
-    apply: async (change): Promise<CodeAnswer> => {
+    apply: async (change, current): Promise<CodeAnswer> => {
       calls.push(change);
-      if (gate) await gate;
+      if (gate && queued) await gate;
+      if (current && !current()) return refused("code.changed");
+      if (gate && !queued) await gate;
       if (refuseNext) {
         const r = refuseNext;
         refuseNext = undefined;
@@ -88,7 +91,8 @@ function disk(files: Record<string, string>) {
     deps,
     calls,
     outside,
-    hold() {
+    hold(stage: "queue" | "disk" = "disk") {
+      queued = stage === "queue";
       let release = () => {};
       gate = new Promise((r) => {
         release = r;
@@ -169,7 +173,10 @@ describe("saving", () => {
     await s.open(T);
     s.typed(T, "ab");
     await s.save(T, "ab");
-    expect(apply).toHaveBeenCalledWith({ kind: "write", file: T, text: "ab", expect: "h:a" });
+    expect(apply).toHaveBeenCalledWith(
+      { kind: "write", file: T, text: "ab", expect: "h:a" },
+      expect.any(Function),
+    );
     expect(d.files[T]).toBe("ab");
     expect(s.get().tabs[0]).toMatchObject({ dirty: false, save: "saved" });
     // the next save goes on from the bytes this one wrote
@@ -332,6 +339,152 @@ describe("create, rename and delete", () => {
     expect(s.get().active).toBe(L);
     expect(await s.create(T)).toMatchObject({ refusal: { code: "code.exists" } });
     expect(s.get().tabs.map((t) => t.file)).toEqual([L]);
+  });
+
+  it.each([false, true])("an open missing target still owns its name (draft %s)", async (dirty) => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(L);
+    await s.open(T);
+    d.outside({ kind: "delete", file: L, expect: "h:b" });
+    await settle();
+    if (dirty) {
+      s.typed(L, "draft");
+      await s.save(L, "draft");
+    }
+    expect(await s.rename(T, L)).toMatchObject({ refusal: { code: "code.exists" } });
+    expect(await s.create(L)).toMatchObject({ refusal: { code: "code.exists" } });
+    expect(d.files).toEqual({ [T]: "a" });
+    expect(s.get().tabs).toMatchObject([{ file: L, text: dirty ? "draft" : "b" }, { file: T }]);
+  });
+
+  it("a delayed open cannot shadow the renamed tab while the move reaches disk", async () => {
+    const d = disk({ [T]: "a", [L]: "old" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const read = d.deps.read;
+    const gate = Promise.withResolvers<void>();
+    d.deps.read = async (file) => {
+      const result = read(file);
+      await gate.promise;
+      return result;
+    };
+    const opening = s.open(L);
+    delete d.files[L];
+    const release = d.hold();
+    const rename = s.rename(T, L);
+    await settle();
+    gate.resolve();
+    await settle();
+    release();
+    await Promise.all([opening, rename]);
+    expect(s.get().tabs).toMatchObject([{ file: L, text: "a" }]);
+  });
+
+  it("a read completed before a rename cannot reopen its old path afterwards", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    const read = d.deps.read;
+    const gate = Promise.withResolvers<void>();
+    vi.spyOn(d.deps, "read").mockImplementationOnce(async (file) => {
+      const result = read(file);
+      await gate.promise;
+      return result;
+    });
+    const opening = s.open(T);
+    await s.rename(T, L);
+    gate.resolve();
+    expect(await opening).toMatchObject({ refusal: { code: "code.missing" } });
+    expect(s.get().tabs).toEqual([]);
+  });
+
+  it("a completed rename cannot move a new project's tab", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    const rename = s.rename(T, L);
+    await settle();
+    expect(d.calls).toHaveLength(1);
+    s.reset();
+    await s.open(T);
+    release();
+    await rename;
+    expect(s.get().tabs).toMatchObject([{ file: T }]);
+  });
+
+  it("waiting for a rename must not flush the next project's draft", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    s.typed(T, "pending");
+    const rename = s.rename(T, L);
+    s.reset();
+    await s.open(L);
+    s.typed(L, "other project");
+    release();
+    await rename;
+    expect(d.files[L]).toBe("b");
+    expect(s.get().tabs).toMatchObject([{ file: L, dirty: true, text: "other project" }]);
+  });
+
+  it("a rename waiting for saves cannot move a new project's file", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const rename = s.rename(T, L);
+    s.reset();
+    d.files[T] = "other";
+    await rename;
+    expect(d.files).toEqual({ [T]: "other" });
+    expect(d.calls).toEqual([]);
+  });
+
+  it.each(["create", "rename", "remove"] as const)(
+    "a queued %s cannot cross a reset",
+    async (kind) => {
+      const d = disk({ [T]: "a" });
+      const s = createEditorSession(d.deps);
+      await s.open(T);
+      const release = d.hold("queue");
+      const operation =
+        kind === "create" ? s.create(L) : kind === "rename" ? s.rename(T, L) : s.remove(T);
+      await settle();
+      expect(d.calls).toHaveLength(1);
+      s.reset();
+      await s.open(T);
+      release();
+      await operation;
+      expect(s.get().tabs).toMatchObject([{ file: T }]);
+      expect(d.files).toEqual({ [T]: "a" });
+    },
+  );
+
+  it("a completed create cannot reopen a tab after reset", async () => {
+    const d = disk({});
+    const s = createEditorSession(d.deps);
+    const create = s.create(T);
+    s.reset();
+    await create;
+    expect(s.get().tabs).toEqual([]);
+  });
+
+  it("an outside rename keeps both drafts visible and available to copy", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    s.typed(T, "mine");
+    s.typed(L, "theirs");
+    delete d.files[L];
+    d.outside({ kind: "rename", file: T, to: L, expect: "h:a" });
+    await settle();
+    expect(s.get().tabs).toMatchObject([
+      { file: T, gone: false, text: "mine" },
+      { file: L, text: "theirs" },
+    ]);
+    expect(s.unsavedFiles()).toEqual([T, L]);
   });
 
   it("rename saves the typing first, then renames the file and its tab", async () => {

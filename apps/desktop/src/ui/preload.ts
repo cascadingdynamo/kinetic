@@ -192,6 +192,12 @@ const bridge: KineticBridge = {
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     previewSnapshot: (name) => ipcRenderer.invoke("project:previewSnapshot", name),
     restoreSnapshot: (request) => ipcRenderer.invoke("project:restoreSnapshot", request),
+
+    waveformKey: (source, owner) => ipcRenderer.invoke("project:waveformKey", source, owner),
+    audioBytes: (id, owner) => ipcRenderer.invoke("project:audioBytes", id, owner),
+    cacheRead: (name, owner) => ipcRenderer.invoke("project:cacheRead", name, owner),
+    cacheWrite: (name, bytes, owner) =>
+      ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
   code: {

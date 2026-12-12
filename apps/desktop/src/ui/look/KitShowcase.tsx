@@ -40,6 +40,7 @@ import {
   KeepOnTopIcon,
   KeyframeIcon,
   LayoutIcon,
+  LinkIcon,
   LockIcon,
   LoopIcon,
   MagnetIcon,
@@ -98,6 +99,7 @@ import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
 import { SearchField } from "./kit/SearchField.js";
 import { SectionList } from "./kit/SectionList.js";
+import { SectionSwitch } from "./kit/SectionSwitch.js";
 import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
@@ -293,9 +295,11 @@ function ViewportDemo() {
   );
 }
 
-/** Two folding section headers (the Inspector's): one open with a finding, one folded. */
+/** Folding section headers (the Inspector's): one open with a finding, one folded, and a
+    modifier's with its on/off switch (SectionSwitch). */
 function FoldDemo() {
   const [open, setOpen] = useState([true, false]);
+  const [shadowOn, setShadowOn] = useState(true);
   const toggle = (i: number) => (all: boolean) =>
     setOpen((o) => (all ? o.map(() => !o[i]) : o.map((v, j) => (j === i ? !v : v))));
   const keys = <KeyframeIcon shape="linear" mark="between" />;
@@ -326,6 +330,14 @@ function FoldDemo() {
         open={open[0] ?? true}
         onToggle={toggle(0)}
         controls="kit-fold-c"
+        extra={
+          <SectionSwitch
+            title={u("Shadow")}
+            tip={u("Shadow on: drawn on the clip")}
+            checked={shadowOn}
+            onChange={setShadowOn}
+          />
+        }
       />
     </div>
   );
@@ -893,8 +905,8 @@ export function KitShowcase({
                 selected
                 enabled
                 keys={[
-                  { frame: 0, x: 8 },
-                  { frame: 12, x: 56 },
+                  { id: "start", shape: "linear", selected: false, frame: 0, x: 8 },
+                  { id: "end", shape: "eased", selected: false, frame: 12, x: 56 },
                 ]}
                 now={12}
                 onSelect={() => {}}
@@ -908,6 +920,37 @@ export function KitShowcase({
                 y={0}
                 selected={false}
                 enabled={false}
+                grouped
+                keys={[]}
+                onSelect={() => {}}
+              />
+              {/* colour labels (Task 37): a tint of the body; off keeps it whole under the hatch.
+                  Grouped (pick B): the link badge; Outro rings as the pointed-at Logo's mate */}
+              <TimelineClip
+                id="lower-third"
+                name={u("Lower third")}
+                label={u("Lower third")}
+                x={0}
+                w={150}
+                y={34}
+                selected={false}
+                enabled
+                tint="teal"
+                keys={[{ id: "lower", shape: "linear", selected: false, frame: 4, x: 40 }]}
+                onSelect={() => {}}
+              />
+              <TimelineClip
+                id="outro"
+                name={u("Outro")}
+                label={u("Outro")}
+                x={160}
+                w={110}
+                y={34}
+                selected={false}
+                enabled={false}
+                tint="teal"
+                grouped
+                mate
                 keys={[]}
                 onSelect={() => {}}
               />
@@ -1269,6 +1312,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="SpeakerOffIcon">
             <SpeakerOffIcon />
+          </Tile>
+          <Tile name="LinkIcon">
+            <LinkIcon />
           </Tile>
           <Tile name="SoloIcon">
             <SoloIcon />

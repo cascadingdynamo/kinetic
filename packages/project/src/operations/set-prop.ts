@@ -37,7 +37,7 @@ export const setProp: Operation<SetPropPayload> = {
     summary:
       "Sets the static value of a prop, a transform key or a modifier prop of a clip. A keyframed value is changed with setKeyframe instead. Undo puts the old value back.",
     whenToUse:
-      "To set a value that doesn't change over time. For a keyframed value use setKeyframe; to switch between the two use setAnimated.",
+      "To set a value that doesn't change over time. For a keyframed value use setKeyframe (change the key at the frame, or add one there, as the Inspector does); to switch between the two use setAnimated.",
     verify: { kind: "frames", why: "Render the frames of the clip." },
     fields: {
       clip: "The id of the clip.",

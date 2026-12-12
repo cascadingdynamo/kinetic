@@ -21,6 +21,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Editor Command | `kinetic.editing.editorCommand` | machine | text, at most 400 characters | (empty) | live |  | blocked |
 | Time Format | `kinetic.editing.timeFormat` | user | one of: Seconds (`seconds`), Timecode (`timecode`), Frames (`frames`) | Seconds (`seconds`) | live |  | allowed |
 
+## Code Editor (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Tab Position | `kinetic.codeEditor.tabPosition` | user | one of: Top (`top`), Left (`left`) | Top (`top`) | live |  | allowed |
+
 ## Layout (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
@@ -33,6 +39,7 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 |---|---|---|---|---|---|---|---|
 | Show Optional Areas | `kinetic.preview.safeZones.showOptional` | user | on or off | on | live |  | allowed |
 | Chosen Safe Zones | `kinetic.preview.safeZones.lastSet` | project-local | JSON (no control in the dialog) | `null` | live |  | allowed |
+| Play Range | `kinetic.preview.playRange` | project-local | JSON (no control in the dialog) | `null` | live |  | allowed |
 | Soloed Tracks | `kinetic.timeline.solo` | project-local | JSON (no control in the dialog) | `[]` | live |  | blocked |
 | Show Time Ruler | `kinetic.preview.scrubBar.show` | user | on or off | off | live |  | allowed |
 

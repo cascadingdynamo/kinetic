@@ -276,7 +276,11 @@ export function wireScrub(w: ScrubWiring): () => void {
     throw new Error("wireScrub: a target that is no node needs keys");
   const keys: EventTarget = w.keys ?? hostWindow(w.target as Node);
   let live = true;
+  // Pointer capture routes one pointer here. Other pointers can still bubble through.
+  const owns = (e: Event) =>
+    w.pointerId === undefined || !("pointerId" in e) || e.pointerId === w.pointerId;
   const move = (e: Event) => {
+    if (!owns(e)) return;
     const p = e as PointerLike;
     if (p.buttons === 0) {
       lost();
@@ -285,7 +289,8 @@ export function wireScrub(w: ScrubWiring): () => void {
     w.scrub.move(p.clientX, p, p.clientY);
   };
   let cancelled = false;
-  const up = () => {
+  const up = (e: Event) => {
+    if (!owns(e)) return;
     finish();
     if (!w.scrub.started && !cancelled) w.onClick?.();
     w.scrub.end(); // keeps a started scrub; nothing after a cancel
@@ -296,8 +301,8 @@ export function wireScrub(w: ScrubWiring): () => void {
   };
   // Esc, a lost pointer and abort all end the drag the same way: stop listening (and give the
   // pointer back) first, then cancel, so nothing that comes after reaches the scrub.
-  const lost = () => {
-    if (!live) return;
+  const lost = (e?: Event) => {
+    if (!live || (e && !owns(e))) return;
     finish();
     cancel();
   };
