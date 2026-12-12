@@ -626,7 +626,12 @@ describe("go to frame: a narrow Preview", () => {
 
 /** Even a desktop that constrains the launch size must actually fit our widest probe. */
 async function openForResize() {
-  const a = await open([1600, 800]);
+  const a = await open([1024, 720]);
+  // Reproduce the Windows desktop and dismiss just the Compact suggestion before hit testing.
+  const hint = `[...document.querySelectorAll('.k-toast')].find(t => t.textContent.includes("Use Compact"))`;
+  await a.waitFor(`!!${hint}`, { label: "Compact suggestion" });
+  await clickOn(a, { js: `${hint}.querySelector('[aria-label="Close"]')` });
+  await a.waitFor(`!${hint}`, { label: "Compact suggestion dismissed" });
   await a.ui('window.__kineticLayout.maximize("preview")');
   await a.waitFor("document.querySelector('.k-preview').getBoundingClientRect().width >= 720", {
     label: "Preview fits 720 px",
