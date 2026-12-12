@@ -635,7 +635,7 @@ async function rename(
       field: "to",
     });
   // a link is moved by its name alone (a hard link of it would be its target on macOS)
-  const how = { link: !isLink, check: codeGuard(io, f, source) };
+  const how = { source, link: !isLink, check: codeGuard(io, f, source) };
   if (sameCodeName(c.file, c.to, ignoreCase)) {
     // only the case changes, and the names' rule says that is one file; but a case-sensitive
     // folder (made by WSL, or a case-sensitive volume) may hold both: never rename onto `to`.

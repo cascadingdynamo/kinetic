@@ -950,6 +950,29 @@ describe("48A review fixes", () => {
       else expect(existsSync(at(to))).toBe(false);
     },
   );
+  it.each(["neither", "source", "destination"])(
+    "a busy rename preserves an in-place edit when %s is replaced afterwards",
+    async (replacement) => {
+      const { file, to } = renameTitle;
+      let tries = 0;
+      const io = ioOf({
+        unlink: async (path) => {
+          if (path === at(file) && ++tries === 1) {
+            writeFileSync(path, "outside");
+            if (replacement !== "neither")
+              await replaceName(at(replacement === "source" ? file : to), "new");
+            throw fail("EBUSY");
+          }
+          await REAL_IO.unlink(path);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, renameTitle, io)).code).toBe("code.changed");
+      expect(tries).toBe(1);
+      expect(text(file)).toBe(replacement === "source" ? "new" : "outside");
+      if (replacement === "neither") expect(existsSync(at(to))).toBe(false);
+      else expect(text(to)).toBe(replacement === "destination" ? "new" : "outside");
+    },
+  );
   it.each(["outside", "export const a = 1;\n"])(
     "a busy rollback only unlinks the link it made (%j)",
     async (data) => {

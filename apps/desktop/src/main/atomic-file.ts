@@ -327,11 +327,12 @@ export async function unlinkWithRetry(
   }
 }
 
+type FileEntry = Awaited<ReturnType<FileIo["lstat"]>>;
 type CheckEntry = (path: string) => Promise<void>;
 
 /** An unlink after a wait must still name the original file. Also check the
     new hard link before trusting it or taking it back. No read access needed. */
-export function entryGuard(io: FileIo, original: Awaited<ReturnType<FileIo["lstat"]>>): CheckEntry {
+export function entryGuard(io: FileIo, original: FileEntry): CheckEntry {
   return async (path) => {
     const now = await io.lstat(path);
     if (
@@ -343,6 +344,22 @@ export function entryGuard(io: FileIo, original: Awaited<ReturnType<FileIo["lsta
     )
       throw new TargetChanged();
   };
+}
+
+/** An in-place edit changes both names. We can still remove the new name
+    if the old one keeps the edited file. Never infer identity from bytes. */
+function stillLinked(original: FileEntry, source: FileEntry, destination: FileEntry): boolean {
+  return (
+    original.dev !== undefined &&
+    !!original.ino &&
+    [original, source, destination].every(
+      (entry) =>
+        entry.isFile() &&
+        !entry.isSymbolicLink() &&
+        entry.dev === original.dev &&
+        entry.ino === original.ino,
+    )
+  );
 }
 
 /** A rename without hard links needs a fresh source and a free destination
@@ -395,6 +412,7 @@ export async function placeAtFree(
     link?: boolean;
     unlink?: (path: string) => Promise<void>;
     check?: CheckEntry;
+    source?: FileEntry;
   } = {},
 ): Promise<"placed" | "taken"> {
   try {
@@ -405,7 +423,8 @@ export async function placeAtFree(
     return renameToFree(io, from, to, o.check ?? entryGuard(io, await io.lstat(from)));
   }
   if (!o.keep) {
-    const check = o.check ?? entryGuard(io, await io.lstat(from));
+    const original = o.source ?? (await io.lstat(from));
+    const check = o.check ?? entryGuard(io, original);
     try {
       await unlinkWithRetry(io, from, async (path) => {
         await check(to);
@@ -415,7 +434,15 @@ export async function placeAtFree(
       });
     } catch (e) {
       await unlinkWithRetry(io, to, async (path) => {
-        await check(path);
+        try {
+          await check(path);
+        } catch (error) {
+          if (
+            !(error instanceof TargetChanged) ||
+            !stillLinked(original, await io.lstat(from), await io.lstat(path))
+          )
+            throw error;
+        }
         await io.unlink(path);
       }).catch(() => {});
       throw e;
