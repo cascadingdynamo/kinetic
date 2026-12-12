@@ -267,7 +267,7 @@ describe("createGate with memory: each file starts only when its test app fits",
 
 describe("serveGate: where the gate is served", () => {
   const served = async (mode: string, platform = process.platform) => {
-    const dir = mkdtempSync(join(tmpdir(), "kinetic-gate-"));
+    const dir = mkdtempSync(join(tmpdir(), "g-"));
     try {
       return await serveGate(
         { mode, decide: async () => ({ action: "go" }) },
