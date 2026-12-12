@@ -1,30 +1,17 @@
 /**
  * The Code Editor's commands (plan Task 48). Edit in Code Editor opens the window from anywhere
- * (the Code panel's pencil, the palette, the View menu) with the file the Code panel shows, else
+ * (the Code panel's pencil, the palette, the View menu) with the Code panel’s pinned file, else
  * the selected clip's component file, else as it was. The rest act in the editor window only
  * (`windows: ["code-editor"]`): Go to File (Ctrl+P), New, Rename and Delete Code File, Close File
  * (Ctrl+W) and Keep on Top.
  */
 import { t } from "../../shared/strings/index.js";
 import { commandStatesChanged, registerCommand } from "../commands/registry.js";
-import { fileOf, followedClip } from "../panels/code/follow.js";
-import { codeViewer } from "../panels/code/viewer.js";
-import { useStore } from "../store.js";
+import { codeViewerWiring } from "../panels/code/viewer.js";
 import { keepOnTop, setKeepOnTop } from "../windows/index.js";
 import { closeTab, deleteCodeFile } from "./actions.js";
 import { editorAsks } from "./asks.js";
 import { bringCodeEditor, CODE_EDITOR_WINDOW, codeEditor } from "./window.js";
-
-/** The file Edit opens: the Code panel's, else the selected clip's component file, else none. */
-async function fileToEdit(): Promise<string | null> {
-  const shown = fileOf(codeViewer.get().shows);
-  if (shown) return shown;
-  const s = useStore.getState();
-  const clip = s.project ? followedClip(s.selection, s.project.load.project) : null;
-  if (!clip) return null;
-  const at = await window.kinetic.project.locateClip({ ...clip, kind: "component" });
-  return at?.file.startsWith("components/") ? at.file : null;
-}
 
 const IN_EDITOR = [CODE_EDITOR_WINDOW];
 /** The active tab's file, when it is there to act on. */
@@ -46,7 +33,10 @@ export function registerCodeEditorCommands(): () => void {
       category: "View",
       needsProject: true,
       opens: true,
-      run: async () => bringCodeEditor(await fileToEdit()),
+      run: async () => {
+        const file = await codeViewerWiring.fileToEdit();
+        if (file !== undefined) await bringCodeEditor(file);
+      },
     }),
     registerCommand({
       id: "codeEditor.goToFile",

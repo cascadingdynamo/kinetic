@@ -68,6 +68,15 @@ beforeAll(async () => {
   temp = mkdtempSync(join(tmpdir(), "kinetic-code-viewer-"));
   proj = join(temp, "hello-short");
   copyExample(proj);
+  // Lexically first, but neither a comment nor an earlier export defines the rendered TitleSlam.
+  writeFileSync(
+    join(proj, "components", "A.ts"),
+    [
+      'import { defineComponent } from "kinetic";',
+      '// name: "BarChart"',
+      'export default defineComponent({ name: "TitleSlam", props: {}, draw() {} });',
+    ].join("\n"),
+  );
   titleText = readFileSync(join(proj, TITLE), "utf8");
   chartText = readFileSync(join(proj, CHART), "utf8");
   app = await launchApp({ size: [1280, 800], folder: proj });

@@ -5,7 +5,11 @@
 import { BUILTIN_COMPONENTS, defineComponent, p, propValueSchema } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
-import { componentTable, tableAfterLoad } from "../../src/shared/component-table.js";
+import {
+  componentFiles,
+  componentTable,
+  tableAfterLoad,
+} from "../../src/shared/component-table.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 
 const Chart = defineComponent({
@@ -54,6 +58,24 @@ const SAMPLES: unknown[] = [
 ];
 
 describe("componentTable", () => {
+  it("keeps the worker's entry file with the winning project definition", () => {
+    const info = describeComponents(registry, new Map([["Chart", "components/Chart.ts"]]));
+    expect(info.Chart?.file).toBe("components/Chart.ts");
+    const table = componentFiles(info);
+    expect(table.get("Chart")).toBe("components/Chart.ts");
+    expect(table.get("Rect")).toBeUndefined();
+    for (const file of [
+      "../outside.ts",
+      "components/lib/ease.ts",
+      "components/Chart.d.ts",
+      "components/Chart.tsx",
+    ]) {
+      expect(
+        componentFiles({ Chart: { source: "project", props: {}, file } }).get("Chart"),
+      ).toBeUndefined();
+    }
+  });
+
   it("rebuilds every prop: same kind, default, meta, and the same values accepted", () => {
     const table = componentTable(describeComponents(registry));
     expect([...table.keys()].sort()).toEqual([...registry.keys()].sort());

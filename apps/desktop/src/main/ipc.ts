@@ -834,16 +834,20 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   // The page's Preview loaded the open project: its components' prop descriptions (or null when
   // they didn't build), for the operations' component table (spec §4.1).
-  ipcMain.on("project:components", (e, dir: unknown, described: unknown) => {
-    if (!fromUi(e)) return;
-    try {
-      if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
-    } catch {
-      components.publish(dir, null);
-      return;
-    }
-    components.publish(dir, described);
-  });
+  ipcMain.on(
+    "project:components",
+    (e, dir: unknown, described: unknown, complete: unknown = true) => {
+      if (!fromUi(e)) return;
+      try {
+        if (described !== null)
+          checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
+      } catch {
+        components.publish(dir, null);
+        return;
+      }
+      components.publish(dir, described, complete === true);
+    },
+  );
   ipcMain.handle("project:missingRecents", (e) => {
     requireUi(e, "project:missingRecents");
     return missingRecentFolders(services.io ?? REAL_IO, services.settings.state.get().recent);
@@ -1049,11 +1053,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ) {
       return null;
     }
-    return findClipSource(session.dir, {
-      clipId: c.clipId,
-      component: c.component,
-      kind: c.kind,
-    });
+    return findClipSource(
+      session.dir,
+      {
+        clipId: c.clipId,
+        component: c.component,
+        kind: c.kind,
+      },
+      components.file(c.component),
+    );
   });
 
   // An undoable change to project.json (plan Tasks 10 and 18): a batch, all or nothing, one at a

@@ -3,6 +3,7 @@ import { builtinModules } from "node:module";
 import { join, relative, sep } from "node:path";
 import { componentHints, type Problem } from "@kinetic/project";
 import type { Message, Plugin } from "esbuild";
+import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 
@@ -106,7 +107,7 @@ export async function bundleComponents(
   try {
     const entries = await readdir(join(dir, "components"), { withFileTypes: true });
     files = entries
-      .filter((e) => e.isFile() && e.name.endsWith(".ts") && !e.name.endsWith(".d.ts"))
+      .filter((e) => e.isFile() && isComponentEntry(`components/${e.name}`))
       .map((e) => e.name)
       .sort();
   } catch {

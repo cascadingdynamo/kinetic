@@ -4,25 +4,22 @@
  * page publishes that worker's description of them (`project:components`), and main rebuilds the
  * table from it (`componentTable`). Null until the open project's first publish, after a publish
  * that says the components didn't build, and from every open or close on: an operation that
- * needs a project component's props then refuses with a plain reason. A write takes the table as
- * it arrives (`project:applyBatch`), the one the page ran it with, since the page sets its own copy
- * just before it publishes and its messages reach main in order (review r3 R-m3: no jump).
+ * needs a project component's props then refuses with a plain reason. In a partial build the
+ * Code tools and Live Checks can still locate the entries that did load.
  */
 
-import { type ComponentTable, componentTable } from "../shared/component-table.js";
-import type { ComponentInfo } from "../worker/describe-components.js";
-
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+import { type ComponentTable, componentFiles, publishedTable } from "../shared/component-table.js";
 
 export class PageComponentTable {
   private dir: string | undefined;
   private table: ComponentTable | null = null;
+  private files: ReadonlyMap<string, string> = new Map();
 
   /** A project opened at `dir` (undefined: none is open): no table until its page publishes. */
   open(dir: string | undefined): void {
     this.dir = dir;
     this.table = null;
+    this.files = new Map();
   }
 
   /**
@@ -30,14 +27,18 @@ export class PageComponentTable {
    * null when they didn't build. A publish for another folder is ignored; one that can't be read
    * leaves no table.
    */
-  publish(dir: unknown, components: unknown): void {
+  publish(dir: unknown, components: unknown, complete = true): void {
     if (this.dir === undefined || dir !== this.dir) return;
-    this.table = isObj(components)
-      ? componentTable(components as Record<string, ComponentInfo>)
-      : null;
+    this.files = componentFiles(components);
+    this.table = publishedTable(components, complete);
   }
 
   get(): ComponentTable | null {
     return this.table;
+  }
+
+  /** A broken sibling does not stop a loaded component being opened for repair. */
+  file(component: string): string | undefined {
+    return this.files.get(component);
   }
 }
