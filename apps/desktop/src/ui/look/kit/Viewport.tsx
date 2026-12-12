@@ -390,13 +390,15 @@ export function Viewport({
       tabIndex={focusable === "transfer" ? -1 : focusable ? 0 : undefined}
       {...(label ? { role: "group", "aria-label": label } : {})}
       onPointerDown={(e) => {
-        // A claimed drag prevents native focus. Transfer panel shortcuts before it starts.
+        // Leave ordinary clicks to the browser. Focusing before mousedown
+        // gives a pointer click a keyboard ring. Claimed drags cancel native
+        // focus, so transfer panel shortcuts explicitly for those presses.
         const active = e.currentTarget.ownerDocument.activeElement;
         const takesFocus =
           focusable === "transfer" ? active?.closest("[data-viewport]") : focusable;
-        if (takesFocus && e.button === 0 && !e.defaultPrevented && !inNoDrag(e))
-          e.currentTarget.focus({ preventScroll: true });
+        const mayFocus = takesFocus && e.button === 0 && !e.defaultPrevented && !inNoDrag(e);
         onPress?.(e);
+        if (mayFocus && e.defaultPrevented) e.currentTarget.focus({ preventScroll: true });
         view.bind.onPointerDown(e);
       }}
       onPointerMove={view.bind.onPointerMove}

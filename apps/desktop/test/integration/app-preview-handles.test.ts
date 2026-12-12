@@ -152,12 +152,27 @@ describe("Preview handles", () => {
     a.release([x + 40, y - 60]);
     await oneEdit(a);
     expect(await a.ui(`${transform}.rotation`)).toBe(30);
+    // A saved rotation can precede its bitmap. Measure the next drag only
+    // once the displayed box has actually reached the snapped angle.
+    await a.waitFor(
+      `(() => {
+      const edge = document.querySelector('${handle("box")}')?.points;
+      if (!edge?.length) return false;
+      const [left, right] = [edge.getItem(0), edge.getItem(1)];
+      return Math.abs(Math.atan2(right.y-left.y, right.x-left.x) - Math.PI/6) < 0.001;
+    })()`,
+      { label: "the rotated frame is visible" },
+    );
     await shot(a, "rotated");
     const corner = await center(a, "scale");
+    expect(await center(a, "anchor")).toEqual([x, y]);
     // raw-click: Alt must be down on the initial anchor press, before pointer capture.
     a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1, modifiers: ["alt"] });
     a.input({ type: "mouseMove", x: x + 23, y: y + 15, modifiers: ["alt", "leftbuttondown"] });
-    await a.settle();
+    await a.waitFor(`${transform}?.anchorX !== undefined`, {
+      label: "the pivot previews its move",
+    });
+    expect(await a.ui(entries)).toBe(1);
     a.release([x + 23, y + 15]);
     await a.waitFor(`${entries} === 2`);
     await a.whenSettled();
