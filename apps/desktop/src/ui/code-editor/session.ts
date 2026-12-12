@@ -12,9 +12,8 @@
  *   written). A refused save keeps the typing (the tab stays dirty, its state `failed`, the
  *   refusal's code in `refusal`), says so once (`say`) until a save of it succeeds again, and the
  *   next save tries again; so do `settled`, closing a tab and deleting its file, once each.
- * - **Another program changed the file** (`code.changed`): every save is refused until the user
- *   picks one side, `keepMine` (the typing written over the file now on the disk) or `takeDisk`
- *   (the typing dropped, the disk's text shown).
+ * - **Another program changed the file**: when outside history is available, reconcile
+ *   against the last saved text. A failed reconciliation leaves the draft for manual resolution.
  * - **Typing a save can't keep**: closing its tab or deleting its file answers `{ unsaved }` and
  *   changes nothing, unless asked with `drop` (the window asks the user first). `unsavedFiles`
  *   lists all pending or failed writes for the quit's question (Task 20's held close); `acceptLoss` stops counting
@@ -29,8 +28,10 @@
  *   save refused, waits for every save, and answers whether all typing is saved: the window's
  *   close, leaving the project and the app's ending use it.
  */
+
 import type { Refusal } from "@kinetic/project";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../shared/code-files.js";
+import { t } from "../../shared/strings/index.js";
 
 export interface EditorTab {
   /** The tab's own id: it stays when its file is renamed. */
@@ -57,9 +58,17 @@ export interface EditorState {
 export interface SessionDeps {
   read(file: string): Promise<CodeFile | { refusal: Refusal }>;
   /** A change through the shared history, by you (`applyCodeChange`). */
-  apply(change: CodeChange): Promise<CodeAnswer>;
+  apply(change: CodeChange, current?: () => boolean): Promise<CodeAnswer>;
+  merge?(base: string, typed: string, disk: string): Promise<string | null>;
+  outside?(
+    disk: CodeFile,
+    previous: string,
+    current: () => boolean,
+    recovery?: string,
+  ): Promise<boolean>;
+  notice?(file: string): void;
   /** Every code change written (`onCodeApplied`): the editor's own and the history's. */
-  onApplied(fn: (change: CodeChange) => void): () => void;
+  onApplied(fn: (change: CodeChange, restoredDraft?: string) => void): () => void;
   /** A save of `file` was refused (once until one succeeds): the window's one notice. */
   say(file: string, refusal: Refusal): void;
 }
@@ -81,6 +90,8 @@ export interface EditorSession {
   typed(file: string, text: string): void;
   /** Writes `text` to `file` (the view's save). */
   save(file: string, text: string): Promise<void>;
+  reload(): Promise<void>;
+  composing(file: string, on: boolean): void;
   /** The mounted view's flush (hands over the typing of its pause now); null when none. */
   setFlusher(fn: (() => void) | null): void;
   /** Flushes, saves each refused tab once more, waits for every save; true when no typing is
@@ -96,14 +107,14 @@ export interface EditorSession {
   /** Another program changed the file: drops the typing and shows the disk's text. */
   takeDisk(file: string): Promise<Done>;
   /** Calls `fn(file, text)` when the history put a new text in a tab (the view shows it). */
-  onShown(fn: (file: string, text: string) => void): () => void;
+  onShown(fn: (file: string, text: string, recovery?: boolean) => void): () => void;
   create(file: string): Promise<Done>;
   rename(file: string, to: string): Promise<Done>;
   /** Deletes the file (its typing saved first); typing a refused save holds keeps it (`unsaved`)
       unless `drop`. */
   remove(file: string, opts?: { drop?: boolean }): Promise<Done | Unsaved>;
-  /** Closes every tab, saving nothing (the window closed, another project). */
-  reset(): void;
+  /** Closing just the window leaves the project's Undo recoveries available. */
+  reset(options?: { keepRecoveries?: boolean }): void;
 }
 
 /** What a tab holds beyond what it shows. */
@@ -117,20 +128,38 @@ interface Held extends EditorTab {
   /** The write in flight, and the text asked after it (only the latest). */
   inflight?: Promise<void>;
   next?: string;
+  composing?: boolean;
+  reload?: boolean;
+  /** Most recent bytes in history, even if the tab still has a draft
+      based on an older version (a merge write may have been refused). */
+  historyText?: string;
+  /** A merge reached disk after more typing on this draft. */
+  draftBase?: string;
   /** A refusal was said since the last save that succeeded. */
   said?: boolean;
   /** The user chose to go on without its typing (`acceptLoss`). */
-  accepted?: boolean;
+  accepted?: symbol;
 }
 
 export function createEditorSession(deps: SessionDeps): EditorSession {
   let tabs: Held[] = [];
+  // The only copy of a displaced draft can be the project's Undo entry.
+  // Keep its quit hold even after the tab or the editor window closes.
+  const recoveries = new Set<{ file: string; text: string; accepted?: symbol }>();
+  function recovered(file: string, text?: string) {
+    for (const r of recoveries) {
+      if (r.file === file && (text === undefined || r.text === text)) recoveries.delete(r);
+    }
+  }
+  function moveRecoveries(file: string, to: string) {
+    for (const r of recoveries) if (r.file === file) r.file = to;
+  }
   let active: string | null = null;
   let state: EditorState = { tabs: [], active: null };
   let flusher: (() => void) | null = null;
   let nextId = 1;
   const listeners = new Set<() => void>();
-  const shownListeners = new Set<(file: string, text: string) => void>();
+  const shownListeners = new Set<(file: string, text: string, recovery?: boolean) => void>();
   /** The changes this session asked for (its own saves are not read back). */
   const mine = new WeakSet<CodeChange>();
   /** Bumped by `reset`: answers from before it are dropped. */
@@ -152,13 +181,15 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     for (const fn of [...listeners]) fn();
   };
   const tabOf = (file: string) => tabs.find((t) => t.file === file);
-  const apply = (change: CodeChange) => {
+  const apply = (change: CodeChange, current?: () => boolean) => {
     mine.add(change);
-    return deps.apply(change);
+    return current && deps.outside ? deps.apply(change, current) : deps.apply(change);
   };
 
   /** A write succeeded or a fresh disk read confirmed these bytes. */
   function saved(tab: Held, text: string, hash: string) {
+    delete tab.draftBase;
+    delete tab.historyText;
     tab.hash = hash;
     tab.saved = text;
     tab.save = "saved";
@@ -170,61 +201,224 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   // Hold quit from the first keystroke. Waiting for a refusal leaves a gap while
   // the save timer or the first write is still pending (#345).
-  const holdsQuit = (tab: Held) => (tab.dirty || tab.save === "saving") && !tab.accepted;
+  const holdsQuit = (tab: Held) =>
+    (tab.dirty || tab.composing || tab.save === "saving") && !tab.accepted;
+
+  function failed(tab: Held, refusal: Refusal) {
+    tab.save = "failed";
+    tab.dirty = tab.text !== tab.saved || tab.draftBase !== undefined;
+    tab.refusal = refusal.code;
+    if (!tab.said) {
+      tab.said = true;
+      deps.say(tab.file, refusal);
+    }
+    changed();
+  }
+
+  /** The watcher and an expect mismatch enter the same per-tab queue. Do not
+      publish a disk read until history has verified the bytes and, for an
+      overlap, guaranteed an Undo of precisely the typing we would replace. */
+  async function reconcile(tab: Held) {
+    const { outside, merge } = deps;
+    const { file, revision, hash, text, saved: previous } = tab;
+    if (!outside || !merge || previous === undefined) return;
+    const current = () =>
+      tabOf(file) === tab &&
+      tab.hash === hash &&
+      tab.revision === revision &&
+      !tab.composing &&
+      !tab.reload;
+    const stale = () => {
+      if (current()) return false;
+      if (tabOf(file) === tab) tab.reload = true;
+      return true;
+    };
+    try {
+      const disk = await deps.read(file);
+      if (stale()) return;
+      if ("refusal" in disk) {
+        if (!tab.dirty && disk.refusal.code === "code.missing") tab.gone = true;
+        if (tab.dirty) failed(tab, disk.refusal);
+        else changed();
+        return;
+      }
+      if (disk.file !== file) return;
+      if (disk.text === previous && tab.historyText === undefined) {
+        if (tab.gone || disk.hash !== hash) {
+          tab.gone = false;
+          tab.hash = disk.hash;
+          changed();
+        }
+        return;
+      }
+
+      // While our merge write was on its way to disk, new typing was
+      // still relative to the draft, not to the combined text.
+      const base = tab.draftBase ?? previous;
+      const recorded = tab.historyText ?? previous;
+      const merged =
+        text === base || text === disk.text ? disk.text : await merge(base, text, disk.text);
+      if (stale()) return;
+      if (disk.text !== recorded || merged === null) {
+        const observed = tab.historyText;
+        const ok = await outside(disk, recorded, current, merged === null ? text : undefined);
+        // The entry may already be committed even if typing or another
+        // watcher event superseded this attempt on its way back.
+        if (ok && tabOf(file) === tab && tab.hash === hash && tab.historyText === observed)
+          tab.historyText = disk.text;
+        if (stale()) return;
+        if (!ok) {
+          if (tab.dirty)
+            failed(tab, { code: "code.changed", message: t("codeEditor.reload.changed") });
+          return;
+        }
+      }
+
+      let result = disk;
+      if (merged !== null && merged !== disk.text) {
+        const r = await apply({ kind: "write", file, text: merged, expect: disk.hash }, current);
+        if ("refusal" in r) {
+          if (stale()) return;
+          // Retry a lost race once per distinct disk version. A persistent
+          // refusal on the same version leaves the draft for manual retry.
+          if (r.refusal.code === "code.changed" && recorded !== disk.text) tab.reload = true;
+          else failed(tab, r.refusal);
+          return;
+        }
+        if (tabOf(file) !== tab || tab.hash !== hash) return;
+        recovered(file);
+        result = { file, text: merged, hash: r.hash ?? disk.hash };
+        if (tab.revision !== revision) {
+          tab.historyText = merged;
+          tab.draftBase = text;
+          tab.dirty = true;
+          tab.reload = true;
+          changed();
+          return;
+        }
+      }
+      recovered(file, result.text);
+      if (merged === null) {
+        recoveries.add({ file, text, ...(tab.accepted ? { accepted: tab.accepted } : {}) });
+      }
+      delete tab.next;
+      tab.text = result.text;
+      saved(tab, result.text, result.hash);
+      changed();
+      if (text !== result.text) {
+        for (const fn of [...shownListeners]) {
+          if (merged === null) fn(file, result.text, true);
+          else fn(file, result.text);
+        }
+        if (merged === null) deps.notice?.(file);
+      }
+    } catch {
+      if (!stale() && tab.dirty)
+        failed(tab, { code: "code.io", message: t("codeEditor.reload.failed") });
+    }
+  }
 
   /** Writes the tab's latest asked text, one write at a time. */
   async function drain(tab: Held, mark: number): Promise<void> {
-    while (tab.next !== undefined && mark === epoch && tabs.includes(tab)) {
+    while (mark === epoch && tabs.includes(tab) && !tab.composing) {
+      if (tab.reload) {
+        delete tab.reload;
+        await reconcile(tab);
+        continue;
+      }
       const text = tab.next;
+      if (text === undefined) return;
       delete tab.next;
+      if (tab.historyText !== undefined) {
+        tab.reload = true;
+        continue;
+      }
       if (text === tab.saved) {
         tab.dirty = tab.text !== tab.saved;
         if (tab.save === "saving") tab.save = "saved";
         changed();
         continue;
       }
-      // The ending retries even a draft the user agreed to lose. A refusal
-      // of that same retry must not cancel their quit. New typing clears
-      // acceptance immediately, including while this write is in flight.
+      // Only a retry started after explicit discard can retain that decision.
       const retryAfterDiscard = tab.accepted;
       tab.save = "saving";
       changed();
-      const r = await apply({ kind: "write", file: tab.file, text, expect: tab.hash });
-      if (mark !== epoch) return;
+      const { file, hash } = tab;
+      const current = () => tabOf(file) === tab && tab.hash === hash && !tab.composing;
+      const r = await apply({ kind: "write", file, text, expect: hash }, current);
+      if (tabOf(file) !== tab || tab.hash !== hash) return;
       if ("refusal" in r) {
-        tab.save = "failed";
-        tab.dirty = tab.text !== tab.saved;
-        tab.refusal = r.refusal.code;
-        if (!retryAfterDiscard) tab.accepted = false;
-        if (!tab.said) {
-          tab.said = true;
-          deps.say(tab.file, r.refusal);
-        }
+        if (!retryAfterDiscard) delete tab.accepted;
+        if (
+          r.refusal.code === "code.changed" &&
+          deps.merge &&
+          deps.outside &&
+          tab.saved !== undefined
+        ) {
+          tab.save = "failed";
+          tab.refusal = r.refusal.code;
+          tab.reload = true;
+          changed();
+        } else failed(tab, r.refusal);
       } else {
+        recovered(file);
         saved(tab, text, r.hash ?? tab.hash);
+        changed();
       }
-      changed();
     }
+  }
+
+  function run(tab: Held): Promise<void> {
+    if (tab.inflight) return tab.inflight;
+    if (tab.composing || !tabs.includes(tab)) return Promise.resolve();
+    // A subscriber can request a reload synchronously as a save starts.
+    // Install the queue before either the subscriber or the writer runs.
+    const work = Promise.withResolvers<void>();
+    tab.inflight = work.promise;
+    const mark = epoch;
+    async function finish() {
+      try {
+        do {
+          await drain(tab, mark);
+          // Another request can arrive between drain returning and this continuation.
+        } while (
+          mark === epoch &&
+          tabs.includes(tab) &&
+          !tab.composing &&
+          (tab.reload || tab.next !== undefined)
+        );
+        work.resolve();
+      } catch (error) {
+        work.reject(error);
+      } finally {
+        delete tab.inflight;
+      }
+    }
+    void finish();
+    return work.promise;
   }
 
   function save(file: string, text: string): Promise<void> {
     const tab = tabOf(file);
     if (!tab) return Promise.resolve();
     tab.next = text;
-    if (!tab.inflight) {
-      const run = drain(tab, epoch).finally(() => {
-        if (tab.inflight === run) delete tab.inflight;
-      });
-      tab.inflight = run;
-    }
-    return tab.inflight;
+    return run(tab);
   }
 
   /** Reads `file` again into its tab (the history changed it). */
   async function reread(file: string, mark: number): Promise<void> {
-    const r = await deps.read(file);
     const tab = tabOf(file);
-    if (!tab || mark !== epoch) return;
+    if (!tab) return;
+    const { hash, revision } = tab;
+    const r = await deps.read(file);
+    if (
+      tabOf(file) !== tab ||
+      mark !== epoch ||
+      tab.hash !== hash ||
+      tab.revision !== revision ||
+      tab.composing
+    )
+      return;
     if ("refusal" in r) {
       if (r.refusal.code === "code.missing") {
         tab.gone = true;
@@ -242,20 +436,35 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     for (const fn of [...shownListeners]) fn(file, r.text);
   }
 
-  deps.onApplied((change) => {
+  deps.onApplied((change, restoredDraft) => {
     if (mine.has(change)) return;
-    const mark = epoch;
+    if (restoredDraft !== undefined) {
+      recovered(change.file, restoredDraft);
+      recoveries.add({ file: change.file, text: restoredDraft });
+    }
+    if ("text" in change && recoveries.size) {
+      recovered(change.file, change.text);
+      changed();
+    }
     if (change.kind === "rename") {
+      moveRecoveries(change.file, change.to);
+      changed();
       const tab = tabOf(change.file);
       if (tab && !tabOf(change.to)) {
         tab.file = change.to;
         if (active === change.file) active = change.to;
         changed();
       }
-      void reread(change.to, mark);
+    }
+    const tab = tabOf(change.kind === "rename" ? change.to : change.file);
+    if (!tab) return;
+    if (!deps.outside || !deps.merge || tab.saved === undefined) {
+      void reread(tab.file, epoch);
       return;
     }
-    if (tabOf(change.file)) void reread(change.file, mark);
+    if ("text" in change) tab.historyText = change.text;
+    tab.reload = true;
+    void run(tab);
   });
 
   const neighbour = (i: number) => (tabs[i] ?? tabs[i - 1])?.file ?? null;
@@ -278,7 +487,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     // retrying a refused write in a loop. The next explicit save can retry it.
     for (;;) {
       await idle(of);
-      const pending = of().filter((t) => t.dirty && t.save === "saved");
+      const pending = of().filter((t) => !t.composing && t.dirty && t.save === "saved");
       if (!pending.length) return;
       for (const t of pending) void save(t.file, t.text);
     }
@@ -306,7 +515,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       if (revision !== tab.revision) return { unsaved: true };
     } else {
       await saveNow(() => (tabs.includes(tab) ? [tab] : []));
-      if (tab.dirty && tabs.includes(tab)) return { unsaved: true };
+      if ((tab.dirty || tab.composing) && tabs.includes(tab)) return { unsaved: true };
     }
     drop(tab);
     return { closed: true };
@@ -314,7 +523,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   async function settled(): Promise<boolean> {
     await saveNow(() => tabs);
-    return tabs.every((t) => !t.dirty);
+    return tabs.every((t) => !t.dirty && !t.composing);
   }
 
   function addTab(f: CodeFile): void {
@@ -378,22 +587,49 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       if (!tab || tab.text === text) return;
       tab.text = text;
       tab.revision++;
-      tab.accepted = false;
-      tab.dirty = text !== tab.saved;
+      delete tab.accepted;
+      tab.dirty = text !== tab.saved || tab.draftBase !== undefined;
       changed();
     },
     save,
+    async reload() {
+      await Promise.all(
+        tabs.map((tab) => {
+          tab.reload = true;
+          return run(tab);
+        }),
+      );
+    },
+    composing(file, on) {
+      const tab = tabOf(file);
+      if (!tab || !!tab.composing === on) return;
+      tab.composing = on;
+      tab.revision++;
+      if (on) delete tab.accepted;
+      else if (tab.reload || tab.next !== undefined) {
+        if (tab.next !== undefined) tab.next = tab.text;
+        void run(tab);
+      }
+      changed();
+    },
     setFlusher(fn) {
       flusher = fn;
     },
     settled,
-    unsavedFiles: () => tabs.filter(holdsQuit).map((t) => t.file),
+    unsavedFiles() {
+      const files = new Set(tabs.filter(holdsQuit).map((t) => t.file));
+      for (const r of recoveries) if (!r.accepted) files.add(r.file);
+      return [...files];
+    },
     acceptLoss() {
-      const drafts = tabs.filter(holdsQuit);
-      for (const t of drafts) t.accepted = true;
+      // A final retry can turn a draft into a recovery. Follow only this
+      // quit's decision across that transition if the app carries on.
+      const decision = Symbol();
+      for (const t of tabs.filter(holdsQuit)) t.accepted = decision;
+      for (const r of recoveries) if (!r.accepted) r.accepted = decision;
       changed();
       return () => {
-        for (const t of drafts) t.accepted = false;
+        for (const t of [...tabs, ...recoveries]) if (t.accepted === decision) delete t.accepted;
         changed();
       };
     },
@@ -410,6 +646,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         return { ok: true };
       }
       // the bytes on the disk now are the ones the write replaces (one write, one entry)
+      delete tab.historyText;
+      delete tab.draftBase;
       tab.hash = r.hash;
       tab.saved = r.text;
       await save(file, tab.text);
@@ -453,13 +691,14 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       if (typeof expect !== "string") return expect;
       const r = await apply({ kind: "rename", file, to, expect });
       if ("refusal" in r) return r;
+      moveRecoveries(file, to);
       const tab = tabOf(file);
       if (tab) {
         tab.file = to;
         tab.hash = r.hash ?? tab.hash;
         if (active === file) active = to;
-        changed();
       }
+      changed();
       return { ok: true };
     },
     async remove(file, opts = {}) {
@@ -470,7 +709,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const revision = held?.revision;
       if (held && !opts.drop) {
         await saveNow(() => (tabs.includes(held) ? [held] : []));
-        if (held.dirty && tabs.includes(held)) return { unsaved: true };
+        if ((held.dirty || held.composing) && tabs.includes(held)) return { unsaved: true };
       }
       if (held && opts.drop) await idle(() => [held]);
       const disk = opts.drop ? await deps.read(file) : null;
@@ -493,7 +732,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       }
       return { ok: true };
     },
-    reset() {
+    reset(options) {
+      if (!options?.keepRecoveries) recoveries.clear();
       epoch++;
       tabs = [];
       active = null;

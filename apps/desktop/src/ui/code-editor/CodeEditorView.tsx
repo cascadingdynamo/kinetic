@@ -298,6 +298,12 @@ function CodeHost({ covered }: { covered: boolean }) {
           language: languageOf(first?.file ?? ".ts"),
           label: first?.file ?? "",
           mode: "edit",
+          onComposition: (open) => {
+            if (showing.current) codeEditor.composing(showing.current.file, open);
+          },
+          onOutsideHeld: () => {
+            void codeEditor.reload();
+          },
           onChange: (doc) => {
             if (showing.current) codeEditor.typed(showing.current.file, doc);
           },
@@ -316,8 +322,8 @@ function CodeHost({ covered }: { covered: boolean }) {
         if (!gone) setFailed(true);
       },
     );
-    const offShown = codeEditor.onShown((file, text) => {
-      if (showing.current?.file === file) view.current?.setDoc(text);
+    const offShown = codeEditor.onShown((file, text, recovery) => {
+      if (showing.current?.file === file) view.current?.setDoc(text, recovery);
     });
     return () => {
       gone = true;

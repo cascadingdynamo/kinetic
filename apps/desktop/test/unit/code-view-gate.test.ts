@@ -50,6 +50,18 @@ function rig() {
 }
 
 describe("the code view's gate", () => {
+  it("drops a pending save when the owner replaces the document and saves the next edit", () => {
+    const r = rig();
+    r.type("ab");
+    r.gate.replaced();
+    expect(r.pending()).toBe(0);
+    r.gate.flush();
+    expect(r.saves).toEqual([]);
+    r.type("abc");
+    r.pause();
+    expect(r.saves).toEqual(["abc"]);
+  });
+
   it("tells each change at once and saves after the pause, once", () => {
     const r = rig();
     r.type("ab");

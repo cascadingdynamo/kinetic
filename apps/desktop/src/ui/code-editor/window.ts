@@ -24,6 +24,7 @@ import { t, userText } from "../../shared/strings/index.js";
 import { commandStatesChanged } from "../commands/registry.js";
 import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
+import { onProjectReload } from "../project.js";
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { onWindowClosed } from "../window-scope.js";
@@ -82,7 +83,7 @@ export function registerCodeEditorWindow(): () => void {
     },
   });
   const offClosed = onWindowClosed((key) => {
-    if (key === CODE_EDITOR_WINDOW) codeEditor.reset();
+    if (key === CODE_EDITOR_WINDOW) codeEditor.reset({ keepRecoveries: true });
   });
   const offEnding = onEnding(async () => {
     if (await codeEditor.settled()) return;
@@ -100,10 +101,15 @@ export function registerCodeEditorWindow(): () => void {
   });
   const offLeaving = registerEditorSaves(codeEditor);
   // its files are the open project's: another project (or none) closes it
+  const offReload = onProjectReload(() => {
+    void codeEditor.reload();
+  });
+  let opens = useStore.getState().opens;
   let dir = useStore.getState().project?.dir ?? null;
   const offProject = useStore.subscribe((s) => {
     const now = s.project?.dir ?? null;
-    if (now === dir) return;
+    if (now === dir && opens === s.opens) return;
+    opens = s.opens;
     dir = now;
     codeEditor.reset();
     if (getWindow(CODE_EDITOR_WINDOW)) void closeWindow(CODE_EDITOR_WINDOW);
@@ -113,6 +119,7 @@ export function registerCodeEditorWindow(): () => void {
   return () => {
     offWindows();
     offProject();
+    offReload();
     offLeaving();
     offEnding();
     offClosed();

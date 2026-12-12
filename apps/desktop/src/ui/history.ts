@@ -46,8 +46,8 @@
  * file. Main's code files service makes it and answers the change that undoes it; Undo and Redo
  * run those changes, and main refuses one over a file changed since (its hash), with one toast.
  * Code entries take their place among the project's writes (`codeSeq`), so Ctrl+Z walks both in
- * the order they were made. (Other programs' saves of code files, and the question when the
- * other track changed the same file, come with plan Task 26.)
+ * the order they were made. Outside saves are observations on the others track. Undo asks
+ * before taking later changes to the same files back across tracks (Task 26).
  *
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
@@ -85,7 +85,13 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
-import { type CodeAnswer, type CodeChange, NO_PROJECT_REFUSAL } from "../shared/code-files.js";
+import {
+  type CodeAnswer,
+  type CodeChange,
+  type CodeFile,
+  MAX_CODE_BYTES,
+  NO_PROJECT_REFUSAL,
+} from "../shared/code-files.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -353,7 +359,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
-const codeListeners = new Set<(change: CodeChange) => void>();
+const codeListeners = new Set<(change: CodeChange, restoredDraft?: string) => void>();
 const lockListeners = new Set<(track: string) => void>();
 const editingListeners = new Set<(e: Editing) => void>();
 let chooser: ConflictChooser = async () => false;
@@ -1256,6 +1262,7 @@ let codeAt: Pos | undefined;
 
 /** A code write's place among the writes: after every write so far. */
 function codePos(): Pos {
+  preview = undefined;
   codeAt = [clock, nextPlace()];
   return codeAt;
 }
@@ -1268,6 +1275,121 @@ const fileOf = (c: CodeChange): string => (c.kind === "rename" ? c.to : c.file);
 
 const NO_PROJECT_CODE: CodeAnswer = { refusal: NO_PROJECT_REFUSAL };
 
+/** Code entries never add a project Step. Observed saves use this same path without
+    asking main to write the bytes it just read. */
+function addCodeEntry(
+  file: string,
+  code: CodeChange,
+  touched: Touched[],
+  by: ChangeBy,
+  at: number,
+  label?: StringKey,
+): Entry {
+  const track = trackOf(by);
+  endRedo(track);
+  undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
+  const e: Entry = {
+    id: nextId++,
+    calls: [],
+    inverse: [],
+    by,
+    track,
+    ...(label ? { label } : {}),
+    target: { file },
+    code,
+    touched,
+    at,
+    startedAt: at,
+    seq: codeSeq(),
+    pos: codePos(),
+  };
+  known.set(e.id, e);
+  listEntry(e);
+  return e;
+}
+
+/** A recovery holds typing that never reached disk. Its value is the entry
+    whose bytes it was recorded on, if known. Undo restores the draft; Redo
+    puts the observed bytes back and protects that draft again. */
+const drafts = new WeakMap<Entry, number | undefined>();
+const pendingDraft = (e: Entry) => drafts.has(e) && e.undoneSeq === undefined;
+
+/** The last known change of these bytes, including undo and redo. */
+function lastCode(file: string): Entry | undefined {
+  let last: Entry | undefined;
+  for (const e of known.values()) {
+    if (!isCode(e) || !e.touched.some((t) => "file" in t && t.file === file)) continue;
+    if (!last || isAfter(e.pos, last.pos)) last = e;
+  }
+  return last;
+}
+
+/** Commit an observation only in the tab and project that requested it, and
+    only while a fresh read in the write queue still finds those exact bytes.
+    False leaves the caller's typing in the editor, including an unwriteable draft. */
+export function recordOutsideCode(
+  disk: CodeFile,
+  previous: string,
+  current: () => boolean,
+  recovery?: string,
+): Promise<boolean> {
+  const mine = era;
+  const live = () => mine === era && current();
+  return enqueue(async () => {
+    if (!live()) return false;
+    const { file, text, hash } = disk;
+    const read = await window.kinetic.code.read(file).catch(() => null);
+    if (
+      !live() ||
+      !read ||
+      "refusal" in read ||
+      read.file !== file ||
+      read.hash !== hash ||
+      read.text !== text
+    )
+      return false;
+    const last = lastCode(file);
+    const observed =
+      last?.code && "expect" in last.code && last.code.file === file && last.code.expect === hash;
+    const draft = recovery !== undefined && recovery !== text;
+    if (draft) {
+      if (
+        observed &&
+        last &&
+        pendingDraft(last) &&
+        last.code?.kind === "write" &&
+        last.code.text === recovery
+      )
+        return true;
+      // Main can only restore UTF-8 text within the file limit. Don't promise
+      // an Undo that can never succeed, or let the cap drop another unsaved draft.
+      const held = entries.reduce((n, e) => (pendingDraft(e) ? n + codeBytes(e) : n), 0);
+      if (
+        held + recovery.length * 2 > codeHistoryCap ||
+        recovery.includes("\u0000") ||
+        !recovery.isWellFormed() ||
+        new TextEncoder().encode(recovery).length > MAX_CODE_BYTES
+      )
+        return false;
+    }
+    const record = (before: string, by: ChangeBy) =>
+      addCodeEntry(
+        file,
+        { kind: "write", file, text: before, expect: hash },
+        [{ file }],
+        by,
+        Date.now(),
+      );
+    let anchor = last;
+    if (!observed && previous !== text) anchor = record(previous, "outside");
+    else if (!draft) return true;
+    if (draft) drafts.set(record(recovery, "you"), anchor?.id);
+    capCodeHistory();
+    changed();
+    return true;
+  });
+}
+
 /**
  * Makes one change to the code files through main (`window.kinetic.code.apply`), in turn with the
  * project's changes, and records it as one entry on `by`'s track (none when it changed nothing).
@@ -1275,11 +1397,11 @@ const NO_PROJECT_CODE: CodeAnswer = { refusal: NO_PROJECT_REFUSAL };
  */
 export function applyCodeChange(
   change: CodeChange,
-  o: { by: ChangeBy; label?: StringKey },
+  o: { by: ChangeBy; label?: StringKey; current?: () => boolean },
 ): Promise<CodeAnswer> {
   const mine = era;
   return enqueue(async () => {
-    if (mine !== era) return NO_PROJECT_CODE;
+    if (mine !== era || (o.current && !o.current())) return NO_PROJECT_CODE;
     const r = await window.kinetic.code.apply(change);
     if ("refusal" in r || mine !== era) return r;
     if (r.touched.length > 0) {
@@ -1294,27 +1416,7 @@ export function applyCodeChange(
         last.seq = codeSeq();
         last.pos = codePos();
       } else {
-        // a new change on a track ends that track's redo
-        endRedo(track);
-        undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
-        const e: Entry = {
-          id: nextId++,
-          calls: [],
-          inverse: [],
-          by: o.by,
-          track,
-          ...(o.label ? { label: o.label } : {}),
-          target: { file: fileOf(change) },
-          code: r.undo,
-          touched: r.touched,
-          at: now,
-          startedAt: now,
-          seq: codeSeq(),
-          pos: codePos(),
-        };
-        // no `Step` (`insert`): the project's undo plans read only the project's writes
-        known.set(e.id, e);
-        listEntry(e);
+        addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label);
       }
       capCodeHistory();
       notifyAll(codeListeners, "history code", change);
@@ -1334,12 +1436,11 @@ function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): 
   if (change.kind !== "write") return undefined;
   const last = undoStack(track).at(-1);
   if (
-    !last?.code ||
-    last.code.kind !== "write" ||
+    last?.code?.kind !== "write" ||
     typeof last.target !== "object" ||
     last.target.file !== change.file ||
-    // the save goes on from exactly the bytes the last one left: not from another program's
-    // save, which makes no entry (until Task 26) and a merged Undo would take back unasked
+    drafts.has(last) ||
+    // The save goes on from exactly the bytes the last one left.
     last.code.expect !== change.expect ||
     last.by !== by ||
     now - last.at > CODE_MERGE_GAP_MS ||
@@ -1355,18 +1456,39 @@ function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): 
 /** What a code entry holds for Undo or Redo (UTF-16 bytes). */
 const codeBytes = (e: Entry) => (e.code && "text" in e.code ? e.code.text.length * 2 : 0);
 
+/** If the cap removes a later write, keep its identity for confirmation,
+    never its text. Restoring the draft can then replace only the exact bytes
+    we observed. Main returns those bytes as the inverse for Redo. */
+const cappedWrites = new WeakMap<Entry, Entry>();
+function retainDraftConflict(write: Entry): void {
+  if (write.undoneSeq !== undefined || write.code?.kind !== "write") return;
+  for (const d of entries) {
+    if (
+      pendingDraft(d) &&
+      d.code?.kind === "write" &&
+      d.code.file === write.code.file &&
+      isAfter(write.pos, d.pos) &&
+      drafts.get(d) !== write.id
+    ) {
+      d.code = { ...d.code, expect: write.code.expect };
+      cappedWrites.set(d, write);
+    }
+  }
+}
+
 /** Makes the oldest code entries stale while the text they hold is over the cap (one Output
     line when any did). */
 function capCodeHistory(): void {
   let total = entries.reduce((n, e) => n + codeBytes(e), 0);
   if (total <= codeHistoryCap) return;
   const oldest = entries
-    .filter((e) => codeBytes(e) > 0)
+    .filter((e) => codeBytes(e) > 0 && !pendingDraft(e))
     .sort((a, b) => (a.undoneSeq ?? a.seq) - (b.undoneSeq ?? b.seq));
   let dropped = 0;
   for (const e of oldest) {
     if (total <= codeHistoryCap) break;
     total -= codeBytes(e);
+    retainDraftConflict(e);
     goStale(e);
     dropped++;
   }
@@ -1459,12 +1581,41 @@ async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<
       source: "Code",
       text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
     });
-    const gone = !PASSING_REFUSALS.has(r.refusal.code);
+    // A recovery may be the only copy. An unseen save refuses the write,
+    // but must not erase the draft before the watcher can record that save.
+    const gone = !pendingDraft(e) && !PASSING_REFUSALS.has(r.refusal.code);
     if (gone) goStale(e);
     useStore.getState().toast(codeRefusalText(step, change, r.refusal.code), "bad");
     if (gone) changed();
     return false;
   }
+  // A pending draft made no write itself. Follow only a successful flip
+  // of the exact observation beneath it, never an intervening write.
+  if (change.kind === "write" && r.hash) {
+    for (const d of entries) {
+      // A draft is a virtual transition from typing to observed bytes. Once
+      // undone, its predecessor must accept the restored typing as its input.
+      // Only follow that exact pair, never an unseen file version.
+      if (
+        (drafts.get(e) === d.id ||
+          (cappedWrites.has(e) && cappedWrites.get(e) === cappedWrites.get(d)) ||
+          (drafts.get(e) !== undefined && drafts.get(e) === cappedWrites.get(d)?.id)) &&
+        d.code?.kind === "write" &&
+        d.code.file === change.file &&
+        d.code.expect === change.expect
+      )
+        d.code = { ...d.code, expect: r.hash };
+      if (
+        pendingDraft(d) &&
+        drafts.get(d) === e.id &&
+        d.code?.kind === "write" &&
+        d.code.expect === change.expect
+      )
+        d.code = { ...d.code, expect: r.hash };
+    }
+  }
+  // Keep the evicted write's identity across Redo. Several pending drafts
+  // can share its bytes, even when their own observations have expired.
   e.code = r.undo;
   if (step === "undo") e.undoneSeq = codeSeq();
   else {
@@ -1472,22 +1623,74 @@ async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<
     e.seq = codeSeq();
   }
   e.pos = codePos();
-  notifyAll(codeListeners, "history code", change);
+  if (pendingDraft(e) && r.undo.kind === "write")
+    notifyAll(codeListeners, "history code", change, r.undo.text);
+  else notifyAll(codeListeners, "history code", change);
   changed();
   return true;
+}
+
+/** Follow later writes on the other track, including the other name of a
+    rename. Inactive recovery entries have not changed any bytes. */
+function codeOthers(chosen: readonly Entry[]): Entry[] {
+  const own = chosen.filter((e) => e.code);
+  if (!own.length) return [];
+  const track = own[0]?.track;
+  const files = new Set<string>();
+  const selected = new Set(own);
+  // An observation beneath a selected draft is already accounted for by
+  // that draft. An earlier selection on the same file still has to cross it.
+  const soleAnchor = new Map<string, number | undefined>();
+  const others: Entry[] = [];
+  for (const e of entries.filter((e) => e.code && e.undoneSeq === undefined).sort(byPos)) {
+    if (pendingDraft(e) && !selected.has(e)) continue;
+    const paths = e.touched.flatMap((t) => ("file" in t ? [t.file] : []));
+    if (!selected.has(e)) {
+      if (e.track === track || !paths.some((file) => files.has(file))) continue;
+      if (paths.every((file) => !files.has(file) || soleAnchor.get(file) === e.id)) continue;
+      others.push(e);
+    }
+    for (const file of paths) {
+      const anchor = pendingDraft(e) ? drafts.get(e) : undefined;
+      if (!files.has(file)) soleAnchor.set(file, anchor);
+      else if (soleAnchor.get(file) !== anchor) soleAnchor.delete(file);
+      files.add(file);
+    }
+  }
+  for (const d of own) {
+    const capped = cappedWrites.get(d);
+    if (capped && !others.includes(capped)) others.push(capped);
+  }
+  return others;
 }
 
 /** Undoes `chosen` (entries of `track`, code and project mixed), newest first: each run of
     project entries as one write (`undoEntries`), each code entry alone. Stops at the first that
     isn't undone. */
 async function undoMixed(track: Track, chosen: Entry[], mine: number): Promise<void> {
-  const order = [...chosen].sort((a, b) => comparePos(b.pos, a.pos));
+  const others = codeOthers(chosen);
+  if (others.length) {
+    const question: Conflict = {
+      track,
+      chosen,
+      others,
+      values: sharedValues(
+        chosen.flatMap((e) => e.touched),
+        others,
+      ),
+    };
+    if ((await askedIn(() => chooser(question))) !== true || mine !== era) return;
+  }
+  // Capped writes still require confirmation, but have no inverse left to run.
+  const order = [...chosen, ...others.filter((e) => !e.stale)].sort((a, b) =>
+    comparePos(b.pos, a.pos),
+  );
   while (order.length > 0 && mine === era) {
     const first = order[0] as Entry;
     if (first.code) {
       order.shift();
       // one gone stale (its file changed since) is passed, as Undo passes it
-      if (!(await flipCode(first, "undo", mine)) && !first.stale) return;
+      if (!(await flipCode(first, "undo", mine)) && (!first.stale || others.length)) return;
       continue;
     }
     const n = order.findIndex((e) => e.code !== undefined);
@@ -1499,7 +1702,9 @@ async function undoMixed(track: Track, chosen: Entry[], mine: number): Promise<v
 
 /** Calls `fn` with each code change main has just written (a change, an undo or a redo): the
     editor shows the file's new text in place. */
-export function onCodeApplied(fn: (change: CodeChange) => void): Unregister {
+export function onCodeApplied(
+  fn: (change: CodeChange, restoredDraft?: string) => void,
+): Unregister {
   codeListeners.add(fn);
   return () => codeListeners.delete(fn);
 }
@@ -2075,22 +2280,25 @@ function rewindOf(chosen: readonly Entry[], upto: Upto): Rewind {
   return { steps: list, back: back.sort(byPos), returning: returning.sort(byPos) };
 }
 
-type Closure = { set: Entry[]; plan: UndoPlan; rewind?: Rewind };
+type Closure = { chosenCount: number; set: Entry[]; plan: UndoPlan; rewind?: Rewind };
 
 /** `chosen` and every done entry that has to be undone with it (`planUndo`), and the plan; when
     the plan is blocked, the rewind that takes its place. */
 function* closureOf(chosen: Entry[]): Generator<void, Closure> {
   // the writes heard of before it starts: one told meanwhile is for `canChange`
   const upto = heard.length;
+  // Only project entries reach the planner. A mixed preview also selects code entries,
+  // so its full selection length cannot tell us where the pulled entries start.
+  const chosenCount = chosen.length;
   let set = [...chosen];
   for (;;) {
     const plan = yield* planUndo(set, upto);
     // a lock refuses it: nothing more to plan, nothing to ask (`refuseForLock`, #55); `pull`
     // is empty then too, but this says why it ends
-    if (plan.locked !== undefined) return { set, plan };
-    if (plan.blocked) return { set, plan, rewind: rewindOf(chosen, upto) };
+    if (plan.locked !== undefined) return { chosenCount, set, plan };
+    if (plan.blocked) return { chosenCount, set, plan, rewind: rewindOf(chosen, upto) };
     // each round adds at least one entry, so this ends
-    if (plan.pull.length === 0) return { set, plan };
+    if (plan.pull.length === 0) return { chosenCount, set, plan };
     set = [...set, ...plan.pull];
   }
 }
@@ -2278,12 +2486,13 @@ function dropWhileBusy(): Promise<void> {
 /** The entries an undo of `chosen` would take back besides them, or bring back (a rewind's): the
     History's preview marks them. None when a lock refuses it (`UndoPlan.locked`): it takes
     nothing back, so it asks nothing. */
-const othersOf = (c: Closure, chosen: readonly Entry[]): Entry[] =>
+const othersOf = (c: Closure): Entry[] =>
   c.plan.locked !== undefined
     ? []
     : c.rewind
       ? [...c.rewind.back, ...c.rewind.returning]
-      : c.set.filter((e) => !chosen.includes(e));
+      : // closureOf starts with chosen and only appends pulls. Skip the prefix in one pass.
+        c.set.slice(c.chosenCount);
 
 /** The question an undo of `chosen` asks, when it takes more than them back (or brings any back). */
 function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflict | undefined {
@@ -2293,7 +2502,7 @@ function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflic
     if (back.length === 0 && returning.length === 0) return undefined;
     return { kind: "rewind", track, others: back, returning, chosen: oldest, values: [] };
   }
-  const others = othersOf(c, chosen);
+  const others = othersOf(c);
   if (others.length === 0) return undefined;
   const values = sharedValues(oldest.flatMap(reach), others);
   // undoing a later change that locked or unlocked a track flips the lock back: the question
@@ -2360,10 +2569,10 @@ export interface LaterOwn {
   touched: readonly Touched[];
 }
 
-/** The newest change of `track` itself the plan `c` for `chosen` also undoes (or brings back): a
+/** The newest change of `track` itself the plan `c` also undoes (or brings back): a
     later one, as only an undo of an older entry out of turn has (`undoEntry`). */
-function laterOwnOf(track: Track, chosen: readonly Entry[], c: Closure): LaterOwn | undefined {
-  const own = othersOf(c, chosen).filter((e) => e.track === track);
+function laterOwnOf(track: Track, c: Closure): LaterOwn | undefined {
+  const own = othersOf(c).filter((e) => e.track === track);
   const e = own.sort((a, b) => a.seq - b.seq).at(-1);
   if (!e) return undefined;
   return { by: e.by, touched: e.touched, ...(e.window !== undefined ? { window: e.window } : {}) };
@@ -2385,7 +2594,7 @@ async function undoEntries(
   for (;;) {
     if (mine !== era) return "kept";
     if (o.leaveOwnLater) {
-      const later = laterOwnOf(track, chosen, c);
+      const later = laterOwnOf(track, c);
       if (later) return { laterOwn: later };
     }
     const q = conflictOf(track, chosen, c);
@@ -2547,7 +2756,7 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
-    if (top?.code) await flipCode(top, "undo", era);
+    if (top?.code) await undoMixed(track, [top], era);
     else if (top) await undoEntries(track, [top], era);
   });
 }
@@ -2568,6 +2777,11 @@ function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | unde
     project undo plan reads it. */
 const projectOnly = (chosen: readonly Entry[]): Entry[] => chosen.filter((e) => !isCode(e));
 
+/** Both previews show the same dependencies across the project and its source files. */
+function previewOthers(plan: Closure, chosen: readonly Entry[]): Set<number> {
+  return new Set([...othersOf(plan), ...codeOthers(chosen)].map((e) => e.id));
+}
+
 /** Which rows an undoTo would undo, by entry id (`undoToReach`, `undoToPreview`). */
 export interface UndoReach {
   chosen: Set<number>;
@@ -2585,7 +2799,7 @@ export function undoToReach(entryId: number): UndoReach {
   if (!at) return { chosen: new Set(), others: new Set() };
   return {
     chosen: new Set(at.chosen.map((e) => e.id)),
-    others: new Set(othersOf(closure(projectOnly(at.chosen)), at.chosen).map((e) => e.id)),
+    others: previewOthers(closure(projectOnly(at.chosen)), at.chosen),
   };
 }
 
@@ -2744,14 +2958,15 @@ async function makePreview(job: { id: number; stop: boolean }): Promise<void> {
       const at = undoToChosen(job.id);
       if (!at) return;
       const mark = heard.length;
+      const lastCodeAt = codeAt;
       const plan = await sliced(closureOf(projectOnly(at.chosen)), {
         start: performance.now(),
         stop,
       });
       if (plan === undefined || stop()) return;
       // a write heard of meanwhile that can change it: made again (in slices: nothing freezes)
-      if (changedSince(plan, mark, at.track)) continue;
-      const others = new Set(othersOf(plan, at.chosen).map((e) => e.id));
+      if (lastCodeAt !== codeAt || changedSince(plan, mark, at.track)) continue;
+      const others = previewOthers(plan, at.chosen);
       preview = { id: job.id, era, track: at.track, plan, others, seen: heard.length };
       previewVersion++;
       notifyAll(previewListeners, "history preview");

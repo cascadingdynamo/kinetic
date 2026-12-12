@@ -172,6 +172,21 @@ export const codeEditor = {
     slot: "notice",
     note: "In the footer of New Code File or Rename Code File when the disk refused the change (full, read-only, locked). Output has the system's message.",
   },
+  "codeEditor.reload.changed": {
+    text: "The file changed on disk.",
+    slot: "errorWhat",
+    note: "Reason for keeping the draft in Output when the changed bytes could not be recorded.",
+  },
+  "codeEditor.reload.failed": {
+    text: "Couldn't reload the file.",
+    slot: "errorWhat",
+    note: "Reason in Output when a file could not be read again after an outside change.",
+  },
+  "codeEditor.outside": {
+    text: "Showing “{file}” from disk. Undo to restore your typing",
+    slot: "toast",
+    note: "In the Code Editor when another editor changed the same lines. {file} is the file name.",
+  },
   "codeEditor.saveFailed.changed": {
     text: "Couldn't save “{file}”: another program changed it",
     slot: "toast",

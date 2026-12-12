@@ -28,6 +28,8 @@ export interface EditGateOptions {
 export interface EditGate {
   /** The user changed the document. */
   edited(): void;
+  /** The owner accepted a replacement, superseding any pending save. */
+  replaced(): void;
   /** A composition may have ended: tells a change it held back, and starts the pause again. */
   settle(): void;
   /** The view lost the keyboard: saves now, unless a composition is open. */
@@ -80,6 +82,11 @@ export function createEditGate(o: EditGateOptions): EditGate {
       }
       tell();
       startTimer();
+    },
+    replaced() {
+      stopTimer();
+      savePending = false;
+      changePending = false;
     },
     settle() {
       if (disposed || o.composing()) return;

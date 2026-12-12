@@ -15,7 +15,7 @@ import {
   seededContext,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyCodeChange as mainApply } from "../../src/main/code-files.js";
+import { applyCodeChange as mainApply, readCodeFile } from "../../src/main/code-files.js";
 import type { ProjectBatchMeta } from "../../src/shared/bridge.js";
 import type { CodeChange } from "../../src/shared/code-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -72,7 +72,10 @@ beforeEach(async () => {
   vi.stubGlobal("window", {
     kinetic: {
       project: { applyBatch: vi.fn(main) },
-      code: { apply: vi.fn((c: CodeChange) => mainApply(dir, c)) },
+      code: {
+        read: vi.fn((file: string) => readCodeFile(dir, file)),
+        apply: vi.fn((c: CodeChange) => mainApply(dir, c)),
+      },
       output: {
         append: vi.fn(async (e: { text: string }) => {
           output.push(e.text);
@@ -87,6 +90,314 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true });
+});
+
+describe("outside code saves (Task 26B)", () => {
+  const path = "components/A.ts";
+  const current = () => true;
+  function outside(text: string) {
+    writeFileSync(join(dir, path), text);
+    return { file: path, text, hash: hash(text) };
+  }
+
+  it("records one observation without a write and undoes it on the others track", async () => {
+    const disk = outside("other\r\n");
+    for (let i = 0; i < 2; i++) expect(await h.recordOutsideCode(disk, "a1\n", current)).toBe(true);
+    expect(window.kinetic.code.apply).not.toHaveBeenCalled();
+    expect(h.undoAuthors()).toEqual(["outside"]);
+    expect(h.canUndo()).toBe(false);
+    await h.undo("others");
+    expect(code(path)).toBe("a1\n");
+    await h.redo("others");
+    expect(code(path)).toBe(disk.text);
+  });
+
+  it("rejects stale observations, including a tab or project replaced during the read", async () => {
+    const disk = outside("new");
+    outside("newer");
+    expect(await h.recordOutsideCode(disk, "old", current)).toBe(false);
+    outside(disk.text);
+    for (const clear of [false, true]) {
+      const read = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.mocked(window.kinetic.code.read).mockImplementationOnce(async () => {
+        read.resolve();
+        await release.promise;
+        return disk;
+      });
+      let live = true;
+      const result = h.recordOutsideCode(disk, "old", () => live);
+      await read.promise;
+      if (clear) h.clearHistory();
+      else live = false;
+      release.resolve();
+      expect(await result).toBe(false);
+    }
+    expect(h.historyEntries()).toEqual([]);
+  });
+
+  it("checks a queued merge before asking main to write", async () => {
+    let live = true;
+    const result = h.applyCodeChange(write(path, "a1\n", "late"), {
+      by: "you",
+      current: () => live,
+    });
+    live = false;
+    expect(await result).toHaveProperty("refusal");
+    expect(window.kinetic.code.apply).not.toHaveBeenCalled();
+    expect(code(path)).toBe("a1\n");
+  });
+
+  it("does not mistake a delayed watcher echo of our save for another program", async () => {
+    await h.applyCodeChange(write(path, "a1\n", "mine"), { by: "you" });
+    const disk = { file: path, text: "mine", hash: hash("mine") };
+    expect(await h.recordOutsideCode(disk, "a1\n", current)).toBe(true);
+    expect(h.undoAuthors()).toEqual(["you"]);
+  });
+
+  it("Undo To crosses a recovery and asks before changing its outside save", async () => {
+    await h.applyCodeChange(write(path, "a1\n", "mine"), { by: "you" });
+    await h.recordOutsideCode(outside("outside"), "mine", current, "draft");
+    const [first, other] = h.historyEntries();
+    const id = first?.id ?? -1;
+    expect(h.undoToReach(id).others).toEqual(new Set([other?.id]));
+    h.setConflictChooser(async () => true);
+    await h.undoTo(id);
+    expect(code(path)).toBe("a1\n");
+    await h.redo();
+    expect(code(path)).toBe("mine");
+    await h.redo("others");
+    expect(code(path)).toBe("draft");
+    await h.redo();
+    expect(code(path)).toBe("outside");
+  });
+
+  it("can recover successive overlapping drafts and redo the later recovery", async () => {
+    await h.recordOutsideCode(outside("B"), "a1\n", current, "draftB");
+    await h.recordOutsideCode(outside("C"), "B", current, "draftC");
+    h.setConflictChooser(async () => true);
+    await h.undo();
+    expect(code(path)).toBe("draftC");
+    await h.undo();
+    expect(code(path)).toBe("draftB");
+    await h.redo();
+    expect(code(path)).toBe("B");
+    await h.redo("others");
+    expect(code(path)).toBe("draftC");
+    await h.redo();
+    expect(code(path)).toBe("C");
+  });
+
+  it.each([24, 1024])("Undo To recovers the earlier draft under a %i byte cap", async (cap) => {
+    h.setCodeHistoryCap(cap);
+    await h.recordOutsideCode(outside("B"), "a1\n", current, "draftB");
+    await h.recordOutsideCode(outside("C"), "B", current, "draftC");
+    const [, first, later] = h.historyEntries();
+    const id = first?.id ?? -1;
+    expect(h.undoToReach(id).others).toEqual(new Set([later?.id]));
+    h.setConflictChooser(async () => true);
+    await h.undoTo(id);
+    expect(code(path)).toBe("draftB");
+    await h.redo();
+    expect(code(path)).toBe(cap === 24 ? "draftC" : "B");
+    if (cap !== 24) await h.redo("others");
+    await h.redo();
+    expect(code(path)).toBe("C");
+  });
+
+  it.each([false, true])(
+    "crosses a chain of capped saves with a trailing clean save %s",
+    async (clean) => {
+      h.setCodeHistoryCap(36);
+      let previous = "a1\n";
+      for (const text of ["B", "C", "D"]) {
+        await h.recordOutsideCode(outside(text), previous, current, `draft${text}`);
+        previous = text;
+      }
+      if (clean) await h.recordOutsideCode(outside("E"), previous, current);
+      h.setConflictChooser(async () => true);
+      await h.undoTo(h.historyEntries()[1]?.id ?? -1);
+      expect(code(path)).toBe("draftB");
+      for (const expected of ["draftC", "draftD", clean ? "E" : "D"]) {
+        await h.redo();
+        expect(code(path)).toBe(expected);
+      }
+      for (const expected of ["draftD", "draftC", "draftB"]) {
+        await h.undo();
+        expect(code(path)).toBe(expected);
+      }
+    },
+  );
+
+  it("keeps a draft one Undo away, separate from the next save, then redoes both", async () => {
+    const disk = outside("outside");
+    for (let i = 0; i < 2; i++)
+      expect(await h.recordOutsideCode(disk, "a1\n", current, "draft")).toBe(true);
+    expect(h.undoAuthors()).toEqual(["outside", "you"]);
+    expect(window.kinetic.code.apply).not.toHaveBeenCalled();
+    await h.applyCodeChange(write(path, disk.text, "more"), { by: "you" });
+    expect(h.historyEntries()).toHaveLength(3);
+    await h.undo();
+    expect(code(path)).toBe(disk.text);
+    await h.undo();
+    expect(code(path)).toBe("draft");
+    await h.redo();
+    expect(code(path)).toBe(disk.text);
+    await h.redo();
+    expect(code(path)).toBe("more");
+  });
+
+  it("keeps a recovery on its own when the observed disk was our merge", async () => {
+    const disk = outside("merged");
+    expect(await h.recordOutsideCode(disk, disk.text, current, "new typing")).toBe(true);
+    expect(h.undoAuthors()).toEqual(["you"]);
+    await h.undo();
+    expect(code(path)).toBe("new typing");
+  });
+
+  it("a draft follows its outside save's own Undo or Redo without a phantom conflict", async () => {
+    for (const redo of [true, false]) {
+      h.clearHistory();
+      const disk = outside("other");
+      const question = vi.fn(async () => false);
+      h.setConflictChooser(question);
+      await h.recordOutsideCode(disk, "a1\n", current, "mine");
+      await h.undo("others");
+      expect(code(path)).toBe("a1\n");
+      if (redo) await h.redo("others");
+      expect(code(path)).toBe(redo ? "other" : "a1\n");
+      await h.undo();
+      expect(question).not.toHaveBeenCalled();
+      expect(code(path)).toBe("mine");
+      await h.redo();
+      expect(code(path)).toBe(redo ? "other" : "a1\n");
+    }
+  });
+
+  it.each(["outside", "local"] as const)(
+    "keeps draft recovery after undoing a later %s save and the original observation",
+    async (author) => {
+      await h.recordOutsideCode(outside("B"), "a1\n", current, "draft");
+      if (author === "outside") {
+        await h.recordOutsideCode(outside("C"), "B", current);
+        await h.undo("others");
+      } else {
+        await h.applyCodeChange(write(path, "B", "C"), { by: "you" });
+        await h.undo();
+      }
+      expect(code(path)).toBe("B");
+      await h.undo("others");
+      expect(code(path)).toBe("a1\n");
+      outside("unseen");
+      await h.undo();
+      expect(code(path)).toBe("unseen");
+      outside("a1\n");
+      await h.undo();
+      expect(code(path)).toBe("draft");
+      await h.redo();
+      expect(code(path)).toBe("a1\n");
+    },
+  );
+
+  it("asks before recovering across a capped outside save and checks its bytes again", async () => {
+    h.setCodeHistoryCap(14);
+    await h.recordOutsideCode(outside("other"), "a1\n", current, "draft");
+    await h.recordOutsideCode(outside("new"), "other", current);
+    const question = vi.fn(async () => false);
+    h.setConflictChooser(question);
+    await h.undo();
+    expect(question).toHaveBeenCalledTimes(1);
+    expect(window.kinetic.code.apply).not.toHaveBeenCalled();
+    expect(code(path)).toBe("new");
+    h.setConflictChooser(async () => {
+      outside("unseen");
+      return true;
+    });
+    await h.undo();
+    expect(code(path)).toBe("unseen");
+    outside("new");
+    h.setConflictChooser(async () => true);
+    await h.undo();
+    expect(code(path)).toBe("draft");
+    await h.redo();
+    expect(code(path)).toBe("new");
+  });
+
+  it("a changed file never loses the only copy of a draft, even under cap pressure", async () => {
+    const disk = outside("other");
+    h.setCodeHistoryCap(14);
+    await h.recordOutsideCode(disk, "a1\n", current, "draft");
+    writeFileSync(join(dir, "components", "B.ts"), "big file");
+    await h.applyCodeChange(write("components/B.ts", "big file", "x"), { by: "agent:test" });
+    outside("unseen");
+    await h.undo();
+    expect(code(path)).toBe("unseen");
+    expect(h.canUndo()).toBe(true);
+    outside("other");
+    await h.undo();
+    expect(code(path)).toBe("draft");
+  });
+
+  it("never applies a confirmed cross-track undo after reopening the project", async () => {
+    await h.applyCodeChange(write(path, "a1\n", "mine"), { by: "you" });
+    await h.recordOutsideCode(outside("other"), "mine", current);
+    h.setConflictChooser(async () => {
+      h.clearHistory();
+      return true;
+    });
+    await h.undo();
+    expect(code(path)).toBe("other");
+    expect(h.historyEntries()).toEqual([]);
+  });
+
+  it("never promises a recovery that cannot be stored or written", async () => {
+    const disk = outside("outside");
+    h.setCodeHistoryCap(8);
+    for (const text of ["too long", "\u0000", "\ud800"])
+      expect(await h.recordOutsideCode(disk, "a1\n", current, text)).toBe(false);
+    expect(h.historyEntries()).toEqual([]);
+    expect(await h.recordOutsideCode(disk, "a1\n", current, "mine")).toBe(true);
+    await h.undo();
+    expect(code(path)).toBe("mine");
+  });
+
+  it("asks before undoing a later outside write, cancels cleanly and redoes in order", async () => {
+    await h.applyCodeChange(write(path, "a1\n", "mine"), { by: "you" });
+    const disk = outside("outside");
+    await h.recordOutsideCode(disk, "mine", current);
+    const [mine, theirs] = h.historyEntries();
+    const choice = vi.fn(async () => false);
+    h.setConflictChooser(choice);
+    expect(h.undoToReach(mine?.id ?? -1).others).toEqual(new Set([theirs?.id]));
+    await h.undo();
+    expect(choice).toHaveBeenCalledWith(
+      expect.objectContaining({ track: "you", others: [theirs], values: [{ file: path }] }),
+    );
+    expect(code(path)).toBe("outside");
+    expect(h.canUndo()).toBe(true);
+    choice.mockResolvedValue(true);
+    await h.undo();
+    expect(code(path)).toBe("a1\n");
+    await h.redo();
+    expect(code(path)).toBe("mine");
+    await h.redo("others");
+    expect(code(path)).toBe("outside");
+  });
+
+  it("Undo Others asks before taking a merged save back too; an unseen save wins", async () => {
+    const disk = outside("other");
+    await h.recordOutsideCode(disk, "a1\n", current);
+    await h.applyCodeChange(write(path, disk.text, "merged"), { by: "you" });
+    const choose = vi.fn(async () => {
+      outside("third");
+      return true;
+    });
+    h.setConflictChooser(choose);
+    await h.undo("others");
+    expect(choose).toHaveBeenCalledOnce();
+    expect(code(path)).toBe("third");
+    expect(h.canUndo("others")).toBe(true);
+  });
 });
 
 describe("code entries", () => {
@@ -196,6 +507,24 @@ describe("code entries", () => {
     expect(state()).toEqual([2, "a2\n"]);
     await h.redo();
     expect(state()).toEqual([2, "a3\n"]);
+  });
+
+  it("both Undo To previews show a conflicting project edit when code is also selected", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    await h.applyOp(set(2), "agent:test");
+    const [first, saved, other] = h.historyEntries();
+    if (!first || !saved || !other) throw new Error("missing history entries");
+    const expected = { chosen: new Set([first.id, saved.id]), others: new Set([other.id]) };
+    expect(h.undoToReach(first.id)).toEqual(expected);
+
+    const ready = Promise.withResolvers<void>();
+    const off = h.subscribeUndoPreview(ready.resolve);
+    h.aimUndoPreview(first.id);
+    await ready.promise;
+    off();
+    expect(h.undoToPreview(first.id)).toEqual(expected);
+    h.aimUndoPreview(null);
   });
 
   it("Undo back to an entry takes code and project entries back, newest first", async () => {
@@ -329,8 +658,8 @@ describe("code entries", () => {
     const stale = h.historyEntries().filter((e) => e.stale);
     expect(stale.map((e) => e.target)).toEqual([{ file: "components/A.ts" }]);
     expect(output.filter((l) => l.includes("can no longer be undone"))).toHaveLength(1);
-    // Undo: B's create is refused (the agent changed B since) and goes stale; then the project
-    // entry, past the stale A entry
+    // Undo both B changes by choice, then the project entry past the stale A entry.
+    h.setConflictChooser(async () => true);
     await h.undo();
     await h.undo();
     expect(pref()).toBeUndefined();

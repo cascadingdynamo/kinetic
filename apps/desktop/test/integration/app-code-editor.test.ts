@@ -7,15 +7,15 @@
  * the editor window blocks the main window; a quit saves the typing first. Review 48B: arrows keep
  * the keyboard in the tab strip; the tab's X, Go to File and Keep on Top are 24 px targets; tabs
  * with no room go into a More list; typing a save refused is never dropped unasked (a tab's close,
- * a delete, the quit, Close Project: one question each); another program's change offers Keep My
- * Version and Use the File on Disk. The window is a real
+ * a delete, the quit, Close Project: one question each); a concurrent edit merges or offers
+ * one Undo to recover the typing. The window is a real
  * one only on the private display or GitHub's Windows runner (extra-windows.ts); elsewhere these
  * skip.
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, launchApp, press, typeText, type WindowDriver } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -492,7 +492,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     120_000,
   );
 
-  it("another program's change: Keep My Version saves over it, Use the File on Disk drops the typing (I2)", async () => {
+  it("a clean outside change reloads in place, and an overlap preserves typing in one Undo", async () => {
     await app?.quit();
     const proj = project();
     app = await launchApp({ size: [1280, 800], folder: proj });
@@ -500,31 +500,59 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
       label: "the project opened",
     });
     const s = await openEditor(app);
-    const actions = `document.querySelector("[data-code-changed]")`;
-    // another program saves the file, then the user types: the save is refused, two actions
-    writeFileSync(join(proj, TITLE), "// theirs\n");
+    const file = join(proj, TITLE);
+    const base = "// first\n// second\n";
+    writeFileSync(file, base);
+    await s.waitFor(`${DOC} === ${JSON.stringify(base)}`, { label: "clean reload" });
+    await app.waitFor(`${CODE_ENTRIES}.length === 1`, { label: "the outside change in history" });
     await s.ui(`(${VIEW}.focus(), 0)`);
     press(s, "Home", ["control"]);
     typeText(s, "mine");
-    await s.waitFor(`${SAVE} === "failed"`, { label: "refused", timeoutMs: 8000 });
-    await s.waitFor(`!!${actions}`, { label: "the two actions shown" });
-    await shoot(s, "changed-actions");
-    const mine = (await s.ui(DOC)) as string;
-    await s.ui(`([...${actions}.querySelectorAll("button")][0].click(), 0)`);
-    await s.waitFor(`${SAVE} === "saved"`, { label: "kept" });
-    expect(await settledText(app, proj, TITLE)).toBe(mine);
-    expect(await s.ui(`!${actions}`)).toBe(true);
-    // again; this time the file on the disk wins, after a question
-    writeFileSync(join(proj, TITLE), "// theirs again\n");
+    await s.waitFor(`${DOC}.startsWith("mine")`, { label: "typing" });
+    const theirs = "// another editor\n// second\n";
+    writeFileSync(file, theirs);
+    await s.waitFor(`${DOC} === ${JSON.stringify(theirs)}`, { label: "overlap shows disk" });
+    expect(await settledText(app, proj, TITLE)).toBe(theirs);
+    expect(await s.ui('document.body.textContent.includes("Undo to restore")')).toBe(true);
+    await shoot(s, "outside-change");
+    // The only remaining draft is in Undo. Closing the project would destroy it.
+    await app.focusMain();
+    await start(app, "file.close");
+    await app.waitFor(`${QUESTION} === "Close without saving changes?"`, {
+      label: "the pending draft protects project close",
+    });
+    expect(await app.ui(QUESTIONS)).toBe(1);
+    await app.ui(answer("Cancel"));
+    await app.waitFor(`${QUESTIONS} === 0`, { label: "Cancel" });
     await s.ui(`(${VIEW}.focus(), 0)`);
-    typeText(s, "!");
-    await s.waitFor(`!!${actions}`, { label: "the two actions again", timeoutMs: 8000 });
-    await s.ui(`([...${actions}.querySelectorAll("button")][1].click(), 0)`);
-    await s.waitFor(`${QUESTION} !== null`, { label: "asked" });
-    await s.ui(answer("Use the File on Disk"));
-    await s.waitFor(`${DOC} === "// theirs again\\n"`, { label: "the disk's text shown" });
-    expect(await s.ui(SAVE)).toBe("saved");
-    expect(await settledText(app, proj, TITLE)).toBe("// theirs again\n");
+    press(s, "z", ["control"]);
+    const recovered = `mine${base}`;
+    await s.waitFor(`${DOC} === ${JSON.stringify(recovered)}`, {
+      label: "one Undo restores typing",
+    });
+    await s.waitFor(`${SAVE} === "saved"`, { label: "recovery saved" });
+    expect(await settledText(app, proj, TITLE)).toBe(recovered);
+  });
+
+  it("different lines survive a concurrent save and the cursor stays with the typing", async () => {
+    await app?.quit();
+    const proj = project();
+    app = await launchApp({ size: [1280, 800], folder: proj });
+    await app.waitFor("!!window.__kineticPreview.store.getState().project", { label: "open" });
+    const s = await openEditor(app);
+    const base = await settledText(app, proj, TITLE);
+    await s.ui(`(${VIEW}.focus(), 0)`);
+    press(s, "Home", ["control"]);
+    typeText(s, "mine");
+    await s.waitFor(`${DOC}.startsWith("mine")`, { label: "typing" });
+    const outside = `${base}// outside\n`;
+    writeFileSync(join(proj, TITLE), outside);
+    const merged = `mine${outside}`;
+    await s.waitFor(`${DOC} === ${JSON.stringify(merged)} && ${SAVE} === "saved"`, {
+      label: "merged",
+    });
+    expect(await s.ui(HEAD)).toBe(4);
+    expect(await settledText(app, proj, TITLE)).toBe(merged);
   });
 
   it("quitting with typing not saved yet saves it first", async () => {

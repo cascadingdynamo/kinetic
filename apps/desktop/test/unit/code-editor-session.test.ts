@@ -6,12 +6,13 @@
 import type { Refusal } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../src/shared/code-files.js";
+import { mergeCode } from "../../src/ui/code/view/diff.js";
 import { createEditorSession, type SessionDeps } from "../../src/ui/code-editor/session.js";
 
 /** A disk of code files behind a fake `applyCodeChange` that checks `expect` as main does. */
 function disk(files: Record<string, string>) {
   const hashOf = (text: string) => `h:${text}`;
-  const applied = new Set<(c: CodeChange) => void>();
+  const applied = new Set<(c: CodeChange, restoredDraft?: string) => void>();
   const calls: CodeChange[] = [];
   /** Holds the next apply until released (a save in flight). */
   let gate: Promise<void> | undefined;
@@ -72,7 +73,7 @@ function disk(files: Record<string, string>) {
     say: vi.fn(),
   };
   /** Another writer (the shared history's Undo, another program through it). */
-  const outside = (change: CodeChange, text?: string) => {
+  const outside = (change: CodeChange, text?: string, restoredDraft?: string) => {
     if (change.kind === "write") files[change.file] = text ?? change.text;
     if (change.kind === "delete") delete files[change.file];
     if (change.kind === "create") files[change.file] = change.text;
@@ -80,7 +81,7 @@ function disk(files: Record<string, string>) {
       files[change.to] = files[change.file] as string;
       delete files[change.file];
     }
-    for (const fn of applied) fn(change);
+    for (const fn of applied) fn(change, restoredDraft);
   };
   return {
     files,
@@ -680,6 +681,290 @@ describe("typing during a slow transition (#345)", () => {
       dirty: true,
       refusal: "code.changed",
     });
+    expect(s.unsavedFiles()).toEqual([T]);
+  });
+});
+
+describe("outside saves in open tabs", () => {
+  const base = "a\nb";
+  const draft = "A\nb";
+  const diskText = "a\nB";
+  async function open() {
+    const d = disk({ [T]: base });
+    const outside = vi.fn<NonNullable<SessionDeps["outside"]>>(async (_disk, _before, current) =>
+      current(),
+    );
+    const merge = vi.fn(async (...args: Parameters<typeof mergeCode>) => mergeCode(...args));
+    const notice = vi.fn();
+    const shown = vi.fn();
+    const deps = { ...d.deps, outside, merge, notice };
+    const s = createEditorSession(deps);
+    s.onShown(shown);
+    await s.open(T);
+    return { d, s, outside, merge, notice, shown, deps };
+  }
+
+  it("records clean reloads once and ignores echoes of both other and local saves", async () => {
+    const { d, s, outside, shown, notice } = await open();
+    d.otherProgram(T, diskText);
+    await Promise.all([s.reload(), s.reload()]);
+    expect(shown).toHaveBeenCalledExactlyOnceWith(T, diskText);
+    s.typed(T, draft);
+    await Promise.all([s.save(T, draft), s.reload()]);
+    expect(outside).toHaveBeenCalledTimes(1);
+    expect(outside.mock.calls[0]?.[1]).toBe(base);
+    expect(notice).not.toHaveBeenCalled();
+    expect(d.files[T]).toBe(draft);
+  });
+
+  it("resolves a changed-hash refusal by saving both edits against the observed bytes", async () => {
+    const { d, s, outside, shown } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, diskText);
+    await s.save(T, draft);
+    expect(d.calls.at(-1)).toEqual({
+      kind: "write",
+      file: T,
+      text: "A\nB",
+      expect: `h:${diskText}`,
+    });
+    expect(outside).toHaveBeenCalledTimes(1);
+    expect(d.deps.say).not.toHaveBeenCalled();
+    expect(shown).toHaveBeenCalledExactlyOnceWith(T, "A\nB");
+    expect(s.unsavedFiles()).toEqual([]);
+  });
+
+  it("keeps the disk version only after recording one recovery of the latest draft", async () => {
+    const { d, s, outside, shown, notice, merge } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, "X\nb");
+    merge.mockImplementationOnce(async () => {
+      s.typed(T, "new");
+      void s.save(T, "new");
+      return null;
+    });
+    await s.reload();
+    await s.reload();
+    expect(outside).toHaveBeenCalledExactlyOnceWith(
+      { file: T, text: "X\nb", hash: "h:X\nb" },
+      base,
+      expect.any(Function),
+      "new",
+    );
+    expect(d.calls).toEqual([]);
+    expect(shown).toHaveBeenCalledExactlyOnceWith(T, "X\nb", true);
+    expect(notice).toHaveBeenCalledExactlyOnceWith(T);
+  });
+
+  it("does not create a recovery or notice for matching edits", async () => {
+    const { d, s, outside, notice } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, draft);
+    await s.reload();
+    expect(outside).toHaveBeenCalledTimes(1);
+    expect(outside.mock.calls[0]?.[3]).toBeUndefined();
+    expect(notice).not.toHaveBeenCalled();
+    expect(d.calls).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
+  });
+
+  it("parks a pending reload through composition and waits for committed text", async () => {
+    const { d, s, outside, notice } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, "X\nb");
+    outside.mockImplementationOnce(async (_disk, _previous, current) => {
+      s.composing(T, true);
+      expect(current()).toBe(false);
+      return false;
+    });
+    await s.reload();
+    expect(await s.settled()).toBe(false);
+    expect(d.calls).toEqual([]);
+    expect(notice).not.toHaveBeenCalled();
+    s.typed(T, "final");
+    s.composing(T, false);
+    expect(await s.settled()).toBe(true);
+    expect(outside.mock.calls.at(-1)?.[3]).toBe("final");
+    expect(notice).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a late merge from the previous project even for the same file and bytes", async () => {
+    const { d, s, outside, merge, shown } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, diskText);
+    merge.mockImplementationOnce(async () => {
+      s.reset();
+      d.otherProgram(T, base);
+      await s.open(T);
+      return "stale";
+    });
+    await s.reload();
+    expect(outside).not.toHaveBeenCalled();
+    expect(d.calls).toEqual([]);
+    expect(shown).not.toHaveBeenCalled();
+    expect(s.get().tabs[0]?.text).toBe(base);
+  });
+
+  it.each(["missing", "history", "write"])(
+    "retains dirty typing after a %s failure",
+    async (failure) => {
+      const { d, s, outside, shown, notice } = await open();
+      s.typed(T, draft);
+      d.otherProgram(T, diskText);
+      if (failure === "missing") delete d.files[T];
+      if (failure === "history") outside.mockResolvedValue(false);
+      if (failure === "write") d.refuseAll("code.io");
+      await s.reload();
+      expect(s.get().tabs[0]).toMatchObject({ text: draft, dirty: true });
+      expect(shown).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      expect(d.files[T]).toBe(failure === "missing" ? undefined : diskText);
+    },
+  );
+
+  it("keeps typing that arrived after a merge write was dispatched without losing the disk edit", async () => {
+    const { d, s, outside } = await open();
+    s.typed(T, draft);
+    d.otherProgram(T, diskText);
+    const release = d.hold();
+    const job = s.reload();
+    await settle();
+    expect(d.calls).toHaveLength(1);
+    s.typed(T, "AA\nb");
+    void s.save(T, "AA\nb");
+    release();
+    await job;
+    expect(await s.settled()).toBe(true);
+    expect(d.files[T]).toBe("AA\nB");
+    expect(outside).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("history and watcher handoff", () => {
+  it("recognizes undo and redo during composition as history, even when the watcher echoes", async () => {
+    const d = disk({ [T]: "a" });
+    const outside = vi.fn(async () => true);
+    const s = createEditorSession({ ...d.deps, outside, merge: async () => null });
+    await s.open(T);
+    s.composing(T, true);
+    d.outside({ kind: "write", file: T, text: "old", expect: "h:a" });
+    await s.reload();
+    expect(s.get().tabs[0]?.text).toBe("a");
+    s.composing(T, false);
+    await s.settled();
+    expect(s.get().tabs[0]?.text).toBe("old");
+    d.outside({ kind: "write", file: T, text: "a", expect: "h:old" });
+    await s.reload();
+    expect(s.get().tabs[0]?.text).toBe("a");
+    expect(outside).not.toHaveBeenCalled();
+  });
+
+  it("a later outside save is recorded from the history write even if it beats the echo", async () => {
+    const d = disk({ [T]: "a" });
+    const outside = vi.fn<NonNullable<SessionDeps["outside"]>>(async () => true);
+    const s = createEditorSession({ ...d.deps, outside, merge: async () => null });
+    await s.open(T);
+    d.outside({ kind: "write", file: T, text: "old", expect: "h:a" });
+    d.otherProgram(T, "newest");
+    await s.reload();
+    expect(s.get().tabs[0]?.text).toBe("newest");
+    expect(outside.mock.calls[0]?.[1]).toBe("old");
+  });
+});
+
+it("preserves the chain of outside saves even when a newer save beats the queued merge", async () => {
+  const d = disk({ [T]: "a\nb" });
+  const outside = vi.fn<NonNullable<SessionDeps["outside"]>>(async () => true);
+  const s = createEditorSession({
+    ...d.deps,
+    outside,
+    merge: async (...args) => mergeCode(...args),
+  });
+  await s.open(T);
+  s.typed(T, "A\nb");
+  d.otherProgram(T, "a\nB");
+  const release = d.hold();
+  const job = s.reload();
+  await settle();
+  d.otherProgram(T, "a\nC");
+  void s.reload();
+  release();
+  await job;
+  expect(outside.mock.calls.map(([disk, previous]) => [previous, disk.text])).toEqual([
+    ["a\nb", "a\nB"],
+    ["a\nB", "a\nC"],
+  ]);
+  expect(d.files[T]).toBe("A\nC");
+});
+
+describe("project exit with typing held only by Undo", () => {
+  async function editor() {
+    const d = disk({ [T]: "base" });
+    const s = createEditorSession({
+      ...d.deps,
+      outside: async () => true,
+      merge: async () => null,
+    });
+    await s.open(T);
+    s.typed(T, "draft");
+    d.otherProgram(T, "outside");
+    return { d, s };
+  }
+
+  it("holds quit when the leave flush itself discovers an overlap, even after the tab or window closes", async () => {
+    const { s, d } = await editor();
+    expect(await s.settled()).toBe(true);
+    expect(s.get().tabs[0]).toMatchObject({ dirty: false, text: "outside" });
+    expect(s.unsavedFiles()).toEqual([T]);
+    expect(await s.close(T)).toEqual({ closed: true });
+    expect(s.unsavedFiles()).toEqual([T]);
+    s.reset({ keepRecoveries: true });
+    expect(s.unsavedFiles()).toEqual([T]);
+    const cancelled = s.acceptLoss();
+    expect(s.unsavedFiles()).toEqual([]);
+    cancelled();
+    expect(s.unsavedFiles()).toEqual([T]);
+    d.outside({ kind: "write", file: T, text: "draft", expect: "h:outside" });
+    expect(s.unsavedFiles()).toEqual([]);
+    d.outside({ kind: "write", file: T, text: "outside", expect: "h:draft" }, undefined, "draft");
+    expect(s.unsavedFiles()).toEqual([T]);
+  });
+
+  it("keeps the hold through outside writes, rename and a failed save until a new edit is saved", async () => {
+    const { s, d } = await editor();
+    await s.reload();
+    d.otherProgram(T, "later");
+    await s.reload();
+    await s.rename(T, L);
+    expect(s.unsavedFiles()).toEqual([L]);
+    s.typed(L, "edit");
+    d.refuseNext("code.diskFull");
+    await s.save(L, "edit");
+    expect(s.unsavedFiles()).toEqual([L]);
+    await s.save(L, "edit");
+    expect(s.unsavedFiles()).toEqual([]);
+  });
+
+  it("respects a discard when its final retry creates a recovery, and restores it if the quit stops", async () => {
+    const { s } = await editor();
+    const resume = s.acceptLoss();
+    await s.settled();
+    expect(s.unsavedFiles()).toEqual([]);
+    resume();
+    expect(s.unsavedFiles()).toEqual([T]);
+    s.reset();
+    expect(s.unsavedFiles()).toEqual([]);
+  });
+
+  it("never extends a discard to typing made after confirmation", async () => {
+    const { s, d } = await editor();
+    await s.reload();
+    const resume = s.acceptLoss();
+    s.typed(T, "another");
+    d.otherProgram(T, "later");
+    await s.reload();
+    expect(s.unsavedFiles()).toEqual([T]);
+    resume();
     expect(s.unsavedFiles()).toEqual([T]);
   });
 });

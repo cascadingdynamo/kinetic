@@ -47,7 +47,10 @@ async function mount(
     host.style.cssText = "position:fixed;left:40px;top:40px;width:720px;height:420px;z-index:5000";
     doc.body.append(host);
     const told = { changes: [], saves: [], held: [] };
+    const compositions = [];
+    window.__compositions = compositions;
     const handle = create(host, {
+      onComposition: (open) => compositions.push([open, told.changes.at(-1) ?? null]),
       doc: ${JSON.stringify(doc)},
       language: "typescript",
       mode: ${JSON.stringify(mode)},
@@ -200,11 +203,19 @@ describe("the shared code view", () => {
     await app.ime({ compose: "か" });
     await app.settle();
     expect(await app.ui(`window.__cv.handle.setDoc("outside")`)).toBe("held");
+    // Closing a background tab flushes this view but leaves its composition open.
+    await app.ui("window.__cv.handle.flush(); true");
+    expect(await app.ui("window.__compositions")).toEqual([[true, null]]);
+    expect(await told()).toEqual({ changes: [], saves: [], held: [] });
     await app.ime({ commit: "漢" });
     await app.waitFor("window.__cv.told.held.length > 0");
     const t = await told();
     expect(t.changes.at(-1)).toBe("a漢");
     expect(t.held).toEqual(["outside"]);
+    expect(await app.ui("window.__compositions")).toEqual([
+      [true, null],
+      [false, "a漢"],
+    ]);
     expect(await text()).toBe("a漢");
   });
 
@@ -253,6 +264,22 @@ describe("the shared code view", () => {
     expect(await app.ui(`${scroller}.scrollTop`)).toBe(top);
     expect(await text()).toBe(next);
     expect(await app.ui("window.__cv.handle.getDoc().includes('\\r\\n')")).toBe(true);
+  });
+
+  it("an overlapping outside save is one isolated editor Undo, even during rapid typing", async () => {
+    await mount("edit", "base");
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    typeText(app, "X");
+    await app.waitFor("window.__cv.handle.getDoc() === 'baseX'");
+    await app.ui("window.__cv.handle.setDoc('outside', true)");
+    expect(await text()).toBe("outside");
+    press(app, "z", ["control"]);
+    await app.waitFor("window.__cv.handle.getDoc() === 'baseX'");
+    expect((await told()).changes.at(-1)).toBe("baseX");
+    press(app, "z", ["control"]);
+    await app.settle();
+    expect(await text()).toBe("base");
   });
 
   it("setDoc keeps the cursor and the scroll, and isn't the editor's own undo", async () => {

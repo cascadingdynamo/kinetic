@@ -12,8 +12,8 @@
  *   fire mid-composition (IME and dictation tools, #249): `gate.ts`.
  * - **Any window's document** (pop-out model A, ADR 0016): everything it touches comes from the
  *   parent element's own document; its timers are the page's (the main window runs unthrottled).
- * - **setDoc** applies the new text as the lines that changed (`diff.ts`), kept out of the
- *   editor's undo, so the cursor, the selection and the scroll stay where they were (spike
+ * - **setDoc** applies the new text as the lines that changed (`diff.ts`), keeping local Undo
+ *   only for displaced typing. The cursor, selection and scroll stay where they were (spike
  *   report: a whole replacement sends the cursor to 0). One that comes while a composition is
  *   open is never shown over it: handed back to `onOutsideHeld` once the user's text was told.
  * - **Line ends** (`line-ends.ts`): a CRLF file is shown with "\n" and given back with CRLF.
@@ -25,7 +25,7 @@
  *   `scrollTo` is applied once the view has a size (a panel can be made before it is laid out),
  *   unless `open` or `setDoc` shows another text first: the mark was for the text it was made on.
  */
-import { history } from "@codemirror/commands";
+import { history, isolateHistory } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import {
@@ -86,13 +86,15 @@ export interface CodeViewOptions extends CodeViewFile {
    * this the outside text is not shown.
    */
   onOutsideHeld?: (doc: string) => void;
+  /** Hold outside reconciliation from IME start until the composed text is delivered. */
+  onComposition?: (open: boolean) => void;
 }
 
 export interface CodeViewHandle {
-  /** Shows `doc` in place: the cursor, selection and scroll stay where they can (not undoable
-      in the editor: an outside change belongs to the shared history). "held" while a
+  /** Shows `doc` in place: the cursor, selection and scroll stay where they can.
+      Only a replacement that displaced typing gets a local Undo. "held" while a
       composition is open: it is handed to `onOutsideHeld` once that ends. */
-  setDoc(doc: string): "shown" | "held";
+  setDoc(doc: string, recoverTyping?: boolean): "shown" | "held";
   /** Shows another file in this view, at its top (what was pending for the last one is told
       and saved first, as `destroy` does). */
   open(file: CodeViewFile): void;
@@ -100,7 +102,7 @@ export interface CodeViewHandle {
   scrollMark(): ScrollMark;
   /** The text shown now, with the file's own line ends. */
   getDoc(): string;
-  /** Tells and saves what is pending now, and stays open. */
+  /** Saves pending edits, leaving an active composition undisturbed. */
   flush(): void;
   focus(): void;
   /** Tells and saves what is pending (and hands an outside text it held to `onOutsideHeld`),
@@ -155,20 +157,32 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   /** An outside text that came mid-composition: handed back once it ends. */
   let heldDoc: string | undefined;
 
-  const showDoc = (doc: string) => {
+  let composing = false;
+  const composition = (open: boolean) => {
+    if (composing === open) return;
+    composing = open;
+    o.onComposition?.(open);
+  };
+  const showDoc = (doc: string, recoverTyping = false) => {
     if (!view) return;
     end = lineEndOf(doc);
     const changes = textChanges(view.state.doc.toString(), toShown(doc));
     if (changes.length === 0) return;
     view.dispatch({
       changes,
-      annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
+      // An overlapping outside save is one local Undo. It must neither join the
+      // previous typing nor send a new save of the remote text.
+      annotations: [
+        recoverTyping && edit ? isolateHistory.of("full") : Transaction.addToHistory.of(false),
+        Transaction.remote.of(true),
+      ],
     });
   };
   const afterComposition = () => {
     if (view?.compositionStarted) return;
     // the user's composed text is told first; the outside text is the owner's to decide on
     gate.settle();
+    composition(false);
     if (heldDoc !== undefined) {
       const doc = heldDoc;
       heldDoc = undefined;
@@ -207,6 +221,10 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
           else afterComposition();
         }),
         EditorView.domEventHandlers({
+          compositionstart: () => {
+            composition(true);
+            return false;
+          },
           compositionend: () => {
             // CodeMirror applies the composition's last text just after this event
             setTimeout(afterComposition, 0);
@@ -267,6 +285,7 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   /** Tells and saves what is pending, and hands back an outside text held for a composition. */
   const settleAll = () => {
     gate.flush();
+    composition(false);
     if (heldDoc !== undefined) {
       const doc = heldDoc;
       heldDoc = undefined;
@@ -275,13 +294,14 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   };
 
   return {
-    setDoc(doc) {
+    setDoc(doc, recoverTyping) {
       dropPendingScroll();
       if (v.compositionStarted) {
         heldDoc = doc;
         return "held";
       }
-      showDoc(doc);
+      showDoc(doc, recoverTyping);
+      gate.replaced();
       return "shown";
     },
     open(f) {
@@ -293,7 +313,11 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
     },
     scrollMark: () => v.scrollSnapshot(),
     getDoc: told,
-    flush: () => gate.flush(),
+    flush() {
+      // A background tab closing can flush this view without ending the IME.
+      // Only open/destroy can commit an unfinished composition.
+      if (!v.compositionStarted && !composing) settleAll();
+    },
     focus: () => v.focus(),
     destroy() {
       // pending typing is saved (no caller has to remember to flush first), and an outside text

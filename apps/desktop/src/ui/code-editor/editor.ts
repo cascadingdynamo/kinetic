@@ -6,20 +6,28 @@
  * (`window.ts`) and its content (`CodeEditorView.tsx`) both read it.
  */
 import type { Refusal } from "@kinetic/project";
-import { applyCodeChange, onCodeApplied } from "../history.js";
+import { t, userText } from "../../shared/strings/index.js";
+import { mergeCodeText } from "../code/load.js";
+import { applyCodeChange, onCodeApplied, recordOutsideCode } from "../history.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { runInWindow } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
 import { createEditorSession, type EditorSession } from "./session.js";
-import { saveRefusedText } from "./words.js";
+import { nameOf, saveRefusedText } from "./words.js";
 
 export const CODE_EDITOR_WINDOW = "code-editor";
 
 /** The window's files and saves (one window, one session). */
 export const codeEditor: EditorSession = createEditorSession({
   read: (file) => window.kinetic.code.read(file),
-  apply: (change) => applyCodeChange(change, { by: "you" }),
+  apply: (change, current) =>
+    applyCodeChange(change, { by: "you", ...(current ? { current } : {}) }),
+  merge: mergeCodeText,
+  outside: recordOutsideCode,
+  notice(file) {
+    say(() => useStore.getState().toast(t("codeEditor.outside", { file: userText(nameOf(file)) })));
+  },
   onApplied: onCodeApplied,
   say: (file, refusal) => {
     say(() => useStore.getState().toast(saveRefusedText(file, refusal.code), "bad"));

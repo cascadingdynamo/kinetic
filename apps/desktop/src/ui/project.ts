@@ -323,6 +323,16 @@ async function loadLocalPrefs(dir: string): Promise<void> {
   }
 }
 
+// A project.json write can supersede a payload without superseding a change
+// to component source. Notify file observers before the JSON history filter.
+const reloads = new Set<() => void>();
+export function onProjectReload(fn: () => void): () => void {
+  reloads.add(fn);
+  return () => {
+    reloads.delete(fn);
+  };
+}
+
 /** Connects the page to main: payloads into the store, failed opens on their route, the title in step. */
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
@@ -347,6 +357,9 @@ export function connectProject(): () => void {
     if (p.reason === "open") clearHistory();
     // the payload filter (spec §4.3): a payload read before the newest answered write is dropped,
     // and the changes main hasn't answered yet stay on what it read
+    if (p.reason === "reload" && p.dir === useStore.getState().project?.dir) {
+      for (const reload of [...reloads]) reload();
+    }
     gatePayload(p, show);
   });
   // another program's save: one entry on the others track (plan Task 19)
