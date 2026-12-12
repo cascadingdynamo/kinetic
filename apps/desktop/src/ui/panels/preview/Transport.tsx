@@ -462,6 +462,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
       <div
         className="k-transport-row"
         ref={row}
+        data-lean={!fit.detail || undefined}
         data-tiny={!fit.time || undefined}
         data-compact={!fit.readout || undefined}
       >
@@ -478,11 +479,16 @@ export function Transport({ fitScale }: { fitScale: number }) {
           {/* held as wide as an hour's time (or the project's, when longer): a longer time, or a
               length that follows the clips, never moves or widens anything (readoutFrame) */}
           <span
-            className="k-timecode"
-            data-timecode
-            style={{ "--k-timecode-ch": timeChars(widest, fps, format) } as CSSProperties}
+            className="k-timecode-room"
+            style={{ "--k-timecode-room": timeChars(widest, fps, "timecode") } as CSSProperties}
           >
-            {formatTime(frame, fps, format)}
+            <span
+              className="k-timecode"
+              data-timecode
+              style={{ "--k-timecode-ch": timeChars(widest, fps, format) } as CSSProperties}
+            >
+              {formatTime(frame, fps, format)}
+            </span>
           </span>
           <span className="k-timecode-frame" data-frame-readout>
             <FrameReadout

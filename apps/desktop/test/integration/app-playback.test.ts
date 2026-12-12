@@ -439,6 +439,41 @@ describe("the scrub bar and the time format", () => {
     await a.waitFor(`${STORE}.playback.frame === 45`, { label: "back at frame 45" });
   };
 
+  it("keeps the Preview tools tabbable and Play steady with wider transport text (#378)", async () => {
+    const a = await openRuler();
+    await a.ui(`(() => {
+      const bar = document.querySelector('[data-transport-bar]');
+      bar.style.setProperty('--k-text-lg', '17px');
+      bar.style.setProperty('--k-text-sm', '14px');
+    })()`);
+    // The real default dock, then a little less room as on a narrower host.
+    for (const width of ["", "600px"]) {
+      await a.ui(`document.querySelector('[data-transport-bar]').style.width = "${width}"`);
+      let play: Rect | undefined;
+      for (const format of ["seconds", "timecode", "frames"]) {
+        await setFormat(a, format);
+        await pageFrames(a, 3);
+        const current = await rect(a, "[data-transport=toggle]");
+        play ??= current;
+        expect.soft(current, format).toEqual(play);
+        expect
+          .soft(
+            await a.ui(
+              `[...document.querySelectorAll('.k-transport-options button')].filter(b => b.checkVisibility({ visibilityProperty: true })).map(b=>b.getAttribute('aria-label'))`,
+            ),
+            format,
+          )
+          .toEqual([
+            "Loop Playback",
+            expect.stringContaining("Safe Zones"),
+            expect.stringContaining("Zoom"),
+            expect.stringContaining("Full Screen"),
+          ]);
+      }
+    }
+    await tabInto(a, "[data-transport=loop]");
+  });
+
   // Changing the time format is a deliberate settings change, not something done mid-use: the
   // time beside the frame number may take a different width then (the reflow is accepted). What
   // must hold: the ruler, its ticks and the play button stay put, and the time is exactly as wide

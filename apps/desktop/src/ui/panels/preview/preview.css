@@ -127,6 +127,16 @@
   min-width: 0;
   white-space: nowrap;
 }
+/* Reserve the widest format even when Frames hides the clock. The text itself
+   stays against the frame readout, without shifting Play or folding a tool. */
+.k-timecode-room {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  width: calc(var(--k-timecode-room) * 1ch);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-lg);
+}
 .k-timecode {
   /* exactly as wide as the last frame's time (--k-timecode-ch, set by Transport.tsx): a fixed
      width, so no time's text (a glyph a hair wider than 1ch) can move what follows. The time sits
@@ -137,8 +147,6 @@
   text-align: end;
   white-space: nowrap;
   color: var(--k-text);
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-lg);
   font-variant-numeric: tabular-nums;
 }
 .k-timecode-frame {
@@ -190,9 +198,10 @@
 .k-transport-slot[data-out],
 .k-transport-options[data-out],
 .k-transport-more[data-out],
-.k-transport-row[data-compact] .k-transport-speed,
+.k-transport-row[data-lean] .k-transport-speed,
+.k-transport-row[data-lean] .k-timecode-total,
 .k-transport-row[data-compact] .k-timecode-frame,
-.k-transport-row[data-tiny] .k-timecode {
+.k-transport-row[data-tiny] .k-timecode-room {
   position: absolute;
   visibility: hidden;
   inset-inline-start: 0;

@@ -624,8 +624,18 @@ describe("go to frame: a narrow Preview", () => {
   });
 });
 
-it("keeps Preview hit targets clear in both resize directions (#375)", async () => {
+/** Even a desktop that constrains the launch size must actually fit our widest probe. */
+async function openForResize() {
   const a = await open([1600, 800]);
+  await a.ui('window.__kineticLayout.maximize("preview")');
+  await a.waitFor("document.querySelector('.k-preview').getBoundingClientRect().width >= 720", {
+    label: "Preview fits 720 px",
+  });
+  return a;
+}
+
+it("keeps Preview hit targets clear in both resize directions (#375)", async () => {
+  const a = await openForResize();
   const widths = [60, 120, 220, 330, 460, 461, 520, 600, 640, 720];
   const sweep = () =>
     a.ui(`(async () => {
@@ -667,7 +677,7 @@ it("keeps Preview hit targets clear in both resize directions (#375)", async () 
 });
 
 it("keeps folded controls reachable and follows keyboard focus through resize (#375)", async () => {
-  const a = await open([1600, 800]);
+  const a = await openForResize();
   const more = ".k-transport-tools .k-morebtn";
   const focused = (selector: string) =>
     `document.activeElement?.matches(${JSON.stringify(selector)})`;

@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { hostWindow } from "../../look/kit/host-window.js";
 
-const wide = { tools: true, readout: true, time: true, ends: true, steps: true };
+const wide = { detail: true, tools: true, readout: true, time: true, ends: true, steps: true };
+const lean = { ...wide, detail: false };
 const folded = { ...wide, tools: false };
-const compact = { ...folded, readout: false };
+const compact = { ...folded, detail: false, readout: false };
 const short = { ...compact, ends: false };
 const steps = { ...short, time: false };
 const tiny = { ...steps, steps: false };
@@ -15,12 +16,14 @@ function fitTransport(
   play: number,
   pair: number,
   time: number,
+  frame: number,
   readout: number,
   tools: number,
   more: number,
 ) {
   const controls = play + 2 * pair;
   if (room >= controls + readout + tools) return wide;
+  if (room >= controls + frame + tools) return lean;
   if (room >= controls + readout + more) return folded;
   if (room >= controls + time + more) return compact;
   if (room >= play + pair + time + more) return short;
@@ -48,20 +51,17 @@ export function useTransportFit() {
     const gap = (part: Element) => parseFloat(win.getComputedStyle(part).columnGap);
     const update = () => {
       const margin = 4 * parseFloat(win.getComputedStyle(el).rowGap);
-      const clock = measure(".k-timecode");
+      const clock = measure(".k-timecode-room");
       const left = part(".k-transport-time");
-      const frames = left.classList.contains("k-transport-time--frames");
+      const frame = margin + clock + gap(left) + measure(".k-timecode-num");
 
       const next = fitTransport(
         width(el),
         measure("[data-transport=toggle]"),
         2 * (measure("[data-transport=start]") + gap(controls)),
         margin + clock,
-        margin +
-          measure(".k-timecode-frame") +
-          measure(".k-transport-speed") +
-          gap(left) +
-          (frames ? 0 : clock + gap(left)),
+        frame,
+        frame + measure(".k-timecode-total") + measure(".k-transport-speed") + gap(left),
         measure(".k-transport-options"),
         measure(".k-transport-more"),
       );
@@ -71,7 +71,7 @@ export function useTransportFit() {
     };
     const observer = new win.ResizeObserver(update);
     for (const node of el.querySelectorAll(
-      ".k-timecode, .k-timecode-frame, .k-transport-options, .k-transport-more, [data-transport]",
+      ".k-timecode-room, .k-timecode-num, .k-timecode-total, .k-transport-speed, .k-transport-options, .k-transport-more, [data-transport]",
     ))
       observer.observe(node);
     observer.observe(el);
