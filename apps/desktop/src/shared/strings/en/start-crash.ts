@@ -23,16 +23,6 @@ export const startCrash = {
     slot: "button",
     note: "Start screen's second button (Ctrl+O), and the button under 'No project open' in the Preview: asks for a project folder, then opens it.",
   },
-  "start.recent": {
-    text: "Recent",
-    slot: "title",
-    note: "Start screen heading over the recently opened projects.",
-  },
-  "start.recent.none": {
-    text: "No recent projects",
-    slot: "emptyTitle",
-    note: "Start screen, under Recent, before any project was opened.",
-  },
   "drop.title": {
     text: "Open Project",
     slot: "title",
@@ -113,6 +103,11 @@ export const startCrash = {
     text: "View Report",
     slot: "button",
     note: "Crash dialog button: opens the crash report viewer.",
+  },
+  "crash.snapshots": {
+    text: "Open Snapshots…",
+    slot: "button",
+    note: "Offered when the project open at a crash cannot be reopened and saved copies exist.",
   },
   "crash.reopen": {
     text: "Reopen {project}",

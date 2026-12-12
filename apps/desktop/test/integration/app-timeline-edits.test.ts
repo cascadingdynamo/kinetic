@@ -456,47 +456,51 @@ describe("Timeline edits", () => {
   });
 
   /**
-   * Hide and Lock are a project write each and Solo a `.kinetic/prefs.json` write; the open's own
-   * writes (state, the magnet's setting) may still be queued behind them, and the two Undos are two
-   * more project writes. In the slow-disk mode each takes PROJECT_WRITE_STEPS slowed steps, so the
-   * waits for them, and the test's bound, grow with them (0 extra on a normal disk).
+   * Drain startup separately so loading settings and saving the magnet preference don't
+   * consume the first edit's wait. Hide and Lock each write project.json, Solo writes
+   * .kinetic/prefs.json, and each Undo writes project.json again.
    */
   it("hide and lock are one entry each, saved in project.json; Undo takes each back; nothing moves (#55)", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(8, Number(process.env.KINETIC_SLOW_IO || 0)),
   }, async () => {
     const a = await open();
     const slow = await a.slowIoMs();
+    const oneWrite = INPUT_WAIT_MS + slowWritesMs(1, slow);
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, slow));
     const heads = () =>
       a.ui(`[...document.querySelectorAll('${TL} .k-tl-head .k-tl-name, ${TL} .k-tl-head [data-toggle]')]
         .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); })`);
     const before = await heads();
     await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-off.png");
     const n0 = (await a.ui(ENTRIES)) as number;
-    await clickOn(a, `${TL} .k-tl-head[data-track="over"] [data-toggle="hide"]`);
-    await a.waitFor(`${pressed("over", "hide")} === "true"`);
-    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]`);
-    await a.waitFor(`${pressed("main", "lock")} === "true"`);
-    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="solo"]`);
-    await a.waitFor(`${pressed("main", "solo")} === "true"`);
-    await a.settle();
-    await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-on.png");
-    expect(await heads()).toEqual(before);
-    // each entry lands with main's answer, after its toggle shows pressed: count once written
-    // the toggles' writes are done: up to two of the open's, hide's, lock's and solo's
-    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(5, slow));
+    async function toggle(track: string, action: string) {
+      await clickOn(a, `${TL} .k-tl-head[data-track="${track}"] [data-toggle="${action}"]`);
+      await a.waitFor(`${pressed(track, action)} === "true"`);
+    }
+    await toggle("over", "hide");
+    // A pressed toggle can precede its saved change in History.
+    await a.whenSettled(oneWrite);
+    expect(await a.ui(ENTRIES)).toBe(n0 + 1);
+    await toggle("main", "lock");
+    await a.whenSettled(oneWrite);
     expect(await a.ui(ENTRIES)).toBe(n0 + 2);
+    await toggle("main", "solo");
+    await a.whenSettled(oneWrite);
     const on = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
     expect(on.tracks[1].hidden).toBe(true);
     expect(on.tracks[0].locked).toBe(true);
+    await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-on.png");
+    expect(await heads()).toEqual(before);
+    expect(await a.ui(ENTRIES)).toBe(n0 + 2);
     // the hidden track's name dims: the Preview doesn't draw it
     expect(
       await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="over"]').dataset.shown`),
     ).toBe("off");
     await undo(a);
     await a.waitFor(`${pressed("main", "lock")} === "false"`);
-    await undo(a, INPUT_WAIT_MS + slowWritesMs(1, slow)); // after the first undo's write
+    await undo(a, oneWrite); // after the first undo's write
     await a.waitFor(`${pressed("over", "hide")} === "false"`);
-    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(1, slow)); // the second undo's write is done
+    await a.whenSettled(oneWrite); // the second undo's write is done
     const off = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
     expect(off.tracks[1].hidden).toBeUndefined();
     expect(off.tracks[0].locked).toBeUndefined();

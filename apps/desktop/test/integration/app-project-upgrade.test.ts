@@ -117,7 +117,13 @@ describe("an old project is upgraded on its first change", () => {
       "TitleSlam.ts",
       "lib",
     ]);
-    expect(readdirSync(snap).sort()).toEqual(["components", "project.json"]);
+    expect(readdirSync(snap).sort()).toEqual([".snapshot.json", "components", "project.json"]);
+    // The upgrade reuses the open snapshot, which predates the first edit.
+    expect(JSON.parse(readFileSync(join(snap, ".snapshot.json"), "utf8"))).toEqual({
+      digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      edits: null,
+      skipped: [],
+    });
     const changed = readFileSync(file, "utf8");
     expect(JSON.parse(changed).prefs).toEqual({ [FLAG]: true });
     expect(JSON.parse(changed).schemaVersion).toBe(3);

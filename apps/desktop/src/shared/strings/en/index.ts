@@ -18,8 +18,10 @@ import { newProject } from "./new-project.js";
 import { outputChecks } from "./output-checks.js";
 import { palette } from "./palette.js";
 import { preview } from "./preview.js";
+import { recentProjects } from "./recent-projects.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
+import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
 import { timelineClips } from "./timeline-clips.js";
@@ -40,6 +42,8 @@ export const areas = {
   "transfer-extensions": transferExtensions,
   menus: menus,
   "start-crash": startCrash,
+  "recent-projects": recentProjects,
+  snapshots,
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
@@ -76,6 +80,8 @@ export const en = {
   ...transferExtensions,
   ...menus,
   ...startCrash,
+  ...recentProjects,
+  ...snapshots,
   ...dock,
   ...preview,
   ...safeZones,

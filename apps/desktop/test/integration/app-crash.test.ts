@@ -20,12 +20,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { buildOnce, removeTestDir } from "./electron-harness.js";
+import { browseWait, restoreWait, snapshotExtraMs } from "./snapshot-timing.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
@@ -158,6 +160,46 @@ describe("closed unexpectedly", () => {
     );
     await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
   }, 90000);
+
+  it(
+    "only offers snapshots after a failed reopen and recovers the project after confirmation",
+    async () => {
+      const userDataDir = temp();
+      const diagnosticsDir = temp();
+      const folder = join(temp(), "recoverable");
+      cpSync(join(fixtures, "ok"), folder, { recursive: true });
+      const file = join(folder, "project.json");
+      const original = readFileSync(file);
+      const first = await launch({ userDataDir, diagnosticsDir, folder });
+      await recorded(first, folder);
+      await first.snapshotsTaken();
+      await first.kill();
+      writeFileSync(file, "{");
+      const second = await launch({ userDataDir, diagnosticsDir });
+      await second.waitFor(`!!${DIALOG}`);
+      const browse = "[data-recovery-snapshots]";
+      expect(await second.ui(`!!document.querySelector('${browse}')`)).toBe(false);
+      expect(await clickButton(second, "Reopen recoverable")).toBe(true);
+      await second.waitFor(`!!document.querySelector('${browse}')`);
+      await clickOn(second, browse);
+      await second.waitFor(
+        "!!document.querySelector('[data-snapshots] canvas[data-drawn]')",
+        browseWait("recovery snapshots listed and the first preview drawn", 2),
+      );
+      await clickOn(second, "[data-snapshot-restore]");
+      await second.waitFor("!!document.querySelector('[data-confirm-ok]')");
+      await second.whenSettled();
+      expect(readFileSync(file, "utf8")).toBe("{");
+      await clickOn(second, "[data-confirm-ok]");
+      await second.waitFor(
+        "!!window.__kineticPreview.store.getState().project",
+        restoreWait("recovered project opened"),
+      );
+      await second.whenSettled();
+      expect(readFileSync(file)).toEqual(original);
+    },
+    90_000 + snapshotExtraMs(1),
+  );
 
   it("a window error, then the app killed → dialog with the report and the viewer", async () => {
     const userDataDir = temp();

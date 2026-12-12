@@ -4,7 +4,7 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, Refusal, Touched } from "@kinetic/project";
+import type { OperationCall, Problem, ProjectDoc, Refusal, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
@@ -93,6 +93,26 @@ export interface ProjectOutsideChange {
   /** The agent's own words for the change (a batch's `label`). */
   label?: string;
 }
+
+export interface SnapshotInfo {
+  name: string;
+  time: number;
+  edits: number | null;
+}
+
+export type SnapshotPreview = { token: string; load: LoadPayload | null } | { refusal: Refusal };
+export type SnapshotAnswer =
+  | { refusal: Refusal }
+  | {
+      ok: true;
+      undo?: string;
+      expired?: string[];
+      touched: Touched[];
+      write?: number;
+      changes?: CodeChange[];
+      doc?: ProjectDoc;
+      load?: LoadPayload;
+    };
 
 export type WaveformKey = { hash: string } | { reason: "size" | "read" } | null;
 
@@ -354,8 +374,13 @@ export interface KineticBridge {
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
-    openDialog(): Promise<string | null>;
-    open(dir: string): Promise<OpenResult>;
+    openDialog(title: string): Promise<string | null>;
+    /** Locate replaces the old shortcut only once the chosen project has opened. */
+    open(dir: string, replaceRecent?: string): Promise<OpenResult>;
+    /** Missing folders in the saved list. A permission failure does not mean missing. */
+    missingRecents(): Promise<string[]>;
+    /** Forget the shortcut, leaving project files alone. */
+    removeRecent(dir: string): Promise<void>;
     /**
      * Where New Project starts: `parent` as given, else the folder the last new project was made
      * in, else Documents/Kinetic; and the names already in it (`taken`, files and folders), so
@@ -370,7 +395,7 @@ export interface KineticBridge {
      */
     create(req: NewProjectRequest): Promise<CreateResult>;
     /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */
-    chooseParent(start: string): Promise<string | null>;
+    chooseParent(start: string, title: string): Promise<string | null>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
     /**
@@ -425,6 +450,10 @@ export interface KineticBridge {
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
+    listSnapshots(): Promise<SnapshotInfo[]>;
+    previewSnapshot(name: string): Promise<SnapshotPreview>;
+    restoreSnapshot(request: { token: string }): Promise<SnapshotAnswer>;
+
     /** The content hash, before the page asks for audio bytes. */
     waveformKey(source: string, sessionId: number): Promise<WaveformKey>;
     /** An audio asset's file bytes (for its waveform; the render worker never gets them), or

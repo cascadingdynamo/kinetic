@@ -20,6 +20,7 @@ import {
   parseJsonText,
   type ReadOptions,
   readJsonFile,
+  type WriteOptions,
   WriteQueue,
   writeJsonAtomic,
   writeJsonSync,
@@ -65,14 +66,22 @@ export function parseState(json: unknown): StateRead | undefined {
   return { state: StateSchema.parse(fields), kept };
 }
 
+/** A change derived from previous writes must see them even when they fold together.
+ * Functions are pure, since the synchronous ending may also apply a queued change. */
+type StateChange = Partial<AppState> | ((state: Readonly<AppState>) => Partial<AppState>);
+
+function applyChange(current: AppState, change: StateChange) {
+  const patch = typeof change === "function" ? change(current) : change;
+  return { patch, state: StateSchema.parse({ ...current, ...patch }) };
+}
+
 export class StateStore {
   private readonly writes = new WriteQueue();
-  private readonly folded = new FoldedWrites<Partial<AppState>, void>(
-    this.writes,
-    (patches, outcomes) => this.writePatches(patches, outcomes),
+  private readonly folded = new FoldedWrites<StateChange, void>(this.writes, (patches, outcomes) =>
+    this.writePatches(patches, outcomes),
   );
   /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
-  private readonly pending: Partial<AppState>[] = [];
+  private readonly pending: StateChange[] = [];
   /** While the file is locked: this session's changes (in `state.json.pending`) and the watch. */
   private lock: PendingLock | undefined;
   private log: PendingLog | undefined;
@@ -296,22 +305,22 @@ export class StateStore {
 
   /** The folded patches, each validated on the state the ones before it leave, in one write. */
   private async writePatches(
-    patches: readonly Partial<AppState>[],
+    patches: readonly StateChange[],
     outcomes: FoldOutcome<void>[],
   ): Promise<void> {
     let next = this.current;
     const kept = { ...this.kept };
     const patch: Partial<AppState> = {};
-    for (const p of patches) {
+    for (const change of patches) {
       try {
-        next = StateSchema.parse({ ...next, ...p });
+        const result = applyChange(next, change);
+        next = result.state;
+        for (const key of Object.keys(result.patch)) delete kept[key];
+        Object.assign(patch, result.patch);
+        outcomes.push({ ok: true, value: undefined });
       } catch (e) {
         outcomes.push({ ok: false, error: e });
-        continue;
       }
-      for (const key of Object.keys(p)) delete kept[key];
-      Object.assign(patch, p);
-      outcomes.push({ ok: true, value: undefined });
     }
     if (outcomes.every((o) => !o.ok)) return;
     // nothing changed since this run's last write (a kept raw field set is a change)
@@ -338,9 +347,9 @@ export class StateStore {
    * a failed write. While a write is in flight, later updates fold into one write of the latest
    * state (`FoldedWrites`), so a burst of them is one more write, not one each.
    */
-  update(patch: Partial<AppState>): Promise<void> {
+  update(patch: StateChange, options?: WriteOptions): Promise<void> {
     this.pending.push(patch);
-    const run = this.folded.add(patch);
+    const run = this.folded.add(patch, options);
     const done = () => {
       const i = this.pending.indexOf(patch);
       if (i >= 0) this.pending.splice(i, 1);
@@ -365,27 +374,26 @@ export class StateStore {
       // the rest is still worth writing
     }
     const updates = [...this.pending, last];
-    const nothingNew = updates.every((p) => Object.keys(p).length === 0);
+    const nothingNew = updates.every((p) => typeof p !== "function" && Object.keys(p).length === 0);
     // memory-only: fine while it holds nothing a restart would lose
     if (this.memoryOnly) return nothingNew && !this.unsaved;
     if (nothingNew) return true;
     let next = this.current;
     const kept = { ...this.kept };
-    for (const p of updates) {
-      const r = StateSchema.safeParse({ ...next, ...p });
-      if (!r.success) continue;
-      next = r.data;
-      for (const key of Object.keys(p)) delete kept[key];
+    const changes: { patch: Partial<AppState> }[] = [];
+    for (const change of updates) {
+      try {
+        const result = applyChange(next, change);
+        next = result.state;
+        for (const key of Object.keys(result.patch)) delete kept[key];
+        changes.push({ patch: result.patch });
+      } catch {
+        // As in writePatches, a rejected change cannot block the rest.
+      }
     }
     if (this.lock) {
       // locked: the changes go beside it
-      if (
-        this.lock.addSync(
-          this.dir,
-          NAME,
-          updates.map((patch) => ({ patch })),
-        )
-      ) {
+      if (this.lock.addSync(this.dir, NAME, changes)) {
         this.current = next;
         this.kept = kept;
         return true;

@@ -805,3 +805,270 @@ describe("code entries", () => {
     expect(output.some((l) => /^2 older code changes can no longer be undone/.test(l))).toBe(true);
   });
 });
+
+describe("snapshot history (Task 42)", () => {
+  const A = "components/A.ts";
+  const saved = '{"schemaVersion":2,"settings":{},"prefs":{"test.prefs.a":42}}\r\n';
+  const restore = () => {
+    let next = { project: saved, text: "a2\r\n" };
+    let token = "preview";
+    const apply = vi.fn(async (request: { token: string }) => {
+      if (request.token !== token) throw Error("wrong token");
+      const before = { project: file, text: code(A) ?? "" };
+      const change = write(A, before.text, next.text);
+      file = next.project;
+      writeFileSync(join(dir, A), next.text);
+      next = before;
+      token += "-flip";
+      return {
+        ok: true as const,
+        undo: token,
+        write: ++writes,
+        doc: JSON.parse(file),
+        changes: [change],
+        touched: [{ file: A }, { path: [] }],
+      };
+    });
+    Object.assign(window.kinetic.project, { restoreSnapshot: apply });
+    return apply;
+  };
+
+  it("flips project and code together and updates the open editor before releasing a held reload", async () => {
+    const apply = restore();
+    const heard: string[] = [];
+    h.onCodeApplied((c) => heard.push(c.file));
+    h.gatePayload(
+      { dir, name: "test", load: null, changed: [], problems: [], reason: "reload", writes: 1 },
+      () => heard.push("reload"),
+    );
+    await h.restoreSnapshot("preview");
+    expect(heard).toEqual([A, "reload"]);
+    expect(h.historyEntries()).toMatchObject([
+      { target: "project", by: "you", label: "history.snapshot.restore" },
+    ]);
+    expect([file, code(A)]).toEqual([saved, "a2\r\n"]);
+    await h.undo();
+    expect([file, code(A)]).toEqual([START, "a1\n"]);
+    await h.redo();
+    expect([file, code(A)]).toEqual([saved, "a2\r\n"]);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it("Undo To crosses a snapshot in order with ordinary project and code edits", async () => {
+    restore();
+    await h.applyOp(set(7), "you");
+    const id = h.historyEntries()[0]?.id as number;
+    await h.restoreSnapshot("preview");
+    await h.applyCodeChange(write(A, "a2\r\n", "a3"), { by: "you" });
+    await h.applyOp(set(9), "you");
+    await h.undoTo(id);
+    expect(pref()).toBeUndefined();
+    expect(code(A)).toBe("a1\n");
+    expect(h.canUndo()).toBe(false);
+    for (let i = 0; i < 4; i++) await h.redo();
+    expect(pref()).toBe(9);
+    expect(code(A)).toBe("a3");
+  });
+
+  it("asks before crossing later edits on the other track and respects Cancel", async () => {
+    const apply = restore();
+    await h.restoreSnapshot("preview");
+    await h.applyOp(set(5), "agent:test");
+    const [snapshot, agent] = h.historyEntries();
+    expect(h.undoToReach(snapshot?.id as number).others).toEqual(new Set([agent?.id]));
+    const ask = vi.fn(async () => false);
+    h.setConflictChooser(ask);
+    await h.undo();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(pref()).toBe(5);
+    ask.mockResolvedValueOnce(true);
+    await h.undo();
+    expect([file, code(A)]).toEqual([START, "a1\n"]);
+  });
+
+  it("protects pending editor drafts and keeps a refused undo retryable", async () => {
+    const apply = restore();
+    await h.restoreSnapshot("preview");
+    const release = h.setSnapshotGuard(() => false);
+    await h.undo();
+    expect(apply).toHaveBeenCalledTimes(1);
+    release();
+    const regular = window.kinetic.project.restoreSnapshot;
+    window.kinetic.project.restoreSnapshot = async () => ({
+      refusal: { code: "snapshot.changed", message: "changed" },
+    });
+    await h.undo();
+    expect(h.canUndo()).toBe(true);
+    expect(h.canRedo()).toBe(false);
+    window.kinetic.project.restoreSnapshot = regular;
+    await h.undo();
+    expect([file, code(A)]).toEqual([START, "a1\n"]);
+  });
+
+  it("a blocked restore protects later entries during Undo To as well", async () => {
+    restore();
+    await h.restoreSnapshot("preview");
+    const id = h.historyEntries()[0]?.id as number;
+    await h.applyOp(set(9), "you");
+    const release = h.setSnapshotGuard(() => false);
+    await h.undoTo(id);
+    expect(pref()).toBe(9);
+    release();
+    await h.undoTo(id);
+    expect([file, code(A)]).toEqual([START, "a1\n"]);
+  });
+
+  it("refuses redo into another document, then allows it after returning to the original", async () => {
+    restore();
+    await h.applyOp(set(5), "agent:test");
+    await h.undo("others");
+    await h.restoreSnapshot("preview");
+    await h.redo("others");
+    expect(pref()).toBe(42);
+    await h.undo();
+    await h.redo("others");
+    expect(pref()).toBe(5);
+  });
+
+  it("never applies an older document's inverse after its snapshot token expired", async () => {
+    restore();
+    await h.applyOp(set(5), "you");
+    await h.restoreSnapshot("preview");
+    window.kinetic.project.restoreSnapshot = async () => ({
+      refusal: { code: "snapshot.expired", message: "expired" },
+    });
+    await h.undo();
+    expect(h.canUndo()).toBe(false);
+    await h.undo();
+    expect(pref()).toBe(42);
+  });
+
+  it("refuses an expired entry by ID even after another edit on the active document", async () => {
+    restore();
+    await h.applyOp(set(5), "you");
+    const first = h.historyEntries()[0]?.id as number;
+    await h.restoreSnapshot("preview");
+    window.kinetic.project.restoreSnapshot = async () => ({
+      refusal: { code: "snapshot.expired", message: "expired" },
+    });
+    await h.undo();
+    expect(await h.undoEntry(first)).toBe("gone");
+    await h.applyOp(set(7), "you");
+    expect(h.undoToReach(first).chosen.size).toBe(0);
+    await h.undoTo(first);
+    expect(pref()).toBe(7);
+  });
+
+  // Only the boundaries matter here. Main owns both byte trees.
+  function sequence(...answers: { undo: string; expired?: string[] }[]) {
+    const run = vi.fn(async ({ token }: { token: string }) => {
+      const next = answers.shift();
+      if (!next) throw Error(`unexpected restore ${token}`);
+      return { ok: true as const, ...next, write: ++writes, touched: [{ path: [] }] };
+    });
+    window.kinetic.project.restoreSnapshot = run;
+    return run;
+  }
+
+  it("eviction on restore closes the old boundary before Undo To can change any newer entry", async () => {
+    const run = sequence({ undo: "backA" }, { undo: "backB", expired: ["backA"] });
+    await h.restoreSnapshot("B");
+    const first = h.historyEntries()[0]?.id as number;
+    await h.restoreSnapshot("C");
+    await h.applyOp(set(8), "you");
+    await h.undoTo(first);
+    expect(pref()).toBe(8);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(await h.undoEntry(first)).toBe("gone");
+  });
+
+  it("an Undo that evicts an earlier restore keeps its own Redo and stops at the eviction", async () => {
+    const run = sequence(
+      { undo: "backA" },
+      { undo: "backB" },
+      { undo: "forwardC", expired: ["backA", "backB"] },
+      { undo: "backAgain" },
+    );
+    await h.restoreSnapshot("B");
+    const first = h.historyEntries()[0]?.id as number;
+    await h.restoreSnapshot("C");
+    await h.undoTo(first);
+    expect(h.canUndo()).toBe(false);
+    expect(h.canRedo()).toBe(true);
+    await h.redo();
+    expect(run.mock.calls.map(([r]) => r.token)).toEqual(["B", "C", "backB", "forwardC"]);
+    expect(h.canUndo()).toBe(true);
+  });
+
+  it("Redos beyond a pruned token are unavailable, but the current document's edits survive", async () => {
+    const run = sequence(
+      { undo: "backA" },
+      { undo: "backB" },
+      { undo: "forwardC" },
+      { undo: "forwardB", expired: ["forwardC"] },
+      { undo: "backAgain" },
+    );
+    await h.restoreSnapshot("B");
+    await h.applyOp(set(1), "you");
+    await h.restoreSnapshot("C");
+    await h.applyOp(set(2), "you");
+    const id = h.historyEntries()[0]?.id as number;
+    await h.undoTo(id);
+    await h.redo();
+    await h.redo();
+    expect(pref()).toBe(1);
+    expect(h.canRedo()).toBe(false);
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it("eviction on Redo disables prior snapshots without losing the new Undo", async () => {
+    sequence(
+      { undo: "backA" },
+      { undo: "backB" },
+      { undo: "forwardC" },
+      { undo: "backAgain", expired: ["backA", "forwardC"] },
+      { undo: "forwardAgain" },
+    );
+    await h.restoreSnapshot("B");
+    await h.restoreSnapshot("C");
+    await h.undo();
+    await h.redo();
+    expect(h.canUndo()).toBe(true);
+    await h.undo();
+    expect(h.canUndo()).toBe(false);
+  });
+
+  it("a code-only snapshot takes its own step between document saves without advancing the payload counter", async () => {
+    let text = "a2";
+    window.kinetic.project.restoreSnapshot = async () => {
+      const before = code(A) ?? "";
+      const change = write(A, before, text);
+      writeFileSync(join(dir, A), text);
+      text = before;
+      return { ok: true, undo: "flip", changes: [change], touched: [{ file: A }] };
+    };
+    await h.applyOp(set(3), "you");
+    await h.restoreSnapshot("preview");
+    expect(h.readBeforeLatestWrite(1)).toBe(false);
+    await h.applyOp(set(7), "you");
+    await h.undo();
+    expect([pref(), code(A)]).toEqual([3, "a2"]);
+    await h.undo();
+    expect([pref(), code(A)]).toEqual([3, "a1\n"]);
+  });
+
+  it("ignores a no-op and a response after a project switch", async () => {
+    window.kinetic.project.restoreSnapshot = async () => ({ ok: true, touched: [] });
+    await h.restoreSnapshot("same");
+    expect(h.historyEntries()).toEqual([]);
+    window.kinetic.project.restoreSnapshot = async () => {
+      h.clearHistory();
+      return { ok: true, undo: "old", write: 42, touched: [{ file: A }] };
+    };
+    await h.restoreSnapshot("old");
+    expect(h.historyEntries()).toEqual([]);
+    expect(h.readBeforeLatestWrite(0)).toBe(false);
+  });
+});

@@ -23,6 +23,11 @@ it("moves a reopened project to the front before trimming", () => {
   expect(addRecent(folders, "/b")).toEqual(["/b", "/a", "/c"]);
 });
 
+it("locating a project replaces the old path and deduplicates the chosen folder before trimming", () => {
+  expect(addRecent(folders, "/c", "/a")).toEqual(["/c", "/b", "/d"]);
+  expect(addRecent(folders, "/a", "/a")).toEqual(["/a", "/b", "/c"]);
+});
+
 it("merges v1 projects first and removes duplicates before trimming", async () => {
   const dir = mkdtempSync(join(tmpdir(), "recent-"));
   try {

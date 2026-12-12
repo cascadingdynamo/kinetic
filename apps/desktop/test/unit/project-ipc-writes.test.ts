@@ -712,6 +712,26 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     expect(sent).toEqual([{ channel: "project:openRequested", data: "/somewhere/else" }]);
   });
 
+  it("a late failed restore cannot replace a newer open's recovery", async () => {
+    const { ProjectSession } = await import("../../src/main/project-session.js");
+    let reject!: (e: Error) => void;
+    const delayed = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    const first = vi.spyOn(ProjectSession, "open").mockReturnValueOnce(delayed);
+    try {
+      openFolder(project, { restore: true });
+      listeners.get("project:listening")?.({ sender: wc });
+      expect(first).toHaveBeenCalledTimes(1);
+      await call("project:open", project);
+      reject(new Error("late restore failure"));
+      await turn();
+      expect(sent.filter((m) => m.channel === "project:error")).toEqual([]);
+    } finally {
+      first.mockRestore();
+    }
+  });
+
   it("before the page listens, it waits and opens when the page starts, as before", async () => {
     openFolder(project);
     await turn();

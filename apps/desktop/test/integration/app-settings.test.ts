@@ -120,13 +120,24 @@ async function clickReset(s: Page, id: string) {
 
 /** Moves the pointer to the middle of `selector` (window coordinates). */
 async function hover(a: Page, selector: string) {
-  const css = (await a.ui(`(() => {
-    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
-    return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
-  })()`)) as [number, number] | null;
-  if (!css) throw new Error(`nothing to hover: ${selector}`);
-  const zoom = await a.zoom();
-  void a.input({ type: "mouseMove", x: css[0] * zoom, y: css[1] * zoom });
+  // A window can still be laying out a search result or a translated label.
+  // Re-aim only if we missed the element. Tooltip text and delay are tested separately.
+  const target = `document.querySelector(${JSON.stringify(selector)})`;
+  await a.settle();
+  await vi.waitFor(
+    async () => {
+      const css = (await a.ui(`(() => {
+      const r = ${target}?.getBoundingClientRect();
+      return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
+    })()`)) as [number, number] | null;
+      if (!css) throw new Error(`nothing to hover: ${selector}`);
+      const zoom = await a.zoom();
+      await a.input({ type: "mouseMove", x: css[0] * zoom, y: css[1] * zoom });
+      await a.settle();
+      expect(await a.ui(`${target}?.matches(':hover')`), selector).toBe(true);
+    },
+    { timeout: INPUT_WAIT_MS },
+  );
 }
 
 const tooltip = "document.querySelector('[role=tooltip]')?.textContent ?? null";

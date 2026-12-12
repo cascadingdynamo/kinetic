@@ -8,7 +8,7 @@
 import type { Refusal } from "@kinetic/project";
 import { t, userText } from "../../shared/strings/index.js";
 import { mergeCodeText } from "../code/load.js";
-import { applyCodeChange, onCodeApplied, recordOutsideCode } from "../history.js";
+import { applyCodeChange, onCodeApplied, recordOutsideCode, setSnapshotGuard } from "../history.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { runInWindow } from "../window-scope.js";
@@ -48,3 +48,5 @@ function sayOutput(file: string, r: Refusal): void {
     text: `Save of ${file} not done (${r.code}): ${r.message}`,
   });
 }
+
+setSnapshotGuard(() => codeEditor.unsavedFiles().length === 0);

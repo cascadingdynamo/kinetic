@@ -5,13 +5,19 @@
 import { registerShortcutListOverlay } from "../commands/ShortcutList.js";
 import { registerNewProjectOverlay } from "../new-project/NewProjectDialog.js";
 import { registerPaletteOverlay } from "../palette/Palette.js";
+import { registerStartPanelOverlay } from "../panels/StartPanel.js";
+import { registerSnapshotsOverlay } from "../snapshots/SnapshotsDialog.js";
+import { registerRecentRecovery } from "./RecentRecovery.js";
 
 /** Registers the built-in overlays; returns a function that removes them again. */
 export function registerBuiltInOverlays(): () => void {
   const offs = [
     registerPaletteOverlay(),
+    registerStartPanelOverlay(),
     registerShortcutListOverlay(),
     registerNewProjectOverlay(),
+    registerSnapshotsOverlay(),
+    registerRecentRecovery(),
   ];
   return () => {
     for (const off of offs.reverse()) off();

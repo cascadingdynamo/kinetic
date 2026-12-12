@@ -3,7 +3,7 @@
  * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,6 +15,7 @@ import {
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
+  press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -150,59 +151,133 @@ describe("a project that won't open, with the start screen up", () => {
     expect(await app.ui("document.querySelector('[data-status=output]')?.dataset.count")).toBe("1");
   });
 
-  it("from a recent project that is gone: the error takes that row's place and nothing moves", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    await until(app, START);
-    const dir = join(temp(), "moved-away");
-    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
-    await app.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
-    await until(app, `!${START}`);
-    await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
-    await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
-    // the open's snapshot runs on after the close: moveFolder waits for it (Windows holds the folder)
-    await app.moveFolder(dir, `${dir}-renamed`);
-    const before = await app.ui(PLACES);
-    await app.ui("document.querySelector('.k-start-recent-item').focus(), 0");
-    await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
-    await until(app, `!!${ERROR}`);
-    expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
-    expect(await app.ui(PLACES)).toBe(before);
-    expect(await app.ui("document.activeElement?.classList.contains('k-start-recent-item')")).toBe(
-      true,
-    );
-    expect(await app.ui(TOASTS)).toBe("");
-  });
+  const row = "document.querySelector('.k-start-recent-item')";
+  const recovery = "document.querySelector('[data-recent-recovery]')";
+  const recent = "window.kinetic.state.get().then(s => s.recent)";
+  async function expectRecovered(a: AppHarness, dir: string) {
+    await until(a, `!${START} && !${recovery}`);
+    // Main publishes the open project before it finishes saving the recent list.
+    await a.whenSettled();
+    expect(await a.ui(recent)).toEqual([dir]);
+  }
 
-  it("a failed open from a recent row announces once, outside the row button", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    await until(app, START);
-    const dir = join(temp(), "moved-away-2");
+  async function moveRecent(a: AppHarness, dir: string) {
+    await until(a, START);
     cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
-    await app.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
-    await until(app, `!${START}`);
-    await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
-    await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
-    // the open's snapshot runs on after the close: moveFolder waits for it (Windows holds the folder)
-    await app.moveFolder(dir, `${dir}-renamed`);
-    const RECTS = `JSON.stringify(['.k-start-recent-item', '.k-start-recent-list'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
-    const before = await app.ui(RECTS);
-    await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
-    await until(app, `!!${ERROR}`);
-    const ALERTS = "[...document.querySelectorAll('[data-start-screen] [role=alert]')]";
-    await until(
-      app,
-      `${ALERTS}.some(a => a.textContent.includes("Check that the folder still exists"))`,
-    );
-    expect(await app.ui("document.querySelector('.k-start-recent-item [role=alert]')")).toBeNull();
+    await a.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
+    await until(a, `!${START}`);
+    await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    await until(a, `${START} && !!${row}`);
+    // The opening snapshot may still hold the folder on Windows.
+    await a.moveFolder(dir, `${dir}-renamed`);
+  }
+
+  it("a moved recent keeps its place, announces once and can be located without a duplicate", async () => {
+    const dir = join(temp(), "hello-short");
+    const moved = `${dir}-renamed`;
+    app = await launchApp({ size: [1280, 800], pickedProject: moved });
+    await moveRecent(app, dir);
+    const before = await app.ui(PLACES);
+    await app.ui(`${row}.focus(), ${row}.click(), 0`);
+    await until(app, `!!${recovery}`);
+    expect(await app.ui("document.querySelector('[data-recent-path]').textContent")).toBe(dir);
+    expect(await app.ui(recent)).toEqual([dir]);
     expect(
       await app.ui(
-        `${ALERTS}.filter(a => a.textContent.includes("Check that the folder still exists")).length`,
+        `${recovery}.closest("dialog").getAttribute("aria-describedby") === ${recovery}.id`,
+      ),
+    ).toBe(true);
+    await app.ui("document.querySelector('[data-recent-retry]').click(), 0");
+    const alerts = "[...document.querySelectorAll('dialog[open] [role=alert]')]";
+    await until(
+      app,
+      `${alerts}.some(a => a.textContent.includes("Check that the folder still exists"))`,
+    );
+    expect(
+      await app.ui(
+        `${alerts}.filter(a => a.textContent.includes("Check that the folder still exists")).length`,
       ),
     ).toBe(1);
+    expect(await app.ui("document.querySelector('.k-start-recent-item [role=alert]')")).toBeNull();
+    expect(await app.ui(PLACES)).toBe(before);
+    expect(await app.ui(TOASTS)).toBe("");
+    await shot(app, "recent-recovery.png");
+    await press(app, "Escape");
+    await until(app, `!${recovery} && document.activeElement === ${row}`);
     expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
-    expect(await app.ui(RECTS)).toBe(before);
+    await until(app, "!!document.querySelector('[data-recent-missing]')");
+    expect(await app.ui(`${row}.textContent`)).not.toContain("Couldn't open");
+    await shot(app, "recent-unavailable.png");
+    await press(app, "Enter");
+    await until(app, `!!${recovery}`);
+    await app.ui("document.querySelector('[data-recent-locate]').click(), 0");
+    await expectRecovered(app, moved);
+  });
+
+  it("a returned drive opens on retry and removing the shortcut leaves its files intact", async () => {
+    const dir = join(temp(), "drive");
+    app = await launchApp({ size: [1280, 800], pickedProject: "" });
+    await moveRecent(app, dir);
+    await app.ui(`${row}.click(), 0`);
+    await until(app, `!!${recovery}`);
+    await app.ui("document.querySelector('[data-recent-locate]').click(), 0");
+    await app.whenSettled();
+    expect(await app.ui(recent)).toEqual([dir]);
+    await app.moveFolder(`${dir}-renamed`, dir);
+    await app.ui("document.querySelector('[data-recent-retry]').click(), 0");
+    await expectRecovered(app, dir);
+    await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    await until(app, "!!document.querySelector('[data-remove-recent]')");
+    await app.ui("document.querySelector('[data-remove-recent]').click(), 0");
+    await until(app, `!${row}`);
+    expect(await app.ui(recent)).toEqual([]);
+    expect(existsSync(join(dir, "project.json"))).toBe(true);
+  });
+
+  it("the recovery controls and accessible names follow the language, keeping the actual path", async () => {
+    const localesDir = temp();
+    const userDataDir = temp();
+    const dir = join(temp(), "hello-short");
+    writeFileSync(
+      join(localesDir, "xx.json"),
+      JSON.stringify({
+        "start.recent.locate": "Xx Locate",
+        "start.recent.retry": "Xx Retry",
+        "start.recent.remove": "Xx Remove",
+        "start.recent.removeFolder": "Xx Forget {folder}",
+        "start.recent.missing": "Xx Missing",
+      }),
+    );
+    writeFileSync(
+      join(userDataDir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
+    );
+    app = await launchApp({ size: [1280, 800], localesDir, userDataDir });
+    await moveRecent(app, dir);
+    const removeName = "document.querySelector('[data-remove-recent]').getAttribute('aria-label')";
+    expect(await app.ui(removeName)).toBe(`Xx Forget ${dir}`);
+    await app.ui(`${row}.click(), 0`);
+    await until(app, `!!${recovery}`);
+    for (const [action, text] of [
+      ["locate", "Xx Locate"],
+      ["retry", "Xx Retry"],
+      ["remove", "Xx Remove"],
+    ]) {
+      expect(await app.ui(`document.querySelector('[data-recent-${action}]').textContent`)).toBe(
+        text,
+      );
+    }
+    await shot(app, "recent-language.png");
+    await press(app, "Escape");
+    await until(app, `!${recovery}`);
+    await app.ui(
+      'window.__kineticTest.settings.setValue("kinetic.appearance.language", "en").then(() => 0)',
+    );
+    await app.ui("window.__kineticTest.loadLanguage().then(() => 0)");
+    await until(
+      app,
+      `${removeName}?.includes(${JSON.stringify(dir)}) && !${removeName}.includes('Xx')`,
+    );
   });
 
   it("the last project, gone since last time: the start screen says so", async () => {
