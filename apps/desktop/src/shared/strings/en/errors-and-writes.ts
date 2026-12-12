@@ -1,6 +1,6 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: The Preview frame number, dock tabs, errors as toasts, project writes, local project settings, the Edit menu, failed commands and the diagnostics folder. Merged with the other areas in ./index.ts. */
+/** English strings, area: The Preview frame number, errors as toasts, project writes, local project settings, the Edit menu, failed commands and the diagnostics folder. Merged with the other areas in ./index.ts. */
 export const errorsAndWrites = {
   // Preview: the frame number in the transport (#29)
   "preview.frame.value": {
@@ -37,22 +37,6 @@ export const errorsAndWrites = {
     text: "Type {first}–{last}, or a time like {example}.",
     slot: "errorFix",
     note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; {example} is an example time in the user's time format (2.33s or 00:00:02:10).",
-  },
-  // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
-  "layout.tab.close": {
-    text: "Close {panel}",
-    slot: "aria",
-    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {panel} is the panel's title (Preview, Timeline...).",
-  },
-  "layout.more.count": {
-    text: "{count, plural, one {# more tab} other {# more tabs}}",
-    slot: "tooltip",
-    note: "Tooltip and accessible name of the button at the end of a narrow tab strip that opens the list of tabs with no room; its face is a chevron and the count. {count} is how many tabs are hidden (1 or more).",
-  },
-  "layout.more.list": {
-    text: "More Tabs",
-    slot: "aria",
-    note: "Accessible name of the list that the hidden-tab button opens: one row per tab the strip has no room for.",
   },
   // An error shown as a toast: what failed, then what to do (copy.md, Error)
   "app.error.toast": {
@@ -156,10 +140,45 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': the file's \"prefs\" member isn't an object. “prefs” is the name in the file and '{}' the empty object, both shown as is: don't translate them.",
   },
+  "project.write.refused.what": {
+    text: "Couldn't apply the change.",
+    slot: "errorWhat",
+    note: "An operation refused the edit. The second part gives the operation's own reason.",
+  },
+  "project.write.refusedNamed.what": {
+    text: "Couldn't apply “{name}”.",
+    slot: "errorWhat",
+    note: "An operation refused the edit named {name} as in History. Its reason follows.",
+  },
+  "project.write.overlap.what": {
+    text: "“{moved}” would overlap “{other}” on track “{track}”.",
+    slot: "errorWhat",
+    note: "The edit would overlap two clips. {moved} and {other} are their ids, {track} is the track name.",
+  },
+  "project.write.overlap.start": {
+    text: "Try starting at frame {frame, number}.",
+    slot: "errorFix",
+    note: "The closest free start frame {frame} for the moved or added clip.",
+  },
+  "project.write.overlap.fix": {
+    text: "Leave room for both clips on the track.",
+    slot: "errorFix",
+    note: "For an overlap without a single start frame to suggest, such as a ripple edit.",
+  },
+  "project.write.relock.what": {
+    text: "Undoing “{change}” would lock track “{track}” again.",
+    slot: "errorWhat",
+    note: "Undo would also undo {change}, the History entry that unlocked the track named {track}. It is unlocked now.",
+  },
+  "project.write.relock.fix": {
+    text: "Edit the clips directly instead.",
+    slot: "errorFix",
+    note: "The requested Undo needs the track unlocked. No changes were made.",
+  },
   "project.write.refused.fix": {
     text: "See Output for the reason.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
+    note: "Fallback when the operation supplied no structured refusal. Output holds the technical reason.",
   },
   "project.write.trackLocked.what": {
     text: "Couldn't change the clips of track “{track}”: it is locked.",

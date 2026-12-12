@@ -25,6 +25,8 @@ export interface Refusal {
   field?: string;
   accepted?: unknown;
   track?: string;
+  /** The two clip ids and track name for a localized overlap message. */
+  overlap?: { moved: string; other: string; track: string };
 }
 
 /** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */
