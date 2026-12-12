@@ -248,6 +248,10 @@ describe("windowsLaunch", () => {
       expect(() => windowsLaunch(name, ["x"], ENV, has())).toThrow(
         `Couldn't find ${name}. Check the editor command in Settings.`,
       );
+      // marked as not there, so the toast says "find" as spawn's ENOENT does elsewhere
+      expect(() => windowsLaunch(name, ["x"], ENV, has())).toThrow(
+        expect.objectContaining({ notFound: true }),
+      );
     }
   });
 

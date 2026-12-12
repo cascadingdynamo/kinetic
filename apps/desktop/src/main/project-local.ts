@@ -144,22 +144,22 @@ async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string
 
 /** What is in the way of a folder Kinetic writes in (`.kinetic`, `.kinetic/snapshots`): its
     message names it ("`.kinetic` is a link"). */
-export class NotAFolder extends Error {
+export class NotAFolderError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "NotAFolder";
+    this.name = "NotAFolderError";
   }
 }
 
 /**
- * Makes `folder` (a plain folder, one level) if needed: rejects with `NotAFolder` when a link or a
+ * Makes `folder` (a plain folder, one level) if needed: rejects with `NotAFolderError` when a link or a
  * file is in its place, so nothing is ever written through a link a shared project brings. One
  * made meanwhile (another window) is fine.
  */
 export async function ensurePlainFolder(io: Partial<FileIo>, folder: string): Promise<void> {
   const kind = await kindOf(io, folder);
   if (kind === "link" || kind === "file")
-    throw new NotAFolder(`${basename(folder)} is a ${kind}, not a folder`);
+    throw new NotAFolderError(`${basename(folder)} is a ${kind}, not a folder`);
   if (kind === "dir") return;
   try {
     await ioOf(io).mkdir(folder, false);
@@ -168,12 +168,12 @@ export async function ensurePlainFolder(io: Partial<FileIo>, folder: string): Pr
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
   const now = await kindOf(io, folder);
-  if (now !== "dir") throw new NotAFolder(`${basename(folder)} is a ${now}, not a folder`);
+  if (now !== "dir") throw new NotAFolderError(`${basename(folder)} is a ${now}, not a folder`);
 }
 
 /**
  * Makes `<project>/.kinetic` (`folder`) and its `.gitignore` (`*`: never shared, whatever the
- * project's own ignore file says) if needed; rejects with `NotAFolder` when a link or a file is
+ * project's own ignore file says) if needed; rejects with `NotAFolderError` when a link or a file is
  * in its place. Shared by the project-local prefs and the snapshots (`snapshots.ts`).
  */
 export async function ensureLocalFolder(io: Partial<FileIo>, folder: string): Promise<void> {
@@ -310,7 +310,8 @@ export class ProjectLocalPrefs {
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
     } catch (e) {
       if (e instanceof LocalPrefsError) throw e;
-      if (e instanceof NotAFolder) throw new LocalPrefsError("project.local.notFolder", e.message);
+      if (e instanceof NotAFolderError)
+        throw new LocalPrefsError("project.local.notFolder", e.message);
       throw new LocalPrefsError("project.local.failed", e);
     }
   }

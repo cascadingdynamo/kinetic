@@ -1596,7 +1596,7 @@ describe.each([
     expect(raising, "tab drops of the minimum panel").toBeGreaterThanOrEqual(3);
   });
 
-  it("no console errors", async () => {
+  it("no console errors after drops that empty a group", async () => {
     expect(await a.errors()).toEqual([]);
   });
 });

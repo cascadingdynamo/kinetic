@@ -3,13 +3,21 @@
  * that leaves anything in it fails the run.
  *
  * Why: tests made folders with mkdtemp and never removed them (tens of thousands of docs-test-*
- * folders filled /tmp). The run's folder (`<tmp>/kinetic-test-runs/run-<pid>-<start>-<id>`)
+ * folders filled /tmp). The run's folder (`<tmp>/kinetic-test-runs/run-<pid>-<start>-n<namespace>-<id>`)
  * becomes TMPDIR (TEMP, TMP) for the test processes, so `os.tmpdir()` points there, whatever
  * prefix a test uses. Being per run, it is not fooled by other worktrees testing at the same time.
  * At the end the folder is always removed; what a test left in it is reported as an error.
  * Folders of runs that were killed (no teardown) are removed by a later run once proven stale.
  */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain .mjs script
@@ -49,6 +57,7 @@ export function strays(names: string[], isEmptyDir: (name: string) => boolean): 
 
 type RunDeps = {
   hasProc: boolean;
+  namespace: string | null;
   self: number;
   list: (dir: string) => string[];
   start: (pid: number) => string | null;
@@ -56,8 +65,21 @@ type RunDeps = {
   remove: (path: string) => void;
 };
 
+/** A shared temp root can span processes that cannot see one another in /proc (#346).
+    Only a run in our own PID namespace can be proven dead from here. */
+function pidNamespace(): string | null {
+  try {
+    // A container can inherit a parent namespace's /proc mount.
+    if (readlinkSync("/proc/self") !== String(process.pid)) return null;
+    return /^pid:\[(\d+)\]$/.exec(readlinkSync("/proc/self/ns/pid"))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const realDeps = (): RunDeps => ({
   hasProc: existsSync("/proc/self/stat"),
+  namespace: pidNamespace(),
   self: process.pid,
   list: (dir) => readdirSync(dir),
   start: procStart,
@@ -71,7 +93,7 @@ const realDeps = (): RunDeps => ({
  * in its command line or environment (an orphaned Electron has it as TMPDIR). No /proc: nothing.
  */
 export function reapRuns(parent: string, d: RunDeps = realDeps()): number {
-  if (!d.hasProc) return 0;
+  if (!d.hasProc || !d.namespace) return 0;
   let refs: string[];
   let names: string[];
   try {
@@ -82,8 +104,8 @@ export function reapRuns(parent: string, d: RunDeps = realDeps()): number {
   }
   let removed = 0;
   for (const name of names) {
-    const m = /^run-(\d+)-(\d+)-\w+$/.exec(name);
-    if (!m) continue;
+    const m = /^run-(\d+)-(\d+)-n(\d+)-\w+$/.exec(name);
+    if (!m || m[2] === "0" || m[3] !== d.namespace) continue;
     const pid = Number(m[1]);
     if (pid === d.self || d.start(pid) === m[2]) continue;
     const path = join(parent, name);
@@ -133,7 +155,9 @@ export function startRun(
     reapRuns(parent);
   } catch {}
   const start = procStart(process.pid) ?? "0";
-  const dir = mkdtempSync(join(parent, `run-${process.pid}-${start}-`));
+  const dir = mkdtempSync(
+    join(parent, `run-${process.pid}-${start}-n${pidNamespace() ?? "unknown"}-`),
+  );
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, env[k]]));
   for (const k of ENV_KEYS) env[k] = dir;
   env.KINETIC_TEST_RUN_DIR = dir;

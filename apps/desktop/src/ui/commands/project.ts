@@ -4,6 +4,7 @@
  * `file.openRecent.*`), registered and removed with them.
  */
 
+import { MAX_RECENT } from "../../shared/recent-projects.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { retrySave, unsavedCount } from "../history.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
@@ -19,8 +20,6 @@ import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { setOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
-
-const MAX_RECENT = 10;
 
 export function registerProjectCommands(): () => void {
   const isOpen = () => useStore.getState().project !== null;

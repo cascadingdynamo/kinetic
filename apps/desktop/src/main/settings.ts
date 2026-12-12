@@ -7,6 +7,7 @@
 import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
+import { MAX_RECENT } from "../shared/recent-projects.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import {
   isSettingId,
@@ -29,8 +30,6 @@ import {
 import { StateStore } from "./state.js";
 
 export type { FileIo };
-
-const MAX_RECENT = 10;
 
 export interface LoadedStores {
   user: KeyedFile;
@@ -427,7 +426,7 @@ export class SettingsService {
   }
 }
 
-/** Puts `dir` first, drops an earlier copy, keeps at most 10. */
+/** Puts `dir` first, drops earlier copies of it, then trims the list. */
 export function addRecent(list: string[], dir: string): string[] {
   return [dir, ...list.filter((d) => d !== dir)].slice(0, MAX_RECENT);
 }

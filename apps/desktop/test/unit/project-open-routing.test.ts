@@ -7,6 +7,7 @@ import {
   openProjectFolder,
 } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 const sent: unknown[] = [];
 function bridge(open: () => Promise<unknown>) {
@@ -50,7 +51,7 @@ describe("a failed open takes the right route", () => {
 
   it("a bridge that rejects is an app issue too", async () => {
     bridge(async () => {
-      throw new Error("Error invoking remote method 'project:open': Error: boom");
+      throw acrossIpc(new Error("boom"), "project:open");
     });
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);

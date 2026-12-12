@@ -17,6 +17,7 @@ import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
+import { MAX_RECENT } from "../../src/shared/recent-projects.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 
 /** SettingsStores.load, then its backup writes (a load doesn't wait for them), so a test that
@@ -29,6 +30,7 @@ async function loadSettled(...args: Parameters<typeof SettingsStores.load>) {
 const FIXTURE = join(__dirname, "../fixtures/settings/v1-full.json");
 const fixtureText = readFileSync(FIXTURE, "utf8");
 const v1 = JSON.parse(fixtureText);
+const retained = v1.recent.slice(0, MAX_RECENT);
 
 let dir: string;
 beforeEach(() => {
@@ -42,7 +44,7 @@ afterEach(async () => {
 const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 
 /** Every value of the fixture, in the home the migration gives it. */
-function expectEveryValueInItsHome(): void {
+function expectEveryValueInItsHome(recent = v1.recent): void {
   expect(readJson("settings.json")).toEqual({
     version: 2,
     values: {
@@ -59,7 +61,7 @@ function expectEveryValueInItsHome(): void {
   expect(readJson("state.json")).toEqual({
     version: 1,
     window: v1.window,
-    recent: v1.recent,
+    recent,
     lastProject: v1.lastProject,
     layout: v1.layout,
     dismissedCompactHint: v1.dismissedCompactHint,
@@ -111,7 +113,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(r.user.values().futureThing).toEqual({ a: 1 });
     expect(r.state.get()).toMatchObject({
       window: v1.window,
-      recent: v1.recent,
+      recent: retained,
       lastProject: v1.lastProject,
     });
     expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
@@ -133,7 +135,8 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     // the old file is still v1, untouched
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
     expect(await runMigrationIfNeeded(dir)).toBe("migrated");
-    expectEveryValueInItsHome();
+    // The retry merges the already written state, applying the current limit.
+    expectEveryValueInItsHome(retained);
   });
 
   for (const at of ["machine.json", "state.json"]) {
@@ -260,7 +263,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     });
     expect(r.notices).toEqual([{ key: "settings.notice.notUpdated", reason: "the disk is full" }]);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
-    expect(r.state.get().recent).toEqual(v1.recent);
+    expect(r.state.get().recent).toEqual(retained);
     await r.user.set("kinetic.output.runsKept", 5);
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
   });
@@ -558,14 +561,17 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(r.state.get().recent).toEqual(["/old/x", "/new/a", "/new/b"]);
   });
 
-  it("caps merged recent projects at 10 (M21)", async () => {
+  it("caps merged recent projects at the shared limit (M21)", async () => {
     await upgradeThenUse();
-    const many = (p: string) => Array.from({ length: 8 }, (_, i) => `/${p}/${i}`);
+    const many = (p: string) =>
+      Array.from({ length: Math.floor(MAX_RECENT / 2) + 1 }, (_, i) => `/${p}/${i}`);
     const { store } = await StateStore.load(dir);
     await store.update({ recent: many("new") });
     runV06({ recent: many("old") });
     await loadSettled(dir);
-    expect(readJson("state.json").recent).toEqual([...many("old"), "/new/0", "/new/1"]);
+    expect(readJson("state.json").recent).toEqual(
+      [...many("old"), ...many("new")].slice(0, MAX_RECENT),
+    );
   });
 
   it("a v1 value that only looks like a default in part still wins (M26)", async () => {

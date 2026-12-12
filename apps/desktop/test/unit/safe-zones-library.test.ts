@@ -17,6 +17,7 @@ import {
   zoneSet,
   zoneSets,
 } from "../../src/ui/safe-zones/library.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 const TV = {
@@ -229,9 +230,7 @@ describe("the zone registry", () => {
 
   it("a folder that can't be read is one Output line; the built-ins stay", async () => {
     const failing = async () => {
-      throw new Error(
-        "Error invoking remote method 'library:safeZones': Error: It's a file, not a folder.",
-      );
+      throw acrossIpc(new Error("It's a file, not a folder."), "library:safeZones");
     };
     await loadZoneLibrary(failing);
     await loadZoneLibrary(failing);

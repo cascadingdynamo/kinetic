@@ -385,6 +385,7 @@ describe("writeState", () => {
 describe("kwinEnv", () => {
   it("says how a test file makes a private display of its own: kwin, its path and the size", () => {
     const e = kwinEnv({}, "s", "/usr/bin/kwin_wayland");
+    expect(e.XDG_SESSION_TYPE).toBe("wayland");
     expect(e.KINETIC_VDISPLAY_KIND).toBe("kwin");
     expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/kwin_wayland");
     expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
@@ -399,12 +400,17 @@ describe("kwinEnv", () => {
 
 describe("xvfbEnv", () => {
   it("says how a test file makes a private X display of its own: Xvfb, its path and the size", () => {
-    const e = xvfbEnv({ WAYLAND_DISPLAY: "wayland-0", A: "1" }, "/usr/bin/Xvfb");
+    const e = xvfbEnv(
+      { XDG_SESSION_TYPE: "wayland", WAYLAND_SOCKET: "7", WAYLAND_DISPLAY: "wayland-0", A: "1" },
+      "/usr/bin/Xvfb",
+    );
+    expect(e.XDG_SESSION_TYPE).toBe("x11");
     expect(e.KINETIC_VDISPLAY_KIND).toBe("xvfb");
     expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/Xvfb");
     expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
     expect(e.KINETIC_VDISPLAY_ACTIVE).toBe("1");
     expect(e.WAYLAND_DISPLAY).toBeUndefined();
+    expect(e.WAYLAND_SOCKET).toBeUndefined();
     expect(e.A).toBe("1");
   });
   it("without an Xvfb to run, every app shares xvfb-run's display (no own display)", () => {
@@ -419,7 +425,11 @@ describe("cleanup helpers", () => {
     expect(exitCodeFor(null, "SIGINT")).toBe(130);
   });
   it("forces the wayland ozone hint and drops a stale socket fd", () => {
-    const e = kwinEnv({ ELECTRON_OZONE_PLATFORM_HINT: "x11", WAYLAND_SOCKET: "7" }, "s");
+    const e = kwinEnv(
+      { XDG_SESSION_TYPE: "x11", ELECTRON_OZONE_PLATFORM_HINT: "x11", WAYLAND_SOCKET: "7" },
+      "s",
+    );
+    expect(e.XDG_SESSION_TYPE).toBe("wayland");
     expect(e.ELECTRON_OZONE_PLATFORM_HINT).toBe("wayland");
     expect(e.WAYLAND_SOCKET).toBeUndefined();
   });

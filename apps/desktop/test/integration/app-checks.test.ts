@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodedError } from "../../src/shared/coded-error.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
@@ -153,6 +155,51 @@ describe("checks", () => {
       `window.kinetic.project.openInEditor("project.json", 0).then(() => "opened", (e) => e.message)`,
     )) as string;
     expect(bad).toContain("line");
+  });
+
+  it("an editor program that isn't there: the warn toast with Open Settings, no application failure (#322)", async () => {
+    const { a } = await open("problems");
+    // Electron's real wrapper is what the unit tests' acrossIpc builds, a class's own name kept
+    const real = (await a.ui(
+      `window.kinetic.project.openInEditor("components/Missing.ts", 1).then(() => "opened", (e) => e.message)`,
+    )) as string;
+    const english = real.slice(real.indexOf("\n") + 1);
+    expect(real).toBe(
+      acrossIpc(
+        new CodedError("missing", { file: "components/Missing.ts" }, english),
+        "project:openInEditor",
+      ).message,
+    );
+
+    const missing = join(temp(), "no-such-editor");
+    await a.ui(
+      `window.kinetic.settings.set("machine", "kinetic.editing.editorCommand", ${JSON.stringify(`"${missing}" {file}`)})`,
+    );
+    const row = "[data-check-group=c1] [data-check=draw-threw] button";
+    await vi.waitFor(
+      async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
+      { timeout: OPEN_WAIT_MS },
+    );
+    // only the click's toast (the launch may have raised the Compact layout's)
+    await a.ui("window.__kineticPreview.store.setState({ toasts: [] })");
+    await a.ui(`document.querySelector('${row}').click()`);
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.toasts.length`)).toBe(1), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(
+      await a.ui(
+        `(({ text, tone, actions }) => ({ text, tone, actions: actions?.map((x) => x.label) }))(${STORE}.toasts[0])`,
+      ),
+    ).toEqual({
+      text: "Couldn't find the editor (no-such-editor). Check Editor Command in Settings.",
+      tone: "warn",
+      actions: ["Open Settings"],
+    });
+    // The user's own setup, not an application failure: main's English goes to Output (the
+    // failure branch, which logs "command failed" to diagnostics, adds no Output line)
+    expect(await a.ui("window.__kineticTest.output()")).toContain(
+      `Couldn't find ${missing}. Check the editor command in Settings.`,
+    );
   });
 
   it("the Checks panel title, empty state and status text", async () => {
@@ -499,8 +546,12 @@ export default defineComponent({
     // clip (frames 20 on): with loop on, playback may have wrapped to the empty frames 0 to 19.
     const px = await a.ui(`new Promise((done) => {
       const src = document.querySelector('[data-preview-canvas]');
+      const until = performance.now() + ${INPUT_WAIT_MS};
       const read = () => {
-        if (Number(src.dataset.shown) < 20) return requestAnimationFrame(read);
+        if (Number(src.dataset.shown) < 20) {
+          if (performance.now() >= until) return done(null);
+          return requestAnimationFrame(read);
+        }
         const c = document.createElement('canvas');
         c.width = src.width; c.height = src.height;
         const g = c.getContext('2d');
@@ -508,7 +559,9 @@ export default defineComponent({
         done(Array.from(g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data));
       };
       read(); })`);
-    expect(px).toEqual([255, 45, 85, 255]);
+    expect(px, "the canvas reached frame 20 and drew the red placeholder").toEqual([
+      255, 45, 85, 255,
+    ]);
     expect(
       await a.ui("!!document.querySelector('[data-check-group=spin] [data-check=timed-out]')"),
     ).toBe(true);

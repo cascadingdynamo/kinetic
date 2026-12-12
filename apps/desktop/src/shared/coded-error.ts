@@ -10,6 +10,7 @@
 /** Why a file couldn't be handed to the code editor (main/editor.ts). */
 export type EditorFailureCode =
   | "noEditor"
+  | "notFound"
   | "notStarted"
   | "badCommand"
   | "missing"
