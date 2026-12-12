@@ -252,7 +252,7 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     await shot(s, `app-${w}`);
     const appLayout = (await s.ui(LAYOUT)) as Layout;
     // every section: the same frame, only the rows differ
-    for (const id of ["editing", "output", "appearance"]) {
+    for (const id of ["editing", "codeEditor", "preview", "output", "appearance"]) {
       await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
       await until(s, `document.querySelector('.k-settings-pane')?.dataset.section === '${id}'`);
       expect(((await s.ui(LAYOUT)) as Layout).frame).toEqual(appLayout.frame);
@@ -344,7 +344,7 @@ inWindow("Settings", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await s.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "editing", "preview", "output"]);
+    ).toEqual(["appearance", "editing", "codeEditor", "preview", "output"]);
     await clickOn(s, "[data-settings-more]");
     await until(s, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(
@@ -1339,6 +1339,9 @@ inWindow("settings search (plan Task 17)", () => {
       const a = await openSettingsWindow(app);
       await sizeSettings(a, w, h);
       await a.settle();
+      // Use only visible sections. The registry also holds sections with no visible rows.
+      const blankCounts = (await a.ui(SECTION_COUNTS)) as Record<string, string>;
+      expect(Object.values(blankCounts).every((count) => count === "")).toBe(true);
       // a change first, for @changed
       await clickOn(a, "[data-settings] .k-seclist-item[data-value=output]");
       await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
@@ -1357,9 +1360,8 @@ inWindow("settings search (plan Task 17)", () => {
       expect(await a.ui(GROUPS)).toEqual(["appearance", "output"]);
       expect(await a.ui(FOUND_ROWS)).toEqual([UI_SCALE, "kinetic.output.runSizeMb"]);
       expect(await a.ui(SECTION_COUNTS)).toEqual({
+        ...blankCounts,
         appearance: "1",
-        editing: "",
-        preview: "",
         output: "1",
       });
       // the field is a search box; each group is named by its title
@@ -1397,9 +1399,7 @@ inWindow("settings search (plan Task 17)", () => {
       await typeEach(a, "@changed", same);
       await until(a, `JSON.stringify(${FOUND_ROWS}) === '["${INCLUDE}"]'`);
       expect(await a.ui(SECTION_COUNTS)).toEqual({
-        appearance: "",
-        editing: "",
-        preview: "",
+        ...blankCounts,
         output: "1",
       });
       await shot(a, `changed-${w}`, "t17");
@@ -1411,10 +1411,7 @@ inWindow("settings search (plan Task 17)", () => {
         "No matching settings",
       );
       expect(await a.ui(SECTION_COUNTS)).toEqual({
-        appearance: "",
-        editing: "",
-        preview: "",
-        output: "",
+        ...blankCounts,
       });
       expect(await a.ui(FRAME_FITS)).toBe("ok");
       await shot(a, `nomatch-${w}`, "t17");

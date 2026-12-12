@@ -32,6 +32,7 @@
 import type { Refusal } from "@kinetic/project";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../shared/code-files.js";
 import { t } from "../../shared/strings/index.js";
+import { nameRefusedError } from "./words.js";
 
 export interface EditorTab {
   /** The tab's own id: it stays when its file is renamed. */
@@ -183,7 +184,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
   const tabOf = (file: string) => tabs.find((t) => t.file === file);
   const apply = (change: CodeChange, current?: () => boolean) => {
     mine.add(change);
-    return current && deps.outside ? deps.apply(change, current) : deps.apply(change);
+    return deps.apply(change, current);
   };
 
   /** A write succeeded or a fresh disk read confirmed these bytes. */
@@ -237,7 +238,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const disk = await deps.read(file);
       if (stale()) return;
       if ("refusal" in disk) {
-        if (!tab.dirty && disk.refusal.code === "code.missing") tab.gone = true;
+        if (disk.refusal.code === "code.missing") missing(tab);
         if (tab.dirty) failed(tab, disk.refusal);
         else changed();
         return;
@@ -405,6 +406,11 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     return run(tab);
   }
 
+  // Missing files no longer have a disk view. Keep a draft visible for copying or recovery.
+  function missing(tab: Held) {
+    tab.gone = !tab.dirty && !tab.composing;
+  }
+
   /** Reads `file` again into its tab (the history changed it). */
   async function reread(file: string, mark: number): Promise<void> {
     const tab = tabOf(file);
@@ -421,7 +427,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       return;
     if ("refusal" in r) {
       if (r.refusal.code === "code.missing") {
-        tab.gone = true;
+        missing(tab);
         changed();
       }
       return;
@@ -436,7 +442,27 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     for (const fn of [...shownListeners]) fn(file, r.text);
   }
 
+  // Undo may move a file onto a name still held by a missing tab. Keep both
+  // drafts addressable and let the destination reconcile with its new bytes.
+  function moveTab(file: string, to: string, hash?: string) {
+    moveRecoveries(file, to);
+    const tab = tabOf(file);
+    if (tab && file !== to) {
+      if (tabOf(to)) missing(tab);
+      else {
+        tab.file = to;
+        tab.hash = hash ?? tab.hash;
+        if (active === file) active = to;
+      }
+    }
+    changed();
+  }
+
+  // An open that read before a move must not install the old bytes afterwards.
+  const naming = new Map<string, Promise<CodeAnswer>>();
+  let namesRevision = 0;
   deps.onApplied((change, restoredDraft) => {
+    if (change.kind !== "write") namesRevision++;
     if (mine.has(change)) return;
     if (restoredDraft !== undefined) {
       recovered(change.file, restoredDraft);
@@ -446,16 +472,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       recovered(change.file, change.text);
       changed();
     }
-    if (change.kind === "rename") {
-      moveRecoveries(change.file, change.to);
-      changed();
-      const tab = tabOf(change.file);
-      if (tab && !tabOf(change.to)) {
-        tab.file = change.to;
-        if (active === change.file) active = change.to;
-        changed();
-      }
-    }
+    if (change.kind === "rename") moveTab(change.file, change.to);
     const tab = tabOf(change.kind === "rename" ? change.to : change.file);
     if (!tab) return;
     if (!deps.outside || !deps.merge || tab.saved === undefined) {
@@ -522,7 +539,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
   }
 
   async function settled(): Promise<boolean> {
-    await saveNow(() => tabs);
+    const mark = epoch;
+    await saveNow(() => (mark === epoch ? tabs : []));
     return tabs.every((t) => !t.dirty && !t.composing);
   }
 
@@ -555,6 +573,33 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     return "refusal" in f ? f : f.hash;
   }
 
+  /** An open tab owns its path even when another program removed the file.
+      Reserve the new name through the history queue and the disk write. */
+  async function nameFile(
+    change: Extract<CodeChange, { kind: "create" | "rename" }>,
+  ): Promise<Done> {
+    const mark = epoch;
+    const name = change.kind === "rename" ? change.to : change.file;
+    const taken = () =>
+      tabOf(name) !== undefined && !(change.kind === "rename" && name === change.file);
+    if (taken() || naming.has(name)) {
+      const code = "code.exists";
+      return { refusal: { code, message: nameRefusedError(code, name)?.what ?? code } };
+    }
+    const pending = apply(change, () => mark === epoch && !taken());
+    naming.set(name, pending);
+    try {
+      const r = await pending;
+      if (mark !== epoch) return { ok: true };
+      if ("refusal" in r) return r;
+      if (change.kind === "rename") moveTab(change.file, change.to, r.hash);
+      else addTab({ file: name, text: change.text, hash: r.hash ?? "" });
+      return { ok: true };
+    } finally {
+      if (naming.get(name) === pending) naming.delete(name);
+    }
+  }
+
   return {
     get: () => state,
     subscribe(fn) {
@@ -562,18 +607,26 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       return () => listeners.delete(fn);
     },
     async open(file) {
-      if (tabOf(file)) {
-        active = file;
-        changed();
-        return { ok: true };
-      }
       const mark = epoch;
-      const r = await deps.read(file);
-      if ("refusal" in r) return r;
-      if (mark !== epoch) return { ok: true };
-      if (tabOf(file)) active = file;
-      else addTab(r);
-      changed();
+      while (mark === epoch) {
+        if (tabOf(file)) {
+          active = file;
+          changed();
+          break;
+        }
+        const pending = naming.get(file);
+        if (pending) {
+          await pending;
+          continue;
+        }
+        const revision = namesRevision;
+        const r = await deps.read(file);
+        if (mark !== epoch) break;
+        if (revision !== namesRevision || naming.has(file) || tabOf(file)) continue;
+        if ("refusal" in r) return r;
+        addTab(r);
+        break;
+      }
       return { ok: true };
     },
     activate(file) {
@@ -674,32 +727,18 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       shownListeners.add(fn);
       return () => shownListeners.delete(fn);
     },
-    async create(file) {
-      const r = await apply({ kind: "create", file, text: "" });
-      if ("refusal" in r) return r;
-      if (!tabOf(file)) addTab({ file, text: "", hash: r.hash ?? "" });
-      else {
-        active = file;
-        changed();
-      }
-      return { ok: true };
+    create(file) {
+      return nameFile({ kind: "create", file, text: "" });
     },
     async rename(file, to) {
+      const mark = epoch;
       // its typing saved first (a refused save stays typed, and goes on under the new name)
       await settled();
+      if (mark !== epoch) return { ok: true };
       const expect = await hashOf(file);
+      if (mark !== epoch) return { ok: true };
       if (typeof expect !== "string") return expect;
-      const r = await apply({ kind: "rename", file, to, expect });
-      if ("refusal" in r) return r;
-      moveRecoveries(file, to);
-      const tab = tabOf(file);
-      if (tab) {
-        tab.file = to;
-        tab.hash = r.hash ?? tab.hash;
-        if (active === file) active = to;
-      }
-      changed();
-      return { ok: true };
+      return nameFile({ kind: "rename", file, to, expect });
     },
     async remove(file, opts = {}) {
       // its typing saved first, so the delete's Undo brings back what was typed; typing a refused
@@ -712,12 +751,13 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         if ((held.dirty || held.composing) && tabs.includes(held)) return { unsaved: true };
       }
       if (held && opts.drop) await idle(() => [held]);
+      if (mark !== epoch) return { ok: true };
       const disk = opts.drop ? await deps.read(file) : null;
       const expect = disk ? ("refusal" in disk ? disk : disk.hash) : await hashOf(file);
       if (typeof expect !== "string") return expect;
-      if (mark !== epoch || tabOf(file) !== held || held?.revision !== revision)
-        return { ok: true };
-      const r = await apply({ kind: "delete", file, expect });
+      const current = () => mark === epoch && tabOf(file) === held && held?.revision === revision;
+      if (!current()) return { ok: true };
+      const r = await apply({ kind: "delete", file, expect }, current);
       if ("refusal" in r) return r;
       if (mark !== epoch || !held || held !== tabOf(file)) return { ok: true };
       if (held.revision === revision) drop(held);
@@ -735,6 +775,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     reset(options) {
       if (!options?.keepRecoveries) recoveries.clear();
       epoch++;
+      naming.clear();
       tabs = [];
       active = null;
       changed();

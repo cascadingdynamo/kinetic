@@ -147,6 +147,18 @@ describe("the settings runtime", () => {
     expect(rt.isChanged("kinetic.output.runsKept")).toBe(false);
   });
 
+  it("Code Editor tabs start on top, reject other edges and reset from left to top", async () => {
+    const id = "kinetic.codeEditor.tabPosition";
+    expect(rt.getValue(id)).toBe("top");
+    await expect(rt.setValue(id, "bottom")).rejects.toThrow();
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+    await rt.setValue(id, "left");
+    expect(rt.getValue(id)).toBe("left");
+    await rt.resetValue(id);
+    expect(bridge.settings.reset).toHaveBeenCalledWith("user", id);
+    expect(rt.getValue(id)).toBe("top");
+  });
+
   it("the time format: a stored choice is used, and reset gives seconds back", async () => {
     await start({ user: { "kinetic.editing.timeFormat": "frames" } });
     expect(rt.getValue("kinetic.editing.timeFormat")).toBe("frames");
@@ -217,6 +229,7 @@ describe("the settings runtime", () => {
       "appearance",
       "acme",
       "editing",
+      "codeEditor",
       "layout",
       "preview",
       "output",

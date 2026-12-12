@@ -8,8 +8,16 @@
 import { useEffect, useState } from "react";
 import { CODE_FOLDER } from "../../shared/code-files.js";
 import { t, userText } from "../../shared/strings/index.js";
-import { Menu, type MenuEntry } from "../look/kit/Menu.js";
+import { type FilterWords, Menu, type MenuEntry } from "../look/kit/Menu.js";
 import type { Text } from "../look/kit/text.js";
+
+export const fileLabel = (file: string) => userText(file.slice(CODE_FOLDER.length + 1));
+export const fileFilter = (): FilterWords => ({
+  label: t("codeEditor.files.find"),
+  placeholder: t("codeEditor.files.placeholder"),
+  noMatch: t("codeEditor.files.noMatch"),
+  found: (count) => t("codeEditor.files.found", { count }),
+});
 
 export function FilesMenu({
   opener,
@@ -44,7 +52,7 @@ export function FilesMenu({
       ? [{ label: t("command.codeEditor.newFile"), onSelect: onNew }]
       : files.map((file) => ({
           id: file,
-          label: userText(file.slice(CODE_FOLDER.length + 1)) as Text<"menu">,
+          label: fileLabel(file) as Text<"menu">,
           onSelect: () => onPick(file),
         }));
   return (
@@ -55,12 +63,7 @@ export function FilesMenu({
       fixedSide
       opener={opener}
       label={t("codeEditor.files.label")}
-      filter={{
-        label: t("codeEditor.files.find"),
-        placeholder: t("codeEditor.files.placeholder"),
-        noMatch: t("codeEditor.files.noMatch"),
-        found: (count) => t("codeEditor.files.found", { count }),
-      }}
+      filter={fileFilter()}
       onClose={onClose}
       items={items}
     />

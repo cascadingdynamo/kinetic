@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { isSettingId as isPrefId } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -282,12 +283,25 @@ describe("agent access and owners", () => {
 });
 
 describe("the core settings", () => {
+  it("lists the Code Editor's file tab positions and default in the generated settings", () => {
+    const doc = readFileSync(
+      new URL("../../../../docs/generated/settings.md", import.meta.url),
+      "utf8",
+    );
+    expect(doc).toContain("## Code Editor (App tab)");
+    expect(doc).toContain(
+      "| Tab Position | `kinetic.codeEditor.tabPosition` | user | one of: Top (`top`), Left (`left`) | Top (`top`) | live |",
+    );
+  });
+
   it("are the plan's table", () => {
     for (const s of CORE_SETTINGS)
       expect(s.since, s.id).toBe(
-        { "kinetic.editing.timeFormat": "0.11.0", "kinetic.appearance.paletteRows": "0.19.0" }[
-          s.id
-        ] ?? "0.7.0",
+        {
+          "kinetic.editing.timeFormat": "0.11.0",
+          "kinetic.appearance.paletteRows": "0.19.0",
+          "kinetic.codeEditor.tabPosition": "0.29.0",
+        }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [
       s.id,
@@ -303,6 +317,7 @@ describe("the core settings", () => {
       ["kinetic.appearance.language", "user", "enum", "en", "restart", "allowed"],
       ["kinetic.editing.editorCommand", "machine", "string", "", "live", "blocked"],
       ["kinetic.editing.timeFormat", "user", "enum", "seconds", "live", "allowed"],
+      ["kinetic.codeEditor.tabPosition", "user", "enum", "top", "live", "allowed"],
       ["kinetic.layout.presets", "user", "json", [], "live", "ask"],
       ["kinetic.output.runsKept", "user", "number", 10, "restart", "allowed"],
       ["kinetic.output.runSizeMb", "user", "number", 2, "restart", "allowed"],
@@ -338,6 +353,7 @@ describe("the core settings", () => {
       "kinetic.appearance.language": ["locale", "translation"],
       "kinetic.editing.editorCommand": ["code editor", "vs code", "kate"],
       "kinetic.editing.timeFormat": ["timecode", "frames", "seconds", "ruler", "units"],
+      "kinetic.codeEditor.tabPosition": ["file tabs", "vertical", "horizontal"],
       "kinetic.layout.presets": undefined,
       "kinetic.output.runsKept": ["log", "history"],
       "kinetic.output.runSizeMb": ["log", "size"],
@@ -362,6 +378,7 @@ describe("the core settings", () => {
     expect(CORE_SECTIONS.map((s) => [s.id, s.tab])).toEqual([
       ["appearance", "app"],
       ["editing", "app"],
+      ["codeEditor", "app"],
       ["layout", "app"],
       ["preview", "app"],
       ["output", "app"],

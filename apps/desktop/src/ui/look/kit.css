@@ -2053,6 +2053,10 @@ textarea {
   min-height: 0;
   overflow: hidden;
 }
+.k-filetabs--vertical {
+  width: var(--k-tab-h);
+  background: var(--k-bg);
+}
 .k-filetabs--vertical,
 .k-filetabs--vertical > .k-filetabs-strip {
   flex-direction: column;
@@ -2067,11 +2071,14 @@ textarea {
 /* the More button lies over the strip's empty end: nothing moves when it comes or goes */
 .k-filetabs-more {
   position: absolute;
+  min-height: var(--k-filetab-slot);
   top: 50%;
   right: 0;
   transform: translateY(-50%);
 }
-.k-filetabs--vertical > .k-filetabs-more {
+.k-filetabs--vertical .k-filetabs-more {
+  min-width: var(--k-filetab-slot);
+  justify-content: center;
   top: auto;
   bottom: 0;
   left: 50%;
@@ -2083,8 +2090,9 @@ textarea {
   flex: none;
   align-items: center;
   gap: var(--k-space-1);
-  height: var(--k-tab-h);
-  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  block-size: var(--k-tab-h);
+  padding: 0;
+  padding-inline: var(--k-space-2) var(--k-space-1);
   border: 0;
   background: transparent;
   color: var(--k-dim);
@@ -2092,6 +2100,9 @@ textarea {
   font-size: var(--k-text-sm);
   white-space: nowrap;
   cursor: default;
+}
+.k-filetabs--vertical .k-filetab {
+  writing-mode: vertical-rl;
 }
 .k-filetab:hover {
   background: var(--k-hover);
@@ -2111,7 +2122,7 @@ textarea {
   flex: none;
 }
 .k-filetab-name {
-  width: var(--k-filetab-name-w);
+  inline-size: var(--k-filetab-name-w);
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;
