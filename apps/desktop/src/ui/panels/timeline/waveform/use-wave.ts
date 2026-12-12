@@ -21,15 +21,23 @@ export function useWave(
 ): number[] | undefined {
   // the load's asset list: the same array through edits, a new one when main reloads the files
   const load = useStore((s) => s.project?.load.assets);
+  const session = useStore((s) => s.project?.sessionId);
   const id = sound?.asset;
   const now = useSyncExternalStore(subscribeWaveforms, () =>
-    load && id !== undefined ? waveformOf(load, id) : FLAT,
+    load && id !== undefined && session !== undefined ? waveformOf(load, id, session) : FLAT,
   );
   // while a reload's job runs, keep drawing what this clip drew (nothing blinks)
-  const last = useRef<{ id: string | undefined; wave: Waveform } | null>(null);
-  if (now.kind !== "loading") last.current = { id, wave: now };
+  const last = useRef<{
+    id: string | undefined;
+    session: number | undefined;
+    wave: Waveform;
+  } | null>(null);
+  if (now.kind !== "loading") last.current = { id, session, wave: now };
   const kept = last.current;
-  const wave = now.kind === "loading" && kept !== null && kept.id === id ? kept.wave : now;
+  const wave =
+    now.kind === "loading" && kept !== null && kept.id === id && kept.session === session
+      ? kept.wave
+      : now;
   const from = sound?.from;
   const to = sound?.to;
   return useMemo(() => {

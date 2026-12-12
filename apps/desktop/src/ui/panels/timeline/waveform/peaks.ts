@@ -31,7 +31,7 @@ export async function foldPeaks(
   const slice = Math.max(1, o.slice ?? 65_536);
   const pause = o.pause ?? nextTurn;
   const n = channels.reduce((m, c) => Math.max(m, c.length), 0);
-  const count = n === 0 ? 0 : Math.ceil((n / sampleRate) * PEAKS_PER_SECOND);
+  const count = n === 0 ? 0 : Math.ceil((n * PEAKS_PER_SECOND) / sampleRate);
   const loudest = new Float32Array(count);
   for (let start = 0; start < n; start += slice) {
     if (start > 0) await pause();
@@ -78,6 +78,15 @@ export function readPeaksFile(bytes: Uint8Array): Peaks | null {
 
 // ---- what a clip shows ----
 
+/** Multiply first so whole frames on a bucket edge divide exactly. A clipped viewport can
+    also supply fractional frames from pixel maths. Snap only roundoff at an integer edge
+    before rounding the two ends outwards, keeping genuine partial buckets (#341). */
+function bucketAt(frame: number, fps: number, perSecond: number): number {
+  const bucket = (frame * perSecond) / fps;
+  const nearest = Math.round(bucket);
+  return Math.abs(bucket - nearest) <= 4 * Number.EPSILON * Math.abs(bucket) ? nearest : bucket;
+}
+
 /** The buckets a clip's content covers: from its content start (`offset`) for its duration. */
 export function clipBuckets(
   clip: { offset?: number | undefined; duration: number },
@@ -86,8 +95,8 @@ export function clipBuckets(
 ): { from: number; to: number } {
   const start = clip.offset ?? 0;
   return {
-    from: Math.floor((start / fps) * perSecond),
-    to: Math.ceil(((start + clip.duration) / fps) * perSecond),
+    from: Math.floor(bucketAt(start, fps, perSecond)),
+    to: Math.ceil(bucketAt(start + clip.duration, fps, perSecond)),
   };
 }
 

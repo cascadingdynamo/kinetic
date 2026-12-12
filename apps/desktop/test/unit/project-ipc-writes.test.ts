@@ -56,6 +56,9 @@ vi.mock("../../src/main/project-session.js", () => {
     writeWatch() {
       return { read: () => {}, wrote: () => this.noteWrite() };
     }
+    async audioBytes(id: string) {
+      return id === "tone" ? Uint8Array.of(7) : null;
+    }
     close() {}
   }
   return { ProjectSession: FakeSession };
@@ -188,6 +191,35 @@ afterEach(async () => {
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
+});
+
+describe("waveform work belongs to one project open (#340)", () => {
+  it("a late decode cannot write to or read from another open, even of the same folder", async () => {
+    async function open(dir: string) {
+      expect(await call("project:open", dir)).toEqual({ ok: true });
+      const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+      return (p as { sessionId: number }).sessionId;
+    }
+    const a = await open(project);
+    const bytes = Uint8Array.of(7);
+    const name = "waveform-test.bin";
+    expect(await call("project:audioBytes", "tone", a)).toEqual(bytes);
+    // The page is still decoding A as main opens B in the same window.
+    const other = join(home, "other");
+    mkdirSync(other);
+    const b = await open(other);
+    await call("project:cacheWrite", name, bytes, a);
+    expect(await call("project:cacheRead", name, b)).toBeNull();
+    expect(await call("project:audioBytes", "tone", a)).toBeNull();
+    expect(await call("project:audioBytes", "tone", b)).toEqual(bytes);
+    await call("project:cacheWrite", name, bytes, b);
+    expect(await call("project:cacheRead", name, a)).toBeNull();
+    expect(await call("project:cacheRead", name, b)).toEqual(bytes);
+    const reopened = await open(other);
+    await call("project:cacheWrite", name, Uint8Array.of(8), b);
+    expect(await call("project:cacheRead", name, reopened)).toEqual(bytes);
+    expect(await call("project:audioBytes", "tone", b)).toBeNull();
+  });
 });
 
 describe("project:applyBatch and the open project", () => {

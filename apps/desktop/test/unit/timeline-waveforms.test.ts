@@ -52,16 +52,16 @@ beforeEach(() => {
 afterEach(() => resetWaveforms());
 
 /** The asset's waveform in a load of its own (the asset object stands for that load). */
-function of(asset: { id: string; bytes: Uint8Array }) {
+function of(asset: { id: string; bytes: Uint8Array }, session = 1) {
   files.set(asset.id, asset.bytes);
-  return waveformOf(asset, asset.id);
+  return waveformOf(asset, asset.id, session);
 }
 
 /** Resolves once the asset's waveform has settled (ready or flat). */
-function settled(asset: { id: string; bytes: Uint8Array }) {
+function settled(asset: { id: string; bytes: Uint8Array }, session = 1) {
   return new Promise<ReturnType<typeof waveformOf>>((resolve) => {
     const check = () => {
-      const w = of(asset);
+      const w = of(asset, session);
       if (w.kind !== "loading") {
         off();
         resolve(w);
@@ -83,6 +83,43 @@ describe("waveforms", () => {
     }
     expect(decodes).toBe(1);
     expect(writes).toEqual(["waveform-2-7.bin"]);
+  });
+
+  it("a delayed decode still sends the original session with every request", async () => {
+    const requests: [string, number][] = [];
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    setWaveIo({
+      bytes: async (id, session) => {
+        requests.push([id, session]);
+        return Uint8Array.of(1);
+      },
+      hash,
+      read: async (_, session) => {
+        requests.push(["read", session]);
+        return null;
+      },
+      decode: async (bytes) => {
+        started.resolve();
+        await gate.promise;
+        return decode(bytes);
+      },
+      write: async (_, _bytes, session) => {
+        requests.push(["write", session]);
+      },
+    });
+    const first = settled({ id: "song", bytes: Uint8Array.of(1) }, 12);
+    await started.promise;
+    const second = settled({ id: "song", bytes: Uint8Array.of(2) }, 13);
+    gate.resolve();
+    await Promise.all([first, second]);
+    for (const session of [12, 13]) {
+      expect(requests.filter(([, owner]) => owner === session)).toEqual([
+        ["song", session],
+        ["read", session],
+        ["write", session],
+      ]);
+    }
   });
 
   it("a cached file is read, not decoded", async () => {
@@ -148,7 +185,7 @@ describe("waveforms", () => {
     const load = {};
     const w = await new Promise<ReturnType<typeof waveformOf>>((resolve) => {
       const check = () => {
-        const now = waveformOf(load, "gone");
+        const now = waveformOf(load, "gone", 1);
         if (now.kind !== "loading") {
           off();
           resolve(now);

@@ -187,9 +187,10 @@ const bridge: KineticBridge = {
     publishComponents: (dir, components) => ipcRenderer.send("project:components", dir, components),
     localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
-    audioBytes: (id) => ipcRenderer.invoke("project:audioBytes", id),
-    cacheRead: (name) => ipcRenderer.invoke("project:cacheRead", name),
-    cacheWrite: (name, bytes) => ipcRenderer.invoke("project:cacheWrite", name, bytes),
+    audioBytes: (id, owner) => ipcRenderer.invoke("project:audioBytes", id, owner),
+    cacheRead: (name, owner) => ipcRenderer.invoke("project:cacheRead", name, owner),
+    cacheWrite: (name, bytes, owner) =>
+      ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
 };

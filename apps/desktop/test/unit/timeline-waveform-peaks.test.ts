@@ -43,6 +43,10 @@ describe("folding samples into peaks", () => {
     expect(sliced.peaks.length).toBe(Math.ceil((200_000 / 48_000) * PEAKS_PER_SECOND));
   });
 
+  it("ends exactly on a bucket boundary without appending a silent bucket", async () => {
+    expect((await foldPeaks([new Float32Array(70)], 1000)).peaks.length).toBe(7);
+  });
+
   it("no samples: no peaks", async () => {
     expect((await foldPeaks([], 48_000)).peaks.length).toBe(0);
   });
@@ -72,6 +76,32 @@ describe("a clip's buckets", () => {
     expect(clipBuckets({ offset: 0, duration: 30 }, 30, 100)).toEqual({ from: 0, to: 100 });
     expect(clipBuckets({ offset: 15, duration: 30 }, 30, 100)).toEqual({ from: 50, to: 150 });
     expect(clipBuckets({ duration: 3 }, 25, 100)).toEqual({ from: 0, to: 12 });
+  });
+
+  it("excludes peaks immediately outside exact trim boundaries (#341)", () => {
+    for (const [fps, offset, from, to] of [
+      [25, 29, 116, 120],
+      [25, 6, 24, 28],
+      [30, 69, 230, 234],
+      [60, 69, 115, 117],
+    ] as const) {
+      const range = clipBuckets({ offset, duration: 1 }, fps, 100);
+      expect(range).toEqual({ from, to });
+      const peaks = new Uint8Array(to + 1);
+      peaks[from - 1] = 255;
+      peaks[to] = 255;
+      expect(wavePoints({ perSecond: 100, peaks }, range, 1)).toEqual([0]);
+    }
+  });
+
+  it("ignores viewport rounding noise but keeps partial buckets on both sides", () => {
+    expect(
+      clipBuckets({ offset: 28.999999999999996, duration: 1.000000000000007 }, 25, 100),
+    ).toEqual({ from: 116, to: 120 });
+    expect(clipBuckets({ offset: 28.999999, duration: 1.000002 }, 25, 100)).toEqual({
+      from: 115,
+      to: 121,
+    });
   });
 
   it("one height per drawn column, the loudest bucket under it; past the file's end, silence", () => {

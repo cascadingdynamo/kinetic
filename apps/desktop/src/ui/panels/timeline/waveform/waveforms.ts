@@ -25,11 +25,11 @@ export interface DecodedAudio {
 
 /** What a job needs from the world; tests give fakes. */
 export interface WaveIo {
-  bytes(id: string): Promise<Uint8Array | null>;
+  bytes(id: string, session: number): Promise<Uint8Array | null>;
   decode(bytes: Uint8Array): Promise<DecodedAudio>;
   hash(bytes: Uint8Array): Promise<string>;
-  read(name: string): Promise<Uint8Array | null>;
-  write(name: string, bytes: Uint8Array): Promise<void>;
+  read(name: string, session: number): Promise<Uint8Array | null>;
+  write(name: string, bytes: Uint8Array, session: number): Promise<void>;
 }
 
 /** Decodes with Web Audio: an OfflineAudioContext never plays anything. */
@@ -48,11 +48,11 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 const pageIo: WaveIo = {
-  bytes: (id) => window.kinetic.project.audioBytes(id),
+  bytes: (id, session) => window.kinetic.project.audioBytes(id, session),
   decode: decodeWithWebAudio,
   hash: sha256,
-  read: (name) => window.kinetic.project.cacheRead(name),
-  write: (name, bytes) => window.kinetic.project.cacheWrite(name, bytes),
+  read: (name, session) => window.kinetic.project.cacheRead(name, session),
+  write: (name, bytes, session) => window.kinetic.project.cacheWrite(name, bytes, session),
 };
 
 let io: WaveIo = pageIo;
@@ -86,16 +86,21 @@ function settle(of: Map<string, Waveform>, id: string, w: Waveform, mine: number
 
 const cacheName = (hash: string) => `waveform-${hash}.bin`;
 
-async function run(of: Map<string, Waveform>, id: string, mine: number): Promise<void> {
+async function run(
+  of: Map<string, Waveform>,
+  id: string,
+  mine: number,
+  session: number,
+): Promise<void> {
   const world = io;
-  const bytes = await world.bytes(id).catch(() => null);
+  const bytes = await world.bytes(id, session).catch(() => null);
   // no file to read: its problem is Live Checks' (a missing asset file), the lane only stays flat
   if (!bytes) return settle(of, id, { kind: "flat" }, mine);
   const asset = { id, bytes };
   let name: string | undefined;
   try {
     name = cacheName(await world.hash(asset.bytes));
-    const cached = await world.read(name).catch(() => null);
+    const cached = await world.read(name, session).catch(() => null);
     const peaks = cached ? readPeaksFile(cached) : null;
     if (peaks) return settle(of, id, { kind: "ready", peaks }, mine);
   } catch {
@@ -115,13 +120,13 @@ async function run(of: Map<string, Waveform>, id: string, mine: number): Promise
   }
   const peaks = await foldPeaks(decoded.channels, decoded.sampleRate);
   settle(of, id, { kind: "ready", peaks }, mine);
-  if (name) await world.write(name, writePeaksFile(peaks)).catch(() => {});
+  if (name) await world.write(name, writePeaksFile(peaks), session).catch(() => {});
 }
 
 /** The waveform of audio asset `id` in project load `load` (the page passes the load's asset
     list: the same array through edits, a new one when main reloads the files); starts its job the first time it is
     asked for. */
-export function waveformOf(load: object, id: string): Waveform {
+export function waveformOf(load: object, id: string, session: number): Waveform {
   let of = jobs.get(load);
   if (!of) {
     of = new Map();
@@ -131,6 +136,6 @@ export function waveformOf(load: object, id: string): Waveform {
   if (known) return known;
   const loading: Waveform = { kind: "loading" };
   of.set(id, loading);
-  void run(of, id, era);
+  void run(of, id, era, session);
   return loading;
 }

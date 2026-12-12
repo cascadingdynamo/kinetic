@@ -663,7 +663,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     try {
       next = await ProjectSession.open(
         dir,
-        (p) => {
+        (data) => {
+          const p = { ...data, sessionId: mine };
           if (!opened) {
             payload = p; // the opening payload: held until this open is known to be the newest
             return;
@@ -1125,18 +1126,22 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session ? (await listSnapshots(session.dir, services.io ?? {})).length : 0,
   );
   // the project's cache folder (Task 39): view data the page makes again at any time
-  ipcMain.handle("project:cacheRead", async (e, name: unknown) => {
+  // Match the last successful open, not latest (a pending or failed open changes latest).
+  // Decoding can outlive its project, even when the same folder opens again (#340).
+  const ownsSession = (id: unknown) => typeof id === "number" && id === lastPayload?.sessionId;
+  ipcMain.handle("project:cacheRead", async (e, name: unknown, owner: unknown) => {
     requireUi(e, "project:cacheRead");
-    return session ? readCache(services.io ?? {}, session.dir, name) : null;
+    return session && ownsSession(owner) ? readCache(services.io ?? {}, session.dir, name) : null;
   });
-  ipcMain.handle("project:audioBytes", async (e, id: unknown) => {
+  ipcMain.handle("project:audioBytes", async (e, id: unknown, owner: unknown) => {
     requireUi(e, "project:audioBytes");
-    return session ? session.audioBytes(id) : null;
+    return session && ownsSession(owner) ? session.audioBytes(id) : null;
   });
-  ipcMain.handle("project:cacheWrite", async (e, name: unknown, bytes: unknown) => {
+  ipcMain.handle("project:cacheWrite", async (e, name: unknown, bytes: unknown, owner: unknown) => {
     requireUi(e, "project:cacheWrite");
     if (!(bytes instanceof Uint8Array)) throw new Error("A cache file's bytes are a Uint8Array");
-    if (session) await writeCache(services.io ?? {}, session.dir, name, bytes);
+    if (session && ownsSession(owner))
+      await writeCache(services.io ?? {}, session.dir, name, bytes);
   });
   ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
     requireUi(e, "project:setLocalPref");

@@ -32,6 +32,7 @@ export interface SafeZonesView {
 }
 
 export interface ProjectState {
+  sessionId?: number | undefined;
   dir: string;
   name: string;
   load: LoadPayload;
@@ -260,7 +261,7 @@ export const useStore = create<StoreState>()((set, get) => ({
     if (load && settings) {
       const { fps, length } = settings;
       set((s) => ({
-        project: { dir: p.dir, name: p.name, load, fps, length },
+        project: { dir: p.dir, name: p.name, load, fps, length, sessionId: p.sessionId },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
         problems: p.problems,
         workerProblems: [],
