@@ -13,7 +13,7 @@
  * frame with no key adds one key, not one per move.
  */
 import { resolveAnimatable } from "@kinetic/engine";
-import type { OperationCall } from "@kinetic/project";
+import type { OperationCall, SetKeyframePayload } from "@kinetic/project";
 import { isAnimated, keyAt, keysOf, valueIn } from "./keyframes.js";
 
 /** A clip as project.json holds it (unvalidated). */
@@ -36,12 +36,35 @@ export function editValue({ clip, path, value, frame }: ValueEdit): OperationCal
   const raw = valueIn(clip, path);
   const p = [...path];
   if (!isAnimated(raw)) return [{ type: "setProp", payload: { clip: clip.id, path: p, value } }];
-  const key = keyAt(raw, frame);
+  const keys = keysOf(raw);
+  const at = keys.findIndex((k) => k.frame >= frame);
+  const key = keys[at];
+  // A new key splits the segment leaving its predecessor. Outside the keys there is
+  // no segment to split. An existing key keeps its own easing through setKeyframe.
+  const easing = at > 0 && key?.frame !== frame ? keys[at - 1]?.easing : undefined;
+  const payload: SetKeyframePayload = {
+    clip: clip.id,
+    path: p,
+    frame,
+    value,
+    ...(key?.frame === frame ? { key: key.id } : {}),
+    ...(easing !== undefined ? { easing } : {}),
+  };
+  return [{ type: "setKeyframe", payload }];
+}
+
+/** Merge repeat edits only on the same frame of an animation. Read the actual write so
+    mixed selections and every control (including colour parts) follow the same rule. */
+export function valueMergeKey(base: string, calls: readonly OperationCall[]): string {
+  const key = calls.find((c) => c.type === "setKeyframe");
+  return key ? `${base}@${(key.payload as SetKeyframePayload).frame}` : base;
+}
+
+/** Reset replaces the animation and the value in one undoable batch. */
+export function resetValueCalls({ clip, path, frame, value }: ValueEdit): OperationCall[] {
   return [
-    {
-      type: "setKeyframe",
-      payload: { clip: clip.id, path: p, ...(key ? { key: key.id } : {}), frame, value },
-    },
+    ...stopAnimatingCalls([clip], path, frame),
+    { type: "setProp", payload: { clip: clip.id, path: [...path], value } },
   ];
 }
 
@@ -60,7 +83,7 @@ export function keyToggleCalls(
 ): OperationCall[] {
   const p = [...path];
   const raws = clips.map((c) => valueIn(c, path));
-  const everyKeyed = raws.every((r) => keyAt(r, frame) !== undefined);
+  const everyKeyed = raws.every((r) => isAnimated(r, interp) && keyAt(r, frame) !== undefined);
   if (everyKeyed)
     return clips.map((c, i) => {
       const raw = raws[i];
@@ -71,11 +94,11 @@ export function keyToggleCalls(
     });
   return clips.flatMap((c, i): OperationCall[] => {
     const raw = raws[i];
-    if (!isAnimated(raw))
+    if (!isAnimated(raw, interp))
       return [{ type: "setAnimated", payload: { clip: c.id, path: p, animated: true, frame } }];
     if (keyAt(raw, frame)) return [];
     const value = resolveAnimatable(raw as never, frame, interp);
-    return [{ type: "setKeyframe", payload: { clip: c.id, path: p, frame, value } }];
+    return editValue({ clip: c, path, value, frame });
   });
 }
 

@@ -22,6 +22,7 @@ import {
   parseTime,
   type TimeFormat,
 } from "../../../shared/time-format.js";
+import { isAnimated } from "../../editing/keyframes.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 
 /** Where a value is in its clip: `["props", name]`, `["transform", key]`,
@@ -72,6 +73,7 @@ export function valueAtFrame(
   kind: "number" | "int" | "color" | "discrete",
 ): { animated: boolean; value: unknown } {
   if (!isKeyframed(raw as never)) return { animated: false, value: raw };
+  if (!isAnimated(raw, kind)) return { animated: false, value: undefined };
   return { animated: true, value: resolveAnimatable(raw as never, frame, kind) };
 }
 
@@ -406,31 +408,7 @@ export function transformValue(
   return v === undefined ? defaultTransform(size.width, size.height)[key] : v;
 }
 
-/** A selected clip of project.json (unvalidated: its members are read with care). */
-export interface SelectedClip {
-  clip: Readonly<Record<string, unknown>> & { id: string };
-  /** On a visual track: it draws (a transform, a component, modifiers). */
-  visual: boolean;
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** The clips `ids` names, in the selection's order; ids not in the document are left out. */
-export function selectedClips(doc: unknown, ids: readonly string[]): SelectedClip[] {
-  if (!isRecord(doc) || !Array.isArray(doc.tracks)) return [];
-  const found = new Map<string, SelectedClip>();
-  for (const t of doc.tracks) {
-    if (!isRecord(t) || !Array.isArray(t.clips)) continue;
-    for (const c of t.clips)
-      if (isRecord(c) && typeof c.id === "string" && !found.has(c.id))
-        found.set(c.id, { clip: c as SelectedClip["clip"], visual: t.kind === "visual" });
-  }
-  return ids.flatMap((id) => {
-    const c = found.get(id);
-    return c ? [c] : [];
-  });
-}
+export { type SelectedClip, selectedClips } from "../../editing/selected-clips.js";
 
 /** A value path as one key (a Set or a React key). */
 export const pathKey = (path: readonly string[]): string => JSON.stringify(path);

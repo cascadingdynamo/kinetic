@@ -15,10 +15,10 @@ import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { editValue } from "../../editing/edit-value.js";
+import { isAnimated } from "../../editing/keyframes.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
-import type { Text } from "../../look/kit/text.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
@@ -309,9 +309,8 @@ function badges(
   const values = c.flatMap(paths);
   const places = new Map(values.map((v) => [pathKey(v.path), v.path]));
   const found = new Set([...places.values()].flatMap((p) => fieldFindings(problems, ids, p)));
-  const animated = new Set(
-    values.filter((v) => valueAtFrame(v.raw, 0, "number").animated).map((v) => pathKey(v.path)),
-  ).size;
+  const animated = new Set(values.filter((v) => isAnimated(v.raw)).map((v) => pathKey(v.path)))
+    .size;
   const all = [...found];
   const worst = all.some((p) => p.severity === "error")
     ? "error"

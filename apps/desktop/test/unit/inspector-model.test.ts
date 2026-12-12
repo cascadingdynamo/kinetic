@@ -65,6 +65,37 @@ describe("shared", () => {
 });
 
 describe("valueAtFrame", () => {
+  it("shows the default instead of trying to interpolate an empty key list", () => {
+    expect(valueAtFrame({ keyframes: [] }, 0, "number")).toEqual({
+      animated: false,
+      value: undefined,
+    });
+  });
+
+  it("does not interpolate malformed hand-edited keys or omit just the broken key", () => {
+    const first = { id: "a", frame: 0, value: 0 };
+    const last = { id: "b", frame: 10, value: 10 };
+    for (const keyframes of [
+      [null],
+      [{}],
+      [first, null, last],
+      [{ ...first, easing: "bad" }, last],
+    ]) {
+      expect(valueAtFrame({ keyframes }, 5, "number")).toEqual({
+        animated: false,
+        value: undefined,
+      });
+    }
+  });
+
+  it("keeps invalid colors out of the engine's color interpolator", () => {
+    const keyframes = [
+      { id: "a", frame: 0, value: "bad" },
+      { id: "b", frame: 10, value: "#ffffff" },
+    ];
+    expect(valueAtFrame({ keyframes }, 5, "color")).toEqual({ animated: false, value: undefined });
+  });
+
   it("is a static value as it is", () => {
     expect(valueAtFrame(5, 12, "number")).toEqual({ animated: false, value: 5 });
   });

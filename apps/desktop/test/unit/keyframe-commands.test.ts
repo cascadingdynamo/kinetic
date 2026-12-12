@@ -11,7 +11,7 @@ import { useStore } from "../../src/ui/store.js";
 const keyed = (...frames: number[]) => ({
   keyframes: frames.map((frame, i) => ({ id: `k${frame}_${i}`, frame, value: i })),
 });
-const doc = () => ({
+const doc = (w = keyed(10, 50)) => ({
   schemaVersion: 2,
   settings: {},
   tracks: [
@@ -24,7 +24,7 @@ const doc = () => ({
           component: "Rect",
           from: 0,
           duration: 100,
-          props: { w: keyed(10, 50) },
+          props: { w },
           transform: { x: keyed(30) },
         },
         { id: "b", component: "Rect", from: 100, duration: 100, props: { w: keyed(70, 400) } },
@@ -61,6 +61,24 @@ describe("keyframe commands (#52)", () => {
     expect(c("keyframe.previous")?.shortcut).toBe("Shift+J");
     expect(c("keyframe.next")?.shortcut).toBe("Shift+K");
     expect(c("keyframe.next")?.needsProject).toBe(true);
+  });
+
+  it("finds both neighbours without spreading a long animation into function arguments", async () => {
+    const count = 145_000;
+    const keyframes = Array.from({ length: count }, (_, i) => ({
+      id: `k${i}`,
+      frame: i + 1,
+      value: i,
+    }));
+    useStore.setState({
+      project: { length: count + 2, fps: 30, load: { project: doc({ keyframes }) } } as never,
+    });
+    select(["a"], { clip: "a", path: ["props", "w"] });
+    await runCommand("keyframe.next");
+    expect(playhead()).toBe(1);
+    at(count + 1);
+    await runCommand("keyframe.previous");
+    expect(playhead()).toBe(count);
   });
 
   it("jump between the focused value's keys, over the selected clips", async () => {

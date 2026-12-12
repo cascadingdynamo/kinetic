@@ -1139,6 +1139,12 @@ describe("Keyframes in the Inspector", () => {
     await at(a, 370);
     expect(await stateOf(a, "X")).toBe("off");
     await shot(a, "keybutton-off.png");
+    const edges = () =>
+      a.ui(`(() => {
+      const r = ${numberInput("inspector.transform", "X")}.getBoundingClientRect();
+      return [r.left, r.right];
+    })()`);
+    const before = await edges();
     const x0 = (await a.ui(`${numberInput("inspector.transform", "X")}.value`)) as string;
     const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
     const n0 = await entries();
@@ -1151,6 +1157,7 @@ describe("Keyframes in the Inspector", () => {
     expect(xOf(file)).toEqual({
       keyframes: [expect.objectContaining({ frame: 370, value: Number(x0) })],
     });
+    expect(await edges()).toEqual(before);
     await shot(a, "keybutton-on-key.png");
     // each of the three buttons is a target at least 24×24 px (WCAG 2.2 2.5.8, owner 2026-12-07),
     // whatever the size of what it draws
@@ -1188,7 +1195,9 @@ describe("Keyframes in the Inspector", () => {
     expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
 
     // the arrows jump between the keys; so do Shift+J and Shift+K for the focused value
-    await clickOn(a, { js: `${row("X")}.querySelector('[aria-label="Previous Keyframe"]')` });
+    await clickOn(a, {
+      js: `${row("X")}.querySelector('[aria-label="Previous Keyframe, Frame 370"]')`,
+    });
     await a.settle();
     expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
     await a.ui(`(${numberInput("inspector.transform", "X")}.blur(), 0)`);

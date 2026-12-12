@@ -31,6 +31,10 @@ export interface KeyButtonProps {
   onNext: () => void;
   /** The value is animated (it has keyframes): shows the arrows. Default: the state is not off. */
   animated?: boolean;
+  prevFrame?: number | undefined;
+  nextFrame?: number | undefined;
+  prevShortcut?: string | undefined;
+  nextShortcut?: string | undefined;
   hasPrev: boolean;
   hasNext: boolean;
   disabled?: boolean;
@@ -59,6 +63,10 @@ export function KeyButton({
   onPrev,
   onNext,
   animated = state !== "off",
+  prevFrame,
+  nextFrame,
+  prevShortcut,
+  nextShortcut,
   hasPrev,
   hasNext,
   disabled,
@@ -79,7 +87,12 @@ export function KeyButton({
         <IconButton
           size="row"
           icon={<ChevronLeftIcon size="sm" />}
-          label={t("kit.keyButton.prev")}
+          label={
+            prevFrame === undefined
+              ? t("kit.keyButton.prev")
+              : t("kit.keyButton.prevFrame", { frame: String(prevFrame) })
+          }
+          {...(prevShortcut ? { shortcut: prevShortcut } : {})}
           disabled={disabled ?? false}
           {...(hasPrev ? {} : { "aria-disabled": true })}
           onClick={hasPrev ? onPrev : undefined}
@@ -100,7 +113,12 @@ export function KeyButton({
         <IconButton
           size="row"
           icon={<ChevronRightIcon size="sm" />}
-          label={t("kit.keyButton.next")}
+          label={
+            nextFrame === undefined
+              ? t("kit.keyButton.next")
+              : t("kit.keyButton.nextFrame", { frame: String(nextFrame) })
+          }
+          {...(nextShortcut ? { shortcut: nextShortcut } : {})}
           disabled={disabled ?? false}
           {...(hasNext ? {} : { "aria-disabled": true })}
           onClick={hasNext ? onNext : undefined}

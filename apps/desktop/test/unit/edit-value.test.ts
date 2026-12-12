@@ -37,9 +37,44 @@ describe("editValue: the three cases", () => {
 
   it("an animated value with no key at the frame: a new key there", () => {
     expect(editValue({ clip: moving, path, value: 22, frame: 20 })).toEqual([
-      { type: "setKeyframe", payload: { clip: "moving", path, frame: 20, value: 22 } },
+      {
+        type: "setKeyframe",
+        payload: { clip: "moving", path, frame: 20, easing: "easeOutCubic", value: 22 },
+      },
     ]);
   });
+
+  it("only inherits easing inside the segment a new key splits", () => {
+    const easing = { cubicBezier: [0.3, 0, 0.5, 1] };
+    const clip = {
+      id: "a",
+      props: {
+        size: keyed(
+          { id: "a1", frame: 10, value: 10, easing },
+          { id: "a2", frame: 20, value: 20, easing: "hold" },
+        ),
+      },
+    };
+    for (const frame of [5, 15, 25]) {
+      for (const calls of [
+        editValue({ clip, path, frame, value: 8 }),
+        keyToggleCalls([clip], path, frame, "number"),
+      ]) {
+        if (frame === 15) expect(calls[0]?.payload).toMatchObject({ easing });
+        else expect(calls[0]?.payload).not.toHaveProperty("easing");
+      }
+    }
+  });
+
+  it.each([{ keyframes: [] }, { keyframes: [null] }, { keyframes: [{}] }])(
+    "leaves invalid key lists to the operation when the diamond is pressed: %j",
+    (raw) => {
+      const empty = { id: "empty", props: { size: raw } };
+      expect(keyToggleCalls([empty], path, 8, "number")).toEqual([
+        { type: "setAnimated", payload: { clip: "empty", path, frame: 8, animated: true } },
+      ]);
+    },
+  );
 
   it("a value the clip doesn't set (its default shows) is static", () => {
     expect(editValue({ clip: still, path: ["transform", "x"], value: 3, frame: 0 })).toEqual([
@@ -73,7 +108,13 @@ describe("keyToggleCalls: the diamond's click", () => {
     expect(keyToggleCalls([moving], path, 20, "number")).toEqual([
       {
         type: "setKeyframe",
-        payload: { clip: "moving", path, frame: 20, value: expect.any(Number) },
+        payload: {
+          clip: "moving",
+          path,
+          frame: 20,
+          easing: "easeOutCubic",
+          value: expect.any(Number),
+        },
       },
     ]);
     const call = keyToggleCalls([moving], path, 20, "number")[0] as {
@@ -105,7 +146,13 @@ describe("keyToggleCalls: the diamond's click", () => {
       { type: "setAnimated", payload: { clip: "still", path, animated: true, frame: 20 } },
       {
         type: "setKeyframe",
-        payload: { clip: "moving", path, frame: 20, value: expect.any(Number) },
+        payload: {
+          clip: "moving",
+          path,
+          frame: 20,
+          easing: "easeOutCubic",
+          value: expect.any(Number),
+        },
       },
     ]);
   });

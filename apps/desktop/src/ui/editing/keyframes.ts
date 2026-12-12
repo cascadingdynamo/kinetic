@@ -4,7 +4,7 @@
  * handles (Task 35). Pure, over project.json's data as the store holds it (unvalidated: members
  * are read with care). Keys are in project frames, as the engine resolves them.
  */
-import type { Easing } from "@kinetic/engine";
+import { type Easing, easingSchema, parseColor } from "@kinetic/engine";
 import type { KeyframeMark, KeyframeShape } from "../look/icons.js";
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -58,8 +58,27 @@ export function keysOf(raw: unknown): StoredKey[] {
     .sort((a, b) => a.frame - b.frame);
 }
 
-/** Whether a stored value is keyframed. */
-export const isAnimated = (raw: unknown): boolean => isRecord(raw) && Array.isArray(raw.keyframes);
+/** The engine assumes validated, strictly ordered keys. Never interpolate a partial list:
+    leave the original data intact for Live Checks and the operation's refusal. */
+export function isAnimated(raw: unknown, kind?: "number" | "int" | "color" | "discrete"): boolean {
+  if (!isRecord(raw) || !Array.isArray(raw.keyframes) || !raw.keyframes.length) return false;
+  let previous = -Infinity;
+  for (const key of raw.keyframes) {
+    if (
+      !isRecord(key) ||
+      typeof key.frame !== "number" ||
+      !Number.isSafeInteger(key.frame) ||
+      key.frame <= previous ||
+      !("value" in key)
+    )
+      return false;
+    if (key.easing !== undefined && !easingSchema.safeParse(key.easing).success) return false;
+    if (kind === "color" && (typeof key.value !== "string" || !parseColor(key.value))) return false;
+    if ((kind === "number" || kind === "int") && !Number.isFinite(key.value)) return false;
+    previous = key.frame;
+  }
+  return true;
+}
 
 /** The key at `frame`, if there is one. */
 export const keyAt = (raw: unknown, frame: number): StoredKey | undefined =>
@@ -87,9 +106,20 @@ export interface KeyControl {
   next?: number;
 }
 
-/** A stored key outside the video still affects interpolation but cannot be visited. */
-export function reachableKey(frame: number, length: number): boolean {
-  return frame >= 0 && frame < length;
+/** The arrows and keyboard commands visit only whole frames inside the video.
+    Scan instead of spreading a project's keys into Math.min/max (argument limit). */
+export function keyNeighbours(
+  keys: readonly StoredKey[],
+  frame: number,
+  length: number,
+): Pick<KeyControl, "prev" | "next"> {
+  const result: Pick<KeyControl, "prev" | "next"> = {};
+  for (const { frame: f } of keys) {
+    if (!Number.isSafeInteger(f) || f < 0 || f >= length) continue;
+    if (f < frame && (result.prev === undefined || f > result.prev)) result.prev = f;
+    if (f > frame && (result.next === undefined || f < result.next)) result.next = f;
+  }
+  return result;
 }
 
 /** The control for one value: `raws` is each selected clip's stored value at the same path. */
@@ -99,21 +129,19 @@ export function keyControl(
   discrete: boolean,
   length = Infinity,
 ): KeyControl {
-  const animated = raws.filter(isAnimated);
+  const animated = raws.filter((r) => isAnimated(r));
   if (animated.length === 0)
     return { state: "off", shape: keyShape(undefined, discrete), animated: false };
-  const onKey = raws.every((r) => keyAt(r, frame) !== undefined);
+  const onKey =
+    animated.length === raws.length && animated.every((r) => keyAt(r, frame) !== undefined);
   const all = animated.flatMap(keysOf).sort((a, b) => a.frame - b.frame);
   const under = all.find((k) => k.frame === frame);
   const before = all.filter((k) => k.frame < frame).at(-1);
   const shown = under ?? before ?? all[0];
-  const prev = before && reachableKey(before.frame, length) ? before.frame : undefined;
-  const next = all.find((k) => k.frame > frame && reachableKey(k.frame, length))?.frame;
   return {
     state: onKey ? "on-key" : "between",
     shape: keyShape(shown?.easing, discrete),
     animated: true,
-    ...(prev !== undefined ? { prev } : {}),
-    ...(next !== undefined ? { next } : {}),
+    ...keyNeighbours(all, frame, length),
   };
 }

@@ -30,13 +30,23 @@ const render = (ctx: RowContext) =>
   );
 const diamond = (html: string) => /<button[^>]*data-state="([^"]+)"/.exec(html)?.[1];
 const arrow = (html: string, name: string) =>
-  new RegExp(`<button[^>]*aria-label="${name}"[^>]*>`).exec(html)?.[0] ?? "";
+  new RegExp(`<button[^>]*aria-label="${name}(?:, Frame [0-9]+)?"[^>]*>`).exec(html)?.[0] ?? "";
 
 describe("the keyframe control's state", () => {
   it("is off for a static value, its arrows' room kept but hidden", () => {
     const html = render(ctxAt(10, 5));
     expect(diamond(html)).toBe("off");
     expect(html).not.toContain("data-animated");
+  });
+
+  it("names each available arrow's destination, including frame zero", () => {
+    const html = render(ctxAt(5, keyed(0, 10)));
+    expect(html).toContain('aria-label="Previous Keyframe, Frame 0"');
+    expect(html).toContain('aria-label="Next Keyframe, Frame 10"');
+  });
+
+  it("treats an invalid empty key list as off", () => {
+    expect(diamond(render(ctxAt(0, keyed())))).toBe("off");
   });
 
   it("is on a key at a key's frame", () => {

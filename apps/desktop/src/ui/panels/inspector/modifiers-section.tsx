@@ -47,20 +47,21 @@ const blockFoldKey = (clip: string, id: string) =>
 type At = MenuAt;
 
 function ModifierBlock({
-  clip,
+  source,
   m,
   section,
   list,
   ctx,
   kinds,
 }: {
-  clip: string;
+  source: RowContext["clips"][number]["clip"];
   m: ListedModifier;
   section: ApiSection | undefined;
   list: readonly ListedModifier[];
   ctx: RowContext;
   kinds: readonly string[];
 }) {
+  const clip = source.id;
   const bodyId = useId();
   const nameId = useId();
   const [menu, setMenu] = useMenuFor<At>(clipsOwner(ctx.clips));
@@ -130,7 +131,8 @@ function ModifierBlock({
             },
             {
               label: t("inspector.modifier.reset"),
-              onSelect: () => commitCalls(resetCalls(clip, section?.fields ?? [])),
+              onSelect: () =>
+                commitCalls(resetCalls(source, section?.fields ?? [], ctx.playhead())),
             },
             {
               label: t("inspector.modifier.remove"),
@@ -166,7 +168,7 @@ export function ModifiersBody({
       {list.map((m) => (
         <ModifierBlock
           key={m.id}
-          clip={clip}
+          source={only.clip}
           m={m}
           section={sections.find((s) => s.id === m.id)}
           list={list}

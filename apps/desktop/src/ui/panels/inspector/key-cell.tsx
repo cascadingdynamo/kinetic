@@ -11,6 +11,8 @@
  */
 import type { MouseEvent } from "react";
 import { t } from "../../../shared/strings/index.js";
+import { formatShortcut } from "../../commands/keys.js";
+import { getCommands, shortcutIn } from "../../commands/registry.js";
 import { goToKey } from "../../editing/commands.js";
 import {
   type EditedClip,
@@ -36,6 +38,12 @@ function menuAt(e: MouseEvent<HTMLElement>): { x: number; y: number } {
   if (e.clientX !== 0 || e.clientY !== 0) return { x: e.clientX, y: e.clientY };
   const r = e.currentTarget.getBoundingClientRect();
   return { x: r.left, y: r.bottom };
+}
+
+function jumpShortcut(id: string): string | undefined {
+  const command = getCommands().find((c) => c.id === id);
+  const key = command && shortcutIn(command).shortcut;
+  return key ? formatShortcut(key) : undefined;
 }
 
 export function KeyCell({
@@ -75,6 +83,10 @@ export function KeyCell({
         state={control.state}
         easing={control.shape}
         animated={control.animated}
+        prevFrame={control.prev}
+        nextFrame={control.next}
+        prevShortcut={control.prev !== undefined ? jumpShortcut("keyframe.previous") : undefined}
+        nextShortcut={control.next !== undefined ? jumpShortcut("keyframe.next") : undefined}
         hasPrev={control.prev !== undefined}
         hasNext={control.next !== undefined}
         onToggle={() => commitCalls(keyToggleCalls(clips, path, ctx.playhead(), interp))}

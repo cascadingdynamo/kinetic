@@ -11,9 +11,9 @@
  */
 import { t } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
-import { selectedClips } from "../panels/inspector/inspector-model.js";
 import { useStore } from "../store.js";
-import { keysOf, reachableKey, valueIn } from "./keyframes.js";
+import { isAnimated, keyNeighbours, keysOf, valueIn } from "./keyframes.js";
+import { selectedClips } from "./selected-clips.js";
 
 type Rec = Readonly<Record<string, unknown>>;
 const isRecord = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -30,16 +30,13 @@ function everyValue(clip: Rec): unknown[] {
 }
 
 /** The key frames the commands jump between, in the video's frames. */
-function keyFrames(): number[] {
+function neighbours() {
   const s = useStore.getState();
   const clips = selectedClips(s.project?.load.project, s.selection.clips).map((c) => c.clip);
   const focused = s.selection.focusedValue;
   const values = focused ? clips.map((c) => valueIn(c, focused.path)) : clips.flatMap(everyValue);
-  const length = s.project?.length ?? 0;
-  return values
-    .flatMap(keysOf)
-    .map((k) => k.frame)
-    .filter((f) => reachableKey(f, length));
+  const keys = values.filter((r) => isAnimated(r)).flatMap(keysOf);
+  return keyNeighbours(keys, s.playback.frame, s.project?.length ?? 0);
 }
 
 /** Moves the playhead to a key's frame; playback pauses first, as a frame step does. The
@@ -52,10 +49,8 @@ export function goToKey(frame: number): void {
 
 /** Moves the playhead to the nearest key before (-1) or after (1) it; none: nothing. */
 function jump(dir: -1 | 1): void {
-  const now = useStore.getState().playback.frame;
-  const frames = keyFrames().filter((f) => (dir > 0 ? f > now : f < now));
-  if (frames.length === 0) return;
-  goToKey(dir > 0 ? Math.min(...frames) : Math.max(...frames));
+  const target = neighbours()[dir > 0 ? "next" : "prev"];
+  if (target !== undefined) goToKey(target);
 }
 
 export function registerKeyframeCommands(): () => void {

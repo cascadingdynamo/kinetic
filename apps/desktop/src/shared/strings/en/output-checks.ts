@@ -353,6 +353,16 @@ export const outputChecks = {
     slot: "aria",
     note: "Easing name: a curve the user shaped. Read as the keyframe diamond's description when the playhead is on a keyframe.",
   },
+  "kit.keyButton.prevFrame": {
+    text: "Previous Keyframe, Frame {frame}",
+    slot: "aria",
+    note: "Accessible name and tooltip for the previous keyframe arrow. {frame} is its destination in project frames.",
+  },
+  "kit.keyButton.nextFrame": {
+    text: "Next Keyframe, Frame {frame}",
+    slot: "aria",
+    note: "Accessible name and tooltip for the next keyframe arrow. {frame} is its destination in project frames.",
+  },
   "kit.keyButton.prev": {
     text: "Previous Keyframe",
     slot: "aria",

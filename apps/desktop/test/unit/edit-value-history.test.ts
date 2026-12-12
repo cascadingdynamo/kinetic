@@ -75,6 +75,15 @@ const DOC = {
           from: 0,
           duration: 100,
           props: {},
+          modifiers: [
+            {
+              id: "b",
+              type: "Blur",
+              props: {
+                radius: keyed({ id: "r1", frame: 0, value: 2 }, { id: "r2", frame: 30, value: 8 }),
+              },
+            },
+          ],
           transform: {
             x: keyed({ id: "k1", frame: 0, value: 0 }, { id: "k2", frame: 40, value: 40 }),
           },
@@ -162,6 +171,31 @@ describe("an edit of an animated value is one entry", () => {
       [20, 22],
       [40, 40],
     ]);
+    await h.undo();
+    expect(file).toBe(START);
+    expect(h.canUndo()).toBe(false);
+  });
+
+  it("keeps rapid edits at different frames in separate Undo entries", async () => {
+    for (const frame of [20, 30]) {
+      const calls = editsNow(["moving"], 80, frame);
+      await h.applyBatch(calls, { by: "you", merge: ev.valueMergeKey("x", calls) });
+    }
+    await h.undo();
+    expect(xOf(disk(), "moving")).toMatchObject({
+      keyframes: [{ frame: 0 }, { frame: 20, value: 80 }, { frame: 40 }],
+    });
+    await h.undo();
+    expect(file).toBe(START);
+  });
+
+  it("resets an animated modifier to its static default in one undoable batch", async () => {
+    const { resetCalls } = await import("../../src/ui/panels/inspector/modifiers-model.js");
+    const clip = clipIn(shownDoc(), "moving");
+    const path = ["modifiers", "b", "props", "radius"];
+    const calls = resetCalls(clip, [{ path, default: 4 }], 10);
+    expect(await h.applyBatch(calls, { by: "you" })).toBe(true);
+    expect(clipIn(disk(), "moving").modifiers).toMatchObject([{ props: { radius: 4 } }]);
     await h.undo();
     expect(file).toBe(START);
     expect(h.canUndo()).toBe(false);

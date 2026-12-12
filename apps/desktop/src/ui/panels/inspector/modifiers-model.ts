@@ -3,6 +3,7 @@
  * and the operation each action calls. Every action is one batch through the history.
  */
 import type { OperationCall } from "@kinetic/project";
+import { type EditedClip, resetValueCalls } from "../../editing/edit-value.js";
 
 export interface ListedModifier {
   id: string;
@@ -55,12 +56,13 @@ export function moveCall(
 
 /** Every value of a modifier back to its default; a value with no default is left. */
 export function resetCalls(
-  clip: string,
+  clip: EditedClip,
   fields: readonly { path: readonly string[]; default: unknown }[],
+  frame: number,
 ): OperationCall[] {
   return fields
     .filter((f) => f.default !== null && f.default !== undefined)
-    .map((f) => ({ type: "setProp", payload: { clip, path: [...f.path], value: f.default } }));
+    .flatMap((f) => resetValueCalls({ clip, path: f.path, value: f.default, frame }));
 }
 
 /** Where a value sits in project.json (a modifier by its place): the shared reading
