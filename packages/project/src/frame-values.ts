@@ -15,10 +15,10 @@
  *
  * A component's or modifier's own props that count frames (#269) are rescaled too, when the prop
  * tables are given: a prop whose metadata unit is "frames" (`p.int({ unit: "frames" })`), its
- * keyed values included. Each value is a point from the clip's start, rounded half up and kept in
- * the prop's range (a 1-frame minimum stays 1 frame); one that would pass its maximum refuses the
- * change, naming the clip, the prop and the highest rate that fits (r3 R-m1). A prop the clip
- * leaves out gets its default, rescaled, written into the clip, so its timing holds too. A number with another unit, or none,
+ * keyed values included. Each value is a point from the clip's start, rounded half up. A value
+ * outside its prop's range refuses the change, naming the clip, prop and a rate that fits (#276).
+ * A prop the clip leaves out gets its default, rescaled, written into the clip, so its timing
+ * holds too. A number with another unit, or none,
  * is left as it is: Kinetic can't know it counts frames. Only a clip's top-level props and its
  * modifiers' are read; a component whose props aren't known (they failed to compile) is left.
  */
@@ -118,13 +118,19 @@ interface Findings {
   shortest: number;
   collapsed?: { clip: string };
   collided?: { clip: string };
-  /** A prop that counts frames whose value would pass its maximum (r3 R-m1): the first one, and
-      the highest rate at which every such value fits. */
-  pastMax?: { clip: string; prop: string; need: number; max: number; fits: number };
+  outside?: FrameLimit & { clip: string };
 }
 
-/** A prop value that would need `need` frames, past `max`; it was `was` frames. */
-type PastMax = (prop: string, was: number, need: number, max: number) => void;
+interface FrameLimit {
+  prop: string;
+  was: number;
+  need: number;
+  bound: number;
+  below: boolean;
+  fromDefault: boolean;
+}
+
+type ReportLimit = (limit: FrameLimit) => void;
 
 const roundHalfUp = (x: number) => Math.floor(x + 0.5);
 
@@ -148,7 +154,7 @@ const countsFrames = (d: PropDef) =>
   (d.kind === "int" || d.kind === "number") && d.meta.unit === "frames";
 
 /**
- * `props` with each prop that counts frames rescaled by `at` and kept in its range, keyed values
+ * `props` with each prop that counts frames rescaled by `at` and checked against its range, keyed values
  * too; a left-out one gets its rescaled default when that differs. `props` itself when nothing
  * changes.
  */
@@ -156,24 +162,26 @@ function scaledProps(
   props: Obj,
   defs: Record<string, PropDef>,
   at: (f: number) => number,
-  past: PastMax,
+  past: ReportLimit,
 ): Obj {
   let out: Obj | undefined;
   for (const [name, d] of Object.entries(defs)) {
     if (!countsFrames(d)) continue;
-    const fit = (v: unknown) => {
-      if (typeof v !== "number" || !Number.isFinite(v)) return v;
-      const low = Math.max(at(v), d.meta.min ?? Number.NEGATIVE_INFINITY);
-      const max = d.meta.max ?? Number.POSITIVE_INFINITY;
-      // kept at its maximum, the value would change its timing: the change is refused instead
-      if (low > max) past(name, v, low, max);
-      return Math.min(low, max);
-    };
     const v = props[name];
+    const fit = (was: unknown) => {
+      if (typeof was !== "number" || !Number.isFinite(was)) return was;
+      const need = at(was);
+      const { min, max } = d.meta;
+      const below = min !== undefined && need < min;
+      const bound = below ? min : max !== undefined && need > max ? max : undefined;
+      if (bound !== undefined)
+        past({ prop: name, was, need, bound, below, fromDefault: v === undefined });
+      return need;
+    };
     let next: unknown;
     if (v === undefined) {
-      const was = d.default;
-      next = typeof was === "number" && fit(was) !== was ? fit(was) : undefined;
+      next = fit(d.default);
+      if (next === d.default) continue;
     } else if (isObj(v) && Array.isArray(v.keyframes))
       next = {
         ...v,
@@ -194,7 +202,7 @@ function rescaleProps(
   doc: ProjectDoc,
   at: (f: number) => number,
   tables: PropTables,
-  past: (clip: string) => PastMax,
+  past: (clip: string) => ReportLimit,
 ): ProjectDoc {
   if (!Array.isArray(doc.tracks)) return doc;
   const clip = (c: unknown): unknown => {
@@ -234,7 +242,8 @@ export function rescaleFrames(
   schema: z.ZodType = projectSchema,
   tables?: PropTables,
 ): { doc: ProjectDoc } | { problem: Refusal } {
-  const at = (f: number) => roundHalfUp((f * toFps) / fromFps);
+  const atRate = (fps: number) => (f: number) => roundHalfUp((f * fps) / fromFps);
+  const at = atRate(toFps);
   const found: Findings = { shortest: Number.POSITIVE_INFINITY };
   // the clip the walk is in: refusals name it
   let clip = "";
@@ -297,16 +306,49 @@ export function rescaleFrames(
     return out;
   };
 
-  const walked = walk(doc, schema) as ProjectDoc;
-  // the highest rate at which `was` frames (at the old rate) round to `max` or fewer
-  const past = (where: string) => (prop: string, was: number, need: number, max: number) => {
-    const fits = Math.ceil(((max + 0.5) * fromFps) / was) - 1;
-    found.pastMax ??= { clip: where, prop, need, max, fits };
-    found.pastMax.fits = Math.min(found.pastMax.fits, fits);
-  };
-  // the props are read on the document before the walk, so a refusal names a clip's own start
-  const next = tables ? rescaleProps(walked, at, tables, past) : walked;
-  const works = Math.min(fromFps, Math.ceil(fromFps / found.shortest));
+  // The half-frame threshold is inclusive for a minimum and exclusive for a maximum.
+  // A negative offset crosses those thresholds in the opposite direction.
+  let fits = toFps;
+  const past =
+    (where: string): ReportLimit =>
+    (limit) => {
+      found.outside ??= { clip: where, ...limit };
+      const { was, below, bound } = limit;
+      if (was === 0) {
+        fits = fromFps;
+        return;
+      }
+      const edge = (below ? Math.ceil(bound) : Math.floor(bound) + 1) - 0.5;
+      const rate = (edge * fromFps) / was;
+      if (toFps < fromFps) fits = Math.max(fits, below ? Math.ceil(rate) : Math.floor(rate) + 1);
+      else fits = Math.min(fits, below ? Math.floor(rate) : Math.ceil(rate) - 1);
+    };
+  // Name the clip at its original start, before the walk moves it.
+  const props = tables ? rescaleProps(doc, at, tables, past) : doc;
+  const next = walk(props, schema) as ProjectDoc;
+  if (!found.collapsed && !found.collided && !found.outside) return { doc: next };
+  const shortestRate = Math.min(fromFps, Math.ceil(fromFps / found.shortest));
+  let works = found.outside
+    ? toFps < fromFps
+      ? Math.min(fromFps, Math.max(shortestRate, fits))
+      : Math.max(fromFps, fits)
+    : shortestRate;
+  // The shortest gap already covers spans and keys. Check all props at the proposed rate:
+  // a fractional default can cross another limit, and the calculated half-frame edge
+  // can round differently in floating point. Try one step inward, then keep the old rate.
+  if (tables && works !== fromFps) {
+    const fitsProps = (fps: number) => {
+      let valid = true;
+      rescaleProps(doc, atRate(fps), tables, () => () => {
+        valid = false;
+      });
+      return valid;
+    };
+    if (!fitsProps(works)) {
+      works += Math.sign(fromFps - works);
+      if (works !== fromFps && !fitsProps(works)) works = fromFps;
+    }
+  }
   const accepted = { type: "updateSettings", payload: { fps: works } };
   if (found.collapsed)
     return {
@@ -326,14 +368,21 @@ export function rescaleFrames(
         accepted,
       },
     };
-  if (found.pastMax) {
-    const { clip: where, prop, need, max, fits } = found.pastMax;
+  if (found.outside) {
+    const { clip: where, prop, need, bound, below, fromDefault } = found.outside;
+    const subject = fromDefault ? `the default value of ${prop}` : prop;
+    const limit = below ? "below its minimum" : "past its maximum";
+    const advice =
+      works === fromFps
+        ? `Keep ${fromFps} fps`
+        : `Use ${works} fps or ${toFps < fromFps ? "more" : "less"}`;
+    const edit = fromDefault ? "" : `, or ${below ? "raise" : "lower"} ${prop} first`;
     return {
       problem: {
-        code: "updateSettings.propPastMax",
-        message: `At ${toFps} fps ${prop} of ${where} would need ${need} frames, past its maximum of ${max}. Use ${fits} fps or less, or lower ${prop} first.`,
+        code: below ? "updateSettings.propBelowMin" : "updateSettings.propPastMax",
+        message: `At ${toFps} fps ${subject} of ${where} would need ${need} ${need === 1 ? "frame" : "frames"}, ${limit} of ${bound}. ${advice}${edit}.`,
         field: "fps",
-        accepted: { type: "updateSettings", payload: { fps: fits } },
+        accepted,
       },
     };
   }

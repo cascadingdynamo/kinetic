@@ -323,13 +323,19 @@ export async function withWriteLock<T>(
   };
 
   let lease: Awaited<ReturnType<typeof claim>>;
+  let reclaimed = false;
   for (;;) {
     if (signal?.aborted) throw aborted(signal);
     holder = null;
     try {
       lease = await claim();
       if (lease) break;
-      if (await reap()) continue;
+      if (await reap()) {
+        // Give even a zero-wait caller one immediate try after freeing a stale lock.
+        if (reclaimed && monotonic() >= deadline) throw new WriteLocked(holder);
+        reclaimed = true;
+        continue;
+      }
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") {

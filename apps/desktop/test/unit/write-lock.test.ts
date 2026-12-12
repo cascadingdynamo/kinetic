@@ -510,6 +510,34 @@ describe("withWriteLock", () => {
     expect(checked).toBe(true);
   });
 
+  it("bounds repeated stale takeovers even when every reaping succeeds", async () => {
+    let makes = 0;
+    let tick = 0;
+    const write = withWriteLock(
+      dir,
+      async () => {
+        throw new Error("entered");
+      },
+      {
+        pid: 7,
+        alive: () => false,
+        waitMs: 1,
+        monotonic: () => tick++,
+        io: {
+          mkdir: async (path, recursive) => {
+            if (path !== lock()) return REAL_IO.mkdir(path, recursive);
+            // A different abandoned lock wins each race. Fail deterministically before an endless loop.
+            if (++makes > 3) throw new Error("attempt limit ignored");
+            putLock(OTHER);
+            await REAL_IO.mkdir(path, recursive);
+          },
+        },
+      },
+    );
+    await expect(write).rejects.toThrow(WriteLocked);
+    expect(makes).toBeLessThanOrEqual(2);
+  });
+
   it("a delayed claimant cannot enter a replacement directory", async () => {
     let attempted = false;
     let inside = false;
@@ -522,6 +550,8 @@ describe("withWriteLock", () => {
         },
         {
           waitMs: 0,
+          pid: 7,
+          alive: (pid) => pid === OTHER.pid,
           io: {
             writeNew: async (path, data) => {
               if (path.endsWith(".gitignore")) return REAL_IO.writeNew(path, data);
