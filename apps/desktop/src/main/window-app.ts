@@ -276,14 +276,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           },
           exit: (code) => app.exit(code),
         };
-  let writesDone: () => Promise<void> = async () => {};
+  let writesDone: (phase: "prepare" | "settle") => Promise<void> = async () => {};
   /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
   let quitEnding = false;
   // the one ending (`endRun`, strict) between the prepare and the relaunch: nothing else saves
   const restart = createRestart({
     prepare: async () => {
       // the project writes asked for land first; the open project becomes the last project
-      await writesDone();
+      await writesDone("prepare");
       await settings.state.update({ lastProject: reopen });
       diagnostics.log("info", "Restarting", { by: plan().by });
     },
@@ -291,7 +291,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // an edit that arrived during the ending lands before the exit (project.json is written by
     // it); a launch that came meanwhile turns the restart back (#147): the app runs on
     settle: async () => {
-      await writesDone();
+      await writesDone("settle");
       if (later.turnedBack()) throw new TurnedBackError();
     },
     relaunch: () => {

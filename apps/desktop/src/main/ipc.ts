@@ -139,8 +139,8 @@ export interface BridgeServices {
    * "Restart now" (main/restart.ts): ends the run through the one ending (`endRun`, strict), then
    * starts the app again with `project` (the open project's folder, none when no project is open)
    * as the one to reopen. `writesDone` resolves once every project write asked for so far has
-   * finished (called before and after the ending, so an edit that arrives meanwhile lands before
-   * the exit). While it runs, settings writes are
+   * finished. The final settle also waits for snapshots requested by late edits.
+   * While it runs, settings writes are
    * refused. Rejects, with the app still running, if anything couldn't be saved; "cancelled",
    * still running, when a launch turned it back (#147). Without it
    * `app:restart` rejects.
@@ -148,7 +148,7 @@ export interface BridgeServices {
   restart?:
     | ((open: {
         project: string | undefined;
-        writesDone: () => Promise<void>;
+        writesDone: (phase: "prepare" | "settle") => Promise<void>;
       }) => Promise<"cancelled" | undefined>)
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
@@ -623,27 +623,28 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let snapshots: ProjectSnapshots | undefined;
   // Do not cancel the opening preimage until an in-flight edit has had its chance
   // to mark the project edited or request a backup. Restart shares the same drain.
-  async function writesDone() {
-    let seen: Promise<unknown>;
-    let code: Promise<unknown>;
-    do {
-      seen = projectWrites;
-      code = codeWrites;
+  async function writesDone(active?: ProjectSnapshots) {
+    for (;;) {
+      const seen = projectWrites;
+      const code = codeWrites;
+      const drained = () => seen === projectWrites && code === codeWrites;
       await Promise.all([seen, code]);
-    } while (seen !== projectWrites || code !== codeWrites);
+      if (!drained()) continue;
+      // Restart still accepts edits while a backup is finishing.
+      if (active) await active.finishOpening();
+      if (drained()) return;
+    }
   }
-  async function finishSnapshots() {
-    const active = snapshots ?? browser?.store;
-    await writesDone();
-    if (active) await active.finishOpening();
+  function finishSnapshots() {
+    return writesDone(snapshots ?? browser?.store);
   }
   let leaving = 0;
   // Closing and switching must not claim the old folder is free while a write is held.
   // A hung disk keeps that project open for retry. The shared ending has its own bound.
   const busySnapshot = "The project snapshot is still finishing. Try again.";
-  async function releaseSnapshots(): Promise<boolean> {
-    if (!snapshots && !browser) return true;
-    leaving++;
+  async function releaseSnapshots(mode: "leave" | "restart" = "leave"): Promise<boolean> {
+    if (mode === "leave" && !snapshots && !browser) return true;
+    if (mode === "leave") leaving++;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
@@ -653,7 +654,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         }),
       ]);
     } finally {
-      leaving--;
+      if (mode === "leave") leaving--;
       clearTimeout(timeout);
     }
   }
@@ -893,16 +894,20 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   // The page's Preview loaded the open project: its components' prop descriptions (or null when
   // they didn't build), for the operations' component table (spec §4.1).
-  ipcMain.on("project:components", (e, dir: unknown, described: unknown) => {
-    if (!fromUi(e)) return;
-    try {
-      if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
-    } catch {
-      components.publish(dir, null);
-      return;
-    }
-    components.publish(dir, described);
-  });
+  ipcMain.on(
+    "project:components",
+    (e, dir: unknown, described: unknown, complete: unknown = true) => {
+      if (!fromUi(e)) return;
+      try {
+        if (described !== null)
+          checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
+      } catch {
+        components.publish(dir, null);
+        return;
+      }
+      components.publish(dir, described, complete === true);
+    },
+  );
   ipcMain.handle("project:missingRecents", (e) => {
     requireUi(e, "project:missingRecents");
     return missingRecentFolders(services.io ?? REAL_IO, services.settings.state.get().recent);
@@ -1112,11 +1117,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ) {
       return null;
     }
-    return findClipSource(session.dir, {
-      clipId: c.clipId,
-      component: c.component,
-      kind: c.kind,
-    });
+    return findClipSource(
+      session.dir,
+      {
+        clipId: c.clipId,
+        component: c.component,
+        kind: c.kind,
+      },
+      components.file(c.component),
+    );
   });
 
   // An undoable change to project.json (plan Tasks 10 and 18): a batch, all or nothing, one at a
@@ -1264,7 +1273,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     try {
       return await services.restart({
         project: session?.dir,
-        writesDone,
+        writesDone: async (phase) => {
+          if (phase === "prepare") return writesDone();
+          if (!(await releaseSnapshots("restart"))) throw new ProjectError(busySnapshot);
+        },
       });
     } finally {
       restarting = false;

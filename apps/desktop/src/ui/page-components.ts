@@ -13,17 +13,27 @@ import type { ComponentTable } from "../shared/component-table.js";
 import { notifyAll } from "./listeners.js";
 
 let table: ComponentTable | null = null;
+let files: ReadonlyMap<string, string> | undefined;
 const listeners = new Set<() => void>();
 
 /** Sets the table (null: none, or the components didn't build); tells subscribers on a change. */
-export function setPageComponents(next: ComponentTable | null): void {
-  if (next === table) return;
+export function setPageComponents(
+  next: ComponentTable | null,
+  entries?: ReadonlyMap<string, string>,
+): void {
+  if (next === table && files === entries) return;
+  files = entries;
   table = next;
   notifyAll(listeners, "page components");
 }
 
 export function pageComponents(): ComponentTable | null {
   return table;
+}
+
+/** Includes files the worker loaded even if another component failed. */
+export function pageComponentFiles(): ReadonlyMap<string, string> | undefined {
+  return files;
 }
 
 export function subscribePageComponents(l: () => void): () => void {

@@ -13,6 +13,7 @@ import {
   componentsBuilt,
   type PropInfo,
 } from "../worker/describe-components.js";
+import { codeFileRefusal, isComponentEntry } from "./code-files.js";
 
 export type ComponentTable = NonNullable<OperationContext["components"]>;
 
@@ -121,6 +122,19 @@ export function componentTable(info: Record<string, ComponentInfo>): ComponentTa
   return out;
 }
 
+/** Loaded entry files are still useful when an edit cannot reconstruct a prop definition. */
+export function componentFiles(info: unknown): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  if (!isObj(info)) return out;
+  for (const [name, c] of Object.entries(info)) {
+    if (!isObj(c) || c.source !== "project") continue;
+    const file = c.file;
+    if (typeof file === "string" && isComponentEntry(file) && !codeFileRefusal(file))
+      out.set(name, file);
+  }
+  return out;
+}
+
 /**
  * The table to publish after a load: null when the components didn't compile (an operation that
  * needs a component's props then refuses with a plain reason), else the table.
@@ -129,6 +143,10 @@ export function tableAfterLoad(
   problems: readonly Problem[],
   info: Record<string, ComponentInfo>,
 ): ComponentTable | null {
-  if (!componentsBuilt(problems)) return null;
-  return componentTable(info);
+  return publishedTable(info, componentsBuilt(problems));
+}
+
+/** The same edit permissions for main, the page and the CLI. */
+export function publishedTable(info: unknown, complete: boolean): ComponentTable | null {
+  return complete && isObj(info) ? componentTable(info as Record<string, ComponentInfo>) : null;
 }

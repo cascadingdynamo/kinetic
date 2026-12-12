@@ -442,10 +442,14 @@ export interface KineticBridge {
     applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
     /**
      * Tells main the props the components of the project at `dir` declare, as the Preview's worker
-     * loaded them (null: they didn't build), for the operations' component table (spec §4.1).
+     * loaded them. Only a complete build can authorize prop edits. A partial build still identifies files.
      * Ignored unless `dir` is the open project.
      */
-    publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void;
+    publishComponents(
+      dir: string,
+      components: Record<string, ComponentInfo> | null,
+      complete: boolean,
+    ): void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */

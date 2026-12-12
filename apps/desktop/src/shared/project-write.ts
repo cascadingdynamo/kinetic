@@ -5,6 +5,8 @@
  * becomes words: an error toast, what failed, then what to do. The English reason for the log
  * travels apart from it. Shared by main, preload and UI: no Node, no electron.
  */
+import type { Refusal } from "@kinetic/project";
+import { oneLine } from "./one-line.js";
 import { t, type UiText } from "./strings/index.js";
 
 export type ProjectWriteProblem =
@@ -43,6 +45,8 @@ export type ProjectWriteProblem =
   /** The change would touch a clip of a locked track (the shared lock rule, #55): `track` is the
       track's id (the page shows that track's lock toggle as the cause), `name` its name. */
   | { key: "project.write.trackLocked"; track: string; name: string }
+  /** Undo would reinstate a lock before changing the clips. The track is currently unlocked. */
+  | { key: "project.write.relock"; track: string; change: string }
   /** An older project's first change: its upgrade to the current format couldn't be written,
       so nothing was (the reason is in Output). */
   | { key: "project.write.upgradeFailed" }
@@ -105,6 +109,7 @@ export const keepsChange = (p: ProjectWriteProblem): boolean => KEPT.has(p.key);
 export const refusesChange = (p: ProjectWriteProblem): boolean =>
   p.key === "project.write.refused" ||
   p.key === "project.write.trackLocked" ||
+  p.key === "project.write.relock" ||
   p.key === "project.write.undoImpossible";
 
 /** The problem a key names (a rejected call's message), or undefined for any other text. */
@@ -175,7 +180,18 @@ export function projectWriteParts(
         fix: t("project.write.undoImpossible.fix"),
       };
     case "project.write.refused":
-      return { what: saveWhat(), fix: t("project.write.refused.fix") };
+      return {
+        what:
+          change === undefined
+            ? t("project.write.refused.what")
+            : t("project.write.refusedNamed.what", { name: change }),
+        fix: t("project.write.refused.fix"),
+      };
+    case "project.write.relock":
+      return {
+        what: t("project.write.relock.what", { track: p.track, change: p.change }),
+        fix: t("project.write.relock.fix"),
+      };
     case "project.write.trackLocked":
       return {
         what:
@@ -200,7 +216,24 @@ export function projectWriteParts(
 }
 
 /** The error toast's text for a problem, in the current language. */
-export function projectWriteText(p: ProjectWriteProblem, change?: string): UiText<"toast"> {
+export function projectWriteText(
+  p: ProjectWriteProblem,
+  change?: string,
+  refusal?: Refusal,
+): UiText<"toast"> {
+  if (p.key === "project.write.refused" && refusal?.code === "clip.overlap" && refusal.overlap) {
+    const start = refusal.field === "from" || refusal.field === "clip.from";
+    return t("app.error.toast", {
+      what: t("project.write.overlap.what", refusal.overlap),
+      fix:
+        start && typeof refusal.accepted === "number"
+          ? t("project.write.overlap.start", { frame: refusal.accepted })
+          : t("project.write.overlap.fix"),
+    });
+  }
   const { what, fix } = projectWriteParts(p, change);
-  return t("app.error.toast", { what, fix });
+  return t("app.error.toast", {
+    what,
+    fix: p.key === "project.write.refused" && refusal ? oneLine(refusal.message, 200) || fix : fix,
+  });
 }

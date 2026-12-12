@@ -1,6 +1,6 @@
 /**
- * The page's one Code viewer controller (`follow.ts`), wired to the app: main finds a component's
- * file (`locateClip`) and reads it (`code.read`); the store's selection, document and component
+ * The page's one Code viewer controller (`follow.ts`), wired to the app: the worker supplies a
+ * component’s entry file and main reads it (`code.read`); the store's selection, document and component
  * builds drive it while a Code panel is mounted (`followWhileMounted`). The pin lives here, not
  * in the panel, so a dock rebuild keeps it; it is page memory, so a restart starts unpinned, and
  * another project (or none) drops it, watched all along (`trackProject`, started with the
@@ -10,11 +10,11 @@
  * kept here too, for the next panel on the same text (every layout change remounts the panel).
  */
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
-import { CODE_FOLDER } from "../../../shared/code-files.js";
 import type { ScrollMark } from "../../code/load.js";
 import { onCodeApplied } from "../../history.js";
+import { pageComponentFiles, subscribePageComponents } from "../../page-components.js";
 import { type StoreState, useStore } from "../../store.js";
-import { type CodeViewer, createCodeViewer, followedClip } from "./follow.js";
+import { type CodeViewer, createCodeViewer, type FollowedClip, followedClip } from "./follow.js";
 
 /** The store as the wiring reads it (zustand's `getState` and `subscribe`). */
 export interface WiringStore {
@@ -23,6 +23,8 @@ export interface WiringStore {
 }
 
 export interface ViewerWiring {
+  /** A deliberate pin wins. An unmounted viewer can still show an older selection. */
+  fileToEdit(): Promise<string | null | undefined>;
   /** Follows the selection while a Code panel is mounted (any number of them; returns the
       stop). Off screen it does nothing, but the pin stays. */
   followWhileMounted(): () => void;
@@ -67,6 +69,31 @@ export function createViewerWiring(deps: {
   };
 
   return {
+    async fileToEdit() {
+      const { pinned } = viewer.get();
+      if (pinned) return pinned;
+      const { project, selection, checksSettled } = store.getState();
+      if (!project) return;
+      const clip = followedClip(selection, project.load.project);
+      if (!clip) return null;
+      // A cold open can accept Edit before its first worker report. A changed selection
+      // cancels that request instead of opening a different file or an empty window.
+      if (checksSettled === false && !pageComponentFiles()) {
+        const stale = (s: StoreState) =>
+          s.project?.sessionId !== project.sessionId ||
+          s.project?.dir !== project.dir ||
+          s.selection !== selection;
+        await new Promise<void>((resolve) => {
+          const off = store.subscribe((s) => {
+            if (!s.checksSettled && !stale(s)) return;
+            off();
+            resolve();
+          });
+        });
+        if (stale(store.getState())) return;
+      }
+      return locate(clip);
+    },
     followWhileMounted() {
       if (mounted++ === 0) {
         // one read: a new clip is asked for by `follow`; else the shown file (or the pin) is read
@@ -84,9 +111,23 @@ export function createViewerWiring(deps: {
             viewer.refresh();
         });
         const offCode = deps.onCodeApplied(() => viewer.refresh());
+        let previous = pageComponentFiles();
+        const offComponents = subscribePageComponents(() => {
+          const old = previous;
+          previous = pageComponentFiles();
+          const s = store.getState();
+          const clip = s.project && followedClip(s.selection, s.project.load.project);
+          if (
+            clip &&
+            !viewer.get().pinned &&
+            old?.get(clip.component) !== previous?.get(clip.component)
+          )
+            viewer.refresh();
+        });
         stop = () => {
           offStore();
           offCode();
+          offComponents();
         };
       }
       let done = false;
@@ -114,12 +155,12 @@ export function createViewerWiring(deps: {
   };
 }
 
+function locate(clip: FollowedClip): string | null {
+  return pageComponentFiles()?.get(clip.component) ?? null;
+}
+
 export const codeViewer: CodeViewer = createCodeViewer({
-  async locate(clip) {
-    const at = await window.kinetic.project.locateClip({ ...clip, kind: "component" });
-    // not a code file: main points at the clip in project.json when no file defines it
-    return at?.file.startsWith(`${CODE_FOLDER}/`) ? at.file : null;
-  },
+  locate: async (clip) => locate(clip),
   read: (file) => window.kinetic.code.read(file),
   isBuiltIn: (name) => BUILTIN_COMPONENTS.has(name),
 });

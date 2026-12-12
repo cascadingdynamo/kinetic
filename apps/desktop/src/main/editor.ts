@@ -7,10 +7,11 @@
  */
 import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, statSync } from "node:fs";
-import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import { basename, delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CODE_EXTENSIONS } from "../shared/code-files.js";
 import { CodedError } from "../shared/coded-error.js";
+import { readCodeFile } from "./code-files.js";
 import {
   EditorLaunchError,
   findWindowsProgram,
@@ -321,20 +322,16 @@ const lineAt = (text: string, index: number) => text.slice(0, index).split("\n")
 export async function findClipSource(
   dir: string,
   clip: ClipRef,
+  file?: string,
 ): Promise<{ file: string; line: number } | null> {
-  if (clip.kind !== "unknown-component" && clip.kind !== "missing-asset") {
-    const files = await readdir(join(dir, "components")).catch(() => [] as string[]);
-    const name = new RegExp(`\\bname\\s*:\\s*(["'\`])${escapeRe(clip.component)}\\1`);
-    for (const f of files.filter((x) => x.endsWith(".ts")).sort()) {
-      const text = await readFile(join(dir, "components", f), "utf8").catch(() => "");
-      const m = name.exec(text);
-      if (!m) continue;
-      const draw = /\bdraw\s*[(:]/.exec(text.slice(m.index));
-      return {
-        file: `components/${f}`,
-        line: lineAt(text, m.index + (draw?.index ?? 0)),
-      };
+  if (file && clip.kind !== "unknown-component" && clip.kind !== "missing-asset") {
+    const source = await readCodeFile(dir, file);
+    if ("text" in source) {
+      const draw = /\bdraw\s*[:(]/.exec(source.text);
+      return { file, line: lineAt(source.text, draw?.index ?? 0) };
     }
+    // A verified file can still be too large for the viewer. Let it say so.
+    if (source.refusal.code === "code.tooLarge") return { file, line: 1 };
   }
   const text = await readFile(join(dir, "project.json"), "utf8").catch(() => "");
   const m = new RegExp(`"id"\\s*:\\s*"${escapeRe(clip.clipId)}"`).exec(text);

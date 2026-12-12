@@ -673,6 +673,85 @@ describe("a vanished project folder is one toast (Task 20 review)", () => {
   });
 });
 
+describe("a kept length depends on its frame rate (#275)", () => {
+  beforeEach(() => {
+    file = JSON.stringify({ ...DOC, settings: { fps: 30, durationFrames: "fit" } });
+    h.gatePayload(payload({ reason: "open" }), (p) => store.useStore.getState().applyPayload(p));
+  });
+
+  async function keepLength() {
+    const count = h.unsavedCount();
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyOp({ type: "updateSettings", payload: { durationFrames: 90 } }, "you");
+    failing = undefined;
+    expect(h.unsavedCount()).toBe(count + 1);
+  }
+
+  const rate = { type: "updateSettings", payload: { fps: 60 } };
+  it.each([
+    ["saved", "change"],
+    ["saved", "undo"],
+    ["unsaved", "change"],
+    ["unsaved", "undo"],
+  ])("blocks kept Redo after a %s rate %s", async (state, step) => {
+    const error =
+      state === "saved" ? undefined : { key: "project.write.readOnly" as const, code: "EACCES" };
+    failing = error;
+    if (step === "undo") await h.applyOp(rate, "agent:test");
+    await keepLength();
+    await h.undo();
+    failing = error;
+    if (step === "undo") await h.undo("others");
+    else await h.applyOp(rate, "agent:test");
+    const count = h.unsavedCount();
+    expect(h.canRedo()).toBe(true);
+    await h.redo();
+    expect(h.unsavedCount()).toBe(count);
+    expect(h.canRedo()).toBe(true);
+    expect(toasts().at(-1)?.text).toContain(step === "undo" ? "60 fps" : "30 fps");
+  });
+
+  it("keeps a dependent length unsaved when Retry drops the rate change", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyOp({ type: "updateSettings", payload: { fps: 60, background: "#ffffff" } }, "you");
+    await keepLength();
+    const r = applyBatchToText(
+      file,
+      [{ type: "updateSettings", payload: { background: "#ff0000" } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    file = r.text;
+    h.recordOutside({
+      write: ++writes,
+      inverse: r.inverse,
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.setConflictChooser(async () => false);
+    expect(await h.retrySave()).toBe(false);
+    expect(h.unsavedCount()).toBe(1);
+    expect(file).toBe(r.text);
+    await h.undo();
+    expect(h.unsavedCount()).toBe(0);
+  });
+
+  it("does not retry an old length silently over an outside rate change", async () => {
+    await keepLength();
+    const r = applyBatchToText(file, [rate], createOperationContext());
+    if ("problem" in r) throw new Error(r.problem);
+    file = r.text;
+    h.recordOutside({
+      write: ++writes,
+      inverse: r.inverse,
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    await expect(h.saveUnsavedForEnding()).rejects.toThrow(/1 project change/);
+    expect(file).toBe(r.text);
+  });
+});
+
 describe("Undo of a kept change (controller ruling)", () => {
   it("the disk read-only: Undo takes it back with no write, Redo keeps it again, Retry writes it", async () => {
     failing = { key: "project.write.readOnly", code: "EACCES" };

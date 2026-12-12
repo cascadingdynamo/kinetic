@@ -2,6 +2,22 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: Layout: commands, presets, the tab menu and the move chooser. Merged with the other areas in ./index.ts. */
 export const layout = {
+  // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
+  "layout.tab.close": {
+    text: "Close {panel}",
+    slot: "aria",
+    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {panel} is the panel's title (Preview, Timeline...).",
+  },
+  "layout.more.count": {
+    text: "{count, plural, one {# more tab} other {# more tabs}}",
+    slot: "tooltip",
+    note: "Tooltip and accessible name of the button at the end of a narrow tab strip that opens the list of tabs with no room; its face is a chevron and the count. {count} is how many tabs are hidden (1 or more).",
+  },
+  "layout.more.list": {
+    text: "More Tabs",
+    slot: "aria",
+    note: "Accessible name of the list that the hidden-tab button opens: one row per tab the strip has no room for.",
+  },
   // Layout: commands, presets, the tab menu and the move chooser (layout/)
   "command.layout.preset": {
     text: "{preset} Layout",

@@ -23,6 +23,7 @@ import {
   restoreTimingCall,
   touchedValues,
   touchesOverlap,
+  undoFootprint,
   undoReach,
   updateSettings,
 } from "../src/index.js";
@@ -322,8 +323,7 @@ describeOperation(restoreTiming, {
 
 /**
  * The undo of a frame rate change puts back only the values the rescale changed (review r3 C1):
- * a later change to another value (a clip added on another track, the background) stays. Its undo
- * reach names those same values, so the history asks only when a later change touched one.
+ * later changes unrelated to timing stay. Other timing edits depend on the rate in either order.
  */
 describe("the undo of a frame rate change, value by value", () => {
   const withEmptyTrack = (): ProjectDoc => {
@@ -343,7 +343,7 @@ describe("the undo of a frame rate change, value by value", () => {
       ctx,
     );
     if ("problem" in later) throw new Error(later.problem);
-    const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+    const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
     expect(touchesOverlap(reach, touchedValues(r.doc, later.doc))).toBe(false);
     const back = applyOperation(later.doc, r.inverse, ctx);
     if ("problem" in back) throw new Error(back.problem);
@@ -373,7 +373,7 @@ describe("the undo of a frame rate change, value by value", () => {
       const ctx = testContext();
       const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
       if ("problem" in r) throw new Error(r.problem);
-      const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+      const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
       return touchesOverlap(reach, touchedValues(r.doc, later(r.doc, ctx)));
     };
     const run = (d: ProjectDoc, call: OperationCall, ctx: OperationContext) => {
@@ -381,6 +381,16 @@ describe("the undo of a frame rate change, value by value", () => {
       if ("problem" in r) throw new Error(r.problem);
       return r.doc;
     };
+
+    it("restoring a removed clip depends on the rate even when no remaining clip moves (#275)", () => {
+      const before = pair();
+      const ctx = testContext();
+      const r = applyOperation(before, { type: "removeClip", payload: { clip: "c2" } }, ctx);
+      if ("problem" in r) throw new Error(r.problem);
+      const after = run(r.doc, { type: "updateSettings", payload: { fps: 60 } }, ctx);
+      const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
+      expect(touchesOverlap(reach, touchedValues(r.doc, after))).toBe(true);
+    });
 
     it("a clip added after it (at 24 fps timing, right after c2)", () => {
       const clipAg = { id: "ag", component: "Box", from: 48, duration: 24, props: {} };
@@ -538,12 +548,12 @@ describe("updateSettings and props that count frames (#269)", () => {
     expect(back.doc).toEqual(before);
   });
 
-  it("rounds half up and keeps each value in its prop's range", () => {
+  it("rounds half up before checking the minimum", () => {
     const d = slams();
-    (clipsOf(d).c1?.props as Obj).exitFrames = 1;
+    (clipsOf(d).c1?.props as Obj).exitFrames = 2;
     const r = applyOperation(d, { type: "updateSettings", payload: { fps: 10 } }, ctx(withSlam()));
     if ("problem" in r) throw new Error(r.problem);
-    // 1 frame at 30 fps is a third of a frame at 10: the prop's min, 1
+    // 2 frames at 30 fps round to 1 at 10, exactly the minimum
     expect(propsOf(r.doc, "c1").exitFrames).toBe(1);
     // 14 * 10 / 30 = 4.67 rounds to 5
     expect(propsOf(r.doc, "c2").exitFrames).toBe(5);
@@ -556,6 +566,127 @@ describe("updateSettings and props that count frames (#269)", () => {
     expect(propsOf(r.doc, "c2")).toEqual({});
     // the modifier registry is always there
     expect(((clipsOf(r.doc).c1?.modifiers ?? []) as Obj[])[0]?.props).toEqual({ periodFrames: 12 });
+  });
+
+  describe("a frames prop outside its range refuses the whole change (#276)", () => {
+    const withExit = (exitFrames: PropDef) => ctx(new Map([["Slam", { props: { exitFrames } }]]));
+    const limits = (value: number) =>
+      withExit(p.int({ unit: "frames", min: 5, max: 100, default: value }));
+    const change = (fps: number) => ({ type: "updateSettings", payload: { fps } });
+
+    it("keeps the original, names the value and accepts the rounded boundary", () => {
+      const d = slams();
+      propsOf(d, "c1").exitFrames = 6;
+      const before = structuredClone(d);
+      const r = applyBatch(
+        d,
+        [{ type: "updateSettings", payload: { width: 640 } }, change(15)],
+        limits(14),
+      );
+      expect(r).toMatchObject({
+        refusal: {
+          code: "updateSettings.propBelowMin",
+          field: "fps",
+          accepted: change(23),
+          message:
+            "At 15 fps exitFrames of the Slam clip at frame 0 would need 3 frames, below its minimum of 5. Use 23 fps or more, or raise exitFrames first.",
+        },
+      });
+      expect(d).toEqual(before);
+      const ok = applyOperation(d, change(23), limits(14));
+      if ("problem" in ok) throw new Error(ok.problem);
+      expect(propsOf(ok.doc, "c1").exitFrames).toBe(5);
+    });
+
+    it.each([
+      [6, 15, 23, "propBelowMin"],
+      [80, 60, 37, "propPastMax"],
+    ] as const)("explains the missing prop's default %i at %i fps", (value, fps, fits, code) => {
+      const r = applyOperation(slams(), change(fps), limits(value));
+      expect(r).toMatchObject({
+        refusal: { code: `updateSettings.${code}`, accepted: change(fits) },
+      });
+      if (!("problem" in r)) throw new Error("expected refusal");
+      expect(r.problem).toContain("default");
+      expect(r.problem).toContain("exitFrames");
+      expect(r.problem).toContain("clip at frame 30");
+      expect(r.problem).not.toMatch(/(lower|raise) exitFrames first/);
+    });
+
+    it("considers every keyed value and even a colliding gap in the suggested rate", () => {
+      const d = slams();
+      propsOf(d, "c1").exitFrames = { keyframes: [kf("k1", 0, 6), kf("k2", 3, 5)] };
+      for (const fps of [15, 1]) {
+        expect(applyOperation(d, change(fps), limits(14))).toMatchObject({
+          refusal: {
+            accepted: change(27),
+          },
+        });
+      }
+      expect(applyOperation(d, change(27), limits(14))).toHaveProperty("doc");
+    });
+
+    it("also refuses a modifier whose one frame would round to zero", () => {
+      const d = slams();
+      const pulse = (clipsOf(d).c1?.modifiers as Obj[] | undefined)?.[0]?.props as Obj;
+      pulse.periodFrames = 1;
+      expect(applyOperation(d, change(10), ctx(null))).toMatchObject({
+        refusal: {
+          code: "updateSettings.propBelowMin",
+          message: expect.stringContaining("periodFrames"),
+          accepted: change(15),
+        },
+      });
+    });
+
+    it("leaves nested static data alone as before", () => {
+      const d = slams();
+      const rows = [{ delay: 6 }];
+      propsOf(d, "c1").exitFrames = rows;
+      const nested = withExit(p.list(p.object({ delay: p.int({ unit: "frames", min: 5 }) })));
+      const r = applyOperation(d, change(15), nested);
+      if ("problem" in r) throw new Error(r.problem);
+      expect(propsOf(r.doc, "c1").exitFrames).toEqual(rows);
+    });
+
+    it("does not suggest a rate that breaks another default's fractional minimum", () => {
+      const d = slams();
+      const props = {
+        delay: p.number({ unit: "frames", min: 1.01, default: 1.01 }),
+        hold: p.int({ unit: "frames", max: 100, default: 80 }),
+      };
+      const context = ctx(new Map([["Slam", { props }]]));
+      // 60 would require 160 frames for hold. At 37 it fits, but delay rounds down to 1.
+      for (const fps of [60, 37]) {
+        const result = applyOperation(d, change(fps), context);
+        expect(result).toMatchObject({ refusal: { accepted: change(30) } });
+        if (!("problem" in result)) throw new Error("expected refusal");
+        expect(result.problem).toContain("Keep 30 fps");
+      }
+      expect(applyOperation(d, change(30), context)).toHaveProperty("doc");
+    });
+
+    it("checks the suggested half-frame edge with the actual rounding calculation", () => {
+      const d = slams();
+      const context = withExit(p.number({ unit: "frames", min: 9, default: 10.2 }));
+      // 10.2 * 25 / 30 is just below 8.5 in floating point.
+      expect(applyOperation(d, change(10), context)).toMatchObject({
+        refusal: { accepted: change(26) },
+      });
+      expect(applyOperation(d, change(26), context)).toHaveProperty("doc");
+    });
+
+    it("accounts for negative frame offsets that cross a minimum at a higher fps", () => {
+      const d = slams();
+      propsOf(d, "c1").exitFrames = -6;
+      const negative = withExit(p.number({ unit: "frames", min: -10, default: 0 }));
+      expect(applyOperation(d, change(60), negative)).toMatchObject({
+        refusal: {
+          code: "updateSettings.propBelowMin",
+          accepted: change(52),
+        },
+      });
+    });
   });
 
   /**

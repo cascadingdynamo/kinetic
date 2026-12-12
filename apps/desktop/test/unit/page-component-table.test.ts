@@ -13,6 +13,20 @@ const Box = defineComponent({ name: "Box", props: { size: p.number({ min: 0 }) }
 const info = describeComponents(new Map([["Box", Box]]));
 
 describe("PageComponentTable", () => {
+  it("keeps the source of a valid component whose nested prop exceeds the description depth", () => {
+    const t = new PageComponentTable();
+    t.open("/p");
+    let nested = p.number();
+    for (let i = 0; i < 9; i++) nested = p.list(nested);
+    const deep = defineComponent({ name: "Deep", props: { nested }, draw() {} });
+    t.publish(
+      "/p",
+      describeComponents(new Map([["Deep", deep]]), new Map([["Deep", "components/Deep.ts"]])),
+    );
+    expect(t.get()?.has("Deep")).toBe(false);
+    expect(t.file("Deep")).toBe("components/Deep.ts");
+  });
+
   it("is null until the open project's page publishes", () => {
     const t = new PageComponentTable();
     expect(t.get()).toBeNull();
@@ -21,6 +35,20 @@ describe("PageComponentTable", () => {
     t.publish("/p", info);
     expect([...(t.get()?.keys() ?? [])]).toEqual(["Box"]);
     expect(t.get()?.get("Box")?.props.size?.kind).toBe("number");
+  });
+
+  it("keeps good files discoverable on a partial build without authorizing prop edits", () => {
+    const t = new PageComponentTable();
+    t.open("/p");
+    t.publish(
+      "/p",
+      describeComponents(new Map([["Box", Box]]), new Map([["Box", "components/B.ts"]])),
+      false,
+    );
+    expect(t.get()).toBeNull();
+    expect(t.file("Box")).toBe("components/B.ts");
+    t.open("/q");
+    expect(t.file("Box")).toBeUndefined();
   });
 
   it("is null after a publish that says the components didn't build", () => {

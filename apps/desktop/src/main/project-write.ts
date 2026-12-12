@@ -60,7 +60,7 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
-  undoReach,
+  undoFootprint,
   validateProject,
   valueUndoCall,
 } from "@kinetic/project";
@@ -839,7 +839,7 @@ async function applyNow(
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
     // page records that save first and its Undo asks again
-    if (flip && theirs.length > 0 && touchesOverlap([...r.touched, ...undoReach(calls)], theirs))
+    if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, calls), theirs))
       return refuse(
         { key: "project.write.changedOutside" },
         "another program saved project.json with a change to the same values; nothing was written",

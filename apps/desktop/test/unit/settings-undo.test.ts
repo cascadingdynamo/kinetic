@@ -176,6 +176,72 @@ describe("Settings' undo", () => {
     expect(held.get("a")).toBe(2);
   });
 
+  it.each(["refused", "threw", "unchanged", "closed"])(
+    "queued Undo leaves unrelated settings alone when the write is %s (#274)",
+    async (answer) => {
+      fake();
+      held.set("a", 2);
+      recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+      const release = Promise.withResolvers<void>();
+      const write = recordAction(
+        ["b"],
+        async () => {
+          await release.promise;
+          if (answer === "threw") throw new Error("refused");
+          return answer !== "refused";
+        },
+        { ok: (ok) => ok },
+      );
+      const undo = undoSetting();
+      if (answer === "closed") {
+        clearSettingsUndo();
+        recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+      }
+      release.resolve();
+      await Promise.allSettled([write, undo]);
+      expect(writes).toEqual([]);
+      expect(canUndoSetting()).toBe(true);
+    },
+  );
+
+  it.each([true, false])(
+    "two presses reserve a newer landed and an older pending change (accepted=%s, #274)",
+    async (accepted) => {
+      fake();
+      held.set("prior", 2);
+      recordSettingChange({ id: "prior", before: { value: 1 }, after: { value: 2 } });
+      const release = Promise.withResolvers<boolean>();
+      const write = recordAction(
+        ["a"],
+        () => {
+          held.set("a", 2);
+          return release.promise;
+        },
+        { ok: (x) => x },
+      );
+      held.set("b", 2);
+      recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+      const first = undoSetting();
+      const second = undoSetting();
+      release.resolve(accepted);
+      await Promise.all([write, first, second]);
+      expect(writes).toEqual(accepted ? ["b=1", "a reset"] : ["b=1"]);
+      expect(canUndoSetting()).toBe(true);
+    },
+  );
+
+  it("an older in-flight action cannot claim Undo of the newer landed action (#274)", async () => {
+    fake();
+    const release = Promise.withResolvers<boolean>();
+    const write = recordAction(["a"], () => release.promise, { ok: (x) => x });
+    held.set("b", 2);
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    const undo = undoSetting();
+    release.resolve(false);
+    await Promise.all([write, undo]);
+    expect(writes).toEqual(["b=1"]);
+  });
+
   it("Ctrl+Z can run while the window's first change still lands: its value shows before main has it", async () => {
     fake();
     let land!: () => void;
@@ -364,31 +430,46 @@ describe("an entry's own way back and forward (re-review I5, I6, minor 1)", () =
 });
 
 describe("Settings' undo and the open project", () => {
-  it("a project closing, or another opening, drops the entries that changed a project setting", async () => {
-    const { useStore } = await import("../../src/ui/store.js");
-    const { listSettings } = await import("../../src/ui/settings/registry.js");
-    const { watchProjectForSettingsUndo } = await import("../../src/ui/settings/undo.js");
-    const local = listSettings().find((d) => d.scope === "project-local");
-    expect(local).toBeTruthy();
-    fake();
-    const stop = watchProjectForSettingsUndo();
-    const project = (dir: string) => ({ dir, name: dir, load: {}, fps: 30, durationFrames: 1 });
-    useStore.setState({ project: project("/a") as never });
-    try {
-      held.set("user", 2);
-      recordSettingChange({ id: "user", before: { value: 1 }, after: { value: 2 } });
-      held.set(local!.id, "x");
-      recordSettingChange({ id: local!.id, before: undefined, after: { value: "x" } });
-      useStore.setState({ project: project("/b") as never });
-      // only the app setting's change is left: undoing the other would change project /b
-      await undoSetting();
-      expect(writes).toEqual(["user=1"]);
-      expect(canUndoSetting()).toBe(false);
-    } finally {
-      stop();
-      useStore.setState({ project: null });
-    }
-  });
+  it.each(["pending", "landed"])(
+    "a project switch drops a %s project change without redirecting its Undo (#274)",
+    async (state) => {
+      const { useStore } = await import("../../src/ui/store.js");
+      const { listSettings } = await import("../../src/ui/settings/registry.js");
+      const { watchProjectForSettingsUndo } = await import("../../src/ui/settings/undo.js");
+      const local = listSettings().find((d) => d.scope === "project-local");
+      if (!local) throw new Error("Missing project-local setting");
+      fake();
+      const stop = watchProjectForSettingsUndo();
+      const project = (dir: string) => ({ dir, name: dir, load: {}, fps: 30, durationFrames: 1 });
+      useStore.setState({ project: project("/a") as never });
+      try {
+        const release = Promise.withResolvers<void>();
+        held.set("user", 1);
+        const user = recordAction(["user"], () => {
+          held.set("user", 2);
+          return state === "landed" ? release.promise : Promise.resolve();
+        });
+        if (state === "pending") await user;
+        const write = recordAction([local.id], () => {
+          held.set(local.id, "x");
+          return state === "pending" ? release.promise : Promise.resolve();
+        });
+        if (state === "landed") await write;
+        const undo = undoSetting();
+        useStore.setState({ project: project("/b") as never });
+        release.resolve();
+        await Promise.all([user, write, undo]);
+        expect(writes).toEqual([]);
+        // only the app setting's change is left: undoing the other would change project /b
+        await undoSetting();
+        expect(writes).toEqual(["user=1"]);
+        expect(canUndoSetting()).toBe(false);
+      } finally {
+        stop();
+        useStore.setState({ project: null });
+      }
+    },
+  );
 });
 
 describe("overlapping changes to one setting (review N1)", () => {

@@ -6,6 +6,7 @@
  * scroll a panel had is given back to the next one on the same text (a dock rebuild).
  */
 import { describe, expect, it, vi } from "vitest";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import { registerCodeViewerCommands } from "../../src/ui/panels/code/commands.js";
 import type { CodeViewer, FollowedClip, ViewerState } from "../../src/ui/panels/code/follow.js";
 import {
@@ -91,6 +92,78 @@ function setup() {
 }
 
 describe("the Code viewer's wiring", () => {
+  it("Edit waits for the first worker result and cancels if the project or selection changes", async () => {
+    const { store, w } = setup();
+    store.set({
+      project: project("/x"),
+      selection: { clips: ["c1"], keyframes: [] },
+      checksSettled: false,
+    });
+    const waiting = w.fileToEdit();
+    // The store notifies first; the worker's result is published in the same turn.
+    store.set({ checksSettled: true });
+    setPageComponents(null, new Map([["Title", "components/Loaded.ts"]]));
+    try {
+      expect(await waiting).toBe("components/Loaded.ts");
+    } finally {
+      setPageComponents(null);
+    }
+    store.set({ checksSettled: false });
+    const switched = w.fileToEdit();
+    store.set({ project: project("/y") });
+    expect(await switched).toBeUndefined();
+    const deselected = w.fileToEdit();
+    store.set({ selection: { clips: [], keyframes: [] } });
+    expect(await deselected).toBeUndefined();
+    expect(store.count()).toBe(0);
+  });
+
+  it("Edit respects a pin but never opens the stale selection of an unmounted viewer", async () => {
+    const { store, viewer, w } = setup();
+    store.set({ project: project("/x"), selection: { clips: ["c1"], keyframes: [] } });
+    w.followWhileMounted()();
+    const last = "components/Former.ts";
+    const locateClip = vi.fn(async () => ({ file: last, line: 1 }));
+    vi.stubGlobal("window", { kinetic: { project: { locateClip } } });
+    try {
+      setPageComponents(null, new Map([["Title", "components/Current.ts"]]));
+      viewer.get = () => ({ shows: { kind: "code", file: last, text: "" }, pinned: null });
+      expect(await w.fileToEdit()).toBe("components/Current.ts");
+      store.set({ selection: { clips: [], keyframes: [] } });
+      expect(await w.fileToEdit()).toBeNull();
+      viewer.get = () => ({ shows: { kind: "code", file: last, text: "" }, pinned: last });
+      expect(await w.fileToEdit()).toBe(last);
+      expect(locateClip).not.toHaveBeenCalled();
+    } finally {
+      setPageComponents(null);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("updates a followed clip when its entry changes, leaving a pin alone", () => {
+    const { store, viewer, w } = setup();
+    store.set({ project: project("/x"), selection: { clips: ["c1"], keyframes: [] } });
+    const stop = w.followWhileMounted();
+    try {
+      const file = "components/A.ts";
+      setPageComponents(null, new Map([["Title", file]]));
+      setPageComponents(
+        null,
+        new Map([
+          ["Title", file],
+          ["Box", "components/B.ts"],
+        ]),
+      );
+      expect(viewer.calls).toEqual(["follow c1", "refresh"]);
+      viewer.pin(file);
+      setPageComponents(null);
+      expect(viewer.calls).toEqual(["follow c1", "refresh"]);
+    } finally {
+      stop();
+      setPageComponents(null);
+    }
+  });
+
   it("a second mount adds no second subscription; the last unmount takes it away", () => {
     const { store, applied, w } = setup();
     const a = w.followWhileMounted();

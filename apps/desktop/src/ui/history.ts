@@ -75,7 +75,8 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
-  undoReach,
+  undoFootprint,
+  undoFrameRate,
   unfollowableClips,
 } from "@kinetic/project";
 import type {
@@ -424,6 +425,8 @@ interface Unsaved {
   /** The last write the page had heard of when it was kept: a save another program made after
       it, of the same values, would be written over (Retry asks first). */
   seq: number;
+  /** The original units survive a reload replaying the pending edit. */
+  fps?: number;
   shown: Pending;
   /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
   names?: unknown;
@@ -459,8 +462,18 @@ const folderGone = (): boolean =>
 
 /** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
     a gone folder was said already). */
-const sayWriteProblem = (p: ProjectWriteProblem, change?: string): void =>
-  askedIn(() => useStore.getState().toast(projectWriteText(p, change), "bad", undefined, p.key));
+const sayWriteProblem = (p: ProjectWriteProblem, change?: string, refusal?: Refusal): void =>
+  askedIn(() =>
+    useStore.getState().toast(projectWriteText(p, change, refusal), "bad", undefined, p.key),
+  );
+
+function logWriteProblem(reason: string, code?: string): void {
+  appendOutput({
+    level: "warn",
+    source: "Project",
+    text: code ? `Change not saved (${code}): ${reason}` : `Change not saved: ${reason}`,
+  });
+}
 
 /** The window the queued job running now was asked in (`carryWindow`, taken when it was asked):
     what it says goes there, Settings' window for an edit made in it (owner G2, review I2). Jobs
@@ -475,6 +488,34 @@ function enqueue<T>(job: () => Promise<T>, back = carryWindow()): Promise<T> {
     return job();
   });
   queue = run.catch(() => {});
+  return run;
+}
+
+/** An Undo requested before a write answers belongs to that write. A refusal or
+    no-op must never turn the press into an Undo of the previous entry. */
+interface Landing {
+  entry?: number;
+  kept?: Pending;
+}
+const landing: Record<Track, Set<Landing>> = { you: new Set(), others: new Set() };
+
+function enqueueChange<T>(
+  track: Track,
+  job: (target: Landing) => Promise<T>,
+  schedule: typeof enqueue = enqueue,
+): Promise<T> {
+  const writes = landing[track];
+  const target: Landing = {};
+  writes.add(target);
+  const run = schedule(async () => {
+    try {
+      return await job(target);
+    } finally {
+      writes.delete(target);
+      if (!writes.size && target.entry === undefined && !target.kept) changed();
+    }
+  });
+  if (writes.size === 1) changed();
   return run;
 }
 
@@ -705,14 +746,8 @@ async function write(
   }
   if ("problem" in r) {
     const kept = keep(r.problem);
-    if (r.reason)
-      appendOutput({
-        level: "warn",
-        source: "Project",
-        text: r.code
-          ? `Change not saved (${r.code}): ${r.reason}`
-          : `Change not saved: ${r.reason}`,
-      });
+    const reason = r.reason ?? r.refusal?.message;
+    if (reason) logWriteProblem(reason, r.code);
     if (kept) {
       if (r.code) unsavedCode = r.code;
       return { kept: r.problem };
@@ -733,6 +768,7 @@ async function write(
       meta.step === "change"
         ? entryName({ by: meta.by, calls, before: p.before }, names())
         : undefined,
+      r.refusal,
     );
     return null;
   }
@@ -974,7 +1010,8 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
   const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
   if (early) tell(early);
-  return enqueue(async (): Promise<Outcome> => {
+  const track = trackOfBatch(o);
+  return enqueueChange(track, async (target): Promise<Outcome> => {
     if (mine !== era) return { ok: false };
     const shown = early ?? runOptimistic(calls, ids);
     if (!early) tell(shown);
@@ -982,14 +1019,28 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       settle(shown, false);
       return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
     }
-    const u: Unsaved = { calls, o, at, seq: clock, shown, ...(madeIn ? { window: madeIn } : {}) };
+    const options: BatchOptions = {
+      ...o,
+      entry(id) {
+        target.entry = id;
+        o.entry?.(id);
+      },
+    };
+    const u: Unsaved = {
+      calls,
+      o: options,
+      at,
+      seq: clock,
+      shown,
+      ...(madeIn ? { window: madeIn } : {}),
+    };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
-    const track = trackOfBatch(o);
     undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
     if (unsaved.length > 0) {
+      target.kept = shown;
       keep(u);
       return { ok: true, shown };
     }
@@ -1018,12 +1069,13 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
+      target.kept = shown;
       keep(u);
       if (!(w.kept.key === "project.write.gone" && folderGone())) sayWriteProblem(w.kept);
       return { ok: true, shown };
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at, shown.before, madeIn);
+      record(calls, w, options, at, shown.before, madeIn);
       changed();
     }
     return { ok: true, shown, touched: w.touched };
@@ -1035,7 +1087,10 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
 function keep(u: Unsaved): void {
   const track = trackOfBatch(u.o);
   endRedo(track);
-  u.names ??= namesBefore(u.shown.before, u.calls, keptTouched(u));
+  const touched = keptTouched(u);
+  u.names ??= namesBefore(u.shown.before, u.calls, touched);
+  const fps = undoFrameRate(u.shown.before, undoFootprint(touched, u.calls));
+  if (fps !== undefined) u.fps ??= fps;
   unsaved.push(u);
   changed();
 }
@@ -1044,6 +1099,27 @@ function keep(u: Unsaved): void {
     it. */
 const keptTouched = (u: Unsaved): Touched[] =>
   u.shown.before && u.shown.after ? touchedValues(u.shown.before, u.shown.after) : [];
+
+const keptName = (u: Unsaved): Named => ({
+  by: u.o.by,
+  calls: u.calls,
+  before: u.names,
+  ...(u.o.label ? { label: u.o.label } : {}),
+  ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
+});
+
+/** The rate change itself may be unsaved, undone or dropped during Retry. */
+function rateMatches(u: Unsaved, doc: ProjectDoc | undefined, say: boolean): boolean {
+  if (u.fps === undefined || u.fps === undoFrameRate(doc)) return true;
+  if (say) {
+    const text = t("history.unsaved.frameRate", {
+      fps: u.fps,
+      name: entryName(keptName(u), names()),
+    });
+    askedIn(() => useStore.getState().toast(text, "bad"));
+  }
+  return false;
+}
 
 /**
  * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
@@ -1062,7 +1138,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       forgetCodeWhenSaved();
       return true;
     }
-    const mineTouched = keptTouched(u);
+    const mineTouched = undoFootprint(keptTouched(u), u.calls);
     const theirs = entries.filter(
       (e) =>
         e.saved === true &&
@@ -1077,15 +1153,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
           kind: "retry",
           track: trackOfBatch(u.o),
           others: theirs,
-          chosen: [
-            {
-              by: u.o.by,
-              calls: u.calls,
-              before: u.names,
-              ...(u.o.label ? { label: u.o.label } : {}),
-              ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
-            },
-          ],
+          chosen: [keptName(u)],
           values: sharedValues(mineTouched, theirs),
         }),
       );
@@ -1106,6 +1174,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         continue;
       }
     }
+    if (!rateMatches(u, u.shown.before, o.say)) return false;
     const w = await write(
       u.calls,
       // a retry: main refuses it over a save this page hasn't heard of (it is told, then asked)
@@ -1403,23 +1472,24 @@ export function applyCodeChange(
   o: { by: ChangeBy; label?: StringKey; current?: () => boolean },
 ): Promise<CodeAnswer> {
   const mine = era;
-  return enqueue(async () => {
+  const track = trackOf(o.by);
+  return enqueueChange(track, async (target) => {
     if (mine !== era || (o.current && !o.current())) return NO_PROJECT_CODE;
     const r = await window.kinetic.code.apply(change);
     if ("refusal" in r || mine !== era) return r;
     if (r.touched.length > 0) {
-      const track = trackOf(o.by);
       const now = Date.now();
       const last = joinable(change, track, o.by, now);
       if (last?.code?.kind === "write" && r.undo.kind === "write") {
         // the same entry, now taking the file back from this save: the first text, the new hash
+        target.entry = last.id;
         last.code = { ...last.code, expect: r.undo.expect };
         last.touched = mergeTouched(last.touched, r.touched);
         last.at = now;
         last.seq = codeSeq();
         last.pos = codePos();
       } else {
-        addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label);
+        target.entry = addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label).id;
       }
       capCodeHistory();
       notifyAll(codeListeners, "history code", change);
@@ -1794,34 +1864,39 @@ async function writeSnapshot(token: string, mine: number): Promise<SnapshotAnswe
 export function restoreSnapshot(token: string): Promise<SnapshotAnswer> {
   const mine = era;
   endGestureFirst();
-  return enqueueFlip(async (): Promise<SnapshotAnswer> => {
-    if (mine !== era) return { refusal: NO_PROJECT };
-    if (unsaved.length > 0)
-      return { refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") } };
-    const r = await writeSnapshot(token, mine);
-    if ("refusal" in r || !r.undo || mine !== era) return r;
-    endRedo("you");
-    undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== "you");
-    const e: Entry = {
-      id: nextId++,
-      by: "you",
-      track: "you",
-      target: "project",
-      label: "history.snapshot.restore",
-      calls: [],
-      inverse: [],
-      touched: r.touched,
-      at: Date.now(),
-      seq: codeSeq(),
-      pos: codePos(),
-    };
-    snapshots.set(e, r.undo);
-    known.set(e.id, e);
-    listEntry(e);
-    activeDocument = e.id;
-    changed();
-    return r;
-  });
+  return enqueueChange(
+    "you",
+    async (target): Promise<SnapshotAnswer> => {
+      if (mine !== era) return { refusal: NO_PROJECT };
+      if (unsaved.length > 0)
+        return { refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") } };
+      const r = await writeSnapshot(token, mine);
+      if ("refusal" in r || !r.undo || mine !== era) return r;
+      endRedo("you");
+      undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== "you");
+      const e: Entry = {
+        id: nextId++,
+        by: "you",
+        track: "you",
+        target: "project",
+        label: "history.snapshot.restore",
+        calls: [],
+        inverse: [],
+        touched: r.touched,
+        at: Date.now(),
+        seq: codeSeq(),
+        pos: codePos(),
+      };
+      snapshots.set(e, r.undo);
+      known.set(e.id, e);
+      listEntry(e);
+      target.entry = e.id;
+      activeDocument = e.id;
+      changed();
+      return r;
+    },
+    enqueueFlip,
+  );
 }
 
 async function flipSnapshot(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
@@ -1923,13 +1998,8 @@ const undoStack = (track: Track) =>
 const redoStack = (track: Track) =>
   entries.filter((e) => e.track === track && e.undoneSeq !== undefined && !e.stale).sort(byPos);
 
-/**
- * What flipping `e` writes (its conflict footprint): the values it changed, and every value its
- * undo (or, while undone, redo) calls put back whole: a restored value at its path, a replaced
- * clip, a whole document (`undoReach`). Taken from the calls it holds now, so it follows each
- * undo and redo.
- */
-const reach = (e: Entry): Touched[] => [...e.touched, ...undoReach(e.inverse)];
+/** Whole values and frame units the current inverse depends on. */
+const reach = (e: Entry): Touched[] => undoFootprint(e.touched, e.inverse);
 
 /** What a write the page couldn't run may have changed, for an entry flipped by it: all it
     reaches, and no move (so nothing can follow it). */
@@ -2258,7 +2328,7 @@ interface UndoPlan {
       there, so no question is asked, and the undo is refused on the page with the lock's own
       refusal and toast, never sent (`refuseForLock`). `order`, `calls` and `steps` still hold
       the whole set (review I1, m2). */
-  locked?: string;
+  locked?: { track: string; reason: string; relock?: Named };
 }
 
 /**
@@ -2319,8 +2389,15 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
     // them stops the planning before anything is pulled (see above); the set's calls all stay
     // (review I1, m2: a write that gets through, the lock gone meanwhile, is never a part of it)
     const run = doc ? runOnDoc(doc, own, ctx()) : undefined;
-    const locked = run && "problem" in run ? lockedTrackOfRefusal(run.refusal) : undefined;
-    if (locked !== undefined) plan.locked ??= locked;
+    if (run && "problem" in run) {
+      const track = lockedTrackOfRefusal(run.refusal);
+      if (track !== undefined) {
+        const relock = plan.steps.findLast((s) =>
+          touchesOverlap(s.touched, [{ path: ["tracks", track, "locked"] }]),
+        )?.named;
+        plan.locked = { track, reason: run.problem, ...(relock ? { relock } : {}) };
+      }
+    }
     if (plan.locked !== undefined) {
       const step = plannedStep(e, i, undefined, undefined);
       plan.steps.push(step);
@@ -2772,17 +2849,24 @@ const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
  * the reload that shows it, so the plan may still have run on the locked copy) main would write
  * it, taking back the other track's change unasked (review I1).
  */
-function refuseForLock(track: string): void {
+function refuseForLock({ track, reason, relock }: NonNullable<UndoPlan["locked"]>): void {
   const tracks = top()?.tracks;
-  const named = Array.isArray(tracks)
-    ? (tracks as { id?: unknown; name?: unknown }[]).find((x) => x.id === track)?.name
+  const current = Array.isArray(tracks)
+    ? tracks.find((x): x is ProjectDoc => isDoc(x) && x.id === track)
     : undefined;
+  const name = typeof current?.name === "string" && current.name !== "" ? current.name : track;
+  if (relock && current?.locked !== true) {
+    logWriteProblem(`Undo would restore a lock. ${reason}`);
+    sayWriteProblem({
+      key: "project.write.relock",
+      track: name,
+      change: entryName(relock, names()),
+    });
+    return;
+  }
+  logWriteProblem(reason);
   notifyAll(lockListeners, "track lock refused", track);
-  sayWriteProblem({
-    key: "project.write.trackLocked",
-    track,
-    name: typeof named === "string" && named !== "" ? named : track,
-  });
+  sayWriteProblem({ key: "project.write.trackLocked", track, name });
 }
 
 /**
@@ -2979,9 +3063,15 @@ export function undo(track: Track = "you"): Promise<void> {
   // a press dropped while busy changes nothing, so the gesture goes on
   if (busy) return dropWhileBusy();
   endGestureFirst();
+  const mine = era;
+  // Each press claims one unanswered edit, newest first.
+  const target = [...landing[track]].at(-1);
+  if (target) landing[track].delete(target);
   return enqueueFlip(async () => {
+    if (mine !== era) return;
     const k = undoableKept(track);
     if (k) {
+      if (target && target.kept !== k.shown) return;
       unsaved.pop();
       settle(k.shown, false);
       undoneKept.push({ ...k, undoneAt: clock });
@@ -2990,9 +3080,10 @@ export function undo(track: Track = "you"): Promise<void> {
       return;
     }
     // the unsaved changes first: an undo comes after them on disk too
-    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
+    if (target && target.entry === undefined && !target.kept) return;
+    if (!(await saveUnsaved(mine, { say: true, ask: true })) || mine !== era) return;
     const top = undoStack(track).at(-1);
-    if (top) await undoChosen(track, [top], era);
+    if (top && (!target || top.id === target.entry)) await undoChosen(track, [top], mine);
   });
 }
 
@@ -3257,7 +3348,8 @@ export function redo(track: Track = "you"): Promise<void> {
     const k = redoableKept(track);
     if (k) {
       // as any Redo: refused when the other track changed its values since it was undone
-      const mineTouched = keptTouched(k);
+      const mineTouched = undoFootprint(keptTouched(k), k.calls);
+      if (!rateMatches(k, top(), true)) return;
       const since = entries.find(
         (o) =>
           o.track !== track &&
@@ -3266,14 +3358,9 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        const kept = {
-          by: k.o.by,
-          calls: k.calls,
-          before: k.names,
-          ...(k.o.label ? { label: k.o.label } : {}),
-          ...(k.o.labelText !== undefined ? { labelText: k.o.labelText } : {}),
-        };
-        askedIn(() => useStore.getState().toast(redoRefusedText(kept, since, names()), "bad"));
+        askedIn(() =>
+          useStore.getState().toast(redoRefusedText(keptName(k), since, names()), "bad"),
+        );
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -3397,6 +3484,7 @@ export function undoAuthors(): ChangeBy[] {
     no write), or its newest entry once nothing is unsaved. While changes are kept, an Undo of an
     entry would first save them, which is what is failing: Retry Save is the way then. */
 export function canUndo(track: Track = "you"): boolean {
+  if (landing[track].size) return true;
   if (undoableKept(track) !== undefined) return true;
   return canUndoEntries() && undoStack(track).length > 0;
 }
@@ -3447,6 +3535,8 @@ export function clearHistory(): void {
   steps = [];
   stepsOf = new Map();
   pending = [];
+  landing.you.clear();
+  landing.others.clear();
   unsaved = [];
   undoneKept = [];
   unsavedCode = "";

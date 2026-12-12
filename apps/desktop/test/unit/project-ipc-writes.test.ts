@@ -140,7 +140,9 @@ let holdCopy: (() => Promise<void>) | undefined;
 let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
 const steps: string[] = [];
-let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
+let restartSave: (open: {
+  writesDone: (phase: "prepare" | "settle") => Promise<void>;
+}) => Promise<void> = async () => {};
 const mainFrame = {};
 /** What main sent the page, in order. */
 const sent: { channel: string; data: unknown }[] = [];
@@ -282,10 +284,10 @@ describe("app:restart and the writes around it", () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     let saved: () => void = () => {};
     restartSave = async ({ writesDone }) => {
-      await writesDone();
+      await writesDone("prepare");
       steps.push("saved");
       await new Promise<void>((r) => (saved = r)); // the save is under way
-      await writesDone();
+      await writesDone("settle");
       steps.push("exit");
     };
     const restart = call("app:restart");
@@ -306,6 +308,50 @@ describe("app:restart and the writes around it", () => {
     await restart;
     expect(steps).toEqual(["saved", "exit"]);
   });
+
+  it.each(["complete", "stall"])(
+    "settles the backup of an edit after the restart's first drain (%s)",
+    async (how) => {
+      await call("project:open", project);
+      await snapshotsTaken();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const settling = Promise.withResolvers<void>();
+      restartSave = async ({ writesDone }) => {
+        await writesDone("prepare");
+        await finishSnapshots();
+        holdCopy = () => {
+          started.resolve();
+          return release.promise;
+        };
+        const edit = call("project:applyBatch", [set(1)], { by: "you" });
+        await writeStarted(1);
+        await options[0]?.beforeWrite?.({ bytes: Buffer.from("late upgrade"), upgrade: true });
+        writes[0]?.finish();
+        await edit;
+        await started.promise;
+        stalled = how === "stall";
+        settling.resolve();
+        await writesDone("settle");
+        steps.push("exit");
+      };
+      const restart = call("app:restart");
+      try {
+        await settling.promise;
+        await turn();
+        if (how === "stall") await expect(restart).rejects.toThrow(/snapshot/);
+        expect(steps).toEqual([]);
+      } finally {
+        stalled = false;
+        release.resolve();
+        holdCopy = undefined;
+        await restart.catch(() => {});
+      }
+      await snapshotsTaken();
+      expect(await listSnapshots(project)).toHaveLength(2);
+      expect(steps).toEqual(how === "stall" ? [] : ["exit"]);
+    },
+  );
 
   it("a restart that fails lets settings be written again", async () => {
     restartSave = async () => {
@@ -757,6 +803,26 @@ describe("snapshots of the open project (plan Task 21)", () => {
       expect(take).not.toHaveBeenCalled();
     } finally {
       take.mockRestore();
+    }
+  });
+
+  it("keeps the opening copy for a write queued behind a no-op during shutdown (#283)", async () => {
+    await call("project:open", project);
+    const drain = vi.spyOn(ProjectSnapshots.prototype, "finishOpening");
+    answers.push({ inverse: [PREF_UNDO], touched: [] });
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const finish = finishSnapshots();
+    const second = call("project:applyBatch", [set(2)], { by: "you" });
+    writes[0]?.finish();
+    await writeStarted(2);
+    try {
+      await turn();
+      expect(drain).not.toHaveBeenCalled();
+    } finally {
+      writes[1]?.finish();
+      await Promise.all([first, second, finish]);
+      drain.mockRestore();
     }
   });
 
