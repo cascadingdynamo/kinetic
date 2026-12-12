@@ -37,6 +37,20 @@ describe("valueIn", () => {
     );
   });
 
+  it("reads a numeric modifier id even when it equals the modifier's position", () => {
+    const radius = keyed({ id: "k", frame: 10, value: 4 });
+    const modifier = { id: "0", type: "blur", props: { radius } };
+    const path = ["modifiers", "0", "props", "radius"];
+    expect(valueIn({ modifiers: [modifier] }, path)).toEqual(radius);
+    expect(valueIn({ modifiers: [...clip.modifiers, modifier] }, path)).toEqual(radius);
+  });
+
+  it("never reads a list position in place of a missing numeric modifier id", () => {
+    const path = ["modifiers", "0", "props", "radius"];
+    expect(valueIn(clip, path)).toBeUndefined();
+    expect(indexPath(clip, path)).toEqual(path);
+  });
+
   it("is undefined for a value the clip doesn't set", () => {
     expect(valueIn(clip, ["transform", "y"])).toBeUndefined();
     expect(valueIn(clip, ["modifiers", "nope", "props", "radius"])).toBeUndefined();

@@ -18,6 +18,7 @@ const keyed = (...frames: number[]) => ({
 const ctxAt = (frame: number, ...xs: unknown[]): RowContext => ({
   clips: xs.map((x, i) => ({ clip: { id: `c${i}`, transform: { x } }, visual: true })),
   frame,
+  length: 300,
   problems: [],
   assets: [],
   playhead: () => frame,
@@ -46,6 +47,17 @@ describe("the keyframe control's state", () => {
     expect(diamond(render(ctxAt(20, keyed(10, 30))))).toBe("between");
     expect(diamond(render(ctxAt(5, keyed(10, 30))))).toBe("between");
     expect(diamond(render(ctxAt(40, keyed(10, 30))))).toBe("between");
+  });
+
+  it("keeps animation state but skips unreachable keys like the keyboard commands", () => {
+    const row = render(ctxAt(70, keyed(70, 400)));
+    expect(diamond(row)).toBe("on-key");
+    expect(arrow(row, "Next Keyframe")).toContain('aria-disabled="true"');
+    const outside = render(ctxAt(70, keyed(300)));
+    expect(diamond(outside)).toBe("between");
+    expect(arrow(outside, "Next Keyframe")).toContain('aria-disabled="true"');
+    const last = render(ctxAt(70, keyed(299), keyed(400)));
+    expect(arrow(last, "Next Keyframe")).not.toContain("aria-disabled");
   });
 
   it("offers an arrow only toward a key", () => {

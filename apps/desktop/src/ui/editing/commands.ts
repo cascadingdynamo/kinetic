@@ -13,7 +13,7 @@ import { t } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
 import { selectedClips } from "../panels/inspector/inspector-model.js";
 import { useStore } from "../store.js";
-import { keysOf, valueIn } from "./keyframes.js";
+import { keysOf, reachableKey, valueIn } from "./keyframes.js";
 
 type Rec = Readonly<Record<string, unknown>>;
 const isRecord = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -39,7 +39,7 @@ function keyFrames(): number[] {
   return values
     .flatMap(keysOf)
     .map((k) => k.frame)
-    .filter((f) => f >= 0 && f < length);
+    .filter((f) => reachableKey(f, length));
 }
 
 /** Moves the playhead to a key's frame; playback pauses first, as a frame step does. The

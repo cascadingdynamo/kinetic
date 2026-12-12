@@ -58,6 +58,7 @@ export function KeyCell({
     clips.map((c) => valueIn(c, path)),
     ctx.frame,
     interp === "discrete",
+    ctx.length,
   );
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of three buttons named by the row

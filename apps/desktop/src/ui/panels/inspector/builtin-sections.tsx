@@ -104,7 +104,8 @@ function useRowContext(selection: ProjectSelection): RowContext {
   const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
     typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
   );
-  return { clips, frame, problems, assets, playhead, focus: focusValue };
+  const length = useStore((s) => s.project?.length ?? 0);
+  return { clips, frame, length, problems, assets, playhead, focus: focusValue };
 }
 
 /** The live selection: a section's own prop is the API's frozen copy, the store's is the same. */

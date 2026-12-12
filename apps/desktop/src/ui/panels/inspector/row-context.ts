@@ -7,6 +7,7 @@ import type { FieldPath, SelectedClip } from "./inspector-model.js";
 export interface RowContext {
   clips: readonly SelectedClip[];
   frame: number;
+  length: number;
   problems: readonly Problem[];
   /** The project's assets, for an asset value's list. */
   assets: readonly { id: string; type: string }[];

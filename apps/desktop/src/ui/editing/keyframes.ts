@@ -11,23 +11,30 @@ type Rec = Readonly<Record<string, unknown>>;
 
 const isRecord = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** A numeric modifier id may equal its position, so only a failed lookup means missing. */
+function resolvePath(clip: Rec, path: readonly string[]): string[] | undefined {
+  if (path[0] !== "modifiers") return [...path];
+  if (!Array.isArray(clip.modifiers) || path[1] === undefined) return undefined;
+  const i = clip.modifiers.findIndex((m) => isRecord(m) && m.id === path[1]);
+  return i < 0 ? undefined : ["modifiers", String(i), ...path.slice(2)];
+}
+
 /**
  * A value path as project.json holds it: a modifier's values are named by its id
  * (`["modifiers", id, "props", name]`, as the value operations take them), but they sit in a
  * list, and findings name them by place. An id the clip doesn't have is left as it is.
  */
 export function indexPath(clip: Rec, path: readonly string[]): string[] {
-  if (path[0] !== "modifiers" || !Array.isArray(clip.modifiers)) return [...path];
-  const i = clip.modifiers.findIndex((m) => isRecord(m) && m.id === path[1]);
-  return i < 0 ? [...path] : ["modifiers", String(i), ...path.slice(2)];
+  return resolvePath(clip, path) ?? [...path];
 }
 
 /** The value at a value path (`["props", name]`, `["transform", key]`,
     `["modifiers", id, "props", name]`) as the clip stores it; undefined when it sets none. */
 export function valueIn(clip: Rec, path: readonly string[]): unknown {
-  if (path[0] === "modifiers" && indexPath(clip, path)[1] === path[1]) return undefined;
+  const resolved = resolvePath(clip, path);
+  if (!resolved) return undefined;
   let v: unknown = clip;
-  for (const k of indexPath(clip, path)) {
+  for (const k of resolved) {
     if (Array.isArray(v)) v = v[Number(k)];
     else if (isRecord(v)) v = v[k];
     else return undefined;
@@ -80,8 +87,18 @@ export interface KeyControl {
   next?: number;
 }
 
+/** A stored key outside the video still affects interpolation but cannot be visited. */
+export function reachableKey(frame: number, length: number): boolean {
+  return frame >= 0 && frame < length;
+}
+
 /** The control for one value: `raws` is each selected clip's stored value at the same path. */
-export function keyControl(raws: readonly unknown[], frame: number, discrete: boolean): KeyControl {
+export function keyControl(
+  raws: readonly unknown[],
+  frame: number,
+  discrete: boolean,
+  length = Infinity,
+): KeyControl {
   const animated = raws.filter(isAnimated);
   if (animated.length === 0)
     return { state: "off", shape: keyShape(undefined, discrete), animated: false };
@@ -90,8 +107,8 @@ export function keyControl(raws: readonly unknown[], frame: number, discrete: bo
   const under = all.find((k) => k.frame === frame);
   const before = all.filter((k) => k.frame < frame).at(-1);
   const shown = under ?? before ?? all[0];
-  const prev = before?.frame;
-  const next = all.find((k) => k.frame > frame)?.frame;
+  const prev = before && reachableKey(before.frame, length) ? before.frame : undefined;
+  const next = all.find((k) => k.frame > frame && reachableKey(k.frame, length))?.frame;
   return {
     state: onKey ? "on-key" : "between",
     shape: keyShape(shown?.easing, discrete),
