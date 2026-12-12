@@ -3,13 +3,23 @@
  * Playback or View menu, in Ctrl+K, in the shortcut list and in its transport button's tooltip.
  */
 import { t } from "../../../shared/strings/index.js";
-import { type Command, registerCommand } from "../../commands/registry.js";
+import { type Command, registerCommand, runBy } from "../../commands/registry.js";
+import { valueMergeKey } from "../../editing/edit-value.js";
+import { applyBatch, gestureInProgress } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
-import { canPlay, useStore } from "../../store.js";
+import { soloTracks } from "../../solo.js";
+import { canPlay, setPlayRangeSource, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
+import { activeRange, playRangeCommands } from "../play-range.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
-import { getPreviewUi, setPreviewFull } from "./playback.js";
+import { handleCalls, previewTarget, resolveTarget } from "./handle-edit.js";
+import {
+  getPreviewGeometry,
+  getPreviewUi,
+  type PreviewGeometry,
+  setPreviewFull,
+} from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
 import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
 
@@ -27,11 +37,10 @@ function second(): number {
   return Math.max(1, Math.round(s().project?.fps ?? 30));
 }
 
+/** Play or Pause; where Play starts (outside the play range, from the end) is the store's one
+    rule, `playStartFrame`, shared with the shuttle keys. */
 export function togglePlayback(): void {
-  const st = s();
-  // Play from the end starts again from the beginning (unless looping, which wraps anyway).
-  if (!st.playback.playing && !st.playback.loop && st.playback.frame >= last()) st.setFrame(0);
-  st.togglePlay();
+  s().togglePlay();
 }
 
 export function registerPlaybackCommands(): () => void {
@@ -263,10 +272,15 @@ export function registerPlaybackCommands(): () => void {
       run: () => s().setZoom(1),
     },
     ...viewportCommands(),
+    ...playRangeCommands(),
+    ...nudgeCommands(),
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
   const offSafeZones = registerSafeZoneCommands();
+  // playback starts inside the play range (Play, the shuttle keys, Loop: `playStartFrame`)
+  const offRange = setPlayRangeSource(activeRange);
   return () => {
+    offRange();
     offSafeZones();
     for (const off of offs) off();
     offValues();
@@ -403,4 +417,91 @@ function withProject(c: Command): Command {
       needsProject: { value: true, enumerable: true },
     },
   ) as Command;
+}
+
+/** Alt+arrows inside Preview shift the drawn clip by a project pixel at any zoom. */
+function nudgeCommands(): Command[] {
+  // History shows a new load synchronously. Only that load may reuse the nudged
+  // transform while its bitmap is pending. Any other edit or rollback replaces it.
+  const pending = new WeakMap<object, { geometry: PreviewGeometry; solo: readonly string[] }>();
+  function currentTarget() {
+    if (gestureInProgress()) return null;
+    const { project, playback, selection } = s();
+    if (!project || selection.clips.length !== 1) return null;
+    if (getPreviewGeometry()) return previewTarget();
+    const next = pending.get(project.load);
+    if (
+      !next ||
+      project.load.readOnly ||
+      playback.playing ||
+      getPreviewUi().error !== null ||
+      next.solo !== soloTracks()
+    )
+      return null;
+    return resolveTarget(project.load.project, selection.clips, playback.frame, next.geometry);
+  }
+
+  return (
+    [
+      [
+        "Left",
+        "x",
+        -1,
+        () => t("command.preview.nudgeLeft"),
+        () => t("command.preview.nudgeLeft.does"),
+      ],
+      [
+        "Right",
+        "x",
+        1,
+        () => t("command.preview.nudgeRight"),
+        () => t("command.preview.nudgeRight.does"),
+      ],
+      ["Up", "y", -1, () => t("command.preview.nudgeUp"), () => t("command.preview.nudgeUp.does")],
+      [
+        "Down",
+        "y",
+        1,
+        () => t("command.preview.nudgeDown"),
+        () => t("command.preview.nudgeDown.does"),
+      ],
+    ] as const
+  ).map(([direction, axis, step, title, description]) => ({
+    id: `preview.nudge${direction}`,
+    get title() {
+      return title();
+    },
+    get does() {
+      return description();
+    },
+    category: "Edit",
+    needsPanel: "preview",
+    panelShortcut: true,
+    shortcut: `Alt+Arrow${direction}`,
+    repeat: true,
+    menu: false,
+    when: () => currentTarget() !== null,
+    async run() {
+      const target = currentTarget();
+      if (!target) return;
+      const change = { [axis]: target.transform[axis] + step };
+      const calls = handleCalls(target, change);
+      if (!calls.length) return;
+      const before = s().project?.load;
+      const solo = soloTracks();
+      const written = applyBatch(calls, {
+        by: runBy() ?? "you",
+        merge: valueMergeKey(`preview:${target.clip.id}:${axis}`, calls),
+      });
+      const load = s().project?.load;
+      if (load && load !== before) {
+        const { frame, clipId, transform, bounds } = target;
+        pending.set(load, {
+          solo,
+          geometry: { frame, clips: [{ clipId, transform: { ...transform, ...change }, bounds }] },
+        });
+      }
+      await written;
+    },
+  }));
 }

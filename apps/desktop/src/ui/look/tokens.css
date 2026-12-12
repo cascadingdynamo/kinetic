@@ -11,6 +11,8 @@
  *   text      --k-text, --k-dim, --k-faint     (strongest first)
  *   accent    --k-accent                       (one value; every accent tint follows it)
  *   status    --k-ok, --k-warn, --k-bad
+ *   labels    --k-label-*                    (a clip's colour label hues, the project's fixed
+ *                                             list; the Timeline tints a clip with one)
  * The window's own background before the page paints (src/main/window-background.ts) must
  * equal --k-bg; a unit test fails until it does.
  * Every other colour is DERIVED from those with color-mix(), so it follows automatically. Variants
@@ -45,6 +47,17 @@
   --k-ok: #3ecf8e;
   --k-warn: #f2b84b;
   --k-bad: #ff5a5a;
+  /* clip colour labels (CLIP_LABELS in packages/project): mid hues, mixed quietly into a clip's
+     body (--k-tlclip-tint), so its name keeps 4.5:1 on every one */
+  --k-label-red: #e5534b;
+  --k-label-orange: #e0823d;
+  --k-label-yellow: #d4b13f;
+  --k-label-green: #57ab5a;
+  --k-label-teal: #39a8a0;
+  --k-label-blue: #4f8fe6;
+  --k-label-purple: #9a6de0;
+  --k-label-pink: #d66ba0;
+  --k-label-gray: #8b8f96;
 }
 
 /* ===== Derived colours (never literals), then the scales ===== */
@@ -137,6 +150,17 @@
   --k-tlclip-bg: color-mix(in oklab, var(--k-text) 13%, var(--k-panel-2));
   --k-tlclip-bg-hover: color-mix(in oklab, var(--k-text) 18%, var(--k-panel-2));
   --k-shadow-tlclip-selected: inset 0 0 0 var(--k-line-w-strong) var(--k-accent);
+  /* a colour label: its hue this strong in the clip's body (a tint, never a stripe) */
+  --k-tlclip-tint: 30%;
+  /* an off clip (Task 37, owner pick B): its body as on, under a strong hatch of lines toward the
+     page's background (away from the name's colour, so the name keeps its contrast on them) */
+  --k-tlclip-hatch-line: color-mix(in oklab, var(--k-bg) 55%, transparent);
+  /* an off clip's name: a step below the text, so it keeps 4.5:1 where a hatch line crosses it */
+  --k-tlclip-off-name: color-mix(in oklab, var(--k-text) 70%, var(--k-dim));
+  /* Waveform, group and diamonds: at least 3:1 on every tint, even on hover. */
+  --k-tlclip-wave: color-mix(in oklab, var(--k-text) 80%, var(--k-dim));
+  /* the other clips of a pointed-at clip's group: a ring the selection's accent ring outranks */
+  --k-shadow-tlclip-mate: inset 0 0 0 var(--k-line-w) var(--k-text);
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
      active tab's underline (accent only in the focused group), and a sash lit in its gutter */
   --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);
@@ -319,6 +343,15 @@
   --k-codegoto-w: 168px; /* the Code Editor's Go to File button at the end of its tab row */
   --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
   --k-tlclip-name-line: 13px;
+  --k-tlclip-hatch-gap: 6px; /* an off clip's hatch: a line every this many px, at 45° */
+  --k-tlclip-hatch: repeating-linear-gradient(
+    135deg,
+    var(--k-tlclip-hatch-line) 0 var(--k-line-w-strong),
+    transparent var(--k-line-w-strong) var(--k-tlclip-hatch-gap)
+  );
+  --k-tlclip-group-gap: 4px; /* the group badge's slot after the clip's name label */
+  --k-tlclip-wave-gap: 3px; /* an audio clip's waveform: from under the name to this far above
+                               the clip's bottom edge */
   --k-tlclip-keys-top: 15px; /* the diamonds' row from the clip's top: their centre is 24 px into
      the lane, the scene's TIMELINE_DIMS.keyRow */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
@@ -330,6 +363,7 @@
   --k-num-name-min-w: 6ch; /* a name column at its narrowest: a short name whole, never nothing (R3) */
   --k-fold-title-min-w: 6ch; /* a FoldHeader title at its narrowest, beside its badges (R3) */
   --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
+  --k-keybutton-w: calc(3 * var(--k-num-field-h)); /* a KeyButton: arrow, diamond, arrow */
   --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-colorfield-hex-w: 96px; /* a colour field's hex box, at least: #rrggbbaa whole */
   --k-swatch-check: 6px; /* one square of the checker behind a colour swatch */

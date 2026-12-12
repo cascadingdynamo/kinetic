@@ -233,6 +233,21 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
     // its own name selected: typing replaces it, the folder and the ending kept
     typeText(s, "Moved");
+    // Enter confirms an IME candidate and Escape cancels it. Neither submits or dismisses
+    // Rename, and the browser still gets to perform the composition's default action.
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ["Enter", "Escape"]) {
+        expect(
+          await s.ui(`document.querySelector("[data-name-dialog] input").dispatchEvent(
+            new KeyboardEvent("keydown", ${JSON.stringify({ key, bubbles: true, cancelable: true, ...init })})
+          )`),
+        ).toBe(true);
+        await s.settle();
+        expect(await s.ui('document.activeElement.matches("[data-name-dialog] input")')).toBe(true);
+      }
+    }
+    expect(await settledText(app, proj, NEW)).toBe("");
+    expect(onDisk(proj, MOVED)).toBeNull();
     press(s, "Enter");
     await s.waitFor(`!document.querySelector("[data-name-dialog]")`, { label: "dialog closed" });
     expect(await settledText(app, proj, MOVED)).toBe("");

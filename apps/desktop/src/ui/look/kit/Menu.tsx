@@ -54,13 +54,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
+import { CheckIcon, ChevronRightIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
 import { hostWindow } from "./host-window.js";
 import { Kbd } from "./Kbd.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import { TYPEAHEAD_MS, typeAheadIndex } from "./menu-typeahead.js";
 import { SearchField } from "./SearchField.js";
+import { TextField, type TextFieldProps } from "./TextField.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 import { Announce } from "./VisuallyHidden.js";
@@ -87,6 +88,9 @@ export interface MenuItemEntry {
   onSelect: () => void;
   /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
   onHover?: () => void;
+  /** Opens another page in this menu. Right Arrow acts like Enter. */
+  submenu?: true;
+  back?: true;
 }
 
 export type MenuEntry =
@@ -118,13 +122,18 @@ export interface MenuProps {
   align?: "start" | "end";
   /** The menu never crosses `at.y`: short of room, it scrolls on its side instead. */
   fixedSide?: boolean;
-  /** The item the keyboard starts on when the menu opens from the keyboard (default 0). */
+  /** The item the keyboard starts on (default 0). In a menu with a field, an
+      explicit start returns to a submenu opener instead of the field. */
   start?: number;
   /** The control that opened it (a menu bar title): a press on it doesn't close the menu, so
       its own click can (a second click on the title closes the menu, as native menus do). */
   opener?: HTMLElement | null;
   /** A search field above the items that keeps those whose label holds what is typed. */
   filter?: FilterWords;
+  /** A typed action above the list. Enter submits, Up and Down enter the list. */
+  field?: TextFieldProps;
+  /** In a submenu, Left Arrow and Escape go back to the parent. */
+  onBack?: () => void;
 }
 
 /** A filtered menu's words: its field's name and placeholder, the line shown when nothing
@@ -178,8 +187,10 @@ export function Menu({
   width,
   align = "start",
   fixedSide = false,
-  start = 0,
+  start,
   filter,
+  field,
+  onBack,
   opener,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -268,10 +279,12 @@ export function Menu({
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
-    if (search.current) search.current.focus();
-    else if (openedByKeys.current) {
+    if (search.current && (startAt.current === undefined || !openedByKeys.current)) {
+      search.current.focus();
+      search.current.select();
+    } else if (openedByKeys.current) {
       const list = menuItems(el);
-      (list[startAt.current] ?? list[0])?.focus();
+      (list[startAt.current ?? 0] ?? list[0])?.focus();
     } else el.focus();
     return () => {
       // Reached as it was before: a button clicked to open the menu still lets Space play.
@@ -313,7 +326,7 @@ export function Menu({
     if (search.current && el.ownerDocument.activeElement === search.current) {
       if (e.key === "ArrowDown") go(0);
       else if (e.key === "ArrowUp") go(-1);
-      else if (e.key === "Enter") list[0]?.click();
+      else if (e.key === "Enter" && filter) list[0]?.click();
       else if (e.key === "Escape" || e.key === "Tab") onClose();
       else return;
       e.preventDefault();
@@ -321,11 +334,21 @@ export function Menu({
       return;
     }
     switch (e.key) {
+      case "ArrowRight":
+        if (!flat(items)[i]?.submenu) return;
+        list[i]?.click();
+        break;
+      case "ArrowLeft":
+        if (!onBack) return;
+        onBack();
+        break;
       case "ArrowDown":
-        go(i + 1);
+        if (field && i === list.length - 1) search.current?.focus();
+        else go(i + 1);
         break;
       case "ArrowUp":
-        go(i < 0 ? -1 : i - 1);
+        if (field && i === 0) search.current?.focus();
+        else go(i < 0 ? -1 : i - 1);
         break;
       case "Home":
         go(0);
@@ -334,7 +357,7 @@ export function Menu({
         go(-1);
         break;
       case "Escape":
-        onClose();
+        (onBack ?? onClose)();
         break;
       case "Enter":
       case " ":
@@ -390,7 +413,7 @@ export function Menu({
       <Entries items={items} onClose={onClose} />
     </RemoveContext.Provider>
   );
-  if (filter)
+  if (filter || field)
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: it hears the keys of the field and the list it holds
       <div
@@ -400,21 +423,24 @@ export function Menu({
         onKeyDown={onKeyDown}
         style={style}
       >
-        <SearchField
-          label={filter.label}
-          placeholder={filter.placeholder}
-          query={query}
-          onQuery={setQuery}
-          inputRef={search}
-          aria-controls={listId}
-        />
+        {field && <TextField {...field} inputRef={search} />}
+        {filter && (
+          <SearchField
+            label={filter.label}
+            placeholder={filter.placeholder}
+            query={query}
+            onQuery={setQuery}
+            inputRef={search}
+            aria-controls={listId}
+          />
+        )}
         <div id={listId} role="menu" aria-label={label} tabIndex={-1} className="k-menu-list">
           {entries}
         </div>
-        {all.length === 0 && query.trim() !== "" && (
+        {filter && all.length === 0 && query.trim() !== "" && (
           <p className="k-menu-empty">{filter.noMatch}</p>
         )}
-        <Announce>{filterSaid(query, all.length, filter)}</Announce>
+        {filter && <Announce>{filterSaid(query, all.length, filter)}</Announce>}
       </div>
     );
   return (
@@ -496,6 +522,8 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       className="k-menu-item"
       aria-disabled={item.disabled ? true : undefined}
       aria-checked={item.checked}
+      aria-haspopup={item.submenu ? "menu" : undefined}
+      aria-expanded={item.submenu ? false : undefined}
       aria-description={words.length > 0 ? words.join(" ") : undefined}
       aria-keyshortcuts={item.remove ? "Delete Backspace" : undefined}
       title={cut && words.length === 0 ? item.label : undefined}
@@ -517,7 +545,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
         // A held Enter that chose it ends here: its repeats must not reach the opener the focus
         // goes back to (they would open the menu again)
         endHeldKeystrokes();
-        onClose();
+        if (!item.submenu && !item.back) onClose();
         item.onSelect();
       }}
     >
@@ -530,6 +558,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       <span ref={text} className="k-menu-label">
         {item.label}
       </span>
+      {item.submenu && <ChevronRightIcon />}
       {item.badge && (
         <span className="k-menu-badge" aria-hidden="true">
           <IconSizeProvider size="sm">{item.badge.icon}</IconSizeProvider>

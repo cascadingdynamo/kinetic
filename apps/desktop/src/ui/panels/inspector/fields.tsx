@@ -10,9 +10,13 @@
  * until the keyframe control (Task 33). An object's members and a list's items are rows of their
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
-import type { OperationCall, Problem } from "@kinetic/project";
+import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
+import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
+import { editValue } from "../../editing/edit-value.js";
+import { interpolationOf } from "../../editing/key-schema.js";
+import { labelName } from "../../editing/label-names.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
@@ -43,24 +47,18 @@ import {
   mergeKey,
   NUMBER_CHARS,
   nextShown,
-  type SelectedClip,
   shared,
   shownDecimals,
   shownUnit,
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
+import { KeyCell, KeySlot } from "./key-cell.js";
 import { clipsOwner, useMenuFor } from "./menu-for.js";
 import { indexPath } from "./modifiers-model.js";
+import type { RowContext } from "./row-context.js";
 
-/** What every row reads: the selected clips, the playhead and the project's findings. */
-export interface RowContext {
-  clips: readonly SelectedClip[];
-  frame: number;
-  problems: readonly Problem[];
-  /** The project's assets, for an asset value's list. */
-  assets: readonly { id: string; type: string }[];
-}
+export type { RowContext } from "./row-context.js";
 
 /** The badge slot at a row's end: the worst finding at the value, its words the tooltip. */
 export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
@@ -85,6 +83,10 @@ export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
     </span>
   );
 }
+
+/** A row's classes: with a name column of its own or not, with the keyframe column or not. */
+const rowClass = (named: boolean, bare: boolean): string =>
+  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}`;
 
 /** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip. */
 function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Text<"tooltip"> }) {
@@ -163,6 +165,9 @@ export function NumberRow({
   parse,
   error,
   findings,
+  keys,
+  bare = false,
+  onFocus,
   callsFor,
 }: {
   name: Text<"label">;
@@ -188,6 +193,12 @@ export function NumberRow({
   parse?: (text: string) => number | undefined;
   error?: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   findings: readonly Problem[];
+  /** The row's keyframe control (`KeyCell`); none: its room, kept. */
+  keys?: ReactNode;
+  /** A member of an object or a list item (never keyframed on its own): no keyframe column. */
+  bare?: boolean;
+  /** The row took the focus. */
+  onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
   callsFor: (next: readonly number[]) => OperationCall[];
 }) {
@@ -204,7 +215,8 @@ export function NumberRow({
       ? t("inspector.number.fix", { min, max })
       : t("inspector.number.fixOpen");
   return (
-    <div className="k-insp-row">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className={rowClass(false, bare)} onFocus={onFocus}>
       <InlineNumber
         className="k-insp-number"
         name={name}
@@ -227,6 +239,7 @@ export function NumberRow({
         onCommit={(n, _via, by) => edit.onCommit(n, by)}
         onGestureEnd={edit.onGestureEnd}
       />
+      {bare ? null : (keys ?? <KeySlot />)}
       <FindingSlot findings={findings} />
     </div>
   );
@@ -238,11 +251,14 @@ export function TextRow({
   value,
   mixed = false,
   disabled,
+  bare = false,
   findings,
   callsFor,
 }: {
   name: Text<"label">;
   value: string;
+  /** A member of an object or a list item: no keyframe column. */
+  bare?: boolean;
   /** Several clips with different text: an empty box with the mixed mark; what is typed sets
       them all, and leaving it empty changes nothing. */
   mixed?: boolean;
@@ -257,7 +273,7 @@ export function TextRow({
     setDraft(null);
   };
   return (
-    <div className="k-insp-row k-insp-row--named">
+    <div className={rowClass(true, bare)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -269,6 +285,7 @@ export function TextRow({
         onEnter={write}
         onBlur={write}
       />
+      {bare ? null : <KeySlot />}
       <FindingSlot findings={findings} />
     </div>
   );
@@ -306,7 +323,54 @@ export function ChoiceRow({
         options={list}
         onChange={onPick}
       />
+      <KeySlot />
       <FindingSlot findings={findings} />
+    </div>
+  );
+}
+
+/**
+ * The clip's colour label (Task 37): None or a label of the project's list, by name, then a
+ * swatch of the chosen hue (the picture; the list holds the words). Several clips with different
+ * labels show the mixed mark and an empty swatch; a choice sets them all.
+ */
+export function ColorLabelRow({
+  name,
+  clips,
+}: {
+  name: Text<"label">;
+  clips: readonly ClipMeta[];
+}) {
+  const id = useId();
+  const s = labelState(clips);
+  const none = "none";
+  const options = [
+    { value: none, label: t("clip.color.none") },
+    ...CLIP_LABELS.map((l) => ({ value: l as string, label: labelName(l) })),
+  ];
+  return (
+    <div className="k-insp-row k-insp-row--named">
+      <NameCell id={id} name={name} />
+      <span className="k-insp-color">
+        <Select
+          label={name}
+          labelledBy={id}
+          value={s.label ?? none}
+          mixed={s.mixed}
+          options={options}
+          onChange={(v) => commitCalls(labelCalls(clips, v === none ? null : (v as ClipLabel)))}
+        />
+        <span
+          className="k-insp-swatch"
+          aria-hidden="true"
+          style={
+            s.label
+              ? ({ "--k-insp-swatch": `var(--k-label-${s.label})` } as CSSProperties)
+              : undefined
+          }
+        />
+      </span>
+      <FindingSlot findings={[]} />
     </div>
   );
 }
@@ -415,30 +479,32 @@ export function ValueRows({
   const findings = fieldFindings(ctx.problems, ids, [...indexPath(first, prop), ...member]);
   // each clip's whole value, its default when it has none
   const whole = ctx.clips.map((c) => at(c.clip, indexPath(c.clip, prop)));
-  const kind =
-    def.kind === "color"
-      ? "color"
-      : def.kind === "int"
-        ? "int"
-        : def.kind === "number"
-          ? "number"
-          : "discrete";
+  const kind = interpolationOf(def.kind);
   const read = whole.map((w) => valueAtFrame(w, ctx.frame, kind));
-  const animated = read.some((r) => r.animated);
+  // a value that can be keyframed is edited at the playhead (`editValue`); one that can't, but
+  // holds keys anyway (a hand-edited file), stays read-only
+  const keyable = def.animatable && member.length === 0;
+  const locked = !def.animatable && read.some((r) => r.animated);
   const values = read.map((r) => {
     const v = at(r.value, member);
     return v === undefined ? def.default : v;
   });
-  /** Each clip's own new value (in the clips' order), written into its whole value. */
-  const callsEach = (each: readonly unknown[]): OperationCall[] =>
-    ctx.clips.map((c, i) => ({
-      type: "setProp",
-      payload: {
-        clip: c.clip.id,
-        path: [...prop],
-        value: member.length === 0 ? each[i] : withMember(whole[i] ?? def.default, member, each[i]),
-      },
-    }));
+  /** Each clip's own new value (in the clips' order), written into its whole value: a static
+      value set, an animated one keyed at the playhead (`editValue`, one rule for every editor). */
+  const callsEach = (each: readonly unknown[]): OperationCall[] => {
+    const frame = ctx.playhead();
+    return ctx.clips.flatMap((c, i) =>
+      editValue({
+        clip: c.clip,
+        path: prop,
+        value:
+          member.length === 0
+            ? each[i]
+            : withMember(read[i]?.value ?? def.default, member, each[i]),
+        frame,
+      }),
+    );
+  };
   const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
   const merge = mergeKey(ids, [...prop, ...member]);
@@ -449,6 +515,16 @@ export function ValueRows({
       callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
+
+  // an object's member or a list's item is never keyframed on its own: its rows, indented
+  // already, give the keyframe column's room to their names
+  const bare = member.length > 0;
+  const keys = bare ? null : keyable ? (
+    <KeyCell ctx={ctx} path={prop} interp={kind} name={name} />
+  ) : (
+    <KeySlot />
+  );
+  const focus = () => ctx.focus(prop);
 
   if (kindOf === "list")
     return (
@@ -495,7 +571,7 @@ export function ValueRows({
         name={name}
         unit={unit === undefined ? undefined : UNIT_TEXT[unit]()}
         values={shown}
-        disabled={animated}
+        disabled={locked}
         min={def.min === undefined ? undefined : def.min * factor}
         max={def.max === undefined ? undefined : def.max * factor}
         step={step}
@@ -504,6 +580,9 @@ export function ValueRows({
         description={tip}
         merge={merge}
         findings={findings}
+        keys={keys}
+        bare={bare}
+        onFocus={focus}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
         }
@@ -517,24 +596,29 @@ export function ValueRows({
         name={name}
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
-        disabled={animated}
+        disabled={locked}
+        bare={bare}
         findings={findings}
         callsFor={calls}
       />
     );
 
   const set = (v: unknown) => commitCalls(calls(v));
-  const body = control(def, name, nameId, values, animated, set, colorEdit, ctx);
+  const body = control(def, name, nameId, values, locked, set, colorEdit, ctx);
   // a colour field has its own name column
   return kindOf === "color" ? (
-    <div className="k-insp-row">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className={rowClass(false, bare)} onFocus={focus}>
       {body}
+      {keys}
       <FindingSlot findings={findings} />
     </div>
   ) : (
-    <div className="k-insp-row k-insp-row--named">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className={rowClass(true, bare)} onFocus={focus}>
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
+      {keys}
       <FindingSlot findings={findings} />
     </div>
   );

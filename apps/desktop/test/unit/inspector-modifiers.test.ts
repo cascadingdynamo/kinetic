@@ -60,11 +60,15 @@ describe("the actions' calls", () => {
   });
   it("reset sets every value back to its default (a value with none is left)", () => {
     expect(
-      resetCalls("box", [
-        { path: ["modifiers", "m1", "props", "blur"], default: 8 },
-        { path: ["modifiers", "m1", "props", "color"], default: "#000000" },
-        { path: ["modifiers", "m1", "props", "odd"], default: null },
-      ]),
+      resetCalls(
+        clip,
+        [
+          { path: ["modifiers", "m1", "props", "blur"], default: 8 },
+          { path: ["modifiers", "m1", "props", "color"], default: "#000000" },
+          { path: ["modifiers", "m1", "props", "odd"], default: null },
+        ],
+        0,
+      ),
     ).toEqual([
       {
         type: "setProp",

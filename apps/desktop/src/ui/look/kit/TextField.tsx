@@ -17,8 +17,8 @@
  * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
  * wrong and what to type, said on the one line.
  */
-import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
-import { formatShortcut } from "../../commands/keys.js";
+import { type ReactNode, useId, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { formatShortcut, isCompositionKey } from "../../commands/keys.js";
 import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
 import { Kbd } from "./Kbd.js";
@@ -32,6 +32,7 @@ import { useIsCut } from "./use-is-cut.js";
 type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
 
 export interface TextFieldProps {
+  inputRef?: React.Ref<HTMLInputElement>;
   label: Text<"label" | "aria">;
   value: string;
   onChange: (value: string) => void;
@@ -87,6 +88,7 @@ export interface TextFieldProps {
 }
 
 export function TextField({
+  inputRef,
   label,
   value,
   onChange,
@@ -115,6 +117,7 @@ export function TextField({
 }: TextFieldProps) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
+  useImperativeHandle(inputRef, () => field.current as HTMLInputElement, []);
   // where the caret or selection is when the dialog puts the keyboard here (a focus() keeps it)
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed once, when the field mounts
   useLayoutEffect(() => {
@@ -170,6 +173,12 @@ export function TextField({
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
+        // Keep composition keys out of the field's action and its parent menu.
+        // The browser still needs the default action to update the composition.
+        if (isCompositionKey(e.nativeEvent)) {
+          e.stopPropagation();
+          return;
+        }
         if (e.key !== "Enter" || !onEnter) return;
         // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
         // in the palette) cannot also click what has the focus next

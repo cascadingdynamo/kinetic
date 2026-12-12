@@ -43,6 +43,16 @@ export const inspector = {
     slot: "button",
     note: "Button at the end of a list value in the Inspector (a chart's bars): adds one item at the end, with its default values.",
   },
+  "inspector.key.menu": {
+    text: "Keyframes of {name}",
+    slot: "aria",
+    note: "Accessible name of the menu that opens on a right-click (or the menu key) on a value's keyframe diamond in the Inspector; {name} is the value's name (Opacity).",
+  },
+  "inspector.key.stopAnimating": {
+    text: "Stop Animating",
+    slot: "menu",
+    note: "Item of the keyframe diamond's menu in the Inspector: removes every keyframe of the value and keeps the value it shows at the playhead (Undo puts the keyframes back).",
+  },
   "inspector.item.more": {
     text: "More for {list} {index}",
     slot: "aria",
@@ -92,6 +102,16 @@ export const inspector = {
     text: "{count, plural, one {# modifier matches} other {# modifiers match}}",
     slot: "status",
     note: "Read out by a screen reader as the user types in Add Modifier's find field. {count} is how many effects the list shows (1 or more).",
+  },
+  "inspector.modifier.onOff.tip": {
+    text: "{name} on: drawn on the clip",
+    slot: "tooltip",
+    note: "Tooltip (and description) of the on/off switch in a modifier's header in the Inspector; {name} is the modifier (Shadow, Blur). Says what on means; off leaves it in the list, not drawn.",
+  },
+  "inspector.clip.onOff.tip": {
+    text: "Clip on: drawn and heard",
+    slot: "tooltip",
+    note: "Tooltip (and description) of the on/off switch in the Inspector's Clip section header: an off clip stays on the Timeline but is neither drawn nor heard.",
   },
   "inspector.modifier.more": {
     text: "More for {name}",
@@ -172,6 +192,11 @@ export const inspector = {
     text: "Name",
     slot: "label",
     note: "Inspector field: the clip's own name, shown on it in the Timeline.",
+  },
+  "inspector.clip.color": {
+    text: "Color Label",
+    slot: "label",
+    note: "Inspector field: the clip's color label, a choice of None or a named color; the clip's body on the Timeline is tinted with it.",
   },
   "inspector.clip.start": {
     text: "Start",

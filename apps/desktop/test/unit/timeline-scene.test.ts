@@ -10,6 +10,7 @@ import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
 import {
   KEY_HALF_PX,
+  matesOf,
   OVERSCAN_PX,
   TIMELINE_DIMS,
   timelineScene,
@@ -54,11 +55,83 @@ describe("the Timeline's scene", () => {
     expect(s.height).toBe(4 * 34);
   });
 
+  it("carries each clip's colour label, whether it is off, and whether it is grouped (Task 37)", () => {
+    const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    Object.assign(doc.tracks[0]?.clips[0] ?? {}, { label: "teal", enabled: false, group: "g" });
+    Object.assign(doc.tracks[1]?.clips[0] ?? {}, { group: "g" });
+    // a group of one (its other members deleted) is not called grouped
+    Object.assign(doc.tracks[0]?.clips[1] ?? {}, { group: "lone" });
+    const s = sceneOf(doc, { view: view(4, 10), width: 2000, height: 600 });
+    expect(s.clips.find((c) => c.id === "a")).toMatchObject({
+      label: "teal",
+      enabled: false,
+      grouped: true,
+    });
+    const b = s.clips.find((c) => c.id === "b");
+    expect(b?.id).toBe(doc.tracks[0]?.clips[1]?.id);
+    expect(b).toMatchObject({ enabled: true, grouped: false });
+    expect(b?.label).toBeUndefined();
+    // the group's id, for pointing at one clip to ring the others: only a real group's
+    expect(s.clips.find((c) => c.id === "a")?.group).toBe("g");
+    expect(b?.group).toBeUndefined();
+  });
+
+  it("gives an audio clip its sound: the asset and the content frames its drawn box shows (Task 39)", () => {
+    const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    const whole = sceneOf(doc, { view: view(4), width: 2000, height: 600 });
+    expect(whole.clips.find((c) => c.id === "s")?.sound).toEqual({ asset: "snd", from: 0, to: 40 });
+    // a visual clip has none
+    expect(whole.clips.find((c) => c.id === "a")?.sound).toBeUndefined();
+    // offset 15: its content starts 15 frames into the file (a new document: models are cached)
+    const offsetDoc = () => {
+      const d = timelineDoc() as unknown as typeof doc;
+      for (const t of d.tracks) for (const c of t.clips) if (c.id === "s") c.offset = 15;
+      return d;
+    };
+    const off = sceneOf(offsetDoc(), { view: view(4), width: 2000, height: 600 });
+    expect(off.clips.find((c) => c.id === "s")?.sound).toEqual({ asset: "snd", from: 15, to: 55 });
+    // scrolled so the clip's start is cut off: the drawn box shows from that frame on
+    const cut = sceneOf(offsetDoc(), { view: view(4, -200), width: 2000, height: 600 });
+    const from = (200 - OVERSCAN_PX) / 4;
+    expect(cut.clips.find((c) => c.id === "s")?.sound).toEqual({
+      asset: "snd",
+      from: 15 + from,
+      to: 55,
+    });
+  });
+
+  it("keeps audio columns on the same content across one-pixel pans", () => {
+    const audio = (x: number) =>
+      sceneOf(timelineDoc(), { view: view(4, x), width: 80, height: 600 }).clips.find(
+        (c) => c.id === "s",
+      );
+    const first = audio(-100);
+    const pan = audio(-101);
+    expect(first?.sound?.from).toBe(9);
+    expect(pan?.sound?.from).toBe(first?.sound?.from);
+    expect(pan?.x).toBe((first?.x ?? 0) - 1);
+    expect(audio(-102)?.sound?.from).toBe(9.5);
+  });
+
+  it("pointing at a grouped clip rings its group's other clips, not itself or other groups", () => {
+    const clips = [
+      { id: "a", group: "g" },
+      { id: "b", group: "g" },
+      { id: "c", group: "g" },
+      { id: "d", group: "h" },
+      { id: "e" },
+    ];
+    expect([...matesOf(clips, "a")].sort()).toEqual(["b", "c"]);
+    expect(matesOf(clips, "e").size).toBe(0);
+    expect(matesOf(clips, null).size).toBe(0);
+    expect(matesOf(clips, "gone").size).toBe(0);
+  });
+
   it("draws a clip's diamonds from its own left", () => {
     const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
     const b = s.clips.find((c) => c.id === "b");
     // keys at 60 and 75 on x, 75 on w, the Shadow's at 80: one diamond per frame in the clip row
-    expect(b?.keys).toEqual([
+    expect(b?.keys).toMatchObject([
       { frame: 60, x: KEY_HALF_PX },
       { frame: 75, x: 60 },
       { frame: 80, x: 80 },
@@ -69,7 +142,7 @@ describe("the Timeline's scene", () => {
     // 4 px a frame: c0_1 (20–35) at x = 80, 60 wide; keys on its first frame (20) and last (34)
     const s = sceneOf(bigProject(1, 3), { view: view(4, 0), width: 400, height: 100 });
     const c = s.clips.find((x) => x.id === "c0_1");
-    expect(c?.keys).toEqual([
+    expect(c?.keys).toMatchObject([
       { frame: 20, x: KEY_HALF_PX },
       { frame: 34, x: 60 - KEY_HALF_PX },
     ]);
@@ -129,10 +202,12 @@ describe("the Timeline's scene", () => {
     expect(c?.x).toBe(-OVERSCAN_PX);
     expect((c?.x ?? 0) + (c?.w ?? 0)).toBe(400 + OVERSCAN_PX);
     // its keys (20 and 34) are both off what is drawn
-    expect(c?.keys).toEqual([]);
+    expect(c?.keys).toMatchObject([]);
     // from x = 50: its key at 20 is at its left, the one at 34 (x = 1450) is cut off
     const right = sceneOf(doc, { view: view(100, -1950), width: 400, height: 100 });
-    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([{ frame: 20, x: KEY_HALF_PX }]);
+    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toMatchObject([
+      { frame: 20, x: KEY_HALF_PX },
+    ]);
   });
 
   it("gives a clip under a pixel wide room to be seen and hit", () => {

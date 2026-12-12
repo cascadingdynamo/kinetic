@@ -1,4 +1,7 @@
 {
+  "clip.color.gray": "Grey",
+  "command.clip.colorNone": "Remove Clip Colour Labels",
+  "command.clip.colorNone.does": "Takes the colour label off the selected clips",
   "components.Caption.boxColor.description": "The colour of the box behind the words.",
   "components.Caption.boxColor.title": "Box Colour",
   "components.Caption.color.description": "The words are drawn over the Box Colour.",
@@ -14,6 +17,7 @@
   "components.Text.align.description": "Where each line sits: left, centred or right.",
   "components.Text.color.description": "The letters' colour; a Text clip draws no box behind them.",
   "components.Text.color.title": "Colour",
+  "inspector.clip.color": "Colour Label",
   "kit.colorField.hex": "Hex Colour",
   "kit.colorField.hexWhat": "Not a colour.",
   "kit.colorField.pick": "Pick Colour",

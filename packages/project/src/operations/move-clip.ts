@@ -44,7 +44,7 @@ export const moveClip: Operation<MoveClipPayload> = {
     summary:
       "Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.",
     whenToUse:
-      "To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip.",
+      "To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip. A clip with a group (such as a linked sound) moves with its group only in the app's selection: to keep them together, name every clip of the group in moveClips.",
     verify: { kind: "frames", why: "Render the frames it left and the frames it covers now." },
     fields: {
       clip: "The id of the clip to move.",

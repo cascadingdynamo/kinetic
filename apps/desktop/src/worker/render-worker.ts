@@ -31,6 +31,7 @@ import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
 import {
   type ClipBoundsMap,
+  type ClipGeometry,
   type DiagMessage,
   disabledMessage,
   type FromWorker,
@@ -118,6 +119,8 @@ interface Loaded {
   layers: LayerPool;
 }
 let loaded: Loaded | undefined;
+// A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
+let current = false;
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -239,6 +242,7 @@ async function loadAssets(
 }
 
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
+  current = false;
   const problems: Problem[] = [];
   const { components, locateError } = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
@@ -270,6 +274,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
       ctx,
       layers: createLayerPool(newLayer),
     };
+    current = true;
   }
   let info: Record<string, ComponentInfo> = {};
   try {
@@ -300,23 +305,22 @@ interface Skip {
 /**
  * Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze, and
  * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error. With
- * `withBounds` (Preview and single frames, not export), each clip that drew without an error
+ * `measurements` (Preview clips or single-frame boxes), each clip that drew without an error
  * has its bounds measured right after it, inside the same watchdog window.
  */
 function drawFrame(
   l: Loaded,
   frame: number,
   s: Skip,
-  withBounds: boolean,
-): { errors: ClipError[]; bounds: ClipBoundsMap } {
+  measurements?: ClipGeometry[] | ClipBoundsMap,
+): ClipError[] {
   const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
   const opts = { locateError: l.locateError, skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
   const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
-  const bounds: ClipBoundsMap = {};
-  const env = withBounds ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
+  const env = measurements ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
   for (const item of list.items) {
     if (skip.has(item.clipId)) {
       errors.push({
@@ -332,13 +336,15 @@ function drawFrame(
     const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, opts);
     errors.push(...r.errors);
     const def = l.components.get(item.component);
-    if (env && def && !skip.has(item.clipId) && r.errors.length === 0) {
+    if (measurements && env && def && !skip.has(item.clipId) && r.errors.length === 0) {
       const b = clipBounds(def, item.props, env);
-      if (b !== undefined) bounds[item.clipId] = b;
+      if (Array.isArray(measurements)) {
+        measurements.push({ clipId: item.clipId, transform: item.transform, bounds: b ?? null });
+      } else if (b !== undefined) measurements[item.clipId] = b;
     }
   }
   post({ type: "drew", frame });
-  return { errors, bounds };
+  return errors;
 }
 
 class BlockedError extends Error {}
@@ -350,7 +356,8 @@ function requireLoaded(): Loaded {
 
 async function render(frame: number, skip: Skip): Promise<void> {
   const l = requireLoaded();
-  const { errors: clipErrors, bounds } = drawFrame(l, frame, skip, true);
+  const bounds: ClipBoundsMap = {};
+  const clipErrors = drawFrame(l, frame, skip, bounds);
   const blob = await l.canvas.convertToBlob({ type: "image/png" });
   const png = new Uint8Array(await blob.arrayBuffer());
   post({ type: "frame", png, clipErrors, bounds }, [png.buffer]);
@@ -359,9 +366,10 @@ async function render(frame: number, skip: Skip): Promise<void> {
 /** Preview frame: the same drawFrame as render/export, handed over as the canvas's own bitmap. */
 function bitmap(frame: number, skip: Skip): void {
   const l = requireLoaded();
-  const { errors: clipErrors, bounds } = drawFrame(l, frame, skip, true);
+  const clips: ClipGeometry[] = [];
+  const clipErrors = drawFrame(l, frame, skip, current ? clips : undefined);
   const bmp = l.canvas.transferToImageBitmap();
-  post({ type: "bitmap", frame, bitmap: bmp, clipErrors, bounds }, [bmp]);
+  post({ type: "bitmap", frame, bitmap: bmp, clipErrors, clips }, [bmp]);
 }
 
 async function exportMp4(skip: Skip): Promise<void> {
@@ -374,7 +382,7 @@ async function exportMp4(skip: Skip): Promise<void> {
   try {
     await encoder.start({ width, height, fps });
     for (let f = 0; f < length; f++) {
-      for (const e of drawFrame(l, f, skip, false).errors) {
+      for (const e of drawFrame(l, f, skip)) {
         // one entry per clip and problem, at the first frame it happened
         const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
         if (!seen.has(key)) {

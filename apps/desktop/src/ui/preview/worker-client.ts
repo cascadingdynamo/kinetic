@@ -17,6 +17,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import {
+  type ClipGeometry,
   type DiagMessage,
   type FromWorker,
   type LoadPayload,
@@ -45,6 +46,7 @@ export const watchdogHold: { until: Promise<void> | null; fired: number } = {
 export interface PreviewFrame {
   /** The caller owns it: `close()` it once it has been shown, or its memory stays held. */
   bitmap: ImageBitmap;
+  clips: ClipGeometry[];
   clipErrors: ClipError[];
 }
 
@@ -301,6 +303,7 @@ export class PreviewWorker {
         const req = e.req;
         req.resolve({
           bitmap: m.bitmap,
+          clips: m.clips,
           clipErrors: [
             ...req.watchdogErrors,
             ...m.clipErrors.filter((c) => !req.stopped.has(c.clipId)),

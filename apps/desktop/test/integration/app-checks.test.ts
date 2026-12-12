@@ -6,11 +6,11 @@
  */
 import {
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,7 +72,10 @@ describe("checks", () => {
     const script = join(temp(), "editor.cjs");
     writeFileSync(
       script,
-      `require("node:fs").writeFileSync(${JSON.stringify(log)}, process.argv.slice(2).map((a) => a + "\\n").join(""));\n`,
+      `const fs = require("node:fs");
+       const log = ${JSON.stringify(log)};
+       fs.writeFileSync(log, process.argv.slice(2).map((a) => a + "\\n").join(""));
+       fs.writeFileSync(log + ".done", "");`,
     );
     const editor = `"${process.execPath}" "${script}" --at {line} {file}`;
     await a.ui(
@@ -93,12 +96,19 @@ describe("checks", () => {
     // The status bar counts it.
     expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1");
 
-    await a.ui(`document.querySelector('${row}').click()`);
-    await vi.waitFor(() => expect(existsSync(log)).toBe(true), { timeout: INPUT_WAIT_MS });
-    await vi.waitFor(
-      () => expect(readFileSync(log, "utf8").split("\n").length).toBeGreaterThan(2),
-      { timeout: INPUT_WAIT_MS },
-    );
+    // The separate editor signals once the argument file is closed. Observe that
+    // event before reading its log, even if the child runs before the click returns.
+    let published = false;
+    const watcher = watch(dirname(log), (_, name) => {
+      if (name === "editor.log.done") published = true;
+    });
+    try {
+      await a.ui(`document.querySelector('${row}').click()`);
+      await vi.waitFor(() => expect(published).toBe(true), { timeout: INPUT_WAIT_MS });
+    } finally {
+      watcher.close();
+    }
+    await a.whenSettled();
     const [flag, line, file] = readFileSync(log, "utf8").trim().split("\n");
     expect(flag).toBe("--at");
     expect(line).toBe("7"); // the throw inside draw(), not its declaration

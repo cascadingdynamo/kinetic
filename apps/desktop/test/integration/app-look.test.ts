@@ -565,6 +565,19 @@ describe("kit behaviour", () => {
         for (const fg of fgs.split(','))
           for (const bg of bgs)
             out.push({ fg, bg: bg.join(' over '), ratio: Math.round(ratio(px([...bg, fg]), px(bg)) * 100) / 100, min });
+      // Reuse the kit's real tint rules, including the hover fill and the off hatch.
+      const tokens = getComputedStyle(document.documentElement);
+      const tints = [...tokens].filter(n => n.startsWith('--k-label-')).map(n => n.slice('--k-label-'.length));
+      if (tints.length < 9) throw new Error('Missing clip tint tokens');
+      for (const tint of ["", ...tints]) {
+        probe.className = 'k-tlclip' + (tint ? ' k-tlclip--tint-' + tint : '');
+        for (const fill of ['--k-tlclip-fill','--k-tlclip-fill-hover']) {
+          for (const bg of [[fill], [fill,'--k-tlclip-hatch-line']]) {
+            const fg = '--k-tlclip-wave';
+            out.push({fg, bg: tint + ' ' + bg.join(' over '), ratio: ratio(px([...bg,fg]),px(bg)), min: 3});
+          }
+        }
+      }
       probe.remove();
       return out;
     })()`)) as { fg: string; bg: string; ratio: number; min: number }[];

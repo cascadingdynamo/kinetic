@@ -11,6 +11,8 @@ export interface TimelineViewport {
   stepBy(fx: number, fy: number): void;
   /** Back to the whole length in view. */
   fit(): void;
+  /** Show the selected key’s frame and outgoing easing. */
+  keyMenu?(): void;
 }
 
 let current: TimelineViewport | null = null;

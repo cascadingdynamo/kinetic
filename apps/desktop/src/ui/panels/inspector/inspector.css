@@ -28,14 +28,30 @@
   gap: var(--k-space-1);
   padding: var(--k-space-2);
 }
+/* Every row: its value, the keyframe column (a KeyButton, or its room kept: values line up down
+   the panel, Task 33), the badge slot. */
 .k-insp-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
   align-items: center;
   gap: var(--k-space-2);
   min-height: var(--k-num-field-h);
 }
 .k-insp-row--named {
+  grid-template-columns:
+    minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
+    var(--k-keybutton-w) var(--k-badge-icon-slot-w);
+}
+.k-insp-key {
+  display: inline-flex;
+  justify-content: center;
+}
+/* an object's member or a list's item: never keyframed on its own, so no keyframe column; its
+   indented name takes the room */
+.k-insp-row--bare {
+  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+}
+.k-insp-row--named.k-insp-row--bare {
   grid-template-columns:
     minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
     var(--k-badge-icon-slot-w);
@@ -52,6 +68,9 @@
     align-items: end;
   }
   .k-insp-row--named {
+    grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
+  }
+  .k-insp-row--named.k-insp-row--bare {
     grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
   }
   .k-insp-namecell {
@@ -126,4 +145,23 @@
 }
 .k-insp-modadd {
   display: flex;
+}
+
+/* the colour label row (Task 37): the list in the value column (lined up with the other fields),
+   then a swatch of the chosen hue; the swatch keeps its
+   room with no label (an outline only), so choosing one moves nothing */
+.k-insp-color {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--k-icon);
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+}
+.k-insp-swatch {
+  width: var(--k-icon);
+  height: var(--k-icon);
+  box-sizing: border-box;
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-insp-swatch, transparent);
 }

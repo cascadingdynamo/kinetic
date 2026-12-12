@@ -60,6 +60,13 @@ export function focusedByKeyboard(el: unknown): boolean {
   return typeof el === "object" && el !== null && focusedBy.get(el) === "keyboard";
 }
 
+/** Does the focused target belong to a menu list? Its items own their
+    keystrokes, including those a particular item has no action for. */
+export function insideMenu(target: EventTarget | null): boolean {
+  const el = target as Partial<Element> | null;
+  return typeof el?.closest === "function" && el.closest('[role="menu"]') != null;
+}
+
 /** How `el` last got its focus, if the tracker saw it. */
 export function focusModality(el: unknown): Modality | undefined {
   return typeof el === "object" && el !== null ? focusedBy.get(el) : undefined;

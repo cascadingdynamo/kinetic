@@ -301,6 +301,7 @@ describe("the core settings", () => {
           "kinetic.editing.timeFormat": "0.11.0",
           "kinetic.appearance.paletteRows": "0.19.0",
           "kinetic.codeEditor.tabPosition": "0.29.0",
+          "kinetic.preview.playRange": "0.27.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [
@@ -325,6 +326,7 @@ describe("the core settings", () => {
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
       ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
+      ["kinetic.preview.playRange", "project-local", "json", null, "live", "allowed"],
       ["kinetic.timeline.solo", "project-local", "json", [], "live", "blocked"],
       ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],

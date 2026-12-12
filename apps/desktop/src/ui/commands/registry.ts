@@ -9,7 +9,7 @@ import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
-import { focusedByKeyboard } from "../look/kit/focus-modality.js";
+import { focusedByKeyboard, insideMenu } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
 import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
@@ -25,7 +25,7 @@ import {
   uiWindowKey,
   windowKindOf,
 } from "../window-scope.js";
-import { canonicalShortcut, eventToShortcut } from "./keys.js";
+import { canonicalShortcut, eventToShortcut, isCompositionKey } from "./keys.js";
 import { KEPT_BY_FIELD, LENDS_SHORTCUTS } from "./lends-shortcuts.js";
 
 /**
@@ -64,6 +64,9 @@ export interface Command {
    * `apps/desktop/src/ui/values/`).
    */
   needsPanel?: string;
+  /** The shortcut applies only inside this command's needsPanel. It takes precedence over
+      the global binding even when the panel command is unavailable. */
+  panelShortcut?: true;
   /**
    * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
    * inert behind the start screen). With no project open it can't run and its key does nothing;
@@ -393,6 +396,7 @@ function bindPanel(c: Command): () => void {
 function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
+  if (c.panelShortcut && !c.needsPanel) throw new Error(`Panel shortcut "${c.id}" needs a panel`);
   const keys: string[] = [];
   const taken: { key: string; holder: Command; all: boolean }[] = [];
   for (const shortcut of [
@@ -407,6 +411,8 @@ function register(c: Command, yields: boolean): () => void {
       throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${c.id}"`);
     for (const holder of byShortcut.get(key) ?? []) {
       if (!keyScopesMeet(holder, key, c)) continue;
+      // Only built-ins may share a key this way. Extensions still yield to built-ins.
+      if (!yields && !yielding.has(holder) && shortcutPanel(holder) !== shortcutPanel(c)) continue;
       if (!(!opts.yields && yielding.has(holder)))
         throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
       // a built-in takes the key only where it runs (review F6)
@@ -747,17 +753,34 @@ export function getCommandsVersion(): number {
   return version;
 }
 
+function shortcutPanel(c: Command): string | undefined {
+  return c.panelShortcut ? c.needsPanel : undefined;
+}
+
 /** The command a key press runs in the window `windowKey` (the current one unless named). */
 export function matchShortcut(
   e: KeyboardEvent,
   windowKey: string = currentWindowKey(),
 ): Command | undefined {
   const s = eventToShortcut(e);
-  const c =
-    s === undefined
-      ? undefined
-      : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey));
-  return c && isAvailable(c, windowKey) ? c : undefined;
+  if (s === undefined) return undefined;
+  const bindings = byShortcut.get(s);
+  if (!bindings) return undefined;
+  let global: Command | undefined;
+  for (const c of bindings) {
+    if (!runsInWindow(c, windowKey) || !holdsKeyIn(c, s, windowKey)) continue;
+    if (!c.panelShortcut) {
+      global = c;
+      continue;
+    }
+    // The tab strip owns its own navigation. Only focus within the panel body counts.
+    // A pointer press can leave a transport button focused after returning
+    // to the lanes. It no longer owns the panel's keyboard shortcuts.
+    if (isControl(e.target) && !focusedByKeyboard(e.target)) continue;
+    const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
+    if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
+  }
+  return global && isAvailable(global, windowKey) ? global : undefined;
 }
 
 /** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */
@@ -778,6 +801,9 @@ type Target = {
   isContentEditable?: boolean;
   getAttribute?: (n: string) => string | null;
   closest?: (s: string) => unknown;
+  scrollHeight?: number;
+  clientHeight?: number;
+  ownerDocument?: { defaultView: Pick<Window, "getComputedStyle"> | null } | null;
 } | null;
 
 /** Input types the user types into: Space and Enter (and every other key but Esc) are typing.
@@ -844,7 +870,7 @@ function isControl(t: unknown): boolean {
   return role != null && CONTROL_ROLES.has(role);
 }
 
-/** Keys a focused native range or select moves itself with. */
+/** Keys a focused native range or select moves itself with (a scroll region: `SCROLL_KEYS`). */
 const NAV_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
@@ -855,10 +881,30 @@ const NAV_KEYS = new Set([
   "PageUp",
   "PageDown",
 ]);
-function ownsNavKeys(t: unknown): boolean {
+/** The keys a vertical scroll region (the Output log, a list) scrolls itself with. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+function ownsNavKeys(t: unknown, key: string): boolean {
   const el = t as Target;
   if (!el) return false;
-  return el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range");
+  if (el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range")) return true;
+  return SCROLL_KEYS.has(key) && scrollsVertically(el);
+}
+
+/**
+ * Whether a focused element is a vertical scroll region: a log (`role="log"`), or a box that
+ * scrolls on y and holds more than it shows. Its own keys scroll it (WCAG 2.1.1), as Chromium
+ * makes such a box keyboard-focusable; a focused control inside one (a clip in the Timeline's
+ * lanes) is not the region, so its shortcuts stay. Left and Right stay frame steps everywhere.
+ */
+function scrollsVertically(el: NonNullable<Target>): boolean {
+  if (typeof el.getAttribute === "function" && el.getAttribute("role") === "log") return true;
+  if (!(el.scrollHeight !== undefined && el.clientHeight !== undefined)) return false;
+  if (el.scrollHeight <= el.clientHeight) return false;
+  // the element's own window (a pop-out's element is styled there, ADR 0016)
+  const view = el.ownerDocument?.defaultView;
+  if (!view) return false;
+  const y = view.getComputedStyle(el as unknown as Element).overflowY;
+  return y === "auto" || y === "scroll";
 }
 
 /** A select picks an option from a typed letter (type-ahead), so plain printable keys are its own. */
@@ -893,7 +939,10 @@ const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
  *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
  * - Keys typed into a text field (or a date or time field) are left alone (except Esc, and the
  *   Ctrl shortcuts a lending field such as the code editor didn't use: `LENDS_SHORTCUTS`); a focused
- *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
+ *   native range or select keeps its arrows and paging keys, a focused vertical scroll region
+ *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
+ *   type-ahead letters.
+ * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
  * - Nothing runs while an IME composition is open: its keys are the composition's.
@@ -903,9 +952,7 @@ const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
 export function installKeyHandler(target: Window, windowKey: string): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
-    // an IME composition (or a dictation tool typing through one, #249) owns every key until it
-    // ends: Esc cancels it, Enter commits it
-    if (e.isComposing || e.keyCode === 229) return;
+    if (isCompositionKey(e)) return;
     // an open question is app-modal: no shortcut runs behind it (look/kit/close-guard.ts)
     if (modalOpen()) return;
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
@@ -914,7 +961,7 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       if (plain && (e.key === " " || e.key === "Enter")) {
         // The control presses itself; running a shortcut as well would act twice.
         if (isControl(e.target) && focusedByKeyboard(e.target)) return;
-      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target)) return;
+      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target, e.key)) return;
       else if (ownsTypeAhead(e.target, e)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
@@ -923,6 +970,15 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
       // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
       if (boundElsewhere(e, windowKey)) e.preventDefault();
+      return;
+    }
+    // Menu and MenuBar have already handled navigation, removals and typing.
+    // An unused Delete or arrow must not act on the project behind them.
+    // Preserve native button activation even after pointer focus.
+    // Layout shortcuts intentionally close a chooser whose measured boxes have changed.
+    const changesLayout = c.category === "Layout" && (e.ctrlKey || e.metaKey);
+    if (insideMenu(e.target) && !changesLayout) {
+      if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }
     e.preventDefault();
