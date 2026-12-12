@@ -34,6 +34,7 @@ export interface PropInfo {
 
 export interface ComponentInfo {
   source: "builtin" | "project";
+  file?: string;
   props: Record<string, PropInfo>;
 }
 
@@ -74,11 +75,17 @@ function describeProps(props: Record<string, PropDef>, depth = 0): Record<string
   return out;
 }
 
-export function describeComponents(registry: ComponentRegistry): Record<string, ComponentInfo> {
+export function describeComponents(
+  registry: ComponentRegistry,
+  files?: ReadonlyMap<string, string>,
+): Record<string, ComponentInfo> {
   const out: Record<string, ComponentInfo> = {};
   for (const [name, def] of registry) {
+    const builtin = BUILTIN_COMPONENTS.get(name) === def;
+    const file = !builtin && files?.get(name);
     out[name] = {
-      source: BUILTIN_COMPONENTS.get(name) === def ? "builtin" : "project",
+      source: builtin ? "builtin" : "project",
+      ...(file ? { file } : {}),
       props: describeProps(def.props),
     };
   }

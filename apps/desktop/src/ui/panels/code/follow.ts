@@ -4,8 +4,8 @@
  * remounts the panel) keeps the pin; the panel only starts it while mounted. The pin is page
  * memory: off at start, gone after a restart, and dropped when the open project changes.
  *
- * - **Following:** the primary clip (`primaryClip`) names its component; main finds the file that
- *   defines it (`locateClip`, the same search Live Checks' rows use). A built-in component, an
+ * - **Following:** the primary clip (`primaryClip`) names its component. The worker identifies
+ *   its entry file for Code, Edit and Live Checks. A built-in component, an
  *   audio clip or a component no file defines has no code to show.
  * - **Pinned:** the file stays whatever is selected. Read again after each change to the
  *   components; a pinned file that is gone shows "not found" until it comes back or is unpinned.
