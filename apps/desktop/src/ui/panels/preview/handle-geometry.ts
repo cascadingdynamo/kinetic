@@ -81,6 +81,14 @@ export function handleGeometry(
         x: stem.x + ((b.y - a.y) / length) * HIT_RADIUS,
         y: stem.y - ((b.x - a.x) / length) * HIT_RADIUS,
       };
+      if (
+        visible &&
+        (rotate.x - HIT_RADIUS < visible.x ||
+          rotate.y - HIT_RADIUS < visible.y ||
+          rotate.x + HIT_RADIUS > visible.x + visible.width ||
+          rotate.y + HIT_RADIUS > visible.y + visible.height)
+      )
+        continue;
       if ([anchor, ...scales].every((p) => distance(rotate, p) >= 2 * HIT_RADIUS))
         return { ...base, corners, scales, stem, rotate };
     }

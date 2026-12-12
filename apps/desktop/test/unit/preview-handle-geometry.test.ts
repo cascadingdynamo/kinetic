@@ -15,6 +15,18 @@ describe("Preview handles in stage CSS pixels", () => {
     const g = handleGeometry(t, { x: 0, y: 0, width: 200, height: 200 }, unit);
     expect(g.rotate.y - 12).toBeGreaterThanOrEqual(-24);
   });
+  it("moves the rotation grip to a visible edge after translating a full-frame clip", () => {
+    const visible = { x: -24, y: -24, width: 248, height: 148 };
+    const g = handleGeometry(
+      { ...t, y: -20 },
+      { x: 0, y: 0, width: 200, height: 100 },
+      unit,
+      visible,
+    );
+    expect(g.rotate.y - 12).toBeGreaterThanOrEqual(visible.y);
+    expect(g.rotate.x + 12).toBeLessThanOrEqual(visible.x + visible.width);
+    expect(hitHandle(g, g.rotate)).toBe("rotate");
+  });
   it("finds a clear edge when the anchor or corners crowd the top grip", () => {
     const narrow = handleGeometry(t, { x: 98, y: 5, width: 4, height: 90 }, unit);
     expect(hitHandle(narrow, { x: 98, y: -3 })).toBe("scale");
