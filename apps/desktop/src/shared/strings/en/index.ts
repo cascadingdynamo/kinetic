@@ -19,6 +19,7 @@ import { palette } from "./palette.js";
 import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
+import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
 import { transferExtensions } from "./transfer-extensions.js";
@@ -37,6 +38,7 @@ export const areas = {
   "transfer-extensions": transferExtensions,
   menus: menus,
   "start-crash": startCrash,
+  snapshots,
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
@@ -70,6 +72,7 @@ export const en = {
   ...transferExtensions,
   ...menus,
   ...startCrash,
+  ...snapshots,
   ...dock,
   ...preview,
   ...safeZones,

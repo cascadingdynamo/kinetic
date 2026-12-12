@@ -53,6 +53,20 @@ export function registerProjectCommands(): () => void {
       run: chooseAndOpenProject,
     },
     {
+      id: "file.snapshots",
+      get title() {
+        return t("command.file.snapshots");
+      },
+      get does() {
+        return t("command.file.snapshots.does");
+      },
+      category: "File",
+      needsProject: true,
+      when: isOpen,
+      opens: true,
+      run: () => setOverlay("snapshots", { in: MAIN_WINDOW }),
+    },
+    {
       id: "file.close",
       get title() {
         return t("command.file.close");

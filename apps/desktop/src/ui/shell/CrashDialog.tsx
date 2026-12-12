@@ -8,6 +8,7 @@ import { t, userText } from "../../shared/strings/index.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { folderName, openProjectFolder } from "../project.js";
+import { showRecoverySnapshots } from "../snapshots/SnapshotsDialog.js";
 import { useStore } from "../store.js";
 import { ReportViewer } from "./ReportViewer.js";
 
@@ -22,6 +23,7 @@ export const lastSessionAnswer = () => answer;
 export function CrashDialog() {
   const toast = useStore((s) => s.toast);
   const [session, setSession] = useState<LastSession | null>(null);
+  const [recover, setRecover] = useState(false);
   const [viewing, setViewing] = useState(false);
 
   useEffect(() => {
@@ -51,7 +53,10 @@ export function CrashDialog() {
       .openFolder()
       .catch(() => toast(t("app.diagnostics.showFailed"), "bad"));
   const reopen = async () => {
-    if (session?.lastProject && (await openProjectFolder(session.lastProject))) dismiss();
+    if (!session?.lastProject) return;
+    if (await openProjectFolder(session.lastProject)) return dismiss();
+    const copies = await window.kinetic.project.listSnapshots().catch(() => []);
+    if (copies.length > 0 && !useStore.getState().project) setRecover(true);
   };
 
   const { reportId, lastProject } = session ?? {};
@@ -66,7 +71,18 @@ export function CrashDialog() {
           <>
             {reportId && <Button onClick={() => setViewing(true)}>{t("crash.viewReport")}</Button>}
             <Button onClick={() => void openFolder()}>{t("app.diagnostics.show")}</Button>
-            {lastProject && (
+            {lastProject && recover && (
+              <Button
+                data-recovery-snapshots
+                onClick={() => {
+                  dismiss();
+                  showRecoverySnapshots(lastProject);
+                }}
+              >
+                {t("crash.snapshots")}
+              </Button>
+            )}
+            {lastProject && !recover && (
               <Button onClick={() => void reopen()}>
                 {t("crash.reopen", { project: userText(folderName(lastProject)) })}
               </Button>

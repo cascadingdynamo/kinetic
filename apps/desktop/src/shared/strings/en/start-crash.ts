@@ -114,6 +114,11 @@ export const startCrash = {
     slot: "button",
     note: "Crash dialog button: opens the crash report viewer.",
   },
+  "crash.snapshots": {
+    text: "Open Snapshots…",
+    slot: "button",
+    note: "Offered when the project open at a crash cannot be reopened and saved copies exist.",
+  },
   "crash.reopen": {
     text: "Reopen {project}",
     slot: "button",

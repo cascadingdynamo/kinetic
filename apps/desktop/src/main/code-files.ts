@@ -52,6 +52,7 @@ import {
   renameWithRetry,
   replaceIfUnchanged,
   syncFolder,
+  TargetChanged,
   tempBeside,
   unlinkWithRetry,
 } from "./atomic-file.js";
@@ -63,7 +64,7 @@ export const NAMES_IGNORE_CASE = process.platform === "win32" || process.platfor
 /** The most files `listCodeFiles` gives (a components folder holding a dependency tree). */
 const MAX_LISTED = 5000;
 
-const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const errno = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 const refused = (refusal: Refusal) => ({ refusal });
@@ -130,7 +131,7 @@ const tooLargeRefusal = (file: string, field = "file"): Refused =>
   });
 
 /** The text of `bytes`, or why it isn't code text. */
-function textOf(bytes: Buffer, file: string): string | Refused {
+export function textOf(bytes: Buffer, file: string): string | Refused {
   if (bytes.length > MAX_CODE_BYTES) return tooLargeRefusal(file);
   let text: string;
   try {
@@ -313,6 +314,25 @@ async function unmake(io: FileIo, spot: Spot): Promise<void> {
   for (const d of spot.made) await io.rmdir(d).catch(() => {});
 }
 
+/** Check a validated name without creating anything. A restore checks all
+    destinations before touching the first file. Creation checks again. */
+export async function codeVacancy(
+  root: string,
+  file: string,
+  io: FileIo,
+  field = "file",
+): Promise<Refused | null> {
+  const path = pathIn(root, file);
+  try {
+    await io.lstat(path);
+    return existsRefusal(file, field);
+  } catch (e) {
+    if (errno(e) === "ENOENT") return null;
+    if (errno(e) === "ENOTDIR") return outsideOrBad(file, field);
+    return diskRefusal(e, file, "write");
+  }
+}
+
 /**
  * Makes sure a new file can go at `file` (a name already checked): nothing there, and its folders
  * inside `components/` (made when missing, `components/` too). Gives its place.
@@ -324,19 +344,8 @@ async function freeSpot(
   roots: Roots,
 ): Promise<Spot | Refused> {
   const path = pathIn(roots.root, file);
-  try {
-    await io.lstat(path);
-    return refused({
-      code: "code.exists",
-      message: `"${shownName(file)}" already exists. Use another name, or change that file instead.`,
-      field,
-    });
-  } catch (e) {
-    if (errno(e) !== "ENOENT") {
-      if (errno(e) === "ENOTDIR") return outsideOrBad(file, field);
-      return diskRefusal(e, file, "write");
-    }
-  }
+  const occupied = await codeVacancy(roots.root, file, io, field);
+  if (occupied) return occupied;
   // the nearest folder there is must be inside components/ (or be the project, before
   // components/ is made): a folder link leading outside is never written through
   const within = (real: string, comps: string | undefined) =>
@@ -506,10 +515,19 @@ async function remove(
 ): Promise<CodeAnswer> {
   const f = await existing(dir, c.file, io);
   if (isRefused(f)) return f;
-  if (f.hash !== c.expect) return changedRefusal(c.file);
+  // A busy file may be replaced during the retry delay. The first read
+  // already checked the path and bytes. Repeat it after every wait.
+  let first = true;
   try {
-    await unlinkWithRetry(io, f.named);
+    await unlinkWithRetry(io, f.named, async (path) => {
+      const now = first ? f : await existing(dir, c.file, io);
+      first = false;
+      if (isRefused(now) || now.named !== path || now.real !== f.real || now.hash !== c.expect)
+        throw new TargetChanged();
+      await io.unlink(path);
+    });
   } catch (e) {
+    if (e instanceof TargetChanged) return changedRefusal(c.file);
     return diskRefusal(e, c.file, "delete");
   }
   await syncFolder(dirname(f.named));

@@ -155,7 +155,7 @@ export interface OutsideChange {
 
 /** The document in `bytes` as the page has it (an older file upgraded in memory), or null when
     it must not become history: not UTF-8, not a project, with errors, or from a newer Kinetic. */
-function documentOf(bytes: Buffer): Record<string, unknown> | null {
+export function documentOf(bytes: Buffer): Record<string, unknown> | null {
   let text: string;
   try {
     text = UTF8.decode(bytes);
@@ -395,6 +395,39 @@ const KEEP_COUNT = 200;
 export const KEEP_TOTAL_BYTES = 32 * 1024 * 1024;
 const byHash = new Map<string, Buffer>();
 let keptBytes = 0;
+
+/**
+ * Validate the whole-document operation before a snapshot changes any component.
+ * A failed reopen may have no document to run it on. In that case validate the
+ * destination against itself. The required backup retains the damaged bytes.
+ * No recovery may overwrite a project from a newer version.
+ */
+export function planSnapshotDocument(before: Buffer, after: Buffer, recovery: boolean) {
+  const doc = documentOf(after);
+  if (!doc)
+    return refuse({ key: "project.write.hasErrors" }, "The snapshot has no valid project.json");
+  const valid = documentOf(before);
+  if (!valid) {
+    const newer = readOnlyRefusal(before.toString("utf8"));
+    if (newer) return newer;
+    if (!recovery)
+      return refuse(
+        { key: "project.write.hasErrors" },
+        "The open project cannot be restored by Undo",
+      );
+  }
+  const result = changeOf(
+    UTF8.decode(valid ? before : after),
+    [{ type: "replaceDocument", payload: { doc } }],
+    createOperationContext(),
+    undefined,
+  );
+  if ("problem" in result) return result;
+  // A restore also puts back formatting and BOM changes that have no value diff.
+  const touched: Touched[] =
+    result.r.touched.length || before.equals(after) ? result.r.touched : [{ path: [] }];
+  return { doc, touched, upgrade: !!valid && result.base.upgrade };
+}
 
 /** The document kept bytes hold, upgraded as the file is, or undefined (none kept, or not a
     project). Unlike `documentOf`, a document with errors counts: it may be what an undo gives

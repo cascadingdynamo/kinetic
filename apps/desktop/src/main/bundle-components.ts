@@ -26,7 +26,7 @@ function inside(root: string, file: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
 }
 
-function componentsPlugin(projectDir: string): Plugin {
+function componentsPlugin(projectDir: string, dependencies: string): Plugin {
   return {
     name: "kinetic-components",
     setup(b) {
@@ -49,10 +49,13 @@ function componentsPlugin(projectDir: string): Plugin {
         const real = await realpath(r.path).catch(() => r.path);
         if (bare) {
           // Bare imports resolve only from the project's own node_modules, never the app's.
-          if (!inside(join(projectDir, "node_modules"), real)) {
+          if (!inside(dependencies, real)) {
             return { errors: [{ text: `Could not resolve "${spec}" from the project folder` }] };
           }
-        } else if (!inside(projectDir, real)) {
+        } else if (
+          !inside(projectDir, real) &&
+          !(inside(dependencies, args.importer) && inside(dependencies, real))
+        ) {
           return { errors: [{ text: `'${spec}' is outside the project folder` }] };
         }
         return { path: r.path };
@@ -96,6 +99,7 @@ async function hints(dir: string, files: string[]): Promise<Problem[]> {
 
 export async function bundleComponents(
   projectDir: string,
+  dependencyRoot?: string,
 ): Promise<{ code: string | null; problems: Problem[] }> {
   const dir = await realpath(projectDir);
   let files: string[];
@@ -128,7 +132,12 @@ export async function bundleComponents(
       sourcemap: "inline",
       write: false,
       logLevel: "silent",
-      plugins: [componentsPlugin(dir)],
+      plugins: [
+        componentsPlugin(
+          dir,
+          join(dependencyRoot ? await realpath(dependencyRoot) : dir, "node_modules"),
+        ),
+      ],
     });
     const out = result.outputFiles?.[0]?.text;
     return { code: out ?? null, problems: await hints(dir, files) };

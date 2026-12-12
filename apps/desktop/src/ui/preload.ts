@@ -189,6 +189,9 @@ const bridge: KineticBridge = {
     publishComponents: (dir, components) => ipcRenderer.send("project:components", dir, components),
     localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
+    listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
+    previewSnapshot: (name) => ipcRenderer.invoke("project:previewSnapshot", name),
+    restoreSnapshot: (request) => ipcRenderer.invoke("project:restoreSnapshot", request),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
   code: {

@@ -90,6 +90,7 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
+import { SnapshotSession, snapshotExpired } from "./snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
@@ -280,6 +281,9 @@ const CHANNELS = [
   "project:applyBatch",
   "project:localPrefs",
   "project:snapshotCount",
+  "project:listSnapshots",
+  "project:previewSnapshot",
+  "project:restoreSnapshot",
   "project:setLocalPref",
   "code:list",
   "code:read",
@@ -611,6 +615,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const outsideSaves: { write: number; touched: Touched[] }[] = [];
   /** The open project's snapshots (plan Task 21): one on open, then before writes when due. */
   let snapshots: ProjectSnapshots | undefined;
+  let browser: SnapshotSession | undefined;
+  const crashedFolder = services.lastSession?.crashed
+    ? services.lastSession.lastProject
+    : undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
   let projectWrites: Promise<unknown> = Promise.resolve();
   /** Code file changes run one at a time too, each on the files the last one left. */
@@ -741,6 +749,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       },
     });
     snapshots = snaps;
+    browser = new SnapshotSession(next.dir, snaps, next, services.io);
     // never waited for: the project is open whether or not it can be taken; of the bytes the
     // open read, so a save just after the open is not in the open's snapshot
     void snapshots.take("open", next.openedBytes ?? undefined);
@@ -841,9 +850,25 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  ipcMain.handle("project:open", (e, dir: unknown) => {
+  ipcMain.handle("project:open", async (e, dir: unknown) => {
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    return openProject(dir, e.sender);
+    if (!session) browser = undefined;
+    const opening = openProject(dir, e.sender);
+    const mine = latest;
+    const answer = await opening;
+    // Only a failed reopen of the project recorded by main at the crash can
+    // authorize recovery. Never take a restore directory from the page.
+    if (!answer.ok && !session && mine === latest && dir === crashedFolder && fromUi(e)) {
+      const local = await ProjectLocalPrefs.load(dir, services.io ?? {});
+      if (!session && mine === latest) {
+        const recovery = new ProjectSnapshots(dir, {
+          kept: () => snapshotsKeptOf(local.prefs.values()),
+          ...(services.io ? { io: services.io } : {}),
+        });
+        browser = new SnapshotSession(dir, recovery, undefined, services.io);
+      }
+    }
+    return answer;
   });
   // New Project. Main fills its own templates registry (the page fills its own).
   registerBuiltInTemplates();
@@ -951,6 +976,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     local = undefined;
     localNow = undefined;
     snapshots = undefined;
+    browser = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
@@ -1095,6 +1121,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         issued.spend(calls);
         issued.remember(r.inverse, r.exact);
       }
+      if (current) snaps?.edited();
       const by = meta.authors ? meta.authors.join("+") : meta.by;
       services.diagnostics?.recordOperation(operationRecord(calls, by, meta.step ?? "change"));
       // numbered by the session it was written for (see ProjectPayload.writes)
@@ -1122,7 +1149,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const opened = session;
     const run = codeWrites.then(async () => {
       if (!opened || session !== opened) return noProject;
-      return applyCodeChange(opened.dir, change, services.io ?? REAL_IO);
+      const result = await applyCodeChange(opened.dir, change, services.io ?? REAL_IO);
+      if (session === opened && !("refusal" in result) && result.touched.length) {
+        void snapshots?.afterCodeWrite();
+      }
+      return result;
     });
     codeWrites = run.catch(() => {});
     return run;
@@ -1154,6 +1185,30 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("project:localPrefs", async () => {
     if (!local) return {};
     return { ...(await local).values() };
+  });
+  ipcMain.handle("project:listSnapshots", async (e) => {
+    requireUi(e, "project:listSnapshots");
+    const active = browser;
+    const list = await active?.store.list();
+    return active === browser ? (list ?? []) : [];
+  });
+  ipcMain.handle("project:previewSnapshot", async (e, name: unknown) => {
+    requireUi(e, "project:previewSnapshot");
+    const active = browser;
+    const result = await active?.preview(name);
+    return active === browser && result ? result : snapshotExpired();
+  });
+  ipcMain.handle("project:restoreSnapshot", (e, request: unknown) => {
+    requireUi(e, "project:restoreSnapshot");
+    refuseWhileRestarting("project:restoreSnapshot");
+    const active = browser;
+    // Join both queues, then make later writes on either side wait for the entire restore.
+    const run = Promise.all([projectWrites, codeWrites]).then(async () => {
+      if (!active || active !== browser) return snapshotExpired();
+      return active.restore(request, () => active === browser);
+    });
+    projectWrites = codeWrites = run.catch(() => {});
+    return run;
   });
   ipcMain.handle("project:snapshotCount", async () =>
     session ? (await listSnapshots(session.dir, services.io ?? {})).length : 0,

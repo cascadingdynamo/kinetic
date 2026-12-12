@@ -437,6 +437,41 @@ describe("creating", () => {
 });
 
 describe("deleting", () => {
+  it("retries a busy unlink when the file still matches", async () => {
+    const file = "components/Title.ts";
+    let tries = 0;
+    const io = ioOf({
+      unlink: async (p) => {
+        if (++tries === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        await REAL_IO.unlink(p);
+      },
+    });
+    applied(await applyCodeChange(dir, { kind: "delete", file, expect: hash(text(file)) }, io));
+    expect(tries).toBe(2);
+    expect(existsSync(at(file))).toBe(false);
+  });
+  it.skipIf(noLinks)(
+    "never unlinks a replacement link with identical bytes during a retry",
+    async () => {
+      const file = "components/Title.ts";
+      put("components/Other.ts", text(file));
+      let tries = 0;
+      const io = ioOf({
+        unlink: async (p) => {
+          if (++tries === 1) {
+            await REAL_IO.unlink(p);
+            symlinkSync("Other.ts", p);
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          await REAL_IO.unlink(p);
+        },
+      });
+      const r = await applyCodeChange(dir, { kind: "delete", file, expect: hash(text(file)) }, io);
+      expect(refusalOf(r).code).toBe("code.changed");
+      expect(tries).toBe(1);
+      expect(lstatSync(at(file)).isSymbolicLink()).toBe(true);
+    },
+  );
   it("deletes the file as read; its undo puts the same bytes back", async () => {
     const bytes = Buffer.from("\uFEFFa\r\nb", "utf8");
     put("components/Crlf.ts", bytes);

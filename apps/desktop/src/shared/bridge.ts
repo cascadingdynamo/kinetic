@@ -4,7 +4,7 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, Refusal, Touched } from "@kinetic/project";
+import type { OperationCall, Problem, ProjectDoc, Refusal, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
@@ -93,6 +93,26 @@ export interface ProjectOutsideChange {
   /** The agent's own words for the change (a batch's `label`). */
   label?: string;
 }
+
+export interface SnapshotInfo {
+  name: string;
+  time: number;
+  edits: number | null;
+}
+
+export type SnapshotPreview = { token: string; load: LoadPayload | null } | { refusal: Refusal };
+export type SnapshotAnswer =
+  | { refusal: Refusal }
+  | {
+      ok: true;
+      undo?: string;
+      expired?: string[];
+      touched: Touched[];
+      write?: number;
+      changes?: CodeChange[];
+      doc?: ProjectDoc;
+      load?: LoadPayload;
+    };
 
 export interface ProjectPayload {
   dir: string;
@@ -419,6 +439,9 @@ export interface KineticBridge {
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
+    listSnapshots(): Promise<SnapshotInfo[]>;
+    previewSnapshot(name: string): Promise<SnapshotPreview>;
+    restoreSnapshot(request: { token: string }): Promise<SnapshotAnswer>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */

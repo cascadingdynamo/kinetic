@@ -182,6 +182,13 @@ export class ProjectSession {
   /** project.json as the history accounts for it: the last good bytes read, or the app's own
       last write; null until a good version was read. */
   private known: Buffer | null = null;
+  private ownDocument: Buffer | null = null;
+
+  /** Undo may reformat a number while restoring its value. Only the exact
+      bytes written by this session qualify for that comparison. */
+  lastOwnDocument(): Buffer | null {
+    return this.ownDocument;
+  }
   private readonly onOutside: (c: OutsideChange) => void;
 
   private readonly io: FileIo;
@@ -381,6 +388,7 @@ export class ProjectSession {
     // still under the writes' lock: nothing else read or wrote meanwhile, but the session may
     // have closed
     if (this.closed || this.gone || this.known?.equals(bytes)) return null;
+    this.ownDocument = null;
     const was = this.known;
     this.known = bytes;
     // a note names one change, once: from the bytes kept to the agent's (the first read only
@@ -426,6 +434,7 @@ export class ProjectSession {
         return told ? told.touched : null;
       },
       wrote: (bytes) => {
+        this.ownDocument = bytes;
         this.known = bytes;
         return this.noteWrite();
       },

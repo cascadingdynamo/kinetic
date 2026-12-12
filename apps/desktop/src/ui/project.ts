@@ -187,7 +187,7 @@ export function subscribeProjectSwitch(fn: () => void): () => void {
   };
 }
 
-async function duringSwitch<T>(fn: () => Promise<T>): Promise<T> {
+export async function duringSwitch<T>(fn: () => Promise<T>): Promise<T> {
   switching++;
   try {
     if (switching === 1) for (const notify of [...switches]) notify();

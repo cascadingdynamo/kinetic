@@ -40,6 +40,7 @@
     "app-settings-window.test.ts": 60,
     "app-settings.test.ts": 620,
     "app-shell.test.ts": 256,
+    "app-snapshots.test.ts": 3,
     "app-space-rule.test.ts": 167,
     "app-tab-overflow.test.ts": 408,
     "app-timeline-edits.test.ts": 671,
