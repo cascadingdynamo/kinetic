@@ -74,7 +74,7 @@ import {
   readOnlyOf,
   upgradeForReading,
 } from "./project-upgrade.js";
-import { WriteLocked, type WriteLockSeam, withWriteLock } from "./write-lock.js";
+import { WriteLocked, WriteLockFailed, type WriteLockSeam, withWriteLock } from "./write-lock.js";
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
@@ -738,12 +738,13 @@ export async function applyProjectBatch(
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
   const named = join(dir, "project.json");
   return whileNoWrite(dir, io, async () => {
-    let file = named;
-    try {
-      file = await io.realpath(file);
-    } catch {
-      // missing (or a dangling link): the read below says so
-    }
+    const [file, local] = await Promise.all([
+      io.realpath(named).catch(() => named), // a missing file is reported by the read below
+      io.lstat(join(dir, LOCAL_DIR)).then(
+        () => true,
+        () => false,
+      ),
+    ]);
     const run = (dry: boolean, runCtx: OperationContext) =>
       applyNow(
         file,
@@ -762,12 +763,7 @@ export async function applyProjectBatch(
     // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
     // refused or changing nothing is answered from a read without the lock (a read is whole: the
     // file is only ever renamed over), with its own ids, the write's left for the write
-    if (
-      !(await io.lstat(join(dir, LOCAL_DIR)).then(
-        () => true,
-        () => false,
-      ))
-    ) {
+    if (!local) {
       const dry = await run(true, { ...ctx, newId: createOperationContext().newId });
       if (dry !== WOULD_WRITE) return dry;
     }
@@ -779,7 +775,12 @@ export async function applyProjectBatch(
         ...o.lock,
       });
     } catch (e) {
-      if (e instanceof WriteLocked) return refuse({ key: "project.write.locked" }, e.message);
+      if (e instanceof WriteLockFailed) return diskRefusal(e.cause, "Couldn't lock project.json");
+      if (e instanceof WriteLocked)
+        return refuse(
+          { key: e.legacy ? "project.write.legacyLock" : "project.write.locked" },
+          e.message,
+        );
       throw e;
     }
   });

@@ -5,21 +5,41 @@
  * through its seam (pids, clocks); the last tests hold it from a real second process.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { CONFIRM_MS, HEARTBEAT_MS, WriteLocked, withWriteLock } from "../../src/main/write-lock.js";
+import { keepsChange, projectWriteParts } from "../../src/shared/project-write.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let dir: string;
 const lock = () => join(dir, ".kinetic", "write.lock");
+const owner = () =>
+  statSync(lock()).isDirectory() ? join(lock(), readdirSync(lock())[0] as string) : lock();
+const OTHER = { pid: 4242, token: "abcdef1234567890" };
 const putLock = (body: unknown) => {
-  mkdirSync(join(dir, ".kinetic"), { recursive: true });
-  writeFileSync(lock(), typeof body === "string" ? body : JSON.stringify(body));
+  mkdirSync(lock(), { recursive: true });
+  writeFileSync(
+    join(lock(), `${OTHER.token}.json`),
+    typeof body === "string" ? body : JSON.stringify(body),
+  );
 };
-const OTHER = { pid: 4242, token: "theirs" };
 /**
  * Real wall-clock time (as file times are) plus `offset`, and a fake monotonic clock: each poll
  * moves it on, and `onPoll` runs (another holder's heartbeat, a clock jump).
@@ -41,7 +61,7 @@ function lease(onPoll: (mono: number) => void = () => {}) {
   return c;
 }
 /** Sets the lock's mtime to `ms` (wall clock). */
-const touchLock = (ms: number) => utimesSync(lock(), ms / 1000, ms / 1000);
+const touchLock = (ms: number) => utimesSync(owner(), ms / 1000, ms / 1000);
 
 /** No real waiting: each poll moves a fake clock on. */
 function clock() {
@@ -62,15 +82,40 @@ afterEach(() => {
 });
 
 describe("withWriteLock", () => {
+  it("leaves room for reload within a ten-second edit on a 400 ms disk", async () => {
+    mkdirSync(join(dir, ".kinetic"));
+    writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const ft = fakeTimeIo();
+    let complete = false;
+    const write = applyProjectBatch(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      slowIo(ft.io, 400),
+    ).then((result) => {
+      complete = true;
+      return result;
+    });
+    try {
+      const onTime = await ft.advanceUntil(() => complete, PROJECT_WRITE_STEPS * 400);
+      const result = await ft.run(write);
+      if ("problem" in result) throw new Error(result.reason);
+      expect(existsSync(lock())).toBe(false);
+      expect(onTime).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds the lock while the write runs (pid, token, boot, start ticks) and removes it after", async () => {
-    const seen = await withWriteLock(dir, async () => JSON.parse(readFileSync(lock(), "utf8")), {
+    const seen = await withWriteLock(dir, async () => JSON.parse(readFileSync(owner(), "utf8")), {
       pid: 7,
       bootId: () => "boot-1",
       startOf: (pid) => (pid === 7 ? 555 : undefined),
     });
     expect(seen).toEqual({ pid: 7, token: expect.any(String), boot: "boot-1", ticks: 555 });
     // where neither is known (Windows, macOS): pid and token only
-    const bare = await withWriteLock(dir, async () => JSON.parse(readFileSync(lock(), "utf8")), {
+    const bare = await withWriteLock(dir, async () => JSON.parse(readFileSync(owner(), "utf8")), {
       pid: 7,
       bootId: () => undefined,
       startOf: () => undefined,
@@ -97,7 +142,7 @@ describe("withWriteLock", () => {
       sleep: async (ms) => {
         await c.sleep(ms);
         // the other write ends after three looks
-        if (++polls === 3) rmSync(lock());
+        if (++polls === 3) rmSync(lock(), { recursive: true });
       },
     });
     expect([ran, polls]).toEqual(["ran", 3]);
@@ -118,7 +163,7 @@ describe("withWriteLock", () => {
     await expect(r).rejects.toThrow("another Kinetic (process 4242) is writing this project");
     expect(ran).toBe(false);
     // the other's lock is left alone
-    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("removes a lock whose process is gone (a crash) and runs at once", async () => {
@@ -208,7 +253,7 @@ describe("withWriteLock", () => {
       ...c,
     });
     await expect(r).rejects.toThrow(WriteLocked);
-    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("a clock jump (an NTP step) never makes a live lock stale", async () => {
@@ -247,7 +292,7 @@ describe("withWriteLock", () => {
       async () => {
         await (beat as () => Promise<void>)();
         // another process judged it stale and took the name: no longer touched
-        writeFileSync(lock(), JSON.stringify(OTHER));
+        writeFileSync(owner(), JSON.stringify(OTHER));
         await (beat as () => Promise<void>)();
       },
       {
@@ -303,6 +348,70 @@ describe("withWriteLock", () => {
     expect(order).toEqual(["touched, lock held", "released, lock gone"]);
   });
 
+  it("does not reuse a heartbeat token read started before the write ended", async () => {
+    let beat!: () => Promise<void>;
+    const captured = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    await withWriteLock(
+      dir,
+      async () => {
+        void beat();
+        await captured.promise;
+        writeFileSync(owner(), JSON.stringify(OTHER));
+      },
+      {
+        every: (_interval, fn) => {
+          beat = fn;
+          return stopped.resolve;
+        },
+        io: {
+          async readFile(path) {
+            const bytes = await REAL_IO.readFile(path);
+            captured.resolve();
+            await stopped.promise;
+            return bytes;
+          },
+        },
+      },
+    );
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+  });
+
+  it("checks the token again after a slow final touch", async () => {
+    const ft = fakeTimeIo();
+    const touching = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let beat!: () => Promise<void>;
+    const run = withWriteLock(
+      dir,
+      async () => {
+        void beat();
+        await touching.promise;
+      },
+      {
+        io: ft.io,
+        every: (_ms, fn) => {
+          beat = fn;
+          return stopped.resolve;
+        },
+        touch: async () => {
+          touching.resolve();
+          await finish.promise;
+        },
+      },
+    );
+    await stopped.promise;
+    try {
+      await ft.settle();
+      writeFileSync(owner(), JSON.stringify(OTHER));
+    } finally {
+      finish.resolve();
+      await run;
+    }
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+  });
+
   it("beats never overlap: one still running is the next one", async () => {
     let beat: (() => Promise<void>) | undefined;
     let touches = 0;
@@ -347,7 +456,7 @@ describe("withWriteLock", () => {
     );
     await expect(r).rejects.toMatchObject({ name: "AbortError" });
     expect([ran, polls]).toEqual([false, 2]);
-    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("an empty lock is one being written: waited for, unless it is old", async () => {
@@ -360,12 +469,313 @@ describe("withWriteLock", () => {
     expect(existsSync(lock())).toBe(false);
   });
 
+  it("a legacy exclusive file create cannot enter while a new owner writes", async () => {
+    await withWriteLock(dir, async () => {
+      await expect(REAL_IO.writeNew(lock(), JSON.stringify(OTHER))).rejects.toMatchObject({
+        code: "EEXIST",
+      });
+      await expect(REAL_IO.unlink(lock())).rejects.toThrow();
+      expect(existsSync(owner())).toBe(true);
+    });
+  });
+
+  it("keeps a stalled holder when its boot and process start still match", async () => {
+    putLock({ ...OTHER, boot: "same", ticks: 3 });
+    touchLock(Date.now() - 60_000);
+    await expect(
+      withWriteLock(dir, async () => {}, {
+        alive: () => true,
+        bootId: () => "same",
+        startOf: () => 3,
+        ...lease(),
+      }),
+    ).rejects.toThrow(WriteLocked);
+  });
+
+  it("recovers an abandoned empty lock after the grace period", async () => {
+    mkdirSync(lock(), { recursive: true });
+    utimesSync(lock(), 1, 1);
+    await withWriteLock(dir, async () => {}, lease());
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it.each(["notes.txt", "1234567890abcdef.json"])(
+    "leaves unexpected contents at %s untouched",
+    async (name) => {
+      mkdirSync(lock(), { recursive: true });
+      const foreign = join(lock(), name);
+      writeFileSync(foreign, "notes");
+      utimesSync(foreign, 1, 1);
+      await expect(withWriteLock(dir, async () => {}, lease())).rejects.toThrow(WriteLocked);
+      expect(readFileSync(foreign, "utf8")).toBe("notes");
+    },
+  );
+
+  it("never follows a substituted lock directory during a beat or release", async () => {
+    const elsewhere = join(dir, "elsewhere");
+    let beat!: () => Promise<void>;
+    let touched = false;
+    let original = "";
+    await withWriteLock(
+      dir,
+      async () => {
+        original = owner();
+        renameSync(lock(), elsewhere);
+        symlinkSync(elsewhere, lock(), "junction");
+        await beat();
+      },
+      {
+        touch: async () => {
+          touched = true;
+        },
+        every: (_ms, fn) => {
+          beat = fn;
+          return () => {};
+        },
+      },
+    );
+    expect(touched).toBe(false);
+    expect(existsSync(original)).toBe(true);
+  });
+
+  it.each(["release", "reap"])(
+    "a delayed %s cannot unlock a live successor (#266)",
+    async (step) => {
+      // A is about to unlink a lease. B reaches that same decision and takes over first.
+      // Resume A while B holds the lock. C must still find B's lease, with no gap.
+      let successor = false;
+      let intruded = false;
+      let blockedBy: number | null = null;
+      const late = async (path: string) => {
+        await withWriteLock(
+          dir,
+          async () => {
+            successor = true;
+            await REAL_IO.unlink(path).catch(() => {});
+            await withWriteLock(
+              dir,
+              async () => {
+                intruded = true;
+              },
+              {
+                pid: 303,
+                alive: () => true,
+                waitMs: 0,
+                startOf: () => undefined,
+              },
+            ).catch((e) => {
+              if (!(e instanceof WriteLocked)) throw e;
+              blockedBy = e.holder;
+            });
+          },
+          { pid: 202, alive: () => false },
+        );
+      };
+      if (step === "reap") putLock(OTHER);
+      await withWriteLock(dir, async () => {}, {
+        pid: 101,
+        alive: () => false,
+        io: { unlink: (path) => (successor ? REAL_IO.unlink(path) : late(path)) },
+      });
+      expect(successor).toBe(true);
+      expect(intruded).toBe(false);
+      expect(blockedBy).toBe(202);
+      expect(existsSync(lock())).toBe(false);
+    },
+  );
+
+  it("reserves this process’s token before the lease is visible on disk", async () => {
+    let checked = false;
+    await withWriteLock(dir, async () => {}, {
+      io: {
+        writeNew: async (path, data) => {
+          await REAL_IO.writeNew(path, data);
+          if (path.endsWith(".gitignore")) return;
+          await expect(withWriteLock(dir, async () => {}, { waitMs: 0 })).rejects.toThrow(
+            WriteLocked,
+          );
+          checked = true;
+        },
+      },
+    });
+    expect(checked).toBe(true);
+  });
+
+  it("bounds repeated stale takeovers even when every reaping succeeds", async () => {
+    let makes = 0;
+    let tick = 0;
+    const write = withWriteLock(
+      dir,
+      async () => {
+        throw new Error("entered");
+      },
+      {
+        pid: 7,
+        alive: () => false,
+        waitMs: 1,
+        monotonic: () => tick++,
+        io: {
+          mkdir: async (path, recursive) => {
+            if (path !== lock()) return REAL_IO.mkdir(path, recursive);
+            // A different abandoned lock wins each race. Fail deterministically before an endless loop.
+            if (++makes > 3) throw new Error("attempt limit ignored");
+            putLock(OTHER);
+            await REAL_IO.mkdir(path, recursive);
+          },
+        },
+      },
+    );
+    await expect(write).rejects.toThrow(WriteLocked);
+    expect(makes).toBeLessThanOrEqual(2);
+  });
+
+  it("a delayed claimant cannot enter a replacement directory", async () => {
+    let attempted = false;
+    let inside = false;
+    let ran = false;
+    await expect(
+      withWriteLock(
+        dir,
+        async () => {
+          ran = true;
+        },
+        {
+          waitMs: 0,
+          pid: 7,
+          alive: (pid) => pid === OTHER.pid,
+          io: {
+            writeNew: async (path, data) => {
+              if (path.endsWith(".gitignore")) return REAL_IO.writeNew(path, data);
+              attempted = true;
+              // Recovery took an empty directory before the paused creator wrote its lease.
+              await REAL_IO.rmdir(lock());
+              await REAL_IO.mkdir(lock(), false);
+              await REAL_IO.writeNew(
+                join(lock(), "1234567890abcdef.json"),
+                JSON.stringify({ ...OTHER, token: "1234567890abcdef" }),
+              );
+              await REAL_IO.writeNew(path, data);
+              inside = true;
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow(WriteLocked);
+    expect([attempted, inside, ran]).toEqual([true, true, false]);
+    expect(readdirSync(lock())).toEqual(["1234567890abcdef.json"]);
+  });
+
   it("never removes a lock that isn't its own when it ends", async () => {
     await withWriteLock(dir, async () => {
       // another process judged ours stale and took the name meanwhile
-      writeFileSync(lock(), JSON.stringify(OTHER));
+      writeFileSync(owner(), JSON.stringify(OTHER));
     });
-    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+  });
+
+  it.each(["read", "close"])("releases its owner file if the claim fails at %s", async (step) => {
+    const error = Object.assign(new Error("claim failed"), { code: "EIO" });
+    await expect(
+      withWriteLock(dir, async () => {}, {
+        io: {
+          writeNew: async (path, bytes) => {
+            await REAL_IO.writeNew(path, bytes);
+            if (step === "close" && !path.endsWith(".gitignore")) throw error;
+          },
+          readdir: async () => {
+            throw error;
+          },
+        },
+      }),
+    ).rejects.toThrow("claim failed");
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it.each(["EROFS", "EACCES", "EPERM"])(
+    "reports a read-only lock folder without starting a write (%s)",
+    async (code) => {
+      mkdirSync(join(dir, ".kinetic"));
+      const text = JSON.stringify(exampleProject());
+      writeFileSync(join(dir, "project.json"), text);
+      const r = await applyProjectBatch(
+        dir,
+        [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+        {
+          mkdir: async () => {
+            throw Object.assign(new Error(code), { code });
+          },
+        },
+      );
+      expect(r).toMatchObject({
+        problem: {
+          key: code === "EROFS" ? "project.write.readOnlyDisk" : "project.write.readOnly",
+        },
+        code,
+      });
+      expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(text);
+    },
+  );
+
+  it("a failed ignore-file write never opens an unguarded window for another claimant", async () => {
+    mkdirSync(join(dir, ".kinetic"));
+    let ran = false;
+    await expect(
+      withWriteLock(
+        dir,
+        async () => {
+          ran = true;
+        },
+        {
+          io: {
+            writeNew: async () => {
+              throw Object.assign(new Error("denied"), { code: "EACCES" });
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow();
+    expect(ran).toBe(false);
+  });
+
+  it("cannot bypass an existing lock when creating the local ignore file fails", async () => {
+    putLock(OTHER);
+    let ran = false;
+    await expect(
+      withWriteLock(
+        dir,
+        async () => {
+          ran = true;
+        },
+        {
+          waitMs: 0,
+          io: {
+            writeNew: async () => {
+              throw new Error("busy");
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow(WriteLocked);
+    expect(ran).toBe(false);
+  });
+
+  it("refuses a write when a local setup error also leaves the lock unreadable", async () => {
+    putLock(OTHER);
+    const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+    await expect(
+      withWriteLock(dir, async () => "ran", {
+        io: {
+          writeNew: async () => {
+            throw denied;
+          },
+          lstat: async (path) => {
+            if (path === lock()) throw denied;
+            return REAL_IO.lstat(path);
+          },
+        },
+      }),
+    ).rejects.toThrow(WriteLocked);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("with no .kinetic folder to make (a file in its place), the write runs without a lock", async () => {
@@ -383,14 +793,19 @@ describe("two processes writing one project", () => {
   });
 
   /** A second process that takes the lock as a Kinetic write does and holds it for `ms`. */
-  async function holdFromAnotherProcess(ms: number): Promise<void> {
+  async function holdFromAnotherProcess(ms: number, legacy = false): Promise<void> {
     mkdirSync(join(dir, ".kinetic"), { recursive: true });
     const script = `
       const fs = require("node:fs");
-      const body = JSON.stringify({ pid: process.pid, token: "child" });
-      fs.writeFileSync(${JSON.stringify(lock())}, body, { flag: "wx" });
+      const lock = ${JSON.stringify(lock())};
+      const legacy = ${legacy};
+      const token = "abcdef1234567890";
+      const body = JSON.stringify({ pid: process.pid, token });
+      const path = legacy ? lock : require("node:path").join(lock, token + ".json");
+      if (!legacy) fs.mkdirSync(lock);
+      fs.writeFileSync(path, body, { flag: "wx" });
       process.stdout.write("held\\n");
-      setTimeout(() => { fs.unlinkSync(${JSON.stringify(lock())}); process.exit(0); }, ${ms});
+      setTimeout(() => { fs.unlinkSync(path); if (!legacy) fs.rmdirSync(lock); process.exit(0); }, ${ms});
     `;
     const c = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "inherit"] });
     child = c;
@@ -404,31 +819,57 @@ describe("two processes writing one project", () => {
   const boxFrom = () =>
     JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).tracks[1].clips[1].from;
 
-  it("a write waits while another process writes, then lands", async () => {
+  it.each([false, true])(
+    "a write waits while another process writes, then lands (legacy: %s)",
+    async (legacy) => {
+      writeFileSync(join(dir, "project.json"), TEXT);
+      await holdFromAnotherProcess(300, legacy);
+      /** Who held the lock each time the write read project.json. */
+      const holders: string[] = [];
+      const r = await applyProjectBatch(
+        dir,
+        move,
+        {
+          readFile: async (path) => {
+            if (path.endsWith("project.json"))
+              holders.push(JSON.parse(readFileSync(owner(), "utf8")).token);
+            return readFileSync(path);
+          },
+        },
+        undefined,
+        undefined,
+        createOperationContext(),
+      );
+      expect("problem" in r).toBe(false);
+      // never read while the other process held it: only under its own lock
+      expect(holders.length).toBeGreaterThan(0);
+      expect(holders).not.toContain("abcdef1234567890");
+      expect(boxFrom()).toBe(150);
+      expect(existsSync(lock())).toBe(false);
+    },
+  );
+
+  it("a stale legacy file is preserved with recovery advice and a retryable save", async () => {
     writeFileSync(join(dir, "project.json"), TEXT);
-    await holdFromAnotherProcess(300);
-    /** Who held the lock each time the write read project.json. */
-    const holders: string[] = [];
+    mkdirSync(join(dir, ".kinetic"));
+    const bytes = JSON.stringify(OTHER);
+    writeFileSync(lock(), bytes);
     const r = await applyProjectBatch(
       dir,
       move,
-      {
-        readFile: async (path) => {
-          if (path.endsWith("project.json"))
-            holders.push(JSON.parse(readFileSync(lock(), "utf8")).token);
-          return readFileSync(path);
-        },
-      },
+      {},
       undefined,
       undefined,
       createOperationContext(),
+      undefined,
+      { lock: { alive: () => false, waitMs: 0 } },
     );
-    expect("problem" in r).toBe(false);
-    // never read while the other process held it: only under its own lock
-    expect(holders.length).toBeGreaterThan(0);
-    expect(holders).not.toContain("child");
-    expect(boxFrom()).toBe(150);
-    expect(existsSync(lock())).toBe(false);
+    if (!("problem" in r)) throw new Error("wrote over a legacy lock");
+    expect(r.problem.key).toBe("project.write.legacyLock");
+    expect(keepsChange(r.problem)).toBe(true);
+    expect(projectWriteParts(r.problem).fix).toContain(".kinetic/write.lock");
+    expect(readFileSync(lock(), "utf8")).toBe(bytes);
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(TEXT);
   });
 
   it("a write refuses as locked when the other process holds on, and writes nothing", async () => {

@@ -512,19 +512,16 @@ export async function replaceIfUnchanged<R>(
   failed: (step: ReplaceStep, e: unknown) => R,
   first?: () => Promise<R | null>,
 ): Promise<"written" | "changed" | R> {
-  let mode: number;
-  try {
-    mode = (await io.stat(file)).mode & 0o777;
-    await io.access(file, constants.W_OK);
-  } catch (e) {
-    return failed("check", e);
-  }
-  try {
-    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
-    await io.access(dirname(file), constants.W_OK);
-  } catch (e) {
-    return failed("checkFolder", e);
-  }
+  // Independent checks, reported in the same order even if the folder check finishes first.
+  const [info, writable, parent] = await Promise.allSettled([
+    io.stat(file),
+    io.access(file, constants.W_OK),
+    io.access(dirname(file), constants.W_OK),
+  ]);
+  if (info.status === "rejected") return failed("check", info.reason);
+  if (writable.status === "rejected") return failed("check", writable.reason);
+  if (parent.status === "rejected") return failed("checkFolder", parent.reason);
+  const mode = info.value.mode & 0o777;
   const stop = await first?.();
   if (stop) return stop;
   // unique per write, so two writes never share a temp file

@@ -4,10 +4,10 @@
  * Every write of project.json (the app's and `kinetic apply`'s: both go through
  * `applyProjectBatch`) reads the file, makes the change and renames a new file over it. Within one
  * process `whileNoWrite` keeps those one at a time; between two processes nothing did, so one
- * rename could silently replace the other's change. Each write now holds this file from its read
+ * rename could silently replace the other's change. Each write now holds this lock from its read
  * through its rename.
  *
- * The lock is a file created exclusively (`writeNew`: it fails when the name is taken), holding
+ * The lock is a directory made exclusively. Its sole file, `<token>.json`, holds
  * `{ pid, token }` and, on Linux, `boot` (the kernel's boot id) and `ticks` (the process's start,
  * in raw clock ticks since that boot, from `/proc`): a random token, so only its owner removes
  * it, and the facts that tell a reused pid apart without a clock. It is a lease: its holder
@@ -16,8 +16,8 @@
  * A lock is stale, and removed, when:
  * - its process is gone, or it is this process's own but not held (a crash, and the pid came back);
  * - (Linux) it is from another boot, or the process with its pid started at other ticks (reused);
- * - (everywhere, Windows included, where pids come back soon) it has not been touched for
- *   `LEASE_MS`, or not since before the system started (`os.uptime`), whatever its pid.
+ * - without proof of a matching process start (Windows included, where pids come back soon),
+ *   it has not been touched for `LEASE_MS`, or not since before the system started (`os.uptime`).
  * The last rule reads wall-clock times, which jump (an NTP step, a clock set by hand), so it also
  * needs the lock to have stayed exactly as it was (bytes and mtime) for `CONFIRM_MS` of this
  * process's monotonic clock while it watched: a live holder touches it within that, after any
@@ -30,13 +30,13 @@
  * The lock is between the processes of one computer: two computers writing one project in a
  * shared network folder are not kept apart (pids, boots and clocks are each computer's own).
  *
- * Removing a stale lock reads it again just before and removes it only when it still holds the
- * same bytes. (Another process taking the name in the instant between that read and the removal
- * can still lose its lock: no portable call removes a file only if it is still the one read. It
- * needs a crash first, and a second writer at that same instant.)
+ * A release or stale takeover unlinks only its token's file, then removes the empty directory.
+ * A delayed unlink cannot delete a successor's file, and rmdir cannot remove a populated lock.
+ * A legacy file has no owner-specific path. Wait for a live one. A stale legacy file must
+ * be moved aside by the user because another old client might reclaim it before unlink.
  *
- * When `.kinetic` can't be made (a file or a link in its place, a read-only folder) there is no
- * lock to take: the write goes on as before, and refuses for its own reasons.
+ * A file or link in place of `.kinetic` cannot hold a lock. Other setup failures refuse the
+ * write: another process may be able to take the lock even if this one cannot.
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -45,7 +45,7 @@ import { uptime as osUptime } from "node:os";
 import { join } from "node:path";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
-import { ensureLocalFolder, LOCAL_DIR } from "./project-local.js";
+import { ensureLocalFolder, kindOf, LOCAL_DIR } from "./project-local.js";
 
 export const WRITE_LOCK = "write.lock";
 /** How long a write waits for another Kinetic's write before it is refused. */
@@ -101,12 +101,24 @@ export interface WriteLockSeam {
 
 /** Another Kinetic held the lock through the whole wait. */
 export class WriteLocked extends Error {
-  constructor(readonly holder: number | null) {
+  constructor(
+    readonly holder: number | null,
+    readonly legacy = false,
+  ) {
     super(
-      holder === null
-        ? "another Kinetic is writing this project"
-        : `another Kinetic (process ${holder}) is writing this project`,
+      legacy
+        ? "An older Kinetic left a write lock. Stop other writes and move .kinetic/write.lock aside before retrying."
+        : holder === null
+          ? "another Kinetic is writing this project"
+          : `another Kinetic (process ${holder}) is writing this project`,
     );
+  }
+}
+
+/** Failure of the lock setup itself, distinct from errors thrown by the protected write. */
+export class WriteLockFailed extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
   }
 }
 
@@ -178,18 +190,32 @@ export async function withWriteLock<T>(
   if (signal?.aborted) throw aborted(signal);
   const folder = join(projectDir, LOCAL_DIR);
   const path = join(folder, WRITE_LOCK);
+  const setupFailed = async (error: unknown) => {
+    // A failed .gitignore write does not prove the lock is absent. Do not open a
+    // second writer when we cannot tell whether another Kinetic owns the project.
+    const unknown = () => {
+      throw new WriteLocked(null);
+    };
+    const kind = await kindOf(io, folder).catch(unknown);
+    if (kind === "dir" && (await kindOf(io, path).catch(unknown)) !== "missing")
+      throw new WriteLocked(null);
+    if (kind === "link" || kind === "file") return fn();
+    throw new WriteLockFailed(error);
+  };
   try {
     await ensureLocalFolder(io, folder);
-  } catch {
-    return fn(); // no lock can be taken here; the write refuses for its own reasons
+  } catch (e) {
+    return setupFailed(e);
   }
-  const token = randomBytes(8).toString("hex");
   const boot = (o.bootId ?? linuxBootId)();
   const ticks = startOf(pid);
-  const body: LockBody = { pid, token };
-  if (boot !== undefined) body.boot = boot;
-  if (ticks !== undefined) body.ticks = ticks;
-  const mine = JSON.stringify(body);
+  const plainDirectory = async () => {
+    const [local, lock] = await Promise.allSettled([io.lstat(folder), io.lstat(path)]);
+    if (local.status === "rejected") throw local.reason;
+    if (!local.value.isDirectory()) return false;
+    if (lock.status === "rejected") throw lock.reason;
+    return lock.value.isDirectory();
+  };
 
   /** The lock as last seen (bytes and mtime) and since when, on the monotonic clock. */
   let seen: { key: string; since: number } | undefined;
@@ -201,8 +227,8 @@ export async function withWriteLock<T>(
   };
 
   /** Whether the lock read as `bytes` is left over. */
-  const stale = async (bytes: Buffer): Promise<boolean> => {
-    const mtime = (await io.stat(path)).mtimeMs;
+  const stale = async (file: string, bytes: Buffer): Promise<boolean> => {
+    const mtime = (await io.stat(file)).mtimeMs;
     const age = now() - mtime;
     const b = bodyOf(bytes);
     if (b === null) return age > EMPTY_LOCK_GRACE_MS && unchanged(bytes, mtime);
@@ -211,65 +237,146 @@ export async function withWriteLock<T>(
     if (b.boot !== undefined && boot !== undefined) {
       if (b.boot !== boot) return true;
       const start = b.ticks === undefined ? undefined : startOf(b.pid);
-      if (start !== undefined && start !== b.ticks) return true; // the pid was reused
+      if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
     }
-    // not touched for the lease, or not since the system started: whatever its pid
+    // not touched for the lease, or not since the system started
     const untouched = age > leaseMs || mtime < now() - uptime() * 1000 - 1000;
     return untouched && unchanged(bytes, mtime);
   };
 
   const deadline = monotonic() + (o.waitMs ?? WAIT_MS);
   let holder: number | null = null;
-  for (;;) {
-    if (signal?.aborted) throw aborted(signal);
+  // A late rmdir can at worst take a new, still-empty directory. If we wrote our
+  // token into a replacement, never enter while anyone else's token is present.
+  let stopping = false;
+  const claim = async () => {
     try {
-      await io.writeNew(path, mine);
-      break;
+      await io.mkdir(path, false);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fn(); // as for the folder
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
+      throw e;
     }
+    const token = randomBytes(8).toString("hex");
+    const name = `${token}.json`;
+    const owner = join(path, name);
+    let verifiedAtStop = false;
+    const mine = async () => {
+      if (!(await plainDirectory()) || !(await io.lstat(owner)).isFile()) return false;
+      // Only a token read begun after the write ended can authorize release.
+      const final = stopping;
+      const owned = bodyOf(await io.readFile(owner))?.token === token;
+      if (final && owned) verifiedAtStop = true;
+      return owned;
+    };
+    const release = async () => {
+      try {
+        if (verifiedAtStop || (await mine())) {
+          await io.unlink(owner);
+          await io.rmdir(path);
+        }
+      } catch {
+        // Gone already or unreadable. A later write judges the lease.
+      } finally {
+        held.delete(token);
+      }
+    };
+    held.add(token);
     try {
+      if (!(await plainDirectory())) throw new WriteLocked(null);
+      await io.writeNew(owner, JSON.stringify({ pid, token, boot, ticks }));
+      const names = await io.readdir(path);
+      if (names.length === 1 && names[0] === name)
+        return {
+          release,
+          beat: async () => {
+            if ((await mine()) && !stopping) await touch(owner, now());
+          },
+        };
+    } catch (e) {
+      // A close error can follow a fully written token. Verify it before cleanup.
+      await release();
+      await io.rmdir(path).catch(() => {});
+      throw e;
+    }
+    await release();
+  };
+
+  // Return true to retry immediately. A foreign entry is never removed.
+  const reap = async (): Promise<boolean> => {
+    const st = await io.lstat(path);
+    if (st.isSymbolicLink() || !(await io.lstat(folder)).isDirectory()) return false;
+    if (st.isFile()) {
       const bytes = await io.readFile(path);
       holder = bodyOf(bytes)?.pid ?? null;
-      if (await stale(bytes)) {
-        // still the same left-over lock: remove it and try again at once
-        if ((await io.readFile(path)).equals(bytes)) await io.unlink(path);
+      if (await stale(path, bytes)) throw new WriteLocked(holder, true);
+      return false;
+    }
+    if (!st.isDirectory()) return false;
+    const names = await io.readdir(path);
+    if (names.length === 0) {
+      if (!(await stale(path, Buffer.alloc(0)))) return false;
+    } else {
+      const entry = names[0];
+      if (!entry || !/^[0-9a-f]{16}\.json$/.test(entry)) return false;
+      const file = join(path, entry);
+      if (!(await io.lstat(file)).isFile()) return false;
+      const bytes = await io.readFile(file);
+      const b = bodyOf(bytes);
+      if (bytes.length && (!b || entry !== `${b.token}.json`)) return false;
+      holder = b?.pid ?? null;
+      if (!(await stale(file, bytes))) return false;
+      if (!(await plainDirectory())) return false;
+      if (!(await io.readFile(file)).equals(bytes) || !(await stale(file, bytes))) return false;
+      await io.unlink(file);
+    }
+    await io.rmdir(path);
+    return true;
+  };
+
+  let lease: Awaited<ReturnType<typeof claim>>;
+  let reclaimed = false;
+  for (;;) {
+    if (signal?.aborted) throw aborted(signal);
+    holder = null;
+    try {
+      lease = await claim();
+      if (lease) break;
+      if (await reap()) {
+        // Give even a zero-wait caller one immediate try after freeing a stale lock.
+        if (reclaimed && monotonic() >= deadline) throw new WriteLocked(holder);
+        reclaimed = true;
         continue;
       }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // released meanwhile
-      throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR") {
+        if (monotonic() < deadline) continue;
+        throw new WriteLocked(holder);
+      }
+      if (code === "EROFS" || code === "EACCES" || code === "EPERM") return setupFailed(e);
+      if (e instanceof WriteLocked) throw e;
+      if (code !== "EBUSY" && code !== "ENOTEMPTY") throw new WriteLockFailed(e);
     }
     if (monotonic() >= deadline) throw new WriteLocked(holder);
     await sleep(o.pollMs ?? POLL_MS);
   }
-  held.add(token);
-  // the lease: touched while held, only while it is still this write's. One beat at a time (one
-  // still running is the next one), and the release waits for it: a touch after the release
-  // would land on the name when it may be another write's
+  // Wait for the last heartbeat before release, including slow touches.
+  const { beat, release } = lease;
   let beating: Promise<void> | null = null;
-  const beat = (): Promise<void> => {
-    beating ??= io
-      .readFile(path)
-      .then((bytes) => (bodyOf(bytes)?.token === token ? touch(path, now()) : undefined))
+  const stop = every(HEARTBEAT_MS, () => {
+    beating ??= beat()
       .catch(() => {})
       .finally(() => {
         beating = null;
       });
     return beating;
-  };
-  const stop = every(HEARTBEAT_MS, beat);
+  });
   try {
     return await fn();
   } finally {
+    stopping = true;
     stop();
     await beating;
-    held.delete(token);
-    try {
-      const b = bodyOf(await io.readFile(path));
-      if (b?.token === token) await io.unlink(path);
-    } catch {
-      // gone already, or unreadable: a later write judges it
-    }
+    await release();
   }
 }

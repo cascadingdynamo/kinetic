@@ -1,7 +1,39 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: the History panel (ui/panels/history/). Merged with the other areas in ./index.ts. */
+/** English strings, area: Undo and Redo commands and the History panel (ui/panels/history/). Merged with the other areas in ./index.ts. */
 export const history = {
+  // The Edit menu (plan Task 10)
+  "command.app.undo": {
+    text: "Undo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Z): takes back the last change to the project.",
+  },
+  "command.app.redo": {
+    text: "Redo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
+  },
+  // Settings' own undo, in the Settings window (plan Task 6)
+  "command.settings.undo": {
+    text: "Undo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Z in the Settings window): takes back the last setting change made in Settings.",
+  },
+  "command.settings.redo": {
+    text: "Redo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Shift+Z in the Settings window): puts back the last setting change Undo took back.",
+  },
+  "command.history.undoOthers": {
+    text: "Undo Agent Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Z): takes back the last change by an AI agent to the project. Saves of project.json by other programs count as agents' changes here. Plain Undo (Ctrl+Z) takes back only the user's own changes.",
+  },
+  "command.history.redoOthers": {
+    text: "Redo Agent Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's change (or another program's save) that 'Undo Agent Change' took back again.",
+  },
   "history.snapshot.restore": {
     text: "Restore Snapshot",
     slot: "label",

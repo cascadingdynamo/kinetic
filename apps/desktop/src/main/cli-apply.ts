@@ -82,6 +82,8 @@ function fixFor(key: string, dir: string): string | undefined {
       return `Run \`kinetic validate ${dir}\` to see what is wrong with project.json, fix it, then apply again.`;
     case "project.readOnly.newer":
       return "The project is from a newer Kinetic: update Kinetic to change it.";
+    case "project.write.legacyLock":
+      return "Stop all other Kinetic writes, move .kinetic/write.lock aside, then apply again.";
     case "project.write.locked":
       return "Apply again once the other Kinetic has finished writing.";
     case "project.write.changedOutside":
