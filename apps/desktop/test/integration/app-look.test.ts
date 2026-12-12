@@ -399,6 +399,11 @@ describe("kit behaviour", () => {
       a.ui(
         `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label:not(.k-scrubber-label--under):not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
       ) as Promise<string>;
+    // The showcase wraps differently with each platform's fonts and file tabs.
+    // Give the 15-second ruler enough room for marks every one or two seconds,
+    // including the bracket at second two and unobstructed labels beyond it.
+    await a.ui(`(document.querySelector('[data-kit-scrubbers]').style.flex = '0 0 960px', true)`);
+    await a.settle();
     const before = [await hidden(), await shown()];
     expect(before[0]).not.toBe(""); // something is hidden under a bracket
     expect(before[1]).not.toBe(""); // and something is shown

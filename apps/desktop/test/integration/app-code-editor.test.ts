@@ -18,12 +18,16 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CODE_TAB_POSITION_ID } from "../../src/shared/settings/core.js";
 import { GRACE_MS } from "../../src/ui/checks/grace.js";
+import { SAVE_PAUSE_MS } from "../../src/ui/code/view/index.js";
 import { copyExample } from "../helpers/example.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
+  INPUT_WAIT_MS,
   launchApp,
   press,
+  slowWritesMs,
   typeText,
   type WindowDriver,
 } from "./app-harness.js";
@@ -31,6 +35,17 @@ import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { previewCanvas, previewPixel } from "./preview-pixel.js";
+
+// The slow-disk lane delays each file step. A code change checks the path and hash,
+// writes, then reloads the file. A merge can also retry a refused write.
+const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+const fileTest = (writes: number) => ({
+  timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(writes, slow),
+});
+const fileWait = (label: string, writes = 1) => ({
+  label,
+  timeoutMs: INPUT_WAIT_MS + slowWritesMs(writes, slow),
+});
 
 const TITLE = "components/TitleSlam.ts";
 const KEY = "code-editor";
@@ -116,12 +131,29 @@ async function settledText(a: AppHarness, proj: string, file: string): Promise<s
 /** Waits for the typing in the shown file to be saved: Saving (the pause), then Saved. */
 async function saved(s: WindowDriver): Promise<void> {
   await s.waitFor(`${SAVE} === "saving"`, { label: "saving shown" });
-  await s.waitFor(`${SAVE} === "saved"`, { label: "saved shown" });
+  await s.waitFor(`${SAVE} === "saved"`, fileWait("saved shown"));
 }
 const pastPageTimers = async (a: AppHarness, ms: number) => {
   await a.ui(`window.__past = false; setTimeout(() => { window.__past = true; }, ${ms}); true`);
   await a.waitFor("window.__past === true", { timeoutMs: 5000 });
 };
+/** Hold a page timer until released so the test can observe what precedes the pause,
+ * independently of how long main takes to write. The code view uses the main page's timers. */
+async function holdTimer(app: AppHarness, delay: number) {
+  await app.ui(`(() => {
+    const timer = window.setTimeout;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    window.setTimeout = function (fn, ms, ...args) {
+      if (ms !== ${delay}) return timer(fn, ms, ...args);
+      return timer(() => gate.then(() => fn(...args)), ms);
+    };
+    window.__restoreTimer = () => { window.setTimeout = timer; release(); delete window.__restoreTimer; };
+    return 0;
+  })()`);
+  return () => app.ui("(window.__restoreTimer(), 0)");
+}
+
 const shoot = async (s: WindowDriver, name: string) => {
   if (SHOTS) writeFileSync(join(SHOTS, `${name}.png`), await s.capture());
 };
@@ -172,7 +204,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     // dirty until the pause: the tab's dot and the status bar's Saving
     await s.waitFor(`${SAVE} === "saving"`, { label: "saving shown" });
     await shoot(s, "dirty-tab");
-    await s.waitFor(`${SAVE} === "saved"`, { label: "saved shown" });
+    await s.waitFor(`${SAVE} === "saved"`, fileWait("saved shown"));
     expect(await settledText(app, proj, TITLE)).toBe(`// a ${original}`);
     // one write (entries of one file join within 10 s, so the writes are counted themselves)
     expect(await app.ui("window.__codeWrites")).toEqual([`write:${TITLE}`]);
@@ -191,14 +223,21 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     press(s, "End", ["control"]);
     await s.settle();
     const was = await settledText(app, proj, TITLE);
+    await app.ui(COUNT_WRITES);
     await s.ime({ compose: "か" });
     await s.ime({ compose: "かん" });
-    await s.settle();
-    await pastPageTimers(app, 900);
-    expect(await settledText(app, proj, TITLE)).toBe(was);
+    // settle() and whenSettled() send a marker key to the main window. Keep input
+    // with the editor throughout the composition, including while the pause passes.
+    await s.waitFor(`${VIEW}.compositionStarted && ${DOC}.endsWith("かん")`, {
+      label: "composing",
+    });
+    await pastPageTimers(app, SAVE_PAUSE_MS);
+    expect(await s.ui(`${VIEW}.compositionStarted`)).toBe(true);
+    expect(await app.ui("window.__codeWrites")).toEqual([]);
     await s.ime({ commit: "漢" });
     await saved(s);
     expect(await settledText(app, proj, TITLE)).toBe(`${was}漢`);
+    expect(await app.ui("window.__codeWrites")).toEqual([`write:${TITLE}`]);
   });
 
   it("Undo outside the code shows the file's earlier text in place, the cursor kept", async () => {
@@ -215,7 +254,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     const mid = (await s.ui(HEAD)) as number;
     const after = (await s.ui(`${DOC}.slice(${mid})`)) as string;
     await undoFromTab(s);
-    await s.waitFor(`!${DOC}.startsWith("zz")`, { label: "the undone text shown" });
+    await s.waitFor(`!${DOC}.startsWith("zz")`, fileWait("the undone text shown", 2));
     // the same text after the cursor: it kept its place (the undo may take more than the zz:
     // saves of one file within 10 s join one entry)
     expect(await s.ui(`${DOC}.slice(${HEAD}, ${HEAD} + 200)`)).toBe(after.slice(0, 200));
@@ -224,7 +263,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     expect((await settledText(app, proj, TITLE))?.startsWith("zz")).toBe(false);
   });
 
-  it("New, Rename and Delete are one entry each, and each undoes", async () => {
+  it("New, Rename and Delete are one entry each, and each undoes", fileTest(6), async () => {
     const NEW = "components/Fresh.ts";
     const MOVED = "components/Moved.ts";
     // New Code File…: the name field starts in components/
@@ -232,7 +271,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
     typeText(s, "Fresh.ts");
     press(s, "Enter");
-    await s.waitFor(`!document.querySelector("[data-name-dialog]")`, { label: "dialog closed" });
+    await s.waitFor(`!document.querySelector("[data-name-dialog]")`, fileWait("dialog closed"));
     expect(await settledText(app, proj, NEW)).toBe("");
     // Rename Code File…: its path, all of it typed over
     await run(app, "codeEditor.renameFile");
@@ -255,7 +294,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     expect(await settledText(app, proj, NEW)).toBe("");
     expect(onDisk(proj, MOVED)).toBeNull();
     press(s, "Enter");
-    await s.waitFor(`!document.querySelector("[data-name-dialog]")`, { label: "dialog closed" });
+    await s.waitFor(`!document.querySelector("[data-name-dialog]")`, fileWait("dialog closed"));
     expect(await settledText(app, proj, MOVED)).toBe("");
     expect(await settledText(app, proj, NEW)).toBeNull();
     await run(app, "codeEditor.deleteFile");
@@ -519,19 +558,20 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
   it("blur saves the typing at once, before the pause", async () => {
     await s.ui(`(${VIEW}.focus(), 0)`);
     press(s, "End", ["control"]);
-    typeText(s, "//b");
-    await s.waitFor(`${DOC}.endsWith("//b")`, { label: "typed" });
     await app.ui(COUNT_WRITES);
-    // the keyboard leaves the code (to the tab strip): the save goes at once, not after the
-    // 500 ms pause
-    await s.ui(
-      `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
-    );
-    await app.waitFor("window.__codeWrites.length === 1", {
-      label: "written on blur",
-      timeoutMs: 450,
-    });
-    await s.waitFor(`${SAVE} === "saved"`, { label: "saved shown" });
+    const release = await holdTimer(app, SAVE_PAUSE_MS);
+    try {
+      typeText(s, "//b");
+      await s.waitFor(`${DOC}.endsWith("//b")`, { label: "typed" });
+      expect(await app.ui("window.__codeWrites")).toEqual([]);
+      await s.ui(
+        `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
+      );
+      await app.waitFor("window.__codeWrites.length === 1", fileWait("written on blur"));
+      await s.waitFor(`${SAVE} === "saved"`, fileWait("saved shown"));
+    } finally {
+      await release();
+    }
   });
 
   it("closing the window saves typing it hadn't saved yet", async () => {
@@ -543,7 +583,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     typeText(s, "//q");
     await s.waitFor(`${DOC}.endsWith("//q")`, { label: "typed" });
     await s.closeWindow();
-    await app.waitFor(`!${OPEN}`, { label: "closed" });
+    await app.waitFor(`!${OPEN}`, fileWait("closed"));
     expect((await settledText(app, proj, `components/${name}`))?.endsWith("//q")).toBe(true);
   });
 });
@@ -570,6 +610,7 @@ ${source.slice(0, draw)}  draw: paint,
 describe.skipIf(!realExtraWindows())("Code Editor rendering", () => {
   it.each(editingSizes)(
     "M3 acceptance $title: a saved code edit redraws Preview and Undo restores pixels and bytes",
+    fileTest(3),
     async ({ size }) => {
       const proj = project([]);
       const original = paintTitle(proj);
@@ -599,14 +640,15 @@ describe.skipIf(!realExtraWindows())("Code Editor rendering", () => {
         expect(await settledText(app, proj, TITLE)).toBe(changed);
         await app.waitFor(
           `${previewCanvas}?.dataset.shown === "0" && ${pixel}.join() === "0,0,255,255"`,
-          { label: "the compiled title is blue" },
+          fileWait("the compiled title is blue"),
         );
         await undoFromTab(s);
-        await s.waitFor(`${DOC} === ${JSON.stringify(original)}`, {
-          label: "Undo restores the code",
-        });
+        await s.waitFor(
+          `${DOC} === ${JSON.stringify(original)}`,
+          fileWait("Undo restores the code", 2),
+        );
         expect(await settledText(app, proj, TITLE)).toBe(original);
-        await app.waitFor(red, { label: "Undo restores the red title" });
+        await app.waitFor(red, fileWait("Undo restores the red title"));
       } finally {
         await app.quit();
       }
@@ -627,95 +669,90 @@ describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
     original = paintTitle(proj);
   });
 
-  it("holds typed errors, marks both views, keeps drawing the last build and clears each fix", async () => {
-    app = await launchApp({ size: [1280, 800], folder: proj });
-    const store = "window.__kineticPreview.store.getState()";
-    const canvas = previewCanvas;
-    const pixel = previewPixel(0, 0);
-    await app.waitFor(`${canvas}?.dataset.shown === "0"`, { label: "title drawn" });
-    expect(await app.ui(pixel)).toEqual([255, 0, 0, 255]);
-    await run(app, "window.show.code");
-    const s = await openEditor(app);
-    const viewer =
-      'document.querySelector(".code-viewer .cm-content")?.cmTile?.root?.view?.state.doc.toString()';
-    const marker = (host: string) =>
-      `document.querySelector("${host} .cm-lineNumbers .cm-codeError")`;
-    const editorMark = marker("[data-code-editor]");
-    const viewerMark = marker(".code-viewer");
-    const build = 'document.querySelector("[data-check=component-build] button.k-check-row")';
-    const thrown =
-      'document.querySelector("[data-check-group=title] [data-check=draw-threw] button.k-check-row")';
-    const count = "window.__kineticTest.api.checks.counts().errors";
-    const check = async (row: string, line: number, where: string) => {
-      await app.waitFor(`!!${row} && ${viewerMark}?.textContent === "${line}"`, {
-        label: `Live Checks and viewer at ${where}`,
-      });
-      await s.waitFor(`${editorMark}?.textContent === "${line}"`, { label: `editor line ${line}` });
-      const message = (await s.ui(`${editorMark}.title`)) as string;
-      expect(message).toBeTruthy();
-      expect(await app.ui(`${viewerMark}.title`)).toBe(message);
-      const name = await app.ui(`${row}.getAttribute("aria-label")`);
-      expect(name).toContain("Error");
-      expect(name).toContain(message);
-      expect(name).toContain(where);
-    };
-    const cleared = async (row: string) => {
-      await app.waitFor(
-        `${count} === 0 && !${row} && !${viewerMark} && ${viewer} === ${JSON.stringify(original)}`,
-        {
-          label: "Live Checks and the corrected viewer clear",
-        },
-      );
-      await s.waitFor(
-        `!${editorMark} && ${SAVE} === "saved" && ${DOC} === ${JSON.stringify(original)}`,
-        {
-          label: "the corrected editor clear",
-        },
-      );
-    };
-
-    // Gate the grace callback in the main realm. A slow save/build can take longer
-    // than the pause, so never race the timer to inspect the counted-but-quiet state.
-    await app.ui(`(() => {
-      const timer = window.setTimeout;
-      const gate = new Promise(resolve => { window.__releaseGrace = resolve; });
-      window.setTimeout = function (fn, ms, ...args) {
-        if (ms !== ${GRACE_MS}) return timer(fn, ms, ...args);
-        return timer(() => gate.then(() => fn(...args)), ms);
+  it(
+    "holds typed errors, marks both views, keeps drawing the last build and clears each fix",
+    fileTest(4),
+    async () => {
+      app = await launchApp({ size: [1280, 800], folder: proj });
+      const store = "window.__kineticPreview.store.getState()";
+      const canvas = previewCanvas;
+      const pixel = previewPixel(0, 0);
+      await app.waitFor(`${canvas}?.dataset.shown === "0"`, { label: "title drawn" });
+      expect(await app.ui(pixel)).toEqual([255, 0, 0, 255]);
+      await run(app, "window.show.code");
+      const s = await openEditor(app);
+      const viewer =
+        'document.querySelector(".code-viewer .cm-content")?.cmTile?.root?.view?.state.doc.toString()';
+      const marker = (host: string) =>
+        `document.querySelector("${host} .cm-lineNumbers .cm-codeError")`;
+      const editorMark = marker("[data-code-editor]");
+      const viewerMark = marker(".code-viewer");
+      const build = 'document.querySelector("[data-check=component-build] button.k-check-row")';
+      const thrown =
+        'document.querySelector("[data-check-group=title] [data-check=draw-threw] button.k-check-row")';
+      const count = "window.__kineticTest.api.checks.counts().errors";
+      const check = async (row: string, line: number, where: string) => {
+        await app.waitFor(
+          `!!${row} && ${viewerMark}?.textContent === "${line}"`,
+          fileWait(`Live Checks and viewer at ${where}`),
+        );
+        await s.waitFor(`${editorMark}?.textContent === "${line}"`, {
+          label: `editor line ${line}`,
+        });
+        const message = (await s.ui(`${editorMark}.title`)) as string;
+        expect(message).toBeTruthy();
+        expect(await app.ui(`${viewerMark}.title`)).toBe(message);
+        const name = await app.ui(`${row}.getAttribute("aria-label")`);
+        expect(name).toContain("Error");
+        expect(name).toContain(message);
+        expect(name).toContain(where);
       };
-      window.__restoreGrace = () => { window.setTimeout = timer; window.__releaseGrace(); };
-      return 0;
-    })()`);
-    try {
-      await s.ui(`(${VIEW}.focus(), 0)`);
-      press(s, "Home", ["control"]);
-      typeText(s, "]");
-      await app.waitFor(`${count} === 1 && ${viewer}?.startsWith("]function")`, {
-        label: "the saved syntax error counted during grace",
-      });
-      await s.settle();
-      expect(await app.ui(`!${build} && !${viewerMark}`)).toBe(true);
-      expect(await s.ui(`!${editorMark}`)).toBe(true);
-    } finally {
-      await app.ui("(window.__restoreGrace(), 0)");
-    }
-    await check(build, 1, `${TITLE}:1:1`);
-    await app.ui(`(${store}.setFrame(1), 0)`);
-    await app.waitFor(`${canvas}?.dataset.shown === "1"`, { label: "last build draws frame 1" });
-    expect(await app.ui(pixel)).toEqual([0, 255, 0, 255]);
-    press(s, "Backspace");
-    await cleared(build);
+      const cleared = async (row: string) => {
+        await app.waitFor(
+          `${count} === 0 && !${row} && !${viewerMark} && ${viewer} === ${JSON.stringify(original)}`,
+          fileWait("Live Checks and the corrected viewer clear"),
+        );
+        await s.waitFor(
+          `!${editorMark} && ${SAVE} === "saved" && ${DOC} === ${JSON.stringify(original)}`,
+          fileWait("the corrected editor clear"),
+        );
+      };
 
-    // Uncomment the throw on line 2, then put the comment back.
-    press(s, "ArrowDown");
-    press(s, "Home");
-    press(s, "Delete");
-    press(s, "Delete");
-    await check(thrown, 2, `${TITLE}:2:`);
-    typeText(s, "//");
-    await cleared(thrown);
-    await app.waitFor(`${pixel}[1] === 255`, { label: "title drawing again" });
-  });
+      // Gate the grace callback in the main realm. A slow save/build can take longer
+      // than the pause, so never race the timer to inspect the counted-but-quiet state.
+      const release = await holdTimer(app, GRACE_MS);
+      try {
+        await s.ui(`(${VIEW}.focus(), 0)`);
+        press(s, "Home", ["control"]);
+        typeText(s, "]");
+        await app.waitFor(
+          `${count} === 1 && ${viewer}?.startsWith("]function")`,
+          fileWait("the saved syntax error counted during grace"),
+        );
+        await s.settle();
+        expect(await app.ui(`!${build} && !${viewerMark}`)).toBe(true);
+        expect(await s.ui(`!${editorMark}`)).toBe(true);
+      } finally {
+        await release();
+      }
+      await check(build, 1, `${TITLE}:1:1`);
+      await app.ui(`(${store}.setFrame(1), 0)`);
+      await app.waitFor(`${canvas}?.dataset.shown === "1"`, { label: "last build draws frame 1" });
+      expect(await app.ui(pixel)).toEqual([0, 255, 0, 255]);
+      press(s, "Backspace");
+      await cleared(build);
+
+      // Uncomment the throw on line 2, then put the comment back.
+      press(s, "ArrowDown");
+      press(s, "Home");
+      press(s, "Delete");
+      press(s, "Delete");
+      await check(thrown, 2, `${TITLE}:2:`);
+      typeText(s, "//");
+      await cleared(thrown);
+      await app.waitFor(`${pixel}[1] === 255`, { label: "title drawing again" });
+    },
+  );
 });
 
 describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)", () => {
@@ -746,7 +783,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
       try {
         await s.ui(`(${VIEW}.focus(), 0)`);
         typeText(s, "x");
-        await s.waitFor(`${SAVE} === "failed"`, { label: "the save refused", timeoutMs: 8000 });
+        await s.waitFor(`${SAVE} === "failed"`, fileWait("the save refused"));
         // the window's X: asked in the editor window, which blocks the main window
         expect(await s.closeWindow()).toBe(true);
         await s.waitFor(`!!document.querySelector('[data-confirm-host] dialog[open]')`, {
@@ -814,7 +851,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     const file = join(proj, TITLE);
     const base = "// first\n// second\n";
     writeFileSync(file, base);
-    await s.waitFor(`${DOC} === ${JSON.stringify(base)}`, { label: "clean reload" });
+    await s.waitFor(`${DOC} === ${JSON.stringify(base)}`, fileWait("clean reload"));
     await app.waitFor(`${CODE_ENTRIES}.length === 1`, { label: "the outside change in history" });
     await s.ui(`(${VIEW}.focus(), 0)`);
     press(s, "Home", ["control"]);
@@ -822,7 +859,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     await s.waitFor(`${DOC}.startsWith("mine")`, { label: "typing" });
     const theirs = "// another editor\n// second\n";
     writeFileSync(file, theirs);
-    await s.waitFor(`${DOC} === ${JSON.stringify(theirs)}`, { label: "overlap shows disk" });
+    await s.waitFor(`${DOC} === ${JSON.stringify(theirs)}`, fileWait("overlap shows disk"));
     expect(await settledText(app, proj, TITLE)).toBe(theirs);
     expect(await s.ui('document.body.textContent.includes("Undo to restore")')).toBe(true);
     await shoot(s, "outside-change");
@@ -841,7 +878,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     await s.waitFor(`${DOC} === ${JSON.stringify(recovered)}`, {
       label: "one Undo restores typing",
     });
-    await s.waitFor(`${SAVE} === "saved"`, { label: "recovery saved" });
+    await s.waitFor(`${SAVE} === "saved"`, fileWait("recovery saved"));
     expect(await settledText(app, proj, TITLE)).toBe(recovered);
   });
 
@@ -859,9 +896,10 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     const outside = `${base}// outside\n`;
     writeFileSync(join(proj, TITLE), outside);
     const merged = `mine${outside}`;
-    await s.waitFor(`${DOC} === ${JSON.stringify(merged)} && ${SAVE} === "saved"`, {
-      label: "merged",
-    });
+    await s.waitFor(
+      `${DOC} === ${JSON.stringify(merged)} && ${SAVE} === "saved"`,
+      fileWait("merged", 2),
+    );
     expect(await s.ui(HEAD)).toBe(4);
     expect(await settledText(app, proj, TITLE)).toBe(merged);
   });
