@@ -25,6 +25,7 @@ import {
   slowWritesMs,
   typeText,
 } from "./app-harness.js";
+import { dismissCompact } from "./compact-suggestion.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -39,6 +40,13 @@ const STORE = "window.__kineticPreview.store.getState()";
 const T = "window.__kineticTest";
 const PANEL = '[data-panel-body="inspector"]';
 const section = (id: string) => `${PANEL} [data-inspector-section="${id}"]`;
+
+// The Windows runner clamps the normal window to its desktop. Exercise that
+// layout on the larger Linux display too, including physical click targets.
+const inspectorWindows = [
+  { width: 1024, height: 768 },
+  { width: 1400, height: 1000 },
+];
 
 /** A copy of hello-short in the current format (`change` edits its document first, `components`
     adds component files by name), opened in a window of `size`. */
@@ -66,9 +74,7 @@ async function openCopy(
   await a.waitFor(`!!document.querySelector(${JSON.stringify(PANEL)})`, {
     label: "the Inspector is on screen",
   });
-  // a window under 1,400 px (a Windows runner's screen holds no larger one) is offered Compact
-  // as a toast over the panels' lower right, where the Inspector is: these tests take it away
-  await a.ui(`(${STORE}.toasts.forEach((t) => ${STORE}.dismissToast(t.id)), true)`);
+  await dismissCompact(a);
   return { a, file };
 }
 
@@ -294,8 +300,10 @@ describe("the Inspector", () => {
     expect(texts()).toEqual(["Same words", "Same words"]);
   });
 
-  it("two clips' different switch, choice and asset show mixed; each edit sets only that value (C1)", async () => {
-    const FLAG = `import { defineComponent, p } from "kinetic";
+  it.each(inspectorWindows)(
+    "$width px: two clips' different switch, choice and asset show mixed; each edit sets only that value (C1)",
+    async ({ width, height }) => {
+      const FLAG = `import { defineComponent, p } from "kinetic";
 export default defineComponent<{ on: boolean; mode: string; font: string }>({
   name: "Flag",
   props: {
@@ -306,86 +314,85 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
   draw() {},
 });
 `;
-    const { a, file } = await openCopy(
-      (doc) => {
-        const assets = doc.assets as { id: string }[];
-        assets.push({ ...(assets[0] as { id: string }), id: "inter2" });
-        (doc.tracks as unknown[]).push({
-          id: "flags",
-          name: "Flags",
-          kind: "visual",
-          clips: [
-            {
-              id: "f1",
-              component: "Flag",
-              from: 0,
-              duration: 30,
-              props: { on: true, mode: "a", font: "inter" },
-            },
-            {
-              id: "f2",
-              component: "Flag",
-              from: 40,
-              duration: 30,
-              props: { on: false, mode: "b", font: "inter2" },
-            },
-          ],
-        });
-      },
-      undefined,
-      { Flag: FLAG },
-    );
-    await select(a, ["f1", "f2"]);
-    const row = (name: string) =>
-      `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent.toLowerCase() === ${JSON.stringify(name.toLowerCase())})`;
-    await a.waitFor(`!!${row("Font")}`, { label: "the Flag's rows" });
-    // neither clip's value: the switch says mixed, the choices show the mark
-    // a checkbox while mixed: a mixed switch would be read as off (R2)
-    const ON = `${row("On")}.querySelector(".k-toggle")`;
-    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
-      "checkbox",
-      "mixed",
-    ]);
-    for (const name of ["Mode", "Font"]) {
-      expect(
-        await a.ui(
-          `[${row(name)}.querySelector("select").value, ${row(name)}.querySelector("select").selectedOptions[0].textContent]`,
-        ),
-      ).toEqual(["", "–"]);
-      expect(await a.ui(DESCRIBED(`${row(name)}.querySelector("select")`))).toContain("Mixed");
-    }
-    const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
-    const choose = async (name: string, value: string) => {
-      const n = await entries();
-      await a.ui(
-        `(() => { const s = ${row(name)}.querySelector("select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+      const { a, file } = await openCopy(
+        (doc) => {
+          const assets = doc.assets as { id: string }[];
+          assets.push({ ...(assets[0] as { id: string }), id: "inter2" });
+          (doc.tracks as unknown[]).push({
+            id: "flags",
+            name: "Flags",
+            kind: "visual",
+            clips: [
+              {
+                id: "f1",
+                component: "Flag",
+                from: 0,
+                duration: 30,
+                props: { on: true, mode: "a", font: "inter" },
+              },
+              {
+                id: "f2",
+                component: "Flag",
+                from: 40,
+                duration: 30,
+                props: { on: false, mode: "b", font: "inter2" },
+              },
+            ],
+          });
+        },
+        [width, height],
+        { Flag: FLAG },
       );
-      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, {
-        label: `${name}: one entry`,
-      });
+      await select(a, ["f1", "f2"]);
+      const row = (name: string) =>
+        `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent.toLowerCase() === ${JSON.stringify(name.toLowerCase())})`;
+      await a.waitFor(`!!${row("Font")}`, { label: "the Flag's rows" });
+      // neither clip's value: the switch says mixed, the choices show the mark
+      // a checkbox while mixed: a mixed switch would be read as off (R2)
+      const ON = `${row("On")}.querySelector(".k-toggle")`;
+      expect(
+        await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`),
+      ).toEqual(["checkbox", "mixed"]);
+      for (const name of ["Mode", "Font"]) {
+        expect(
+          await a.ui(
+            `[${row(name)}.querySelector("select").value, ${row(name)}.querySelector("select").selectedOptions[0].textContent]`,
+          ),
+        ).toEqual(["", "–"]);
+        expect(await a.ui(DESCRIBED(`${row(name)}.querySelector("select")`))).toContain("Mixed");
+      }
+      const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
+      const choose = async (name: string, value: string) => {
+        const n = await entries();
+        await a.ui(
+          `(() => { const s = ${row(name)}.querySelector("select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+        );
+        await a.waitFor(`${T}.history.entries().length === ${n + 1}`, {
+          label: `${name}: one entry`,
+        });
+        await a.whenSettled();
+      };
+      await choose("Mode", "b");
+      expect(propsOf(file, ["f1", "f2"])).toEqual([
+        { on: true, mode: "b", font: "inter" },
+        { on: false, mode: "b", font: "inter2" },
+      ]);
+      await choose("Font", "inter");
+      expect(propsOf(file, ["f1", "f2"]).map((p) => p.font)).toEqual(["inter", "inter"]);
+      const n = await entries();
+      await clickOn(a, { js: ON });
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "On: one entry" });
       await a.whenSettled();
-    };
-    await choose("Mode", "b");
-    expect(propsOf(file, ["f1", "f2"])).toEqual([
-      { on: true, mode: "b", font: "inter" },
-      { on: false, mode: "b", font: "inter2" },
-    ]);
-    await choose("Font", "inter");
-    expect(propsOf(file, ["f1", "f2"]).map((p) => p.font)).toEqual(["inter", "inter"]);
-    const n = await entries();
-    await clickOn(a, { js: ON });
-    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "On: one entry" });
-    await a.whenSettled();
-    // a mixed switch turns them all on, a switch again; nothing else moves
-    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
-      "switch",
-      "true",
-    ]);
-    expect(propsOf(file, ["f1", "f2"])).toEqual([
-      { on: true, mode: "b", font: "inter" },
-      { on: true, mode: "b", font: "inter" },
-    ]);
-  });
+      // a mixed switch turns them all on, a switch again; nothing else moves
+      expect(
+        await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`),
+      ).toEqual(["switch", "true"]);
+      expect(propsOf(file, ["f1", "f2"])).toEqual([
+        { on: true, mode: "b", font: "inter" },
+        { on: true, mode: "b", font: "inter" },
+      ]);
+    },
+  );
 
   it("several clips' colours keep each its own alpha; an arrow moves each value its own (C1)", async () => {
     const { a, file } = await openCopy((doc) => {
@@ -475,22 +482,25 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
   });
 
-  it("at 200% Interface Size in the default window, names stack over their values (R3)", async () => {
-    const { a } = await openCopy(withColour);
-    await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`);
-    await a.waitFor("window.innerWidth <= 700", { label: "the 200% zoom" });
-    await a.settle();
-    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
-    // a name sits over its value: the box starts on the next line
-    const FONT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Font")`;
-    await select(a, ["cap1"]);
-    await a.waitFor(`!!${FONT}`, { label: "Font" });
-    expect(
-      await a.ui(
-        `${FONT}.querySelector("select").getBoundingClientRect().top >= ${FONT}.querySelector(".k-insp-name").getBoundingClientRect().bottom - 0.5`,
-      ),
-    ).toBe(true);
-  });
+  it.each(inspectorWindows)(
+    "$width px: at 200% Interface Size in the default window, names stack over their values (R3)",
+    async ({ width, height }) => {
+      const { a } = await openCopy(withColour, [width, height]);
+      await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`);
+      await a.waitFor("window.innerWidth <= 700", { label: "the 200% zoom" });
+      await a.settle();
+      expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+      // a name sits over its value: the box starts on the next line
+      const FONT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Font")`;
+      await select(a, ["cap1"]);
+      await a.waitFor(`!!${FONT}`, { label: "Font" });
+      expect(
+        await a.ui(
+          `${FONT}.querySelector("select").getBoundingClientRect().top >= ${FONT}.querySelector(".k-insp-name").getBoundingClientRect().bottom - 0.5`,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("a list's items: Add Item appends the default, the ⋯ menu moves and removes; each one change of yours (I3)", async () => {
     const { a, file } = await openCopy();
@@ -532,14 +542,16 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(labels()).toEqual([was[1], was[0], ...was.slice(2)]);
   });
 
-  it("a list item's rows keep the panel's columns; its ⋯ sits on its number line (R7)", async () => {
-    const { a } = await openCopy();
-    await select(a, ["chart"]);
-    const ITEM = `document.querySelector('${section("inspector.content")} .k-insp-item')`;
-    await a.waitFor(`!!${ITEM}`, { label: "the items" });
-    await reveal(a, `${ITEM}.querySelector('[aria-haspopup="menu"]')`);
-    await a.settle();
-    const geo = (await a.ui(`(() => {
+  it.each(inspectorWindows)(
+    "$width px: a list item's rows keep the panel's columns; its ⋯ sits on its number line (R7)",
+    async ({ width, height }) => {
+      const { a } = await openCopy(undefined, [width, height]);
+      await select(a, ["chart"]);
+      const ITEM = `document.querySelector('${section("inspector.content")} .k-insp-item')`;
+      await a.waitFor(`!!${ITEM}`, { label: "the items" });
+      await reveal(a, `${ITEM}.querySelector('[aria-haspopup="menu"]')`);
+      await a.settle();
+      const geo = (await a.ui(`(() => {
       const r = (e) => e.getBoundingClientRect();
       const box = (e) => e.querySelector(".k-inline-num-box, .k-input");
       const title = [...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((x) => x.querySelector(".k-insp-name")?.textContent === "Title");
@@ -557,8 +569,9 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         hit: document.elementFromPoint(r(more).left + r(more).width / 2, r(more).top + r(more).height / 2)?.closest('[aria-haspopup="menu"]') === more,
       };
     })()`)) as { start: number; end: number; line: boolean; first: boolean; hit: boolean };
-    expect(geo).toEqual({ start: 0, end: 0, line: true, first: true, hit: true });
-  });
+      expect(geo).toEqual({ start: 0, end: 0, line: true, first: true, hit: true });
+    },
+  );
 
   it("an audio clip shows its Volume and Sound, each one change of yours (I3)", async () => {
     const { a, file } = await openCopy((doc) => {
@@ -1123,7 +1136,7 @@ describe("Keyframes in the Inspector", () => {
     const z = await a.zoom();
     mkdirSync(keyShots, { recursive: true });
     writeFileSync(
-      join(keyShots, name),
+      join(keyShots, `${await a.ui("window.innerWidth")}-${name}`),
       await a.capture({
         x: Math.round(r.x * z),
         y: Math.round(r.y * z),
@@ -1133,94 +1146,97 @@ describe("Keyframes in the Inspector", () => {
     );
   };
 
-  it("the diamond animates a value; an edit between keys adds one; arrows and Shift+J/K jump; Stop Animating is one Undo step", async () => {
-    const { a, file } = await openCopy();
-    await select(a, ["underline"]);
-    await a.waitFor(`!!${diamond("X")}`, { label: "the Transform's keyframe controls" });
-    await at(a, 370);
-    expect(await stateOf(a, "X")).toBe("off");
-    await shot(a, "keybutton-off.png");
-    const edges = () =>
-      a.ui(`(() => {
+  it.each(inspectorWindows)(
+    "$width px: the diamond animates a value; an edit between keys adds one; arrows and Shift+J/K jump; Stop Animating is one Undo step",
+    async ({ width, height }) => {
+      const { a, file } = await openCopy(undefined, [width, height]);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!${diamond("X")}`, { label: "the Transform's keyframe controls" });
+      await at(a, 370);
+      expect(await stateOf(a, "X")).toBe("off");
+      await shot(a, "keybutton-off.png");
+      const edges = () =>
+        a.ui(`(() => {
       const r = ${numberInput("inspector.transform", "X")}.getBoundingClientRect();
       return [r.left, r.right];
     })()`);
-    const before = await edges();
-    const x0 = (await a.ui(`${numberInput("inspector.transform", "X")}.value`)) as string;
-    const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
-    const n0 = await entries();
+      const before = await edges();
+      const x0 = (await a.ui(`${numberInput("inspector.transform", "X")}.value`)) as string;
+      const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
+      const n0 = await entries();
 
-    // off: a click makes the value animated with a key at the playhead, one change of yours
-    await clickOn(a, { js: diamond("X") });
-    await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 370" });
-    await a.whenSettled();
-    expect(await entries()).toBe(n0 + 1);
-    expect(xOf(file)).toEqual({
-      keyframes: [expect.objectContaining({ frame: 370, value: Number(x0) })],
-    });
-    expect(await edges()).toEqual(before);
-    await shot(a, "keybutton-on-key.png");
-    // each of the three buttons is a target at least 24×24 px (WCAG 2.2 2.5.8, owner 2026-12-07),
-    // whatever the size of what it draws
-    expect(
-      await a.ui(`[...${row("X")}.querySelectorAll(".k-keybutton button")].map((b) => {
+      // off: a click makes the value animated with a key at the playhead, one change of yours
+      await clickOn(a, { js: diamond("X") });
+      await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 370" });
+      await a.whenSettled();
+      expect(await entries()).toBe(n0 + 1);
+      expect(xOf(file)).toEqual({
+        keyframes: [expect.objectContaining({ frame: 370, value: Number(x0) })],
+      });
+      expect(await edges()).toEqual(before);
+      await shot(a, "keybutton-on-key.png");
+      // each of the three buttons is a target at least 24×24 px (WCAG 2.2 2.5.8, owner 2026-12-07),
+      // whatever the size of what it draws
+      expect(
+        await a.ui(`[...${row("X")}.querySelectorAll(".k-keybutton button")].map((b) => {
         const r = b.getBoundingClientRect();
         return [b.getAttribute("aria-label"), r.width >= 24 && r.height >= 24];
       })`),
-    ).toEqual([
-      ["Previous Keyframe", true],
-      ["Keyframe", true],
-      ["Next Keyframe", true],
-    ]);
+      ).toEqual([
+        ["Previous Keyframe", true],
+        ["Keyframe", true],
+        ["Next Keyframe", true],
+      ]);
 
-    // between keys (after the only one here): typing a value adds a key at the playhead
-    await at(a, 400);
-    expect(await stateOf(a, "X")).toBe("between");
-    await shot(a, "keybutton-between.png");
-    await typeInto(a, "inspector.transform", "X", "123");
-    await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 400" });
-    await a.whenSettled();
-    expect(await entries()).toBe(n0 + 2);
-    expect(
-      (xOf(file) as { keyframes: { frame: number; value: number }[] }).keyframes.map((k) => [
-        k.frame,
-        k.value,
-      ]),
-    ).toEqual([
-      [370, Number(x0)],
-      [400, 123],
-    ]);
-    // typing again at the same frame changes that key, it adds none
-    await typeInto(a, "inspector.transform", "X", "124");
-    await a.whenSettled();
-    expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
+      // between keys (after the only one here): typing a value adds a key at the playhead
+      await at(a, 400);
+      expect(await stateOf(a, "X")).toBe("between");
+      await shot(a, "keybutton-between.png");
+      await typeInto(a, "inspector.transform", "X", "123");
+      await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 400" });
+      await a.whenSettled();
+      expect(await entries()).toBe(n0 + 2);
+      expect(
+        (xOf(file) as { keyframes: { frame: number; value: number }[] }).keyframes.map((k) => [
+          k.frame,
+          k.value,
+        ]),
+      ).toEqual([
+        [370, Number(x0)],
+        [400, 123],
+      ]);
+      // typing again at the same frame changes that key, it adds none
+      await typeInto(a, "inspector.transform", "X", "124");
+      await a.whenSettled();
+      expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
 
-    // the arrows jump between the keys; so do Shift+J and Shift+K for the focused value
-    await clickOn(a, {
-      js: `${row("X")}.querySelector('[aria-label="Previous Keyframe, Frame 370"]')`,
-    });
-    await a.settle();
-    expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
-    await a.ui(`(${numberInput("inspector.transform", "X")}.blur(), 0)`);
-    press(a, "K", ["shift"]);
-    await a.settle();
-    expect(await a.ui(`${STORE}.playback.frame`)).toBe(400);
-    press(a, "J", ["shift"]);
-    await a.settle();
-    expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
+      // the arrows jump between the keys; so do Shift+J and Shift+K for the focused value
+      await clickOn(a, {
+        js: `${row("X")}.querySelector('[aria-label="Previous Keyframe, Frame 370"]')`,
+      });
+      await a.settle();
+      expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
+      await a.ui(`(${numberInput("inspector.transform", "X")}.blur(), 0)`);
+      press(a, "K", ["shift"]);
+      await a.settle();
+      expect(await a.ui(`${STORE}.playback.frame`)).toBe(400);
+      press(a, "J", ["shift"]);
+      await a.settle();
+      expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
 
-    // Stop Animating, from the diamond's menu: static again, holding what it showed; one entry
-    await at(a, 400);
-    await clickOn(a, { js: diamond("X") }, { button: "right" });
-    await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the diamond's menu" });
-    await clickOn(a, {
-      js: `[...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent.includes("Stop Animating"))`,
-    });
-    await a.waitFor(`${diamond("X")}.dataset.state === "off"`, { label: "static again" });
-    await a.whenSettled();
-    expect(xOf(file)).toBe(124);
-    await a.ui(`${T}.history.undo()`);
-    await a.whenSettled();
-    expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
-  });
+      // Stop Animating, from the diamond's menu: static again, holding what it showed; one entry
+      await at(a, 400);
+      await clickOn(a, { js: diamond("X") }, { button: "right" });
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the diamond's menu" });
+      await clickOn(a, {
+        js: `[...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent.includes("Stop Animating"))`,
+      });
+      await a.waitFor(`${diamond("X")}.dataset.state === "off"`, { label: "static again" });
+      await a.whenSettled();
+      expect(xOf(file)).toBe(124);
+      await a.ui(`${T}.history.undo()`);
+      await a.whenSettled();
+      expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
+    },
+  );
 });

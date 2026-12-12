@@ -370,6 +370,7 @@ export function ColorLabelRow({
           }
         />
       </span>
+      <KeySlot />
       <FindingSlot findings={[]} />
     </div>
   );
