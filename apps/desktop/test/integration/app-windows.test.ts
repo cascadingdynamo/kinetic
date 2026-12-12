@@ -444,6 +444,8 @@ async function pressIn(w: WindowDriver, keyCode: string, modifiers: KeyModifier[
 /** Opens a test window and gives it the focus (it is the current window then). */
 async function openFocused(a: AppHarness, key: string) {
   await open(a, key);
+  // A child window can draw two frames before React runs WindowFrame's key handler effect.
+  await a.waitFor(`${W}.mounted(${JSON.stringify(key)})`, { label: `${key} mounted` });
   // raw-key: a lone Shift sent to the extra window focuses it, as the user's click would
   await a.win(key).input({ type: "keyDown", keyCode: "Shift" });
   await a.win(key).input({ type: "keyUp", keyCode: "Shift" });
