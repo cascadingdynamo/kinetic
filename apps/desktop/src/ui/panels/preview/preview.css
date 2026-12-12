@@ -112,11 +112,12 @@
 }
 
 .k-transport-row {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  gap: var(--k-space-3);
-  padding: 0 var(--k-space-3) var(--k-space-2);
+  gap: var(--k-space-2);
+  padding: 0 var(--k-space-2) var(--k-space-2);
 }
 .k-transport-time {
   position: relative;
@@ -124,9 +125,6 @@
   align-items: baseline;
   gap: var(--k-space-2);
   min-width: 0;
-  /* clips a narrow row, but leaves room for the frame editor's ring drawn outside its box */
-  overflow: clip;
-  overflow-clip-margin: var(--k-space-2);
   white-space: nowrap;
 }
 .k-timecode {
@@ -162,11 +160,15 @@
   display: none;
 }
 .k-transport-speed {
+  width: 3ch;
+  font-family: var(--k-font-mono);
   color: var(--k-accent);
   font-size: var(--k-text-sm);
   font-weight: var(--k-weight-strong);
 }
+.k-transport-options,
 .k-transport-controls {
+  width: max-content;
   display: flex;
   align-items: center;
   gap: var(--k-space-1);
@@ -179,35 +181,60 @@
   min-width: 0;
 }
 
-/* Narrow panel: the time drops its frame count, the tools keep their place. G still opens the
-   frame editor: it lies over the timecode, which keeps its place, hidden, underneath. */
-@container (max-width: 460px) {
-  .k-timecode-frame {
-    display: none;
-  }
-  /* narrow, the frame number is hidden: the time shows, in frames too */
-  .k-transport-time--frames .k-timecode {
-    display: inline;
-  }
-  .k-transport-time--editing .k-timecode {
-    visibility: hidden;
-  }
-  .k-transport-time--editing .k-timecode-frame {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    display: flex;
-    align-items: center;
-  }
-  .k-transport-time--editing .k-timecode-total {
-    display: none;
-  }
-  /* at most the time's own column, so the editor never reaches the play controls */
-  .k-timecode-num {
-    min-width: min(9ch, 100%);
-  }
+.k-transport-slot,
+.k-transport-more {
+  display: flex;
+}
+
+/* Out of the row but still measurable. Menus are siblings of their triggers. */
+.k-transport-slot[data-out],
+.k-transport-options[data-out],
+.k-transport-more[data-out],
+.k-transport-row[data-compact] .k-transport-speed,
+.k-transport-row[data-compact] .k-timecode-frame,
+.k-transport-row[data-tiny] .k-timecode {
+  position: absolute;
+  visibility: hidden;
+  inset-inline-start: 0;
+}
+.k-transport-row[data-compact] .k-timecode {
+  display: inline;
+}
+/* Without a timecode to grow over, scroll long entries inside the editor. */
+.k-transport-time--frames,
+.k-transport-row[data-compact] .k-timecode-frame {
+  --k-inline-num-max: 100%;
+}
+.k-transport-row[data-tiny] .k-timecode-frame {
+  --k-inline-num-max: min(100%, calc(100cqi - 2 * var(--k-space-1)));
+}
+.k-transport-row[data-compact] .k-transport-time--editing .k-timecode {
+  visibility: hidden;
+}
+.k-transport-row[data-compact] .k-transport-time--editing .k-timecode-frame {
+  visibility: visible;
+  display: flex;
+  align-items: center;
+  inset-block: 0;
+}
+.k-transport-row[data-compact] .k-transport-time--editing .k-timecode-total {
+  visibility: hidden;
+}
+.k-transport-row[data-tiny] {
+  padding-inline: 0;
+  column-gap: 0;
+}
+.k-transport-row[data-tiny] .k-transport-time {
+  visibility: hidden;
+}
+.k-transport-row[data-tiny]:has(.k-transport-time--editing) .k-transport-time {
+  position: absolute;
+  inset-inline: var(--k-space-1);
+  height: var(--k-play-btn);
+}
+.k-transport-row[data-tiny]:has(.k-transport-time--editing)
+  :is(.k-transport-tools, .k-transport-controls) {
+  visibility: hidden;
 }
 
 .k-preview-handles {

@@ -1233,6 +1233,7 @@ textarea {
   position: relative;
   display: inline-block;
   width: calc(var(--k-inline-num-ch) * 1ch);
+  max-width: var(--k-inline-num-max, none);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
@@ -1265,6 +1266,7 @@ textarea {
   bottom: 0;
   z-index: var(--k-z-raise);
   width: calc(var(--k-inline-num-len) * 1ch);
+  max-width: var(--k-inline-num-max, none);
   margin: 0;
   padding: 0;
   border: 0;
@@ -1297,6 +1299,7 @@ textarea {
   bottom: 0;
   z-index: var(--k-z-raise);
   width: calc(var(--k-inline-num-len) * 1ch);
+  max-width: var(--k-inline-num-max, none);
 }
 /* The cue's ring, shared (cue.ts): the focus ring fading in once over a control's own. */
 .k-inline-num--cue::after,

@@ -19,17 +19,16 @@ import {
 } from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID, SCRUB_BAR_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
-import {
-  formatTime,
-  framesPerSecond,
-  parseTime,
-  readoutFrame,
-  type TimeFormat,
-  timeChars,
-} from "../../../shared/time-format.js";
+import { formatTime, readoutFrame, timeChars } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { getCommands, shortcutIn } from "../../commands/registry.js";
+import {
+  commandName,
+  getCommands,
+  isAvailable,
+  runCommand,
+  shortcutIn,
+} from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -48,6 +47,7 @@ import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { keyName } from "../../look/kit/key-names.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
+import { MoreButton } from "../../look/kit/MoreButton.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
@@ -75,6 +75,7 @@ import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
 import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
 import { safeZonesMenu } from "./safe-zones-menu.js";
+import { useTransportFit } from "./transport-fit.js";
 
 /**
  * How long a chooser waits for its fresh list before it opens anyway. The open menu's list is
@@ -108,8 +109,12 @@ const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /** A transport button: the registry's button, found by its last id part (`data-transport`). */
-function TransportButton(p: ComponentProps<typeof CommandButton>) {
-  return <CommandButton {...p} data-transport={p.id.split(".").pop()} />;
+function TransportButton({ out, ...p }: ComponentProps<typeof CommandButton> & { out?: boolean }) {
+  return (
+    <span className="k-transport-slot" data-out={out || undefined}>
+      <CommandButton {...p} data-transport={p.id.split(".").pop()} />
+    </span>
+  );
 }
 
 /** A zoom as the language writes a percentage ("100%", "100 %"): a number, shown as is. */
@@ -171,7 +176,9 @@ function FrameReadout({
   frame,
   chars,
   onEditingChange,
+  available,
 }: {
+  available: boolean;
   frame: number;
   /** Characters to hold room for: the widest frame the readout keeps room for. */
   chars: number;
@@ -182,16 +189,18 @@ function FrameReadout({
   const [request, setRequest] = useState<ValueRequestInit<number> | null>(null);
   useEffect(
     () =>
-      registerValueHost<number>(PLAYHEAD, {
-        panelId: "preview",
-        open: (req) => {
-          const handle = editor.current;
-          if (!handle) throw new Error("the frame number is not mounted");
-          setRequest(req);
-          handle.edit({ cue: true });
-        },
-      }),
-    [],
+      available
+        ? registerValueHost<number>(PLAYHEAD, {
+            panelId: "preview",
+            open: (req) => {
+              const handle = editor.current;
+              if (!handle) throw new Error("the frame number is not mounted");
+              setRequest(req);
+              handle.edit({ cue: true });
+            },
+          })
+        : undefined,
+    [available],
   );
   // The accessible name holds still while playing (a name that changes 30 times a second gets
   // read out on the focused button); it catches up on pause or a seek.
@@ -236,7 +245,7 @@ function FrameReadout({
  * (e.g. reading a library again); the menu opens once it is done, or after its wait
  * (FRESH_WAIT_MS unless it gives its own), with the button busy meanwhile.
  */
-function MenuButton({
+function useChooser({
   label,
   tip,
   children,
@@ -248,7 +257,7 @@ function MenuButton({
   beforeOpen,
   onOpenChange,
 }: {
-  label: UiText<"aria">;
+  label: UiText<"menu">;
   /** A tooltip that says more than the name (the zoom's gesture); default: the name. */
   tip?: Text<"tooltip">;
   items: MenuEntry[];
@@ -261,7 +270,7 @@ function MenuButton({
   | { children: ReactNode; text?: never; caption?: Text<"label"> }
   | { text: Text<"label">; children?: never; caption?: never }
 )) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   const [busy, setBusy] = useState(false);
   // An open still waiting for beforeOpen: a second click or key then does nothing (no second
   // read or wait, the busy state holds until the menu opens).
@@ -271,7 +280,6 @@ function MenuButton({
     // Already open: its list stays as it is (onOpenChange is not called again).
     if (at) return;
     pending.current = true;
-    const r = el.getBoundingClientRect();
     try {
       if (beforeOpen) {
         const before = beforeOpen();
@@ -289,12 +297,20 @@ function MenuButton({
         clearTimeout(timer);
         setBusy(false);
       }
+      if (!el.checkVisibility({ visibilityProperty: true })) return;
+      const r = el.getBoundingClientRect();
       onOpenChange?.(true);
-      setAt({ x: r.left, y: r.top - 4 });
+      setAt({ x: r.left, y: r.top - 4, trigger: el });
     } finally {
       pending.current = false;
     }
   };
+  useLayoutEffect(() => {
+    if (at && !at.trigger.checkVisibility({ visibilityProperty: true })) {
+      setAt(null);
+      onOpenChange?.(false);
+    }
+  });
   const look =
     text === undefined
       ? { icon: children, ...(caption === undefined ? {} : { caption }) }
@@ -314,31 +330,42 @@ function MenuButton({
       void open(e.currentTarget);
     },
   };
-  return (
-    <>
-      {tip ? (
-        // the tip says more than the name: its own tooltip, the button's name unchanged
-        <Tooltip title={tip}>
-          <IconButton {...common} tooltip={false} />
-        </Tooltip>
-      ) : (
-        <IconButton {...common} />
-      )}
-      {at && (
-        <Menu
-          at={at}
-          placement="above"
-          label={label}
-          items={items}
-          {...(width ? { width } : {})}
-          onClose={() => {
-            setAt(null);
-            onOpenChange?.(false);
-          }}
-        />
-      )}
-    </>
-  );
+  return {
+    open,
+    view: tip ? (
+      // the tip says more than the name: its own tooltip, the button's name unchanged
+      <Tooltip title={tip}>
+        <IconButton {...common} tooltip={false} />
+      </Tooltip>
+    ) : (
+      <IconButton {...common} />
+    ),
+    menu: at && (
+      <Menu
+        at={at}
+        placement="above"
+        label={label}
+        items={items}
+        {...(width ? { width } : {})}
+        onClose={() => {
+          setAt(null);
+          onOpenChange?.(false);
+        }}
+      />
+    ),
+  };
+}
+
+function commandItem(id: string, label?: UiText<"menu">): MenuEntry {
+  const c = getCommands().find((item) => item.id === id);
+  if (!c) throw new Error(`Missing transport command ${id}`);
+  return {
+    label: label ?? commandName(c),
+    ...keyOf(shortcutIn(c).shortcut),
+    ...(c.checked ? { checked: c.checked(), toggle: true } : {}),
+    disabled: !isAvailable(c),
+    onSelect: () => void runCommand(id),
+  };
 }
 
 export function Transport({ fitScale }: { fitScale: number }) {
@@ -383,10 +410,61 @@ export function Transport({ fitScale }: { fitScale: number }) {
     run: (id) => void runZoneCommand(id),
   });
 
+  const { row, fit } = useTransportFit();
+  const more = useRef<HTMLButtonElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number; fit: typeof fit } | null>(null);
+  const zones = useChooser({
+    label: t("preview.safeZones"),
+    caption: chosenApp ? userText(chosenApp.name) : t("preview.safeZones.noneValue"),
+    items: safeItems,
+    pressed: chosenApp !== null,
+    width: "chooser",
+    beforeOpen: zonesBeforeOpen,
+    onOpenChange: (on) => setOpenApps(on ? currentZoneApps() : null),
+    children: <SafeZonesIcon />,
+  });
+  const zoomMenu = useChooser({
+    label: t("preview.zoom"),
+    tip: t("preview.zoom.tip", { ctrl: keyName("Ctrl") }),
+    items: zoomItems,
+    text: zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100),
+  });
+  const fullscreen = full
+    ? t("command.view.exitPreviewFullscreen")
+    : t("command.view.previewFullscreen");
+  const overflow: MenuEntry[] = [];
+  if (!fit.tools) {
+    if (!fit.readout) overflow.push(commandItem("playback.goTo"));
+    if (!fit.steps)
+      overflow.push(commandItem("playback.stepBack"), commandItem("playback.stepForward"));
+    if (!fit.ends) overflow.push(commandItem("playback.start"), commandItem("playback.end"));
+    overflow.push(
+      commandItem("playback.loop"),
+      {
+        label: t("preview.safeZones"),
+        onSelect: () => more.current && void zones.open(more.current),
+      },
+      {
+        label: t("preview.zoom"),
+        onSelect: () => more.current && void zoomMenu.open(more.current),
+      },
+      commandItem("view.previewFullscreen", fullscreen),
+    );
+  }
+  const moreName = t("preview.more", { count: overflow.length });
+  useLayoutEffect(() => {
+    if (at && at.fit !== fit) setAt(null);
+  }, [fit, at]);
+
   return (
     <div className="k-transport" data-transport-bar>
       {showScrub && <ScrubBar />}
-      <div className="k-transport-row">
+      <div
+        className="k-transport-row"
+        ref={row}
+        data-tiny={!fit.time || undefined}
+        data-compact={!fit.readout || undefined}
+      >
         {/* seen as the status bar's badge (E26); said here, where playback is */}
         <Announce>{dropping ? t("status.dropping") : ""}</Announce>
         <div
@@ -408,6 +486,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </span>
           <span className="k-timecode-frame" data-frame-readout>
             <FrameReadout
+              available={fit.time}
               frame={frame}
               chars={String(widest).length}
               onEditingChange={setEditingFrame}
@@ -420,46 +499,55 @@ export function Transport({ fitScale }: { fitScale: number }) {
               / {last}
             </span>
           </span>
-          {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
+          <span className="k-transport-speed">{playing && speed !== 1 && <>{speed}×</>}</span>
         </div>
         <div className="k-transport-controls">
-          <TransportButton id="playback.start" icon={<ToStartIcon />} />
-          <TransportButton id="playback.stepBack" icon={<StepBackIcon />} />
+          <TransportButton id="playback.start" out={!fit.ends} icon={<ToStartIcon />} />
+          <TransportButton id="playback.stepBack" out={!fit.steps} icon={<StepBackIcon />} />
           <TransportButton
             id="playback.toggle"
             icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
             label={playing ? t("preview.pause") : t("preview.play")}
             size="lg"
           />
-          <TransportButton id="playback.stepForward" icon={<StepForwardIcon />} />
-          <TransportButton id="playback.end" icon={<ToEndIcon />} />
+          <TransportButton id="playback.stepForward" out={!fit.steps} icon={<StepForwardIcon />} />
+          <TransportButton id="playback.end" out={!fit.ends} icon={<ToEndIcon />} />
         </div>
         <div className="k-transport-tools">
-          <TransportButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
-          <MenuButton
-            label={t("preview.safeZones")}
-            caption={chosenApp ? userText(chosenApp.name) : t("preview.safeZones.noneValue")}
-            items={safeItems}
-            pressed={chosenApp !== null}
-            width="chooser"
-            beforeOpen={zonesBeforeOpen}
-            onOpenChange={(on) => setOpenApps(on ? currentZoneApps() : null)}
-          >
-            <SafeZonesIcon />
-          </MenuButton>
-          <MenuButton
-            label={t("preview.zoom")}
-            tip={t("preview.zoom.tip", { ctrl: keyName("Ctrl") })}
-            items={zoomItems}
-            text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
-          />
-          <TransportButton
-            id="view.previewFullscreen"
-            icon={full ? <CollapseIcon /> : <ExpandIcon />}
-            label={
-              full ? t("command.view.exitPreviewFullscreen") : t("command.view.previewFullscreen")
-            }
-          />
+          <div className="k-transport-options" data-out={!fit.tools || undefined}>
+            <TransportButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
+            {zones.view}
+            {zoomMenu.view}
+            <TransportButton
+              id="view.previewFullscreen"
+              icon={full ? <CollapseIcon /> : <ExpandIcon />}
+              label={fullscreen}
+            />
+          </div>
+          <div className="k-transport-more" data-out={fit.tools || undefined} data-more-compact="">
+            <MoreButton
+              ref={more}
+              count={overflow.length}
+              label={moreName}
+              expanded={at !== null}
+              onOpen={() => {
+                const r = more.current?.getBoundingClientRect();
+                if (r) setAt({ x: r.right, y: r.top, fit });
+              }}
+            />
+          </div>
+          {zones.menu}
+          {zoomMenu.menu}
+          {at && at.fit === fit && (
+            <Menu
+              at={at}
+              align="end"
+              placement="above"
+              label={moreName}
+              items={overflow}
+              onClose={() => setAt(null)}
+            />
+          )}
         </div>
       </div>
     </div>
