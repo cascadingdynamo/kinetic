@@ -1,7 +1,8 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
 
+import { useEffect } from "react";
 import type { UiText } from "../shared/strings/index.js";
-import { mainWindow } from "./look/kit/host-window.js";
+import { mainWindow, useHostWindow } from "./look/kit/host-window.js";
 
 type HookName =
   | "__kineticCompactHint"
@@ -211,6 +212,20 @@ export interface TestKindOptions {
   held?: boolean;
 }
 
+// The blank kind's effect runs in the same flush as WindowFrame's shortcut listener. The
+// driver can observe it only after that flush, even if the child document drew before React mounted.
+const mounted = new WeakSet<Window>();
+function BlankWindow() {
+  const win = useHostWindow();
+  useEffect(() => {
+    mounted.add(win);
+    return () => {
+      mounted.delete(win);
+    };
+  }, [win]);
+  return null;
+}
+
 /**
  * The extra-window test handles (`window.__kineticWindows`, ADR 0016), on the window registry:
  * `registerKind` adds an empty test kind; `openBlank(key, o)` opens an empty window keyed and
@@ -236,7 +251,7 @@ export function installWindowsTestHook(door: WindowsDoor, target: Window = mainW
         id: o.id,
         // a test's own words, not a strings key
         title: (p: { title?: string }) => (p.title ?? o.title ?? o.id) as UiText<"title">,
-        component: () => null,
+        component: BlankWindow,
         ...(o.single ? { single: true as const } : {}),
         ...(o.keepOnTop ? { keepOnTop: true as const } : {}),
         chrome: "tool",
@@ -283,6 +298,10 @@ export function installWindowsTestHook(door: WindowsDoor, target: Window = mainW
           ref.win.requestAnimationFrame(() => ref.win.requestAnimationFrame(() => resolve())),
         );
         return true;
+      },
+      mounted(key: string) {
+        const ref = door.getWindow(key);
+        return !!ref && mounted.has(ref.win);
       },
       get: (key: string) => door.getWindow(key)?.win,
       keys: () => door.listWindows().map((w) => w.key),
