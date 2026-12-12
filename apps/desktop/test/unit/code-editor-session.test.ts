@@ -381,22 +381,51 @@ describe("create, rename and delete", () => {
     expect(s.get().tabs).toMatchObject([{ file: L, text: "a" }]);
   });
 
-  it("a read completed before a rename cannot reopen its old path afterwards", async () => {
-    const d = disk({ [T]: "a" });
-    const s = createEditorSession(d.deps);
-    const read = d.deps.read;
-    const gate = Promise.withResolvers<void>();
-    vi.spyOn(d.deps, "read").mockImplementationOnce(async (file) => {
-      const result = read(file);
-      await gate.promise;
-      return result;
-    });
-    const opening = s.open(T);
-    await s.rename(T, L);
-    gate.resolve();
-    expect(await opening).toMatchObject({ refusal: { code: "code.missing" } });
-    expect(s.get().tabs).toEqual([]);
-  });
+  it.each(["rename", "history write", "outside reload", "typing elsewhere"] as const)(
+    "a delayed open uses current disk bytes after %s",
+    async (change) => {
+      const d = disk({ [T]: "a", [L]: "logo" });
+      const s = createEditorSession(d.deps);
+      if (change === "typing elsewhere") await s.open(L);
+      const read = d.deps.read;
+      const gate = Promise.withResolvers<void>();
+      const reads = vi.spyOn(d.deps, "read").mockImplementationOnce(async (file) => {
+        const result = read(file);
+        await gate.promise;
+        return result;
+      });
+      const opening = s.open(T);
+      switch (change) {
+        case "rename":
+          await s.rename(T, "components/Other.ts");
+          break;
+        case "history write":
+          d.outside({ kind: "write", file: T, text: "restored", expect: "h:a" });
+          break;
+        case "outside reload":
+          d.otherProgram(T, "restored");
+          await s.reload();
+          break;
+        case "typing elsewhere":
+          s.typed(L, "new logo");
+          await s.save(L, "new logo");
+          break;
+      }
+      gate.resolve();
+      if (change === "rename") {
+        expect(await opening).toMatchObject({ refusal: { code: "code.missing" } });
+        expect(s.get().tabs).toEqual([]);
+        return;
+      }
+      expect(await opening).toEqual({ ok: true });
+      expect(s.get().tabs.find((tab) => tab.file === T)).toMatchObject({
+        text: d.files[T],
+        dirty: false,
+        save: "saved",
+      });
+      if (change === "typing elsewhere") expect(reads).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("a completed rename cannot move a new project's tab", async () => {
     const d = disk({ [T]: "a" });
