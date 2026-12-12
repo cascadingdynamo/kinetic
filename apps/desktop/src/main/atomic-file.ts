@@ -11,6 +11,7 @@ import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { fitFileName } from "../shared/file-name.js";
+import { readPlainFile } from "./bounded-file.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -21,8 +22,8 @@ import { fitFileName } from "../shared/file-name.js";
 export interface FileIo {
   rename(from: string, to: string): Promise<void>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
-  /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
-  readFile(path: string): Promise<Buffer>;
+  /** With a limit, only a plain file that fits, checked on its open handle. */
+  readFile(path: string, maxBytes?: number): Promise<Buffer>;
   /** Deletes a file (none there is fine): a pending file once its changes are saved. */
   rm(path: string): Promise<void>;
   /** The real path of a file, a symlink followed (rejects when there is none). */
@@ -89,7 +90,8 @@ async function durableWriteNew(path: string, data: string | Uint8Array): Promise
 export const REAL_IO: FileIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
-  readFile: (path) => fsp.readFile(path),
+  readFile: (path, maxBytes) =>
+    maxBytes === undefined ? fsp.readFile(path) : readPlainFile(path, maxBytes),
   rm: (path) => fsp.rm(path, { force: true }),
   realpath: (path) => fsp.realpath(path),
   stat: (path) => fsp.stat(path),

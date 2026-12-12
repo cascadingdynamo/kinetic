@@ -7,8 +7,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { REAL_IO } from "../../src/main/atomic-file.js";
 import { readCache, writeCache } from "../../src/main/project-cache.js";
+import { MAX_WAVEFORM_MINUTES } from "../../src/shared/waveform-limits.js";
+import { PEAKS_PER_SECOND, writePeaksFile } from "../../src/ui/panels/timeline/waveform/peaks.js";
 
 const dirs: string[] = [];
 const project = () => {
@@ -32,6 +35,34 @@ describe("the project's cache folder", () => {
     // written again: the new bytes
     await writeCache({}, dir, "waveform-ab12.bin", Uint8Array.from([9]));
     expect([...((await readCache({}, dir, "waveform-ab12.bin")) ?? [])]).toEqual([9]);
+  });
+
+  it("allows exactly a full recording and skips oversized waveforms before reading (#359)", async () => {
+    const dir = project();
+    const name = `waveform-${"a".repeat(64)}.bin`;
+    const full = writePeaksFile({
+      perSecond: PEAKS_PER_SECOND,
+      peaks: new Uint8Array(MAX_WAVEFORM_MINUTES * 60 * PEAKS_PER_SECOND),
+    });
+    await writeCache({}, dir, name, full);
+    expect((await readCache({}, dir, name))?.byteLength).toBe(full.length);
+    const over = new Uint8Array(full.length + 1);
+    await writeCache({}, dir, name, over);
+    const readFile = vi.fn(REAL_IO.readFile);
+    expect(await readCache({ readFile }, dir, name)).toBeNull();
+    expect(readFile).not.toHaveBeenCalled();
+    await writeCache({}, dir, "other.bin", over);
+    expect((await readCache({}, dir, "other.bin"))?.byteLength).toBe(over.length);
+    // A custom reader that ignores the bound must never send oversized bytes to the page.
+    await writeCache({}, dir, name, full);
+    const unchecked = async () => Buffer.from(over);
+    expect((await readCache({ readFile: unchecked }, dir, name))?.byteLength).toBeUndefined();
+    // The file grows after the directory entry was checked.
+    const grow = async (...args: Parameters<typeof REAL_IO.readFile>) => {
+      writeFileSync(args[0], over);
+      return REAL_IO.readFile(...args);
+    };
+    expect(await readCache({ readFile: grow }, dir, name)).toBeNull();
   });
 
   it("sweeps abandoned legacy partials but keeps unrelated files", async () => {
