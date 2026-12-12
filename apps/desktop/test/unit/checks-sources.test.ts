@@ -1,5 +1,5 @@
-import type { ClipError } from "@kinetic/engine";
-import type { Problem } from "@kinetic/project";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import { CURRENT_SCHEMA_VERSION, type Problem, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
 import { codeLocation } from "../../src/ui/checks/code-location.js";
@@ -59,6 +59,31 @@ describe("built-in check sources", () => {
     expect(a?.open).toBeTypeOf("function");
     expect(a?.where).toBe("settings.fps");
     expect(b?.open).toBeUndefined();
+  });
+  it("offers project.json for a broken clip id without offering the stand-in as a clip (#276)", () => {
+    const { problems } = validateProject(
+      {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        settings: { fps: 30, width: 640, height: 360, durationFrames: 20, background: "#000000" },
+        assets: [],
+        tracks: [
+          {
+            id: "t",
+            kind: "visual",
+            name: "Track",
+            clips: [{ id: null, from: 0, duration: 30, component: "Box", props: {} }],
+          },
+        ],
+      },
+      BUILTIN_COMPONENTS,
+      BUILTIN_MODIFIERS,
+    );
+    useStore.setState({ problems });
+    const row = listChecks().find((p) => p.code === "clip-out-of-range");
+    expect(row?.open).toBeTypeOf("function");
+    expect(row?.where).toBe("tracks.0.clips.0");
+    expect(row?.clip).toBeUndefined();
+    expect(row?.mute).toBeUndefined();
   });
   it("locates imported JSON even when the check is classified as project data", () => {
     const file = "components/data.json";
