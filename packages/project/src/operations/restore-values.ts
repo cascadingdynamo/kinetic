@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { isObj, type Obj } from "./clips.js";
+import { isObj } from "./clips.js";
 import { createOperationContext } from "./context.js";
 import {
   locateAt,
   restoreTimingCall,
   type TimingValue,
+  valueAt,
   valueLabel,
   valuesBack,
   withValue,
@@ -73,13 +74,6 @@ function withLists(values: TimingValue[], from: ProjectDoc, to: ProjectDoc): Tim
     seen.add(k);
     return true;
   });
-}
-
-function valueAt(doc: ProjectDoc, v: TimingValue): unknown {
-  const at = locateAt(doc, v);
-  let x: unknown = doc;
-  for (const k of at ?? []) x = isObj(x) || Array.isArray(x) ? (x as Obj)[k as string] : undefined;
-  return x;
 }
 
 /**

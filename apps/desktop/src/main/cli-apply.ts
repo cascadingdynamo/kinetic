@@ -25,9 +25,11 @@ import { join } from "node:path";
 import {
   type ChangeResult,
   changeResult,
+  createOperationContext,
   getOperation,
   type OperationCall,
   type OperationContext,
+  type ProjectDoc,
   publicOperationTypes,
   type Refusal,
   schemaRefusal,
@@ -44,7 +46,6 @@ import {
   applyProjectBatch,
   type ChangeDocs,
   type ProjectWriteRefusal,
-  plannedWrite,
   planWrite,
 } from "./project-write.js";
 import { projectPrefProblem } from "./settings.js";
@@ -268,10 +269,10 @@ export async function applyCalls(
   /** Who writes (`--as`, default `DEFAULT_AGENT`) and the batch's label: noted beside the write
       (agent-write.ts), so a project open in the app records it as that agent's change.
       `dryRun`: work the change out as the write would, and write nothing. */
-  o: { agent?: string; label?: string; dryRun?: boolean } = {},
+  o: { agent?: string; label?: string; dryRun?: boolean; base?: ProjectDoc | null } = {},
 ): Promise<ApplyResult> {
   const by = agentBy(o.agent ?? DEFAULT_AGENT) ?? `agent:${DEFAULT_AGENT}`;
-  if (o.dryRun) return dryRun(dir, calls, ctx, io);
+  if (o.dryRun) return dryRun(dir, calls, ctx, io, o.base);
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -281,12 +282,24 @@ export async function applyCalls(
   let snapped: Buffer | undefined;
   const ioAll = ioOf(io);
   const read = await ioAll.readFile(join(dir, "project.json")).catch(() => undefined);
-  const plan = read === undefined ? null : plannedWrite(read, calls, ctx, projectPrefProblem);
-  if (read !== undefined && plan !== null) {
+  // A preflight must not consume the ids allocated for the actual write.
+  const plan =
+    read &&
+    planWrite(
+      read,
+      calls,
+      { ...ctx, newId: createOperationContext().newId },
+      projectPrefProblem,
+      o.base,
+    );
+  if (plan && "problem" in plan) return { ok: false, refusal: refusalOf(plan, calls, dir) };
+  const seen = o.base === undefined ? (plan?.docs.before ?? null) : o.base;
+  if (read && plan?.touched.length) {
     taken = await snapshots.take(plan.upgrade ? "upgrade" : "edit", read);
     snapped = read;
   }
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
+    seen,
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
@@ -335,6 +348,7 @@ async function dryRun(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   io: Partial<FileIo>,
+  base?: ProjectDoc | null,
 ): Promise<ApplyResult> {
   let bytes: Buffer;
   try {
@@ -354,7 +368,7 @@ async function dryRun(
       ),
     };
   }
-  const plan = planWrite(bytes, calls, ctx, projectPrefProblem);
+  const plan = planWrite(bytes, calls, ctx, projectPrefProblem, base);
   if ("problem" in plan) return { ok: false, refusal: refusalOf(plan, calls, dir) };
   return {
     ok: true,
@@ -375,6 +389,8 @@ function refusalOf(
   calls: readonly OperationCall[],
   dir: string,
 ): ApplyRefusal {
+  if (r.refusal?.code === "conflict.userChanged")
+    return { index: null, type: null, at: "", ...r.refusal };
   // which call: the batch names it; a batch of one is that call, unless the file is at fault
   const callFault = r.at !== undefined || (calls.length === 1 && refusesChange(r.problem));
   const index = r.at?.index ?? (callFault ? 0 : null);

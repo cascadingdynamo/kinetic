@@ -44,6 +44,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
+  agentConflict,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -543,40 +544,18 @@ export async function applyProjectOperation(
 }
 
 /**
- * What a write of `calls` on project.json read as `bytes` would do, worked out without writing or
- * locking: null when it would be refused or change nothing, else whether it upgrades an older
- * format. For work a caller does before the write, outside its lock (`kinetic apply`'s snapshot).
- * The run uses its own ids (`ctx`'s are left for the write).
- */
-export function plannedWrite(
-  bytes: Buffer,
-  calls: readonly OperationCall[],
-  ctx: OperationContext,
-  /** The write's own undo check (`applyProjectBatch`'s `checkInverse`): a change it refuses is
-      refused here too. */
-  checkInverse?: InverseCheck,
-): { upgrade: boolean } | null {
-  const plan = planWrite(
-    bytes,
-    calls,
-    { ...ctx, newId: createOperationContext().newId },
-    checkInverse,
-  );
-  return "problem" in plan || plan.touched.length === 0 ? null : { upgrade: plan.upgrade };
-}
-
-/**
  * What a write of `calls` on project.json read as `bytes` would do, worked out as the write works
  * it out (the same checks, in the same order) without writing or locking: the refusal the write
  * would give, or the change (none when `touched` is empty) with the documents before (an older
- * format upgraded) and after. `kinetic apply --dry-run` answers from it, and `plannedWrite`
- * decides from it whether a write will happen. Ids are made with `ctx`.
+ * format upgraded) and after. `kinetic apply --dry-run` answers from it, and the CLI uses it
+ * to decide whether a write needs a snapshot. Ids are made with `ctx`.
  */
 export function planWrite(
   bytes: Buffer,
   calls: readonly OperationCall[],
   ctx: OperationContext,
   checkInverse?: InverseCheck,
+  seen?: ProjectDoc | null,
 ): WritePlan | ProjectWriteRefusal {
   let text: string;
   try {
@@ -587,7 +566,7 @@ export function planWrite(
       "Couldn't read project.json: it is not UTF-8 text",
     );
   }
-  const planned = changeOf(text, calls, ctx, checkInverse);
+  const planned = changeOf(text, calls, ctx, checkInverse, undefined, undefined, seen);
   if ("problem" in planned) return planned;
   const { base, r } = planned;
   return {
@@ -629,6 +608,7 @@ function changeOf(
   /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
       main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
   judgedBy?: ProjectDoc,
+  seen?: ProjectDoc | null,
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -659,6 +639,11 @@ function changeOf(
             }
           : { key: "project.write.refused" };
     return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
+  }
+  if (seen !== undefined) {
+    const conflict = agentConflict(seen, r.before, r.after, ctx);
+    if (conflict)
+      return { ...refuse({ key: "project.write.refused" }, conflict.message), refusal: conflict };
   }
   const was = parseProjectText(base.text, "project.json");
   const now = parseProjectText(r.text, "project.json");
@@ -721,6 +706,8 @@ export async function applyProjectBatch(
     /** An undo or redo: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
+    /** An agent's original read, checked on every re-run under the lock. */
+    seen?: ProjectDoc | null;
     /** With `flip`: the values of other programs' saves the page hadn't heard of when it asked
         (main tells them by number, ipc.ts): an undo or redo writing any of them is refused
         (`changedOutside`), also when this write's own read found nothing new (the session's
@@ -757,6 +744,7 @@ export async function applyProjectBatch(
         o.flip === true,
         o.beforeWrite,
         o.unheard ?? [],
+        o.seen,
         dry,
       );
     // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
@@ -800,6 +788,7 @@ async function applyNow(
   flip: boolean,
   beforeWrite: BeforeWrite | undefined,
   unheard: readonly Touched[],
+  seen: ProjectDoc | null | undefined,
   /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
   dry = false,
 ): Promise<ProjectBatchResult | typeof WOULD_WRITE> {
@@ -834,6 +823,7 @@ async function applyNow(
       checkInverse,
       keptDocument(verbatim),
       verbatim === undefined ? keptDocument(kept) : undefined,
+      seen,
     );
     if ("problem" in planned) return planned;
     const { base, r } = planned;

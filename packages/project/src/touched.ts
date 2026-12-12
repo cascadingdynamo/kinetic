@@ -389,27 +389,32 @@ const sameName = (a: string, b: string): boolean =>
 const sameClip = (a: string | undefined, b: string | undefined): boolean =>
   a === b || (a !== undefined && b !== undefined && (a === ANY || b === ANY));
 
-function overlaps(x: Touched, y: Touched): boolean {
+/** Actual changed values have literal names. Only a History reach may contain wildcards. */
+export function overlaps(x: Touched, y: Touched, wildcards = true): boolean {
   if (isFile(x) || isFile(y)) return isFile(x) && isFile(y) && x.file === y.file;
   if (
     (x.clip === undefined && x.path.length === 0) ||
     (y.clip === undefined && y.path.length === 0)
   )
     return true;
-  if (!sameClip(x.clip, y.clip)) return false;
+  if (wildcards ? !sameClip(x.clip, y.clip) : x.clip !== y.clip) return false;
   const n = Math.min(x.path.length, y.path.length);
-  for (let i = 0; i < n; i++) if (!sameName(x.path[i] as string, y.path[i] as string)) return false;
+  for (let i = 0; i < n; i++) {
+    const a = x.path[i] as string;
+    const b = y.path[i] as string;
+    if (wildcards ? !sameName(a, b) : a !== b) return false;
+  }
   return true;
 }
 
-const FPS: Touched = { path: ["settings", "fps"] };
+export const FPS = { path: ["settings", "fps"] };
 
 /**
  * Every frame value of a project, as a reach: the rate, each member the schema marks
  * (`FRAME_FIELD_PATHS`), each prop that may count frames (`FRAME_PROP_PATHS`), and each clip that
  * enters or leaves a track (a clip's timing is in it). A clip's members are named inside any clip.
  */
-const FRAME_REACH: readonly Touched[] = Object.freeze(
+export const FRAME_REACH: readonly Touched[] = Object.freeze(
   (() => {
     const out: Touched[] = [FPS, { path: ["tracks", ANY, "clips"] }];
     for (const f of [...FRAME_FIELD_PATHS, ...FRAME_PROP_PATHS]) {

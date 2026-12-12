@@ -144,7 +144,7 @@ export interface PropTables {
 }
 
 /** Whether a prop counts frames: a number whose metadata unit is "frames". */
-const countsFrames = (d: PropDef) =>
+export const countsFrames = (d: PropDef) =>
   (d.kind === "int" || d.kind === "number") && d.meta.unit === "frames";
 
 /**

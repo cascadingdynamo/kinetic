@@ -428,7 +428,15 @@ class Cli {
           createOperationContext(table),
           {},
           stop.signal,
-          { agent, dryRun, ...(read.label ? { label: read.label } : {}) },
+          {
+            agent,
+            dryRun,
+            ...(read.label ? { label: read.label } : {}),
+            base:
+              loaded.json && typeof loaded.json === "object" && !Array.isArray(loaded.json)
+                ? (loaded.json as Record<string, unknown>)
+                : null,
+          },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
           throw e;

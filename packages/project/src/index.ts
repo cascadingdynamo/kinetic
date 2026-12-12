@@ -1,3 +1,4 @@
+export { agentConflict } from "./agent-conflict.js";
 export { assetPathProblem } from "./asset-path.js";
 export {
   type ChangeResult,

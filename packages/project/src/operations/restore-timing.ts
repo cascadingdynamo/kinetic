@@ -70,6 +70,16 @@ export function withValue(
   return root as ProjectDoc;
 }
 
+/** Read the member named by a change, resolving clip and nested item ids in this document. */
+export function valueAt(doc: ProjectDoc, v: TimingValue): unknown {
+  const at = locateAt(doc, v);
+  if (at === null) return undefined;
+  let x: unknown = doc;
+  for (const k of at)
+    x = (isObj(x) || Array.isArray(x)) && Object.hasOwn(x, k) ? (x as Obj)[k as string] : undefined;
+  return x;
+}
+
 export const valueLabel = (v: TimingValue) =>
   [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.path].join(".");
 
@@ -132,10 +142,7 @@ export function valuesBack(from: ProjectDoc, to: ProjectDoc): TimingValue[] | nu
   if (!changed.every(onItsOwn)) return null;
   return changed.map((t): TimingValue => {
     const v: TimingValue = t.clip === undefined ? { path: t.path } : { clip: t.clip, path: t.path };
-    const at = locateAt(from, v);
-    if (at === null) return v;
-    let x: unknown = from;
-    for (const k of at) x = isObj(x) || Array.isArray(x) ? (x as Obj)[k as string] : undefined;
+    const x = valueAt(from, v);
     return x === undefined ? v : { ...v, value: x };
   });
 }

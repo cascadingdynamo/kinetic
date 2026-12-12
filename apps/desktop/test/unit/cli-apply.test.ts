@@ -365,6 +365,98 @@ describe("applyCalls", () => {
     expect(lockedWhileCopying).not.toContain(true);
   });
 
+  it("keeps an unreadable first snapshot from becoming an unguarded retry", async () => {
+    let first = true;
+    const r = await applyCalls(
+      dir,
+      [{ type: "updateSettings", payload: { durationFrames: 310 } }],
+      ctx(),
+      {
+        readFile: async (path) => {
+          if (first && path === file()) {
+            first = false;
+            throw new Error("initial read failed");
+          }
+          return readFileSync(path);
+        },
+      },
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.userChanged", field: "project.json" },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+  });
+  it("refuses to apply after a failed initial read even when a valid file appeared", async () => {
+    const r = await applyCalls(
+      dir,
+      [{ type: "updateSettings", payload: { durationFrames: 310 } }],
+      ctx(),
+      {},
+      undefined,
+      { base: null },
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.userChanged", field: "project.json" },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+  it.each([2, 3])(
+    "a save of the same field on read %i refuses the entire agent batch (#248)",
+    async (read) => {
+      const theirs = TEXT.replace('"durationFrames": 300', '"durationFrames": 299');
+      expect(theirs).not.toBe(TEXT);
+      let reads = 0;
+      const r = await applyCalls(
+        dir,
+        [
+          { type: "moveClip", payload: { clip: "box", from: 150 } },
+          { type: "updateSettings", payload: { durationFrames: 310 } },
+        ],
+        ctx(),
+        {
+          readFile: async (path) => {
+            if (path === file() && ++reads === read) writeFileSync(file(), theirs);
+            return readFileSync(path);
+          },
+        },
+      );
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          code: "conflict.userChanged",
+          field: "settings.durationFrames",
+          message: expect.stringContaining("299"),
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(theirs);
+    },
+  );
+
+  it.each([true, false])(
+    "checks the initial read before any snapshot even with dryRun=%s",
+    async (dryRun) => {
+      const theirs = TEXT.replace('"durationFrames": 300', '"durationFrames": 299');
+      writeFileSync(file(), theirs);
+      const r = await applyCalls(
+        dir,
+        [{ type: "updateSettings", payload: { durationFrames: 310 } }],
+        ctx(),
+        {},
+        undefined,
+        { base: JSON.parse(TEXT), dryRun },
+      );
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.userChanged", field: "settings.durationFrames" },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(theirs);
+      expect(readdirSync(dir)).toEqual(["project.json"]);
+    },
+  );
+
   it("another program's save between the snapshot and the write is caught: the snapshot named is the file just before the write", async () => {
     const theirs = TEXT.replace('"durationFrames": 300', '"durationFrames": 299');
     expect(theirs).not.toBe(TEXT);
