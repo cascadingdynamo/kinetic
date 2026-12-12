@@ -5,29 +5,12 @@ import { expect, it } from "vitest";
 import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import {
-  type AppHarness,
-  clickOn,
-  INPUT_WAIT_MS,
-  launchApp,
-  press,
-  SNAPSHOT_STEPS,
-  slowWritesMs,
-  tabInto,
-} from "./app-harness.js";
+import { type AppHarness, clickOn, launchApp, press, tabInto } from "./app-harness.js";
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
+import { browseWait, restoreWait, snapshotExtraMs } from "./snapshot-timing.js";
 import { timelineProject } from "./timeline-project.js";
 import { clearShot } from "./timeline-window.js";
-
-// Each restore (including Undo and Redo) checks the source and live files, takes
-// and verifies a backup, then replaces the component and the project file.
-const slow = Number(process.env.KINETIC_SLOW_IO || 0);
-const copyMs = SNAPSHOT_STEPS * slow;
-const restoreMs = 3 * copyMs + slowWritesMs(2, slow);
-const restoreWait = (label: string) => ({ label, timeoutMs: INPUT_WAIT_MS + restoreMs });
-// Opening copy, list and preview, then restore, Undo and Redo.
-const timeout = INTEGRATION_TIMEOUT_MS + 3 * copyMs + 3 * restoreMs;
 
 const rows = "[data-snapshots] .k-seclist-item";
 const entries = "window.__kineticTest.history.entries()";
@@ -36,7 +19,7 @@ const run = (app: AppHarness, id: string) =>
 
 it.each(editingSizes)(
   "M3 acceptance $title previews without playback, then restores project and code as one edit",
-  { timeout },
+  { timeout: INTEGRATION_TIMEOUT_MS + snapshotExtraMs(3) },
   async ({ size }) => {
     const dir = copyExample();
     let app: AppHarness | undefined;
@@ -68,16 +51,16 @@ it.each(editingSizes)(
       await a.whenSettled();
       if (process.env.KINETIC_SHOTS_DIR) await clearShot(a);
       await run(a, "file.snapshots");
-      await a.waitFor(`document.querySelectorAll('${rows}').length===3`, {
-        label: "all three snapshots",
-        timeoutMs: INPUT_WAIT_MS + copyMs,
-      });
+      await a.waitFor(
+        `document.querySelectorAll('${rows}').length===3`,
+        browseWait("all three snapshots"),
+      );
       const row = `${rows}[data-value="${chosen.name}"]`;
       expect(await a.ui(`document.querySelector('${row} .k-badge-count').textContent`)).toBe("1");
       await clickOn(a, row);
       await a.waitFor(
         `document.querySelector('${row}').getAttribute("aria-selected")==="true" && !!document.querySelector('[data-snapshots] canvas[data-drawn]')`,
-        { label: "the selected snapshot drawn", timeoutMs: INPUT_WAIT_MS + copyMs },
+        browseWait("the selected snapshot drawn"),
       );
       await a.settle();
       expect(
