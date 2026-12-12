@@ -14,6 +14,15 @@ import { removeTestDir } from "./electron-harness.js";
 export const STORE = "window.__kineticPreview.store.getState()";
 export const TL = '[data-panel-body="timeline"]';
 
+/** Let startup messages leave the lanes before taking a release screenshot. */
+export async function clearShot(a: AppHarness): Promise<void> {
+  await a.waitFor("!document.querySelector('.k-toast-text')", {
+    label: "the lanes unobstructed",
+    timeoutMs: 15000,
+  });
+  await a.settle();
+}
+
 /** `tracks` tracks of `per` Rect clips, 15 frames every 20. */
 export const clipGrid = (tracks: number, per: number) => ({
   schemaVersion: 3,

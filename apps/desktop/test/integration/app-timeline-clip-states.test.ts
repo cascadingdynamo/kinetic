@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type AppHarness, clickOn, press } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
-import { STORE, TL, timelineWindows } from "./timeline-window.js";
+import { clearShot, STORE, TL, timelineWindows } from "./timeline-window.js";
 
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const DOC = `${STORE}.project.load.project`;
@@ -148,6 +148,7 @@ describe("clip states on the Timeline", () => {
       expect(contrast(name, line), `${l} on a hatch line`).toBeGreaterThanOrEqual(4.5);
     }
     if (SHOTS) {
+      await clearShot(a);
       const r =
         (await a.ui(`(() => { const r = document.querySelector('${TL} .k-tl-body').getBoundingClientRect();
         return { x: r.x, y: r.y, width: Math.min(r.width, 900), height: r.height }; })()`)) as {

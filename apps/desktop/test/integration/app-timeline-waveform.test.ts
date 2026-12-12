@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AppHarness } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
-import { STORE, TL, timelineWindows } from "./timeline-window.js";
+import { clearShot, STORE, TL, timelineWindows } from "./timeline-window.js";
 
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const ENTRIES = "window.__kineticTest.history.entries().length";
@@ -125,6 +125,7 @@ describe("waveforms", () => {
     )) as number;
     expect(laneH).toBeGreaterThanOrEqual(24);
     if (SHOTS) {
+      await clearShot(a);
       const r =
         (await a.ui(`(() => { const r = document.querySelector('${TL}').getBoundingClientRect();
         return { x: r.x, y: r.y, width: Math.min(r.width, 900), height: Math.min(r.height, 220) }; })()`)) as {
