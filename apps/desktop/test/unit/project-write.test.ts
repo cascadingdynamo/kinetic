@@ -1170,6 +1170,30 @@ describe("the snapshot before a write (plan Task 21)", () => {
 });
 
 describe("an undo over another program's save the page hadn't heard of (Task 20 review)", () => {
+  it("leaves a removed clip out when an unseen save changed the frame rate (#275)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectBatch(dir, [{ type: "removeClip", payload: { clip: "cap1" } }]);
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const rate = await applyProjectBatch(dir, [{ type: "updateSettings", payload: { fps: 60 } }]);
+    if (!("inverse" in rate)) throw new Error(rate.reason);
+    const before = read();
+    const undo = await applyProjectBatch(
+      dir,
+      r.inverse,
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        flip: true,
+        unheard: rate.touched,
+      },
+    );
+    expect(undo).toMatchObject({ problem: { key: "project.write.changedOutside" } });
+    expect(read()).toBe(before);
+  });
+
   it("is refused (changedOutside) when that save changed what it writes; nothing is written", async () => {
     writeFileSync(file(), SAMPLE);
     const r = await applyProjectBatch(dir, [set("test.prefs.flag", true)]);

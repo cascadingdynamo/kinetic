@@ -236,6 +236,8 @@ export {
   type Touched,
   touchedValues,
   touchesOverlap,
+  undoFootprint,
+  undoFrameRate,
   undoReach,
 } from "./touched.js";
 export { validateProject } from "./validate.js";

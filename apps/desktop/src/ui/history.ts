@@ -75,7 +75,8 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
-  undoReach,
+  undoFootprint,
+  undoFrameRate,
   unfollowableClips,
 } from "@kinetic/project";
 import type {
@@ -424,6 +425,8 @@ interface Unsaved {
   /** The last write the page had heard of when it was kept: a save another program made after
       it, of the same values, would be written over (Retry asks first). */
   seq: number;
+  /** The original units survive a reload replaying the pending edit. */
+  fps?: number;
   shown: Pending;
   /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
   names?: unknown;
@@ -1035,7 +1038,10 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
 function keep(u: Unsaved): void {
   const track = trackOfBatch(u.o);
   endRedo(track);
-  u.names ??= namesBefore(u.shown.before, u.calls, keptTouched(u));
+  const touched = keptTouched(u);
+  u.names ??= namesBefore(u.shown.before, u.calls, touched);
+  const fps = undoFrameRate(u.shown.before, undoFootprint(touched, u.calls));
+  if (fps !== undefined) u.fps ??= fps;
   unsaved.push(u);
   changed();
 }
@@ -1044,6 +1050,27 @@ function keep(u: Unsaved): void {
     it. */
 const keptTouched = (u: Unsaved): Touched[] =>
   u.shown.before && u.shown.after ? touchedValues(u.shown.before, u.shown.after) : [];
+
+const keptName = (u: Unsaved): Named => ({
+  by: u.o.by,
+  calls: u.calls,
+  before: u.names,
+  ...(u.o.label ? { label: u.o.label } : {}),
+  ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
+});
+
+/** The rate change itself may be unsaved, undone or dropped during Retry. */
+function rateMatches(u: Unsaved, doc: ProjectDoc | undefined, say: boolean): boolean {
+  if (u.fps === undefined || u.fps === undoFrameRate(doc)) return true;
+  if (say) {
+    const text = t("history.unsaved.frameRate", {
+      fps: u.fps,
+      name: entryName(keptName(u), names()),
+    });
+    askedIn(() => useStore.getState().toast(text, "bad"));
+  }
+  return false;
+}
 
 /**
  * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
@@ -1062,7 +1089,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       forgetCodeWhenSaved();
       return true;
     }
-    const mineTouched = keptTouched(u);
+    const mineTouched = undoFootprint(keptTouched(u), u.calls);
     const theirs = entries.filter(
       (e) =>
         e.saved === true &&
@@ -1077,15 +1104,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
           kind: "retry",
           track: trackOfBatch(u.o),
           others: theirs,
-          chosen: [
-            {
-              by: u.o.by,
-              calls: u.calls,
-              before: u.names,
-              ...(u.o.label ? { label: u.o.label } : {}),
-              ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
-            },
-          ],
+          chosen: [keptName(u)],
           values: sharedValues(mineTouched, theirs),
         }),
       );
@@ -1106,6 +1125,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         continue;
       }
     }
+    if (!rateMatches(u, u.shown.before, o.say)) return false;
     const w = await write(
       u.calls,
       // a retry: main refuses it over a save this page hasn't heard of (it is told, then asked)
@@ -1923,13 +1943,8 @@ const undoStack = (track: Track) =>
 const redoStack = (track: Track) =>
   entries.filter((e) => e.track === track && e.undoneSeq !== undefined && !e.stale).sort(byPos);
 
-/**
- * What flipping `e` writes (its conflict footprint): the values it changed, and every value its
- * undo (or, while undone, redo) calls put back whole: a restored value at its path, a replaced
- * clip, a whole document (`undoReach`). Taken from the calls it holds now, so it follows each
- * undo and redo.
- */
-const reach = (e: Entry): Touched[] => [...e.touched, ...undoReach(e.inverse)];
+/** Whole values and frame units the current inverse depends on. */
+const reach = (e: Entry): Touched[] => undoFootprint(e.touched, e.inverse);
 
 /** What a write the page couldn't run may have changed, for an entry flipped by it: all it
     reaches, and no move (so nothing can follow it). */
@@ -3257,7 +3272,8 @@ export function redo(track: Track = "you"): Promise<void> {
     const k = redoableKept(track);
     if (k) {
       // as any Redo: refused when the other track changed its values since it was undone
-      const mineTouched = keptTouched(k);
+      const mineTouched = undoFootprint(keptTouched(k), k.calls);
+      if (!rateMatches(k, top(), true)) return;
       const since = entries.find(
         (o) =>
           o.track !== track &&
@@ -3266,14 +3282,9 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        const kept = {
-          by: k.o.by,
-          calls: k.calls,
-          before: k.names,
-          ...(k.o.label ? { label: k.o.label } : {}),
-          ...(k.o.labelText !== undefined ? { labelText: k.o.labelText } : {}),
-        };
-        askedIn(() => useStore.getState().toast(redoRefusedText(kept, since, names()), "bad"));
+        askedIn(() =>
+          useStore.getState().toast(redoRefusedText(keptName(k), since, names()), "bad"),
+        );
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)

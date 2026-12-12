@@ -312,6 +312,11 @@ export const historyConflict = {
     slot: "button",
     note: "Safe button of the Retry question: takes the kept change back, as Undo would (Redo can put it back); the later saves stay. Closing the question instead leaves the change kept and unsaved.",
   },
+  "history.unsaved.frameRate": {
+    text: "“{name}” needs its original frame rate of {fps, number} fps",
+    slot: "toast",
+    note: "Retry Save or Redo would apply the unsaved edit {name} at the wrong frame rate. {fps} is the original number of frames per second.",
+  },
   // The toast when Redo is refused: the other track changed a value the redo would set since the
   // undo. {name}: the change Redo would make again; {later}: the other track's later change
   "history.redo.changedSince.agent": {
