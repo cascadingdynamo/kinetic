@@ -370,6 +370,7 @@ export function ColorLabelRow({
           }
         />
       </span>
+      <KeySlot />
       <FindingSlot findings={[]} />
     </div>
   );
@@ -529,7 +530,7 @@ export function ValueRows({
   if (kindOf === "list")
     return (
       <div className="k-insp-group" data-depth={depth} style={depthStyle(depth)}>
-        <Fieldset legend={name as unknown as Text<"title">}>
+        <Fieldset stacked legend={name as unknown as Text<"title">}>
           <ListItems
             def={def}
             prop={prop}
@@ -547,7 +548,7 @@ export function ValueRows({
   if (kindOf === "object")
     return (
       <div className="k-insp-group" data-depth={depth} style={depthStyle(depth)}>
-        <Fieldset legend={name as unknown as Text<"title">}>
+        <Fieldset stacked legend={name as unknown as Text<"title">}>
           {Object.entries(def.shape ?? {}).map(([k, d]) => (
             <ValueRows
               key={k}
@@ -691,7 +692,7 @@ function ListItems({
             />
           ) : (
             <div className="k-insp-group" data-depth={depth + 1} style={depthStyle(depth + 1)}>
-              <Fieldset legend={String(i + 1) as Text<"title">}>
+              <Fieldset stacked legend={String(i + 1) as Text<"title">}>
                 <ValueRows
                   def={item}
                   prop={prop}
