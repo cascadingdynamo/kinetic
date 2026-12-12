@@ -7,6 +7,8 @@
  *
  * - A section's header (the kit's FoldHeader) folds it; Alt+click folds or opens them all. Each
  *   kind of section (its id) remembers its fold for the session (`createFoldMemory`).
+ * - A section of Kinetic's own may put a control of its own in its header (`host.Extra`): the
+ *   Clip section's on/off switch (design §7), named by the section's title.
  * - The header's badges always show (I1 A): Live Checks findings at its values, and its animated
  *   values (Kinetic's own sections; an extension's header holds the same empty slots).
  * - A section that throws shows its own "stopped working" in its place; the others keep working.
@@ -80,6 +82,7 @@ function SectionBlock({
   const title = (entry.host?.titleOf?.(selection) || entry.title) as Text<"title">;
   const { words, badges } = headerBadges(entry, selection);
   const Body = entry.component;
+  const Extra = entry.host?.Extra;
   return (
     <section className="k-insp-section" data-inspector-section={entry.id}>
       <FoldHeader
@@ -88,6 +91,7 @@ function SectionBlock({
         controls={bodyId}
         badges={badges}
         badgeWords={words}
+        extra={Extra ? <Extra selection={selection} /> : undefined}
         onToggle={(all) => {
           if (all) inspectorFolds.setAll(kinds, open);
           else inspectorFolds.toggle(entry.id);

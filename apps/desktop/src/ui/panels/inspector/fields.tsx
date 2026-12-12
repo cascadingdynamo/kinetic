@@ -10,11 +10,13 @@
  * until the keyframe control (Task 33). An object's members and a list's items are rows of their
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
-import type { OperationCall, Problem } from "@kinetic/project";
+import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
+import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
 import { interpolationOf } from "../../editing/key-schema.js";
+import { labelName } from "../../editing/label-names.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
@@ -323,6 +325,52 @@ export function ChoiceRow({
       />
       <KeySlot />
       <FindingSlot findings={findings} />
+    </div>
+  );
+}
+
+/**
+ * The clip's colour label (Task 37): None or a label of the project's list, by name, then a
+ * swatch of the chosen hue (the picture; the list holds the words). Several clips with different
+ * labels show the mixed mark and an empty swatch; a choice sets them all.
+ */
+export function ColorLabelRow({
+  name,
+  clips,
+}: {
+  name: Text<"label">;
+  clips: readonly ClipMeta[];
+}) {
+  const id = useId();
+  const s = labelState(clips);
+  const none = "none";
+  const options = [
+    { value: none, label: t("clip.color.none") },
+    ...CLIP_LABELS.map((l) => ({ value: l as string, label: labelName(l) })),
+  ];
+  return (
+    <div className="k-insp-row k-insp-row--named">
+      <NameCell id={id} name={name} />
+      <span className="k-insp-color">
+        <Select
+          label={name}
+          labelledBy={id}
+          value={s.label ?? none}
+          mixed={s.mixed}
+          options={options}
+          onChange={(v) => commitCalls(labelCalls(clips, v === none ? null : (v as ClipLabel)))}
+        />
+        <span
+          className="k-insp-swatch"
+          aria-hidden="true"
+          style={
+            s.label
+              ? ({ "--k-insp-swatch": `var(--k-label-${s.label})` } as CSSProperties)
+              : undefined
+          }
+        />
+      </span>
+      <FindingSlot findings={[]} />
     </div>
   );
 }

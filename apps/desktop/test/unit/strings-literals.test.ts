@@ -77,6 +77,8 @@ const EXTENSION_ERROR =
 const EXTENSION_NAME =
   "an extension module's own name (ExtensionModule.title, plain text in kineticApi 0.x, read before it has an api.t); shown only in the 'didn't start' toast, quoted as the module's name";
 const OPT_OUTS: Record<string, OptOut> = {
+  'look/kit/TimelineClip.tsx: const d = cols > 0 ? `M${[...tops, ...bottoms].join("L")}Z` : "";':
+    "a waveform's SVG path data, never shown",
   'extension-api/host.ts: findings.map((f) => `${f.key}: ${f.rule}: ${f.message}`).join("\\n");':
     EXTENSION_ERROR,
   'extension-api/host.ts: throw new Error(`${what} must be one of ${list.join(", ")}`);':

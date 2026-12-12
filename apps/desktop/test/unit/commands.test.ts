@@ -320,6 +320,48 @@ describe("command registry", () => {
     off();
   });
 
+  it("a focused vertical scroll region (the Output log, a list) keeps its vertical keys (I1)", () => {
+    const up = vi.fn();
+    const down = vi.fn();
+    const right = vi.fn();
+    const home = vi.fn();
+    reg(cmd("prevEdit", { shortcut: "ArrowUp", run: up }));
+    reg(cmd("nextEdit", { shortcut: "ArrowDown", run: down }));
+    reg(cmd("step", { shortcut: "ArrowRight", run: right }));
+    reg(cmd("start", { shortcut: "Home", run: home }));
+    const styles = new Map<object, string>();
+    // the element's own window styles it (a pop-out's element, ADR 0016)
+    const ownerDocument = {
+      defaultView: { getComputedStyle: (e: object) => ({ overflowY: styles.get(e) ?? "visible" }) },
+    };
+    const [handle, off] = handlerFor();
+    const scroller = (overflowY: string, scrollHeight: number, attrs = {}) => {
+      const s = el("DIV", attrs, { scrollHeight, clientHeight: 100, ownerDocument });
+      styles.set(s, overflowY);
+      return s;
+    };
+    // a scroller with more than it shows, or a log, keeps the vertical keys
+    for (const s of [
+      scroller("auto", 400),
+      scroller("scroll", 400),
+      scroller("visible", 0, { role: "log" }),
+    ]) {
+      for (const k of ["ArrowUp", "ArrowDown", "Home"]) handle(key(k, {}, s));
+    }
+    expect(up).not.toHaveBeenCalled();
+    expect(down).not.toHaveBeenCalled();
+    expect(home).not.toHaveBeenCalled();
+    // ...but not the sideways ones: Right still steps a frame
+    handle(key("ArrowRight", {}, scroller("auto", 400)));
+    expect(right).toHaveBeenCalledTimes(1);
+    // nothing to scroll, or no overflow: Up and Down stay edit points
+    handle(key("ArrowDown", {}, scroller("auto", 100)));
+    handle(key("ArrowDown", {}, scroller("hidden", 400)));
+    handle(key("ArrowDown", {}, el("DIV")));
+    expect(down).toHaveBeenCalledTimes(3);
+    off();
+  });
+
   it("a focused select keeps its type-ahead letters; date and time fields keep their keys", () => {
     const loop = vi.fn();
     const step = vi.fn();

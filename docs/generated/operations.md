@@ -213,7 +213,7 @@ Refused, for example, when:
 
 Removes a clip and the checks muted for it. Undo puts both back, at the same place, with the same ids.
 
-When to use it: To take a clip out. To hide it but keep it use setClipMeta with enabled false.
+When to use it: To take a clip out. To hide it but keep it use setClipMeta with enabled false. To delete and close the gap (a ripple delete), send one batch: removeClip, then moveClips of the later clips on its track (and the clips grouped with them) by minus its duration.
 
 To check the result (verify `frames`): Render the frames the clip covered.
 
@@ -236,7 +236,7 @@ Refused, for example, when:
 
 Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.
 
-When to use it: To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip.
+When to use it: To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip. A clip with a group (such as a linked sound) moves with its group only in the app's selection: to keep them together, name every clip of the group in moveClips.
 
 To check the result (verify `frames`): Render the frames it left and the frames it covers now.
 
@@ -292,7 +292,7 @@ Refused, for example, when:
 
 Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.
 
-When to use it: To move one edge of a clip, keeping the other where it is. To move the whole clip use moveClip; to cut it in two use splitClip.
+When to use it: To move one edge of a clip, keeping the other where it is. To move the whole clip use moveClip; to cut it in two use splitClip. To keep the later clips in step (a ripple trim), send one batch: trimClip, then moveClips of the later clips on its track (and the clips grouped with them) by its change in length; for a start trim, move the clip itself too. When the clip gets longer, send the moveClips first.
 
 To check the result (verify `frames`): Render the frames the clip covered and covers now.
 
@@ -492,7 +492,7 @@ Refused, for example, when:
 
 Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.
 
-When to use it: To make clips select and move together in the app, or to ungroup them. It changes no drawing; to move clips use moveClip.
+When to use it: To make clips select and move together in the app, or to ungroup them. It changes no drawing. Groups exist only in the app's selection: operations change only the clips you name, so to move a group, give every clip with its group id to moveClips.
 
 To check the result (verify `none`): Groups change no frame: nothing to render.
 

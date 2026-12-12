@@ -146,3 +146,22 @@
 .k-insp-modadd {
   display: flex;
 }
+
+/* the colour label row (Task 37): the list in the value column (lined up with the other fields),
+   then a swatch of the chosen hue; the swatch keeps its
+   room with no label (an outline only), so choosing one moves nothing */
+.k-insp-color {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--k-icon);
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+}
+.k-insp-swatch {
+  width: var(--k-icon);
+  height: var(--k-icon);
+  box-sizing: border-box;
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-insp-swatch, transparent);
+}

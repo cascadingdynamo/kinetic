@@ -19,6 +19,8 @@ import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
+import { timelineClips } from "./timeline-clips.js";
+import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
 import { videoSettings } from "./video-settings.js";
 
@@ -49,6 +51,8 @@ export const areas = {
   "engine-modifiers": engineModifiers,
   history: history,
   timeline: timeline,
+  "timeline-clips": timelineClips,
+  "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
   "history-rewind": historyRewind,
 } as const;
@@ -80,6 +84,8 @@ export const en = {
   ...engineModifiers,
   ...history,
   ...timeline,
+  ...timelineClips,
+  ...timelineKeys,
   ...historyConflict,
   ...historyRewind,
 } as const;

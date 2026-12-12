@@ -17,7 +17,8 @@
  *   the tracks up and down. Only what shows is drawn (`scene.ts`).
  * - A click selects what is under the pointer (`hitTest`, then `selectionAfterClick`: Shift adds,
  *   Ctrl toggles; an empty lane picks its track, below the lanes clears). The keyboard selects a
- *   focused clip with Enter or Space. With more than one clip selected, the corner shows a count.
+ *   focused clip with Enter or Space. A clip of a group selects its group; a second click (or
+ *   Enter) on it, its group then being the whole selection, selects it alone. With more than one clip selected, the corner shows a count.
  *
  * Nothing moves when the selection, the playhead or a badge changes: the corner's badge slot, the
  * header's slots and the ruler's row keep their room, and both scrolling parts keep a stable
@@ -75,6 +76,7 @@ import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
+import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
@@ -85,10 +87,12 @@ import { frameX, lineX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
+import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
 import {
   type DrawnClip,
   type DrawnLane,
+  matesOf,
   playheadKeyFrame,
   TIMELINE_DIMS,
   timelineScene,
@@ -97,6 +101,7 @@ import { setTrackFlag } from "./track-toggles.js";
 import { EDGE_PX, KEY_PX, useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
+import { useWave } from "./waveform/use-wave.js";
 
 /** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
     a whole hour of 60 fps in 2000 px), in to 64 px a frame. */
@@ -265,6 +270,9 @@ function TimelineBody() {
   // one function for every clip and every render, so a memoised clip stays as it was
   const modelRef = useRef(model);
   modelRef.current = model;
+  // the clip the pointer is on: its group's other clips are ringed (owner pick B), hover only
+  const [pointed, setPointed] = useState<string | null>(null);
+  const mates = useMemo(() => matesOf(scene.clips, pointed), [scene.clips, pointed]);
   const onClipKey = useCallback((id: string, keys: { shift: boolean; ctrl: boolean }) => {
     const m = modelRef.current.clips.get(id);
     const track = m ? modelRef.current.tracks[m.track]?.id : undefined;
@@ -274,6 +282,7 @@ function TimelineBody() {
         getProjectSelection(),
         { kind: "clip", clip: id, track, frame: m.from },
         keys,
+        (c) => groupOf(modelRef.current, c),
       ),
     );
   }, []);
@@ -299,7 +308,8 @@ function TimelineBody() {
       const box = model.clips.get(clip);
       const lane = box && layout.lanes[box.track];
       if (!box || !lane) return;
-      if (!before.keyframes.includes(id)) setProjectSelection({ clips: [clip], keyframes: [id] });
+      if (!before.keyframes.includes(id))
+        setProjectSelection({ clips: [...groupOf(model, clip)], keyframes: [id] });
       const at = point ?? {
         x:
           bounds.left +
@@ -377,6 +387,7 @@ function TimelineBody() {
           before,
           { kind: "keyframe", key: mark.id, clip: box.id, path, track: track.id },
           { shift: event.shiftKey, ctrl: false },
+          (c) => groupOf(model, c),
         ),
       );
       const x = frameX(view, mark.frame);
@@ -509,6 +520,8 @@ function TimelineBody() {
                 fps={fps}
                 format={format}
                 onSelect={onClipKey}
+                mate={mates.has(c.id)}
+                onHover={setPointed}
               />
             ))}
             <PlayheadLine view={view} />
@@ -552,6 +565,8 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
   const playhead = useStore((s) => s.playback.frame);
   const format = useTimeFormat();
   const scrub = usePlayheadScrub(p.fps, format);
+  // the play range's brackets (Task 38), while one is set
+  const range = useRangeBrackets(scrub);
   const shown = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
   return (
     <Scrubber
@@ -563,6 +578,7 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
       label={t("timeline.playhead")}
       window={shown}
       {...scrub}
+      {...range}
     />
   );
 }
@@ -608,14 +624,20 @@ const Clip = memo(function Clip({
   fps,
   format,
   onSelect,
+  mate,
+  onHover,
 }: {
   clip: DrawnClip;
   rowNames: readonly ReturnType<typeof userText>[] | undefined;
   fps: number;
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
+  mate: boolean;
+  onHover: (id: string | null) => void;
 }) {
   const now = useStore((s) => playheadKeyFrame(c, s.playback.frame));
+  // an audio clip's waveform (Task 39); none for a visual clip
+  const wave = useWave(c.sound, c.w, fps);
   return (
     <TimelineClip
       id={c.id}
@@ -628,6 +650,8 @@ const Clip = memo(function Clip({
           end: c.end,
           enabled: c.enabled,
           locked: c.locked,
+          label: c.label,
+          grouped: c.grouped,
         },
         fps,
         format,
@@ -638,6 +662,11 @@ const Clip = memo(function Clip({
       nameX={c.nameX}
       selected={c.selected}
       enabled={c.enabled}
+      tint={c.label}
+      grouped={c.grouped}
+      mate={mate}
+      wave={wave}
+      onHover={onHover}
       keys={c.keys}
       keyRows={c.keyRows}
       keyRowNames={rowNames}

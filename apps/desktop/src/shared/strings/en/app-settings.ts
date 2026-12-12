@@ -215,6 +215,11 @@ export const appSettings = {
     slot: "description",
     note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
   },
+  "settings.preview.playRange.title": {
+    text: "Play Range",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, the in and out points the Preview plays or loops between; listed in the settings doc, changed only with I, O, Clear Play Range and the ruler's brackets.",
+  },
   "settings.timeline.solo.title": {
     text: "Soloed Tracks",
     slot: "label",

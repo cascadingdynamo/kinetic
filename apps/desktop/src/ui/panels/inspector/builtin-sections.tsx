@@ -1,5 +1,6 @@
 /**
- * Kinetic's own Inspector sections (plan Tasks 31, 32): Clip (name, start, duration), Transform,
+ * Kinetic's own Inspector sections (plan Tasks 31, 32, 37): Clip (name, colour label, start,
+ * duration, and its on/off switch in the header), Transform,
  * Modifiers, and the clip's content (its component's props, from `clipContentSections` through the same
  * `clipSectionsOf` the API gives extensions: ADR 0015, the Inspector never asks the component).
  * They are host code registered into the one section registry (`ui/inspector/sections.ts`), so
@@ -14,15 +15,24 @@ import type { OperationCall } from "@kinetic/project";
 import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
+import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
+import { SectionSwitch } from "../../look/kit/SectionSwitch.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
-import { ChoiceRow, NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
+import {
+  ChoiceRow,
+  ColorLabelRow,
+  NumberRow,
+  type RowContext,
+  TextRow,
+  ValueRows,
+} from "./fields.js";
 import { commitCalls } from "./inspector-edit.js";
 import {
   animatedCount,
@@ -130,6 +140,7 @@ function ClipSection() {
     ...(time.chars ? { chars: time.chars } : {}),
   };
   const only = ctx.clips.length === 1 ? ctx.clips[0] : undefined;
+  const meta = ctx.clips.map((c) => clipMetaOf(c.clip));
   return (
     <>
       {/* a name is one clip's own: several clips show none */}
@@ -146,6 +157,7 @@ function ClipSection() {
           ]}
         />
       )}
+      <ColorLabelRow name={t("inspector.clip.color")} clips={meta} />
       <NumberRow
         name={t("inspector.clip.start")}
         unit={unit}
@@ -182,6 +194,24 @@ function ClipSection() {
         }
       />
     </>
+  );
+}
+
+/** The Clip section's header switch: the selected clips on or off (design §7), named by the
+    section's title; mixed when some are off. */
+function ClipOnOff({ selection }: { selection: ProjectSelection }) {
+  const doc = useStore((s) => s.project?.load.project) as Doc;
+  const meta = selectedClips(doc, selection.clips).map((c) => clipMetaOf(c.clip));
+  if (meta.length === 0) return null;
+  const s = enabledState(meta);
+  return (
+    <SectionSwitch
+      title={t("inspector.section.clip")}
+      tip={t("inspector.clip.onOff.tip")}
+      checked={s.on}
+      mixed={s.mixed}
+      onChange={(on) => commitCalls(enabledCalls(meta, on))}
+    />
   );
 }
 
@@ -336,6 +366,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
         titleOf: () => t("inspector.section.clip"),
         badgesOf: (s) =>
           badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
+        Extra: ClipOnOff,
       },
     }),
     registerInspectorSection({

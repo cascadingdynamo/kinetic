@@ -26,7 +26,8 @@ import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { subscribeSettings } from "../../settings/registry.js";
 import { soloTracks } from "../../solo.js";
-import { type StoreState, useStore } from "../../store.js";
+import { playStartFrame, type StoreState, useStore } from "../../store.js";
+import { activeRange, type PlayRange } from "../play-range.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
@@ -102,8 +103,8 @@ export function usePreviewGeometry(): PreviewGeometry | null {
  */
 let failedFrame: number | null = null;
 let raf = 0;
-/** Where the clock started counting; `gen` changes at every new anchor (play, seek, speed, loop). */
-let anchor = { frame: 0, ms: 0, gen: 0 };
+/** Where the clock started counting; `gen` changes at every new anchor (play, seek, speed, loop, range). */
+let anchor = { frame: 0, ms: 0, gen: 0, range: null as PlayRange | null };
 /** The frame the clock itself last set, to tell it apart from a seek while playing. */
 let clockFrame: number | null = null;
 let lastDropMs = Number.NEGATIVE_INFINITY;
@@ -150,12 +151,12 @@ export function startPlayback(): () => void {
   const offGesture = subscribeGesture(() => {
     if (inFlight === "gesture") inFlight = "frame";
   });
-  // a solo turned on or off draws the project again (the store didn't change)
-  const offSolo = subscribeSettings(() => sync(store(), store()));
+  // Solo and the play range can change without a store update.
+  const offSettings = subscribeSettings(() => sync(store(), store()));
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
   return () => {
     off();
-    offSolo();
+    offSettings();
     offGesture();
     running = false;
     cancelAnimationFrame(raf);
@@ -212,11 +213,21 @@ function sync(s: StoreState, prev: StoreState): void {
 
   const p = s.playback;
   const q = prev.playback;
-  if (p.playing && (!q.playing || p.speed !== q.speed || p.loop !== q.loop)) {
-    // Start counting again from where it is: a loop switched off after a wrap must not jump.
-    reanchor(p.frame);
-  } else if (p.playing && p.frame !== q.frame && p.frame !== clockFrame) {
-    reanchor(p.frame); // moved while playing (Home, a scrub, a reload)
+  if (p.playing) {
+    const range = activeRange();
+    const changed = range?.in !== anchor.range?.in || range?.out !== anchor.range?.out;
+    const seek = p.frame !== q.frame && p.frame !== clockFrame;
+    if (!q.playing || p.speed !== q.speed || p.loop !== q.loop || changed || seek) {
+      // A new range or loop mode must count from the visible frame, never past wraps.
+      // Outside the range, move the anchor itself back inside before counting elapsed time.
+      const frame =
+        range && (p.frame < range.in || p.frame > range.out)
+          ? playStartFrame(p.frame, p.speed > 0 ? 1 : -1, p.loop, range, range.out)
+          : p.frame;
+      anchor = { frame, ms: performance.now(), gen: anchor.gen + 1, range };
+      clockFrame = frame;
+      if (frame !== p.frame) s.setFrame(frame);
+    }
   }
   if (p.playing && raf === 0) raf = requestAnimationFrame(tick);
   if (!p.playing && q.playing) {
@@ -238,11 +249,6 @@ function publishComponents(dir: string, components: Record<string, ComponentInfo
   setPageComponents(components ? componentTable(components) : null);
   if (typeof window === "undefined") return;
   window.kinetic?.project?.publishComponents(dir, components);
-}
-
-function reanchor(frame: number): void {
-  anchor = { frame, ms: performance.now(), gen: anchor.gen + 1 };
-  clockFrame = frame;
 }
 
 /** The clock's unwrapped position now (it keeps counting past the end while looping). */
@@ -272,6 +278,7 @@ function tick(): void {
     speed: s.playback.speed,
     duration: project.length,
     loop: s.playback.loop,
+    range: anchor.range ? { from: anchor.range.in, to: anchor.range.out } : undefined,
   });
   if (s.playback.dropping && performance.now() - lastDropMs > DROP_HOLD_MS) s.setDropping(false);
   raf = requestAnimationFrame(tick);

@@ -245,10 +245,10 @@ describe("the Inspector", () => {
         `document.querySelectorAll('${section("inspector.clip")} .k-fold [data-badge]').length`,
       ),
     ).toBe(0);
-    // one name per clip: none for several
+    // one name per clip: none for several (the Color Label row is the one named row left)
     expect(
       await a.ui(
-        `document.querySelectorAll('${section("inspector.clip")} .k-insp-row--named').length`,
+        `[...document.querySelectorAll('${section("inspector.clip")} .k-insp-row--named')].filter((r) => !r.querySelector('.k-insp-color')).length`,
       ),
     ).toBe(0);
     await a.whenSettled();
@@ -776,10 +776,11 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     await a.waitFor(`!!document.querySelector('${PANEL} [data-modifier="m2"]')`, {
       label: "the sections",
     });
-    // the fold button reaches the badges: it is the band, less the badge column
+    // the fold button reaches the badges, or the section's own switch before them (Clip's
+    // on/off, Task 37): it is the band, less that column
     const band = (sel: string) =>
       a.ui(
-        `(() => { const f = document.querySelector('${sel}'); const r = (e) => e.getBoundingClientRect(); return { band: r(f).right, btn: r(f.querySelector(".k-fold-btn")).right, badges: r(f.querySelector(".k-fold-badges")).left, end: r(f.querySelector(".k-fold-badges")).right }; })()`,
+        `(() => { const f = document.querySelector('${sel}'); const r = (e) => e.getBoundingClientRect(); const x = f.querySelector(".k-fold-extra"); return { band: r(f).right, btn: r(f.querySelector(".k-fold-btn")).right, badges: r(x ?? f.querySelector(".k-fold-badges")).left, end: r(f.querySelector(".k-fold-badges")).right }; })()`,
       ) as Promise<{ band: number; btn: number; badges: number; end: number }>;
     const clip = await band(`${section("inspector.clip")} .k-fold`);
     const content = await band(`${section("inspector.content")} .k-fold`);

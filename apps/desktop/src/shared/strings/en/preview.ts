@@ -250,6 +250,37 @@ export const preview = {
     slot: "menu",
     note: "Command and menu item: on/off item with a check: playback starts again at the end (Shift+L). Also the tooltip of its button under the Preview, followed by the shortcut.",
   },
+  "command.playback.setIn": {
+    text: "Mark In",
+    slot: "menu",
+    note: "Command and Playback menu item (I): the play range starts at the playhead ('Mark In', as in video editors). While a range is set, the Preview plays (or loops) only from its in point to its out point; the ruler shows it with brackets.",
+  },
+  "command.playback.setIn.does": {
+    text: "Starts the play range at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Mark In. A range is at least two frames, so on the project's last frame the in point goes one frame before it (the ruler's bracket shows where).",
+  },
+  "command.playback.setOut": {
+    text: "Mark Out",
+    slot: "menu",
+    note: "Command and Playback menu item (O): the play range ends at the playhead, that frame still played ('Mark Out', as in video editors).",
+  },
+  "command.playback.setOut.does": {
+    text: "Ends the play range at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Mark Out.",
+  },
+  "command.playback.clearRange": {
+    text: "Clear Play Range",
+    slot: "menu",
+    note: "Command and Playback menu item (Alt+X), shown while a play range is set: removes it, so the Preview plays the whole project again.",
+  },
+  "command.playback.clearRange.does": {
+    text: "Removes the play range, so the whole project plays",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Clear Play Range.",
+  },
+
   "command.view.previewFullscreen": {
     text: "Full Screen Preview",
     slot: "menu",

@@ -40,6 +40,7 @@ import {
   clampRange,
   frameAtIn,
   labelsClear,
+  nearerBracket,
   type RulerWindow,
   rulerMarks,
   scrubberKey,
@@ -176,7 +177,7 @@ export function Scrubber({
     }),
   );
 
-  const drag = (e: ReactPointerEvent<HTMLElement>, part: Part) => {
+  const drag = (e: ReactPointerEvent<HTMLElement>, target: Part) => {
     if (e.button !== 0 || abort.current) return;
     // No focus on a press: Space after a drag still plays (the owner's Space rule).
     e.preventDefault();
@@ -189,6 +190,7 @@ export function Scrubber({
     // The window the drag reads frames through: the ruler's own, or all of the frames.
     const win = (): RulerWindow =>
       latest.current.view ?? { scale: last > 0 ? box.width / last : 0, offset: 0 };
+    const part = target !== "head" && r ? nearerBracket(e.clientX - box.left, r, win()) : target;
     // A bracket keeps where it was grabbed: the press is up to its grab area away from its end.
     const end = part === "in" ? r?.inPoint : part === "out" ? r?.outPoint : undefined;
     const grab = end === undefined ? 0 : e.clientX - (box.left + win().offset + end * win().scale);

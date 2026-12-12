@@ -7,6 +7,7 @@ import {
   frameAtIn,
   LABEL_GAP_PX,
   labelsClear,
+  nearerBracket,
   rulerMarks,
   scrubberKey,
   TICK_GAP_PX,
@@ -271,4 +272,12 @@ describe("a zoomed ruler (the Timeline's: a window on the frames)", () => {
     // which frame 150's label (200..230) runs under
     expect(kept).toEqual([120, 180]);
   });
+});
+
+it("a two-frame range at Fit picks the nearer bracket despite overlapping 24 px targets", () => {
+  const range = { inPoint: 40, outPoint: 41 };
+  const fit = { scale: 0.5, offset: 0 };
+  expect(nearerBracket(20, range, fit)).toBe("in");
+  expect(nearerBracket(20.5, range, fit)).toBe("out");
+  expect(nearerBracket(21.5, range, { ...fit, offset: 2 })).toBe("in");
 });
