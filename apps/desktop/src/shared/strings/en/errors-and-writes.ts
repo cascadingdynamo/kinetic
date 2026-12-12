@@ -324,6 +324,16 @@ export const errorsAndWrites = {
     slot: "description",
     note: "Line under 'Quit without saving changes?' and 'Close without saving changes?'. {count}: how many changes are unsaved. Retry Save is the command's menu name: keep the two the same.",
   },
+  "project.unsaved.codeBody": {
+    text: "{files, plural, one {Your typing in {file} isn't in the file.} other {Your typing in # code files isn't in them.}}",
+    slot: "description",
+    note: "Line under 'Quit without saving changes?' and 'Close without saving changes?' when the only changes not saved are typing in the Code Editor whose save was refused (a full or read-only disk, a locked file, another program changed the file). {files}: how many files; {file}: the file's name (one file), like Title.ts.",
+  },
+  "project.unsaved.bothBody": {
+    text: "{count, plural, one {# change isn't in project.json} other {# changes aren't in project.json}}, and {files, plural, one {your typing in {file} isn't in the file.} other {your typing in # code files isn't in them.}}",
+    slot: "description",
+    note: "Line under 'Quit without saving changes?' and 'Close without saving changes?' when both project changes and Code Editor typing couldn't be saved. {count}: the project changes; {files}: how many code files; {file}: the file's name (one file), like Title.ts.",
+  },
   "project.unsaved.quit.action": {
     text: "Quit Without Saving",
     slot: "button",
@@ -354,5 +364,10 @@ export const errorsAndWrites = {
     text: "Couldn't show the diagnostics folder",
     slot: "toast",
     note: "Error toast when the file manager couldn't be asked to show the diagnostics folder.",
+  },
+  "history.code.capped": {
+    text: "{count, plural, one {# older code change can no longer be undone} other {# older code changes can no longer be undone}}: the history keeps at most {mib, number} MB of code text",
+    slot: "console",
+    note: "Output line when the undo history drops its oldest changes to code files, to stay under its size limit. {count} is how many changes can't be undone any more; {mib} is the limit in megabytes (like 64).",
   },
 } as const satisfies Record<string, StringEntry>;

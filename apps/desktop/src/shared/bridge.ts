@@ -8,6 +8,7 @@ import type { OperationCall, Problem, Refusal, Touched } from "@kinetic/project"
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -300,12 +301,12 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
-    /** Tells main whether a question is open in the page: while true, main holds the window's
-        close (the OS's close) and sends `onCloseBlocked` instead. */
-    setCloseHeld(held: boolean, unsaved?: number): Promise<void>;
-    /** Calls `cb` when main held a close of an app window while a question is open, with that
-        window's key ("main" for the main window); returns the unsubscribe function. */
-    onCloseBlocked(cb: (key: string) => void): () => void;
+    /** Hold the OS close for a question, unsaved changes or both. The question
+        flag distinguishes a dismissed question from a completed save. */
+    setCloseHeld(held: boolean, unsaved?: number, question?: boolean): Promise<void>;
+    /** Calls `cb` with the blocked window's key and whether a question held
+        the main window's close. Returns the unsubscribe function. */
+    onCloseBlocked(cb: (key: string, forQuestion: boolean) => void): () => void;
   };
   /**
    * The extra windows (ADR 0016). The page `prepare`s a window, then opens
@@ -439,6 +440,20 @@ export interface KineticBridge {
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */
     setLocalPref(id: string, value: unknown): Promise<Record<string, unknown>>;
+  };
+  /**
+   * The open project's code files: the files under `components/` only (shared/code-files.ts,
+   * plan Task 48). A refusal is a `Refusal` with a `code.*` code (`code.noProject` with none
+   * open); rejects only when the caller isn't the app's own window.
+   */
+  code: {
+    /** The files under `components/`, as `components/...` names, sorted; [] with no project. */
+    list(): Promise<string[]>;
+    /** A code file's text and the hash of its bytes (the next change's `expect`). */
+    read(file: string): Promise<CodeFile | { refusal: Refusal }>;
+    /** One change (write, create, rename, delete), all or nothing, one at a time; its answer
+        holds the change that undoes it. */
+    apply(change: CodeChange): Promise<CodeAnswer>;
   };
 }
 

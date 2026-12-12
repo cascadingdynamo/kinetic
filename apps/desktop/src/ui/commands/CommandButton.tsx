@@ -31,7 +31,7 @@ export function CommandButton({
   icon: ReactNode;
   label?: Text<"button" | "menu">;
   pressed?: boolean;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "row";
 } & { [k: `data-${string}`]: string | undefined }) {
   const c = getCommands().find((x) => x.id === id);
   // greyed with its reason when it can't run now (Play with no clips: "Add a clip to play")

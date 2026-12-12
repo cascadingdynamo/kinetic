@@ -3,14 +3,14 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
-import { defaultTransform } from "@kinetic/engine";
+import { type ClipError, defaultTransform } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
 
 interface Pending {
   frame: number;
-  resolve: () => void;
+  resolve: (clipErrors?: ClipError[]) => void;
   reject: (e: Error) => void;
 }
 const pending: Pending[] = [];
@@ -29,10 +29,10 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
       return new Promise((resolve, reject) => {
         pending.push({
           frame: n,
-          resolve: () =>
+          resolve: (clipErrors = []) =>
             resolve({
               bitmap: { width: 1080, height: 1920, close() {} },
-              clipErrors: [],
+              clipErrors,
               clips: [{ clipId: "box", transform: defaultTransform(1080, 1920), bounds: null }],
             }),
           reject,
@@ -57,9 +57,9 @@ const st = () => useStore.getState();
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** Answers whatever is in flight (draws it), then lets the engine ask for the next frame. */
-async function answer() {
+async function answer(clipErrors: ClipError[] = []) {
   while (pending.length > 0) {
-    pending.shift()?.resolve();
+    pending.shift()?.resolve(clipErrors);
     await flush();
   }
 }
@@ -198,6 +198,37 @@ describe("preview playback engine", () => {
     await answer();
     expect(transfer).toHaveBeenCalledTimes(4);
     expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
+  it("reports the same draw error again after a reload, and clears it after a repair", async () => {
+    const project = st().project;
+    if (!project) throw new Error("no project");
+    const reload = (componentCode: string) =>
+      st().applyPayload({
+        dir: project.dir,
+        name: project.name,
+        load: { ...project.load, componentCode },
+        problems: [],
+        changed: ["components/Box.ts"],
+        reason: "reload",
+      });
+    const error: ClipError = {
+      clipId: "box",
+      component: "Box",
+      frame: 0,
+      kind: "draw-threw",
+      message: "failed",
+      location: { file: "components/Box.ts", line: 2, column: 1 },
+    };
+    for (let save = 0; save < 2; save++) {
+      reload("throw Error('failed')");
+      expect(st().clipErrors).toEqual([]);
+      await answer([{ ...error }]);
+      expect(st().clipErrors).toEqual([error]);
+    }
+    reload("// repaired");
+    await answer();
+    expect(st().clipErrors).toEqual([]);
   });
 
   it("immediately forwards a code reload during a slow drag and drops the old pixels", async () => {

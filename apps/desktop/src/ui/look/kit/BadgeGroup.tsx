@@ -13,6 +13,7 @@
  *   (the status bar's count already does). Its words are the tooltip and go up to the tab through
  *   `BadgeWordsProvider`, which puts them in the tab's own name.
  * - `slots="icon"`: each slot as wide as a state badge (an icon, no count), for states.
+ * - `slots="caption"`: a state badge with its short name (`Badge caption`), one fixed width.
  */
 import { createContext, type ReactNode, useContext, useLayoutEffect } from "react";
 import { BadgeSlot } from "./Badge.js";
@@ -42,8 +43,9 @@ export interface BadgeGroupProps {
   place?: "status" | "inline" | "tab";
   /** Add the live region (default true). */
   announce?: boolean;
-  /** "icon": slots for state badges (an icon alone), narrower than a count's. */
-  slots?: "count" | "icon";
+  /** "icon": slots for state badges (an icon alone), narrower than a count's; "caption": for a
+      state badge with its short name (`Badge caption`). */
+  slots?: "count" | "icon" | "caption";
 }
 
 export function BadgeGroup({
@@ -64,7 +66,7 @@ export function BadgeGroup({
   // Index keys are right here: a slot is its position (errors, warnings), never reordered.
   const slots = badges.map((b, i) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: slots never reorder
-    <BadgeSlot key={i} {...(slotSize === "icon" ? { size: "icon" as const } : {})}>
+    <BadgeSlot key={i} {...(slotSize === "count" ? {} : { size: slotSize })}>
       {b}
     </BadgeSlot>
   ));

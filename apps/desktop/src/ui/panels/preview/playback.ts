@@ -112,7 +112,6 @@ let anchor = { frame: 0, ms: 0, gen: 0, range: null as PlayRange | null };
 /** The frame the clock itself last set, to tell it apart from a seek while playing. */
 let clockFrame: number | null = null;
 let lastDropMs = Number.NEGATIVE_INFINITY;
-let lastClipErrors = "[]";
 let running = false;
 /** Whether entering preview full screen also made the window full screen (undone on exit). */
 let madeWindowFull = false;
@@ -343,11 +342,7 @@ function pump(): void {
       }
       failedFrame = null;
       present(bitmap, want, clips);
-      const errs = JSON.stringify(clipErrors);
-      if (errs !== lastClipErrors) {
-        lastClipErrors = errs;
-        store().setClipErrors(clipErrors);
-      }
+      store().setClipErrors(clipErrors);
       setUi({ error: null });
       const s = store();
       const raw = clockRaw();

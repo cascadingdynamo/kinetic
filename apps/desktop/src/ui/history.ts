@@ -41,6 +41,14 @@
  * (the entry stays). The app's ending writes them (`saveUnsavedForEnding`) or fails, so a restart
  * stops; a quit or close asks first (shell/unsaved-ending.ts).
  *
+ * **Code files** (plan Task 48A): a write, create, rename or delete of a file under `components/`
+ * (`applyCodeChange`) is one entry too, on its author's track, `target: { file }`, touching that
+ * file. Main's code files service makes it and answers the change that undoes it; Undo and Redo
+ * run those changes, and main refuses one over a file changed since (its hash), with one toast.
+ * Code entries take their place among the project's writes (`codeSeq`), so Ctrl+Z walks both in
+ * the order they were made. Outside saves are observations on the others track. Undo asks
+ * before taking later changes to the same files back across tracks (Task 26).
+ *
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
  */
@@ -77,6 +85,13 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
+import {
+  type CodeAnswer,
+  type CodeChange,
+  type CodeFile,
+  MAX_CODE_BYTES,
+  NO_PROJECT_REFUSAL,
+} from "../shared/code-files.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -125,6 +140,20 @@ type Exact = { before: string; after: string };
 /** Repeated changes on one target this close together join one entry (spec §4.3). */
 export const MERGE_WINDOW_MS = 1000;
 
+/** Saves of one code file by one author this close together join one entry (the editor saves
+    after each pause in typing; one Undo per save would be far too fine). */
+export const CODE_MERGE_GAP_MS = 10_000;
+/** ...as long as the entry is younger than this, so one Undo never takes back a long session. */
+export const CODE_MERGE_SPAN_MS = 60_000;
+/** The most text the code entries keep for Undo and Redo (UTF-16 bytes, as the page holds it):
+    past it, the oldest go stale. A save keeps the file's whole text from before (up to 1 MiB). */
+const CODE_HISTORY_BYTES = 64 * 1024 * 1024;
+let codeHistoryCap = CODE_HISTORY_BYTES;
+/** Sets the code history's size (tests); `undefined` puts the default back. */
+export function setCodeHistoryCap(bytes: number | undefined): void {
+  codeHistoryCap = bytes ?? CODE_HISTORY_BYTES;
+}
+
 export interface Entry {
   readonly id: number;
   /** What was asked, in order (several, once merged). */
@@ -143,7 +172,17 @@ export interface Entry {
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
       document from before back whole. */
   saved?: true;
-  target: "project";
+  /** project.json, or a code file (a rename: its new name). */
+  target: "project" | { file: string };
+  /** A code entry's change (main's code files service): while done, the change that undoes it;
+      while undone, the one that redoes it. Its `calls` and `inverse` are empty. */
+  code?: CodeChange;
+  /** A code entry that can no longer be undone or redone (its file changed since, or it was
+      dropped from the code history's size): kept in the list, passed by Undo and Redo. */
+  stale?: true;
+  /** When a code entry's first save was made (ms): saves that keep coming join it, up to
+      `CODE_MERGE_SPAN_MS` from here. */
+  startedAt?: number;
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
   /** What names it (`namesBefore`: only what it refers to, as it was before it; read from the
@@ -321,6 +360,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+const codeListeners = new Set<(change: CodeChange, restoredDraft?: string) => void>();
 const lockListeners = new Set<(track: string) => void>();
 const editingListeners = new Set<(e: Editing) => void>();
 let chooser: ConflictChooser = async () => false;
@@ -502,7 +542,9 @@ function moveStep(s: Step, at: Pos): void {
  * number of its own from main, so it goes after the last write that has the same number.
  */
 function nextPlace(): number {
-  const last = steps.at(-1)?.at;
+  const step = steps.at(-1)?.at;
+  // a code entry's write takes a place too, with no step (`codePos`)
+  const last = step && codeAt && isAfter(step, codeAt) ? step : (codeAt ?? step);
   return last && last[0] === clock ? last[1] + 1 : 0;
 }
 
@@ -1194,15 +1236,489 @@ export function cancelGesture(id: GestureId): void {
   show();
 }
 
+// ---- code files ----
+
+/** Steps between two of main's write numbers a code entry may take (`codeSeq`). */
+const CODE_STEPS = 2 ** 20;
+let codeStep = 0;
+let codeStepAt = -1;
+
+/**
+ * An order for a code entry, or its undo or redo, among the writes: after main's newest number
+ * (`clock`), before its next one. Main numbers only project.json's writes (the payload filter
+ * counts them), so code changes take fractions in between.
+ */
+function codeSeq(): number {
+  if (codeStepAt !== clock) {
+    codeStepAt = clock;
+    codeStep = 0;
+  }
+  codeStep = Math.min(codeStep + 1, CODE_STEPS - 1);
+  return clock + codeStep / CODE_STEPS;
+}
+
+/** The place of the newest code write (`codePos`): code writes have no `Step` (their flips never
+    meet the project's values), so `nextPlace` reads it besides the steps. */
+let codeAt: Pos | undefined;
+
+/** A code write's place among the writes: after every write so far. */
+function codePos(): Pos {
+  preview = undefined;
+  codeAt = [clock, nextPlace()];
+  return codeAt;
+}
+
+/** A code file's entry (a change to a file under `components/`), done, undone or stale. */
+const isCode = (e: Entry): boolean => typeof e.target === "object";
+
+/** The file a code change names last (a rename's new name). */
+const fileOf = (c: CodeChange): string => (c.kind === "rename" ? c.to : c.file);
+
+const NO_PROJECT_CODE: CodeAnswer = { refusal: NO_PROJECT_REFUSAL };
+
+/** Code entries never add a project Step. Observed saves use this same path without
+    asking main to write the bytes it just read. */
+function addCodeEntry(
+  file: string,
+  code: CodeChange,
+  touched: Touched[],
+  by: ChangeBy,
+  at: number,
+  label?: StringKey,
+): Entry {
+  const track = trackOf(by);
+  endRedo(track);
+  undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
+  const e: Entry = {
+    id: nextId++,
+    calls: [],
+    inverse: [],
+    by,
+    track,
+    ...(label ? { label } : {}),
+    target: { file },
+    code,
+    touched,
+    at,
+    startedAt: at,
+    seq: codeSeq(),
+    pos: codePos(),
+  };
+  known.set(e.id, e);
+  listEntry(e);
+  return e;
+}
+
+/** A recovery holds typing that never reached disk. Its value is the entry
+    whose bytes it was recorded on, if known. Undo restores the draft; Redo
+    puts the observed bytes back and protects that draft again. */
+const drafts = new WeakMap<Entry, number | undefined>();
+const pendingDraft = (e: Entry) => drafts.has(e) && e.undoneSeq === undefined;
+
+/** The last known change of these bytes, including undo and redo. */
+function lastCode(file: string): Entry | undefined {
+  let last: Entry | undefined;
+  for (const e of known.values()) {
+    if (!isCode(e) || !e.touched.some((t) => "file" in t && t.file === file)) continue;
+    if (!last || isAfter(e.pos, last.pos)) last = e;
+  }
+  return last;
+}
+
+/** Commit an observation only in the tab and project that requested it, and
+    only while a fresh read in the write queue still finds those exact bytes.
+    False leaves the caller's typing in the editor, including an unwriteable draft. */
+export function recordOutsideCode(
+  disk: CodeFile,
+  previous: string,
+  current: () => boolean,
+  recovery?: string,
+): Promise<boolean> {
+  const mine = era;
+  const live = () => mine === era && current();
+  return enqueue(async () => {
+    if (!live()) return false;
+    const { file, text, hash } = disk;
+    const read = await window.kinetic.code.read(file).catch(() => null);
+    if (
+      !live() ||
+      !read ||
+      "refusal" in read ||
+      read.file !== file ||
+      read.hash !== hash ||
+      read.text !== text
+    )
+      return false;
+    const last = lastCode(file);
+    const observed =
+      last?.code && "expect" in last.code && last.code.file === file && last.code.expect === hash;
+    const draft = recovery !== undefined && recovery !== text;
+    if (draft) {
+      if (
+        observed &&
+        last &&
+        pendingDraft(last) &&
+        last.code?.kind === "write" &&
+        last.code.text === recovery
+      )
+        return true;
+      // Main can only restore UTF-8 text within the file limit. Don't promise
+      // an Undo that can never succeed, or let the cap drop another unsaved draft.
+      const held = entries.reduce((n, e) => (pendingDraft(e) ? n + codeBytes(e) : n), 0);
+      if (
+        held + recovery.length * 2 > codeHistoryCap ||
+        recovery.includes("\u0000") ||
+        !recovery.isWellFormed() ||
+        new TextEncoder().encode(recovery).length > MAX_CODE_BYTES
+      )
+        return false;
+    }
+    const record = (before: string, by: ChangeBy) =>
+      addCodeEntry(
+        file,
+        { kind: "write", file, text: before, expect: hash },
+        [{ file }],
+        by,
+        Date.now(),
+      );
+    let anchor = last;
+    if (!observed && previous !== text) anchor = record(previous, "outside");
+    else if (!draft) return true;
+    if (draft) drafts.set(record(recovery, "you"), anchor?.id);
+    capCodeHistory();
+    changed();
+    return true;
+  });
+}
+
+/**
+ * Makes one change to the code files through main (`window.kinetic.code.apply`), in turn with the
+ * project's changes, and records it as one entry on `by`'s track (none when it changed nothing).
+ * Gives main's answer; a refusal is the caller's to show (the editor knows the file it is about).
+ */
+export function applyCodeChange(
+  change: CodeChange,
+  o: { by: ChangeBy; label?: StringKey; current?: () => boolean },
+): Promise<CodeAnswer> {
+  const mine = era;
+  return enqueue(async () => {
+    if (mine !== era || (o.current && !o.current())) return NO_PROJECT_CODE;
+    const r = await window.kinetic.code.apply(change);
+    if ("refusal" in r || mine !== era) return r;
+    if (r.touched.length > 0) {
+      const track = trackOf(o.by);
+      const now = Date.now();
+      const last = joinable(change, track, o.by, now);
+      if (last?.code?.kind === "write" && r.undo.kind === "write") {
+        // the same entry, now taking the file back from this save: the first text, the new hash
+        last.code = { ...last.code, expect: r.undo.expect };
+        last.touched = mergeTouched(last.touched, r.touched);
+        last.at = now;
+        last.seq = codeSeq();
+        last.pos = codePos();
+      } else {
+        addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label);
+      }
+      capCodeHistory();
+      notifyAll(codeListeners, "history code", change);
+      changed();
+    }
+    return r;
+  });
+}
+
+/**
+ * The entry a save of `change` joins, or undefined: the track's newest entry is a write of the
+ * same file by the same author, its last save within `CODE_MERGE_GAP_MS` and its first within
+ * `CODE_MERGE_SPAN_MS`, the save made on the very bytes the last one left, nothing written since
+ * (main's writes, any other entry, an undo) and nothing to redo. Merged across anything else, one Undo would take that back too.
+ */
+function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): Entry | undefined {
+  if (change.kind !== "write") return undefined;
+  const last = undoStack(track).at(-1);
+  if (
+    last?.code?.kind !== "write" ||
+    typeof last.target !== "object" ||
+    last.target.file !== change.file ||
+    drafts.has(last) ||
+    // The save goes on from exactly the bytes the last one left.
+    last.code.expect !== change.expect ||
+    last.by !== by ||
+    now - last.at > CODE_MERGE_GAP_MS ||
+    now - (last.startedAt ?? last.at) > CODE_MERGE_SPAN_MS ||
+    redoStack(track).length > 0 ||
+    Math.floor(last.seq) !== clock ||
+    entries.some((e) => e !== last && (e.seq > last.seq || (e.undoneSeq ?? -1) > last.seq))
+  )
+    return undefined;
+  return last;
+}
+
+/** What a code entry holds for Undo or Redo (UTF-16 bytes). */
+const codeBytes = (e: Entry) => (e.code && "text" in e.code ? e.code.text.length * 2 : 0);
+
+/** If the cap removes a later write, keep its identity for confirmation,
+    never its text. Restoring the draft can then replace only the exact bytes
+    we observed. Main returns those bytes as the inverse for Redo. */
+const cappedWrites = new WeakMap<Entry, Entry>();
+function retainDraftConflict(write: Entry): void {
+  if (write.undoneSeq !== undefined || write.code?.kind !== "write") return;
+  for (const d of entries) {
+    if (
+      pendingDraft(d) &&
+      d.code?.kind === "write" &&
+      d.code.file === write.code.file &&
+      isAfter(write.pos, d.pos) &&
+      drafts.get(d) !== write.id
+    ) {
+      d.code = { ...d.code, expect: write.code.expect };
+      cappedWrites.set(d, write);
+    }
+  }
+}
+
+/** Makes the oldest code entries stale while the text they hold is over the cap (one Output
+    line when any did). */
+function capCodeHistory(): void {
+  let total = entries.reduce((n, e) => n + codeBytes(e), 0);
+  if (total <= codeHistoryCap) return;
+  const oldest = entries
+    .filter((e) => codeBytes(e) > 0 && !pendingDraft(e))
+    .sort((a, b) => (a.undoneSeq ?? a.seq) - (b.undoneSeq ?? b.seq));
+  let dropped = 0;
+  for (const e of oldest) {
+    if (total <= codeHistoryCap) break;
+    total -= codeBytes(e);
+    retainDraftConflict(e);
+    goStale(e);
+    dropped++;
+  }
+  appendOutput({
+    level: "info",
+    source: "Code",
+    text: t("history.code.capped", {
+      count: dropped,
+      mib: Math.round(codeHistoryCap / 1024 / 1024),
+    }),
+  });
+}
+
+/** Undo and Redo pass `e` from now on; it stays in the list. */
+function goStale(e: Entry): void {
+  delete e.code;
+  e.stale = true;
+}
+
+/** Refusals that pass with time (a full or busy disk, a read-only folder, no project open, a
+    components link whose drive isn't there now): the
+    entry stays, to try again. Any other refusal is about the files as they are now (changed,
+    gone, a name taken, a link): the entry can't be undone any more and goes stale. */
+const PASSING_REFUSALS: ReadonlySet<string> = new Set([
+  "code.diskFull",
+  "code.readOnly",
+  "code.unreadable",
+  "code.busy",
+  "code.ioFailed",
+  "code.noProject",
+  "code.unavailable",
+]);
+
+/**
+ * The toast of a refused code Undo or Redo, by main's refusal code: the file and the cause. The
+ * `Stale` ones can't be done any more (the entry goes stale); the `Failed` ones may pass
+ * (`PASSING_REFUSALS`); any other code is a stale one that Output explains. A name taken is the
+ * name the change would make: the rename's new name, or the file a create makes.
+ */
+function codeRefusalText(step: "undo" | "redo", change: CodeChange, code: string) {
+  const undo = step === "undo";
+  const v = { file: fileOf(change), name: change.kind === "rename" ? change.to : change.file };
+  switch (code) {
+    case "code.changed":
+      return undo ? t("history.code.undoStale.changed", v) : t("history.code.redoStale.changed", v);
+    case "code.missing":
+      return undo ? t("history.code.undoStale.missing", v) : t("history.code.redoStale.missing", v);
+    case "code.exists":
+      return undo ? t("history.code.undoStale.exists", v) : t("history.code.redoStale.exists", v);
+    case "code.diskFull":
+      return undo
+        ? t("history.code.undoFailed.diskFull", v)
+        : t("history.code.redoFailed.diskFull", v);
+    case "code.readOnly":
+      return undo
+        ? t("history.code.undoFailed.readOnly", v)
+        : t("history.code.redoFailed.readOnly", v);
+    case "code.unreadable":
+      return undo
+        ? t("history.code.undoFailed.noAccess", v)
+        : t("history.code.redoFailed.noAccess", v);
+    case "code.busy":
+      return undo ? t("history.code.undoFailed.busy", v) : t("history.code.redoFailed.busy", v);
+    case "code.ioFailed":
+      return undo ? t("history.code.undoFailed.disk", v) : t("history.code.redoFailed.disk", v);
+    case "code.noProject":
+      return undo
+        ? t("history.code.undoFailed.noProject", v)
+        : t("history.code.redoFailed.noProject", v);
+    case "code.unavailable":
+      return undo
+        ? t("history.code.undoFailed.noFolder", v)
+        : t("history.code.redoFailed.noFolder", v);
+    default:
+      return undo ? t("history.code.undoStale.other", v) : t("history.code.redoStale.other", v);
+  }
+}
+
+/** Undoes or redoes a code entry: runs its change through main. False when main refused (one
+    toast, the cause in Output). A refusal that passes with time (`PASSING_REFUSALS`) leaves the
+    entry as it was; any other makes it stale, so the next Undo goes past it. */
+async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
+  const change = e.code;
+  if (!change) return false;
+  const r = await window.kinetic.code.apply(change);
+  if (mine !== era) return false;
+  if ("refusal" in r) {
+    appendOutput({
+      level: "warn",
+      source: "Code",
+      text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
+    });
+    // A recovery may be the only copy. An unseen save refuses the write,
+    // but must not erase the draft before the watcher can record that save.
+    const gone = !pendingDraft(e) && !PASSING_REFUSALS.has(r.refusal.code);
+    if (gone) goStale(e);
+    useStore.getState().toast(codeRefusalText(step, change, r.refusal.code), "bad");
+    if (gone) changed();
+    return false;
+  }
+  // A pending draft made no write itself. Follow only a successful flip
+  // of the exact observation beneath it, never an intervening write.
+  if (change.kind === "write" && r.hash) {
+    for (const d of entries) {
+      // A draft is a virtual transition from typing to observed bytes. Once
+      // undone, its predecessor must accept the restored typing as its input.
+      // Only follow that exact pair, never an unseen file version.
+      if (
+        (drafts.get(e) === d.id ||
+          (cappedWrites.has(e) && cappedWrites.get(e) === cappedWrites.get(d)) ||
+          (drafts.get(e) !== undefined && drafts.get(e) === cappedWrites.get(d)?.id)) &&
+        d.code?.kind === "write" &&
+        d.code.file === change.file &&
+        d.code.expect === change.expect
+      )
+        d.code = { ...d.code, expect: r.hash };
+      if (
+        pendingDraft(d) &&
+        drafts.get(d) === e.id &&
+        d.code?.kind === "write" &&
+        d.code.expect === change.expect
+      )
+        d.code = { ...d.code, expect: r.hash };
+    }
+  }
+  // Keep the evicted write's identity across Redo. Several pending drafts
+  // can share its bytes, even when their own observations have expired.
+  e.code = r.undo;
+  if (step === "undo") e.undoneSeq = codeSeq();
+  else {
+    delete e.undoneSeq;
+    e.seq = codeSeq();
+  }
+  e.pos = codePos();
+  if (pendingDraft(e) && r.undo.kind === "write")
+    notifyAll(codeListeners, "history code", change, r.undo.text);
+  else notifyAll(codeListeners, "history code", change);
+  changed();
+  return true;
+}
+
+/** Follow later writes on the other track, including the other name of a
+    rename. Inactive recovery entries have not changed any bytes. */
+function codeOthers(chosen: readonly Entry[]): Entry[] {
+  const own = chosen.filter((e) => e.code);
+  if (!own.length) return [];
+  const track = own[0]?.track;
+  const files = new Set<string>();
+  const selected = new Set(own);
+  // An observation beneath a selected draft is already accounted for by
+  // that draft. An earlier selection on the same file still has to cross it.
+  const soleAnchor = new Map<string, number | undefined>();
+  const others: Entry[] = [];
+  for (const e of entries.filter((e) => e.code && e.undoneSeq === undefined).sort(byPos)) {
+    if (pendingDraft(e) && !selected.has(e)) continue;
+    const paths = e.touched.flatMap((t) => ("file" in t ? [t.file] : []));
+    if (!selected.has(e)) {
+      if (e.track === track || !paths.some((file) => files.has(file))) continue;
+      if (paths.every((file) => !files.has(file) || soleAnchor.get(file) === e.id)) continue;
+      others.push(e);
+    }
+    for (const file of paths) {
+      const anchor = pendingDraft(e) ? drafts.get(e) : undefined;
+      if (!files.has(file)) soleAnchor.set(file, anchor);
+      else if (soleAnchor.get(file) !== anchor) soleAnchor.delete(file);
+      files.add(file);
+    }
+  }
+  for (const d of own) {
+    const capped = cappedWrites.get(d);
+    if (capped && !others.includes(capped)) others.push(capped);
+  }
+  return others;
+}
+
+/** Undoes `chosen` (entries of `track`, code and project mixed), newest first: each run of
+    project entries as one write (`undoEntries`), each code entry alone. Stops at the first that
+    isn't undone. */
+async function undoMixed(track: Track, chosen: Entry[], mine: number): Promise<void> {
+  const others = codeOthers(chosen);
+  if (others.length) {
+    const question: Conflict = {
+      track,
+      chosen,
+      others,
+      values: sharedValues(
+        chosen.flatMap((e) => e.touched),
+        others,
+      ),
+    };
+    if ((await askedIn(() => chooser(question))) !== true || mine !== era) return;
+  }
+  // Capped writes still require confirmation, but have no inverse left to run.
+  const order = [...chosen, ...others.filter((e) => !e.stale)].sort((a, b) =>
+    comparePos(b.pos, a.pos),
+  );
+  while (order.length > 0 && mine === era) {
+    const first = order[0] as Entry;
+    if (first.code) {
+      order.shift();
+      // one gone stale (its file changed since) is passed, as Undo passes it
+      if (!(await flipCode(first, "undo", mine)) && (!first.stale || others.length)) return;
+      continue;
+    }
+    const n = order.findIndex((e) => e.code !== undefined);
+    const run = order.splice(0, n < 0 ? order.length : n);
+    await undoEntries(track, run, mine);
+    if (run.some((e) => e.undoneSeq === undefined)) return;
+  }
+}
+
+/** Calls `fn` with each code change main has just written (a change, an undo or a redo): the
+    editor shows the file's new text in place. */
+export function onCodeApplied(
+  fn: (change: CodeChange, restoredDraft?: string) => void,
+): Unregister {
+  codeListeners.add(fn);
+  return () => codeListeners.delete(fn);
+}
+
 // ---- undo and redo ----
 
 const byPos = (a: Entry, b: Entry) => comparePos(a.pos, b.pos);
 const undoStack = (track: Track) =>
-  entries.filter((e) => e.track === track && e.undoneSeq === undefined).sort(byPos);
+  entries.filter((e) => e.track === track && e.undoneSeq === undefined && !e.stale).sort(byPos);
 /** Oldest first: the last is the next Redo, the latest undone (in a write that undid several, the
     oldest of them: it was undone last, so it comes back first). */
 const redoStack = (track: Track) =>
-  entries.filter((e) => e.track === track && e.undoneSeq !== undefined).sort(byPos);
+  entries.filter((e) => e.track === track && e.undoneSeq !== undefined && !e.stale).sort(byPos);
 
 /**
  * What flipping `e` writes (its conflict footprint): the values it changed, and every value its
@@ -1721,6 +2237,8 @@ function* laterDone(
   for (const r of entries.slice()) {
     if (++scanned % PLAN_SCAN_CHUNK === 0) yield;
     if (r.undoneSeq !== undefined || fresh.has(r.id) || !isAfter(r.pos, from)) continue;
+    // a code entry's undo changes a file, never the project's values
+    if (isCode(r)) continue;
     // made after the plan started: `canChange` tells whether it matters
     const made = stepsOf.get(r.id)?.[0];
     if (made && !heardBefore(made, upto)) continue;
@@ -1795,22 +2313,25 @@ function rewindOf(chosen: readonly Entry[], upto: Upto): Rewind {
   return { steps: list, back: back.sort(byPos), returning: returning.sort(byPos) };
 }
 
-type Closure = { set: Entry[]; plan: UndoPlan; rewind?: Rewind };
+type Closure = { chosenCount: number; set: Entry[]; plan: UndoPlan; rewind?: Rewind };
 
 /** `chosen` and every done entry that has to be undone with it (`planUndo`), and the plan; when
     the plan is blocked, the rewind that takes its place. */
 function* closureOf(chosen: Entry[]): Generator<void, Closure> {
   // the writes heard of before it starts: one told meanwhile is for `canChange`
   const upto = heard.length;
+  // Only project entries reach the planner. A mixed preview also selects code entries,
+  // so its full selection length cannot tell us where the pulled entries start.
+  const chosenCount = chosen.length;
   let set = [...chosen];
   for (;;) {
     const plan = yield* planUndo(set, upto);
     // a lock refuses it: nothing more to plan, nothing to ask (`refuseForLock`, #55); `pull`
     // is empty then too, but this says why it ends
-    if (plan.locked !== undefined) return { set, plan };
-    if (plan.blocked) return { set, plan, rewind: rewindOf(chosen, upto) };
+    if (plan.locked !== undefined) return { chosenCount, set, plan };
+    if (plan.blocked) return { chosenCount, set, plan, rewind: rewindOf(chosen, upto) };
     // each round adds at least one entry, so this ends
-    if (plan.pull.length === 0) return { set, plan };
+    if (plan.pull.length === 0) return { chosenCount, set, plan };
     yield;
     set = [...set, ...plan.pull];
   }
@@ -1998,13 +2519,13 @@ function dropWhileBusy(): Promise<void> {
 /** The entries an undo of `chosen` would take back besides them, or bring back (a rewind's): the
     History's preview marks them. None when a lock refuses it (`UndoPlan.locked`): it takes
     nothing back, so it asks nothing. */
-const othersOf = (c: Closure, chosen: readonly Entry[]): Entry[] =>
+const othersOf = (c: Closure): Entry[] =>
   c.plan.locked !== undefined
     ? []
     : c.rewind
       ? [...c.rewind.back, ...c.rewind.returning]
       : // closureOf starts with chosen and only appends pulls. Skip the prefix in one pass.
-        c.set.slice(chosen.length);
+        c.set.slice(c.chosenCount);
 
 /** The question an undo of `chosen` asks, when it takes more than them back (or brings any back). */
 function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflict | undefined {
@@ -2014,7 +2535,7 @@ function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflic
     if (back.length === 0 && returning.length === 0) return undefined;
     return { kind: "rewind", track, others: back, returning, chosen: oldest, values: [] };
   }
-  const others = othersOf(c, chosen);
+  const others = othersOf(c);
   if (others.length === 0) return undefined;
   const values = sharedValues(oldest.flatMap(reach), others);
   // undoing a later change that locked or unlocked a track flips the lock back: the question
@@ -2081,10 +2602,10 @@ export interface LaterOwn {
   touched: readonly Touched[];
 }
 
-/** The newest change of `track` itself the plan `c` for `chosen` also undoes (or brings back): a
+/** The newest change of `track` itself the plan `c` also undoes (or brings back): a
     later one, as only an undo of an older entry out of turn has (`undoEntry`). */
-function laterOwnOf(track: Track, chosen: readonly Entry[], c: Closure): LaterOwn | undefined {
-  const own = othersOf(c, chosen).filter((e) => e.track === track);
+function laterOwnOf(track: Track, c: Closure): LaterOwn | undefined {
+  const own = othersOf(c).filter((e) => e.track === track);
   const e = own.sort((a, b) => a.seq - b.seq).at(-1);
   if (!e) return undefined;
   return { by: e.by, touched: e.touched, ...(e.window !== undefined ? { window: e.window } : {}) };
@@ -2106,7 +2627,7 @@ async function undoEntries(
   for (;;) {
     if (mine !== era) return "kept";
     if (o.leaveOwnLater) {
-      const later = laterOwnOf(track, chosen, c);
+      const later = laterOwnOf(track, c);
       if (later) return { laterOwn: later };
     }
     const q = conflictOf(track, chosen, c);
@@ -2268,7 +2789,8 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
-    if (top) await undoEntries(track, [top], era);
+    if (top?.code) await undoMixed(track, [top], era);
+    else if (top) await undoEntries(track, [top], era);
   });
 }
 
@@ -2282,6 +2804,15 @@ function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | unde
     track: target.track,
     chosen: undoStack(target.track).filter((e) => comparePos(e.pos, target.pos) >= 0),
   };
+}
+
+/** The project's entries of `chosen`: a code entry is undone on its own (`flipCode`), so no
+    project undo plan reads it. */
+const projectOnly = (chosen: readonly Entry[]): Entry[] => chosen.filter((e) => !isCode(e));
+
+/** Both previews show the same dependencies across the project and its source files. */
+function previewOthers(plan: Closure, chosen: readonly Entry[]): Set<number> {
+  return new Set([...othersOf(plan), ...codeOthers(chosen)].map((e) => e.id));
 }
 
 /** Which rows an undoTo would undo, by entry id (`undoToReach`, `undoToPreview`). */
@@ -2301,7 +2832,7 @@ export function undoToReach(entryId: number): UndoReach {
   if (!at) return { chosen: new Set(), others: new Set() };
   return {
     chosen: new Set(at.chosen.map((e) => e.id)),
-    others: new Set(othersOf(closure(at.chosen), at.chosen).map((e) => e.id)),
+    others: previewOthers(closure(projectOnly(at.chosen)), at.chosen),
   };
 }
 
@@ -2460,11 +2991,15 @@ async function makePreview(job: { id: number; stop: boolean }): Promise<void> {
       const at = undoToChosen(job.id);
       if (!at) return;
       const mark = heard.length;
-      const plan = await sliced(closureOf(at.chosen), { start: performance.now(), stop });
+      const lastCodeAt = codeAt;
+      const plan = await sliced(closureOf(projectOnly(at.chosen)), {
+        start: performance.now(),
+        stop,
+      });
       if (plan === undefined || stop()) return;
       // a write heard of meanwhile that can change it: made again (in slices: nothing freezes)
-      if (changedSince(plan, mark, at.track)) continue;
-      const others = new Set(othersOf(plan, at.chosen).map((e) => e.id));
+      if (lastCodeAt !== codeAt || changedSince(plan, mark, at.track)) continue;
+      const others = previewOthers(plan, at.chosen);
       preview = { id: job.id, era, track: at.track, plan, others, seen: heard.length };
       previewVersion++;
       notifyAll(previewListeners, "history preview");
@@ -2492,7 +3027,9 @@ export function undoTo(entryId: number): Promise<void> {
   return enqueueFlip(async () => {
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const at = undoToChosen(entryId);
-    if (at) await undoEntries(at.track, at.chosen, era);
+    if (!at) return;
+    if (at.chosen.some(isCode)) await undoMixed(at.track, at.chosen, era);
+    else await undoEntries(at.track, at.chosen, era);
   });
 }
 
@@ -2544,6 +3081,7 @@ export function redo(track: Track = "you"): Promise<void> {
 
 /** Makes `e` (its track's newest undone entry) again; resolves whether it was written. */
 async function redoOne(e: Entry, mine: number): Promise<boolean> {
+  if (e.code) return flipCode(e, "redo", mine);
   // every write since its undo, flips included (`laterOf`): one that changed its values, or a
   // move it can't follow, refuses it; whole-clip moves (and its clip's start changed under it,
   // when it only moves the clip) it follows
@@ -2685,6 +3223,7 @@ export function clearHistory(): void {
   clock = 0;
   entries = [];
   known = new Map();
+  codeAt = undefined;
   listed = new Set();
   steps = [];
   stepsOf = new Map();

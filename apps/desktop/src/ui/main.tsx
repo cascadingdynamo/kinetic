@@ -7,6 +7,8 @@ import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerBuiltInTemplates, registerTemplate } from "../shared/templates/index.js";
+import { loadCodeView } from "./code/load.js";
+import { registerCodeEditorWindow } from "./code-editor/window.js";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { openSettings, setOverlay } from "./commands/overlays.js";
 import { commandTestDoor } from "./commands/test-door.js";
@@ -17,7 +19,14 @@ import {
   setSaveFailedReporter,
 } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
-import { applyBatch, historyEntries, saveUnsavedForEnding, undo, unsavedCount } from "./history.js";
+import {
+  applyBatch,
+  historyEntries,
+  onCodeApplied,
+  saveUnsavedForEnding,
+  undo,
+  unsavedCount,
+} from "./history.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
@@ -87,6 +96,8 @@ if (testInput) {
 
 exposeForTests("__kineticTest", {
   registerPanel,
+  /** The shared code view's loader (plan Task 25A), before a panel mounts it. */
+  loadCodeView,
   /** The command registry's own door (the API names fewer fields): a panel-bound test command. */
   commands: commandTestDoor,
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
@@ -103,12 +114,16 @@ exposeForTests("__kineticTest", {
     applyBatch,
     undo,
     unsavedCount,
+    /** Every code change written (the Code Editor's saves too): a test counts the writes. */
+    onCodeApplied,
     entries: () =>
       historyEntries().map((e) => ({
         by: e.by,
         track: e.track,
         ...(e.title ? { title: e.title } : {}),
         touched: e.touched,
+        // project.json, or a code file's change (Task 48)
+        target: e.target,
         done: e.undoneSeq === undefined,
       })),
   },
@@ -175,9 +190,10 @@ exposeForTests("__kineticTest", {
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
 // The command overlays (the palette, the shortcut list, New Project), before the shell mounts
-// them, and Settings' window (Ctrl+, opens it).
+// them, Settings' window (Ctrl+, opens it) and the Code Editor's window (Edit in Code Editor).
 registerBuiltInOverlays();
 registerSettingsWindow();
+registerCodeEditorWindow();
 // Kinetic's own templates, for New Project (main fills its own copy of the registry).
 registerBuiltInTemplates();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
@@ -185,7 +201,7 @@ registerBuiltInTemplates();
 // kept unsaved: the held close asks before it quits without them (shell/unsaved-ending.ts).
 onHeldChange(questionHeld);
 holdCloseWhileUnsaved();
-window.kinetic?.window.onCloseBlocked((key) => void closeBlocked(key));
+window.kinetic?.window.onCloseBlocked((key, forQuestion) => void closeBlocked(key, forQuestion));
 // The ending writes those changes once more, or says the page couldn't save (a restart stops).
 onEnding(saveUnsavedForEnding);
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the

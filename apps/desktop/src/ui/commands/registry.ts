@@ -25,7 +25,8 @@ import {
   uiWindowKey,
   windowKindOf,
 } from "../window-scope.js";
-import { canonicalShortcut, eventToShortcut } from "./keys.js";
+import { canonicalShortcut, eventToShortcut, isCompositionKey } from "./keys.js";
+import { KEPT_BY_FIELD, LENDS_SHORTCUTS } from "./lends-shortcuts.js";
 
 /**
  * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
@@ -922,28 +923,41 @@ function insideDialog(t: unknown): boolean {
   return typeof el?.closest === "function" && el.closest("dialog") != null;
 }
 
+/** A Ctrl shortcut a lending field (the code editor) didn't use itself: the app's, except the
+    editing keys, which stay the field's (`LENDS_SHORTCUTS`). */
+function lent(e: KeyboardEvent): boolean {
+  const el = e.target as Target;
+  if (!(e.ctrlKey || e.metaKey) || el?.getAttribute?.(LENDS_SHORTCUTS) == null) return false;
+  const s = eventToShortcut(e);
+  return s !== undefined && !KEPT.has(s);
+}
+const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
+
 /**
  * Runs shortcuts from key presses on `target`.
  * - Space and Enter go to a focused control only when the keyboard put the focus there and the
  *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
- * - Keys typed into a text field (or a date or time field) are left alone (except Esc); a focused
+ * - Keys typed into a text field (or a date or time field) are left alone (except Esc, and the
+ *   Ctrl shortcuts a lending field such as the code editor didn't use: `LENDS_SHORTCUTS`); a focused
  *   native range or select keeps its arrows and paging keys, a focused vertical scroll region
  *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
  *   type-ahead letters.
  * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
+ * - Nothing runs while an IME composition is open: its keys are the composition's.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
  *   command runs with that window current (`runInWindow`), so what it opens opens there.
  */
 export function installKeyHandler(target: Window, windowKey: string): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
+    if (isCompositionKey(e)) return;
     // an open question is app-modal: no shortcut runs behind it (look/kit/close-guard.ts)
     if (modalOpen()) return;
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
     if (e.key !== "Escape") {
-      if (isTextEntry(e.target)) return;
+      if (isTextEntry(e.target) && !lent(e)) return;
       if (plain && (e.key === " " || e.key === "Enter")) {
         // The control presses itself; running a shortcut as well would act twice.
         if (isControl(e.target) && focusedByKeyboard(e.target)) return;

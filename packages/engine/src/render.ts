@@ -27,6 +27,8 @@ export interface ClipError {
   component: string;
   frame: number;
   message: string;
+  /** Project-relative source, one-based. The optional line hash identifies stale diagnostics. */
+  location?: { file: string; line: number; column: number; lineHash?: number };
   /** `timed-out`: the render host's watchdog stopped draw(), or it stays disabled after that. */
   kind: "unknown-component" | "draw-threw" | "missing-asset" | "impure-call" | "timed-out";
 }
@@ -101,6 +103,8 @@ interface Env {
 }
 
 export interface RenderOptions {
+  /** The host can map a failure to its source without forwarding the exception or its stack. */
+  locateError?: (error: unknown) => ClipError["location"];
   /** Clips drawn as a placeholder (the watchdog stopped them). */
   skip?: ReadonlySet<string>;
   /** Default: the built-in modifiers. */
@@ -348,13 +352,20 @@ export function renderFrame(
         if (impureHits() !== before && swallowed) throw swallowed;
       });
     } catch (e) {
-      errors.push({
+      const failure: ClipError = {
         clipId: item.clipId,
         component: item.component,
         frame: list.frame,
         message: messageOf(e),
         kind: classify(e),
-      });
+      };
+      try {
+        const location = options.locateError?.(e);
+        if (location) failure.location = location;
+      } catch {
+        // A broken locator must never hide the draw failure or prevent its placeholder.
+      }
+      errors.push(failure);
       placeholder(env, item);
     }
   }

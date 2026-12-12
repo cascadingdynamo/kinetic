@@ -111,7 +111,7 @@ describe("checks", () => {
     await a.whenSettled();
     const [flag, line, file] = readFileSync(log, "utf8").trim().split("\n");
     expect(flag).toBe("--at");
-    expect(line).toBe("6"); // the draw() line of Boom.ts
+    expect(line).toBe("7"); // the throw inside draw(), not its declaration
     expect(file?.endsWith(join("components", "Boom.ts"))).toBe(true);
   });
 

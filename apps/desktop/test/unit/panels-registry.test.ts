@@ -21,6 +21,7 @@ describe("panel registry", () => {
       ["timeline", "Timeline", "bottom"],
       ["history", "History", "right"],
       ["output", "Output", "bottom"],
+      ["code", "Code", "right"],
     ]);
   });
 

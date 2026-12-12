@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
+import type { CreateResult, NewProjectRequest } from "../shared/templates/index.js";
 import { reportFailure } from "./command-errors.js";
 import { sendDiag } from "./diagnostics.js";
 import {
@@ -146,6 +147,68 @@ export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
   failOpen("file.open", t("command.file.open"), r);
 }
 
+/** Steps that run before the open project closes for another (or none): true to go on. */
+const leaving = new Set<() => Promise<boolean>>();
+
+/**
+ * Adds a step that runs before the open project closes (Close Project, opening another, New
+ * Project): the Code Editor saves its typing there. A step that answers false keeps the project
+ * open. Returns its removal.
+ */
+export function onProjectLeaving(step: () => Promise<boolean>): () => void {
+  leaving.add(step);
+  return () => {
+    leaving.delete(step);
+  };
+}
+
+/**
+ * The one gate before the open project gives way to another or to none (review 48B I3): every
+ * path that changes the project calls it (Close Project, Open, a recent project, a drop, a second
+ * launch, the crash dialog's reopen, New Project's Create). It runs the leaving steps in turn,
+ * then asks the one "Close without saving changes?" question about what a disk refused (Task 20's,
+ * the Code Editor's typing too). True to go on; with no project open there are no steps.
+ */
+export async function leaveProject(): Promise<boolean> {
+  if (useStore.getState().project !== null)
+    for (const step of [...leaving]) if (!(await step())) return false;
+  return confirmLoseUnsaved("close");
+}
+
+/** Freeze editing before the last save, through any discard question and until
+    main answers. Overlapping requests release input only after the last one (#345). */
+const switches = new Set<() => void>();
+let switching = 0;
+export const isSwitchingProject = () => switching > 0;
+export function subscribeProjectSwitch(fn: () => void): () => void {
+  switches.add(fn);
+  return () => {
+    switches.delete(fn);
+  };
+}
+
+async function duringSwitch<T>(fn: () => Promise<T>): Promise<T> {
+  switching++;
+  try {
+    if (switching === 1) for (const notify of [...switches]) notify();
+    return await fn();
+  } finally {
+    switching--;
+    if (switching === 0) for (const notify of [...switches]) notify();
+  }
+}
+
+/** Runs `fn`, a call that opens a project (an open, a create), as one the page asked for: the
+    open payload it brings is expected (nothing unsaved is dropped unasked). */
+export async function asOpening<T>(fn: () => Promise<T>): Promise<T> {
+  opening++;
+  try {
+    return await fn();
+  } finally {
+    opening--;
+  }
+}
+
 /** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
 let opening = 0;
 
@@ -154,21 +217,30 @@ export async function openProjectFolder(
   dir: string,
   slot: StartSlot = "actions",
 ): Promise<boolean> {
-  clearStartFailure();
-  // opening another project closes this one: changes a disk error kept unsaved ask first
-  if (!(await confirmLoseUnsaved("close"))) return false;
-  opening++;
-  try {
-    const r = await window.kinetic.project.open(dir);
-    if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
-    return r.ok;
-  } catch (e) {
-    reportFailure({ id: "file.open", title: t("command.file.open") }, e);
-    return false;
-  } finally {
-    opening--;
-    void refreshRecent();
-  }
+  return duringSwitch(async () => {
+    clearStartFailure();
+    // opening another project closes this one: the leaving gate saves and asks first
+    if (!(await leaveProject())) return false;
+    try {
+      const r = await asOpening(() => window.kinetic.project.open(dir));
+      if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
+      return r.ok;
+    } catch (e) {
+      reportFailure({ id: "file.open", title: t("command.file.open") }, e);
+      return false;
+    } finally {
+      void refreshRecent();
+    }
+  });
+}
+
+/** New Project's Create: makes the project and opens it, once the leaving gate let the open
+    project go. Null when the user kept it (nothing made). */
+export async function createProject(req: NewProjectRequest): Promise<CreateResult | null> {
+  return duringSwitch(async () => {
+    if (!(await leaveProject())) return null;
+    return asOpening(() => window.kinetic.project.create(req));
+  });
 }
 
 /** Shows the folder picker, then opens the chosen folder. */
@@ -184,12 +256,14 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
-  if (!(await confirmLoseUnsaved("close"))) return;
-  await window.kinetic.project.close();
-  clearHistory();
-  clearProjectValues();
-  useStore.getState().closeProject();
-  void refreshRecent();
+  return duringSwitch(async () => {
+    if (!(await leaveProject())) return;
+    await window.kinetic.project.close();
+    clearHistory();
+    clearProjectValues();
+    useStore.getState().closeProject();
+    void refreshRecent();
+  });
 }
 
 /**
@@ -249,6 +323,16 @@ async function loadLocalPrefs(dir: string): Promise<void> {
   }
 }
 
+// A project.json write can supersede a payload without superseding a change
+// to component source. Notify file observers before the JSON history filter.
+const reloads = new Set<() => void>();
+export function onProjectReload(fn: () => void): () => void {
+  reloads.add(fn);
+  return () => {
+    reloads.delete(fn);
+  };
+}
+
 /** Connects the page to main: payloads into the store, failed opens on their route, the title in step. */
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
@@ -273,6 +357,9 @@ export function connectProject(): () => void {
     if (p.reason === "open") clearHistory();
     // the payload filter (spec §4.3): a payload read before the newest answered write is dropped,
     // and the changes main hasn't answered yet stay on what it read
+    if (p.reason === "reload" && p.dir === useStore.getState().project?.dir) {
+      for (const reload of [...reloads]) reload();
+    }
     gatePayload(p, show);
   });
   // another program's save: one entry on the others track (plan Task 19)

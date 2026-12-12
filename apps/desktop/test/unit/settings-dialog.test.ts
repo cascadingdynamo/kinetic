@@ -115,7 +115,7 @@ describe("sections and rows", () => {
       CORE_SECTIONS.filter((s) => s.tab === "app"),
       CORE_SETTINGS,
     ).map((s) => s.id);
-    expect(app).toEqual(["appearance", "editing", "preview", "output"]);
+    expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "output"]);
     expect(app).not.toContain("layout");
   });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {

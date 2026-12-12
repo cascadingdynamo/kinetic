@@ -7,8 +7,12 @@
  * (`discardUnsaved`) and goes on; Cancel keeps everything, and Retry Save is still there. A quit
  * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
+ *
+ * Other things whose saves a disk refused join the same count and the same one question
+ * (`registerUnsavedSource`): the Code Editor's typing (plan Task 48). Each names its files so the
+ * question can (`files`), and lets go of them when the user chose to go on without (`discard`).
  */
-import { t } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import { discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
@@ -16,19 +20,70 @@ import { mainWindow } from "../look/kit/host-window.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
+/** Something besides the project's changes that a refused save holds (the Code Editor's typing). */
+export interface UnsavedSource {
+  /** The files whose changes a refused save holds (empty: none). */
+  files(): readonly string[];
+  /** Finish pending saves before deciding whether the quit needs a question. */
+  flush?(): Promise<void>;
+  subscribe(fn: () => void): () => void;
+  /** Release the hold for this quit. Return how to restore it if the app runs on. */
+  discard(): () => void;
+}
+
+const sources = new Set<UnsavedSource>();
+// A launch can turn back a quit even after the page's final save. Restore
+// the draft holds before main asks the page to open the parked folder.
+const restoreHolds = new Map<UnsavedSource, () => void>();
+function quitCancelled(): void {
+  for (const restore of restoreHolds.values()) restore();
+  restoreHolds.clear();
+}
+
+const sourceListeners = new Set<() => void>();
+const sourcesChanged = () => {
+  for (const fn of [...sourceListeners]) fn();
+};
+const sourceSubs = new Map<UnsavedSource, () => void>();
+
+/** Adds a source of unsaved changes to the held close and its question; returns its removal. */
+export function registerUnsavedSource(src: UnsavedSource): () => void {
+  sources.add(src);
+  sourceSubs.set(src, src.subscribe(sourcesChanged));
+  sourcesChanged();
+  return () => {
+    sources.delete(src);
+    restoreHolds.delete(src);
+    sourceSubs.get(src)?.();
+    sourceSubs.delete(src);
+    sourcesChanged();
+  };
+}
+
+/** The files the sources hold unsaved, in order. */
+const sourceFiles = (): string[] => [...sources].flatMap((src) => [...src.files()]);
+
+/** Everything unsaved: the project's changes and each source's files. */
+export const unsavedTotal = (): number => unsavedCount() + sourceFiles().length;
+
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
-/** What main was last told ("held/count"); undefined: nothing yet. */
+/** What main was last told ("question/count"); undefined: nothing yet. */
 let reported: string | undefined;
+// Subscriber callbacks can send the release first. Reuse their acknowledgement
+// so the retried close never reaches main while the previous hold is still set.
+let acknowledged = Promise.resolve();
 
 /** Tells main whether to hold the window's close (a question open, or changes unsaved) and how
     many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
-  const count = unsavedCount();
+  const count = unsavedTotal();
   const on = question || count > 0;
-  if (`${on}/${count}` === reported) return Promise.resolve();
-  reported = `${on}/${count}`;
-  return window.kinetic?.window.setCloseHeld(on, count).catch(() => {}) ?? Promise.resolve();
+  if (`${question}/${count}` === reported) return acknowledged;
+  reported = `${question}/${count}`;
+  acknowledged =
+    window.kinetic?.window.setCloseHeld(on, count, question).catch(() => {}) ?? Promise.resolve();
+  return acknowledged;
 }
 
 /** A kit question opened (true) or the last one closed (false). */
@@ -41,38 +96,82 @@ export function questionHeld(on: boolean): void {
 export function holdCloseWhileUnsaved(): () => void {
   reported = undefined;
   void report();
-  return subscribeHistory(() => void report());
+  const offResume = window.kinetic.app.onRunsOn(quitCancelled);
+  const offHistory = subscribeHistory(() => void report());
+  const offSources = (() => {
+    const fn = () => void report();
+    sourceListeners.add(fn);
+    return () => sourceListeners.delete(fn);
+  })();
+  return () => {
+    offResume();
+    offHistory();
+    offSources();
+  };
+}
+
+/** The question's line: the project's changes, the files a source holds, or both. */
+function body(count: number, files: readonly string[]) {
+  const first = files[0] ?? "";
+  const file = userText(first.slice(first.lastIndexOf("/") + 1));
+  if (files.length === 0) return t("project.unsaved.body", { count });
+  if (count === 0) return t("project.unsaved.codeBody", { files: files.length, file });
+  return t("project.unsaved.bothBody", { count, files: files.length, file });
 }
 
 /** True when the project may close (nothing unsaved, or the user chose to drop them). */
 export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolean> {
   const count = unsavedCount();
-  if (count === 0) return true;
+  const files = sourceFiles();
+  if (count === 0 && files.length === 0) return true;
   const yes = await confirm({
     title: kind === "quit" ? t("project.unsaved.quit.title") : t("project.unsaved.close.title"),
-    body: t("project.unsaved.body", { count }),
+    body: body(count, files),
     action: kind === "quit" ? t("project.unsaved.quit.action") : t("project.unsaved.close.action"),
     variant: "danger",
   });
   if (!yes) return false;
+  // A switch that fails leaves the same project and drafts open. Its successful
+  // replacement resets the editor. Only an actual quit may release its close hold.
+  if (kind === "quit") {
+    for (const src of [...sources]) {
+      if (!restoreHolds.has(src)) restoreHolds.set(src, src.discard());
+    }
+  }
   await discardUnsaved();
   return true;
 }
+
+let quitting = false;
 
 /** Main held the close of window `key`: an open question comes forward; else, with changes
     unsaved, the main window's close (the quit) asks first and closes the window again once they
     are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
     the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
-export async function closeBlocked(key: string = MAIN_WINDOW): Promise<void> {
-  if (closeHeld()) return;
+export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = false): Promise<void> {
+  // A question may already have closed by delivery. Never replay its X as a quit.
+  if (closeHeld() || forQuestion) return;
   // whatever main held it for (changes unsaved, maybe saved since it was told), it is no quit
   if (key !== MAIN_WINDOW) {
     await requestCloseWindow(key);
     return;
   }
-  if (unsavedCount() === 0) return;
-  if (!(await confirmLoseUnsaved("quit"))) return;
-  // main must know before the close comes back: the window's close then quits the app
-  await report();
-  if (!question && unsavedCount() === 0) mainWindow().close();
+  // A save may also have finished in transit. In that case the quit goes ahead.
+  if (quitting) return;
+  quitting = true;
+  let requested = false;
+  try {
+    for (const src of [...sources]) await src.flush?.();
+    if (closeHeld() || !(await confirmLoseUnsaved("quit"))) return;
+    // main must know before the close comes back: the window's close then quits the app
+    await report();
+    if (!question && unsavedTotal() === 0) {
+      mainWindow().close();
+      requested = true;
+    }
+  } finally {
+    quitting = false;
+    // New input or a question can stop us before main even starts its ending.
+    if (!requested) quitCancelled();
+  }
 }

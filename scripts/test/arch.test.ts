@@ -87,6 +87,12 @@ describe("architecture guardrails (real rules)", () => {
       '{"name":"dockview-core","main":"index.js"}',
     );
     writeFileSync(join(nm, "dockview-core/index.js"), "module.exports = {};");
+    mkdirSync(join(nm, "@codemirror/view"), { recursive: true });
+    writeFileSync(
+      join(nm, "@codemirror/view/package.json"),
+      '{"name":"@codemirror/view","main":"index.js"}',
+    );
+    writeFileSync(join(nm, "@codemirror/view/index.js"), "exports.EditorView = {};");
     mkdirSync(join(nm, "react"), { recursive: true });
     writeFileSync(join(nm, "react/package.json"), '{"name":"react","main":"index.js"}');
     writeFileSync(join(nm, "react/index.js"), "exports.useState = {};");
@@ -113,6 +119,9 @@ describe("architecture guardrails (real rules)", () => {
     ["dockview-only-in-layout", "apps/desktop/src/ui/bad-dockview.ts"],
     ["windows-only-through-their-front-door", "apps/desktop/src/ui/bad-windows-deep.ts"],
     ["no-circular", "packages/engine/src/circular-a.ts"],
+    ["codemirror-only-in-the-code-view", "apps/desktop/src/ui/bad-codemirror.ts"],
+    ["code-view-is-its-own-bundle", "apps/desktop/src/ui/code/view/bad-store.ts"],
+    ["code-view-loads-lazily", "apps/desktop/src/ui/code/bad-eager.ts"],
     ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/bad-ext/index.ts"],
     ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/bad-ext/sibling.ts"],
     ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/index.ts"],
@@ -125,6 +134,13 @@ describe("architecture guardrails (real rules)", () => {
   it.each(expected)("fires %s for %s", (rule, from) => {
     const hit = fixture.summary.violations.find((v) => v.rule.name === rule && v.from === from);
     expect(hit, `${rule} did not fire for ${from}`).toBeDefined();
+  });
+
+  it("allows CodeMirror inside src/ui/code/view", () => {
+    const ok = fixture.summary.violations.filter(
+      (v) => v.from === "apps/desktop/src/ui/code/view/index.ts",
+    );
+    expect(ok).toEqual([]);
   });
 
   it("lets UI code import the window registry's front door, and the registry its own files", () => {

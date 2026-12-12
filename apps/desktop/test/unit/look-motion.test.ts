@@ -41,6 +41,10 @@ const TIMERS: Record<string, string> = {
   SMOKE_SETTINGS_MS: "how long the release smoke check gives Settings' window to open and draw",
   SMOKE_SETTINGS_POLL_MS: "how often the release smoke check looks for Settings drawn",
   MERGE_WINDOW_MS: "how close together repeated changes to one value join one undo step",
+  SAVE_PAUSE_MS:
+    "the pause in typing after which the code editor saves (plan Task 48, owner answer 2)",
+  CODE_MERGE_GAP_MS: "how close together saves of one code file join one undo step",
+  CODE_MERGE_SPAN_MS: "how long one undo step of code saves may span at most",
   BUSY_AFTER_MS: "how long an undo's plan runs before the app shows the progress cursor",
   SLICE_MS: "how long an undo's plan runs between the page's turns (input, the cursor)",
   RESIZE_SETTLE_MS:

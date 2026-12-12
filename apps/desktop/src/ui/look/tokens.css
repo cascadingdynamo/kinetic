@@ -110,6 +110,26 @@
   --k-drag-ghost-bg: var(--k-panel-2); /* the ghost: the tab, lifted */
   --k-drag-ghost-line: var(--k-accent); /* its underline */
   --k-drag-ghost-text: var(--k-text);
+  /* the code views (ui/code/view/theme.ts): one map for the viewer and the editor. The viewer's
+     surface has its own token (--k-code-read-bg), so its look pick changes a token, not the
+     theme. Syntax colours are a hierarchy of hue only (identifiers keep the text colour), each
+     at least 4.5:1 on both code surfaces (test/unit/code-view-theme.test.ts measures it). Strings
+     and numbers take a tint of the ok and warn hues mixed toward the text, not the status
+     colours themselves; an invalid token is an error, so it is the bad colour. */
+  --k-code-bg: var(--k-panel);
+  --k-code-read-bg: var(--k-bg); /* one step darker than the panel: the viewer (look pick C1 A) */
+  --k-code-text: var(--k-text);
+  --k-code-gutter: var(--k-faint);
+  --k-code-line-active: var(--k-hover);
+  --k-code-selection: var(--k-accent-fill);
+  --k-syntax-keyword: var(--k-accent);
+  --k-syntax-string: color-mix(in oklab, var(--k-ok) 80%, var(--k-text));
+  --k-syntax-number: color-mix(in oklab, var(--k-warn) 80%, var(--k-text));
+  --k-syntax-comment: var(--k-faint);
+  --k-syntax-type: color-mix(in oklab, var(--k-warn) 60%, var(--k-text));
+  --k-syntax-function: color-mix(in oklab, var(--k-ok) 45%, var(--k-text));
+  --k-syntax-punctuation: var(--k-dim);
+  --k-syntax-invalid: var(--k-bad);
   /* the kit Scrubber (a time ruler): what lies outside the in and out points, dimmed */
   --k-scrubber-shade: color-mix(in oklab, var(--k-bg) 62%, transparent);
   /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on
@@ -283,6 +303,7 @@
   --k-cardpicker-name-w: 120px; /* a card's name (a longer name ends in …) */
   --k-field-error-h: 16px; /* a field's reserved error line (TextField reserveError) */
   --k-badge-icon-slot-w: 20px; /* one icon-only badge slot (BadgeGroup slots="icon") */
+  --k-badge-caption-w: 10ch; /* a state badge's short name ("Read only"): one width whatever it says */
   --k-toast-min-w: 240px;
   --k-toast-max-w: 420px;
   --k-toggle-w: 28px;
@@ -316,6 +337,10 @@
   --k-tlclip-pad: 6px; /* the clip's name from its left edge */
   --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */
   --k-tlclip-name-w: 88px; /* the clip's name label (a longer name ends in …) */
+  --k-filetab-name-w: 128px; /* a FileTabs tab's name (a longer one ends in …) */
+  --k-filetab-slot: 24px; /* a FileTabs tab's dirty dot or close X, kept while empty: the X a 24px target (WCAG 2.5.8) */
+  --k-filetab-dot: 8px; /* a FileTabs tab's dirty dot, inside its slot */
+  --k-codegoto-w: 168px; /* the Code Editor's Go to File button at the end of its tab row */
   --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
   --k-tlclip-name-line: 13px;
   --k-tlclip-hatch-gap: 6px; /* an off clip's hatch: a line every this many px, at 45° */

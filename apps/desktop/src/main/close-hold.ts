@@ -11,7 +11,8 @@
  */
 import type { BrowserWindow, WebContents } from "electron";
 
-const held = new WeakSet<WebContents>();
+/** The reason travels with a blocked close: the question or save might end before delivery. */
+const held = new WeakMap<WebContents, boolean>();
 /** The page that speaks for an extra window: the main window's (it drew the window). */
 const pageOf = new WeakMap<object, () => PageLike | undefined>();
 
@@ -45,8 +46,13 @@ export function systemQuitting(): boolean {
 
 /** The page says whether a question is open (or changes are unsaved), and how many project
     changes a disk error keeps unsaved (for the Windows session end's log, `keptChanges`). */
-export function setCloseHeld(wc: WebContents, on: boolean, unsaved = 0): void {
-  if (on) held.add(wc);
+export function setCloseHeld(
+  wc: WebContents,
+  on: boolean,
+  unsaved = 0,
+  question = unsaved === 0,
+): void {
+  if (on) held.set(wc, question);
   else held.delete(wc);
   kept.set(wc, unsaved);
 }
@@ -128,7 +134,7 @@ export function holdWindowClose(
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    wc.send("window:closeBlocked", MAIN_KEY);
+    wc.send("window:closeBlocked", MAIN_KEY, held.get(wc));
   });
   // Windows logoff and shutdown: the system ends the process right after this event, so a
   // question must not hold anything up

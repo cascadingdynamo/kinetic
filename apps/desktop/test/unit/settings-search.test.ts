@@ -213,6 +213,7 @@ describe("a palette entry per setting", () => {
         LANGUAGE,
         EDITOR,
         TIME_FORMAT,
+        "kinetic.codeEditor.tabPosition",
         RUNS,
         RUN_SIZE,
         INCLUDE,

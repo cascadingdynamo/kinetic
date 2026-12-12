@@ -8,6 +8,7 @@ import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 export const CORE_SECTIONS: SectionDef[] = [
   { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
   { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
+  { id: "codeEditor", title: "settings.section.codeEditor", tab: "app", order: 25 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
   { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
@@ -31,6 +32,9 @@ export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
+
+/** Position of the Code Editor's file tabs (user). */
+export const CODE_TAB_POSITION_ID = "kinetic.codeEditor.tabPosition";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
@@ -140,6 +144,24 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "allowed",
     since: "0.11.0",
+  }),
+  defineSetting({
+    id: CODE_TAB_POSITION_ID,
+    section: "codeEditor",
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "top", title: "settings.codeEditor.tabPosition.top" },
+        { value: "left", title: "settings.codeEditor.tabPosition.left" },
+      ],
+    },
+    default: "top",
+    title: "settings.codeEditor.tabPosition.title",
+    keywords: ["file tabs", "vertical", "horizontal"],
+    applies: "live",
+    agent: "allowed",
+    since: "0.29.0",
   }),
   defineSetting({
     id: "kinetic.layout.presets",

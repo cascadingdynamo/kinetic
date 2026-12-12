@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
+import { LENDS_SHORTCUTS } from "../../src/ui/commands/lends-shortcuts.js";
 import {
   availableCommands,
   getCommands,
@@ -443,6 +444,54 @@ describe("command registry", () => {
     handle(key(" ", {}, inDialog));
     handle(key(" ", {}, el("DIV", {}, { closest: () => ({}) })));
     expect(play).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("no shortcut runs while an IME composition is open (#249): its keys are the composition's", () => {
+    const esc = vi.fn();
+    const pal = vi.fn();
+    reg(cmd("esc", { shortcut: "Escape", run: esc }));
+    reg(cmd("pal", { shortcut: "Ctrl+K", run: pal }));
+    const [handle, off] = handlerFor();
+    handle(key("Escape", { isComposing: true }, { tagName: "INPUT" }));
+    handle(key("k", { ctrlKey: true, isComposing: true }, el("DIV")));
+    // Chromium's keydown for a key the IME takes: "Process", keyCode 229
+    handle(key("Escape", { keyCode: 229 } as Partial<KeyboardEvent>, el("DIV")));
+    expect(esc).not.toHaveBeenCalled();
+    expect(pal).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("a field that lends shortcuts passes the Ctrl ones it didn't use on, never the editing keys", () => {
+    const pal = vi.fn();
+    const undoRun = vi.fn();
+    const redoRun = vi.fn();
+    const step = vi.fn();
+    const others = vi.fn();
+    reg(cmd("pal", { shortcut: "Ctrl+K", run: pal }));
+    reg(cmd("app.undo", { shortcut: "Ctrl+Z", run: undoRun }));
+    reg(cmd("app.redo", { shortcut: "Ctrl+Shift+Z", altShortcuts: ["Ctrl+Y"], run: redoRun }));
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    reg(cmd("others", { shortcut: "Ctrl+Alt+Z", run: others }));
+    const [handle, off] = handlerFor();
+    const lending = el("DIV", { [LENDS_SHORTCUTS]: "" }, { isContentEditable: true });
+    const plainField = el("DIV", {}, { isContentEditable: true });
+    handle(key("k", { ctrlKey: true }, lending));
+    handle(key("k", { ctrlKey: true }, plainField));
+    expect(pal).toHaveBeenCalledTimes(1);
+    handle(key("z", { ctrlKey: true }, lending));
+    handle(key("Z", { ctrlKey: true, shiftKey: true }, lending));
+    handle(key("y", { ctrlKey: true }, lending));
+    handle(key("ArrowRight", {}, lending));
+    expect([undoRun, redoRun, step].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+    // the clipboard keys are the field's even when the app binds them (a future Copy of clips)
+    const copy = vi.fn();
+    reg(cmd("copyClips", { shortcut: "Ctrl+C", run: copy }));
+    handle(key("c", { ctrlKey: true }, lending));
+    expect(copy).not.toHaveBeenCalled();
+    // the other track's undo is not the field's own key
+    handle(key("z", { ctrlKey: true, altKey: true }, lending));
+    expect(others).toHaveBeenCalledTimes(1);
     off();
   });
 

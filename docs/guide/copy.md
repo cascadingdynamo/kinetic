@@ -37,6 +37,7 @@ Each slot has one job and a size it cannot outgrow.
 | Toast | One line, a past-tense fragment, no final period. | "Layout “Review” saved" |
 | Confirmation | Only for a dangerous or sweeping action (kit `confirm()`); a single undoable change gets Undo instead. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
 | Status / console | Fragments, past tense for events, file names verbatim, no final period. Counts and states are badges; the words go in the tooltip. | "Opened Intro"; "project.json reloaded" |
+| Badge caption | The state badge's own words (its group's tooltip and accessible name), shown at a fixed width: one `status` string for both, so they never differ. Sentence case, no period. | "Read only" |
 
 ## Ellipsis
 A command that needs more input before it acts ends in one ellipsis character (…), never three dots: "Open Project…", "Go to Frame…", "Move Panel…". A command that just shows a window has none: "Settings", "Keyboard Shortcuts". The dialog's title is the command without the ellipsis: "Save Layout Preset…" opens "Save Layout Preset".

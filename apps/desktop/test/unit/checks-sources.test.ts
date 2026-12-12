@@ -2,6 +2,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
+import { codeLocation } from "../../src/ui/checks/code-location.js";
 import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
@@ -58,6 +59,21 @@ describe("built-in check sources", () => {
     expect(a?.open).toBeTypeOf("function");
     expect(a?.where).toBe("settings.fps");
     expect(b?.open).toBeUndefined();
+  });
+  it("locates imported JSON even when the check is classified as project data", () => {
+    const file = "components/data.json";
+    useStore.setState({
+      problems: [{ ...schema, path: [], code: "component-build", file, line: 2 }],
+    });
+    const build = listChecks().find((check) => check.code === "component-build");
+    expect(build && codeLocation(build)).toMatchObject({ file, line: 2 });
+  });
+  it("names the imported helper's source address as well as the clip and frame", () => {
+    const location = { file: "components/lib/helper.ts", line: 4, column: 8 };
+    useStore.setState({ clipErrors: [{ ...clip, location }] });
+    const where = listChecks().find((check) => check.code === "draw-threw")?.where;
+    expect(where).toContain("Boom, frame 3");
+    expect(where).toContain("components/lib/helper.ts:4:8");
   });
   it("clip errors become entries grouped under their clip id", () =>
     expect(listChecks().find((p) => p.sourceId === "checks.clips")).toMatchObject({

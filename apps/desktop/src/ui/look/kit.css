@@ -325,6 +325,10 @@ textarea {
   font-size: var(--k-text-sm);
   gap: var(--k-space-1);
 }
+/* compact, at a 24px target height (WCAG 2.5.8) */
+.k-btn--row {
+  height: var(--k-space-5);
+}
 .k-btn:disabled,
 .k-btn:disabled:hover {
   background: var(--k-panel-2);
@@ -426,6 +430,11 @@ textarea {
 
 .k-tip-anchor {
   display: inline-flex;
+}
+/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path). */
+.k-tip-anchor--shrink {
+  flex: 1;
+  min-width: 0;
 }
 .k-tip {
   position: fixed;
@@ -2157,6 +2166,139 @@ textarea {
   height: 0;
 }
 
+/* ---------- FileTabs (look/kit/FileTabs.tsx) ---------- */
+
+/* A strip of open things: every tab one make, its name at one width and one slot after it (the
+   dirty dot or the close X), so nothing moves when a tab turns dirty, is hovered or is shown. */
+.k-filetabs {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.k-filetabs-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.k-filetabs--vertical {
+  width: var(--k-tab-h);
+  background: var(--k-bg);
+}
+.k-filetabs--vertical,
+.k-filetabs--vertical > .k-filetabs-strip {
+  flex-direction: column;
+}
+.k-filetabs-strip > .k-tip-anchor {
+  display: flex;
+}
+/* a tab with no room is in the More list only (FileTabs, tab-fit.ts) */
+.k-filetabs-strip > .k-tip-anchor:has(> .k-filetab[data-out]) {
+  display: none;
+}
+/* the More button lies over the strip's empty end: nothing moves when it comes or goes */
+.k-filetabs-more {
+  position: absolute;
+  min-height: var(--k-filetab-slot);
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+.k-filetabs--vertical .k-filetabs-more {
+  min-width: var(--k-filetab-slot);
+  justify-content: center;
+  top: auto;
+  bottom: 0;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+.k-filetab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  block-size: var(--k-tab-h);
+  padding: 0;
+  padding-inline: var(--k-space-2) var(--k-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--k-dim);
+  font: inherit;
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+  cursor: default;
+}
+.k-filetabs--vertical .k-filetab {
+  writing-mode: vertical-rl;
+}
+.k-filetab:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-filetab[aria-selected="true"] {
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow-tab-underline-active);
+}
+.k-filetab:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc((var(--k-focus-offset) + var(--k-line-w-strong) + var(--k-line-w)) * -1);
+}
+.k-filetab-icon {
+  display: flex;
+  flex: none;
+}
+.k-filetab-name {
+  inline-size: var(--k-filetab-name-w);
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.k-filetab[data-gone] .k-filetab-name {
+  color: var(--k-faint);
+  text-decoration: line-through;
+}
+.k-filetab-slot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--k-filetab-slot);
+  height: var(--k-filetab-slot);
+}
+.k-filetab-dot,
+.k-filetab-x {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.k-filetab-dot {
+  width: var(--k-filetab-dot);
+  height: var(--k-filetab-dot);
+  border-radius: var(--k-radius-full);
+  background: currentColor;
+}
+.k-filetab-x {
+  display: grid;
+  place-items: center;
+  width: var(--k-filetab-slot);
+  height: var(--k-filetab-slot);
+  border-radius: var(--k-radius-sm);
+}
+.k-filetab-x:hover {
+  background: var(--k-press);
+}
+.k-filetab:is([aria-selected="true"], :hover, :focus-visible) .k-filetab-x {
+  visibility: visible;
+}
+.k-filetab[data-dirty]:not(:hover) .k-filetab-dot {
+  visibility: visible;
+}
+.k-filetab[data-dirty]:not(:hover) .k-filetab-x {
+  visibility: hidden;
+}
+
 /* ---------- CardPicker ---------- */
 
 /* A box as tall as the rows the full list needs (at most 2.5, set by the component through
@@ -2541,6 +2683,20 @@ button.k-status-item:hover {
 .k-badge-slot--icon {
   justify-content: center;
   width: var(--k-badge-icon-slot-w);
+}
+/* a state badge with its short name (slots="caption"): the badge is one fixed width itself */
+.k-badge-slot--caption {
+  width: auto;
+}
+/* A state's short name after its icon (the Code viewer's "Read only"): one width whatever it
+   says, kept when it says nothing; longer words end in an ellipsis (they are the group's tooltip
+   and accessible name). */
+.k-badge-caption {
+  width: var(--k-badge-caption-w);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--k-leading-tight);
 }
 [data-more-compact] .k-morebtn .k-badge-count {
   display: none;

@@ -11,7 +11,8 @@
  * hides it and keeps it shut; `shown` shows it from outside while true.
  * `placement="side"` (a menu item's hint) puts it beside the control instead, to the right, or to
  * the left when there is no room, so it covers none of the items around it; its anchor is a block
- * then, and the text may hold line breaks ("\n").
+ * then, and the text may hold line breaks ("\n"). `shrink` lets the anchor fill a flex row's free
+ * room and shrink below its words (a path that ends in an ellipsis).
  * The bubble is rendered into its control's own document's body (a portal; a control in another
  * window gets its tip there, ADR 0016), so a transformed or clipping ancestor of
  * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it. Inside an
@@ -93,6 +94,9 @@ export interface TooltipProps {
   /** false: the control is not described by the title (its words are already said elsewhere, as
       a dock tab's badges are in the tab's own name). Default true. */
   describe?: boolean;
+  /** The anchor takes the free room of the flex row it is in and may shrink below its words (a
+      path that ends in an ellipsis keeps its tooltip). */
+  shrink?: boolean;
 }
 
 /** Where a floating bubble near `anchor` is rendered (a portal): the open modal dialog it is in,
@@ -110,6 +114,7 @@ export function Tooltip({
   disabled,
   describe = true,
   shown,
+  shrink,
 }: TooltipProps) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -208,7 +213,7 @@ export function Tooltip({
     // biome-ignore lint/a11y/noStaticElementInteractions: it listens to events bubbling up from the control it wraps
     <span
       ref={anchor}
-      className={placement === "side" ? "k-tip-anchor k-tip-anchor--side" : "k-tip-anchor"}
+      className={`k-tip-anchor${placement === "side" ? " k-tip-anchor--side" : ""}${shrink ? " k-tip-anchor--shrink" : ""}`}
       onPointerEnter={() => {
         inside.current = true;
         show(HOVER_DELAY_MS);

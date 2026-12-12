@@ -505,6 +505,37 @@ export function KeyframeIcon({
   );
 }
 
+/** Kept on one file whatever is selected: a push pin. */
+export function PinIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M6 2.5h4M6.75 2.5v3.75L4.5 9.5h7L9.25 6.25V2.5" />
+      <path d="M8 9.5v4" />
+    </Svg>
+  );
+}
+
+/** A file that isn't there (deleted or moved): a page crossed out. */
+export function FileMissingIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 1.5h5l3 3v10H4z" />
+      <path d="M9 1.5v3h3" />
+      <path d="m6.25 8.25 3.5 3.5M9.75 8.25l-3.5 3.5" />
+    </Svg>
+  );
+}
+
+/** Code: angle brackets. */
+export function CodeIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M5.5 4.5 2 8l3.5 3.5" />
+      <path d="M10.5 4.5 14 8l-3.5 3.5" />
+    </Svg>
+  );
+}
+
 /** Choose what a list shows: a funnel (Live Checks' filters). */
 export function FilterIcon({ size }: IconProps) {
   return (
@@ -531,6 +562,26 @@ export function BellOffIcon({ size }: IconProps) {
       <path d="M4 11V7.25a4 4 0 0 1 6.9-2.75M12 7.5V11l1 1.25H5.5" />
       <path d="M6.75 14h2.5" />
       <path d="m2.5 13.5 11-11" />
+    </Svg>
+  );
+}
+
+/** Keep on top: a window raised above another. */
+export function KeepOnTopIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 6.5v7h7" />
+      <path d="M5.5 2.5h8v8h-8z" />
+    </Svg>
+  );
+}
+
+/** Edit: a pencil. */
+export function EditIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="m10.5 2.5 3 3-8 8h-3v-3z" />
+      <path d="m9 4 3 3" />
     </Svg>
   );
 }

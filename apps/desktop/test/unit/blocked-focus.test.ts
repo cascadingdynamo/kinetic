@@ -39,6 +39,7 @@ function fakeWindow() {
   doc.activeElement = doc.body;
   const content = {
     ownerDocument: doc,
+    contains: (e: unknown) => e !== doc.body,
     attrs,
     toggleAttribute: (name: string, on: boolean) => {
       if (on) attrs.add(name);
@@ -112,4 +113,22 @@ describe("a blocked window (review F2)", () => {
     expect(focusWin).not.toHaveBeenCalled();
     release();
   });
+});
+
+it("a failed project switch makes the editor inert before leaving and returns keyboard focus", async () => {
+  const { trackEditorSwitch } = await import("../../src/ui/code-editor/leaving.js");
+  const { closeProject } = await import("../../src/ui/project.js");
+  const editor = fakeWindow();
+  const code = editor.el("code");
+  code.focus();
+  offs.push(trackEditorSwitch(editor.content));
+  const closing = closeProject();
+  try {
+    expect(editor.attrs.has("inert")).toBe(true);
+    expect(editor.doc.activeElement).toBe(editor.doc.body);
+  } finally {
+    await closing.catch(() => {});
+  }
+  expect(editor.attrs.has("inert")).toBe(false);
+  expect(editor.doc.activeElement).toBe(code);
 });

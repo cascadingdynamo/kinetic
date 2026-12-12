@@ -30,6 +30,7 @@ let held: boolean[];
 /** The unsaved counts told with each hold. */
 let counts: (number | undefined)[];
 let closed: number;
+const resumed = new Set<() => void>();
 
 beforeEach(async () => {
   answer = false;
@@ -37,8 +38,15 @@ beforeEach(async () => {
   held = [];
   counts = [];
   closed = 0;
+  resumed.clear();
   vi.stubGlobal("window", {
     kinetic: {
+      app: {
+        onRunsOn(fn: () => void) {
+          resumed.add(fn);
+          return () => resumed.delete(fn);
+        },
+      },
       project: {
         applyBatch: vi.fn(async () => ({
           problem: { key: "project.write.readOnly" },
@@ -64,7 +72,11 @@ beforeEach(async () => {
     {
       dir: "/p",
       name: "p",
-      load: { project: { settings: {}, tracks: [], assets: [] }, componentCode: "", assets: [] },
+      load: {
+        project: { settings: { fps: 30, durationFrames: 10 }, tracks: [], assets: [] },
+        componentCode: "",
+        assets: [],
+      },
       problems: [],
       changed: [],
       reason: "open",
@@ -153,5 +165,340 @@ describe("unsaved changes at the end", () => {
     await ending.closeBlocked("settings");
     expect(asked).toEqual([]);
     expect(closeRequests).toEqual(["settings"]);
+  });
+});
+
+describe("the Code Editor's typing a save refused joins the one question (review 48B C2)", () => {
+  /** A source like the Code Editor's: files a refused save holds. */
+  function source(files: string[]) {
+    const fns = new Set<() => void>();
+    let held = [...files];
+    const src = {
+      files: () => held,
+      subscribe: (fn: () => void) => {
+        fns.add(fn);
+        return () => fns.delete(fn);
+      },
+      discard: vi.fn(() => {
+        const previous = held;
+        held = [];
+        for (const fn of fns) fn();
+        return () => {
+          held = previous;
+          for (const fn of fns) fn();
+        };
+      }),
+    };
+    return {
+      src,
+      set(next: string[]) {
+        held = next;
+        for (const fn of fns) fn();
+      },
+    };
+  }
+
+  it("holds the main window's close while a source holds a file, and counts it", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const s = source([]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    expect(held.at(-1)).toBe(false);
+    s.set(["components/Title.ts"]);
+    expect(held.at(-1)).toBe(true);
+    expect(counts.at(-1)).toBe(1);
+    offSrc();
+    expect(held.at(-1)).toBe(false);
+    off();
+  });
+
+  it("the quit asks once, naming the file; Quit Without Saving lets it go and quits", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const s = source(["components/Title.ts"]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    await ending.closeBlocked();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Quit without saving changes?",
+      body: "Your typing in Title.ts isn't in the file.",
+    });
+    expect(closed).toBe(0);
+    answer = true;
+    await ending.closeBlocked();
+    expect(s.src.discard).toHaveBeenCalledTimes(1);
+    expect(closed).toBe(1);
+    offSrc();
+    off();
+  });
+
+  it("with project changes too, one question names both", async () => {
+    await keepOne();
+    const s = source(["components/Title.ts", "components/Logo.ts"]);
+    const offSrc = ending.registerUnsavedSource(s.src);
+    expect(await ending.confirmLoseUnsaved("close")).toBe(false);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Close without saving changes?",
+      body: "1 change isn't in project.json, and your typing in 2 code files isn't in them.",
+    });
+    offSrc();
+  });
+});
+
+describe("Code Editor transitions with real tab state (#345)", () => {
+  async function setup(refuse: boolean) {
+    const { createEditorSession } = await import("../../src/ui/code-editor/session.js");
+    const { registerEditorSaves } = await import("../../src/ui/code-editor/leaving.js");
+    const release = Promise.withResolvers<void>();
+    const start = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const session = createEditorSession({
+      read: async (file) => ({ file, text: "old", hash: "h" }),
+      say: vi.fn(),
+      onApplied: () => () => {},
+      apply: async (change) => {
+        if (change.kind !== "write") throw Error("unexpected operation");
+        writes.push(change.text);
+        start.resolve();
+        await release.promise;
+        return refuse
+          ? { refusal: { code: "code.diskFull", message: "full" } }
+          : {
+              undo: { ...change, text: "old" },
+              touched: [{ file: change.file }],
+              hash: change.text,
+            };
+      },
+    });
+    const file = "components/Title.ts";
+    await session.open(file);
+    const off = registerEditorSaves(session);
+    const stop = ending.holdCloseWhileUnsaved();
+    session.typed(file, "first");
+    return {
+      writes,
+      session,
+      file,
+      release,
+      start,
+      cleanup() {
+        off();
+        stop();
+      },
+    };
+  }
+  it("holds a user's quit through pending typing and asks once on refusal", async () => {
+    const d = await setup(true);
+    try {
+      expect(held.at(-1)).toBe(true);
+      const closing = ending.closeBlocked();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      const repeated = ending.closeBlocked();
+      d.release.resolve();
+      await Promise.all([closing, repeated]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.title).toBe("Quit without saving changes?");
+      expect(closed).toBe(0);
+      expect(d.session.get().tabs[0]?.text).toBe("later");
+      answer = true;
+      await ending.closeBlocked();
+      expect(asked).toHaveLength(2);
+      expect(closed).toBe(1);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("Quit Without Saving survives a final refused write in main's ending", async () => {
+    const { holdQuitForWrites, makeEndRun } = await import("../../src/main/end-run.js");
+    const d = await setup(true);
+    try {
+      const done = Promise.withResolvers<string>();
+      let before: ((event: { preventDefault(): void }) => void) | undefined;
+      const app = {
+        on(_event: "before-quit", handler: (event: { preventDefault(): void }) => void) {
+          before = handler;
+        },
+        quit() {
+          let prevented = false;
+          before?.({
+            preventDefault: () => {
+              prevented = true;
+            },
+          });
+          if (!prevented) done.resolve("quit");
+        },
+      };
+      // The page's retried close becomes app.quit(). Main checks the hold again
+      // after the page tries to save its drafts once more, even on a failed save.
+      window.close = app.quit;
+      holdQuitForWrites(
+        app,
+        makeEndRun({
+          boundMs: 10_000,
+          stopAgents: async () => {},
+          savePage: () => d.session.settled(),
+          finishWrites: async () => true,
+          flushLog: async () => {},
+          markClean: () => {},
+        }),
+        {
+          closeHeld: () => held.at(-1) === true,
+          resumed: () => done.resolve("resumed"),
+        },
+      );
+      answer = true;
+      d.release.resolve();
+      await ending.closeBlocked("main", false);
+      expect(await done.promise).toBe("quit");
+      expect(asked).toHaveLength(1);
+      expect(d.writes).toEqual(["first", "first"]);
+      expect(held.at(-1)).toBe(false);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("a launch that turns back quit protects the refused draft before opening its folder", async () => {
+    const d = await setup(true);
+    try {
+      answer = true;
+      d.release.resolve();
+      await ending.closeBlocked();
+      expect(closed).toBe(1);
+      expect(await d.session.settled()).toBe(false);
+      expect(held.at(-1)).toBe(false);
+      // Main sends app:runsOn before project:openRequested for the parked launch.
+      for (const run of resumed) run();
+      expect(d.session.unsavedFiles()).toEqual([d.file]);
+      expect(held.at(-1)).toBe(true);
+      answer = false;
+      const { leaveProject } = await import("../../src/ui/project.js");
+      expect(await leaveProject()).toBe(false);
+      expect(asked.at(-1)?.title).toBe("Close without saving changes?");
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("new typing on another tab while main acknowledges the release protects both drafts", async () => {
+    const d = await setup(true);
+    const ack = Promise.withResolvers<void>();
+    const sent = Promise.withResolvers<void>();
+    try {
+      const other = "components/Other.ts";
+      await d.session.open(other);
+      vi.mocked(window.kinetic.window.setCloseHeld).mockImplementationOnce(() => {
+        sent.resolve();
+        return ack.promise;
+      });
+      d.release.resolve();
+      answer = true;
+      const closing = ending.closeBlocked();
+      await sent.promise;
+      d.session.typed(other, "new");
+      ack.resolve();
+      await closing;
+      expect(closed).toBe(0);
+      expect(d.session.unsavedFiles()).toEqual([d.file, other]);
+      expect(counts.at(-1)).toBe(2);
+    } finally {
+      ack.resolve();
+      d.cleanup();
+    }
+  });
+
+  it("continues a held quit when the pending save already finished before delivery", async () => {
+    const d = await setup(false);
+    try {
+      d.release.resolve();
+      await d.session.settled();
+      await ending.closeBlocked("main", false);
+      expect(closed).toBe(1);
+      expect(asked).toHaveLength(0);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("waits for main to acknowledge the last hold release before closing again", async () => {
+    const d = await setup(false);
+    const ack = Promise.withResolvers<void>();
+    try {
+      vi.mocked(window.kinetic.window.setCloseHeld).mockImplementationOnce(() => ack.promise);
+      d.release.resolve();
+      await d.session.settled();
+      const closing = ending.closeBlocked("main", false);
+      await new Promise<void>((done) => setImmediate(done));
+      expect(closed).toBe(0);
+      ack.resolve();
+      await closing;
+      expect(closed).toBe(1);
+    } finally {
+      ack.resolve();
+      d.cleanup();
+    }
+  });
+  it("never replays a close meant for a question that just ended", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      ending.questionHeld(true);
+      expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 1, true);
+      ending.questionHeld(false);
+      await ending.closeBlocked("main", true);
+      expect(asked).toHaveLength(0);
+      expect(closed).toBe(0);
+      expect(d.writes).toEqual([]);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("keeps the original draft protected if opening the next project fails", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      answer = true;
+      const { createProject } = await import("../../src/ui/project.js");
+      Object.assign(window.kinetic.project, {
+        create: async () => {
+          throw Error("unavailable");
+        },
+      });
+      await expect(createProject({} as never)).rejects.toThrow("unavailable");
+      expect(asked).toHaveLength(1);
+      expect(d.session.unsavedFiles()).toEqual([d.file]);
+      expect(held.at(-1)).toBe(true);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("saves all pending typing before a clean quit without asking", async () => {
+    const d = await setup(false);
+    try {
+      const closing = ending.closeBlocked();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      d.release.resolve();
+      await closing;
+      expect(d.writes).toEqual(["first", "later"]);
+      expect(asked).toHaveLength(0);
+      expect(closed).toBe(1);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("the project gate saves the later text too, with no discard question", async () => {
+    const { leaveProject } = await import("../../src/ui/project.js");
+    const d = await setup(false);
+    try {
+      const leaving = leaveProject();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      d.release.resolve();
+      expect(await leaving).toBe(true);
+      expect(d.writes).toEqual(["first", "later"]);
+      expect(asked).toHaveLength(0);
+    } finally {
+      d.cleanup();
+    }
   });
 });

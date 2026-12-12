@@ -39,9 +39,8 @@
  * call opens a file only if it is still the one checked.)
  */
 
-import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
@@ -66,16 +65,8 @@ import {
   valueUndoCall,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { TargetChanged } from "./atomic-file.js";
-import {
-  type FileIo,
-  ioOf,
-  numberedName,
-  reasonOf,
-  renameWithRetry,
-  syncFolder,
-  writeNewFile,
-} from "./keyed-file.js";
+import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
+import { type FileIo, ioOf, numberedName, reasonOf, writeNewFile } from "./keyed-file.js";
 import { LOCAL_DIR } from "./project-local.js";
 import {
   isOlderVersion,
@@ -84,8 +75,6 @@ import {
   upgradeForReading,
 } from "./project-upgrade.js";
 import { WriteLocked, type WriteLockSeam, withWriteLock } from "./write-lock.js";
-
-let tmpCount = 0;
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
@@ -234,6 +223,14 @@ function trackNameIn(text: string, id: string): string {
 
 /** What the rename step's refusal starts with (a busy file on Windows reports EPERM there). */
 const RENAMING = "Couldn't replace project.json";
+
+/** The refusal for a failed step of the atomic replace (`replaceIfUnchanged`). */
+function replaceFailed(step: ReplaceStep, e: unknown): ProjectWriteRefusal {
+  if (step === "checkFolder") return diskRefusal(e, "Couldn't write in the project folder");
+  if (step === "read") return diskRefusal(e, "Couldn't read project.json", true);
+  if (step === "rename") return diskRefusal(e, RENAMING);
+  return diskRefusal(e, "Couldn't write project.json");
+}
 
 /** The problem for a disk error's code (plan Task 20): each a plain toast, the change kept. */
 function diskProblemKey(code: string, reading: boolean): ProjectWriteProblem["key"] {
@@ -838,7 +835,7 @@ async function applyNow(
       await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
       return null;
     };
-    const written = await replaceIfUnchanged(file, bytes, next, io, first);
+    const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first);
     if (written === "written")
       return {
         inverse: r.inverse,
@@ -857,64 +854,4 @@ async function applyNow(
     { key: "project.write.changedOutside" },
     `project.json changed on disk during each of ${ATTEMPTS} tries; nothing was written`,
   );
-}
-
-/**
- * Replaces `file` with `text` atomically, unless its bytes are no longer `before` (another program
- * saved it): then nothing is written and the answer is "changed". `first` runs once the file is
- * known to be writable, before anything is written (the upgrade's backup); a refusal from it
- * writes nothing.
- */
-async function replaceIfUnchanged(
-  file: string,
-  before: Buffer,
-  text: Uint8Array,
-  io: FileIo,
-  first?: () => Promise<ProjectWriteRefusal | null>,
-): Promise<"written" | "changed" | ProjectWriteRefusal> {
-  let mode: number;
-  try {
-    mode = (await io.stat(file)).mode & 0o777;
-    await io.access(file, constants.W_OK);
-  } catch (e) {
-    return diskRefusal(e, "Couldn't write project.json");
-  }
-  try {
-    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
-    await io.access(dirname(file), constants.W_OK);
-  } catch (e) {
-    return diskRefusal(e, "Couldn't write in the project folder");
-  }
-  const stop = await first?.();
-  if (stop) return stop;
-  // unique per write, so two writes never share a temp file
-  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
-  let doing = "Couldn't write project.json";
-  try {
-    await io.writeFile(tmp, text);
-    await io.chmod(tmp, mode).catch(() => {});
-    // the last look: an editor that saved meanwhile wins, and the operation runs again on its text
-    doing = "Couldn't read project.json";
-    const now = await io.readFile(file);
-    if (!now.equals(before)) {
-      await io.rm(tmp);
-      return "changed";
-    }
-    doing = RENAMING;
-    // a busy file is tried again; before each retry the file is read once more, so an editor
-    // that held it while saving wins as above and is never written over
-    await renameWithRetry(io, tmp, file, async () => {
-      try {
-        return (await io.readFile(file)).equals(before) ? "same" : "changed";
-      } catch {
-        return "unknown";
-      }
-    });
-  } catch (e) {
-    await io.rm(tmp).catch(() => {});
-    if (e instanceof TargetChanged) return "changed";
-    return diskRefusal(e, doing, doing === "Couldn't read project.json");
-  }
-  await syncFolder(dirname(file));
-  return "written";
 }

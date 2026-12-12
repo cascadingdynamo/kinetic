@@ -63,6 +63,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
+  | { id: number; cmd: "ime"; compose?: string; commit?: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
@@ -90,7 +91,8 @@ type WinOp =
   | { op: "url" }
   | { op: "prefs" }
   | { op: "zoom" }
-  | { op: "axNode"; selector: string };
+  | { op: "axNode"; selector: string }
+  | { op: "ime"; compose?: string; commit?: string };
 
 const send = (m: unknown) => process.send?.(m);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
@@ -102,6 +104,7 @@ const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "dragFiles",
   "reducedMotion",
   "axNode",
+  "ime",
   "reload",
 ]);
 /** Available memory now, in MB (Linux; null elsewhere or unreadable). */
@@ -163,6 +166,22 @@ async function resizedTo<B extends { width: number; height: number }>(
 const attachDebugger = (wc: Electron.WebContents) => {
   if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
 };
+/**
+ * An input method's composition, as an IME (or a dictation tool typing through one) sends it to
+ * the focused element of `wc`: `compose` updates the open composition's text, `commit` ends it
+ * with that text.
+ */
+async function imeStep(wc: Electron.WebContents, c: { compose?: string; commit?: string }) {
+  attachDebugger(wc);
+  if (c.compose !== undefined)
+    await wc.debugger.sendCommand("Input.imeSetComposition", {
+      text: c.compose,
+      selectionStart: c.compose.length,
+      selectionEnd: c.compose.length,
+    });
+  if (c.commit !== undefined) await wc.debugger.sendCommand("Input.insertText", { text: c.commit });
+  return { ok: true };
+}
 /**
  * The element at `selector` as the accessibility tree of `wc` has it (Chromium's own, through the
  * DevTools protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
@@ -777,6 +796,13 @@ startWindowApp({
       }
       case "focused":
         return w.isFocused() || cwc.isFocused();
+      case "ime":
+        // as `input`: an off-screen window never focused gets no real input
+        if (!cwc.isFocused()) {
+          w.focus();
+          cwc.focus();
+        }
+        return await imeStep(cwc, o);
       case "url":
         return cwc.getURL();
       case "prefs": {
@@ -921,6 +947,8 @@ startWindowApp({
         });
         return { ok: true };
       }
+      case "ime":
+        return await imeStep(wc, c);
       case "axNode":
         return await axNodeOf(wc, c.selector);
       case "reload": {

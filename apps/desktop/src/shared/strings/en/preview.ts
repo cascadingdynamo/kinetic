@@ -63,6 +63,11 @@ export const preview = {
     slot: "title",
     note: "Name of a panel (the clips and tracks, from milestone 3): its dock tab, Window > Show {panel}, the move menus.",
   },
+  "panel.code.title": {
+    text: "Code",
+    slot: "title",
+    note: "Name of a panel (a read-only view of the selected clip's component code): its dock tab, Window > Show {panel}, the move menus.",
+  },
   "panel.output.title": {
     text: "Output",
     slot: "title",

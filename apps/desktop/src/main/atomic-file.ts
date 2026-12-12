@@ -6,7 +6,7 @@
  * what the files hold.
  */
 import { randomBytes } from "node:crypto";
-import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
@@ -39,6 +39,10 @@ export interface FileIo {
   link(from: string, to: string): Promise<void>;
   /** What is at `path`, a symlink not followed (rejects when there is nothing). */
   lstat(path: string): Promise<{
+    /** Identity of the directory entry, including when another file has identical bytes. */
+    dev?: number;
+    ino?: number;
+    mtimeMs?: number;
     isSymbolicLink(): boolean;
     isDirectory(): boolean;
     isFile(): boolean;
@@ -323,13 +327,78 @@ export async function unlinkWithRetry(
   }
 }
 
+type FileEntry = Awaited<ReturnType<FileIo["lstat"]>>;
+type CheckEntry = (path: string) => Promise<void>;
+
+/** An unlink after a wait must still name the original file. Also check the
+    new hard link before trusting it or taking it back. No read access needed. */
+export function entryGuard(io: FileIo, original: FileEntry): CheckEntry {
+  return async (path) => {
+    const now = await io.lstat(path);
+    if (
+      now.dev !== original.dev ||
+      now.ino !== original.ino ||
+      now.size !== original.size ||
+      now.mtimeMs !== original.mtimeMs ||
+      now.isSymbolicLink() !== original.isSymbolicLink()
+    )
+      throw new TargetChanged();
+  };
+}
+
+/** An in-place edit changes both names. We can still remove the new name
+    if the old one keeps the edited file. Never infer identity from bytes. */
+function stillLinked(original: FileEntry, source: FileEntry, destination: FileEntry): boolean {
+  return (
+    original.dev !== undefined &&
+    !!original.ino &&
+    [original, source, destination].every(
+      (entry) =>
+        entry.isFile() &&
+        !entry.isSymbolicLink() &&
+        entry.dev === original.dev &&
+        entry.ino === original.ino,
+    )
+  );
+}
+
+/** A rename without hard links needs a fresh source and a free destination
+    on every attempt. Only ENOENT proves a destination is free. */
+export async function renameToFree(
+  io: FileIo,
+  from: string,
+  to: string,
+  check: CheckEntry,
+): Promise<"placed" | "taken"> {
+  let taken = false;
+  const free = async () => {
+    await check(from);
+    try {
+      await io.lstat(to);
+      taken = true;
+      return "changed" as const;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return "same" as const;
+    }
+  };
+  if ((await free()) === "changed") return "taken";
+  try {
+    await renameWithRetry(io, from, to, free);
+    return "placed";
+  } catch (e) {
+    if (taken && e instanceof TargetChanged) return "taken";
+    throw e;
+  }
+}
+
 /**
  * Puts `from` at `to`, never over anything there (the one step every "move to a free name" uses):
  * a hard link, then the unlink of `from` (`keep`: leave `from`, a temp file the caller removes).
  * Where hard links aren't allowed (FAT, exFAT, SMB, Linux's protected hard links for a file the
  * user doesn't own) a rename, only once a look at `to` finds nothing there (`ENOENT`): any other
  * answer to that look throws, since the name may hold a file. "taken" when something is at `to`.
- * A failed unlink of `from` takes `to` away again, so the file never keeps two names; both
+ * A failed unlink of `from` takes `to` away only while it is still our link. Both
  * unlinks are tried again while Windows reports the file busy. `link: false` goes straight to
  * the look and the rename (a symlink moved by its name: macOS's `link` would follow it).
  * Throws the step's error.
@@ -338,27 +407,44 @@ export async function placeAtFree(
   io: FileIo,
   from: string,
   to: string,
-  o: { keep?: boolean; link?: boolean; unlink?: (path: string) => Promise<void> } = {},
+  o: {
+    keep?: boolean;
+    link?: boolean;
+    unlink?: (path: string) => Promise<void>;
+    check?: CheckEntry;
+    source?: FileEntry;
+  } = {},
 ): Promise<"placed" | "taken"> {
   try {
     if (o.link === false) throw Object.assign(new Error("moved by its name"), { code: "ENOLINK" });
     await io.link(from, to);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return "taken";
-    try {
-      await io.lstat(to);
-      return "taken";
-    } catch (look) {
-      if ((look as NodeJS.ErrnoException).code !== "ENOENT") throw look;
-    }
-    await renameWithRetry(io, from, to);
-    return "placed";
+    return renameToFree(io, from, to, o.check ?? entryGuard(io, await io.lstat(from)));
   }
   if (!o.keep) {
+    const original = o.source ?? (await io.lstat(from));
+    const check = o.check ?? entryGuard(io, original);
     try {
-      await unlinkWithRetry(io, from, o.unlink);
+      await unlinkWithRetry(io, from, async (path) => {
+        await check(to);
+        await check(path);
+        if (o.unlink) await o.unlink(path);
+        else await io.unlink(path);
+      });
     } catch (e) {
-      await unlinkWithRetry(io, to).catch(() => {});
+      await unlinkWithRetry(io, to, async (path) => {
+        try {
+          await check(path);
+        } catch (error) {
+          if (
+            !(error instanceof TargetChanged) ||
+            !stillLinked(original, await io.lstat(from), await io.lstat(path))
+          )
+            throw error;
+        }
+        await io.unlink(path);
+      }).catch(() => {});
       throw e;
     }
   }
@@ -401,6 +487,76 @@ export async function renameWithRetry(
     if (wait === undefined) throw last ?? new TargetChanged();
     await new Promise((r) => setTimeout(r, wait));
   }
+}
+
+/** The step of `replaceIfUnchanged` that failed: `check`, the file's mode or write permission;
+    `checkFolder`, the folder's (the temp file goes there); `write`, the temp file; `read`, the
+    last look at the file; `rename`, the temp file over it. */
+export type ReplaceStep = "check" | "checkFolder" | "write" | "read" | "rename";
+
+/**
+ * Replaces `file` with `next` atomically (a temp file beside it, flushed, with the file's mode,
+ * renamed over it, the folder synced), unless its bytes are no longer `before` (another program
+ * saved it): then nothing is written and the answer is "changed". The file is read once more just
+ * before the rename, and before each retry of a busy rename, so an editor that saved meanwhile
+ * wins and is never written over. `first` runs once the file is known to be writable, before
+ * anything is written (the project's upgrade backup); a refusal from it writes nothing. A failed
+ * step answers `failed(step, error)`; the temp file is removed. Project writes and code files
+ * both go through it.
+ */
+export async function replaceIfUnchanged<R>(
+  file: string,
+  before: Buffer,
+  next: Uint8Array,
+  io: FileIo,
+  failed: (step: ReplaceStep, e: unknown) => R,
+  first?: () => Promise<R | null>,
+): Promise<"written" | "changed" | R> {
+  let mode: number;
+  try {
+    mode = (await io.stat(file)).mode & 0o777;
+    await io.access(file, constants.W_OK);
+  } catch (e) {
+    return failed("check", e);
+  }
+  try {
+    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
+    await io.access(dirname(file), constants.W_OK);
+  } catch (e) {
+    return failed("checkFolder", e);
+  }
+  const stop = await first?.();
+  if (stop) return stop;
+  // unique per write, so two writes never share a temp file
+  const tmp = tempBeside(file);
+  let step: ReplaceStep = "write";
+  try {
+    await io.writeFile(tmp, next);
+    await io.chmod(tmp, mode).catch(() => {});
+    // the last look: an editor that saved meanwhile wins
+    step = "read";
+    const now = await io.readFile(file);
+    if (!now.equals(before)) {
+      await io.rm(tmp);
+      return "changed";
+    }
+    step = "rename";
+    // a busy file is tried again; before each retry the file is read once more, so an editor
+    // that held it while saving wins as above and is never written over
+    await renameWithRetry(io, tmp, file, async () => {
+      try {
+        return (await io.readFile(file)).equals(before) ? "same" : "changed";
+      } catch {
+        return "unknown";
+      }
+    });
+  } catch (e) {
+    await io.rm(tmp).catch(() => {});
+    if (e instanceof TargetChanged) return "changed";
+    return failed(step, e);
+  }
+  await syncFolder(dirname(file));
+  return "written";
 }
 
 /** Flushes a folder's entries (the rename) to the disk. POSIX only; best effort. */

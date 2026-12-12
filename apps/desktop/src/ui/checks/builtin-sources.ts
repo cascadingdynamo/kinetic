@@ -5,6 +5,7 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { codeFileRefusal } from "../../shared/code-files.js";
 import { ipcCode, ipcMessage } from "../../shared/project-error.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { reportFailure } from "../command-errors.js";
@@ -13,6 +14,7 @@ import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js
 import { appendOutput } from "../output/log.js";
 import { allProblems, useStore } from "../store.js";
 import { projectCheckTitle } from "./check-titles.js";
+import { bindCodeLocation } from "./code-location.js";
 
 export { ipcMessage };
 
@@ -100,7 +102,7 @@ async function openClip(c: ClipError): Promise<void> {
   await openSource(where.file, where.line);
 }
 
-function place(p: Problem): string {
+function place(p: Pick<Problem, "file" | "line" | "column" | "path">): string {
   if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";
   const at =
     p.line === undefined ? "" : `:${p.line}${p.column === undefined ? "" : `:${p.column}`}`;
@@ -112,7 +114,7 @@ const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
 function fromProject(p: Problem): ApiCheck {
   const target = p.file ?? (p.path.length > 0 ? "project.json" : undefined);
-  return {
+  const check: ApiCheck = {
     severity: p.severity,
     message: p.message,
     code: p.code,
@@ -122,20 +124,35 @@ function fromProject(p: Problem): ApiCheck {
     ...(p.file !== undefined ? { file: p.file } : {}),
     ...(target !== undefined ? { open: () => void openSource(target, p.line) } : {}),
   };
+  if (
+    p.file &&
+    p.line &&
+    (check.kind === "code" || (p.code === "component-build" && !codeFileRefusal(p.file)))
+  )
+    return bindCodeLocation(check, {
+      file: p.file,
+      line: p.line,
+      ...(p.lineHash !== undefined ? { lineHash: p.lineHash } : {}),
+    });
+  return check;
 }
 
 function fromClip(c: ClipError): ApiCheck {
-  return {
+  const at = c.location;
+  const frame = t("checks.clip.where", { component: userText(c.component), frame: c.frame });
+  const check: ApiCheck = {
     severity: "error",
     message: c.message,
     code: c.kind,
-    where: t("checks.clip.where", { component: userText(c.component), frame: c.frame }),
+    where: at ? `${frame} · ${place({ ...at, path: [] })}` : frame,
     group: { id: c.clipId, title: t("checks.clip.title", { clip: userText(c.clipId) }) },
     clip: c.clipId,
     // a clip fails to draw because of its component's code
     kind: "code",
-    open: () => void openClip(c),
+    ...(at ? { file: at.file } : {}),
+    open: at ? () => void openSource(at.file, at.line) : () => void openClip(c),
   };
+  return at ? bindCodeLocation(check, at) : check;
 }
 
 /** Registers the built-in sources through `api` (owner "checks"); returns one function that removes both. */

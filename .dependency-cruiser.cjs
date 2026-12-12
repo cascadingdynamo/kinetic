@@ -82,6 +82,40 @@ module.exports = {
       to: { path: "(^|/)node_modules/dockview-core(/|$)" },
     },
     {
+      name: "codemirror-only-in-the-code-view",
+      comment:
+        "Only src/ui/code/view/ may import CodeMirror and Lezer: one shared setup for the Code " +
+        "viewer and the Code Editor, so the editor library stays in one place.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/", pathNot: "^apps/desktop/src/ui/code/view/" },
+      to: { path: "(^|/)node_modules/(@codemirror|@lezer)/" },
+    },
+    {
+      name: "code-view-is-its-own-bundle",
+      comment:
+        "src/ui/code/view/ is built as its own module (dist/code-view.js) and loaded on first " +
+        "use: it may import only CodeMirror, Lezer, its own folder and the lending mark, never " +
+        "the page's state, strings or kit (they would be a second copy).",
+      severity: "error",
+      from: { path: "^apps/desktop/src/ui/code/view/" },
+      to: {
+        pathNot: [
+          "^apps/desktop/src/ui/code/view/",
+          "^apps/desktop/src/ui/commands/lends-shortcuts\\.ts$",
+          "(^|/)node_modules/(@codemirror|@lezer|style-mod|w3c-keyname|crelt|@marijn)/",
+        ],
+      },
+    },
+    {
+      name: "code-view-loads-lazily",
+      comment:
+        "Nothing outside src/ui/code/view/ imports it (types only): the page loads it through " +
+        "ui/code/load.ts, so start-up never pays for CodeMirror.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/", pathNot: "^apps/desktop/src/ui/code/view/" },
+      to: { path: "^apps/desktop/src/ui/code/view/", dependencyTypesNot: ["type-only"] },
+    },
+    {
       name: "windows-only-through-their-front-door",
       comment:
         "UI code outside src/ui/windows/ imports the window registry only through its front door " +

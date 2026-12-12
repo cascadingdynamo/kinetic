@@ -42,6 +42,12 @@ const MAIN_TIMERS =
 
 export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
   {
+    file: `${UI}/code/load.ts`,
+    line: 'const url = new URL("code-view.js", document.baseURI).href;',
+    reason:
+      "the code view's module is loaded once into the page's one script realm (every window shares it), so its address is read from the main window's page, beside ui.js.",
+  },
+  {
     file: `${UI}/layout/api.ts`,
     line: 'const v = Number.parseFloat(getComputedStyle(d.el).getPropertyValue("--k-dock-edge-hit"));',
     reason: DOCK,

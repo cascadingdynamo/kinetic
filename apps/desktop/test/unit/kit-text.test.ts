@@ -117,6 +117,8 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["disabledReason", 'Text<"tooltip">'],
   ],
   "BadgeGroup.tsx": [["label", 'Text<"status">']],
+  // a caption shows the group's words (its label), so it is of the same slot
+  "Badge.tsx": [["caption", 'Text<"status">']],
   "CardPicker.tsx": [
     ["label", 'Text<"label">'],
     ["name", 'Text<"label">'],

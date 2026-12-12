@@ -1,6 +1,6 @@
 /** Which tabs a narrow strip shows (#93): whole tabs only, the shown tab always, in strip order. */
 import { describe, expect, it } from "vitest";
-import { fitTabs } from "../../src/ui/layout/tab-fit.js";
+import { fitTabs } from "../../src/ui/look/kit/tab-fit.js";
 
 const ids = (s: readonly boolean[]) => s.map((on, i) => (on ? i : -1)).filter((i) => i >= 0);
 const shown = (widths: number[], active: number, room: number, more = 30, kept?: number[]) =>

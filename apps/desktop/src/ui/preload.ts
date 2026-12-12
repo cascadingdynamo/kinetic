@@ -96,9 +96,11 @@ const bridge: KineticBridge = {
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
-    setCloseHeld: (held, unsaved) => ipcRenderer.invoke("window:setCloseHeld", held, unsaved),
+    setCloseHeld: (held, unsaved, question) =>
+      ipcRenderer.invoke("window:setCloseHeld", held, unsaved, question),
     onCloseBlocked(cb) {
-      const on = (_e: unknown, key?: unknown) => cb(typeof key === "string" ? key : "main");
+      const on = (_e: unknown, key?: unknown, question?: unknown) =>
+        cb(typeof key === "string" ? key : "main", question === true);
       ipcRenderer.on("window:closeBlocked", on);
       return () => ipcRenderer.off("window:closeBlocked", on);
     },
@@ -193,6 +195,11 @@ const bridge: KineticBridge = {
     cacheWrite: (name, bytes, owner) =>
       ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
+  },
+  code: {
+    list: () => ipcRenderer.invoke("code:list"),
+    read: (file) => ipcRenderer.invoke("code:read", file),
+    apply: (change) => ipcRenderer.invoke("code:apply", change),
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

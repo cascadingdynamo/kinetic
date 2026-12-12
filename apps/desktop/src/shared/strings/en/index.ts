@@ -1,6 +1,8 @@
 import { appSettings } from "./app-settings.js";
 import { checkTitles } from "./check-titles.js";
 import { checksView } from "./checks-view.js";
+import { code } from "./code.js";
+import { codeEditor } from "./code-editor.js";
 import { dock } from "./dock.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
@@ -48,6 +50,8 @@ export const areas = {
   "check-titles": checkTitles,
   "new-project": newProject,
   palette: palette,
+  code: code,
+  "code-editor": codeEditor,
   inspector: inspector,
   "engine-components": engineComponents,
   "engine-modifiers": engineModifiers,
@@ -82,6 +86,8 @@ export const en = {
   ...checkTitles,
   ...newProject,
   ...palette,
+  ...code,
+  ...codeEditor,
   ...inspector,
   ...engineComponents,
   ...engineModifiers,

@@ -8,8 +8,8 @@
 import type { DockviewGroupPanel, IGroupHeaderProps, IHeaderActionsRenderer } from "dockview-core";
 import { hostDocument, hostWindow, isHTMLElement, isNode } from "../look/kit/host-window.js";
 import { MORE_COMPACT } from "../look/kit/MoreButton.js";
+import { fitTabs } from "../look/kit/tab-fit.js";
 import { type HiddenTab, type MoreSource, mountTabMore } from "./TabMore.js";
-import { fitTabs } from "./tab-fit.js";
 
 /** The class of a tab the strip has no room for (display: none). */
 export const OUT = "k-tab-out";

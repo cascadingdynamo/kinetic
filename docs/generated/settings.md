@@ -21,6 +21,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Editor Command | `kinetic.editing.editorCommand` | machine | text, at most 400 characters | (empty) | live |  | blocked |
 | Time Format | `kinetic.editing.timeFormat` | user | one of: Seconds (`seconds`), Timecode (`timecode`), Frames (`frames`) | Seconds (`seconds`) | live |  | allowed |
 
+## Code Editor (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Tab Position | `kinetic.codeEditor.tabPosition` | user | one of: Top (`top`), Left (`left`) | Top (`top`) | live |  | allowed |
+
 ## Layout (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |

@@ -23,17 +23,21 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  CodeIcon,
   CollapseIcon,
   ComputerIcon,
+  EditIcon,
   ErrorIcon,
   ExpandIcon,
   ExtensionIcon,
   EyeIcon,
   EyeOffIcon,
+  FileMissingIcon,
   FilterIcon,
   FolderIcon,
   HistoryIcon,
   InfoIcon,
+  KeepOnTopIcon,
   KeyframeIcon,
   LayoutIcon,
   LinkIcon,
@@ -46,6 +50,7 @@ import {
   PanelIcon,
   PauseIcon,
   PersonIcon,
+  PinIcon,
   PlayIcon,
   PlusIcon,
   ResetIcon,
@@ -76,6 +81,7 @@ import { Dialog } from "./kit/Dialog.js";
 import { DialogFoot } from "./kit/DialogFoot.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
+import { FileTabs } from "./kit/FileTabs.js";
 import { FoldHeader } from "./kit/FoldHeader.js";
 import { HeaderRow } from "./kit/HeaderRow.js";
 import { IconButton } from "./kit/IconButton.js";
@@ -455,6 +461,7 @@ export function KitShowcase({
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
+  const [fileTab, setFileTab] = useState<"title" | "chart">("title");
   const [scope, setScope] = useState<"app" | "project">("app");
   const [template, setTemplate] = useState("blank");
   const [manyTemplate, setManyTemplate] = useState<string>("Product reveal, vertical");
@@ -788,6 +795,39 @@ export function KitShowcase({
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
+          {/* Open files, one shown (the Code Editor): a fixed-width name, one slot for the dirty
+              dot or the close X */}
+          <span data-kit-filetabs>
+            <FileTabs
+              label={u("Open files")}
+              value={fileTab}
+              onChange={setFileTab}
+              onClose={() => {}}
+              closeKeys="Control+W"
+              more={{
+                label: (n) => u(`${n} more files`),
+                list: u("More open files"),
+                close: (tab) => u(`Close ${tab.value}`),
+              }}
+              tabs={[
+                {
+                  value: "title",
+                  name: u("TitleSlam.ts"),
+                  listName: u("TitleSlam.ts"),
+                  icon: <CodeIcon size="sm" />,
+                  tip: u("components/TitleSlam.ts"),
+                },
+                {
+                  value: "chart",
+                  name: u("BarChart.ts"),
+                  listName: u("BarChart.ts"),
+                  icon: <CodeIcon size="sm" />,
+                  tip: u("components/BarChart.ts: not saved yet"),
+                  dirty: true,
+                },
+              ]}
+            />
+          </span>
           {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
               what a section holds (a search's matches), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
@@ -1113,6 +1153,22 @@ export function KitShowcase({
               <Badge key="w" name="warning" tone="warn" icon={<AlertIcon />} count={1} />,
             ]}
           />
+          {/* a state badge with its short name, one width whatever it says (the Code panel's) */}
+          <BadgeGroup
+            place="inline"
+            label={u("Read only")}
+            announce={false}
+            slots="caption"
+            badges={[
+              <Badge
+                key="r"
+                name="read-only"
+                tone="dim"
+                icon={<LockIcon />}
+                caption={u("Read only")}
+              />,
+            ]}
+          />
           <BadgeWordsProvider onWords={null}>
             <BadgeGroup
               place="tab"
@@ -1226,6 +1282,21 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="PinIcon">
+            <PinIcon />
+          </Tile>
+          <Tile name="FileMissingIcon">
+            <FileMissingIcon />
+          </Tile>
+          <Tile name="CodeIcon">
+            <CodeIcon />
+          </Tile>
+          <Tile name="EditIcon">
+            <EditIcon />
+          </Tile>
+          <Tile name="KeepOnTopIcon">
+            <KeepOnTopIcon />
           </Tile>
           <Tile name="MagnetIcon">
             <MagnetIcon />
