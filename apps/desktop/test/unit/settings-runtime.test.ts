@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 type Scope = "user" | "machine";
 type Runtime = typeof import("../../src/ui/settings/registry.js");
@@ -456,7 +457,7 @@ describe("the project scopes (plan Task 10)", () => {
     rt.registerSetting(LOCAL);
     const project = stubProject(() => null);
     project.setLocalPref.mockRejectedValueOnce(
-      new Error("Error invoking remote method 'project:setLocalPref': Error: project.local.failed"),
+      acrossIpc(new Error("project.local.failed"), "project:setLocalPref"),
     );
     rt.markProjectOpen();
     await expect(rt.setValue("test.view.zoom", 4)).rejects.toThrow(/^project\.local\.failed$/);

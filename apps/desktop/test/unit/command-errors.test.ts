@@ -4,14 +4,13 @@ import { commandErrorText, installCommandErrorReporter } from "../../src/ui/comm
 import { registerCommand, runCommand } from "../../src/ui/commands/registry.js";
 import { clearOutput, listOutput, unseenErrors } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 describe("commandErrorText", () => {
   it("is the reason alone (Output's source column already names the command)", () => {
-    expect(
-      commandErrorText(
-        new Error("Error invoking remote method 'project:open': Error: Folder is gone"),
-      ),
-    ).toBe("Folder is gone");
+    expect(commandErrorText(acrossIpc(new Error("Folder is gone"), "project:open"))).toBe(
+      "Folder is gone",
+    );
   });
 
   it("a failing command's message is one line and at most 200 characters", () => {
@@ -93,13 +92,11 @@ describe("installCommandErrorReporter", () => {
 describe("ProjectError across IPC", () => {
   it("a ProjectError from the main process is recognised after crossing IPC", () => {
     const sent = new ProjectError("Folder is gone");
-    const arrived = new Error(
-      `Error invoking remote method 'project:open': Error: ${sent.message}`,
-    );
+    const arrived = acrossIpc(sent, "project:open");
     expect(arrived instanceof ProjectError).toBe(false);
     expect(isProjectError(arrived)).toBe(true);
     expect(ipcMessage(arrived)).toBe("Folder is gone");
-    expect(isProjectError(new Error("Error invoking remote method 'x': Error: boom"))).toBe(false);
+    expect(isProjectError(acrossIpc(new Error("boom")))).toBe(false);
     expect(isProjectError("nope")).toBe(false);
   });
 });

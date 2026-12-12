@@ -42,7 +42,7 @@ import {
   ensurePlainFolder,
   kindOf,
   LOCAL_DIR,
-  NotAFolder,
+  NotAFolderError,
 } from "./project-local.js";
 
 /** At most one snapshot this often while edits happen (spec §4.5). */
@@ -244,7 +244,7 @@ export class ProjectSnapshots {
   }
 
   private failed(e: unknown, why: SnapshotWhy | "prune"): { ok: false; reason: string } {
-    const reason = e instanceof NotAFolder || e instanceof TooBig ? e.message : reasonOf(e);
+    const reason = e instanceof NotAFolderError || e instanceof TooBig ? e.message : reasonOf(e);
     try {
       this.o.onFailure?.(reason, why);
     } catch {

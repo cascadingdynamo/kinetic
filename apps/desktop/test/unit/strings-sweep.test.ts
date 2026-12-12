@@ -16,6 +16,7 @@ import { ariaKeyShortcuts } from "../../src/ui/look/kit/Tooltip.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { percentUnit } from "../../src/ui/settings/text.js";
 import { useStore } from "../../src/ui/store.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -83,7 +84,11 @@ describe("key names", () => {
   it("are the key caps' words in the window's language; aria-keyshortcuts stays the DOM's names", () => {
     expect(formatShortcut("Ctrl+Shift+PageUp")).toBe("Ctrl+Shift+Page Up");
     expect(formatShortcut("Escape")).toBe("Esc");
-    setLocale("de", { "key.ctrl": "Strg", "key.shift": "Umschalt", "key.pageUp": "Bild auf" });
+    setLocale("de", {
+      "key.ctrl": "Strg",
+      "key.shift": "Umschalt",
+      "key.pageUp": "Bild auf",
+    });
     expect(formatShortcut("Ctrl+Shift+PageUp")).toBe("Strg+Umschalt+Bild auf");
     expect(formatShortcut("Shift+ArrowLeft")).toBe("Umschalt+←");
     expect(ariaKeyShortcuts("Strg+Umschalt+Bild auf")).toBe("Control+Shift+PageUp");
@@ -93,8 +98,7 @@ describe("key names", () => {
 });
 
 describe("the editor's failures (E18)", () => {
-  const over = (e: Error) =>
-    new Error(`Error invoking remote method 'project:openInEditor': Error: ${e.message}`);
+  const over = (e: Error) => acrossIpc(e, "project:openInEditor");
 
   it("are said from main's code, in the window's language, after IPC", () => {
     const failed = over(
@@ -103,6 +107,11 @@ describe("the editor's failures (E18)", () => {
     expect(editorFailureText(failed)).toBe(
       "Couldn't start the editor (kate). Check Editor Command in Settings.",
     );
+    expect(
+      editorFailureText(
+        over(new CodedError("notFound", { command: "kate" }, "Couldn't find kate.")),
+      ),
+    ).toBe("Couldn't find the editor (kate). Check Editor Command in Settings.");
     expect(
       editorFailureText(over(new CodedError("missing", { file: "components/A.tsx" }, "gone"))),
     ).toBe("Couldn't open components/A.tsx. Check that the file exists.");

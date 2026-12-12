@@ -180,10 +180,15 @@ export const outputChecks = {
     slot: "errorFix",
     note: "After 'No code editor found.'",
   },
+  "editor.notFound.what": {
+    text: "Couldn't find the editor ({command}).",
+    slot: "errorWhat",
+    note: "Toast when the program the editor command names doesn't exist (E18); {command} is that program (kate, code).",
+  },
   "editor.notStarted.what": {
     text: "Couldn't start the editor ({command}).",
     slot: "errorWhat",
-    note: "Toast when the editor command didn't run (E18); {command} is the program it names (kate, code).",
+    note: "Toast when the program the editor command names exists but didn't run (E18); {command} is that program (kate, code).",
   },
   "editor.badCommand.what": {
     text: "Editor Command isn't valid.",
@@ -193,7 +198,7 @@ export const outputChecks = {
   "editor.command.fix": {
     text: "Check Editor Command in Settings.",
     slot: "errorFix",
-    note: "After an editor that didn't start or a command that isn't valid (E18).",
+    note: "After an editor that wasn't found or didn't start, or a command that isn't valid (E18).",
   },
   "editor.file.what": {
     text: "Couldn't open {file}.",

@@ -56,10 +56,10 @@ export interface EndRunSteps {
  * restart answers it as cancelled (no "couldn't save" notice) and the app runs on with the
  * launch's folder open.
  */
-export class TurnedBack extends Error {
+export class TurnedBackError extends Error {
   constructor() {
     super("a launch turned the ending back");
-    this.name = "TurnedBack";
+    this.name = "TurnedBackError";
   }
 }
 
@@ -184,7 +184,9 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         run.resumedOnce = true;
         steps.resumed?.();
       }
-      throw run.turned === true ? new TurnedBack() : new Error("settings not all saved at the end");
+      throw run.turned === true
+        ? new TurnedBackError()
+        : new Error("settings not all saved at the end");
     }
     return written;
   };
