@@ -504,7 +504,7 @@ function TimelineBody() {
             view={vp}
             className="k-tl-lanes"
             placed
-            focusable
+            focusable="transfer"
             label={t("timeline.clips")}
             onPress={lanesPointer.onPress}
           >

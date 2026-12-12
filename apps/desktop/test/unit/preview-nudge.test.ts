@@ -55,6 +55,10 @@ function arrow(direction: string, panel = "preview", altKey = true, tagName = "D
   } as unknown as KeyboardEvent;
 }
 
+it("a transport button left behind by a pointer press yields shortcuts to Timeline", () => {
+  expect(matchShortcut(arrow("Right", "preview", true, "BUTTON"))?.id).toBe("clip.nudgeRight");
+});
+
 it("does not copy a live drag into a nudge", () => {
   vi.mocked(gestureInProgress).mockReturnValueOnce(true);
   expect(matchShortcut(arrow("Right"))).toBeUndefined();

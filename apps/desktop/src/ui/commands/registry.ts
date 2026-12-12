@@ -773,6 +773,9 @@ export function matchShortcut(
       continue;
     }
     // The tab strip owns its own navigation. Only focus within the panel body counts.
+    // A pointer press can leave a transport button focused after returning
+    // to the lanes. It no longer owns the panel's keyboard shortcuts.
+    if (isControl(e.target) && !focusedByKeyboard(e.target)) continue;
     const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
     if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
   }
@@ -958,7 +961,9 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
     // Menu and MenuBar have already handled navigation, removals and typing.
     // An unused Delete or arrow must not act on the project behind them.
     // Preserve native button activation even after pointer focus.
-    if (insideMenu(e.target)) {
+    // Layout shortcuts intentionally close a chooser whose measured boxes have changed.
+    const changesLayout = c.category === "Layout" && (e.ctrlKey || e.metaKey);
+    if (insideMenu(e.target) && !changesLayout) {
       if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }

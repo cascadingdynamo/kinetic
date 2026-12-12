@@ -396,6 +396,19 @@ describe("command registry", () => {
     off();
   });
 
+  it("keeps modified layout commands available while a chooser has focus", () => {
+    const run = vi.fn();
+    reg(cmd("mode", { shortcut: "Ctrl+B", category: "Layout", run }));
+    const [handle, off] = handlerFor();
+    const menu = el(
+      "DIV",
+      { role: "menu" },
+      { closest: (q: string) => (q === '[role="menu"]' ? {} : null) },
+    );
+    handle(key("b", { ctrlKey: true }, menu));
+    expect(run).toHaveBeenCalledOnce();
+    off();
+  });
   it("a focused menu owns Delete and navigation, even on a preset without a removal action", () => {
     const run = vi.fn();
     reg(cmd("clip.delete", { shortcut: "Delete", run }));
