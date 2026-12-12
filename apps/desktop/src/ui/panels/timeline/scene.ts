@@ -18,6 +18,7 @@
 import type { ClipLabel } from "@kinetic/project";
 import { keySchema } from "../../editing/key-schema.js";
 import { keyShape } from "../../editing/keyframes.js";
+import { KEY_ROW_HEIGHT } from "../../look/kit/timeline-geometry.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
 import { keyX, type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
@@ -31,13 +32,13 @@ export const MIN_CLIP_PX = 2;
     clip's first or last frame shows whole and doesn't meet the next clip's. */
 export const KEY_HALF_PX = 6;
 /**
- * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
+ * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a row per value when a clip is
  * expanded, the diamonds' centre 24 px into the lane, under the name (`--k-tlclip-keys-top` and
  * the clip's inset put them there: 3 + 15 + half of 12).
  */
 export const TIMELINE_DIMS: LaneDims = {
   laneHeight: 34,
-  rowHeight: 20,
+  rowHeight: KEY_ROW_HEIGHT,
   keyRow: 24,
   keyInset: KEY_HALF_PX,
 };
@@ -70,7 +71,7 @@ export interface DrawnClip {
   readonly top: number;
   /** How far right of its left edge its name sits: 0, or as far as the view's left edge. */
   readonly nameX: number;
-  /** Its clip row's diamonds, one per frame that has keys, inside what is drawn. */
+  /** Its clip row’s marks, one per drawn centre. */
   readonly keys: readonly DrawnKey[];
   readonly keyRows: readonly (readonly DrawnKey[])[];
 }
@@ -196,4 +197,12 @@ function addMark(row: DrawnKey[], mark: DrawnKey, selected: ReadonlySet<string> 
   const previous = row.at(-1);
   if (previous?.x !== mark.x) row.push(mark);
   else if (preferStackKey(previous, mark, selected)) row[row.length - 1] = mark;
+}
+
+/** The only playhead state a drawn clip needs. */
+export function playheadKeyFrame(c: DrawnClip, frame: number): number | null {
+  // Inset marks at different frames can coincide in the summary, yet
+  // remain distinct on separate expanded rows.
+  if (c.keys.some((k) => k.frame === frame)) return frame;
+  return c.keyRows.some((row) => row.some((k) => k.frame === frame)) ? frame : null;
 }

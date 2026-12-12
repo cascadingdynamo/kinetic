@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -6,7 +7,11 @@ import { TimelineClip } from "../../src/ui/look/kit/TimelineClip.js";
 import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
 import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
-import { TIMELINE_DIMS, timelineScene } from "../../src/ui/panels/timeline/scene.js";
+import {
+  playheadKeyFrame,
+  TIMELINE_DIMS,
+  timelineScene,
+} from "../../src/ui/panels/timeline/scene.js";
 import { KEY_PX } from "../../src/ui/panels/timeline/use-lanes-pointer.js";
 
 const model = buildTimeline({
@@ -79,6 +84,35 @@ function draw(open: boolean, scale = 5, x = 0, selectedKeys = new Set(["c"]), so
   return { clip, hit, scene };
 }
 describe("Timeline keys, Task 34", () => {
+  it("lights a value row at a frame covered by another value in the summary", () => {
+    const source = buildTimeline({
+      tracks: [
+        {
+          id: "t",
+          kind: "visual",
+          clips: [
+            {
+              id: "title",
+              from: 0,
+              duration: 20,
+              component: "Rect",
+              transform: {
+                x: { keyframes: [{ id: "x0", frame: 0, value: 0 }] },
+                y: { keyframes: [{ id: "y1", frame: 1, value: 1 }] },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { clip } = draw(true, 1, 0, new Set(), source);
+    expect(clip.keys).toMatchObject([{ id: "x0", x: 6 }]);
+    expect(clip.keyRows[1]).toMatchObject([{ id: "y1", x: 6 }]);
+    expect(playheadKeyFrame(clip, 1)).toBe(1);
+    expect(playheadKeyFrame(clip, 0)).toBe(0);
+    expect(playheadKeyFrame(clip, 2)).toBeNull();
+    expect(playheadKeyFrame(draw(false, 1, 0, new Set(), source).clip, 1)).toBeNull();
+  });
   it("draws and grabs one winner at coincident centres in both rows", () => {
     const source = buildTimeline({
       tracks: [
@@ -161,7 +195,7 @@ describe("Timeline keys, Task 34", () => {
     expect(hit(237, 24)).toMatchObject({ key: "f" });
     expect(hit(99, 24)).toMatchObject({ key: "e" });
   });
-  it("keeps selected outlines and the playhead fill independent in the kit", () => {
+  it("gives the kit the hit-test row height and keeps selection independent of playhead fill", () => {
     const { clip } = draw(true);
     const html = renderToStaticMarkup(
       createElement(TimelineClip, {
@@ -184,6 +218,11 @@ describe("Timeline keys, Task 34", () => {
         now: 10,
         onSelect: () => {},
       }),
+    );
+    expect(html).toContain(`--k-tlclip-row-height:${TIMELINE_DIMS.rowHeight}`);
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /\.k-tlclip-row \{[^}]*height: calc\(var\(--k-tlclip-row-height\) \* var\(--k-geom-px\)\)/,
     );
     expect(html).toContain("Blur radius");
     expect(html).toContain('data-key="c"');

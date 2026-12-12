@@ -132,6 +132,47 @@ function press({ x = 608, y = 44, shift = false, ctrl = false } = {}) {
   };
 }
 describe("Timeline key gestures", () => {
+  it.each(["Timeline drag", "Inspector scrub"])(
+    "nudges from the saved key, never the %s preview",
+    async (source) => {
+      const { registerTimelineCommands } = await import("../../src/ui/panels/timeline/commands.js");
+      const { runCommand } = await import("../../src/ui/commands/registry.js");
+      const { gestureEdit } = await import("../../src/ui/panels/inspector/inspector-edit.js");
+      const off = registerTimelineCommands();
+      try {
+        select("k1");
+        const scrub = gestureEdit<[number]>(() => (value) => [
+          {
+            type: "setKeyframe",
+            payload: { clip: "b", path: ["transform", "x"], key: "k1", frame: 60, value },
+          },
+        ]);
+        const drag = source === "Timeline drag" ? press() : null;
+        const key = () =>
+          JSON.parse(JSON.stringify(shown())).tracks[0].clips[1].transform.x.keyframes[0];
+        if (drag) {
+          drag.move(100);
+          expect(key()).toMatchObject({ frame: 70, value: 0 });
+        } else {
+          scrub.onGestureStart();
+          scrub.onCommit(444);
+          expect(key()).toMatchObject({ frame: 60, value: 444 });
+        }
+        await runCommand("clip.nudgeRight");
+        expect(h.gestureInProgress()).toBe(false);
+        if (drag) await drag.release();
+        else scrub.onGestureEnd(true);
+        await h.retrySave();
+        expect(writes).toBe(1);
+        expect(key()).toMatchObject({ id: "k1", frame: 61, value: 0 });
+        expect(JSON.parse(file)).toEqual(shown());
+        await h.undo();
+        expect(file).toBe(start);
+      } finally {
+        off();
+      }
+    },
+  );
   it("nudges only selected keys through the command registry, even without a selected clip", async () => {
     const { registerTimelineCommands } = await import("../../src/ui/panels/timeline/commands.js");
     const { runCommand, getCommands } = await import("../../src/ui/commands/registry.js");

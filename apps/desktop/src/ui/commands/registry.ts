@@ -9,7 +9,7 @@ import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
-import { focusedByKeyboard } from "../look/kit/focus-modality.js";
+import { focusedByKeyboard, insideMenu } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
 import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
@@ -882,6 +882,7 @@ function insideDialog(t: unknown): boolean {
  *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
  * - Keys typed into a text field (or a date or time field) are left alone (except Esc); a focused
  *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
+ * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -907,6 +908,13 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
       // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
       if (boundElsewhere(e, windowKey)) e.preventDefault();
+      return;
+    }
+    // Menu and MenuBar have already handled navigation, removals and typing.
+    // An unused Delete or arrow must not act on the project behind them.
+    // Preserve native button activation even after pointer focus.
+    if (insideMenu(e.target)) {
+      if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }
     e.preventDefault();

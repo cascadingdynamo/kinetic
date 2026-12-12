@@ -354,6 +354,31 @@ describe("command registry", () => {
     off();
   });
 
+  it("a focused menu owns Delete and navigation, even on a preset without a removal action", () => {
+    const run = vi.fn();
+    reg(cmd("clip.delete", { shortcut: "Delete", run }));
+    reg(cmd("step", { shortcut: "ArrowRight", run }));
+    reg(cmd("nudge", { shortcut: "Alt+ArrowRight", run }));
+    reg(cmd("choose", { shortcut: "Enter", run }));
+    const [handle, off] = handlerFor();
+    const inside = { closest: (q: string) => (q === '[role="menu"]' ? {} : null) };
+    for (const target of [
+      el("BUTTON", { role: "menuitemradio" }, inside),
+      el("DIV", { role: "menu" }, inside),
+    ]) {
+      handle(key("Delete", {}, target));
+      handle(key("ArrowRight", {}, target));
+      handle(key("ArrowRight", { altKey: true }, target));
+      expect(run).not.toHaveBeenCalled();
+      const choose = key("Enter", {}, target);
+      handle(choose);
+      expect(choose.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(run).not.toHaveBeenCalled();
+    handle(key("Delete", {}, el("BUTTON")));
+    expect(run).toHaveBeenCalledOnce();
+    off();
+  });
   it("inside an open dialog, plain shortcuts stay off whatever has focus", () => {
     const play = vi.fn();
     reg(cmd("play", { shortcut: "Space", run: play }));

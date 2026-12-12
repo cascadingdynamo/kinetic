@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const batches: { calls: OperationCall[]; merge?: string }[] = [];
 vi.mock("../../src/ui/history.js", () => ({
+  endGestureFirst: () => {},
   applyBatch: (calls: OperationCall[], o: { merge?: string }) => {
     batches.push({ calls, ...(o.merge ? { merge: o.merge } : {}) });
     return Promise.resolve(true);

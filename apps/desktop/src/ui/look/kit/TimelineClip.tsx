@@ -22,6 +22,7 @@ import { listText, t } from "../../../shared/strings/index.js";
 import { KeyframeIcon, type KeyframeShape } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { KEY_ROW_HEIGHT } from "./timeline-geometry.js";
 
 export interface TimelineClipKey {
   readonly id: string;
@@ -114,7 +115,11 @@ export const TimelineClip = memo(function TimelineClip({
         </button>
       </Tooltip>
       {keyRows && keyRows.length > 0 && (
-        <div className="k-tlclip-rows" aria-hidden="true">
+        <div
+          className="k-tlclip-rows"
+          aria-hidden="true"
+          style={{ "--k-tlclip-row-height": KEY_ROW_HEIGHT } as CSSProperties}
+        >
           {keyRows.map((row, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
             <Tooltip key={i} title={keyRowNames?.[i] ?? name}>

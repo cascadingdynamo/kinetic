@@ -83,10 +83,16 @@ import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
 import { frameX, lineX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
-import { type KeyEdit, resolveKeyEdit } from "./model/key-edits.js";
+import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
-import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import {
+  type DrawnClip,
+  type DrawnLane,
+  playheadKeyFrame,
+  TIMELINE_DIMS,
+  timelineScene,
+} from "./scene.js";
 import { setTrackFlag } from "./track-toggles.js";
 import { EDGE_PX, KEY_PX, useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
@@ -279,8 +285,7 @@ function TimelineBody() {
     at: Point;
     doc: unknown;
     selection: typeof selection;
-    components: typeof components;
-    discrete: boolean;
+    interpolation: ReturnType<typeof schema>;
   } | null>(null);
   const openMenu = useCallback(
     (id: string, point?: Point) => {
@@ -317,11 +322,10 @@ function TimelineBody() {
         at,
         doc,
         selection: getProjectSelection(),
-        components,
-        discrete: schema(box.source, path) === "discrete",
+        interpolation: schema(box.source, path),
       });
     },
-    [doc, model, layout, view, expanded, components, schema],
+    [doc, model, layout, view, expanded, schema],
   );
   useLayoutEffect(
     () =>
@@ -336,16 +340,22 @@ function TimelineBody() {
       }),
     [vp.zoomBy, vp.stepBy, fitAll, openMenu],
   );
+  // Both the saved document and its worker component table may arrive
+  // again after a nudge. Keep the user's draft and menu focus if the values
+  // it edits, occupied frames and interpolation are unchanged.
   useLayoutEffect(() => {
+    if (!menu) return;
+    const { clip, path } = menu.edit.pressed;
+    const box = model.clips.get(clip);
     if (
-      menu &&
-      (doc !== menu.doc ||
-        selection !== menu.selection ||
-        components !== menu.components ||
-        gesturing)
+      gesturing ||
+      selection !== menu.selection ||
+      !box ||
+      schema(box.source, path) !== menu.interpolation ||
+      (doc !== menu.doc && !keyEditIsCurrent(menu.edit, model, doc))
     )
       setMenu(null);
-  }, [menu, doc, selection, components, gesturing]);
+  }, [menu, doc, selection, model, schema, gesturing]);
   const [announcement, announce] = useState<ReturnType<typeof keyAnnouncement> | null>(null);
   const clipKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.ctrlKey || event.altKey || event.metaKey || gesturing) return;
@@ -450,14 +460,14 @@ function TimelineBody() {
         <KeyMenu
           at={menu.at}
           edit={menu.edit}
-          discrete={menu.discrete}
+          discrete={menu.interpolation === "discrete"}
           onClose={() => setMenu(null)}
           commit={(calls) => {
             if (
               calls.length &&
-              menu.doc === useStore.getState().project?.load.project &&
+              doc === useStore.getState().project?.load.project &&
               menu.selection === getProjectSelection() &&
-              menu.components === pageComponents() &&
+              components === pageComponents() &&
               !gestureInProgress()
             )
               void applyBatch(calls, { by: "you" });
@@ -604,9 +614,7 @@ const Clip = memo(function Clip({
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
 }) {
-  const now = useStore((s) =>
-    c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
-  );
+  const now = useStore((s) => playheadKeyFrame(c, s.playback.frame));
   return (
     <TimelineClip
       id={c.id}

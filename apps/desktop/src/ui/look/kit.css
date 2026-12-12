@@ -1851,12 +1851,12 @@ textarea {
 }
 .k-tlclip-row {
   position: relative;
-  height: var(--k-tl-key-row-h);
+  height: calc(var(--k-tlclip-row-height) * var(--k-geom-px));
   background: var(--k-panel-2);
   box-shadow: var(--k-shadow-strip);
 }
 .k-tlclip-row .k-tlclip-key {
-  top: calc((var(--k-tl-key-row-h) - var(--k-icon-xs)) / 2);
+  top: calc((100% - var(--k-icon-xs)) / 2);
 }
 .k-tlclip-key--selected {
   color: var(--k-accent);

@@ -71,6 +71,38 @@ export function resolveKeyEdit(
   };
 }
 
+/** Main can echo a saved project while its key menu is open. A new object
+    alone says nothing changed. Check exactly what the pending calls depend on,
+    including collision slots beyond the trim, once per affected row. */
+export function keyEditIsCurrent(edit: KeyEdit, model: TimelineModel, doc: unknown): boolean {
+  const next = resolveKeyEdit(
+    model,
+    doc,
+    edit.pressed.key.id,
+    edit.group.map((t) => t.key.id),
+  );
+  if (!next) return false;
+  const checked = new Set<ReadonlyMap<number, string>>();
+  return edit.group.every(({ clip, path, key, occupied }, i) => {
+    const other = next.group[i];
+    if (
+      !other ||
+      clip !== other.clip ||
+      JSON.stringify(path) !== JSON.stringify(other.path) ||
+      key.id !== other.key.id ||
+      key.frame !== other.key.frame ||
+      JSON.stringify(key.value) !== JSON.stringify(other.key.value) ||
+      JSON.stringify(key.easing) !== JSON.stringify(other.key.easing)
+    )
+      return false;
+    if (checked.has(occupied)) return true;
+    checked.add(occupied);
+    if (occupied.size !== other.occupied.size) return false;
+    for (const [frame, id] of occupied) if (other.occupied.get(frame) !== id) return false;
+    return true;
+  });
+}
+
 /** Always change an existing key by id. Omitting easing preserves even a custom curve. */
 function change(target: Target, frame: number, easing?: EasingName | null): OperationCall {
   const { clip, path, key } = target;

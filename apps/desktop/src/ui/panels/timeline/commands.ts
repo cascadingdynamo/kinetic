@@ -17,7 +17,7 @@
 import type { OperationCall } from "@kinetic/project";
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
-import { applyBatch } from "../../history.js";
+import { applyBatch, endGestureFirst } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { soloedNow, turnOffSolo } from "../../solo.js";
@@ -199,7 +199,12 @@ function edit(
     when: () =>
       selected().length > 0 ||
       (id.startsWith("clip.nudge") && useStore.getState().selection.keyframes.length > 0),
-    run: () => run(currentTimelineModel(), selected()),
+    run: () => {
+      // applyBatch would cancel the gesture after we built calls from its
+      // preview. Restore the underlying document before reading frames or values.
+      endGestureFirst();
+      return run(currentTimelineModel(), selected());
+    },
   };
 }
 

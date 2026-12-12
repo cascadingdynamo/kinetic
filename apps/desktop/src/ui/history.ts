@@ -1158,7 +1158,7 @@ export function subscribeGesture(fn: () => void): Unregister {
 }
 
 /** Ends the gesture in progress, if any, with nothing written, and tells its owner. */
-function endGestureFirst(): void {
+export function endGestureFirst(): void {
   const g = gesture;
   if (!g) return;
   setGesture(undefined);

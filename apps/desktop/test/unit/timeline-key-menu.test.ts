@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { frameDraft, KeyMenu, keyByArrow } from "../../src/ui/panels/timeline/key-menu.js";
-import { resolveKeyEdit } from "../../src/ui/panels/timeline/model/key-edits.js";
+import { keyEditIsCurrent, resolveKeyEdit } from "../../src/ui/panels/timeline/model/key-edits.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
 import { timelineDoc } from "./helpers/timeline-doc.js";
 
@@ -16,6 +16,26 @@ function selectedPair() {
 }
 const edit = selectedPair();
 describe("Timeline keyboard and key menu", () => {
+  it("keeps an equivalent save echo but refuses changed values, timings and collisions", () => {
+    const fresh = JSON.parse(JSON.stringify(doc));
+    const x = fresh.tracks[0].clips[1].transform.x.keyframes;
+    const current = () => keyEditIsCurrent(edit, buildTimeline(fresh), fresh);
+    expect(current()).toBe(true);
+    x[0].value = 8;
+    expect(current()).toBe(false);
+    x[0].value = 0;
+    x[1].frame = 78;
+    expect(current()).toBe(false);
+    x[1].frame = 75;
+    x[2].frame = 85;
+    expect(current()).toBe(false);
+    x[2].frame = 120;
+    expect(current()).toBe(true);
+    x.pop();
+    expect(current()).toBe(false);
+    x.pop();
+    expect(current()).toBe(false);
+  });
   it("visits all rows including coincident frames from the clip button", () => {
     expect(keyByArrow(keys, [], 1)?.id).toBe("k1");
     expect(keyByArrow(keys, [], -1)?.id).toBe("k5");
