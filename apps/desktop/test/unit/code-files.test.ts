@@ -693,73 +693,52 @@ describe("48A review fixes", () => {
   const h1 = hash("export const a = 1;\n");
   const fail = (code: string) => Object.assign(new Error(`${code} for the test`), { code });
 
-  it("a case-only rename never replaces another file (a case-sensitive folder on Windows or macOS)", async () => {
-    // the names' case rule says "the same file", but this disk holds two: nothing is replaced
-    put("components/title.ts", "precious\n");
-    const r = refusalOf(
-      await applyCodeChange(
-        dir,
-        { kind: "rename", file: "components/Title.ts", to: "components/title.ts", expect: h1 },
-        REAL_IO,
-        true,
-      ),
-    );
-    expect(r.code).toBe("code.exists");
-    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
-    expect(text("components/title.ts")).toBe("precious\n");
-    expect(leftovers("components", ["Title.ts", "title.ts"])).toEqual([]);
-  });
-
-  it("a case-only rename whose own name is taken meanwhile keeps the file at a name it lists, and says which (48A re-review N3)", async () => {
-    put("components/title.ts", "precious\n");
+  // On a case-insensitive volume, writing title.ts would overwrite Title.ts before the
+  // rename even starts. Back the competing name with a separate file there. The link
+  // still hits a real occupied destination, and rollback uses the original path.
+  async function occupiedCaseRename(name: string, race: boolean) {
+    const file = `components/${name}`;
+    const to = `components/${name.toLowerCase()}`;
+    const occupied = existsSync(at(to)) ? "occupied.ts" : name.toLowerCase();
+    const other = `components/${occupied}`;
+    put(other, "precious\n");
     const io = ioOf({
-      link: async (from, to) => {
-        // while the file sits at its temp name, another program makes a new Title.ts
-        if (to === at("components/title.ts")) put("components/Title.ts", "racer\n");
-        return REAL_IO.link(from, to);
+      link: async (from, target) => {
+        if (target !== at(to)) return REAL_IO.link(from, target);
+        // While the file sits at its temp name, another program can take its original name.
+        if (race) put(file, "racer\n");
+        return REAL_IO.link(from, at(other));
       },
     });
     const r = refusalOf(
-      await applyCodeChange(
-        dir,
-        { kind: "rename", file: "components/Title.ts", to: "components/title.ts", expect: h1 },
-        io,
-        true,
-      ),
+      await applyCodeChange(dir, { kind: "rename", file, to, expect: h1 }, io, true),
     );
+    expect(text(other)).toBe("precious\n");
+    return { r, occupied };
+  }
+
+  it("a case-only rename never replaces another file (a case-sensitive folder on Windows or macOS)", async () => {
+    const { r, occupied } = await occupiedCaseRename("Title.ts", false);
+    expect(r.code).toBe("code.exists");
+    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
+    expect(leftovers("components", ["Title.ts", occupied])).toEqual([]);
+  });
+
+  it("a case-only rename whose own name is taken meanwhile keeps the file at a name it lists, and says which (48A re-review N3)", async () => {
+    const { r, occupied } = await occupiedCaseRename("Title.ts", true);
     // its own code: the file moved, and an agent must know where (48A re-review 2 R3)
     expect(r.code).toBe("code.kept");
     expect(r.message).toContain("components/Title.kept.ts");
     expect(text("components/Title.kept.ts")).toBe("export const a = 1;\n");
     expect(text("components/Title.ts")).toBe("racer\n");
-    expect(text("components/title.ts")).toBe("precious\n");
-    expect(leftovers("components", ["Title.ts", "title.ts", "Title.kept.ts"])).toEqual([]);
+    expect(leftovers("components", ["Title.ts", occupied, "Title.kept.ts"])).toEqual([]);
     expect(await listCodeFiles(dir)).toContain("components/Title.kept.ts");
   });
 
   it("the kept refusal stays short with long names (48A re-review 2 R2)", async () => {
     const long = `${"L".repeat(70)}.ts`;
     put(`components/${long}`, "export const a = 1;\n");
-    put(`components/${long.toLowerCase()}`, "precious\n");
-    const io = ioOf({
-      link: async (from, to) => {
-        if (to === at(`components/${long.toLowerCase()}`)) put(`components/${long}`, "racer\n");
-        return REAL_IO.link(from, to);
-      },
-    });
-    const r = refusalOf(
-      await applyCodeChange(
-        dir,
-        {
-          kind: "rename",
-          file: `components/${long}`,
-          to: `components/${long.toLowerCase()}`,
-          expect: h1,
-        },
-        io,
-        true,
-      ),
-    );
+    const { r } = await occupiedCaseRename(long, true);
     expect(r.code).toBe("code.kept");
     expect(r.message.length).toBeLessThanOrEqual(200);
     expect(refusalLint(r, ["file", "to", "text", "expect", "kind"]).defaults).toEqual([]);
