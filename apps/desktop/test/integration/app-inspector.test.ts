@@ -25,7 +25,9 @@ import {
   slowWritesMs,
   typeText,
 } from "./app-harness.js";
+import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
+import { previewCanvas, previewPixel } from "./preview-pixel.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -159,18 +161,52 @@ describe("the Inspector", () => {
     ).toBe(7);
   });
 
-  it("a typed value is one change of yours, written to project.json", async () => {
-    const { a, file } = await openCopy();
-    await select(a, ["underline"]);
-    await a.waitFor(`!!${numberInput("inspector.content", "Height")}`, { label: "Height" });
-    const before = ((await a.ui(`${T}.history.entries().length`)) as number) ?? 0;
-    await typeInto(a, "inspector.content", "Height", "24");
-    await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
-    await a.whenSettled();
-    expect(clipOf(file, "underline").props.h).toBe(24);
-    const last = ((await a.ui(`${T}.history.entries()`)) as { by: string; track: string }[]).at(-1);
-    expect(last).toMatchObject({ by: "you", track: "you" });
-  });
+  it.each(editingSizes)(
+    "M3 acceptance $title: a typed value redraws Preview and writes one change to project.json",
+    async ({ size }) => {
+      const { a, file } = await openCopy(undefined, size);
+      await verifyEditingSize(a, size);
+      // At frame 400 the underline is fully drawn. Eight pixels below its centre
+      // lies outside the original 10 px height but inside the new 24 px height.
+      await a.ui(`(${STORE}.setFrame(400), 0)`);
+      await a.waitFor(`${previewCanvas}?.dataset.shown === "400"`, { label: "underline drawn" });
+      const edge = previewPixel(540, 1088);
+      const ink = await a.ui(previewPixel(540, 1080));
+      expect(ink).toEqual([255, 90, 54, 255]);
+      expect(await a.ui(edge)).not.toEqual(ink);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!${numberInput("inspector.content", "Height")}`, { label: "Height" });
+      const before = ((await a.ui(`${T}.history.entries().length`)) as number) ?? 0;
+      await typeInto(a, "inspector.content", "Height", "24");
+      await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
+      await a.whenSettled();
+      await a.waitFor(
+        `${previewCanvas}?.dataset.shown === "400" && JSON.stringify(${edge}) === '${JSON.stringify(ink)}'`,
+        { label: "the taller underline fills the new pixel" },
+      );
+      expect(clipOf(file, "underline").props.h).toBe(24);
+      const last = ((await a.ui(`${T}.history.entries()`)) as { by: string; track: string }[]).at(
+        -1,
+      );
+      expect(last).toMatchObject({ by: "you", track: "you" });
+
+      // Tab from the field to its diamond. Space belongs to that button, not playback.
+      const height = numberInput("inspector.content", "Height");
+      const key = `${height}.closest(".k-insp-row").querySelector(".k-keybutton-key")`;
+      await clickOn(a, { js: `${height}.closest(".k-inline-num-box")` });
+      await a.waitFor(`document.activeElement === ${height}`, { label: "Height focused" });
+      press(a, "Tab");
+      await a.waitFor(`document.activeElement === ${key}`, { label: "Height key focused by Tab" });
+      expect(await a.ui(`${key}.dataset.state`)).toBe("off");
+      press(a, "Space");
+      await a.waitFor(`${key}.dataset.state === "on-key"`, { label: "Space keys Height" });
+      await a.whenSettled();
+      expect(await a.ui(`${STORE}.playback`)).toMatchObject({ playing: false, frame: 400 });
+      expect(clipOf(file, "underline").props.h.keyframes).toEqual([
+        expect.objectContaining({ frame: 400, value: 24 }),
+      ]);
+    },
+  );
 
   it("a typed value keeps its places; a held arrow is one Undo step; a number row says what it is (I4, I6, I7)", async () => {
     const { a, file } = await openCopy();

@@ -20,6 +20,8 @@ import {
   press,
   tabInto,
 } from "./app-harness.js";
+import { editingSizes } from "./editing-sizes.js";
+import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -27,7 +29,6 @@ afterEach(async () => {
   app = undefined;
 });
 
-const STORE = "window.__kineticPreview.store.getState()";
 const playing = (a: AppHarness) => a.ui(`${STORE}.playback.playing`);
 
 /** `clickOn` (it scrolls a control below the fold into view, and fails naming what is hit instead), then settles. */
@@ -238,7 +239,6 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
 
 describe("Space after a click that leaves the keyboard's focus in place (#271)", () => {
   const LOOP = '.k-transport [aria-label="Loop Playback"]';
-  const TL = '[data-panel-body="timeline"]';
   const loop = (a: AppHarness) => a.ui(`${STORE}.playback.loop`);
 
   /** The example with the Timeline and the scrub bar showing. */
@@ -287,4 +287,30 @@ describe("Space after a click that leaves the keyboard's focus in place (#271)",
     await spacePlays(a);
     expect(await a.ui(`${STORE}.selection.clips`)).toEqual(before);
   });
+});
+
+describe("Space while editing", () => {
+  const { project, openTimeline } = timelineWindows();
+  it.each(editingSizes)(
+    "M3 acceptance $title Space plays in Preview and after clicking Keyframe Rows, but a keyboard press toggles the rows",
+    async ({ size }) => {
+      const a = await openTimeline(project(), true, size);
+      await tabInto(a, '[data-panel-body="preview"] [data-viewport]');
+      await spacePlays(a);
+      await click(a, `${TL} [data-clip="bg"]`);
+      const rows = `${TL} [aria-label="Show Keyframe Rows"]`;
+      const expanded = `document.querySelector('${rows}')?.getAttribute('aria-pressed')`;
+      await a.waitFor(`${expanded} === "false"`, {
+        label: "the selected clip has collapsed keyframe rows",
+      });
+      await tabInto(a, rows);
+      press(a, "Space");
+      await a.waitFor(`${expanded} === "true"`, { label: "Space expands the keyframe rows" });
+      expect(await playing(a)).toBe(false);
+      await click(a, rows);
+      expect(await a.ui(expanded)).toBe("false");
+      await spacePlays(a);
+      expect(await a.ui(expanded)).toBe("false");
+    },
+  );
 });

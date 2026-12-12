@@ -13,6 +13,7 @@ import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { ANIMATIONS_DONE, type AppHarness, launchApp, press } from "./app-harness.js";
+import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -32,6 +33,7 @@ const SHOTS = process.env.KINETIC_TASK20_SHOTS;
 /** A copy of hello-short in the current format, opened in a fresh window; its project.json path. */
 async function openCopy(
   prepare: (proj: string) => void = () => {},
+  size?: [number, number],
 ): Promise<{ file: string; a: AppHarness }> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-disk-errors-"));
   temps.push(dir);
@@ -42,7 +44,8 @@ async function openCopy(
   if ("problem" in v2) throw new Error(v2.problem.message);
   writeFileSync(file, v2.text);
   prepare(proj);
-  app = await launchApp({ size: [1280, 800] });
+  app = await launchApp({ size: size ?? [1280, 800] });
+  if (size) await verifyEditingSize(app, size);
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -57,43 +60,46 @@ const BADGE = `document.querySelector('[data-status="unsaved"] [data-badge="unsa
 const TOASTS = `[...document.querySelectorAll('.k-toast--bad .k-toast-text')].map((t) => t.textContent)`;
 
 describe("disk errors keep the edit", () => {
-  it.skipIf(noChmod)("read-only project keeps the edit unsaved and saves on Retry", async () => {
-    const { file, a } = await openCopy();
-    await a.whenSettled();
-    const before = readFileSync(file);
-    if (SHOTS) writeFileSync(join(SHOTS, "before.png"), await a.capture());
-    expect(await a.title()).toBe("hello-short – Kinetic");
-    chmodSync(file, 0o444);
-    files.push(file);
+  it.skipIf(noChmod).each(editingSizes)(
+    "M3 acceptance $title read-only project keeps the edit unsaved and saves on Retry",
+    async ({ size }) => {
+      const { file, a } = await openCopy(undefined, size);
+      await a.whenSettled();
+      const before = readFileSync(file);
+      if (SHOTS) writeFileSync(join(SHOTS, "before.png"), await a.capture());
+      expect(await a.title()).toBe("hello-short – Kinetic");
+      chmodSync(file, 0o444);
+      files.push(file);
 
-    expect(await a.ui(EDIT)).toBe(true);
-    await a.whenSettled();
-    expect(await a.ui(UNSAVED)).toBe(1);
-    // on screen, not on disk
-    expect(
-      await a.ui(
-        `window.__kineticPreview.store.getState().project.load.project.prefs?.["test.disk.n"]`,
-      ),
-    ).toBe(7);
-    expect(readFileSync(file).equals(before)).toBe(true);
-    // one toast, the badge, the title
-    expect(await a.ui(TOASTS)).toEqual([
-      "Couldn't save project.json: it's read-only. Changes are kept: make it writable, then choose “Retry Save”.",
-    ]);
-    expect(await a.ui(`!!${BADGE}`)).toBe(true);
-    expect(await a.title()).toBe("hello-short (Not Saved) – Kinetic");
-    if (SHOTS) writeFileSync(join(SHOTS, "after-failed-save.png"), await a.capture());
+      expect(await a.ui(EDIT)).toBe(true);
+      await a.whenSettled();
+      expect(await a.ui(UNSAVED)).toBe(1);
+      // on screen, not on disk
+      expect(
+        await a.ui(
+          `window.__kineticPreview.store.getState().project.load.project.prefs?.["test.disk.n"]`,
+        ),
+      ).toBe(7);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      // one toast, the badge, the title
+      expect(await a.ui(TOASTS)).toEqual([
+        "Couldn't save project.json: it's read-only. Changes are kept: make it writable, then choose “Retry Save”.",
+      ]);
+      expect(await a.ui(`!!${BADGE}`)).toBe(true);
+      expect(await a.title()).toBe("hello-short (Not Saved) – Kinetic");
+      if (SHOTS) writeFileSync(join(SHOTS, "after-failed-save.png"), await a.capture());
 
-    // the file writable again: the badge's Retry Save writes it
-    chmodSync(file, 0o644);
-    await a.ui(`document.querySelector('[data-status="unsaved"] button').click()`);
-    await a.waitFor(`${UNSAVED} === 0`, { label: "the change saved" });
-    await a.whenSettled();
-    expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ "test.disk.n": 7 });
-    expect(await a.ui(`!!${BADGE}`)).toBe(false);
-    expect(await a.title()).toBe("hello-short – Kinetic");
-    if (SHOTS) writeFileSync(join(SHOTS, "after-retry.png"), await a.capture());
-  });
+      // the file writable again: the badge's Retry Save writes it
+      chmodSync(file, 0o644);
+      await a.ui(`document.querySelector('[data-status="unsaved"] button').click()`);
+      await a.waitFor(`${UNSAVED} === 0`, { label: "the change saved" });
+      await a.whenSettled();
+      expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ "test.disk.n": 7 });
+      expect(await a.ui(`!!${BADGE}`)).toBe(false);
+      expect(await a.title()).toBe("hello-short – Kinetic");
+      if (SHOTS) writeFileSync(join(SHOTS, "after-retry.png"), await a.capture());
+    },
+  );
 
   it.skipIf(noChmod)(
     "Undo takes a kept edit back with no write while the disk still refuses; Redo keeps it again; Retry writes it",

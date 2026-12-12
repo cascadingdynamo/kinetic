@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, launchApp, OPEN_WAIT_MS } from "./app-harness.js";
+import { verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 
 export const STORE = "window.__kineticPreview.store.getState()";
@@ -64,8 +65,8 @@ export const BIG = clipGrid(10, 50);
 
 /**
  * `project(doc?)`: a copy of the example, or with `doc` as its project.json (written, never read
- * back). `openTimeline(dir, clips?)`: the app on it at 1280x800 with the Timeline shown, settled
- * once its clips (or, with `clips` false, its body) show. Registers the file's cleanup.
+ * back). `openTimeline(dir, clips?, size?)`: the app on it (default 1280x800). Returns once
+ * the clips (or, with `clips` false, the Timeline body) show. Registers the file's cleanup.
  */
 export function timelineWindows() {
   const apps: AppHarness[] = [];
@@ -80,9 +81,14 @@ export function timelineWindows() {
     if (doc) writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
     return dir;
   };
-  const openTimeline = async (dir: string, clips = true): Promise<AppHarness> => {
-    const a = await launchApp({ size: [1280, 800], folder: dir });
+  const openTimeline = async (
+    dir: string,
+    clips = true,
+    size?: [number, number],
+  ): Promise<AppHarness> => {
+    const a = await launchApp({ size: size ?? [1280, 800], folder: dir });
     apps.push(a);
+    if (size) await verifyEditingSize(a, size);
     await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
       timeout: OPEN_WAIT_MS,
     });

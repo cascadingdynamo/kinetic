@@ -22,6 +22,7 @@ import {
   slowDiskMismatch,
   typeText,
 } from "./app-harness.js";
+import { verifyEditingSize } from "./editing-sizes.js";
 import { gpuHoldMs } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -34,6 +35,21 @@ const start = async () => {
   app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
   return app;
 };
+
+it("an emulated editor viewport accepts pointer input beyond the host window", async () => {
+  app = await launchApp({ size: [1024, 768] });
+  await verifyEditingSize(app, [2259, 1271]);
+  await app.ui(`(() => {
+    const button = document.createElement('button');
+    button.id = 'far-button';
+    button.style.cssText = 'position:fixed;right:40px;bottom:100px;width:80px;height:40px;z-index:99999';
+    button.onclick = () => button.dataset.clicked = 'yes';
+    document.body.append(button);
+    return true;
+  })()`);
+  await clickOn(app, "#far-button");
+  expect(await app.ui("document.querySelector('#far-button').dataset.clicked")).toBe("yes");
+});
 
 /** 30 hover moves along a line, sent without waiting; returns the last point. */
 function moves(a: AppHarness, n = 30): [number, number] {

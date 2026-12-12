@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
 import { type AppHarness, clickOn, press } from "./app-harness.js";
+import { editingSizes } from "./editing-sizes.js";
 import { startDriver } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { clearShot, STORE, TL, timelineWindows } from "./timeline-window.js";
@@ -39,9 +40,9 @@ type Point = [number, number];
 const transform = `${clip}.transform`;
 const drawn = `!!document.querySelector('${handle("anchor")}')`;
 
-async function openCard(doc = timelineProject([track])) {
+async function openCard(doc = timelineProject([track]), size?: [number, number]) {
   const dir = project(doc);
-  const a = await openTimeline(dir);
+  const a = await openTimeline(dir, true, size);
   await select(a, "card");
   await a.waitFor(drawn);
   return { a, dir };
@@ -130,17 +131,20 @@ describe("Preview handles", () => {
     expect(await a.ui(clip)).toEqual(rect);
   });
 
-  it("scales uniformly from a corner around the anchor", async () => {
-    const { a } = await openCard();
-    const [x, y] = await center(a, "anchor");
-    const [cx, cy] = await center(a, "scale");
-    await a.drag([cx, cy], [Math.round((cx + x) / 2), Math.round((cy + y) / 2)]);
-    await oneEdit(a);
-    expect(await a.ui(`${transform}.scale`)).toBeCloseTo(0.5, 1);
-    expect(await center(a, "anchor")).toEqual([x, y]);
-    await undo(a);
-    expect(await a.ui(clip)).toEqual(rect);
-  });
+  it.each(editingSizes)(
+    "M3 acceptance $title scales uniformly from a corner around the anchor in one edit",
+    async ({ size }) => {
+      const { a } = await openCard(undefined, size);
+      const [x, y] = await center(a, "anchor");
+      const [cx, cy] = await center(a, "scale");
+      await a.drag([cx, cy], [Math.round((cx + x) / 2), Math.round((cy + y) / 2)]);
+      await oneEdit(a);
+      expect(await a.ui(`${transform}.scale`)).toBeCloseTo(0.5, 1);
+      expect(await center(a, "anchor")).toEqual([x, y]);
+      await undo(a);
+      expect(await a.ui(clip)).toEqual(rect);
+    },
+  );
 
   it("snaps a roughly 34° turn to 30° with Shift and Alt-drags the pivot without moving the picture", async () => {
     const { a } = await openCard();

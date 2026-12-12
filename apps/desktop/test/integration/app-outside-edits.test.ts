@@ -14,6 +14,7 @@ import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
+import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -28,7 +29,7 @@ const OWN = "test.own.n";
 
 /** A copy of hello-short (upgraded to the current format, with the app's pref), opened in a fresh window;
     its project.json path, document and bytes as opened. */
-async function openCopy(): Promise<{
+async function openCopy(size?: [number, number]): Promise<{
   file: string;
   doc: { prefs: Record<string, number> };
   original: Buffer;
@@ -46,7 +47,8 @@ async function openCopy(): Promise<{
   doc.prefs = { [OWN]: -1 };
   writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
   const original = readFileSync(file);
-  app = await launchApp({ size: [1280, 800] });
+  app = await launchApp({ size: size ?? [1280, 800] });
+  if (size) await verifyEditingSize(app, size);
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -160,15 +162,20 @@ describe("outside edits", () => {
     expect(readFileSync(file).equals(original)).toBe(true);
   });
 
-  it("undo of an outside save puts back the bytes from before", async () => {
-    const { file, doc, original, a } = await openCopy();
-    await a.whenSettled();
-    await saveOutside(file, { ...doc, prefs: { ...doc.prefs, "test.outside.one": 1 } });
-    await a.waitFor(`${ENTRIES}.some((e) => e.by === "outside")`, {
-      label: "the outside entry",
-    });
-    await a.ui("window.__kineticTest.history.undo('others')");
-    await a.whenSettled();
-    expect(readFileSync(file).equals(original)).toBe(true);
-  });
+  it.each(editingSizes)(
+    "M3 acceptance $title outside save is one entry and Undo restores the bytes",
+    async ({ size }) => {
+      const { file, doc, original, a } = await openCopy(size);
+      await a.whenSettled();
+      await saveOutside(file, { ...doc, prefs: { ...doc.prefs, "test.outside.one": 1 } });
+      await a.waitFor(`${ENTRIES}.some((e) => e.by === "outside")`, {
+        label: "the outside entry",
+      });
+      await a.whenSettled();
+      expect(await a.ui(`${ENTRIES}.filter(e => e.by === "outside").length`)).toBe(1);
+      await a.ui("window.__kineticTest.history.undo('others')");
+      await a.whenSettled();
+      expect(readFileSync(file).equals(original)).toBe(true);
+    },
+  );
 });

@@ -60,6 +60,7 @@ type Cmd =
       phase: "dragEnter" | "dragOver" | "drop" | "dragCancel";
       files: string[];
     }
+  | { id: number; cmd: "emulateViewport"; width: number; height: number }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
@@ -870,6 +871,18 @@ startWindowApp({
         // drawn first, so the picture is never the frame from before the dialog opened
         await framesDrawn(wc);
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
+      case "emulateViewport": {
+        const viewSize = { width: c.width, height: c.height };
+        wc.enableDeviceEmulation({
+          screenPosition: "desktop",
+          screenSize: viewSize,
+          viewSize,
+          viewPosition: { x: 0, y: 0 },
+          deviceScaleFactor: 0,
+          scale: 1,
+        });
+        return { ok: true };
+      }
       case "resize":
         app.window.setSize(c.width, c.height);
         return { ok: true };

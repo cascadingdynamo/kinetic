@@ -407,6 +407,8 @@ export interface AppHarness {
   ): Promise<void>;
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
+  /** Set an off-screen page size independently of the host desktop. */
+  emulateViewport(width: number, height: number): Promise<void>;
   /** The window as PNG, or only `rect` of it (page pixels). */
   capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
   /** Makes the page see prefers-reduced-motion (as the OS setting would), so animations are instant. */
@@ -747,6 +749,9 @@ export async function launchApp(o: {
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
+    },
+    async emulateViewport(width, height) {
+      await driver.call({ cmd: "emulateViewport", width, height });
     },
     async resize(width, height) {
       await driver.call({ cmd: "resize", width, height });
