@@ -23,6 +23,7 @@ import {
   restoreTimingCall,
   touchedValues,
   touchesOverlap,
+  undoFootprint,
   undoReach,
   updateSettings,
 } from "../src/index.js";
@@ -322,8 +323,7 @@ describeOperation(restoreTiming, {
 
 /**
  * The undo of a frame rate change puts back only the values the rescale changed (review r3 C1):
- * a later change to another value (a clip added on another track, the background) stays. Its undo
- * reach names those same values, so the history asks only when a later change touched one.
+ * later changes unrelated to timing stay. Other timing edits depend on the rate in either order.
  */
 describe("the undo of a frame rate change, value by value", () => {
   const withEmptyTrack = (): ProjectDoc => {
@@ -343,7 +343,7 @@ describe("the undo of a frame rate change, value by value", () => {
       ctx,
     );
     if ("problem" in later) throw new Error(later.problem);
-    const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+    const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
     expect(touchesOverlap(reach, touchedValues(r.doc, later.doc))).toBe(false);
     const back = applyOperation(later.doc, r.inverse, ctx);
     if ("problem" in back) throw new Error(back.problem);
@@ -373,7 +373,7 @@ describe("the undo of a frame rate change, value by value", () => {
       const ctx = testContext();
       const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
       if ("problem" in r) throw new Error(r.problem);
-      const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+      const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
       return touchesOverlap(reach, touchedValues(r.doc, later(r.doc, ctx)));
     };
     const run = (d: ProjectDoc, call: OperationCall, ctx: OperationContext) => {
@@ -381,6 +381,16 @@ describe("the undo of a frame rate change, value by value", () => {
       if ("problem" in r) throw new Error(r.problem);
       return r.doc;
     };
+
+    it("restoring a removed clip depends on the rate even when no remaining clip moves (#275)", () => {
+      const before = pair();
+      const ctx = testContext();
+      const r = applyOperation(before, { type: "removeClip", payload: { clip: "c2" } }, ctx);
+      if ("problem" in r) throw new Error(r.problem);
+      const after = run(r.doc, { type: "updateSettings", payload: { fps: 60 } }, ctx);
+      const reach = undoFootprint(touchedValues(before, r.doc), [r.inverse]);
+      expect(touchesOverlap(reach, touchedValues(r.doc, after))).toBe(true);
+    });
 
     it("a clip added after it (at 24 fps timing, right after c2)", () => {
       const clipAg = { id: "ag", component: "Box", from: 48, duration: 24, props: {} };

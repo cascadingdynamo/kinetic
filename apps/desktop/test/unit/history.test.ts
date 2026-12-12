@@ -840,6 +840,45 @@ describe("two tracks", () => {
     expect(clip(shown(), "c2").props.w).toBe(9);
   });
 
+  it("asks before restoring a removed clip across a later rate change (#275)", async () => {
+    await h.applyOp({ type: "removeClip", payload: { clip: "c2" } }, "you");
+    await h.applyOp({ type: "updateSettings", payload: { fps: 60 } }, "agent:test");
+    const asked = vi.fn(async () => false);
+    h.setConflictChooser(asked);
+    const before = file;
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledOnce();
+    expect(file).toBe(before);
+    expect(writes).toBe(2);
+
+    asked.mockResolvedValue(true);
+    await h.undo("you");
+    expect(disk()).toEqual(DOC);
+    expect(writes).toBe(3);
+  });
+
+  it("blocks Redo of an old-rate clip after the other track changed fps (#275)", async () => {
+    const added = { component: "Rect", from: 90, duration: 30, props: {} };
+    await h.applyOp({ type: "addClip", payload: { track: "t1", clip: added } }, "you");
+    await h.undo("you");
+    expect(h.canRedo("you")).toBe(true);
+    await h.applyOp({ type: "updateSettings", payload: { fps: 60 } }, "agent:test");
+    const before = file;
+    await h.redo("you");
+    expect(file).toBe(before);
+    expect(writes).toBe(3);
+  });
+
+  it("keeps a later rate change when undoing the background color", async () => {
+    await h.applyOp({ type: "updateSettings", payload: { background: "#ff0000" } }, "you");
+    await h.applyOp({ type: "updateSettings", payload: { fps: 60 } }, "agent:test");
+    const asked = vi.fn(async () => false);
+    h.setConflictChooser(asked);
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(disk().settings).toMatchObject({ fps: 60, background: DOC.settings.background });
+  });
+
   it("undo asks when the other track changed the same value since", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
     await h.applyBatch([setW("c1", 9)], { by: "agent:test" });

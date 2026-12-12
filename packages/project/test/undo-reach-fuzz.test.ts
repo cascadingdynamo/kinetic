@@ -1,6 +1,6 @@
 /**
  * Seeded fuzz of the history's conflict rule (plan Task 18, fix round 2): change A, then another
- * track's change B; when A's footprint (`touchedValues` plus `undoReach` of its undo calls) doesn't
+ * track's change B; when A's footprint (`undoFootprint`) doesn't
  * overlap what B touched, undoing A must write none of B's values. The same for redo: A, its undo,
  * then B, then A's redo. A loss here means an Undo or Redo would silently take back the other
  * track's work.
@@ -16,7 +16,7 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
-  undoReach,
+  undoFootprint,
 } from "../src/index.js";
 import { editingDoc } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
@@ -105,7 +105,7 @@ describe("undo and redo never take back the other track's change unasked", () =>
         const tB = touchedValues(A.doc, B.doc);
         if (tB.length > 0) {
           checked++;
-          const asks = touchesOverlap([...tA, ...undoReach(A.inverse)], tB);
+          const asks = touchesOverlap(undoFootprint(tA, A.inverse), tB);
           const l = asks ? null : lost(B.doc, A.inverse, tB);
           if (l && l.length > 0) losses.push({ seed, undo: [ca, cb], lost: l });
         }
@@ -118,7 +118,7 @@ describe("undo and redo never take back the other track's change unasked", () =>
       if (!cb2 || !B2) continue;
       const tB2 = touchedValues(U.doc, B2.doc);
       if (tB2.length === 0) continue;
-      const refuses = touchesOverlap([...tA, ...undoReach(U.inverse)], tB2);
+      const refuses = touchesOverlap(undoFootprint(tA, U.inverse), tB2);
       const l = refuses ? null : lost(B2.doc, U.inverse, tB2);
       if (l && l.length > 0) losses.push({ seed, redo: [ca, cb2], lost: l });
     }
@@ -141,6 +141,6 @@ describe("undo and redo never take back the other track's change unasked", () =>
     if (!B) throw new Error("addClip refused");
     const tA = touchedValues(d0, A.doc);
     const tB = touchedValues(A.doc, B.doc);
-    expect(touchesOverlap([...tA, ...undoReach(A.inverse)], tB)).toBe(true);
+    expect(touchesOverlap(undoFootprint(tA, A.inverse), tB)).toBe(true);
   });
 });

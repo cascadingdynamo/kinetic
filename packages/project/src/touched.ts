@@ -402,6 +402,8 @@ function overlaps(x: Touched, y: Touched): boolean {
   return true;
 }
 
+const FPS: Touched = { path: ["settings", "fps"] };
+
 /**
  * Every frame value of a project, as a reach: the rate, each member the schema marks
  * (`FRAME_FIELD_PATHS`), each prop that may count frames (`FRAME_PROP_PATHS`), and each clip that
@@ -409,7 +411,7 @@ function overlaps(x: Touched, y: Touched): boolean {
  */
 const FRAME_REACH: readonly Touched[] = Object.freeze(
   (() => {
-    const out: Touched[] = [{ path: ["settings", "fps"] }, { path: ["tracks", ANY, "clips"] }];
+    const out: Touched[] = [FPS, { path: ["tracks", ANY, "clips"] }];
     for (const f of [...FRAME_FIELD_PATHS, ...FRAME_PROP_PATHS]) {
       const parts = f.split(".").map((k) => (k === "*" ? ANY : k));
       if (parts[0] === "tracks" && parts[2] === "clips")
@@ -423,6 +425,25 @@ const FRAME_REACH: readonly Touched[] = Object.freeze(
 /** True when a value of `a` is a value of `b`, or holds one or sits inside one. */
 export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): boolean {
   return a.some((x) => b.some((y) => overlaps(x, y)));
+}
+
+/** A kept edit can outlive unsaved rate changes, which have no entry to compare against. */
+export function undoFrameRate(
+  doc: ProjectDoc | undefined,
+  reach?: readonly Touched[],
+): number | undefined {
+  const fps = doc && fpsOf(doc);
+  return typeof fps === "number" && (!reach || touchesOverlap(reach, [FPS])) ? fps : undefined;
+}
+
+/** Undo and Redo also depend on the units of any frame they restore, even a removed clip's (#275). */
+export function undoFootprint(
+  touched: readonly Touched[],
+  calls: readonly { type: string; payload: unknown }[],
+): Touched[] {
+  const reach = [...touched, ...undoReach(calls)];
+  if (!touchesOverlap(reach, [FPS]) && touchesOverlap(reach, FRAME_REACH)) reach.push(FPS);
+  return reach;
 }
 
 /**
