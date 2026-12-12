@@ -2802,18 +2802,20 @@ button.k-status-item:hover {
 
 /* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
 
-/* A narrow container (a docked Inspector at 200% Interface Size: under 31ch, where a name at its
-   least, a box and a badge slot no longer fit on one line) stacks each field's name over its box,
+/* A narrow container (under 42ch, where the Inspector needs room for a name, a box, three
+   keyframe targets and a badge slot) stacks each field's name over its box,
    the box at the start. A fixed width, so a field changes only when its container is resized,
    never while it is edited (review R3). The container is the panel that holds the fields
    (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
-@container (max-width: 31ch) {
+@container (max-width: 42ch) {
   .k-inline-num--field:not(.k-inline-num--compact) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
   }
   .k-inline-num--field:not(.k-inline-num--compact) .k-inline-num-box {
     justify-self: start;
+    /* A stacked box has no name beside it to grow over. Scroll long edits inside the field. */
+    max-width: 100%;
   }
   .k-colorfield > :first-child {
     flex-basis: 100%;

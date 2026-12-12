@@ -9,26 +9,11 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, launchApp, OPEN_WAIT_MS } from "./app-harness.js";
+import { dismissCompact } from "./compact-suggestion.js";
 import { removeTestDir } from "./electron-harness.js";
 
 export const STORE = "window.__kineticPreview.store.getState()";
 export const TL = '[data-panel-body="timeline"]';
-
-async function dismissCompact(a: AppHarness): Promise<void> {
-  // Dock arms the suggestion asynchronously. It can cover the lower lanes on
-  // Windows even when no screenshot is requested. Keep real click hit tests.
-  await a.waitFor("window.__kineticCompactHint?.armed === true");
-  await a.settle();
-  // The Compact suggestion has actions, so it stays until answered. Close only
-  // that suggestion, without changing the layout or hiding a waveform failure.
-  const offer = `[...document.querySelectorAll(".k-toast-actions button")]
-    .find(button => button.textContent === "Use Compact")`;
-  if (await a.ui(`!!${offer}`)) {
-    await a.ui(`${offer}.closest(".k-toast").querySelector('button[aria-label="Close"]').click()`);
-    await a.waitFor(`!${offer}`, { label: "Compact suggestion dismissed" });
-    await a.settle();
-  }
-}
 
 /** Let startup messages leave the lanes before taking a release screenshot. */
 export async function clearShot(a: AppHarness): Promise<void> {
