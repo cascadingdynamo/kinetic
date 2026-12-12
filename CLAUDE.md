@@ -22,6 +22,8 @@ Kinetic is an open-source, programmable motion graphics editor built for humans 
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
 
 ## Building it right (from the owner)
+- **Design for inexpensive change across every layer.** Before coding, identify the existing owner and consumers of the decision. Give each rule one authoritative definition. Extend the existing operation, registry, service or kit component when it fits. Keep independent policies separate even when their values happen to match.
+- Start at [Development](docs/development/README.md) and load the example that fits the task. In review ask “If this decision changes, where else would someone have to edit?” Check another consumer, including a non-UI one where applicable. Turn recurring failures into a focused automated check. Give each subagent one task and use an independent reviewer for sign-off according to the risk tier.
 - Kinetic is never "features slapped together". Each feature plugs in at its extension point, with one place per concern.
 - Fix bugs by class, not one by one: when the same kind of bug shows up twice, open an issue with the cases and fix it with a shared helper plus a guard that makes the mistake hard to write (example: #113).
 - Do it right the first time; groundwork before features is welcome. Plans and handoffs list "redo-better candidates" (code that could be simpler or clearer, with cost and benefit) for the owner to pick from.
