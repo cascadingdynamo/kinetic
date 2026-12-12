@@ -14,6 +14,16 @@ import type { Refusal } from "@kinetic/project";
 /** The folder code files live in. `project.json` is never one: it is changed by operations. */
 export const CODE_FOLDER = "components";
 
+/** Only top-level TypeScript modules are component entries. Other code can be imported. */
+export function isComponentEntry(file: string): boolean {
+  return (
+    file.startsWith(`${CODE_FOLDER}/`) &&
+    !file.slice(CODE_FOLDER.length + 1).includes("/") &&
+    file.endsWith(".ts") &&
+    !file.endsWith(".d.ts")
+  );
+}
+
 /** The most a code file may weigh (UTF-8 bytes): component sources are far smaller; a file this
     big is data, not code, and would make the editor and the history slow. */
 export const MAX_CODE_BYTES = 1024 * 1024;

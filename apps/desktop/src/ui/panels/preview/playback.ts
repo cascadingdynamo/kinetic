@@ -15,7 +15,7 @@
  * tracks are this computer's view, so only the Preview has them; an export reads project.json.
  */
 import { useSyncExternalStore } from "react";
-import { componentTable } from "../../../shared/component-table.js";
+import { componentFiles, publishedTable } from "../../../shared/component-table.js";
 import { soloView } from "../../../shared/solo.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
@@ -246,12 +246,19 @@ function sync(s: StoreState, prev: StoreState): void {
  * Tells main which props the open project's components declare (or null: they didn't build), for
  * the operations' component table (spec §4.1): in the app they compile only in this worker.
  */
-function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
+function publishComponents(
+  dir: string,
+  components: Record<string, ComponentInfo> | null,
+  complete: boolean,
+): void {
   // the page runs each change on its own copy first, with the same table (ui/history.ts), and
   // the Inspector reads its words and sections from it
-  setPageComponents(components ? componentTable(components) : null);
-  if (typeof window === "undefined") return;
-  window.kinetic?.project?.publishComponents(dir, components);
+  if (typeof window !== "undefined")
+    window.kinetic?.project?.publishComponents(dir, components, complete);
+  setPageComponents(
+    publishedTable(components, complete),
+    components ? componentFiles(components) : undefined,
+  );
 }
 
 /** The clock's unwrapped position now (it keeps counting past the end while looping). */
@@ -299,13 +306,13 @@ function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): voi
     (r) => {
       if (w !== worker || loaded !== load || drawn !== view) return;
       store().setWorkerProblems(load, r.problems);
-      publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
+      publishComponents(dir, r.components, componentsBuilt(r.problems));
     },
     (e: unknown) => {
       if (w !== worker || loaded !== load || drawn !== view) return;
       store().settleChecks(load);
       setUi({ error: messageOf(e), errorFrame: null });
-      publishComponents(dir, null);
+      publishComponents(dir, null, false);
     },
   );
 }

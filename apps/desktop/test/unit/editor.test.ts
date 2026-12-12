@@ -11,6 +11,7 @@ import {
   splitCommand,
 } from "../../src/main/editor.js";
 import { EditorLaunchError, windowsLaunch } from "../../src/main/win-command.js";
+import { MAX_CODE_BYTES } from "../../src/shared/code-files.js";
 import { codeOf } from "../../src/shared/coded-error.js";
 
 const temps: string[] = [];
@@ -284,6 +285,14 @@ describe("every failure carries its code", () => {
 });
 
 describe("findClipSource", () => {
+  it("keeps the known entry so Code can report its size and an external editor can open it", async () => {
+    const dir = join(project(), "proj");
+    const file = "components/c.ts";
+    writeFileSync(join(dir, file), "/".repeat(MAX_CODE_BYTES + 1));
+    const clip = { clipId: "c", component: "Large", kind: "draw-threw" };
+    expect(await findClipSource(dir, clip, file)).toEqual({ file, line: 1 });
+  });
+
   it("finds the component's draw() line, or the clip in project.json for unknown components", async () => {
     const d = project();
     const dir = join(d, "proj");
@@ -295,16 +304,16 @@ describe("findClipSource", () => {
       join(dir, "project.json"),
       '{\n  "tracks": [{\n    "clips": [\n      { "id": "c9", "component": "Nope" }\n    ]\n  }]\n}\n',
     );
-    expect(
-      await findClipSource(dir, {
-        clipId: "c1",
-        component: "Boom",
-        kind: "draw-threw",
-      }),
-    ).toEqual({
+    writeFileSync(join(dir, "components", "A.ts"), '// name: "Boom"\nexport default {}');
+    const boom = { clipId: "c1", component: "Boom", kind: "draw-threw" };
+    expect(await findClipSource(dir, boom, "components/Boom.ts")).toEqual({
       file: "components/Boom.ts",
       line: 5,
     });
+    // A missing source must never fall through to a different export or a name in a comment.
+    expect(await findClipSource(dir, boom, "components/missing.ts")).toBeNull();
+    expect(await findClipSource(dir, boom, "../outside.ts")).toBeNull();
+    expect(await findClipSource(dir, boom)).toBeNull();
     expect(
       await findClipSource(dir, {
         clipId: "c9",

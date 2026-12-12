@@ -61,7 +61,7 @@ export function validateProject(
   for (const fine of [true, false]) {
     const part = salvage(again.parsedFrom, again.issues, fine);
     if (part === null) continue;
-    const second = validateOnce(part.json, components, modifiers, file);
+    const second = validateOnce(part.json, components, modifiers, file, part.places);
     if (second.project === null) continue;
     const more = second.problems
       .filter((x) => !part.standsIn(x))
@@ -131,6 +131,7 @@ function salvage(
   fine: boolean,
 ): {
   json: Json;
+  places: ReadonlyMap<string, string>;
   placeInFile: (path: Path) => Path;
   standsIn: (p: Problem) => boolean;
 } | null {
@@ -179,6 +180,24 @@ function salvage(
     doc.settings = fixed;
   }
   if (!Array.isArray(doc.tracks) || !Array.isArray(doc.assets)) return null;
+  // Temporary ids support comparisons inside validation only. Reserve even the ids of
+  // muted clips, so a missing clip never appears to exist because of a stand-in.
+  const places = new Map<string, string>();
+  const reserved = new Set<unknown>();
+  for (const t of doc.tracks)
+    if (isJson(t)) {
+      reserved.add(t.id);
+      if (Array.isArray(t.clips)) for (const c of t.clips) if (isJson(c)) reserved.add(c.id);
+    }
+  for (const a of doc.assets) if (isJson(a)) reserved.add(a.id);
+  if (isJson(doc.checks) && Array.isArray(doc.checks.muted))
+    for (const m of doc.checks.muted) if (isJson(m)) reserved.add(m.clip);
+  const standIn = (ti: number, ci?: number) => {
+    let id = ci === undefined ? `\u0000track ${ti}` : `\u0000clip ${ti} ${ci}`;
+    while (reserved.has(id)) id += "_";
+    places.set(id, ci === undefined ? `track ${ti + 1}` : `Track ${ti + 1}, clip ${ci + 1}`);
+    return id;
+  };
   const trackAt: number[] = [];
   const clipAt: number[][] = [];
   /** Kept modifiers of a fixed clip, by its place in the file (`ti/ci`): their file indexes. */
@@ -190,7 +209,7 @@ function salvage(
     const drop = dropClips.get(ti);
     const track: Json = { ...t };
     for (const m of trackFix.get(ti) ?? []) {
-      if (m === "id") track.id = `\u0000track ${ti}`;
+      if (m === "id") track.id = standIn(ti);
       else if (m === "name") track.name = "";
       else delete track[m];
     }
@@ -203,7 +222,7 @@ function salvage(
       const fixes = clipFix.get(`${ti}/${ci}`);
       let clip = c;
       if (fixes && isJson(c)) {
-        const fixed = fixClip(c, fixes, `${ti} ${ci}`);
+        const fixed = fixClip(c, fixes, () => standIn(ti, ci));
         clip = fixed.clip;
         if (fixed.modifiersKept) modifierAt.set(`${ti}/${ci}`, fixed.modifiersKept);
         if (fixed.placeLate) {
@@ -265,20 +284,20 @@ function salvage(
     const at = clipInFile(p.path);
     return at !== null && placed.has(`${at.ti}/${at.ci}`);
   };
-  return { json: doc, placeInFile, standsIn };
+  return { json: doc, places, placeInFile, standsIn };
 }
 
-/** A clip's members fixed as `salvage` (fine) says; `tag` makes a stand-in id no item has. */
+/** A clip's members fixed as `salvage` (fine) says; `standIn` makes a stand-in id no item has. */
 function fixClip(
   c: Json,
   fixes: readonly { member: string; inside: PropertyKey | undefined }[],
-  tag: string,
+  standIn: () => string,
 ): { clip: Json; placeLate: boolean; modifiersKept?: number[] } {
   const clip: Json = { ...c };
   let placeLate = false;
   const dropMods = new Set<number>();
   for (const { member, inside } of fixes) {
-    if (member === "id") clip.id = `\u0000clip ${tag}`;
+    if (member === "id") clip.id = standIn();
     else if (member === "from") {
       if (!whole(c.from)) {
         placeLate = true;
@@ -318,6 +337,7 @@ function validateOnce(
   components: Components,
   modifiers: ModifierRegistry,
   file?: string,
+  places?: ReadonlyMap<string, string>,
 ): {
   project: Project | null;
   problems: Problem[];
@@ -329,12 +349,14 @@ function validateOnce(
   const add = (
     severity: Problem["severity"],
     code: ProblemCode,
-    message: string,
+    text: string | ((place: string | undefined) => string),
     path: Path,
     clipId?: string,
   ): void => {
+    const place = clipId !== undefined ? places?.get(clipId) : undefined;
+    const message = typeof text === "function" ? text(place) : place ? `${place}. ${text}` : text;
     const pr: Problem = { severity, code, message, path };
-    if (clipId !== undefined) pr.clipId = clipId;
+    if (clipId !== undefined && !place) pr.clipId = clipId;
     if (file !== undefined) pr.file = file;
     problems.push(pr);
   };
@@ -425,7 +447,10 @@ function validateOnce(
         add(
           "error",
           "clip-overlap",
-          `Clip "${c.id}" overlaps an earlier clip on track "${t.id}"`,
+          (place) =>
+            place
+              ? `${place} overlaps an earlier clip`
+              : `Clip "${c.id}" overlaps an earlier clip on ${places?.get(t.id) ?? `track "${t.id}"`}`,
           ["tracks", ti, "clips", ci],
           c.id,
         );
@@ -439,7 +464,8 @@ function validateOnce(
         add(
           "warning",
           "clip-out-of-range",
-          `Clip "${c.id}" ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
+          (place) =>
+            `${place ?? `Clip "${c.id}"`} ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
           cp,
           c.id,
         );
@@ -451,7 +477,7 @@ function validateOnce(
           add(
             "error",
             "unknown-asset",
-            `Audio clip "${c.id}" uses unknown asset "${ac.asset}"`,
+            (place) => `${place ?? `Audio clip "${c.id}"`} uses unknown asset "${ac.asset}"`,
             [...cp, "asset"],
             c.id,
           );

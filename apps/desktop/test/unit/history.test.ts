@@ -63,7 +63,7 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
       locked === undefined
         ? { key: "project.write.refused" }
         : { key: "project.write.trackLocked", track: locked, name: t?.name ?? locked };
-    return { problem, reason: r.problem };
+    return { problem, reason: r.problem, refusal: r.refusal };
   }
   if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
   file = r.text;
@@ -379,6 +379,38 @@ describe("gestures", () => {
     h.cancelGesture(g2);
   });
 
+  it("names the overlap once in the current language and logs the English reason (#336)", async () => {
+    const { setLocale } = await import("../../src/shared/strings/index.js");
+    setLocale("de", {
+      "project.write.overlap.what": "„{moved}“ und „{other}“ überlappen sich auf „{track}“.",
+      "project.write.overlap.start": "Bei Frame {frame, number} beginnen.",
+    });
+    try {
+      expect(await h.applyBatch([move("c2", 5)], { by: "you" })).toBe(false);
+      expect(store.useStore.getState().toasts.map((x) => x.text)).toEqual([
+        "„c2“ und „c1“ überlappen sich auf „One“. Bei Frame 10 beginnen.",
+      ]);
+      expect(window.kinetic.output.append).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          text: expect.stringContaining('Clip "c2" would overlap clip "c1"'),
+        }),
+      );
+      expect(writes).toBe(0);
+      expect(h.unsavedCount()).toBe(0);
+    } finally {
+      setLocale("en", null);
+    }
+  });
+
+  it("shows an operation's own reason instead of reporting a disk failure (#336)", async () => {
+    expect(await h.applyBatch([move("missing", 5)], { by: "you" })).toBe(false);
+    const toasts = store.useStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.text).toContain("missing");
+    expect(toasts[0]?.text).not.toMatch(/save|See Output/);
+    expect(writes).toBe(0);
+  });
+
   it("a change main refuses for a lock says the track and the lock, and tells its listeners (#55)", async () => {
     const heard: string[] = [];
     const off = h.onTrackLockRefused((t) => heard.push(t));
@@ -427,6 +459,13 @@ describe("gestures", () => {
     expect(heard).toEqual(["t1"]);
     expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
       "Couldn't change the clips of track “One”: it is locked. Turn off “Lock Track” on “One”, then try again.",
+    );
+    expect(window.kinetic.output.append).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "Project",
+        text: expect.stringContaining('Change not saved: Track "One" is locked'),
+      }),
     );
     // you move a clip, then an agent locks the track: your undo is refused the same way
     await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: false } }, "you");
@@ -575,6 +614,29 @@ describe("gestures", () => {
     return passes;
   }
 
+  it("replans a locked Undo when an independent unlock arrives without restoring the file (#321)", async () => {
+    await h.applyOp(move("c2", 40), "you");
+    await h.applyOp(lockT1(true), "agent:test");
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const passes = await undoWhile(() => {
+      const doc = disk();
+      (doc.tracks[0] as { locked?: boolean }).locked = false;
+      file = JSON.stringify(doc);
+      h.recordOutside({
+        write: ++writes,
+        inverse: [lockT1(true)],
+        touched: [{ path: ["tracks", "t1", "locked"] }],
+        exact: { before: "prior", after: "unlocked" },
+      });
+      h.gatePayload(payload(), deliver);
+    });
+    expect(passes).toBe(2);
+    expect(asked).not.toHaveBeenCalled();
+    expect(disk().tracks[0]).toMatchObject({ name: "One", locked: false });
+    expect(clip(disk(), "c2").from).toBe(20);
+  });
+
   // main tells another program's save, then sends the reload that shows it: the plan may run
   // on the locked copy after the save is told, or on the unlocked one
   it.each([
@@ -587,6 +649,8 @@ describe("gestures", () => {
       const asked = vi.fn(async () => true);
       h.setConflictChooser(asked);
       let unlocked = "";
+      const heard: string[] = [];
+      const off = h.onTrackLockRefused((t) => heard.push(t));
       const passes = await undoWhile(() => {
         const before = JSON.parse(file) as Doc;
         const doc = structuredClone(before);
@@ -612,8 +676,12 @@ describe("gestures", () => {
       expect(file).toBe(unlocked);
       expect(disk().tracks[0]?.name).toBe("Three");
       expect(clip(disk(), "c1").props.w).toBe(9);
+      off();
+      expect(heard).toEqual(reload ? [] : ["t1"]);
       expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
-        "Couldn't change the clips of track “Three”: it is locked. Turn off “Lock Track” on “Three”, then try again.",
+        reload
+          ? "Undoing “Change Track Three” would lock track “Three” again. Edit the clips directly instead."
+          : "Couldn't change the clips of track “Three”: it is locked. Turn off “Lock Track” on “Three”, then try again.",
       );
     },
   );
@@ -1273,6 +1341,97 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
       for (const go of waiting.splice(0)) go();
     };
   }
+
+  it.each([
+    ["you", "you"],
+    ["agent:editor", "others"],
+  ] as const)(
+    "accepts Undo of the first edit by %s before the answer (#274)",
+    async (by, track) => {
+      const release = holdAnswers();
+      const edit = h.applyBatch([move("c1", 5)], { by });
+      await Promise.resolve();
+      expect(h.canUndo(track)).toBe(true);
+      expect(h.canUndo(track === "you" ? "others" : "you")).toBe(false);
+      expect(h.historyEntries()).toHaveLength(0);
+      const undo = h.undo(track);
+      release();
+      await Promise.all([edit, undo]);
+      expect(clip(disk(), "c1").from).toBe(0);
+      expect(h.canRedo(track)).toBe(true);
+    },
+  );
+
+  it.each(["refused", "unchanged", "rejected"])(
+    "never undoes an older edit when the next write is %s (#274)",
+    async (answer) => {
+      await h.applyBatch([move("c1", 4)], { by: "you" });
+      if (answer === "refused") refuseNext = { key: "project.write.hasErrors" };
+      if (answer === "rejected")
+        vi.mocked(window.kinetic.project.applyBatch).mockRejectedValueOnce(new Error("closed"));
+      const edit = h.applyBatch([move("c1", answer === "unchanged" ? 4 : 5)], { by: "you" });
+      await Promise.allSettled([edit, h.undo()]);
+      expect(clip(disk(), "c1").from).toBe(4);
+      expect(h.canUndo()).toBe(true);
+      expect(h.canRedo()).toBe(false);
+    },
+  );
+
+  it("queues two presses behind two writes and accepts a new edit behind Undo (#274)", async () => {
+    const release = holdAnswers();
+    const first = h.applyBatch([move("c1", 3)], { by: "you" });
+    const second = h.applyBatch([move("c1", 4)], { by: "you" });
+    const take = h.undo();
+    expect(h.canUndo()).toBe(true);
+    const both = h.undo();
+    const again = h.applyBatch([move("c1", 5)], { by: "you" });
+    expect(h.canUndo()).toBe(true);
+    const last = h.undo();
+    release();
+    await Promise.all([first, second, take, both, again, last]);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(metas.map((m) => m.step)).toEqual([
+      "change",
+      "change",
+      "undo",
+      "undo",
+      "change",
+      "undo",
+    ]);
+  });
+
+  it("a queued Undo cannot cross into another project (#274)", async () => {
+    const release = holdAnswers();
+    const edit = h.applyBatch([move("c1", 4)], { by: "agent:editor" });
+    const undo = h.undo("others");
+    h.clearHistory();
+    open();
+    expect(h.canUndo("others")).toBe(false);
+    h.recordOutside({
+      write: 1,
+      exact: { before: "old", after: "new" },
+      inverse: [move("c1", 2)],
+      touched: [{ clip: "c1", path: ["from"] }],
+    });
+    release();
+    await Promise.all([edit, undo]);
+    expect(h.canUndo("others")).toBe(true);
+    expect(metas).toHaveLength(0);
+  });
+
+  it("disables Undo again after a claimed first write is refused (#274)", async () => {
+    const release = holdAnswers();
+    const seen: boolean[] = [];
+    const off = h.subscribeHistory(() => seen.push(h.canUndo()));
+    refuseNext = { key: "project.write.hasErrors" };
+    const write = h.applyBatch([move("c1", 4)], { by: "you" });
+    expect(seen.at(-1)).toBe(true);
+    const undo = h.undo();
+    release();
+    await Promise.all([write, undo]);
+    off();
+    expect(seen.at(-1)).toBe(false);
+  });
 
   it("rapid nudges show each step before any answer", () => {
     holdAnswers();

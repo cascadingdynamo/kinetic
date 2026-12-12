@@ -410,7 +410,7 @@ describe("preview playback engine", () => {
 });
 
 describe("the component table the Preview publishes to main (spec §4.1)", () => {
-  const box = { Box: { source: "project", props: {} } };
+  const box = { Box: { source: "project", props: {}, file: "components/B.ts" } };
   const reload = async () => {
     st().applyPayload({
       dir: "/p",
@@ -430,19 +430,22 @@ describe("the component table the Preview publishes to main (spec §4.1)", () =>
   it("publishes each load's component descriptions for the open project", async () => {
     loadAnswer = () => Promise.resolve({ problems: [], components: box });
     await reload();
-    expect(published.at(-1)).toEqual(["/p", box]);
+    expect(published.at(-1)).toEqual(["/p", box, true]);
   });
 
-  it("publishes none after a load with a component build error", async () => {
+  it("shares good source files but disables prop edits on a partial build", async () => {
     const problem = { severity: "error", code: "component-build", message: "x", path: [] };
     loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
     await reload();
-    expect(published.at(-1)).toEqual(["/p", null]);
+    expect(published.at(-1)).toEqual(["/p", box, false]);
+    const page = await import("../../src/ui/page-components.js");
+    expect(page.pageComponents()).toBeNull();
+    expect(page.pageComponentFiles()?.get("Box")).toBe("components/B.ts");
   });
 
   it("publishes none when the load fails", async () => {
     loadAnswer = () => Promise.reject(new Error("stalled"));
     await reload();
-    expect(published.at(-1)).toEqual(["/p", null]);
+    expect(published.at(-1)).toEqual(["/p", null, false]);
   });
 });

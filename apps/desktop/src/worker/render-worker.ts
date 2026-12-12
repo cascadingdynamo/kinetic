@@ -150,6 +150,7 @@ function componentProblem(v: unknown): string | undefined {
 async function loadComponents(code: string, problems: Problem[]) {
   // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
   const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
+  const sources = new Map<string, string>();
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
@@ -166,7 +167,7 @@ async function loadComponents(code: string, problems: Problem[]) {
       message: `Component code failed to load: ${messageOf(e)}`,
       path: [],
     });
-    return { components: registry, locateError };
+    return { components: registry, locateError, sources };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -188,17 +189,23 @@ async function loadComponents(code: string, problems: Problem[]) {
       continue;
     }
     const def = exported as ComponentDef<unknown>;
-    if (BUILTIN_COMPONENTS.has(def.name)) {
+    const previous = sources.get(def.name);
+    if (previous || BUILTIN_COMPONENTS.has(def.name)) {
       problems.push({
         severity: "warning",
         code: "component-build",
-        message: `Project component "${def.name}" replaces the built-in component of the same name`,
+        message: previous
+          ? `Component "${def.name}" replaces the export from ${previous}. Rename one component to use both.`
+          : `Project component "${def.name}" replaces the built-in component of the same name`,
+        ...file,
         path: [],
       });
     }
     registry.set(def.name, def);
+    if (file.file) sources.set(def.name, file.file);
+    else sources.delete(def.name);
   }
-  return { components: registry, locateError };
+  return { components: registry, locateError, sources };
 }
 
 async function loadAssets(
@@ -244,7 +251,7 @@ async function loadAssets(
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   current = false;
   const problems: Problem[] = [];
-  const { components, locateError } = await loadComponents(m.componentCode, problems);
+  const { components, locateError, sources } = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
   try {
     v = validateProject(m.project, components, BUILTIN_MODIFIERS);
@@ -278,7 +285,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   }
   let info: Record<string, ComponentInfo> = {};
   try {
-    info = describeComponents(components);
+    info = describeComponents(components, sources);
   } catch (e) {
     problems.push({
       severity: "error",

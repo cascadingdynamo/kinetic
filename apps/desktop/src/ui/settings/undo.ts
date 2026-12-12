@@ -128,14 +128,16 @@ const current = (e: SettingsUndoEntry): SettingsUndoEntry => {
 };
 /** What each action still writing held before it started, by the order it started in: a failed
     write hands its `before` on to the next action on the same setting (`handOn`). */
-const pending = new Map<number, Map<string, SettingSnap>>();
+interface PendingAction {
+  before: Map<string, SettingSnap>;
+  entry?: SettingsUndoEntry;
+  write?: Promise<unknown>;
+}
+const pending = new Map<number, PendingAction>();
 let actions = 0;
 let undone: SettingsUndoEntry[] = [];
 /** The window's life: a write that started in an earlier one is not recorded. */
 let life = 0;
-/** Actions whose writes haven't landed yet: an undo or redo waits for them, so a Ctrl+Z pressed
-    right after a change (its value already shown) undoes that change, not the one before. */
-const inFlight = new Set<Promise<unknown>>();
 /** Undos and redos run one at a time, in the order they were asked for: each starts from where
     the one before left the lists. */
 let steps: Promise<unknown> = Promise.resolve();
@@ -143,7 +145,7 @@ let steps: Promise<unknown> = Promise.resolve();
 let stepping = 0;
 /** Whether something is still landing (an action's writes, an undo or redo): a value already
     shows before main has it, so a key pressed now must still run and wait its turn. */
-const busy = () => inFlight.size > 0 || stepping > 0;
+const busy = () => pending.size > 0 || stepping > 0;
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const l of [...listeners]) l();
@@ -202,10 +204,10 @@ export async function recordAction<T>(
     entry?: (e: SettingsUndoEntry) => void;
   } = {},
 ): Promise<T> {
-  const at = life;
   const order = ++actions;
   const before = o.before ? new Map(o.before) : snapshot(ids);
-  pending.set(order, before);
+  const action: PendingAction = { before };
+  pending.set(order, action);
   let landed: Promise<T>;
   try {
     landed = write();
@@ -215,18 +217,16 @@ export async function recordAction<T>(
   }
   // what the action put in place itself (the registry's write shows its value at once)
   const put = snapshot(ids);
-  inFlight.add(landed);
+  action.write = landed;
   let answer: T;
   try {
     answer = await landed;
   } catch (error) {
-    if (at === life) handOn(order, before, put);
+    if (pending.delete(order)) handOn(order, before, put);
     throw error;
-  } finally {
-    inFlight.delete(landed);
-    pending.delete(order);
   }
-  if (at !== life) return answer;
+  // A closed window or a project switch already discarded this action.
+  if (!pending.delete(order)) return answer;
   if (o.ok && !o.ok(answer)) {
     handOn(order, before, put);
     return answer;
@@ -246,6 +246,7 @@ export async function recordAction<T>(
       link: o.link?.(),
       since: o.since?.() ?? historyClock(),
     });
+    action.entry = entry;
     o.entry?.(entry);
   }
   return answer;
@@ -266,7 +267,7 @@ function handOn(
   for (const [id, b] of before) {
     if (same(b, put.get(id))) continue;
     let next: { order: number; had: SettingSnap; take: (s: SettingSnap) => void } | undefined;
-    for (const [o, snaps] of pending) {
+    for (const [o, { before: snaps }] of pending) {
       if (o > order && snaps.has(id) && (!next || o < next.order))
         next = { order: o, had: snaps.get(id), take: (s) => snaps.set(id, s) };
     }
@@ -376,6 +377,19 @@ export interface Skipped {
   laterOwn?: ReadonlyMap<string, LaterOwn>;
 }
 
+/** While writes overlap, reserve one action per key press in start order, newest first.
+    An action keeps its order when it lands. If it refuses or its project closes, its
+    press cannot fall through to an unrelated entry. */
+const claimed = new Set<number>();
+function claimUndo(): { order: number; action: Pick<PendingAction, "entry"> } | undefined {
+  const entry = done.findLast((e) => !claimed.has(startedAt.get(e) ?? 0));
+  const landed = entry && startedAt.get(entry);
+  const writing = [...pending].findLast(([order]) => !claimed.has(order));
+  if (writing && writing[0] > (landed ?? 0)) return { order: writing[0], action: writing[1] };
+  if (entry && landed !== undefined) return { order: landed, action: { entry } };
+  return undefined;
+}
+
 /**
  * Moves the newest entry of `from` to `to`, writing `to`'s side back for each setting that still
  * holds the other side; an entry whose settings all changed elsewhere is dropped and the next one
@@ -384,10 +398,20 @@ export interface Skipped {
 function step(dir: "undo" | "redo", only?: SettingsUndoEntry): Promise<Skipped> {
   // what an entry's own way back says goes where the undo ran, after these waits too
   const back = carryWindow();
+  const at = life;
+  const reserve = dir === "undo" && !only && pending.size > 0;
+  const target = reserve ? claimUndo() : undefined;
+  if (reserve && !target) return Promise.resolve({ skipped: [] });
+  if (target) claimed.add(target.order);
   stepping++;
-  const run = steps.then(() => stepNow(dir, back, only));
+  const run = steps.then(async () => {
+    await Promise.allSettled([...pending.values()].map((action) => action.write));
+    if (at !== life || (target && !target.action.entry)) return { skipped: [] };
+    return stepNow(dir, back, target?.action.entry ?? only);
+  });
   steps = run.catch(() => {});
   return run.finally(() => {
+    if (target) claimed.delete(target.order);
     stepping--;
   });
 }
@@ -397,7 +421,6 @@ async function stepNow(
   back: ReturnType<typeof carryWindow>,
   only: SettingsUndoEntry | undefined,
 ): Promise<Skipped> {
-  await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
   const since = new Map<string, number>();
   const laterOwn = new Map<string, LaterOwn>();
@@ -543,7 +566,6 @@ export function canRedoSetting(): boolean {
 export function clearSettingsUndo(): void {
   life++;
   // what still lands from the closed window is not recorded, so nothing waits for it
-  inFlight.clear();
   pending.clear();
   done = [];
   undone = [];
@@ -557,8 +579,10 @@ function dropProjectEntries(): void {
       .filter((d) => d.scope === "project" || d.scope === "project-local")
       .map((d) => d.id),
   );
-  const keep = (e: SettingsUndoEntry) =>
-    !e.changes.some((c) => project.has(c.id) || facts.has(c.id));
+  const belongs = (id: string) => project.has(id) || facts.has(id);
+  for (const [order, action] of pending)
+    if ([...action.before.keys()].some(belongs)) pending.delete(order);
+  const keep = (e: SettingsUndoEntry) => !e.changes.some((c) => belongs(c.id));
   const d = done.filter(keep);
   const u = undone.filter(keep);
   if (d.length === done.length && u.length === undone.length) return;
