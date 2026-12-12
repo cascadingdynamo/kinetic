@@ -155,6 +155,20 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     return deps.apply(change);
   };
 
+  /** A write succeeded or a fresh disk read confirmed these bytes. */
+  function saved(tab: Held, text: string, hash: string) {
+    tab.hash = hash;
+    tab.saved = text;
+    tab.save = "saved";
+    tab.refusal = null;
+    tab.said = false;
+    tab.gone = false;
+    tab.dirty = tab.text !== text;
+  }
+
+  /** A retry changes the badge to Saving, but the earlier refusal still holds the quit. */
+  const holdsQuit = (tab: Held) => tab.dirty && tab.refusal !== null && !tab.accepted;
+
   /** Writes the tab's latest asked text, one write at a time. */
   async function drain(tab: Held, mark: number): Promise<void> {
     while (tab.next !== undefined && mark === epoch && tabs.includes(tab)) {
@@ -172,6 +186,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       if (mark !== epoch) return;
       if ("refusal" in r) {
         tab.save = "failed";
+        tab.dirty = tab.text !== tab.saved;
         tab.refusal = r.refusal.code;
         tab.accepted = false;
         if (!tab.said) {
@@ -179,13 +194,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
           deps.say(tab.file, r.refusal);
         }
       } else {
-        tab.hash = r.hash ?? tab.hash;
-        tab.saved = text;
-        tab.save = "saved";
-        tab.refusal = null;
-        tab.said = false;
+        saved(tab, text, r.hash ?? tab.hash);
       }
-      tab.dirty = tab.text !== tab.saved;
       changed();
     }
   }
@@ -219,9 +229,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     // typing not saved yet stays, on the bytes it last read: its next save is refused
     // (code.changed) and the user picks a side, never written over this text unseen
     if (tab.dirty) return changed();
-    tab.hash = r.hash;
-    tab.saved = r.text;
     tab.text = r.text;
+    saved(tab, r.text, r.hash);
     changed();
     for (const fn of [...shownListeners]) fn(file, r.text);
   }
@@ -359,10 +368,9 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       flusher = fn;
     },
     settled,
-    failedFiles: () =>
-      tabs.filter((t) => t.dirty && t.save === "failed" && !t.accepted).map((t) => t.file),
+    failedFiles: () => tabs.filter(holdsQuit).map((t) => t.file),
     acceptLoss() {
-      for (const t of tabs) if (t.save === "failed") t.accepted = true;
+      for (const t of tabs) if (holdsQuit(t)) t.accepted = true;
       changed();
     },
     async keepMine(file) {
@@ -372,6 +380,11 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const r = await deps.read(file);
       if ("refusal" in r) return r;
       if (!tabs.includes(tab)) return { ok: true };
+      if (tab.text === r.text) {
+        saved(tab, r.text, r.hash);
+        changed();
+        return { ok: true };
+      }
       // the bytes on the disk now are the ones the write replaces (one write, one entry)
       tab.hash = r.hash;
       tab.saved = r.text;
@@ -387,16 +400,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const r = await deps.read(file);
       if ("refusal" in r) return r;
       if (!tabs.includes(tab)) return { ok: true };
-      Object.assign(tab, {
-        hash: r.hash,
-        saved: r.text,
-        text: r.text,
-        dirty: false,
-        save: "saved",
-        refusal: null,
-        said: false,
-        gone: false,
-      });
+      tab.text = r.text;
+      saved(tab, r.text, r.hash);
       changed();
       for (const fn of [...shownListeners]) fn(tab.file, r.text);
       return { ok: true };

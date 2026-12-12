@@ -407,6 +407,29 @@ describe("a refused save is tried again before it counts as lost (review 48B I1)
     expect(d.deps.say).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a refused tab in the quit question while retrying until saved or discarded", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    d.refuseAll("code.diskFull");
+    await s.save(T, "ab");
+    s.typed(T, "abc");
+    const release = d.hold();
+    const retry = s.save(T, "abc");
+    expect(s.get().tabs[0]?.save).toBe("saving");
+    expect(s.failedFiles()).toEqual([T]);
+    s.acceptLoss();
+    expect(s.failedFiles()).toEqual([]);
+    release();
+    await retry;
+    expect(s.failedFiles()).toEqual([T]);
+    d.refuseAll(null);
+    await s.save(T, "abc");
+    expect(s.failedFiles()).toEqual([]);
+    expect(d.files[T]).toBe("abc");
+  });
+
   it("failedFiles() lists the tabs whose typing a refused save holds", async () => {
     const d = disk({ [T]: "a", [L]: "b" });
     const s = createEditorSession(d.deps);
@@ -493,6 +516,34 @@ describe("another program changed the file (review 48B I2, M4)", () => {
     s.typed(T, "mine");
     await s.save(T, "mine");
     expect(s.get().tabs[0]).toMatchObject({ save: "failed", refusal: "code.changed" });
+  });
+
+  it("keepMine clears the conflict without a write when the disk already matches", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.otherProgram(T, "same");
+    s.typed(T, "same");
+    await s.save(T, "same");
+    expect(s.failedFiles()).toEqual([T]);
+    const writes = d.calls.length;
+    expect(await s.keepMine(T)).toEqual({ ok: true });
+    expect(d.calls).toHaveLength(writes);
+    expect(s.failedFiles()).toEqual([]);
+    expect(s.get().tabs[0]).toMatchObject({
+      save: "saved",
+      dirty: false,
+      refusal: null,
+      text: "same",
+    });
+    // A fresh refusal gets its own notice, and the next write uses the confirmed hash.
+    d.refuseNext("code.diskFull");
+    s.typed(T, "another");
+    await s.save(T, "another");
+    expect(d.deps.say).toHaveBeenCalledTimes(2);
+    await s.save(T, "another");
+    expect(d.calls.at(-1)).toMatchObject({ expect: "h:same" });
+    expect(d.files[T]).toBe("another");
   });
 
   it("keepMine writes the typing over the file now on the disk, as one write", async () => {
