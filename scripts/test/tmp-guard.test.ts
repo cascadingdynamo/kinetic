@@ -64,6 +64,7 @@ describe("reapRuns (temp folders of killed test runs)", () => {
       .map(([n]) => `TMPDIR=${join(RUNS, n)}`);
     const d = {
       hasProc,
+      namespace: "42",
       self: 10,
       list: () => Object.keys(entries),
       start: (pid: number) => {
@@ -75,24 +76,36 @@ describe("reapRuns (temp folders of killed test runs)", () => {
     };
     return { d, removed };
   }
+  it("leaves legacy runs and other PID namespaces alone even without visible processes", () => {
+    const w = world({ "run-5-100-ab12": {}, "run-6-101-n99-ab12": {}, "run-7-0-n42-cd34": {} });
+    expect(reapRuns(RUNS, w.d)).toBe(0);
+    expect(w.removed).toEqual([]);
+  });
+  it("does not reap when its own namespace is unknown", () => {
+    const w = world({ "run-5-100-n42-ab12": {} });
+    expect(reapRuns(RUNS, { ...w.d, namespace: null })).toBe(0);
+  });
   it("removes a run whose process is gone and that no live process names", () => {
-    const w = world({ "run-5-100-ab12": { start: null } });
+    const w = world({ "run-5-100-n42-ab12": { start: null } });
     expect(reapRuns(RUNS, w.d)).toBe(1);
-    expect(w.removed).toEqual(["run-5-100-ab12"]);
+    expect(w.removed).toEqual(["run-5-100-n42-ab12"]);
   });
   it("removes a run whose pid now belongs to another process (start time differs)", () => {
-    const w = world({ "run-5-100-ab12": { start: "999" } });
+    const w = world({ "run-5-100-n42-ab12": { start: "999" } });
     expect(reapRuns(RUNS, w.d)).toBe(1);
   });
   it("keeps a run that is still going, or that a live process (Electron) still names", () => {
-    const w = world({ "run-5-100-ab12": { start: "100" }, "run-6-200-cd34": { refs: true } });
+    const w = world({
+      "run-5-100-n42-ab12": { start: "100" },
+      "run-6-200-n42-cd34": { refs: true },
+    });
     expect(reapRuns(RUNS, w.d)).toBe(0);
     expect(w.removed).toEqual([]);
   });
   it("keeps anything it cannot prove: odd names, its own run, no /proc", () => {
-    const w = world({ "other-thing": {}, "run-10-1-ab12": { start: null } });
+    const w = world({ "other-thing": {}, "run-10-1-n42-ab12": { start: null } });
     expect(reapRuns(RUNS, w.d)).toBe(0);
-    expect(reapRuns("/t", world({ "run-5-100-ab12": { start: null } }, false).d)).toBe(0);
+    expect(reapRuns("/t", world({ "run-5-100-n42-ab12": { start: null } }, false).d)).toBe(0);
   });
 });
 
@@ -119,7 +132,7 @@ describe("startRun (the setup and teardown themselves)", () => {
     const env: Record<string, string | undefined> = { TMPDIR: "/old", TEMP: undefined };
     const end = startRun(env, fresh());
     const dir = env.KINETIC_TEST_RUN_DIR as string;
-    expect(dir).toMatch(/kinetic-test-runs[\\/]run-\d+-\d+-\w+$/);
+    expect(dir).toMatch(/kinetic-test-runs[\\/]run-\d+-\d+-n(?:\d+|unknown)-\w+$/);
     expect(existsSync(dir)).toBe(true);
     for (const k of ["TMPDIR", "TEMP", "TMP"]) expect(env[k]).toBe(dir);
     end?.();
