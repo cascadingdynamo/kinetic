@@ -7,6 +7,9 @@
 import { type Easing, easingSchema, parseColor } from "@kinetic/engine";
 import type { KeyframeMark, KeyframeShape } from "../look/icons.js";
 
+/** How a value is drawn between keys (the prop kind's interpolation). */
+export type ValueInterp = "number" | "int" | "color" | "discrete";
+
 type Rec = Readonly<Record<string, unknown>>;
 
 const isRecord = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -60,7 +63,7 @@ export function keysOf(raw: unknown): StoredKey[] {
 
 /** The engine assumes validated, strictly ordered keys. Never interpolate a partial list:
     leave the original data intact for Live Checks and the operation's refusal. */
-export function isAnimated(raw: unknown, kind?: "number" | "int" | "color" | "discrete"): boolean {
+export function isAnimated(raw: unknown, kind?: ValueInterp): boolean {
   if (!isRecord(raw) || !Array.isArray(raw.keyframes) || !raw.keyframes.length) return false;
   let previous = -Infinity;
   for (const key of raw.keyframes) {
@@ -126,10 +129,11 @@ export function keyNeighbours(
 export function keyControl(
   raws: readonly unknown[],
   frame: number,
-  discrete: boolean,
+  interp: ValueInterp,
   length = Infinity,
 ): KeyControl {
-  const animated = raws.filter((r) => isAnimated(r));
+  const discrete = interp === "discrete";
+  const animated = raws.filter((r) => isAnimated(r, interp));
   if (animated.length === 0)
     return { state: "off", shape: keyShape(undefined, discrete), animated: false };
   const onKey =

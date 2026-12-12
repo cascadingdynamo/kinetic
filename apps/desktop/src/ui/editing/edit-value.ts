@@ -14,13 +14,10 @@
  */
 import { resolveAnimatable } from "@kinetic/engine";
 import type { OperationCall, SetKeyframePayload } from "@kinetic/project";
-import { isAnimated, keyAt, keysOf, valueIn } from "./keyframes.js";
+import { isAnimated, keyAt, keysOf, type ValueInterp, valueIn } from "./keyframes.js";
 
 /** A clip as project.json holds it (unvalidated). */
 export type EditedClip = Readonly<Record<string, unknown>> & { readonly id: string };
-
-/** How a value is drawn between keys (the prop kind's interpolation). */
-export type ValueInterp = "number" | "int" | "color" | "discrete";
 
 export interface ValueEdit {
   clip: EditedClip;

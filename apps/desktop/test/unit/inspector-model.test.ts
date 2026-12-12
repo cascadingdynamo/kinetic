@@ -8,6 +8,7 @@ import { TRANSFORM_KEYS } from "@kinetic/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiPropDef } from "../../src/ui/extension-api/index.js";
 import {
+  animatedCount,
   clipTime,
   colorMixed,
   controlOf,
@@ -94,6 +95,22 @@ describe("valueAtFrame", () => {
       { id: "b", frame: 10, value: "#ffffff" },
     ];
     expect(valueAtFrame({ keyframes }, 5, "color")).toEqual({ animated: false, value: undefined });
+  });
+
+  it("counts only typed animations in a section badge, once per field", () => {
+    const raw = {
+      keyframes: [
+        { id: "a", frame: 0, value: "bad" },
+        { id: "b", frame: 10, value: "#ffffff" },
+      ],
+    };
+    const fill = { path: ["props", "fill"], raw, kind: "color" as const };
+    const transform = { path: ["transform", "x"], raw, kind: "number" as const };
+    const modifier = { path: ["modifiers", "0", "props", "radius"], raw, kind: "int" as const };
+    expect(animatedCount([fill, transform, modifier])).toBe(0);
+    const good = { ...fill, raw: { keyframes: [raw.keyframes[1]] } };
+    const choice = { path: ["props", "choice"], raw, kind: "select" as const };
+    expect(animatedCount([fill, good, good, choice])).toBe(2);
   });
 
   it("is a static value as it is", () => {

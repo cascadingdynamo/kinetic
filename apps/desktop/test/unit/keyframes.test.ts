@@ -103,8 +103,29 @@ describe("keyControl: the diamond's state over the selected clips", () => {
   );
   const b = keyed({ id: "b1", frame: 20, value: 1 });
 
+  it("ignores an entire malformed color animation, including the valid key and its jumps", () => {
+    const bad = keyed(
+      { id: "a", frame: 0, value: "bad" },
+      { id: "b", frame: 10, value: "#ffffff" },
+    );
+    const good = keyed({ id: "c", frame: 10, value: "#000000" });
+    for (const frame of [0, 5, 10]) {
+      expect(keyControl([bad], frame, "color")).toEqual({
+        state: "off",
+        shape: "linear",
+        animated: false,
+      });
+    }
+    expect(keyControl([bad, good], 10, "color")).toEqual({
+      state: "between",
+      shape: "linear",
+      animated: true,
+    });
+    expect(keyControl([good], 10, "color").state).toBe("on-key");
+  });
+
   it("is off, with nothing to jump to, when no clip's value is animated", () => {
-    expect(keyControl([5, undefined], 10, false)).toEqual({
+    expect(keyControl([5, undefined], 10, "number")).toEqual({
       state: "off",
       shape: "linear",
       animated: false,
@@ -112,18 +133,22 @@ describe("keyControl: the diamond's state over the selected clips", () => {
   });
 
   it("is on a key at a key's frame, shaped by that key's easing", () => {
-    expect(keyControl([a], 10, false)).toMatchObject({
+    expect(keyControl([a], 10, "number")).toMatchObject({
       state: "on-key",
       shape: "eased",
       animated: true,
       next: 30,
     });
-    expect(keyControl([a], 10, false).prev).toBeUndefined();
-    expect(keyControl([a], 30, false)).toMatchObject({ state: "on-key", shape: "hold", prev: 10 });
+    expect(keyControl([a], 10, "number").prev).toBeUndefined();
+    expect(keyControl([a], 30, "number")).toMatchObject({
+      state: "on-key",
+      shape: "hold",
+      prev: 10,
+    });
   });
 
   it("is between between keys, shaped by the key before, with both neighbours", () => {
-    expect(keyControl([a], 20, false)).toEqual({
+    expect(keyControl([a], 20, "number")).toEqual({
       state: "between",
       shape: "eased",
       animated: true,
@@ -133,13 +158,13 @@ describe("keyControl: the diamond's state over the selected clips", () => {
   });
 
   it("is between outside the keys too: the value is animated, the playhead has no key", () => {
-    expect(keyControl([a], 5, false)).toEqual({
+    expect(keyControl([a], 5, "number")).toEqual({
       state: "between",
       shape: "eased",
       animated: true,
       next: 10,
     });
-    expect(keyControl([a], 40, false)).toEqual({
+    expect(keyControl([a], 40, "number")).toEqual({
       state: "between",
       shape: "hold",
       animated: true,
@@ -148,16 +173,16 @@ describe("keyControl: the diamond's state over the selected clips", () => {
   });
 
   it("over several clips: on a key only when every clip has one there; neighbours from all", () => {
-    expect(keyControl([a, b], 10, false)).toMatchObject({ state: "between", next: 20 });
-    expect("prev" in keyControl([a, b], 10, false)).toBe(false);
-    expect(keyControl([a, b], 15, false)).toMatchObject({ prev: 10, next: 20 });
+    expect(keyControl([a, b], 10, "number")).toMatchObject({ state: "between", next: 20 });
+    expect("prev" in keyControl([a, b], 10, "number")).toBe(false);
+    expect(keyControl([a, b], 15, "number")).toMatchObject({ prev: 10, next: 20 });
     // one clip static, one animated: animated, never on a key
-    expect(keyControl([7, a], 10, false)).toMatchObject({ state: "between", animated: true });
+    expect(keyControl([7, a], 10, "number")).toMatchObject({ state: "between", animated: true });
     const c = keyed({ id: "c1", frame: 10, value: 3 });
-    expect(keyControl([a, c], 10, false).state).toBe("on-key");
+    expect(keyControl([a, c], 10, "number").state).toBe("on-key");
   });
 
   it("a discrete value's diamond is a hold square", () => {
-    expect(keyControl([a], 10, true).shape).toBe("hold");
+    expect(keyControl([a], 10, "discrete").shape).toBe("hold");
   });
 });

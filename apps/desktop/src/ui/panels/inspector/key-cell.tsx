@@ -14,13 +14,8 @@ import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, shortcutIn } from "../../commands/registry.js";
 import { goToKey } from "../../editing/commands.js";
-import {
-  type EditedClip,
-  keyToggleCalls,
-  stopAnimatingCalls,
-  type ValueInterp,
-} from "../../editing/edit-value.js";
-import { keyControl, valueIn } from "../../editing/keyframes.js";
+import { type EditedClip, keyToggleCalls, stopAnimatingCalls } from "../../editing/edit-value.js";
+import { keyControl, type ValueInterp, valueIn } from "../../editing/keyframes.js";
 import { KeyButton } from "../../look/kit/KeyButton.js";
 import { Menu } from "../../look/kit/Menu.js";
 import type { Text } from "../../look/kit/text.js";
@@ -65,7 +60,7 @@ export function KeyCell({
   const control = keyControl(
     clips.map((c) => valueIn(c, path)),
     ctx.frame,
-    interp === "discrete",
+    interp,
     ctx.length,
   );
   return (

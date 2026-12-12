@@ -22,7 +22,7 @@ import {
   parseTime,
   type TimeFormat,
 } from "../../../shared/time-format.js";
-import { isAnimated } from "../../editing/keyframes.js";
+import { isAnimated, type ValueInterp } from "../../editing/keyframes.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 
 /** Where a value is in its clip: `["props", name]`, `["transform", key]`,
@@ -53,6 +53,25 @@ const CONTROLS: Record<ApiPropDef["kind"], Control> = {
 
 export const controlOf = (def: Pick<ApiPropDef, "kind">): Control => CONTROLS[def.kind];
 
+/** Fields, diamonds and section badges all interpret the same stored keys. */
+export function interpolationOf(kind: ApiPropDef["kind"]): ValueInterp {
+  return kind === "color" || kind === "number" || kind === "int" ? kind : "discrete";
+}
+
+export type SectionField = { path: string[] } & (
+  | { kind: ApiPropDef["kind"]; raw: unknown }
+  | { kind?: never; raw: null }
+);
+
+/** One count per path, even when multiple selected clips animate it. */
+export function animatedCount(values: readonly SectionField[]): number {
+  return new Set(
+    values
+      .filter((v) => v.kind !== undefined && isAnimated(v.raw, interpolationOf(v.kind)))
+      .map((v) => pathKey(v.path)),
+  ).size;
+}
+
 /** What several clips show for one value: the value they all hold, or each clip's (mixed). */
 export type Shared = { mixed: false; value: unknown } | { mixed: true; values: unknown[] };
 
@@ -70,7 +89,7 @@ export function shared(values: readonly unknown[]): Shared {
 export function valueAtFrame(
   raw: unknown,
   frame: number,
-  kind: "number" | "int" | "color" | "discrete",
+  kind: ValueInterp,
 ): { animated: boolean; value: unknown } {
   if (!isKeyframed(raw as never)) return { animated: false, value: raw };
   if (!isAnimated(raw, kind)) return { animated: false, value: undefined };

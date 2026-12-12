@@ -15,7 +15,6 @@ import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { editValue } from "../../editing/edit-value.js";
-import { isAnimated } from "../../editing/keyframes.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
@@ -26,12 +25,14 @@ import { allProblems, useStore } from "../../store.js";
 import { ChoiceRow, NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
 import { commitCalls } from "./inspector-edit.js";
 import {
+  animatedCount,
   clipTime,
   durationCalls,
   fieldFindings,
   hasKeys,
   mergeKey,
   pathKey,
+  type SectionField,
   type SelectedClip,
   selectedClips,
   shownDecimals,
@@ -299,18 +300,14 @@ function ModifiersSection() {
 }
 
 /** A section's header badges: the findings at its values, and how many of them are animated. */
-function badges(
-  s: ProjectSelection,
-  paths: (c: SelectedClip) => { path: string[]; raw: unknown }[],
-): SectionBadges {
+function badges(s: ProjectSelection, paths: (c: SelectedClip) => SectionField[]): SectionBadges {
   const c = clipsNow(s);
   const problems = allProblems(useStore.getState());
   const ids = c.map((x) => x.clip.id);
   const values = c.flatMap(paths);
   const places = new Map(values.map((v) => [pathKey(v.path), v.path]));
   const found = new Set([...places.values()].flatMap((p) => fieldFindings(problems, ids, p)));
-  const animated = new Set(values.filter((v) => isAnimated(v.raw)).map((v) => pathKey(v.path)))
-    .size;
+  const animated = animatedCount(values);
   const all = [...found];
   const worst = all.some((p) => p.severity === "error")
     ? "error"
@@ -355,6 +352,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
           badges(s, (x) =>
             TRANSFORM_FIELDS.map((f) => ({
               path: ["transform", f.key],
+              kind: "number" as const,
               raw: memberOf(x.clip.transform, f.key),
             })),
           ),
@@ -374,6 +372,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
           badges(s, (x) =>
             (contentOf([x])[0]?.fields ?? []).map((f) => ({
               path: [...f.path],
+              kind: f.kind,
               raw: memberOf(x.clip.props, f.path[1] ?? ""),
             })),
           ),
@@ -414,7 +413,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
               m.fields.map((f) => {
                 // findings name a modifier by its place in the list
                 const path = indexPath(x.clip, f.path);
-                return { path, raw: path.reduce<unknown>(memberOf, x.clip) };
+                return { path, kind: f.kind, raw: path.reduce<unknown>(memberOf, x.clip) };
               }),
             ),
           ),

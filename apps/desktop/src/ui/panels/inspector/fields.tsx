@@ -36,6 +36,7 @@ import {
   controlOf,
   type FieldPath,
   fieldFindings,
+  interpolationOf,
   itemDefault,
   KEPT_PLACES,
   type ListChange,
@@ -430,14 +431,7 @@ export function ValueRows({
   const findings = fieldFindings(ctx.problems, ids, [...indexPath(first, prop), ...member]);
   // each clip's whole value, its default when it has none
   const whole = ctx.clips.map((c) => at(c.clip, indexPath(c.clip, prop)));
-  const kind =
-    def.kind === "color"
-      ? "color"
-      : def.kind === "int"
-        ? "int"
-        : def.kind === "number"
-          ? "number"
-          : "discrete";
+  const kind = interpolationOf(def.kind);
   const read = whole.map((w) => valueAtFrame(w, ctx.frame, kind));
   // a value that can be keyframed is edited at the playhead (`editValue`); one that can't, but
   // holds keys anyway (a hand-edited file), stays read-only
