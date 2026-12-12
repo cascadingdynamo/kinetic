@@ -31,6 +31,7 @@ import {
   type WriteWatch,
   whileNoWrite,
 } from "./project-write.js";
+import { WaveformFiles } from "./waveform-files.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
 const FS_WORDS: Record<string, (what: string) => string> = {
@@ -145,19 +146,24 @@ export function prefsOf(json: unknown): Record<string, unknown> | undefined {
     : {};
 }
 
-/** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
-/** The audio assets' checked files, by id. */
-function audioFilesOf(loaded: LoadedProject): Map<string, string> {
-  const out = new Map<string, string>();
+/** Checked audio files by id. A denial carries only a diagnostic, never an unchecked path. */
+function audioFilesOf(loaded: LoadedProject): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  const denied = new Set(
+    loaded.problems.filter((p) => p.code === "unreadable-asset-file").map((p) => p.path[1]),
+  );
   const declared = (loaded.json as { assets?: unknown } | null)?.assets;
-  for (const a of Array.isArray(declared) ? declared : []) {
+  for (const [index, a] of (Array.isArray(declared) ? declared : []).entries()) {
     const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
-    const file = typeof id === "string" ? loaded.assetFiles.get(id) : undefined;
-    if (type === "audio" && file && typeof id === "string") out.set(id, file);
+    if (type !== "audio" || typeof id !== "string") continue;
+    const file = loaded.assetFiles.get(id);
+    if (denied.has(index)) out.set(id, null);
+    else if (file) out.set(id, file);
   }
   return out;
 }
 
+/** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
 function assetPaths(json: unknown): string[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
   if (!Array.isArray(assets)) return [];
@@ -184,7 +190,7 @@ export class ProjectSession {
   private problems: Problem[] = [];
   /** The audio assets' files, by asset id, as the last readable project.json declared them
       (inside the folder: `loadProjectFolder` checked them). */
-  private audioFiles = new Map<string, string>();
+  private waves = new WaveformFiles();
   private send: (p: ProjectPayload) => void = () => {};
   /** The app's own writes to project.json that have finished (`noteWrite`); see `ProjectPayload.writes`. */
   private writes = 0;
@@ -270,20 +276,15 @@ export class ProjectSession {
     // A broken project.json keeps the asset list we had.
     if (loaded.json !== null) {
       this.assets = new Set(assetPaths(loaded.json));
-      this.audioFiles = audioFilesOf(loaded);
     }
   }
 
-  /** An audio asset's bytes (a sound's waveform, Task 39), or null when the open project has no
-      such audio asset or its file can't be read. */
-  async audioBytes(id: unknown): Promise<Uint8Array | null> {
-    const file = typeof id === "string" ? this.audioFiles.get(id) : undefined;
-    if (!file) return null;
-    try {
-      return new Uint8Array(await ioOf(this.io).readFile(file));
-    } catch {
-      return null;
-    }
+  waveformKey(source: unknown) {
+    return this.waves.key(source);
+  }
+
+  audioBytes(source: unknown) {
+    return this.waves.bytes(source);
   }
 
   /** Starts the folder watch. Returns the error when the OS refuses (unreadable subfolder, limit). */
@@ -477,6 +478,7 @@ export class ProjectSession {
       const { bytes, writes } = await this.readProject();
       const loaded = await this.load(bytes);
       const load = await buildLoadPayload(loaded);
+      const waveSources = load ? await this.waves.refresh(audioFilesOf(loaded)) : undefined;
       if (this.closed || this.gone) return;
       this.remember(loaded);
       this.watchFails = 0;
@@ -488,6 +490,7 @@ export class ProjectSession {
         problems: loaded.problems,
         changed,
         reason: "reload",
+        ...(waveSources ? { waveSources } : {}),
         ...withPrefs(loaded.json),
         writes,
       });
@@ -534,6 +537,7 @@ export class ProjectSession {
     // a note already there names a change made before this open: never one the session tells
     // (read after the load, so a note written meanwhile is marked too: outside, the safe side)
     session.usedNote = (await readAgentNote(abs, io))?.id;
+    const waveSources = await session.waves.refresh(audioFilesOf(loaded));
     session.start(loaded, send);
     send({
       dir: abs,
@@ -542,6 +546,7 @@ export class ProjectSession {
       problems: loaded.problems,
       changed: [],
       reason: "open",
+      waveSources,
       ...withPrefs(loaded.json),
       writes: 0,
     });
@@ -565,6 +570,7 @@ export class ProjectSession {
 
   close(): void {
     this.closed = true;
+    this.waves.close();
     this.stopWatching();
   }
 

@@ -28,9 +28,6 @@ const CRASH_REPORTS =
 const DIAG_LOG =
   "debt: main logs a panel's badge crash to the diagnostics log without a signal the test can " +
   "wait on; the poll reads the log until the line is there. Issue #128.";
-const EDITOR_LOG =
-  "the file is written by a stand-in editor, a separate process the app starts and does not " +
-  "wait for; no app signal says it finished, so the test polls its log, then reads it once.";
 const RENDER_HOST_LOGS =
   "waitForLog and waitForReports: the session log and crash reports of a render-host process, " +
   "which has no event for them (also listed as wait-loops in sleep-opt-outs.ts).";
@@ -72,17 +69,6 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
     file: `${UNIT}/smoke-hook.test.ts`,
     line: "vi.advanceTimersByTime(1);",
     reason: OTHER_TESTS_FS,
-  },
-  {
-    file: `${IT}/app-checks.test.ts`,
-    line: "await vi.waitFor(",
-    next: '() => expect(readFileSync(log, "utf8").split("\\n").length).toBeGreaterThan(2),',
-    reason: EDITOR_LOG,
-  },
-  {
-    file: `${IT}/app-checks.test.ts`,
-    line: 'const [flag, line, file] = readFileSync(log, "utf8").trim().split("\\n");',
-    reason: EDITOR_LOG,
   },
   {
     file: `${IT}/app-crash.test.ts`,

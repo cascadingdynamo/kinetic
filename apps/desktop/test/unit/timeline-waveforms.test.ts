@@ -3,15 +3,18 @@
  * file's peaks come from `.kinetic/cache/` when its bytes' hash is there, else from decoding it
  * (written once under that hash); changed bytes decode again under a new key; a file Chromium
  * can't decode draws flat with one Output line and no toast; two clips of one file decode it once.
- * The bytes come from main per project load (`project.audioBytes`): a new load asks again.
+ * The same audio file keeps its identity across reloads. Only cache misses request bytes.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listOutput } from "../../src/ui/output/log.js";
 import { PEAKS_PER_SECOND, writePeaksFile } from "../../src/ui/panels/timeline/waveform/peaks.js";
 import {
+  audioDuration,
+  beginWaveSession,
   resetWaveforms,
   setWaveIo,
   subscribeWaveforms,
+  type WaveIo,
   waveformOf,
 } from "../../src/ui/panels/timeline/waveform/waveforms.js";
 import { useStore } from "../../src/ui/store.js";
@@ -30,7 +33,9 @@ const decode = async (bytes: Uint8Array) => {
   const n = (bytes[0] ?? 1) * 1000;
   return { sampleRate: 1000, channels: [new Float32Array(n).fill(0.5)] };
 };
-const hash = async (bytes: Uint8Array) => [...bytes].join("-");
+let world: WaveIo;
+let reads: number;
+let keys: number;
 
 beforeEach(() => {
   cache = new Map();
@@ -38,23 +43,34 @@ beforeEach(() => {
   writes = [];
   files = new Map();
   resetWaveforms();
-  setWaveIo({
-    bytes: async (id) => files.get(id) ?? null,
+  reads = keys = 0;
+  beginWaveSession(1);
+  world = {
+    bytes: async (source) => {
+      reads++;
+      return files.get(source) ?? null;
+    },
+    key: async (source) => {
+      keys++;
+      return files.has(source) ? { hash: source } : null;
+    },
+    duration: async () => 2,
     decode,
-    hash,
     read: async (name) => cache.get(name) ?? null,
     write: async (name, b) => {
       writes.push(name);
       cache.set(name, b);
     },
-  });
+  };
+  setWaveIo(world);
 });
 afterEach(() => resetWaveforms());
 
-/** The asset's waveform in a load of its own (the asset object stands for that load). */
+/** A stable fake file identity derived from the fixture bytes, across asset objects and loads. */
 function of(asset: { id: string; bytes: Uint8Array }, session = 1) {
-  files.set(asset.id, asset.bytes);
-  return waveformOf(asset, asset.id, session);
+  const identity = [...asset.bytes].join("-");
+  files.set(identity, asset.bytes);
+  return waveformOf(identity, asset.id, session);
 }
 
 /** Resolves once the asset's waveform has settled (ready or flat). */
@@ -73,6 +89,24 @@ function settled(asset: { id: string; bytes: Uint8Array }, session = 1) {
 }
 
 describe("waveforms", () => {
+  it("reads a real WAV duration without detaching its bytes", async () => {
+    const b = Buffer.alloc(44 + 16000);
+    b.write("RIFF");
+    b.writeUInt32LE(b.length - 8, 4);
+    b.write("WAVEfmt ", 8);
+    b.writeUInt32LE(16, 16);
+    b.writeUInt16LE(1, 20);
+    b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(8000, 24);
+    b.writeUInt32LE(16000, 28);
+    b.writeUInt16LE(2, 32);
+    b.writeUInt16LE(16, 34);
+    b.write("data", 36);
+    b.writeUInt32LE(16000, 40);
+    expect(await audioDuration(b)).toBe(1);
+    expect(b.byteLength).toBe(16044);
+  });
+
   it("an uncached file is decoded and its peaks written once, under its bytes' hash", async () => {
     const a = { id: "song", bytes: Uint8Array.from([2, 7]) };
     const w = await settled(a);
@@ -85,41 +119,150 @@ describe("waveforms", () => {
     expect(writes).toEqual(["waveform-2-7.bin"]);
   });
 
-  it("a delayed decode still sends the original session with every request", async () => {
-    const requests: [string, number][] = [];
+  it("drops replaced peaks but keeps a source still shared by another asset", async () => {
+    const a = { id: "song", bytes: Uint8Array.of(1) };
+    const first = await settled(a);
+    beginWaveSession(1, { song: "2", other: "1" });
+    expect(of(a)).toBe(first);
+    beginWaveSession(1, { song: "2" });
+    expect(of(a).kind).toBe("flat");
+    beginWaveSession(1, { song: "1" });
+    expect(of(a).kind).toBe("loading");
+    expect((await settled(a)).kind).toBe("ready");
+    expect(keys).toBe(2);
+    expect(decodes).toBe(1);
+  });
+
+  it("a removed job cannot publish after its token returns in the same session", async () => {
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const lines = listOutput().length;
+    setWaveIo({
+      ...world,
+      decode: async (bytes) => {
+        if (reads === 1) {
+          started.resolve();
+          await gate.promise;
+          throw new Error("old job");
+        }
+        return decode(bytes);
+      },
+    });
+    const a = { id: "song", bytes: Uint8Array.of(1) };
+    of(a);
+    await started.promise;
+    of({ id: "queued", bytes: Uint8Array.of(3) });
+    beginWaveSession(1, {});
+    beginWaveSession(1, { song: "1" });
+    const next = settled(a);
+    gate.resolve();
+    expect((await next).kind).toBe("ready");
+    expect(keys).toBe(2);
+    expect(writes).toEqual(["waveform-1.bin"]);
+    expect(listOutput()).toHaveLength(lines);
+  });
+
+  it("serializes decoding and drops late jobs, cache writes and messages after close", async () => {
     const gate = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
+    const lines = listOutput().length;
     setWaveIo({
-      bytes: async (id, session) => {
-        requests.push([id, session]);
-        return Uint8Array.of(1);
-      },
-      hash,
-      read: async (_, session) => {
-        requests.push(["read", session]);
-        return null;
-      },
+      ...world,
       decode: async (bytes) => {
         started.resolve();
         await gate.promise;
         return decode(bytes);
       },
-      write: async (_, _bytes, session) => {
-        requests.push(["write", session]);
+    });
+    of({ id: "old", bytes: Uint8Array.of(255) });
+    await started.promise;
+    of({ id: "queued", bytes: Uint8Array.of(3) });
+    beginWaveSession(undefined);
+    beginWaveSession(2);
+    const next = settled({ id: "new", bytes: Uint8Array.of(2) }, 2);
+    expect(reads).toBe(1);
+    gate.resolve();
+    expect((await next).kind).toBe("ready");
+    expect(writes).toEqual(["waveform-2.bin"]);
+    expect(listOutput()).toHaveLength(lines);
+    expect(reads).toBe(2);
+  });
+
+  it("keeps the original session throughout a decode and drops a late success", async () => {
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const owners: number[] = [];
+    setWaveIo({
+      ...world,
+      key: async (source, owner) => {
+        owners.push(owner);
+        return world.key(source, owner);
+      },
+      read: async (_, owner) => {
+        owners.push(owner);
+        return null;
+      },
+      bytes: async (source, owner) => {
+        owners.push(owner);
+        return world.bytes(source, owner);
+      },
+      decode: async (b) => {
+        started.resolve();
+        await gate.promise;
+        return decode(b);
       },
     });
-    const first = settled({ id: "song", bytes: Uint8Array.of(1) }, 12);
+    of({ id: "old", bytes: Uint8Array.of(3) });
     await started.promise;
-    const second = settled({ id: "song", bytes: Uint8Array.of(2) }, 13);
+    beginWaveSession(2);
+    const next = settled({ id: "new", bytes: Uint8Array.of(4) }, 2);
     gate.resolve();
-    await Promise.all([first, second]);
-    for (const session of [12, 13]) {
-      expect(requests.filter(([, owner]) => owner === session)).toEqual([
-        ["song", session],
-        ["read", session],
-        ["write", session],
-      ]);
-    }
+    await next;
+    expect(owners).toEqual([1, 1, 1, 2, 2, 2]);
+    expect(writes).toEqual(["waveform-4.bin"]);
+  });
+
+  it("two reloads and a second asset for the same file ask once and report once", async () => {
+    const lines = listOutput().length;
+    for (const id of ["noise", "noise", "alias"]) await settled({ id, bytes: Uint8Array.of(255) });
+    expect(keys).toBe(1);
+    expect(reads).toBe(1);
+    expect(decodes).toBe(1);
+    expect(listOutput()).toHaveLength(lines + 1);
+  });
+
+  it("reports a restored file once per project open even after its job was dropped", async () => {
+    const lines = listOutput().length;
+    const noise = { id: "noise", bytes: Uint8Array.of(255) };
+    const sources = { noise: "255" };
+    beginWaveSession(1, sources);
+    await settled(noise);
+    expect(listOutput()).toHaveLength(lines + 1);
+
+    beginWaveSession(1, {});
+    beginWaveSession(1, sources);
+    await settled(noise);
+    expect(listOutput()).toHaveLength(lines + 1);
+
+    beginWaveSession(2, sources);
+    await settled(noise, 2);
+    expect(listOutput()).toHaveLength(lines + 2);
+  });
+
+  it.each(["size", "read"] as const)("explains %s before requesting any bytes", async (reason) => {
+    setWaveIo({ ...world, key: async () => ({ reason }) });
+    expect((await settled({ id: "long", bytes: Uint8Array.of(1) })).kind).toBe("flat");
+    expect(reads).toBe(0);
+    expect(listOutput().at(-1)?.text).toMatch(reason === "size" ? /200 MB/ : /read/);
+  });
+
+  it("checks duration before decoding and permits exactly twenty minutes", async () => {
+    setWaveIo({ ...world, duration: async () => 1200.01 });
+    expect((await settled({ id: "long", bytes: Uint8Array.of(1) })).kind).toBe("flat");
+    expect(decodes).toBe(0);
+    expect(listOutput().at(-1)?.text).toMatch(/20 minutes/);
+    setWaveIo({ ...world, duration: async () => 1200 });
+    expect((await settled({ id: "ok", bytes: Uint8Array.of(2) })).kind).toBe("ready");
   });
 
   it("a cached file is read, not decoded", async () => {
@@ -131,6 +274,7 @@ describe("waveforms", () => {
     expect(w.kind === "ready" && [...w.peaks.peaks]).toEqual([9, 9, 9]);
     expect(decodes).toBe(0);
     expect(writes).toEqual([]);
+    expect(reads).toBe(0);
   });
 
   it("a broken cache file is decoded again and written over", async () => {
@@ -170,9 +314,7 @@ describe("waveforms", () => {
 
   it("a cache that can't be read or written still draws the waveform", async () => {
     setWaveIo({
-      bytes: async (id) => files.get(id) ?? null,
-      decode,
-      hash,
+      ...world,
       read: () => Promise.reject(new Error("no project")),
       write: () => Promise.reject(new Error("disk full")),
     });
@@ -182,7 +324,7 @@ describe("waveforms", () => {
 
   it("an asset main can't read (missing file) is flat, quietly: no decode, no Output line", async () => {
     const lines = listOutput().length;
-    const load = {};
+    const load = "missing";
     const w = await new Promise<ReturnType<typeof waveformOf>>((resolve) => {
       const check = () => {
         const now = waveformOf(load, "gone", 1);

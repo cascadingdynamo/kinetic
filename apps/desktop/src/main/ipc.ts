@@ -1133,6 +1133,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:cacheRead");
     return session && ownsSession(owner) ? readCache(services.io ?? {}, session.dir, name) : null;
   });
+  ipcMain.handle("project:waveformKey", async (e, source: unknown, owner: unknown) => {
+    requireUi(e, "project:waveformKey");
+    return session && ownsSession(owner) ? session.waveformKey(source) : null;
+  });
   ipcMain.handle("project:audioBytes", async (e, id: unknown, owner: unknown) => {
     requireUi(e, "project:audioBytes");
     return session && ownsSession(owner) ? session.audioBytes(id) : null;

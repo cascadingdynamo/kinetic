@@ -15,11 +15,13 @@
  * and hit. A clip that starts left of the view keeps its name at the view's left edge (`nameX`),
  * so a zoomed-in Timeline still says what each clip is.
  */
+
 import type { ClipLabel } from "@kinetic/project";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
 import { type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
 import { groupOf, type TimelineModel, visibleClips } from "./model/model.js";
+import { WAVE_COLUMN_PX } from "./waveform/peaks.js";
 
 /**
  * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
@@ -138,6 +140,8 @@ export function timelineScene(o: SceneInput): Scene {
     const x1 = x0 + framesPx(view, c.end - c.from);
     if (x1 <= left || x0 >= right) continue;
     let x = Math.max(x0, left);
+    // Overscan up to one extra column, anchoring the wave to absolute clip pixels.
+    if (c.sound && x > x0) x = x0 + Math.floor((x - x0) / WAVE_COLUMN_PX) * WAVE_COLUMN_PX;
     let w = Math.min(x1, right) - x;
     if (w < MIN_CLIP_PX) {
       x -= (MIN_CLIP_PX - w) / 2;

@@ -115,9 +115,34 @@ export function wavePoints(
   for (let c = 0; c < columns; c++) {
     const a = range.from + Math.floor((c * span) / columns);
     const b = Math.max(a + 1, range.from + Math.floor(((c + 1) * span) / columns));
-    let m = 0;
-    for (let i = a; i < b && i < p.peaks.length; i++) m = Math.max(m, p.peaks[i] as number);
-    out.push(m / 255);
+    out.push(loudest(p, a, b));
   }
+  return out;
+}
+
+function loudest(p: Peaks, start: number, end: number): number {
+  let m = 0;
+  for (let i = start; i < end && i < p.peaks.length; i++) m = Math.max(m, p.peaks[i] as number);
+  return m / 255;
+}
+
+/** Timeline pixels per waveform column, aligned to the clip rather than the viewport. */
+export const WAVE_COLUMN_PX = 2;
+
+/** Keep the visible portion's first pixel on the clip's grid. The final column may be
+    partial: never stretch it across all the preceding columns or read past the trim. */
+export function columnPeaks(
+  p: Peaks,
+  from: number,
+  to: number,
+  fps: number,
+  width: number,
+): number[] {
+  if (!(width > 0 && to > from)) return [];
+  const framesPerPixel = (to - from) / width;
+  const at = (x: number) => bucketAt(x >= width ? to : from + x * framesPerPixel, fps, p.perSecond);
+  const out: number[] = [];
+  for (let x = 0; x < width; x += WAVE_COLUMN_PX)
+    out.push(loudest(p, Math.floor(at(x)), Math.ceil(at(x + WAVE_COLUMN_PX))));
   return out;
 }

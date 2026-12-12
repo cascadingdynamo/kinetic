@@ -34,6 +34,19 @@ describe("the project's cache folder", () => {
     expect([...((await readCache({}, dir, "waveform-ab12.bin")) ?? [])]).toEqual([9]);
   });
 
+  it("sweeps abandoned legacy partials but keeps unrelated files", async () => {
+    const dir = project();
+    await writeCache({}, dir, "first.bin", Uint8Array.of(1));
+    const cache = join(dir, ".kinetic", "cache");
+    const old = join(cache, ".partial-123-ab123456");
+    const other = join(cache, ".partial-not-ours");
+    writeFileSync(old, "interrupted");
+    writeFileSync(other, "mine");
+    await writeCache({}, dir, "next.bin", Uint8Array.of(2));
+    expect(() => readFileSync(old)).toThrow(/ENOENT/);
+    expect(readFileSync(other, "utf8")).toBe("mine");
+  });
+
   it("a missing file, or no cache folder yet, reads as none", async () => {
     const dir = project();
     expect(await readCache({}, dir, "waveform-none.bin")).toBeNull();

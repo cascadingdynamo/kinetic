@@ -1852,7 +1852,7 @@ textarea {
   --k-tlclip-hue: var(--k-label-gray);
 }
 /* off (owner pick B): the tint kept whole, a strong hatch over it, the name a step down
-   (--k-tlclip-off-name: 4.5:1 on the hatch lines too), the keys --k-dim */
+   (--k-tlclip-off-name: 4.5:1 on the hatch lines too), the keys --k-tlclip-wave */
 .k-tlclip--off .k-tlclip-body,
 .k-tlclip--off .k-tlclip-body:hover {
   color: var(--k-dim);
@@ -1887,7 +1887,7 @@ textarea {
   flex: none;
   width: var(--k-icon-xs);
   height: var(--k-icon-xs);
-  color: var(--k-dim);
+  color: var(--k-tlclip-wave);
 }
 /* pointing at a grouped clip rings its group's other clips (hover only, never a lasting state);
    a selected mate keeps the selection's ring */
@@ -1919,7 +1919,7 @@ textarea {
   left: 0;
   right: 0;
   height: var(--k-icon-xs);
-  color: var(--k-dim);
+  color: var(--k-tlclip-wave);
 }
 .k-tlclip-key {
   position: absolute;

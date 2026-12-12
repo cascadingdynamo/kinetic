@@ -8,8 +8,8 @@
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { type AppHarness, OPEN_WAIT_MS } from "./app-harness.js";
+import { describe, expect, it } from "vitest";
+import type { AppHarness } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -112,9 +112,10 @@ describe("waveforms", () => {
       ),
     ).toHaveLength(1);
     // the peaks: one cache file under the tone's hash; nothing in project.json or the history
-    await vi.waitFor(() => expect(cacheFiles(dir)).toHaveLength(1), { timeout: OPEN_WAIT_MS });
-    expect(cacheFiles(dir)[0]).toMatch(/^waveform-[0-9a-f]{64}\.bin$/);
+    // The waveform is published only after its cache attempt settles.
     await a.whenSettled();
+    expect(cacheFiles(dir)).toHaveLength(1);
+    expect(cacheFiles(dir)[0]).toMatch(/^waveform-[0-9a-f]{64}\.bin$/);
     expect(readFileSync(join(dir, ".kinetic", ".gitignore"), "utf8")).toBe("*\n");
     expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
     expect(await a.ui(ENTRIES)).toBe(n0);
@@ -140,7 +141,9 @@ describe("waveforms", () => {
     const dir = withSounds();
     const first = await openTimeline(dir);
     await waveShown(first);
-    await vi.waitFor(() => expect(cacheFiles(dir)).toHaveLength(1), { timeout: OPEN_WAIT_MS });
+    // The waveform is published only after its cache attempt settles.
+    await first.whenSettled();
+    expect(cacheFiles(dir)).toHaveLength(1);
     const file = join(dir, ".kinetic", "cache", cacheFiles(dir)[0] as string);
     const written = statSync(file).mtimeMs;
     await first.quit();

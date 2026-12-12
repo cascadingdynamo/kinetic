@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clipBuckets,
+  columnPeaks,
   foldPeaks,
   PEAKS_PER_SECOND,
   readPeaksFile,
@@ -91,6 +92,7 @@ describe("a clip's buckets", () => {
       peaks[from - 1] = 255;
       peaks[to] = 255;
       expect(wavePoints({ perSecond: 100, peaks }, range, 1)).toEqual([0]);
+      expect(columnPeaks({ perSecond: 100, peaks }, offset, offset + 1, fps, 2)).toEqual([0]);
     }
   });
 
@@ -112,4 +114,12 @@ describe("a clip's buckets", () => {
     expect(wavePoints(peaks, { from: 4, to: 10 }, 3)).toEqual([0, 0, 0]);
     expect(wavePoints(peaks, { from: 0, to: 6 }, 0)).toEqual([]);
   });
+});
+
+it("a pan drops a whole waveform column without repartitioning the remaining buckets", () => {
+  const p = { perSecond: 100, peaks: Uint8Array.from({ length: 50 }, (_, i) => i * 3) };
+  const full = columnPeaks(p, 0, 7.5, 30, 15);
+  const pan = columnPeaks(p, 1, 7.5, 30, 13);
+  expect(pan).toEqual(full.slice(1));
+  expect(pan.at(-1)).toBe(72 / 255);
 });

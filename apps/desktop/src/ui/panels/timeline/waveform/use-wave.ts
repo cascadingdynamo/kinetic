@@ -6,25 +6,37 @@
  */
 import { useMemo, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../../../store.js";
-import { clipBuckets, wavePoints } from "./peaks.js";
-import { subscribeWaveforms, type Waveform, waveformOf } from "./waveforms.js";
-
-/** One height every this many pixels of the clip. */
-export const WAVE_COLUMN_PX = 2;
+import { columnPeaks, WAVE_COLUMN_PX } from "./peaks.js";
+import { beginWaveSession, subscribeWaveforms, type Waveform, waveformOf } from "./waveforms.js";
 
 const FLAT: Waveform = { kind: "flat" };
+
+// Discard work even if closing the project also unmounts every audio clip.
+function syncSources() {
+  const project = useStore.getState().project;
+  beginWaveSession(project?.sessionId, project?.waveSources ?? {});
+}
+syncSources();
+useStore.subscribe((state, previous) => {
+  if (
+    state.project?.sessionId !== previous.project?.sessionId ||
+    state.project?.waveSources !== previous.project?.waveSources
+  )
+    syncSources();
+});
 
 export function useWave(
   sound: { asset: string; from: number; to: number } | undefined,
   width: number,
   fps: number,
-): number[] | undefined {
-  // the load's asset list: the same array through edits, a new one when main reloads the files
-  const load = useStore((s) => s.project?.load.assets);
+): { heights: number[]; span: number } | undefined {
+  const source = useStore((s) => sound && s.project?.waveSources?.[sound.asset]);
   const session = useStore((s) => s.project?.sessionId);
   const id = sound?.asset;
   const now = useSyncExternalStore(subscribeWaveforms, () =>
-    load && id !== undefined && session !== undefined ? waveformOf(load, id, session) : FLAT,
+    typeof source === "string" && id !== undefined && session !== undefined
+      ? waveformOf(source, id, session)
+      : FLAT,
   );
   // while a reload's job runs, keep drawing what this clip drew (nothing blinks)
   const last = useRef<{
@@ -42,9 +54,11 @@ export function useWave(
   const to = sound?.to;
   return useMemo(() => {
     if (from === undefined || to === undefined || wave.kind === "loading") return undefined;
-    const columns = Math.max(1, Math.round(width / WAVE_COLUMN_PX));
-    if (wave.kind === "flat") return new Array<number>(columns).fill(0);
-    const range = clipBuckets({ offset: from, duration: to - from }, fps, wave.peaks.perSecond);
-    return wavePoints(wave.peaks, range, columns);
+    const span = width / WAVE_COLUMN_PX;
+    const heights =
+      wave.kind === "flat"
+        ? new Array<number>(Math.ceil(span)).fill(0)
+        : columnPeaks(wave.peaks, from, to, fps, width);
+    return { heights, span };
   }, [wave, from, to, width, fps]);
 }

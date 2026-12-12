@@ -1,76 +1,95 @@
 /**
- * Waveforms in the page (plan Task 39, #58): each audio asset's peaks, outside React, one job per
- * asset and project load however many clips use it. The bytes come from main
- * (`project.audioBytes`: the render worker never gets audio); a reload (the file edited) is a new
- * load, so its bytes are asked for again. The key is the SHA-256 of the bytes, so an edited file
- * has a new key and its old peaks are never read: cache invalidation by content. A job reads
- * `.kinetic/cache/waveform-<hash>.bin` first; without one (or with one that doesn't parse) it
- * decodes the file with Web Audio (`decodeAudioData`, off the page's thread in Chromium), folds
- * the samples into peaks in slices (`foldPeaks`: the page stays responsive) and writes the cache.
- *
- * A file Chromium can't decode is flat: one Output line naming the asset, never a toast (its
- * problem, if any, is Live Checks'). A cache that can't be read or written only costs decoding
- * again. Peaks are view data: never in project.json or the history.
+ * One waveform job per file identity in an open project. Main hashes a file on demand;
+ * the page requests bytes only on a cache miss. A single queue spans project switches so
+ * a decoder still finishing can't double the next project's peak memory.
  */
+import { ALL_FORMATS, BufferSource, HLS, Input } from "mediabunny";
+import type { WaveformKey } from "../../../../shared/bridge.js";
 import { appendOutput } from "../../../output/log.js";
 import { foldPeaks, type Peaks, readPeaksFile, writePeaksFile } from "./peaks.js";
 
 export type Waveform = { kind: "loading" } | { kind: "ready"; peaks: Peaks } | { kind: "flat" };
-
-/** A decoded file: its sample rate and one array of samples per channel. */
 export interface DecodedAudio {
   sampleRate: number;
   channels: Float32Array[];
 }
-
-/** What a job needs from the world; tests give fakes. */
 export interface WaveIo {
-  bytes(id: string, session: number): Promise<Uint8Array | null>;
+  key(source: string, session: number): Promise<WaveformKey>;
+  bytes(source: string, session: number): Promise<Uint8Array | null>;
+  duration(bytes: Uint8Array): Promise<number>;
   decode(bytes: Uint8Array): Promise<DecodedAudio>;
-  hash(bytes: Uint8Array): Promise<string>;
   read(name: string, session: number): Promise<Uint8Array | null>;
   write(name: string, bytes: Uint8Array, session: number): Promise<void>;
 }
 
-/** Decodes with Web Audio: an OfflineAudioContext never plays anything. */
+/** Demux before Web Audio can allocate a recording's entire uncompressed PCM buffer. */
+export async function audioDuration(bytes: Uint8Array): Promise<number> {
+  const input = new Input({
+    source: new BufferSource(bytes),
+    formats: ALL_FORMATS.filter((f) => f !== HLS),
+  });
+  try {
+    const audio = await input.getPrimaryAudioTrack();
+    if (!audio) throw new Error("No audio track");
+    return await audio.computeDuration();
+  } finally {
+    input.dispose();
+  }
+}
+
 async function decodeWithWebAudio(bytes: Uint8Array): Promise<DecodedAudio> {
   const ctx = new OfflineAudioContext(1, 1, 44_100);
-  // decodeAudioData takes (and detaches) its buffer: give it a copy, the asset keeps its bytes
-  const buffer = await ctx.decodeAudioData(bytes.slice().buffer);
+  // Main sends a dedicated buffer. Web Audio can take ownership of the IPC copy.
+  const data = bytes.buffer;
+  const buffer = await ctx.decodeAudioData(
+    data instanceof ArrayBuffer && bytes.byteLength === data.byteLength
+      ? data
+      : bytes.slice().buffer,
+  );
   const channels: Float32Array[] = [];
   for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
   return { sampleRate: buffer.sampleRate, channels };
 }
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes.slice().buffer);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 const pageIo: WaveIo = {
-  bytes: (id, session) => window.kinetic.project.audioBytes(id, session),
+  key: (source, owner) => window.kinetic.project.waveformKey(source, owner),
+  bytes: (source, session) => window.kinetic.project.audioBytes(source, session),
   decode: decodeWithWebAudio,
-  hash: sha256,
+  duration: audioDuration,
   read: (name, session) => window.kinetic.project.cacheRead(name, session),
   write: (name, bytes, session) => window.kinetic.project.cacheWrite(name, bytes, session),
 };
-
+const FLAT: Waveform = { kind: "flat" };
+const MAX_SECONDS = 20 * 60;
 let io: WaveIo = pageIo;
-/** By project load (its asset list), then asset id. */
-let jobs = new WeakMap<object, Map<string, Waveform>>();
 const listeners = new Set<() => void>();
-let era = 0;
+let queue = Promise.resolve();
+let owner: number | undefined;
+const jobs = new Map<string, Waveform>();
+// Removing a source frees its peaks. Restoring it should not repeat its Output line.
+const reported = new Set<string>();
+let active: Set<string> | undefined;
 
-/** Replaces the world a job uses (tests). */
+/** Reconcile a reload by identity, including tokens still shared by other asset ids. */
+export function beginWaveSession(
+  session: number | undefined,
+  sources?: Record<string, string>,
+): void {
+  if (session !== owner || session === undefined) {
+    jobs.clear();
+    reported.clear();
+  }
+  owner = session;
+  active = sources && new Set(Object.values(sources));
+  if (active) for (const source of jobs.keys()) if (!active.has(source)) jobs.delete(source);
+}
+
 export function setWaveIo(next: WaveIo): void {
   io = next;
 }
-
-/** Forgets every waveform and goes back to the page's world (tests). */
 export function resetWaveforms(): void {
-  jobs = new WeakMap();
+  beginWaveSession(undefined);
   io = pageIo;
-  era++;
 }
 
 export function subscribeWaveforms(fn: () => void): () => void {
@@ -78,64 +97,63 @@ export function subscribeWaveforms(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-function settle(of: Map<string, Waveform>, id: string, w: Waveform, mine: number): void {
-  if (mine !== era) return;
-  of.set(id, w);
-  for (const l of [...listeners]) l();
+async function draw(
+  world: WaveIo,
+  source: string,
+  session: number,
+  current: () => boolean,
+): Promise<Waveform | string> {
+  const key = await world.key(source, session).catch(() => ({ reason: "read" as const }));
+  if (!current() || !key) return FLAT;
+  if ("reason" in key)
+    return key.reason === "size" ? "the file is over 200 MB" : "the file could not be read";
+  const name = `waveform-${key.hash}.bin`;
+  const cached = await world.read(name, session).catch(() => null);
+  if (!current()) return FLAT;
+  const peaks = cached ? readPeaksFile(cached) : null;
+  if (peaks) return { kind: "ready", peaks };
+  const bytes = await world.bytes(source, session).catch(() => null);
+  if (!current()) return FLAT;
+  if (!bytes) return "the file could not be read";
+  const duration = await world.duration(bytes);
+  if (!current()) return FLAT;
+  if (!Number.isFinite(duration) || duration < 0) return "the length could not be read";
+  if (duration > MAX_SECONDS) return "the recording is over 20 minutes";
+  const decoded = await world.decode(bytes);
+  if (!current()) return FLAT;
+  if (decoded.channels.some((c) => c.length > MAX_SECONDS * decoded.sampleRate))
+    return "the recording is over 20 minutes";
+  const folded = await foldPeaks(decoded.channels, decoded.sampleRate);
+  if (current()) await world.write(name, writePeaksFile(folded), session).catch(() => {});
+  return { kind: "ready", peaks: folded };
 }
 
-const cacheName = (hash: string) => `waveform-${hash}.bin`;
-
-async function run(
-  of: Map<string, Waveform>,
-  id: string,
-  mine: number,
-  session: number,
-): Promise<void> {
+/** The token survives unrelated reloads, including a component save. */
+export function waveformOf(source: string, id: string, session: number): Waveform {
+  if (owner !== session || (active && !active.has(source))) return FLAT;
+  const known = jobs.get(source);
+  if (known) return known;
+  // The same token may be removed and reintroduced while its old decode is in flight.
+  const mine: Waveform = { kind: "loading" };
+  const current = () => jobs.get(source) === mine;
   const world = io;
-  const bytes = await world.bytes(id, session).catch(() => null);
-  // no file to read: its problem is Live Checks' (a missing asset file), the lane only stays flat
-  if (!bytes) return settle(of, id, { kind: "flat" }, mine);
-  const asset = { id, bytes };
-  let name: string | undefined;
-  try {
-    name = cacheName(await world.hash(asset.bytes));
-    const cached = await world.read(name, session).catch(() => null);
-    const peaks = cached ? readPeaksFile(cached) : null;
-    if (peaks) return settle(of, id, { kind: "ready", peaks }, mine);
-  } catch {
-    // no hash: decode without a cache
-  }
-  let decoded: DecodedAudio;
-  try {
-    decoded = await world.decode(asset.bytes);
-  } catch (e) {
-    if (mine === era)
+  jobs.set(source, mine);
+  queue = queue.then(async () => {
+    if (!current()) return;
+    const result = await draw(world, source, session, current).catch(
+      () => "it can't be decoded as audio",
+    );
+    if (!current()) return;
+    jobs.set(source, typeof result === "string" ? FLAT : result);
+    if (typeof result === "string" && !reported.has(source)) {
+      reported.add(source);
       appendOutput({
         level: "info",
         source: "Timeline",
-        text: `No waveform for "${asset.id}": it can't be decoded as audio (${e instanceof Error ? e.message : String(e)})`,
+        text: `No waveform for "${id}": ${result}`,
       });
-    return settle(of, id, { kind: "flat" }, mine);
-  }
-  const peaks = await foldPeaks(decoded.channels, decoded.sampleRate);
-  settle(of, id, { kind: "ready", peaks }, mine);
-  if (name) await world.write(name, writePeaksFile(peaks), session).catch(() => {});
-}
-
-/** The waveform of audio asset `id` in project load `load` (the page passes the load's asset
-    list: the same array through edits, a new one when main reloads the files); starts its job the first time it is
-    asked for. */
-export function waveformOf(load: object, id: string, session: number): Waveform {
-  let of = jobs.get(load);
-  if (!of) {
-    of = new Map();
-    jobs.set(load, of);
-  }
-  const known = of.get(id);
-  if (known) return known;
-  const loading: Waveform = { kind: "loading" };
-  of.set(id, loading);
-  void run(of, id, era, session);
-  return loading;
+    }
+    for (const fn of [...listeners]) fn();
+  });
+  return mine;
 }

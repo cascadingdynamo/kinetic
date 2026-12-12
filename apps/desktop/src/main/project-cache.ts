@@ -9,9 +9,8 @@
  * be plain folders (`ensurePlainFolder`), a cache file that is a link reads as none, and a write
  * goes to a new file renamed over the name (a link there is replaced, never followed).
  */
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { FileIo } from "./atomic-file.js";
+import { type FileIo, writeTextAtomic } from "./atomic-file.js";
 import { ioOf } from "./keyed-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
 
@@ -57,13 +56,12 @@ export async function writeCache(
   const folder = join(local, CACHE_DIR);
   await ensureLocalFolder(io, local);
   await ensurePlainFolder(io, folder);
-  const partial = join(folder, `.partial-${process.pid}-${randomBytes(4).toString("hex")}`);
+
   const fs = ioOf(io);
-  await fs.writeNew(partial, bytes);
-  try {
-    await fs.rename(partial, join(folder, file));
-  } catch (e) {
-    await fs.rm(partial).catch(() => {});
-    throw e;
+  // Only the old writer used these names. Never sweep a live atomic writer's temp file.
+  for (const name of await fs.readdir(folder).catch(() => [])) {
+    if (/^\.partial-\d+-[a-f0-9]{8}$/.test(name))
+      await fs.unlink(join(folder, name)).catch(() => {});
   }
+  await writeTextAtomic(join(folder, file), bytes, fs, { follow: false });
 }

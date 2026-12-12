@@ -63,12 +63,12 @@ describe("the kit TimelineClip", () => {
   });
 
   it("an audio clip's waveform is drawn under the name, centred, one column per height (Task 39)", () => {
-    const s = html({ wave: [0, 1, 0.5] });
+    const s = html({ wave: { heights: [0, 1, 0.5], span: 3 } });
     expect(s).toMatch(/<svg class="k-tlclip-wave" aria-hidden="true"[^>]*viewBox="0 0 3 2"/);
     // the shape: tops left to right, then bottoms back
     expect(s).toContain('d="M0.5 1L1.5 0L2.5 0.5L2.5 1.5L1.5 2L0.5 1Z"');
     // a flat file: only the centre line
-    expect(html({ wave: [0, 0] })).toMatch(/class="k-tlclip-wave-mid"/);
+    expect(html({ wave: { heights: [0, 0], span: 2 } })).toMatch(/class="k-tlclip-wave-mid"/);
     expect(html({})).not.toMatch(/k-tlclip-wave/);
   });
 });

@@ -59,7 +59,7 @@ export interface TimelineClipProps {
   /** An audio clip's waveform (Task 39): one height per column, 0 to 1, across the clip, drawn
       under the name around a centre line (all 0: a flat line, a file with no sound to show).
       None while it is being made. */
-  wave?: readonly number[] | undefined;
+  wave?: { heights: readonly number[]; span: number } | undefined;
   /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
   tint?: string | undefined;
   keys: readonly TimelineClipKey[];
@@ -122,7 +122,7 @@ export const TimelineClip = memo(function TimelineClip({
               {grouped && <LinkIcon size="xs" />}
             </span>
           </span>
-          {wave && <Wave heights={wave} />}
+          {wave && <Wave heights={wave.heights} span={wave.span} />}
           {keys.length > 0 && (
             <span className="k-tlclip-keys" aria-hidden="true">
               {keys.map((k) => (
@@ -149,8 +149,8 @@ export const TimelineClip = memo(function TimelineClip({
 const n = (v: number) => String(Math.round(v * 1000) / 1000);
 
 /** A waveform: tops left to right, bottoms back, around a centre line; a viewBox one unit a
-    column and two high, stretched to the clip by its CSS. */
-function Wave({ heights }: { heights: readonly number[] }) {
+    column and two high. The span crops the last partial column without shifting the rest. */
+function Wave({ heights, span }: { heights: readonly number[]; span: number }) {
   const cols = heights.length;
   const tops = heights.map((h, i) => `${n(i + 0.5)} ${n(1 - h)}`);
   const bottoms = heights.map((h, i) => `${n(i + 0.5)} ${n(1 + h)}`).reverse();
@@ -160,7 +160,7 @@ function Wave({ heights }: { heights: readonly number[] }) {
       className="k-tlclip-wave"
       aria-hidden="true"
       focusable="false"
-      viewBox={`0 0 ${Math.max(1, cols)} 2`}
+      viewBox={`0 0 ${Math.max(1, span)} 2`}
       preserveAspectRatio="none"
     >
       <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />

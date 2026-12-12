@@ -100,6 +100,19 @@ describe("the Timeline's scene", () => {
     });
   });
 
+  it("keeps audio columns on the same content across one-pixel pans", () => {
+    const audio = (x: number) =>
+      sceneOf(timelineDoc(), { view: view(4, x), width: 80, height: 600 }).clips.find(
+        (c) => c.id === "s",
+      );
+    const first = audio(-100);
+    const pan = audio(-101);
+    expect(first?.sound?.from).toBe(9);
+    expect(pan?.sound?.from).toBe(first?.sound?.from);
+    expect(pan?.x).toBe((first?.x ?? 0) - 1);
+    expect(audio(-102)?.sound?.from).toBe(9.5);
+  });
+
   it("pointing at a grouped clip rings its group's other clips, not itself or other groups", () => {
     const clips = [
       { id: "a", group: "g" },

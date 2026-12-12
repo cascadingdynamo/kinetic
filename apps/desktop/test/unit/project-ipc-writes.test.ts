@@ -56,6 +56,9 @@ vi.mock("../../src/main/project-session.js", () => {
     writeWatch() {
       return { read: () => {}, wrote: () => this.noteWrite() };
     }
+    async waveformKey(id: string) {
+      return id === "tone" ? { hash: "abc" } : null;
+    }
     async audioBytes(id: string) {
       return id === "tone" ? Uint8Array.of(7) : null;
     }
@@ -203,6 +206,7 @@ describe("waveform work belongs to one project open (#340)", () => {
     const a = await open(project);
     const bytes = Uint8Array.of(7);
     const name = "waveform-test.bin";
+    expect(await call("project:waveformKey", "tone", a)).toEqual({ hash: "abc" });
     expect(await call("project:audioBytes", "tone", a)).toEqual(bytes);
     // The page is still decoding A as main opens B in the same window.
     const other = join(home, "other");
@@ -210,6 +214,7 @@ describe("waveform work belongs to one project open (#340)", () => {
     const b = await open(other);
     await call("project:cacheWrite", name, bytes, a);
     expect(await call("project:cacheRead", name, b)).toBeNull();
+    expect(await call("project:waveformKey", "tone", a)).toBeNull();
     expect(await call("project:audioBytes", "tone", a)).toBeNull();
     expect(await call("project:audioBytes", "tone", b)).toEqual(bytes);
     await call("project:cacheWrite", name, bytes, b);
