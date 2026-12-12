@@ -617,7 +617,7 @@ describe("whole frames everywhere, and never a refusal (property)", () => {
           dims,
           v,
           { x, y: r() * lanes.height },
-          { edgePx: 8, keyPx: 6, expanded },
+          { edgePx: 8, keyPx: 6 },
         );
         const out: (number | undefined)[] = [
           frameAtX(v, x),

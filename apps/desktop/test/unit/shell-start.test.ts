@@ -24,6 +24,9 @@ vi.mock("../../src/ui/commands/project.js", () => ({
 vi.mock("../../src/ui/panels/preview/commands.js", () => ({
   registerPlaybackCommands: step("registerPlaybackCommands"),
 }));
+vi.mock("../../src/ui/editing/commands.js", () => ({
+  registerKeyframeCommands: step("registerKeyframeCommands"),
+}));
 vi.mock("../../src/ui/panels/timeline/commands.js", () => ({
   registerTimelineCommands: step("registerTimelineCommands"),
 }));
@@ -157,6 +160,7 @@ describe("core start (before any extension)", () => {
     expect(calls).toEqual([
       "registerProjectCommands",
       "registerPlaybackCommands",
+      "registerKeyframeCommands",
       "registerTimelineCommands",
       "registerOutputStatus",
       "registerRestartStatus",
@@ -171,6 +175,7 @@ describe("core start (before any extension)", () => {
       "off registerRestartStatus",
       "off registerOutputStatus",
       "off registerTimelineCommands",
+      "off registerKeyframeCommands",
       "off registerPlaybackCommands",
       "off registerProjectCommands",
     ]);

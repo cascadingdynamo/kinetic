@@ -7,7 +7,7 @@
  */
 import type { OperationCall } from "@kinetic/project";
 import type { Command } from "../../commands/registry.js";
-import { applyBatch } from "../../history.js";
+import { applyBatch, endGestureFirst } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { useStore } from "../../store.js";
 import type { ClipBox, TimelineModel } from "./model/model.js";
@@ -70,6 +70,8 @@ export function selectedEdit(o: SelectedEdit): Command {
       return when(selectedBoxes(m), m);
     },
     run: () => {
+      // Discard transient drag values before deriving any operation from the model.
+      endGestureFirst();
       const m = currentTimelineModel();
       const clips = selectedBoxes(m);
       if (!when(clips, m)) return Promise.resolve();

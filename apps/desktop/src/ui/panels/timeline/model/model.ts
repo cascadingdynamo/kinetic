@@ -28,13 +28,26 @@ const isWhole = (v: unknown, min: number): v is number =>
 
 /** A key as the Timeline draws it: a diamond at `frame` on row `row` of its clip. */
 export interface KeyMark {
+  readonly easing?: unknown;
   readonly id: string;
   readonly frame: number;
   /** The index in its clip's `rows` of the value it keys. */
   readonly row: number;
 }
 
+/** Coincident centres keep the first value, unless a selected value is covered by
+    an unselected one. Drawing and pressing must agree about which key is on top. */
+export function preferStackKey(
+  current: Pick<KeyMark, "id">,
+  next: Pick<KeyMark, "id">,
+  selected: ReadonlySet<string> | undefined,
+): boolean {
+  return selected?.has(next.id) === true && !selected.has(current.id);
+}
+
 export interface ClipBox {
+  /** Immutable source for schema lookups when the component table changes. */
+  readonly source: Readonly<Obj>;
   readonly id: string;
   /** What its label shows: its own name, else its component (an audio clip: its asset's id). */
   readonly name: string;
@@ -57,6 +70,8 @@ export interface ClipBox {
   readonly rows: readonly (readonly string[])[];
   /** Its keys inside it (from ≤ frame < end), by frame then row. Keys outside draw nothing. */
   readonly keys: readonly KeyMark[];
+  /** Still editable in a selected group, never drawn, hit or snapped. */
+  readonly trimmedKeys?: readonly KeyMark[];
   /** An audio clip's sound (Task 39): its asset and how many frames into it the clip starts
       (`offset`, the engine's content time). */
   readonly sound?: { readonly asset: string; readonly offset: number };
@@ -119,10 +134,15 @@ function valuePath(clip: Obj, path: readonly (string | number)[]): string[] | un
   return ["modifiers", m.id, ...at.slice(2).map(String)];
 }
 
-function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "keys"> {
+function keysOf(
+  clip: Obj,
+  from: number,
+  end: number,
+): Pick<ClipBox, "rows" | "keys" | "trimmedKeys"> {
   const rows: string[][] = [];
   const rowOf = new Map<string, number>();
   const keys: KeyMark[] = [];
+  const trimmedKeys: KeyMark[] = [];
   eachKeyframeId(clip, (id, path) => {
     // the key object: walk the path to the list, then its item
     let v: unknown = clip;
@@ -137,10 +157,16 @@ function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "k
       rowOf.set(name, row);
       rows.push(vp);
     }
-    if (isWhole(frame, 0) && frame >= from && frame < end) keys.push({ id, frame, row });
+    if (isWhole(frame, 0))
+      (frame >= from && frame < end ? keys : trimmedKeys).push({
+        id,
+        frame,
+        row,
+        easing: isObj(v) ? v.easing : undefined,
+      });
   });
   keys.sort((a, b) => a.frame - b.frame || a.row - b.row);
-  return { rows, keys };
+  return trimmedKeys.length ? { rows, keys, trimmedKeys } : { rows, keys };
 }
 
 const byFrame = (a: Mark, b: Mark) => a.frame - b.frame;
@@ -235,6 +261,7 @@ function buildTrack(
     const end = c.from + c.duration;
     const k = t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[] };
     const box: ClipBox = {
+      source: c,
       id: c.id,
       name: nameOf(c),
       ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),

@@ -22,6 +22,16 @@ export const timeline = {
     slot: "aria",
     note: "Accessible name of the Timeline's area of clips, one row per track.",
   },
+  "timeline.keyRows": {
+    text: "Show Keyframe Rows",
+    slot: "button",
+    note: "Timeline toggle. Shows one row per animated value under each selected clip. Press again to collapse.",
+  },
+  "timeline.keyRows.disabled": {
+    text: "Select a clip with keyframes",
+    slot: "tooltip",
+    note: "Explains why the Timeline keyframe rows toggle is unavailable.",
+  },
   "timeline.track.hide": {
     text: "Hide Track",
     slot: "button",
@@ -163,7 +173,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips start one frame earlier.",
   },
   "command.clip.nudgeLeft.does": {
-    text: "Moves the selected clips one frame earlier",
+    text: "Moves selected keys or clips one frame earlier",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Nudge Left.",
   },
@@ -173,7 +183,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips start one frame later.",
   },
   "command.clip.nudgeRight.does": {
-    text: "Moves the selected clips one frame later",
+    text: "Moves selected keys or clips one frame later",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Nudge Right.",
   },
@@ -183,7 +193,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips start ten frames earlier.",
   },
   "command.clip.nudgeLeft10.does": {
-    text: "Moves the selected clips ten frames earlier",
+    text: "Moves selected keys or clips ten frames earlier",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Nudge Left 10 Frames.",
   },
@@ -193,7 +203,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips start ten frames later.",
   },
   "command.clip.nudgeRight10.does": {
-    text: "Moves the selected clips ten frames later",
+    text: "Moves selected keys or clips ten frames later",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Nudge Right 10 Frames.",
   },

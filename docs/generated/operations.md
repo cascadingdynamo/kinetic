@@ -339,7 +339,7 @@ Refused, for example, when:
 
 Sets the static value of a prop, a transform key or a modifier prop of a clip. A keyframed value is changed with setKeyframe instead. Undo puts the old value back.
 
-When to use it: To set a value that doesn't change over time. For a keyframed value use setKeyframe; to switch between the two use setAnimated.
+When to use it: To set a value that doesn't change over time. For a keyframed value use setKeyframe (change the key at the frame, or add one there, as the Inspector does); to switch between the two use setAnimated.
 
 To check the result (verify `frames`): Render the frames of the clip.
 
@@ -364,7 +364,7 @@ Refused, for example, when:
 
 Adds a key to a keyframed value, or changes one key (by id): its frame, value or easing. Undo puts the keys back as they were.
 
-When to use it: To add a key to a keyframed value or change one (its frame, value or easing). For a static value use setProp; to start keyframing use setAnimated.
+When to use it: To add a key to a keyframed value or change one (its frame, value or easing). To change a keyframed value at a frame, as the Inspector does: give the id of the key at that frame, or no id to add a key there. For a static value use setProp; to start keyframing use setAnimated.
 
 To check the result (verify `frames`): Render the frames of the clip around the key.
 

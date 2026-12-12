@@ -4,7 +4,7 @@
   /* the rows' name column, wider than the kit's: a built-in prop's name is whole (M5) */
   --k-num-name-w: var(--k-insp-name-w);
   /* narrow, its fields stack each name over its value (kit.css, R3) */
-  container-type: inline-size;
+  container: inspector / inline-size;
   /* a section growing past the panel moves nothing sideways */
   scrollbar-gutter: stable;
   /* the folds keep the clicked header in place themselves (FoldHeader); the browser's own
@@ -28,14 +28,30 @@
   gap: var(--k-space-1);
   padding: var(--k-space-2);
 }
+/* Every row: its value, the keyframe column (a KeyButton, or its room kept: values line up down
+   the panel, Task 33), the badge slot. */
 .k-insp-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
   align-items: center;
   gap: var(--k-space-2);
   min-height: var(--k-num-field-h);
 }
 .k-insp-row--named {
+  grid-template-columns:
+    minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
+    var(--k-keybutton-w) var(--k-badge-icon-slot-w);
+}
+.k-insp-key {
+  display: inline-flex;
+  justify-content: center;
+}
+/* an object's member or a list's item: never keyframed on its own, so no keyframe column; its
+   indented name takes the room */
+.k-insp-row--bare {
+  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+}
+.k-insp-row--named.k-insp-row--bare {
   grid-template-columns:
     minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
     var(--k-badge-icon-slot-w);
@@ -46,16 +62,40 @@
 }
 /* The kit's narrow rule (kit.css, R3), for the Inspector's own rows: the name over its value,
    the badge slot on the value's line. Container query conditions can't read a token: the same
-   31ch as the kit's (test/unit/look-narrow.test.ts keeps them one value). */
-@container (max-width: 31ch) {
+   42ch as the kit's (test/unit/look-narrow.test.ts keeps them one value). */
+@container (max-width: 42ch) {
   .k-insp-row {
     align-items: end;
   }
   .k-insp-row--named {
+    grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
+  }
+  .k-insp-row--named.k-insp-row--bare {
     grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
   }
   .k-insp-namecell {
     grid-column: 1 / -1;
+  }
+  /* Indent group headings only. Stacked values start at the panel edge at every depth. */
+  .k-insp-group .k-insp-row {
+    margin-inline-start: calc(-1 * var(--k-insp-depth, 0) * var(--k-space-3));
+  }
+}
+/* At high zoom the box alone can reach into the key column. Give it both columns and
+   place the keys below it. A static field's empty slot needs no extra line. */
+@container inspector (max-width: 31ch) {
+  .k-insp-row > :has(+ .k-insp-key) {
+    grid-column: 1 / 3;
+  }
+  .k-insp-key {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .k-insp-row--named .k-insp-key {
+    grid-row: 3;
+  }
+  .k-insp-key:empty {
+    display: none;
   }
 }
 .k-insp-name {

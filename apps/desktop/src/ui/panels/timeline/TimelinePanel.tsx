@@ -41,10 +41,18 @@ import { silencedBy, trackShown } from "../../../shared/solo.js";
 import { listText, t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
-import { gestureInProgress, onTrackLockRefused, subscribeGesture } from "../../history.js";
+import { keySchema } from "../../editing/key-schema.js";
+import {
+  applyBatch,
+  gestureInProgress,
+  onTrackLockRefused,
+  subscribeGesture,
+} from "../../history.js";
+import { valueName } from "../../history-names.js";
 import {
   EyeIcon,
   EyeOffIcon,
+  KeyframeIcon,
   LockIcon,
   MagnetIcon,
   SelectionIcon,
@@ -63,6 +71,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
+import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
@@ -71,15 +80,25 @@ import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
+import { KeyMenu, keyByArrow } from "./key-menu.js";
 import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
 import { frameX, lineX } from "./model/frames.js";
-import { layoutLanes } from "./model/lanes.js";
+import { hitTest } from "./model/hit-test.js";
+import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
+import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
-import { type DrawnClip, type DrawnLane, matesOf, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import {
+  type DrawnClip,
+  type DrawnLane,
+  matesOf,
+  playheadKeyFrame,
+  TIMELINE_DIMS,
+  timelineScene,
+} from "./scene.js";
 import { setTrackFlag } from "./track-toggles.js";
-import { useLanesPointer } from "./use-lanes-pointer.js";
+import { EDGE_PX, KEY_PX, useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
 import { useWave } from "./waveform/use-wave.js";
@@ -102,6 +121,9 @@ export function TimelinePanel() {
   return <TimelineBody key={opens} />;
 }
 
+const keyAnnouncement = (name: string, frame: number) =>
+  t("timeline.key.selected", { name, frame });
+
 function TimelineBody() {
   const doc = useStore((s) => s.project?.load.project);
   // the project length can be 0 (no clips while it matches its final clip): the ruler needs one
@@ -112,7 +134,36 @@ function TimelineBody() {
   const format = useTimeFormat();
 
   const model = useTimelineModel(doc);
-  const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
+  const components = useSyncExternalStore(subscribePageComponents, pageComponents);
+  const schema = useMemo(() => keySchema(components), [components]);
+  const selectedKeys = useMemo(() => new Set(selection.keyframes), [selection.keyframes]);
+  // Expansion is a view choice. Selecting a different clip should never move a lane.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS, expanded), [model, expanded]);
+  const rowNames = useMemo(() => {
+    const names = new Map<string, ReturnType<typeof userText>[]>();
+    for (const id of expanded) {
+      const box = model.clips.get(id);
+      if (box)
+        names.set(
+          id,
+          box.rows.map((path) =>
+            userText(valueName(path, id, { doc, components }) ?? path.at(-1) ?? id),
+          ),
+        );
+    }
+    return names;
+  }, [model, doc, components, expanded]);
+  const keyed = selection.clips.filter((id) => model.clips.get(id)?.rows.length);
+  const showing = keyed.length > 0 && keyed.every((id) => expanded.has(id));
+  const toggleRows = () => {
+    const next = new Set(expanded);
+    for (const id of keyed) {
+      if (showing) next.delete(id);
+      else next.add(id);
+    }
+    setExpanded(next);
+  };
   const selected = useMemo(() => new Set(selection.clips), [selection.clips]);
 
   // The lanes' extent: the project's end and a tail of room after it, held still while a gesture
@@ -150,11 +201,6 @@ function TimelineBody() {
     setRefit((n) => n + 1);
     fit();
   }, [fit]);
-  useLayoutEffect(
-    () => setTimelineViewport({ zoomBy: vp.zoomBy, stepBy: vp.stepBy, fit: fitAll }),
-    [vp.zoomBy, vp.stepBy, fitAll],
-  );
-
   // The part of the lanes the page shows (their width is the Viewport's box).
   const body = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState({ h: 0, top: 0 });
@@ -216,8 +262,10 @@ function TimelineBody() {
         scrollTop: shown.top,
         viewHeight: shown.h,
         selected,
+        selectedKeys,
+        schema,
       }),
-    [model, layout, view, vp.size.w, shown, selected],
+    [model, layout, view, vp.size.w, shown, selected, selectedKeys, schema],
   );
   // one function for every clip and every render, so a memoised clip stays as it was
   const modelRef = useRef(model);
@@ -239,8 +287,141 @@ function TimelineBody() {
     );
   }, []);
 
+  // Selection can include keys past a trim. Only the keyboard traversal is
+  // limited to drawn frames. Moving the selection includes those hidden peers.
+  const [menu, setMenu] = useState<{
+    edit: KeyEdit;
+    at: Point;
+    doc: unknown;
+    selection: typeof selection;
+    interpolation: ReturnType<typeof schema>;
+  } | null>(null);
+  const openMenu = useCallback(
+    (id: string, point?: Point) => {
+      const bounds = body.current?.querySelector(".k-tl-lanes")?.getBoundingClientRect();
+      if (!bounds || doc !== useStore.getState().project?.load.project || gestureInProgress())
+        return;
+      const before = getProjectSelection();
+      const edit = resolveKeyEdit(model, doc, id, before.keyframes);
+      if (!edit) return;
+      const { clip, path, key } = edit.pressed;
+      const box = model.clips.get(clip);
+      const lane = box && layout.lanes[box.track];
+      if (!box || !lane) return;
+      if (!before.keyframes.includes(id))
+        setProjectSelection({ clips: [...groupOf(model, clip)], keyframes: [id] });
+      const at = point ?? {
+        x:
+          bounds.left +
+          frameX(view, box.from) +
+          keyX(
+            (key.frame - box.from) * view.scale,
+            (box.end - box.from) * view.scale,
+            TIMELINE_DIMS,
+          ),
+        y:
+          bounds.top +
+          keyY(
+            lane,
+            TIMELINE_DIMS,
+            expanded.has(clip) ? box.keys.find((k) => k.id === id)?.row : undefined,
+          ),
+      };
+      setMenu({
+        edit,
+        at,
+        doc,
+        selection: getProjectSelection(),
+        interpolation: schema(box.source, path),
+      });
+    },
+    [doc, model, layout, view, expanded, schema],
+  );
+  useLayoutEffect(
+    () =>
+      setTimelineViewport({
+        zoomBy: vp.zoomBy,
+        stepBy: vp.stepBy,
+        fit: fitAll,
+        keyMenu: () => {
+          const id = getProjectSelection().keyframes.at(-1);
+          if (id) openMenu(id);
+        },
+      }),
+    [vp.zoomBy, vp.stepBy, fitAll, openMenu],
+  );
+  // Both the saved document and its worker component table may arrive
+  // again after a nudge. Keep the user's draft and menu focus if the values
+  // it edits, occupied frames and interpolation are unchanged.
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const { clip, path } = menu.edit.pressed;
+    const box = model.clips.get(clip);
+    if (
+      gesturing ||
+      selection !== menu.selection ||
+      !box ||
+      schema(box.source, path) !== menu.interpolation ||
+      (doc !== menu.doc && !keyEditIsCurrent(menu.edit, model, doc))
+    )
+      setMenu(null);
+  }, [menu, doc, selection, model, schema, gesturing]);
+  const [announcement, announce] = useState<ReturnType<typeof keyAnnouncement> | null>(null);
+  const clipKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || gesturing) return;
+    const id = (event.target as Element).closest<HTMLElement>("[data-clip]")?.dataset.clip;
+    const box = id ? model.clips.get(id) : undefined;
+    if (!box?.keys.length) return;
+    const before = getProjectSelection();
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      const key =
+        before.keyframes.findLast((k) => box.keys.some((mark) => mark.id === k)) ?? box.keys[0]?.id;
+      if (key) openMenu(key);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const mark = keyByArrow(box.keys, before.keyframes, event.key === "ArrowDown" ? 1 : -1);
+      const path = mark && box.rows[mark.row];
+      const track = model.tracks[box.track];
+      if (!mark || !path || !track) return;
+      setProjectSelection(
+        selectionAfterClick(
+          before,
+          { kind: "keyframe", key: mark.id, clip: box.id, path, track: track.id },
+          { shift: event.shiftKey, ctrl: false },
+          (c) => groupOf(model, c),
+        ),
+      );
+      const x = frameX(view, mark.frame);
+      if (x < 0 || x > vp.size.w) vp.panBy(vp.size.w / 2 - x, 0);
+      announce(
+        keyAnnouncement(
+          valueName(path, box.id, { doc, components }) ?? path.at(-1) ?? box.id,
+          mark.frame,
+        ),
+      );
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const contextKey = (event: React.MouseEvent<HTMLDivElement>) => {
+    const lanes = (event.target as Element).closest(".k-tl-lanes");
+    if (!lanes) return;
+    const rect = lanes.getBoundingClientRect();
+    const hit = hitTest(
+      model,
+      layout,
+      TIMELINE_DIMS,
+      view,
+      { x: event.clientX - rect.left, y: event.clientY - rect.top },
+      { edgePx: EDGE_PX, keyPx: KEY_PX, selectedKeys },
+    );
+    if (hit.kind !== "keyframe") return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(hit.key, { x: event.clientX, y: event.clientY });
+  };
+
   // a press selects; a press that moves drags (a move or a trim), written once at release
-  const lanesPointer = useLanesPointer({ model, layout, view, frames, fps });
+  const lanesPointer = useLanesPointer({ doc, model, layout, view, frames, fps });
   const show = lanesPointer.show;
 
   // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
@@ -263,6 +444,15 @@ function TimelineBody() {
         <div className="k-tl-corner">
           {/* the magnet's state stays in view (a lasting state); N is its key */}
           <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
+          <IconButton
+            size="row"
+            icon={<KeyframeIcon shape="linear" mark={showing ? "on-key" : "off"} />}
+            label={t("timeline.keyRows")}
+            pressed={showing}
+            {...(keyed.length === 0 ? { disabledReason: t("timeline.keyRows.disabled") } : {})}
+            onPointerDown={keepFocus}
+            onClick={toggleRows}
+          />
           {/* the count, said when it changes (the badge is a picture) */}
           <Announce>{count > 1 ? t("timeline.selected", { count }) : ""}</Announce>
           <BadgeSlot>
@@ -276,7 +466,27 @@ function TimelineBody() {
         <span className="k-tl-divider" aria-hidden="true" />
         <Ruler frames={frames} fps={fps} scale={vp.scale} offset={vp.offset.x} />
       </div>
-      <div className="k-tl-body" ref={body}>
+      <Announce>{announcement ?? ""}</Announce>
+      {menu && (
+        <KeyMenu
+          at={menu.at}
+          edit={menu.edit}
+          discrete={menu.interpolation === "discrete"}
+          onClose={() => setMenu(null)}
+          commit={(calls) => {
+            if (
+              calls.length &&
+              doc === useStore.getState().project?.load.project &&
+              menu.selection === getProjectSelection() &&
+              components === pageComponents() &&
+              !gestureInProgress()
+            )
+              void applyBatch(calls, { by: "you" });
+          }}
+        />
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates only the focused clip buttons and the lanes' shared hit targets */}
+      <div className="k-tl-body" ref={body} onContextMenu={contextKey} onKeyDown={clipKey}>
         <div className="k-tl-rows" style={{ "--k-tl-height": scene.height } as CSSProperties}>
           <div className="k-tl-heads">
             {scene.lanes.map((l) => (
@@ -294,6 +504,7 @@ function TimelineBody() {
             view={vp}
             className="k-tl-lanes"
             placed
+            focusable="transfer"
             label={t("timeline.clips")}
             onPress={lanesPointer.onPress}
           >
@@ -305,6 +516,7 @@ function TimelineBody() {
               <Clip
                 key={c.id}
                 clip={c}
+                rowNames={rowNames.get(c.id)}
                 fps={fps}
                 format={format}
                 onSelect={onClipKey}
@@ -408,6 +620,7 @@ function EndLine({ view, frames }: { view: View; frames: number }) {
  */
 const Clip = memo(function Clip({
   clip: c,
+  rowNames,
   fps,
   format,
   onSelect,
@@ -415,15 +628,14 @@ const Clip = memo(function Clip({
   onHover,
 }: {
   clip: DrawnClip;
+  rowNames: readonly ReturnType<typeof userText>[] | undefined;
   fps: number;
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
   mate: boolean;
   onHover: (id: string | null) => void;
 }) {
-  const now = useStore((s) =>
-    c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
-  );
+  const now = useStore((s) => playheadKeyFrame(c, s.playback.frame));
   // an audio clip's waveform (Task 39); none for a visual clip
   const wave = useWave(c.sound, c.w, fps);
   return (
@@ -456,6 +668,8 @@ const Clip = memo(function Clip({
       wave={wave}
       onHover={onHover}
       keys={c.keys}
+      keyRows={c.keyRows}
+      keyRowNames={rowNames}
       now={now}
       onSelect={onSelect}
     />

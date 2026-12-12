@@ -18,8 +18,10 @@ import { useSyncExternalStore } from "react";
 import { componentTable } from "../../../shared/component-table.js";
 import { soloView } from "../../../shared/solo.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
-import type { LoadPayload } from "../../../worker/protocol.js";
+import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
+import { gestureInProgress, subscribeGesture } from "../../history.js";
 import { layout } from "../../layout/index.js";
+import { notifyAll } from "../../listeners.js";
 import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { subscribeSettings } from "../../settings/registry.js";
@@ -62,12 +64,39 @@ export function usePreviewUi(): PreviewUiState {
 
 let worker: PreviewWorker | undefined;
 let loaded: LoadPayload | undefined;
-/** What the worker was given for `loaded`: the same, or its solo view (`drawnOf`). */
+/** What the worker should draw for `loaded`: the same, or its solo view (`drawnOf`). */
 let drawn: LoadPayload | undefined;
-let canvas: HTMLCanvasElement | undefined;
-let inFlight = false;
+let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | undefined;
+/** A gesture frame may still show intermediate pixels until this same gesture ends. */
+let inFlight: "gesture" | "frame" | null = null;
+let loadPending = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
-let shown: number | null = null;
+let shown: PreviewGeometry | null = null;
+
+export type { ClipGeometry };
+export interface PreviewGeometry {
+  frame: number;
+  /** In paint order, with the exact transforms the worker drew. */
+  clips: readonly ClipGeometry[];
+}
+
+const geometryListeners = new Set<() => void>();
+function setShown(next: PreviewGeometry | null): void {
+  if (shown === next) return;
+  shown = next;
+  notifyAll(geometryListeners, "preview geometry");
+}
+function subscribeGeometry(l: () => void): () => void {
+  geometryListeners.add(l);
+  return () => geometryListeners.delete(l);
+}
+export function getPreviewGeometry(): PreviewGeometry | null {
+  return shown;
+}
+export function usePreviewGeometry(): PreviewGeometry | null {
+  return useSyncExternalStore(subscribeGeometry, getPreviewGeometry);
+}
+
 /**
  * The frame whose request last failed: it is not asked for again until the project changes, but
  * any other frame is (one bad frame never stops playback).
@@ -103,11 +132,14 @@ function drawnOf(load: LoadPayload): LoadPayload {
  * current frame. Returns a function that takes it back.
  */
 export function attachCanvas(c: HTMLCanvasElement): () => void {
-  canvas = c;
-  shown = null;
+  const ctx = c.getContext("bitmaprenderer");
+  canvas = ctx ? { element: c, ctx } : undefined;
+  setShown(null);
   pump();
   return () => {
-    if (canvas === c) canvas = undefined;
+    if (canvas?.element !== c) return;
+    canvas = undefined;
+    setShown(null);
   };
 }
 
@@ -116,12 +148,16 @@ export function startPlayback(): () => void {
   if (running) return () => {};
   running = true;
   const off = useStore.subscribe(sync);
+  const offGesture = subscribeGesture(() => {
+    if (inFlight === "gesture") inFlight = "frame";
+  });
   // Solo and the play range can change without a store update.
   const offSettings = subscribeSettings(() => sync(store(), store()));
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
   return () => {
     off();
     offSettings();
+    offGesture();
     running = false;
     cancelAnimationFrame(raf);
     raf = 0;
@@ -129,8 +165,9 @@ export function startPlayback(): () => void {
     worker = undefined;
     loaded = undefined;
     drawn = undefined;
-    inFlight = false;
-    shown = null;
+    loadPending = false;
+    inFlight = null;
+    setShown(null);
     clockFrame = null;
     failedFrame = null;
     if (ui.full) void setPreviewFull(false);
@@ -140,39 +177,37 @@ export function startPlayback(): () => void {
 
 function sync(s: StoreState, prev: StoreState): void {
   const load = s.project?.load;
+  const previousSolo = soloCache?.solo;
   const view = load && !load.readOnly ? drawnOf(load) : load;
   if (load !== loaded || view !== drawn) {
+    // showDocument replaces only the project. A file reload or solo change breaks the drag's
+    // continuity even when the selected clip and frame number stay the same.
+    if (
+      inFlight === "gesture" &&
+      (s.project?.dir !== prev.project?.dir ||
+        load?.assets !== loaded?.assets ||
+        load?.componentCode !== loaded?.componentCode ||
+        previousSolo !== soloCache?.solo)
+    ) {
+      inFlight = "frame";
+    }
     loaded = load;
     drawn = view;
     failedFrame = null;
-    shown = null;
+    setShown(null);
     if (!load || load.readOnly) {
       // no project, or one from a newer Kinetic: nothing to draw. The worker never sees a newer
       // project, so the Preview's read-only notice is the one place that says why.
       worker?.dispose();
       worker = undefined;
-      inFlight = false;
+      inFlight = null;
+      loadPending = false;
       setUi({ error: null });
       if (load) clearCanvas();
       else if (ui.full) void setPreviewFull(false);
     } else {
       worker ??= new PreviewWorker();
-      const w = worker;
-      const dir = s.project?.dir ?? "";
-      w.load(view ?? load).then(
-        // Schema, props and asset-decoding problems are found only here: into Live Checks.
-        (r) => {
-          if (w !== worker || loaded !== load || drawn !== view) return;
-          store().setWorkerProblems(load, r.problems);
-          publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
-        },
-        (e: unknown) => {
-          if (w !== worker || loaded !== load || drawn !== view) return;
-          store().settleChecks(load);
-          setUi({ error: messageOf(e), errorFrame: null });
-          publishComponents(dir, null);
-        },
-      );
+      loadPending = true;
     }
   }
 
@@ -254,28 +289,61 @@ function tick(): void {
   if (ended) store().pause();
 }
 
+function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): void {
+  const dir = store().project?.dir ?? "";
+  w.load(view).then(
+    // Schema, props and asset-decoding problems are found only here: into Live Checks.
+    (r) => {
+      if (w !== worker || loaded !== load || drawn !== view) return;
+      store().setWorkerProblems(load, r.problems);
+      publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
+    },
+    (e: unknown) => {
+      if (w !== worker || loaded !== load || drawn !== view) return;
+      store().settleChecks(load);
+      setUi({ error: messageOf(e), errorFrame: null });
+      publishComponents(dir, null);
+    },
+  );
+}
+
 /** Asks the worker for the store's frame when nothing is in flight and the canvas is behind. */
 function pump(): void {
   const w = worker;
-  if (!w || !loaded || inFlight || !canvas) return;
+  if (!w || !loaded || !drawn) return;
+  // Only the latest move needs loading when the current gesture frame finishes. Other loads
+  // still reach the worker immediately, including code changes that can rescue a frozen draw.
+  if (loadPending && inFlight !== "gesture") {
+    loadPending = false;
+    loadWorker(w, loaded, drawn);
+  }
+  if (inFlight || !canvas) return;
   const want = store().playback.frame;
-  if (want === shown || want === failedFrame) return;
-  inFlight = true;
-  const asked = { gen: anchor.gen, raw: clockRaw() };
+  if (want === shown?.frame || want === failedFrame) return;
+  inFlight = gestureInProgress() ? "gesture" : "frame";
+  const asked = { view: drawn, gen: anchor.gen, raw: clockRaw() };
   w.frame(want).then(
-    ({ bitmap, clipErrors }) => {
-      inFlight = false;
+    ({ bitmap, clips, clipErrors }) => {
       if (w !== worker) {
         bitmap.close();
         return;
       }
-      present(bitmap, want);
+      const interim = inFlight === "gesture" && want === store().playback.frame;
+      inFlight = null;
+      if (asked.view !== drawn) {
+        // Keep a continuous drag moving, but never expose obsolete handles or clip errors.
+        if (interim) present(bitmap, want, null);
+        else bitmap.close();
+        pump();
+        return;
+      }
+      failedFrame = null;
+      present(bitmap, want, clips);
       const errs = JSON.stringify(clipErrors);
       if (errs !== lastClipErrors) {
         lastClipErrors = errs;
         store().setClipErrors(clipErrors);
       }
-      failedFrame = null;
       setUi({ error: null });
       const s = store();
       const raw = clockRaw();
@@ -290,11 +358,12 @@ function pump(): void {
       pump();
     },
     (e: unknown) => {
-      inFlight = false;
       if (w !== worker) return;
-      if (!isSuperseded(e)) {
+      inFlight = null;
+      if (asked.view === drawn && !isSuperseded(e)) {
         // Show it and move on: the next frame is asked for as usual.
         failedFrame = want;
+        setShown(null);
         setUi({ error: messageOf(e), errorFrame: want });
       }
       pump();
@@ -302,27 +371,25 @@ function pump(): void {
   );
 }
 
-function present(bitmap: ImageBitmap, frame: number): void {
-  const c = canvas;
-  if (!c) {
+function present(bitmap: ImageBitmap, frame: number, clips: readonly ClipGeometry[] | null): void {
+  if (!canvas) {
     bitmap.close();
     return;
   }
+  const { element: c, ctx } = canvas;
   if (c.width !== bitmap.width) c.width = bitmap.width;
   if (c.height !== bitmap.height) c.height = bitmap.height;
-  const ctx = c.getContext("bitmaprenderer");
-  if (ctx) ctx.transferFromImageBitmap(bitmap);
+  ctx.transferFromImageBitmap(bitmap);
   bitmap.close(); // already handed to the canvas; closing frees nothing twice
-  shown = frame;
   c.dataset.shown = String(frame);
+  setShown(clips ? { frame, clips } : null);
 }
 
 /** Empties the picture (an earlier project's frame must not stay on screen). */
 function clearCanvas(): void {
-  const c = canvas;
-  if (!c) return;
-  c.getContext("bitmaprenderer")?.transferFromImageBitmap(null);
-  delete c.dataset.shown;
+  if (!canvas) return;
+  canvas.ctx.transferFromImageBitmap(null);
+  delete canvas.element.dataset.shown;
 }
 
 function messageOf(e: unknown): string {

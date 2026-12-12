@@ -26,6 +26,7 @@ import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
 import { editPoint } from "./model/edit-points.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
+import { moveKeys, resolveKeyEdit } from "./model/key-edits.js";
 import type { ClipBox } from "./model/model.js";
 import { rippleDeleteCalls, rippleTrimCalls } from "./model/ripple.js";
 import { type SelectedEdit, selectedEdit } from "./selected-edit.js";
@@ -62,7 +63,23 @@ function def(
 
 export function registerTimelineCommands(): () => void {
   const q = 0.25;
-  const defs = [
+  const defs: Command[] = [
+    {
+      id: "timeline.keyMenu",
+      category: "Edit",
+      menu: false,
+      opens: true,
+      needsProject: true,
+      needsPanel: "timeline",
+      get title() {
+        return t("command.timeline.keyMenu");
+      },
+      get does() {
+        return t("command.timeline.keyMenu.does");
+      },
+      when: () => useStore.getState().selection.keyframes.length > 0,
+      run: () => timelineViewport()?.keyMenu?.(),
+    },
     def(
       "timeline.zoomIn",
       "Alt+=",
@@ -191,12 +208,25 @@ function editPointCommand(id: string, shortcut: string, dir: 1 | -1): Command {
 
 /** Repeated nudges of the same clips join one entry (the history's `merge`). */
 const NUDGE_MERGE = "timeline.nudge:";
-const sameClips = (clips: readonly ClipBox[]) => NUDGE_MERGE + ids(clips).sort().join();
+const selectedKeys = () => useStore.getState().selection.keyframes;
+function nudgeMerge(clips: readonly ClipBox[]): string {
+  const keys = selectedKeys();
+  return keys.length
+    ? `timeline.keyNudge:${JSON.stringify([...keys].sort())}`
+    : NUDGE_MERGE + ids(clips).sort().join();
+}
 
-/** The selection moved by `by` frames as one `moveClips` (`nudgeCall`), one clip or several. */
+/** Selected keys take precedence over their clips, even with no selected clip.
+    An unresolvable key selection must never move its clips instead. */
 const nudge =
   (by: number): SelectedEdit["calls"] =>
   (clips, m) => {
+    const keys = selectedKeys();
+    const key = keys.at(-1);
+    if (key !== undefined) {
+      const edit = resolveKeyEdit(m, useStore.getState().project?.load.project, key, keys);
+      return edit ? moveKeys(edit, edit.pressed.key.frame + by).calls : [];
+    }
     const [first, ...rest] = ids(clips);
     return first === undefined ? [] : [nudgeCall(m, first, by, rest)];
   };
@@ -216,7 +246,12 @@ const toTrack =
  * drag). In the menu they are a group of their own, apart from Undo and Redo.
  */
 function editCommands(): Command[] {
-  const held = { repeat: true, menu: false, merge: sameClips } as const;
+  const held = {
+    repeat: true,
+    menu: false,
+    merge: nudgeMerge,
+    when: (clips: readonly ClipBox[]) => clips.length > 0 || selectedKeys().length > 0,
+  } as const;
   return [
     selectedEdit({
       id: "clip.split",

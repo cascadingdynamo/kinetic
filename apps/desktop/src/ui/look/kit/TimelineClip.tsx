@@ -23,11 +23,16 @@
  * accessible name.
  */
 import { type CSSProperties, memo } from "react";
-import { KeyframeIcon, LinkIcon } from "../icons.js";
+import { listText, t } from "../../../shared/strings/index.js";
+import { KeyframeIcon, type KeyframeShape, LinkIcon } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { KEY_ROW_HEIGHT } from "./timeline-geometry.js";
 
 export interface TimelineClipKey {
+  readonly id: string;
+  readonly shape: KeyframeShape;
+  readonly selected: boolean;
   readonly frame: number;
   /** From the clip's left edge, in pixels. */
   readonly x: number;
@@ -63,6 +68,8 @@ export interface TimelineClipProps {
   /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
   tint?: string | undefined;
   keys: readonly TimelineClipKey[];
+  keyRowNames?: readonly Text<"tooltip">[] | undefined;
+  keyRows?: readonly (readonly TimelineClipKey[])[];
   /** The frame of the key the playhead is on, if it is on one (its diamond is filled). */
   now?: number | null;
   /** The keyboard chose it (Enter or Space on the focused clip): its id and the keys held. Keep
@@ -82,6 +89,8 @@ export const TimelineClip = memo(function TimelineClip({
   enabled,
   tint,
   keys,
+  keyRows,
+  keyRowNames,
   now = null,
   onSelect,
   grouped = false,
@@ -111,6 +120,12 @@ export const TimelineClip = memo(function TimelineClip({
           className="k-tlclip-body"
           aria-label={label}
           aria-pressed={selected}
+          aria-description={
+            keys.length || keyRowNames?.length
+              ? listText([t("timeline.key.step"), ...(keyRowNames ?? [])])
+              : undefined
+          }
+          aria-keyshortcuts={keys.length ? "ArrowUp ArrowDown Shift+F10" : undefined}
           onClick={(e) => {
             // a press is the lanes' (it hit-tests); only the keyboard's click (no pointer) is ours
             if (e.detail === 0) onSelect(id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
@@ -125,26 +140,43 @@ export const TimelineClip = memo(function TimelineClip({
           {wave && <Wave heights={wave.heights} span={wave.span} />}
           {keys.length > 0 && (
             <span className="k-tlclip-keys" aria-hidden="true">
-              {keys.map((k) => (
-                <span
-                  key={k.frame}
-                  className={k.frame === now ? "k-tlclip-key k-tlclip-key--now" : "k-tlclip-key"}
-                  style={{ "--k-tlclip-key-x": k.x } as CSSProperties}
-                >
-                  <KeyframeIcon
-                    size="xs"
-                    shape="linear"
-                    mark={k.frame === now ? "on-key" : "off"}
-                  />
-                </span>
-              ))}
+              <Marks keys={keys} now={now} />
             </span>
           )}
         </button>
       </Tooltip>
+      {keyRows && keyRows.length > 0 && (
+        <div
+          className="k-tlclip-rows"
+          aria-hidden="true"
+          style={{ "--k-tlclip-row-height": KEY_ROW_HEIGHT } as CSSProperties}
+        >
+          {keyRows.map((row, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
+            <Tooltip key={i} title={keyRowNames?.[i] ?? name}>
+              <span className="k-tlclip-row" data-key-row={i}>
+                <Marks keys={row} now={now} />
+              </span>
+            </Tooltip>
+          ))}
+        </div>
+      )}
     </div>
   );
 });
+
+function Marks({ keys, now }: { keys: readonly TimelineClipKey[]; now: number | null }) {
+  return keys.map((k) => (
+    <span
+      key={k.id}
+      data-key={k.id}
+      className={`k-tlclip-key${k.frame === now ? " k-tlclip-key--now" : ""}${k.selected ? " k-tlclip-key--selected" : ""}`}
+      style={{ "--k-tlclip-key-x": k.x } as CSSProperties}
+    >
+      <KeyframeIcon size="xs" shape={k.shape} mark={k.frame === now ? "on-key" : "off"} />
+    </span>
+  ));
+}
 
 const n = (v: number) => String(Math.round(v * 1000) / 1000);
 

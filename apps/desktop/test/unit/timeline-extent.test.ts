@@ -120,7 +120,7 @@ describe("a drag of the last clip with the length fitting it", () => {
   /** The frame the drag asks for with the pointer `dx` pixels right of where e was grabbed. */
   function landed(d: Drag, x0: number, dx: number): number {
     const s = dragStep(d, { x: x0 + dx, y }, view, snap);
-    return (s.call?.payload as { from: number } | undefined)?.from ?? Number.NaN;
+    return (s.calls[0]?.payload as { from: number } | undefined)?.from ?? Number.NaN;
   }
 
   it("follows the pointer frame for frame, right into the tail and back left", () => {

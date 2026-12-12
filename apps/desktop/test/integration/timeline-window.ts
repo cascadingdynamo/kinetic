@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, launchApp, OPEN_WAIT_MS } from "./app-harness.js";
+import { dismissCompact } from "./compact-suggestion.js";
 import { removeTestDir } from "./electron-harness.js";
 
 export const STORE = "window.__kineticPreview.store.getState()";
@@ -16,6 +17,7 @@ export const TL = '[data-panel-body="timeline"]';
 
 /** Let startup messages leave the lanes before taking a release screenshot. */
 export async function clearShot(a: AppHarness): Promise<void> {
+  await dismissCompact(a);
   await a.waitFor("!document.querySelector('.k-toast-text')", {
     label: "the lanes unobstructed",
     timeoutMs: 15000,
@@ -71,21 +73,7 @@ export function timelineWindows() {
     });
     await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
     await a.waitFor(`!!document.querySelector('${TL} ${clips ? "[data-clip]" : ".k-tl-body"}')`);
-    // Dock arms the suggestion asynchronously. It can cover the lower lanes on
-    // Windows even when no screenshot is requested. Keep real click hit tests.
-    await a.waitFor("window.__kineticCompactHint?.armed === true");
-    await a.settle();
-    // The Compact suggestion has actions, so it stays until answered. Close only
-    // that suggestion, without changing the layout or hiding a waveform failure.
-    const offer = `[...document.querySelectorAll(".k-toast-actions button")]
-      .find(button => button.textContent === "Use Compact")`;
-    if (await a.ui(`!!${offer}`)) {
-      await a.ui(
-        `${offer}.closest(".k-toast").querySelector('button[aria-label="Close"]').click()`,
-      );
-      await a.waitFor(`!${offer}`, { label: "Compact suggestion dismissed" });
-      await a.settle();
-    }
+    await dismissCompact(a);
     return a;
   };
   return { project, openTimeline };

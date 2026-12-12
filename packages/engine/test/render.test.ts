@@ -78,14 +78,11 @@ describe("renderFrame", () => {
     const { ctx, calls } = fakeCtx();
     const tf = { x: 5, y: 6, rotation: 90, scale: 2, opacity: 0.5, anchorX: 10, anchorY: 20 };
     renderFrame(list(item("a", "Mark", { n: 1 }, tf)), ctx, registry(Mark), assets);
-    const t = ops(calls, "translate", "rotate", "scale", "set:globalAlpha");
+    const t = ops(calls, "transform", "set:globalAlpha");
     expect(t.map((c) => [c.op, ...c.args])).toEqual([
       ["set:globalAlpha", 1],
       ["set:globalAlpha", 0.5],
-      ["translate", 15, 26],
-      ["rotate", Math.PI / 2],
-      ["scale", 2, 2],
-      ["translate", -10, -20],
+      ["transform", expect.closeTo(0), 2, -2, expect.closeTo(0), 55, expect.closeTo(6)],
     ]);
   });
 

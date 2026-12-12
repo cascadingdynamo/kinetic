@@ -2,6 +2,46 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: Panels, the Preview panel, Playback and View commands. Merged with the other areas in ./index.ts. */
 export const preview = {
+  "command.preview.nudgeDown": {
+    text: "Nudge Down in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip down by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeDown.does": {
+    text: "Moves the selected clip down by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeUp": {
+    text: "Nudge Up in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip up by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeUp.does": {
+    text: "Moves the selected clip up by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeRight": {
+    text: "Nudge Right in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip right by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeRight.does": {
+    text: "Moves the selected clip right by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
+  "command.preview.nudgeLeft": {
+    text: "Nudge Left in Preview",
+    slot: "menu",
+    note: "Command to move the selected clip left by one pixel with Preview focused.",
+  },
+  "command.preview.nudgeLeft.does": {
+    text: "Moves the selected clip left by one pixel",
+    slot: "description",
+    note: "Palette action for the Preview position shortcut.",
+  },
   // Panels (panels/builtins.tsx, Placeholder.tsx, PanelErrorBoundary.tsx)
   "panel.preview.title": {
     text: "Preview",
@@ -169,6 +209,16 @@ export const preview = {
     text: "Go to End",
     slot: "menu",
     note: "Command and menu item: goes to the last frame (End). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.keyframe.previous": {
+    text: "Previous Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the previous keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+J).",
+  },
+  "command.keyframe.next": {
+    text: "Next Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the next keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+K).",
   },
   "command.playback.shuttleBack": {
     text: "Play Reverse",

@@ -16,12 +16,13 @@ import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
+import { editValue } from "../../editing/edit-value.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
 import { SectionSwitch } from "../../look/kit/SectionSwitch.js";
-import type { Text } from "../../look/kit/text.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
+import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
 import {
@@ -34,12 +35,14 @@ import {
 } from "./fields.js";
 import { commitCalls } from "./inspector-edit.js";
 import {
+  animatedCount,
   clipTime,
   durationCalls,
   fieldFindings,
   hasKeys,
   mergeKey,
   pathKey,
+  type SectionField,
   type SelectedClip,
   selectedClips,
   shownDecimals,
@@ -48,6 +51,7 @@ import {
   transformValue,
   valueAtFrame,
 } from "./inspector-model.js";
+import { KeyCell } from "./key-cell.js";
 import { indexPath } from "./modifiers-model.js";
 import { ModifiersBody } from "./modifiers-section.js";
 
@@ -91,6 +95,15 @@ function contentOf(c: readonly SelectedClip[]): ApiClipSections["content"] {
 const modifierSectionsOf = (c: SelectedClip): ApiClipSections["modifiers"] =>
   clipSectionsOf(c.clip as Record<string, unknown>, pageComponents(), shownWords).modifiers;
 
+const playhead = () => useStore.getState().playback.frame;
+
+/** A row's value becomes the focused value, on the primary clip (the selection's last). */
+function focusValue(path: readonly string[]): void {
+  const s = getProjectSelection();
+  const clip = s.clips.at(-1);
+  if (clip !== undefined) setProjectSelection({ ...s, focusedValue: { clip, path: [...path] } });
+}
+
 /** What every row reads, from the store. */
 function useRowContext(selection: ProjectSelection): RowContext {
   const doc = useStore((s) => s.project?.load.project) as Doc;
@@ -102,7 +115,8 @@ function useRowContext(selection: ProjectSelection): RowContext {
   const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
     typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
   );
-  return { clips, frame, problems, assets };
+  const length = useStore((s) => s.project?.length ?? 0);
+  return { clips, frame, length, problems, assets, playhead, focus: focusValue };
 }
 
 /** The live selection: a section's own prop is the API's frozen copy, the store's is the same. */
@@ -226,19 +240,27 @@ function TransformSection() {
             name={f.title()}
             unit={f.unit()}
             values={shown}
-            disabled={read.some((r) => r.animated)}
             min={f.min}
             max={f.max}
             step={f.step}
             decimals={shownDecimals(shown, f.step)}
             merge={mergeKey(ids, ["transform", f.key])}
             findings={fieldFindings(ctx.problems, ids, ["transform", f.key])}
-            callsFor={(next) =>
-              ids.map((clip, i) => ({
-                type: "setProp",
-                payload: { clip, path: ["transform", f.key], value: (next[i] ?? 0) / f.factor },
-              }))
+            keys={
+              <KeyCell ctx={ctx} path={["transform", f.key]} interp="number" name={f.title()} />
             }
+            onFocus={() => ctx.focus(["transform", f.key])}
+            callsFor={(next) => {
+              const frame = ctx.playhead();
+              return ctx.clips.flatMap((c, i) =>
+                editValue({
+                  clip: c.clip,
+                  path: ["transform", f.key],
+                  value: (next[i] ?? 0) / f.factor,
+                  frame,
+                }),
+              );
+            }}
           />
         );
       })}
@@ -308,19 +330,14 @@ function ModifiersSection() {
 }
 
 /** A section's header badges: the findings at its values, and how many of them are animated. */
-function badges(
-  s: ProjectSelection,
-  paths: (c: SelectedClip) => { path: string[]; raw: unknown }[],
-): SectionBadges {
+function badges(s: ProjectSelection, paths: (c: SelectedClip) => SectionField[]): SectionBadges {
   const c = clipsNow(s);
   const problems = allProblems(useStore.getState());
   const ids = c.map((x) => x.clip.id);
   const values = c.flatMap(paths);
   const places = new Map(values.map((v) => [pathKey(v.path), v.path]));
   const found = new Set([...places.values()].flatMap((p) => fieldFindings(problems, ids, p)));
-  const animated = new Set(
-    values.filter((v) => valueAtFrame(v.raw, 0, "number").animated).map((v) => pathKey(v.path)),
-  ).size;
+  const animated = animatedCount(values);
   const all = [...found];
   const worst = all.some((p) => p.severity === "error")
     ? "error"
@@ -366,6 +383,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
           badges(s, (x) =>
             TRANSFORM_FIELDS.map((f) => ({
               path: ["transform", f.key],
+              kind: "number" as const,
               raw: memberOf(x.clip.transform, f.key),
             })),
           ),
@@ -385,6 +403,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
           badges(s, (x) =>
             (contentOf([x])[0]?.fields ?? []).map((f) => ({
               path: [...f.path],
+              kind: f.kind,
               raw: memberOf(x.clip.props, f.path[1] ?? ""),
             })),
           ),
@@ -425,7 +444,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
               m.fields.map((f) => {
                 // findings name a modifier by its place in the list
                 const path = indexPath(x.clip, f.path);
-                return { path, raw: path.reduce<unknown>(memberOf, x.clip) };
+                return { path, kind: f.kind, raw: path.reduce<unknown>(memberOf, x.clip) };
               }),
             ),
           ),

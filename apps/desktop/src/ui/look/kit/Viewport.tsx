@@ -348,6 +348,7 @@ export function Viewport({
   className,
   onDoubleClick,
   onPress,
+  focusable,
   placed,
   label,
   children,
@@ -359,6 +360,9 @@ export function Viewport({
   /** A press on the surface, before it can start a pan: calling `preventDefault` keeps it (the
       Timeline's left button selects what it hit). */
   onPress?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** A surface with keyboard commands of its own. Transfer takes focus only
+      from a viewport, leaving controls such as Loop in the keyboard order. */
+  focusable?: boolean | "transfer";
   /** The children are placed through the view by the caller: no layer at the view's offset. */
   placed?: boolean;
   /** The surface's accessible name, as a group (the Timeline's "Clips"). */
@@ -383,9 +387,18 @@ export function Viewport({
       ref={view.bind.ref}
       className={cls}
       data-viewport
+      tabIndex={focusable === "transfer" ? -1 : focusable ? 0 : undefined}
       {...(label ? { role: "group", "aria-label": label } : {})}
       onPointerDown={(e) => {
+        // Leave ordinary clicks to the browser. Focusing before mousedown
+        // gives a pointer click a keyboard ring. Claimed drags cancel native
+        // focus, so transfer panel shortcuts explicitly for those presses.
+        const active = e.currentTarget.ownerDocument.activeElement;
+        const takesFocus =
+          focusable === "transfer" ? active?.closest("[data-viewport]") : focusable;
+        const mayFocus = takesFocus && e.button === 0 && !e.defaultPrevented && !inNoDrag(e);
         onPress?.(e);
+        if (mayFocus && e.defaultPrevented) e.currentTarget.focus({ preventScroll: true });
         view.bind.onPointerDown(e);
       }}
       onPointerMove={view.bind.onPointerMove}

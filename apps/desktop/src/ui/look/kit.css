@@ -560,6 +560,7 @@ textarea {
   flex-direction: column;
   overflow: hidden;
 }
+.k-menu--filter > .k-field,
 .k-menu--filter > .k-searchfield {
   flex: none;
   margin-bottom: var(--k-space-1);
@@ -960,6 +961,19 @@ textarea {
   float: left;
   padding: 0;
   margin-right: var(--k-space-2);
+}
+
+/* Keep related rows full width even when a short row would fit beside the legend. */
+.k-fieldset--stacked {
+  min-inline-size: 0;
+  flex-flow: column nowrap;
+  align-items: stretch;
+}
+.k-fieldset--stacked > legend {
+  float: none;
+  margin: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Fields: TextField, NumberField, Select ---------- */
@@ -1928,6 +1942,31 @@ textarea {
   display: flex;
   translate: -50% 0;
 }
+.k-tlclip-rows {
+  position: absolute;
+  top: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset));
+  left: 0;
+  right: 0;
+  color: var(--k-dim);
+}
+.k-tlclip-rows > .k-tip-anchor,
+.k-tlclip-row {
+  display: block;
+}
+.k-tlclip-row {
+  position: relative;
+  height: calc(var(--k-tlclip-row-height) * var(--k-geom-px));
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow-strip);
+}
+.k-tlclip-row .k-tlclip-key {
+  top: calc((100% - var(--k-icon-xs)) / 2);
+}
+.k-tlclip-key--selected {
+  color: var(--k-accent);
+  outline: var(--k-line-w) solid currentColor;
+  border-radius: var(--k-radius-sm);
+}
 .k-tlclip-key--now {
   color: var(--k-accent);
 }
@@ -2620,18 +2659,20 @@ button.k-status-item:hover {
 
 /* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
 
-/* A narrow container (a docked Inspector at 200% Interface Size: under 31ch, where a name at its
-   least, a box and a badge slot no longer fit on one line) stacks each field's name over its box,
+/* A narrow container (under 42ch, where the Inspector needs room for a name, a box, three
+   keyframe targets and a badge slot) stacks each field's name over its box,
    the box at the start. A fixed width, so a field changes only when its container is resized,
    never while it is edited (review R3). The container is the panel that holds the fields
    (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
-@container (max-width: 31ch) {
+@container (max-width: 42ch) {
   .k-inline-num--field:not(.k-inline-num--compact) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
   }
   .k-inline-num--field:not(.k-inline-num--compact) .k-inline-num-box {
     justify-self: start;
+    /* A stacked box has no name beside it to grow over. Scroll long edits inside the field. */
+    max-width: 100%;
   }
   .k-colorfield > :first-child {
     flex-basis: 100%;

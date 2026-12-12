@@ -865,8 +865,8 @@ export function KitShowcase({
                 selected
                 enabled
                 keys={[
-                  { frame: 0, x: 8 },
-                  { frame: 12, x: 56 },
+                  { id: "start", shape: "linear", selected: false, frame: 0, x: 8 },
+                  { id: "end", shape: "eased", selected: false, frame: 12, x: 56 },
                 ]}
                 now={12}
                 onSelect={() => {}}
@@ -896,7 +896,7 @@ export function KitShowcase({
                 selected={false}
                 enabled
                 tint="teal"
-                keys={[{ frame: 4, x: 40 }]}
+                keys={[{ id: "lower", shape: "linear", selected: false, frame: 4, x: 40 }]}
                 onSelect={() => {}}
               />
               <TimelineClip

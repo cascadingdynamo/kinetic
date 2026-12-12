@@ -46,6 +46,7 @@ export function fakeCtx(): {
     "translate",
     "rotate",
     "scale",
+    "transform",
     "setTransform",
     "fillRect",
     "clearRect",

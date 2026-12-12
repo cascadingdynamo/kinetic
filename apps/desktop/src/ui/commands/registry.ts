@@ -9,7 +9,7 @@ import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
-import { focusedByKeyboard } from "../look/kit/focus-modality.js";
+import { focusedByKeyboard, insideMenu } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
 import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
@@ -63,6 +63,9 @@ export interface Command {
    * `apps/desktop/src/ui/values/`).
    */
   needsPanel?: string;
+  /** The shortcut applies only inside this command's needsPanel. It takes precedence over
+      the global binding even when the panel command is unavailable. */
+  panelShortcut?: true;
   /**
    * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
    * inert behind the start screen). With no project open it can't run and its key does nothing;
@@ -392,6 +395,7 @@ function bindPanel(c: Command): () => void {
 function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
+  if (c.panelShortcut && !c.needsPanel) throw new Error(`Panel shortcut "${c.id}" needs a panel`);
   const keys: string[] = [];
   const taken: { key: string; holder: Command; all: boolean }[] = [];
   for (const shortcut of [
@@ -406,6 +410,8 @@ function register(c: Command, yields: boolean): () => void {
       throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${c.id}"`);
     for (const holder of byShortcut.get(key) ?? []) {
       if (!keyScopesMeet(holder, key, c)) continue;
+      // Only built-ins may share a key this way. Extensions still yield to built-ins.
+      if (!yields && !yielding.has(holder) && shortcutPanel(holder) !== shortcutPanel(c)) continue;
       if (!(!opts.yields && yielding.has(holder)))
         throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
       // a built-in takes the key only where it runs (review F6)
@@ -746,17 +752,34 @@ export function getCommandsVersion(): number {
   return version;
 }
 
+function shortcutPanel(c: Command): string | undefined {
+  return c.panelShortcut ? c.needsPanel : undefined;
+}
+
 /** The command a key press runs in the window `windowKey` (the current one unless named). */
 export function matchShortcut(
   e: KeyboardEvent,
   windowKey: string = currentWindowKey(),
 ): Command | undefined {
   const s = eventToShortcut(e);
-  const c =
-    s === undefined
-      ? undefined
-      : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey));
-  return c && isAvailable(c, windowKey) ? c : undefined;
+  if (s === undefined) return undefined;
+  const bindings = byShortcut.get(s);
+  if (!bindings) return undefined;
+  let global: Command | undefined;
+  for (const c of bindings) {
+    if (!runsInWindow(c, windowKey) || !holdsKeyIn(c, s, windowKey)) continue;
+    if (!c.panelShortcut) {
+      global = c;
+      continue;
+    }
+    // The tab strip owns its own navigation. Only focus within the panel body counts.
+    // A pointer press can leave a transport button focused after returning
+    // to the lanes. It no longer owns the panel's keyboard shortcuts.
+    if (isControl(e.target) && !focusedByKeyboard(e.target)) continue;
+    const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
+    if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
+  }
+  return global && isAvailable(global, windowKey) ? global : undefined;
 }
 
 /** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */
@@ -907,6 +930,7 @@ function insideDialog(t: unknown): boolean {
  *   native range or select keeps its arrows and paging keys, a focused vertical scroll region
  *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
  *   type-ahead letters.
+ * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -932,6 +956,15 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
       // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
       if (boundElsewhere(e, windowKey)) e.preventDefault();
+      return;
+    }
+    // Menu and MenuBar have already handled navigation, removals and typing.
+    // An unused Delete or arrow must not act on the project behind them.
+    // Preserve native button activation even after pointer focus.
+    // Layout shortcuts intentionally close a chooser whose measured boxes have changed.
+    const changesLayout = c.category === "Layout" && (e.ctrlKey || e.metaKey);
+    if (insideMenu(e.target) && !changesLayout) {
+      if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }
     e.preventDefault();
