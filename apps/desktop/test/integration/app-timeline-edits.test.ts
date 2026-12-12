@@ -30,9 +30,10 @@ import {
   slowWritesMs,
   typeText,
 } from "./app-harness.js";
+import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
-import { clearShot } from "./timeline-window.js";
+import { clearShot, STORE, TL } from "./timeline-window.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -41,13 +42,11 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
-const STORE = "window.__kineticPreview.store.getState()";
 /** Set it to also save the drag past the end (before, during, after) there, for a look pass. */
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const ENTRIES = "window.__kineticTest.history.entries().length";
 /** The bad toasts' text (a write that failed): the layout hint's toast may show beside them. */
 const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
-const TL = '[data-panel-body="timeline"]';
 const DOC = `${STORE}.project.load.project`;
 
 const rect = (id: string, from: number, duration: number) => ({
@@ -69,13 +68,14 @@ const EDITS = timelineProject([
 /** The project folder the last open() made (for an outside save). */
 let projectDir = "";
 
-async function open(doc = EDITS): Promise<AppHarness> {
+async function open(doc = EDITS, size?: [number, number]): Promise<AppHarness> {
   const dir = copyExample();
   projectDir = dir;
   dirs.push(dirname(dir));
   writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
-  const a = await launchApp({ size: [1280, 800], folder: dir });
+  const a = await launchApp({ size: size ?? [1280, 800], folder: dir });
   apps.push(a);
+  if (size) await verifyEditingSize(a, size);
   await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
     timeout: OPEN_WAIT_MS,
   });
@@ -144,17 +144,30 @@ async function undo(a: AppHarness, boundMs?: number): Promise<void> {
 }
 
 describe("Timeline edits", () => {
-  it("drags a clip along its lane as one entry: one Undo puts it back", async () => {
-    const a = await open();
-    const d = await box(a, `${TL} [data-clip="d"]`);
-    const k = await ppf(a);
-    const c: [number, number] = [d.x + d.w / 2, d.y + d.h / 2];
-    await drag(a, c, [c[0] + 20 * k, c[1]]);
-    await a.waitFor(`${DOC}.tracks[1].clips[0].from !== 40`);
-    expect(Math.abs((await clipOf(a, 1, 0)).from - 60)).toBeLessThanOrEqual(1);
-    await undo(a);
-    await a.waitFor(`${DOC}.tracks[1].clips[0].from === 40`);
-  });
+  it.each(editingSizes)(
+    "M3 acceptance $title drags a clip along its lane as one entry and Undo restores the file bytes",
+    async ({ size }) => {
+      const a = await open(EDITS, size);
+      const file = join(projectDir, "project.json");
+      await a.whenSettled();
+      const before = readFileSync(file);
+      const count = Number(await a.ui(ENTRIES));
+      const d = await box(a, `${TL} [data-clip="d"]`);
+      const k = await ppf(a);
+      const c: [number, number] = [d.x + d.w / 2, d.y + d.h / 2];
+      await drag(a, c, [c[0] + 20 * k, c[1]]);
+      await a.waitFor(`${DOC}.tracks[1].clips[0].from !== 40`);
+      const moved = (await clipOf(a, 1, 0)).from;
+      expect(Math.abs(moved - 60)).toBeLessThanOrEqual(1);
+      await a.whenSettled();
+      expect(await a.ui(ENTRIES)).toBe(count + 1);
+      expect(JSON.parse(readFileSync(file, "utf8")).tracks[1].clips[0].from).toBe(moved);
+      await undo(a);
+      await a.waitFor(`${DOC}.tracks[1].clips[0].from === 40`);
+      await a.whenSettled();
+      expect(readFileSync(file).equals(before)).toBe(true);
+    },
+  );
 
   it("shows an outline under the pointer over a taken spot, and lands at the nearest free one", async () => {
     const a = await open();

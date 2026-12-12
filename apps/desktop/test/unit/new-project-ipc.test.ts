@@ -325,11 +325,28 @@ describe("project:create while the app ends", () => {
     const { creates, release, atGate } = slowBridge();
     const made = call("project:create", req());
     await atGate;
-    expect(builds()).toHaveLength(1);
-    // the stuck create is waited for only as long as the bound
-    await creates.settle({ io: REAL_IO, waitMs: 10, removeMs: 100, log });
-    expect(builds()).toEqual([]);
-    release();
+    // The shutdown deadline can expire while the disk is still working (#374).
+    // Hold removal until it expires, then observe the actual directory removal
+    // before the stuck writer can do its own cleanup.
+    const allowRemoval = Promise.withResolvers<void>();
+    const removed = Promise.withResolvers<void>();
+    const io = ioOf({
+      async rmdir(path) {
+        await allowRemoval.promise;
+        await REAL_IO.rmdir(path);
+        removed.resolve();
+      },
+    });
+    try {
+      expect(builds()).toHaveLength(1);
+      await creates.settle({ io, waitMs: 10, removeMs: 100, log });
+      allowRemoval.resolve();
+      await removed.promise;
+      expect(builds()).toEqual([]);
+    } finally {
+      allowRemoval.resolve();
+      release();
+    }
     expect(await made).toMatchObject({ ok: false });
     expect(builds()).toEqual([]);
     expect(readdirSync(parent())).toEqual([]);

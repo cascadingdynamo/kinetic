@@ -31,8 +31,10 @@ import {
   typeText,
   type WindowDriver,
 } from "./app-harness.js";
+import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { previewCanvas, previewPixel } from "./preview-pixel.js";
 
 // The slow-disk lane delays each file step. A code change checks the path and hash,
 // writes, then reloads the file. A merge can also retry a refused write.
@@ -156,6 +158,14 @@ const shoot = async (s: WindowDriver, name: string) => {
   if (SHOTS) writeFileSync(join(SHOTS, `${name}.png`), await s.capture());
 };
 
+async function undoFromTab(s: WindowDriver) {
+  // the keyboard on the active tab: Ctrl+Z is the shared history's
+  await s.ui(
+    `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
+  );
+  press(s, "z", ["control"]);
+}
+
 describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => {
   let app: AppHarness;
   let proj: string;
@@ -243,11 +253,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     );
     const mid = (await s.ui(HEAD)) as number;
     const after = (await s.ui(`${DOC}.slice(${mid})`)) as string;
-    // the keyboard on the active tab: Ctrl+Z is the shared history's
-    await s.ui(
-      `(document.querySelector("[data-code-editor] [role=tab][aria-selected=true]").focus(), 0)`,
-    );
-    press(s, "z", ["control"]);
+    await undoFromTab(s);
     await s.waitFor(`!${DOC}.startsWith("zz")`, fileWait("the undone text shown", 2));
     // the same text after the cursor: it kept its place (the undo may take more than the zz:
     // saves of one file within 10 s join one entry)
@@ -582,6 +588,74 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
   });
 });
 
+function paintTitle(proj: string): string {
+  const file = join(proj, TITLE);
+  // Keep the example's props and bounds. A different colour on frame 1 distinguishes
+  // rendering the last build from leaving a frozen picture on the canvas.
+  const source = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+  const draw = source.indexOf("  draw(ctx, props, time, h) {");
+  expect(draw).toBeGreaterThan(0);
+  const original = `function paint(ctx, props, time) {
+//throw new Error("title paint failed");
+  ctx.fillStyle = time.clipFrame === 0 ? "#ff0000" : "#00ff00";
+  ctx.fillRect(0, 0, time.width, time.height);
+}
+${source.slice(0, draw)}  draw: paint,
+});
+`;
+  writeFileSync(file, original);
+  return original;
+}
+
+describe.skipIf(!realExtraWindows())("Code Editor rendering", () => {
+  it.each(editingSizes)(
+    "M3 acceptance $title: a saved code edit redraws Preview and Undo restores pixels and bytes",
+    fileTest(3),
+    async ({ size }) => {
+      const proj = project([]);
+      const original = paintTitle(proj);
+      const app = await launchApp({ size, folder: proj });
+      try {
+        await verifyEditingSize(app, size);
+        const pixel = previewPixel(0, 0);
+        const red = `${previewCanvas}?.dataset.shown === "0" && ${pixel}.join() === "255,0,0,255"`;
+        await app.waitFor(red, { label: "the original title is red" });
+        const s = await openEditor(app);
+        const at = original.indexOf("#ff0000") + 1;
+        expect(at).toBeGreaterThan(0);
+        await s.ui(
+          `(${VIEW}.dispatch({selection:{anchor:${at},head:${at + 6}}}), ${VIEW}.focus(), 0)`,
+        );
+        typeText(s, "0000ff");
+        // Step over the closing quote. Space must type in CodeMirror and leave Preview paused.
+        press(s, "Right");
+        press(s, "Space");
+        const changed = original.replace('"#ff0000"', '"#0000ff" ');
+        await saved(s);
+        expect(await s.ui(DOC)).toBe(changed);
+        expect(await app.ui("window.__kineticPreview.store.getState().playback")).toMatchObject({
+          playing: false,
+          frame: 0,
+        });
+        expect(await settledText(app, proj, TITLE)).toBe(changed);
+        await app.waitFor(
+          `${previewCanvas}?.dataset.shown === "0" && ${pixel}.join() === "0,0,255,255"`,
+          fileWait("the compiled title is blue"),
+        );
+        await undoFromTab(s);
+        await s.waitFor(
+          `${DOC} === ${JSON.stringify(original)}`,
+          fileWait("Undo restores the code", 2),
+        );
+        expect(await settledText(app, proj, TITLE)).toBe(original);
+        await app.waitFor(red, fileWait("Undo restores the red title"));
+      } finally {
+        await app.quit();
+      }
+    },
+  );
+});
+
 describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
   let app: AppHarness;
   afterAll(async () => {
@@ -592,21 +666,7 @@ describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
   let proj: string;
   beforeAll(() => {
     proj = project([]);
-    const file = join(proj, TITLE);
-    // Keep the example's props and bounds. A different colour on frame 1 distinguishes
-    // rendering the last build from leaving a frozen picture on the canvas.
-    const source = readFileSync(file, "utf8");
-    const draw = source.indexOf("  draw(ctx, props, time, h) {");
-    expect(draw).toBeGreaterThan(0);
-    original = `function paint(ctx, props, time) {
-//throw new Error("title paint failed");
-  ctx.fillStyle = time.clipFrame === 0 ? "#ff0000" : "#00ff00";
-  ctx.fillRect(0, 0, time.width, time.height);
-}
-${source.slice(0, draw)}  draw: paint,
-});
-`;
-    writeFileSync(file, original);
+    original = paintTitle(proj);
   });
 
   it(
@@ -615,12 +675,8 @@ ${source.slice(0, draw)}  draw: paint,
     async () => {
       app = await launchApp({ size: [1280, 800], folder: proj });
       const store = "window.__kineticPreview.store.getState()";
-      const canvas = 'document.querySelector("[data-preview-canvas]")';
-      const pixel = `(() => {
-      const ctx = document.createElement("canvas").getContext("2d");
-      ctx.drawImage(${canvas}, 0, 0, 1, 1, 0, 0, 1, 1);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    })()`;
+      const canvas = previewCanvas;
+      const pixel = previewPixel(0, 0);
       await app.waitFor(`${canvas}?.dataset.shown === "0"`, { label: "title drawn" });
       expect(await app.ui(pixel)).toEqual([255, 0, 0, 255]);
       await run(app, "window.show.code");

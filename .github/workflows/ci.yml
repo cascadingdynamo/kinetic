@@ -35,7 +35,7 @@ jobs:
     # Launches Electron (sandbox on) under a virtual X display and runs the integration tests.
     # Golden frames are compared only against test/golden/linux-ci; until that exists they are
     # skipped and logged (the references in test/golden/linux come from the owner's machine).
-    # The other entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
+    # Four entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
     # file step (read, write, rename, delete, listing) wait 400 ms, so a test that races real disk
     # work fails here on every pull request, not only on the Windows runner. Test builds only: a
     # packaged app ignores it. That run takes about 70 minutes of file time, so it is split in four
@@ -44,8 +44,9 @@ jobs:
     # left one shard at 1779 s of a 1800 s timeout (issue #179). Every launch in a shard checks
     # that the app really slows its disk (slowDiskMismatch in app-harness.ts). A guard step
     # warns above 75% of the timeout and fails above 90%, so drift shows before a shard is
-    # cancelled. All five run on every pull request, and a merge waits for every check to be green.
-    name: integration${{ matrix.slow_io && format(' (slow disk {0}/4)', matrix.shard) || '' }}
+    # cancelled. The oldest supported Ubuntu runs just the editing acceptance cases, at both
+    # viewport sizes. Windows and Ubuntu 24.04 run them as part of their full suites.
+    name: integration${{ matrix.slow_io && format(' (slow disk {0}/4)', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,7 +61,9 @@ jobs:
             shard: "3"
           - slow_io: "400"
             shard: "4"
-    runs-on: ubuntu-24.04
+          - editing: true
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       CI: "true"
@@ -79,10 +82,15 @@ jobs:
       - name: Install a virtual display and Electron's system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgbm1 libnss3 libasound2t64 libgtk-3-0t64 libxss1
+          if [[ "${{ matrix.os }}" == "ubuntu-22.04" ]]; then
+            sudo apt-get install -y xvfb libgbm1 libnss3 libasound2 libgtk-3-0 libxss1
+          else
+            sudo apt-get install -y xvfb libgbm1 libnss3 libasound2t64 libgtk-3-0t64 libxss1
+          fi
       # Ubuntu 24.04 blocks unprivileged user namespaces, which Chromium's sandbox needs.
       # Allow them instead of running Electron with --no-sandbox, so the tested setup is the shipped one.
       - name: Allow Electron's sandbox
+        if: ${{ !matrix.editing }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci
       # The script starts Xvfb itself (XVFB_SERVER_ARGS in scripts/test-integration.mjs, with
@@ -97,7 +105,13 @@ jobs:
           # a slow-disk shard also writes its per-file times: the input to refreshing the list
           # (npm run test:integration:durations -- --run <run id>)
           REPORT: ${{ matrix.shard && '--reporter=default --reporter=json --outputFile.json=integration-timing.json' || '' }}
-        run: npm run test:integration -- --silent=false $SHARD $REPORT
+        run: |
+          if [[ "${{ matrix.editing }}" == "true" ]]; then
+            files=$(git grep -l 'M3 acceptance' -- 'apps/desktop/test/integration/*.test.ts')
+            npm run test:integration -- $files -t "M3 acceptance"
+          else
+            npm run test:integration -- --silent=false $SHARD $REPORT
+          fi
       # Fails a shard that used over 90% of its timeout, warns above 75%. Runs after a failed test
       # run too (not when the job was cancelled, as it would be at the timeout itself).
       - name: Check the shard's time against the job timeout
@@ -114,7 +128,7 @@ jobs:
           retention-days: 14
       # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !matrix.editing && !cancelled() }}
         with:
           name: kit-snapshots${{ matrix.slow_io && format('-slow-io-{0}', matrix.shard) || '' }}
           path: apps/desktop/test/kit-snapshots/out/
