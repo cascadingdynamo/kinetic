@@ -389,7 +389,7 @@ describe("the window registry", () => {
     await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
       timeout: INPUT_WAIT_MS,
     });
-    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    await app.waitFor(`${W}.keys().length === 0`, { label: "page registry empty" });
     expect(await app.allWindows()).toBe(1);
   });
 
@@ -399,8 +399,8 @@ describe("the window registry", () => {
     await app.ui(`${W}.open("test.solo")`);
     await app.win("test.solo").destroy();
     expect(await app.windows()).toEqual([]);
-    // no pagehide reached the page: main told it (its `closed` flag may still read false)
-    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    // Main has closed the window, but windows:closed can reach the page after this eval.
+    await app.waitFor(`${W}.keys().length === 0`, { label: "page registry empty" });
     expect(await app.ui(`${W}.open("test.solo")`)).toBe("test.solo");
     expect(await app.windows()).toEqual(["test.solo"]);
     expect(await app.win("test.solo").ui("document.title")).toBe("Solo window");
@@ -416,7 +416,7 @@ describe("the window registry", () => {
     await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
       timeout: INPUT_WAIT_MS,
     });
-    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    await app.waitFor(`${W}.keys().length === 0`, { label: "page registry empty" });
     expect(await app.ui(`${W}.closeRequests.length`)).toBe(0);
   });
 

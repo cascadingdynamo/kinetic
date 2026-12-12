@@ -489,8 +489,12 @@ export default defineComponent({
     // clip (frames 20 on): with loop on, playback may have wrapped to the empty frames 0 to 19.
     const px = await a.ui(`new Promise((done) => {
       const src = document.querySelector('[data-preview-canvas]');
+      const until = performance.now() + ${INPUT_WAIT_MS};
       const read = () => {
-        if (Number(src.dataset.shown) < 20) return requestAnimationFrame(read);
+        if (Number(src.dataset.shown) < 20) {
+          if (performance.now() >= until) return done(null);
+          return requestAnimationFrame(read);
+        }
         const c = document.createElement('canvas');
         c.width = src.width; c.height = src.height;
         const g = c.getContext('2d');
@@ -498,7 +502,9 @@ export default defineComponent({
         done(Array.from(g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data));
       };
       read(); })`);
-    expect(px).toEqual([255, 45, 85, 255]);
+    expect(px, "the canvas reached frame 20 and drew the red placeholder").toEqual([
+      255, 45, 85, 255,
+    ]);
     expect(
       await a.ui("!!document.querySelector('[data-check-group=spin] [data-check=timed-out]')"),
     ).toBe(true);
