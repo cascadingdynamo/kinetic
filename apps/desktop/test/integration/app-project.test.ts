@@ -154,6 +154,13 @@ describe("a project that won't open, with the start screen up", () => {
   const row = "document.querySelector('.k-start-recent-item')";
   const recovery = "document.querySelector('[data-recent-recovery]')";
   const recent = "window.kinetic.state.get().then(s => s.recent)";
+  async function expectRecovered(a: AppHarness, dir: string) {
+    await until(a, `!${START} && !${recovery}`);
+    // Main publishes the open project before it finishes saving the recent list.
+    await a.whenSettled();
+    expect(await a.ui(recent)).toEqual([dir]);
+  }
+
   async function moveRecent(a: AppHarness, dir: string) {
     await until(a, START);
     cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
@@ -204,9 +211,7 @@ describe("a project that won't open, with the start screen up", () => {
     await press(app, "Enter");
     await until(app, `!!${recovery}`);
     await app.ui("document.querySelector('[data-recent-locate]').click(), 0");
-    await until(app, `!${START} && !${recovery}`);
-    await app.settle();
-    expect(await app.ui(recent)).toEqual([moved]);
+    await expectRecovered(app, moved);
   });
 
   it("a returned drive opens on retry and removing the shortcut leaves its files intact", async () => {
@@ -216,11 +221,11 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui(`${row}.click(), 0`);
     await until(app, `!!${recovery}`);
     await app.ui("document.querySelector('[data-recent-locate]').click(), 0");
-    await app.settle();
+    await app.whenSettled();
     expect(await app.ui(recent)).toEqual([dir]);
     await app.moveFolder(`${dir}-renamed`, dir);
     await app.ui("document.querySelector('[data-recent-retry]').click(), 0");
-    await until(app, `!${START} && !${recovery}`);
+    await expectRecovered(app, dir);
     await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await until(app, "!!document.querySelector('[data-remove-recent]')");
     await app.ui("document.querySelector('[data-remove-recent]').click(), 0");
