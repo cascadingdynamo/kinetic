@@ -18,6 +18,7 @@ import {
   type Point,
 } from "./handle-geometry.js";
 import { usePreviewGeometry } from "./playback.js";
+import { samePicture } from "./same-picture.js";
 
 /** A separate layer over the picture. All hit testing stays on the Viewport, including grips
     outside the picture. The Inspector provides the editable keyboard equivalent. */
@@ -99,7 +100,7 @@ export function usePreviewHandles(
         state.playback.playing ||
         state.selection.clips.length !== 1 ||
         state.selection.clips[0] !== target.clipId ||
-        state.project?.load !== before.project?.load
+        !samePicture(before.project, state.project)
       )
         abort.current?.();
     });

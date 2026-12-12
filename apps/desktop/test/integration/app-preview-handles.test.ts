@@ -1,5 +1,5 @@
 /** Preview transforms with real input, measured from the handles drawn over the frame. */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
@@ -55,6 +55,16 @@ async function center(a: AppHarness, kind: string): Promise<Point> {
     const b = document.querySelector('${handle(kind)}').getBoundingClientRect();
     return [Math.round((b.x + b.width / 2) * ${z}), Math.round((b.y + b.height / 2) * ${z})];
   })()`) as Promise<Point>;
+}
+
+async function heldMove() {
+  const { a, dir } = await openCard();
+  const [x, y] = await center(a, "anchor");
+  const to: Point = [x + 25, y + 15];
+  a.press([x, y]);
+  a.moveHeld(to, { steps: 5 });
+  await a.waitFor(`${transform}?.x > 0 && ${transform}?.y > 0`);
+  return { a, file: join(dir, "project.json"), to };
 }
 
 async function oneEdit(a: AppHarness) {
@@ -128,6 +138,40 @@ describe("Preview handles", () => {
     expect(Math.abs(my - y - 25)).toBeLessThanOrEqual(2);
     await undo(a);
     expect(await a.ui(clip)).toEqual(rect);
+  });
+
+  it("keeps a held move through the reload of the same saved bytes", async () => {
+    const { a, file, to } = await heldMove();
+    const preview = await a.ui(transform);
+    // A local preview replaces the document alone. A full watcher reload also
+    // replaces the asset array, even when the project has no imported media.
+    await a.ui(`(window.previousAssets = ${STORE}.project.load.assets, 0)`);
+    await a.whenSettled();
+    const saved = readFileSync(file);
+    writeFileSync(file, saved);
+    await a.waitFor(`${STORE}.project.load.assets !== window.previousAssets`, {
+      label: "the saved project reloaded during the drag",
+    });
+    expect(await a.ui(transform)).toEqual(preview);
+    expect(await a.ui(entries)).toBe(0);
+    a.release(to);
+    await oneEdit(a);
+    expect(JSON.parse(readFileSync(file, "utf8")).tracks[0].clips[0].transform).toEqual(preview);
+    await undo(a);
+    expect(await a.ui(clip)).toEqual(rect);
+  });
+
+  it("cancels a held move on an outside edit and preserves that edit on release", async () => {
+    const { a, file, to } = await heldMove();
+    const outside = { ...rect, transform: { x: -50 } };
+    const saved = JSON.stringify(timelineProject([{ ...track, clips: [outside] }]), null, 2);
+    writeFileSync(file, saved);
+    await a.waitFor(`${transform}?.x === -50`, { label: "the outside move" });
+    a.release(to);
+    await oneEdit(a);
+    expect(await a.ui("window.__kineticTest.history.entries()[0].track")).toBe("others");
+    expect(await a.ui(clip)).toEqual(outside);
+    expect(readFileSync(file, "utf8")).toBe(saved);
   });
 
   it("scales uniformly from a corner around the anchor", async () => {

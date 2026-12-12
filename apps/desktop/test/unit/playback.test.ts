@@ -141,6 +141,31 @@ describe("preview playback engine", () => {
     expect(getPreviewGeometry()).toBeNull();
   });
 
+  it("keeps grips through a document echo, redraws, and drops grips on a media change", async () => {
+    const project = st().project;
+    if (!project) throw new Error("no project");
+    const reload = (path: string) =>
+      st().applyPayload({
+        dir: project.dir,
+        name: project.name,
+        load: structuredClone(project.load),
+        problems: [],
+        changed: [path],
+        reason: "reload",
+      });
+    const shown = getPreviewGeometry();
+    expect(shown?.frame).toBe(0);
+    reload("project.json");
+    expect(getPreviewGeometry()).toBe(shown);
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(getPreviewGeometry()).not.toBe(shown);
+    reload("assets/card.png");
+    expect(getPreviewGeometry()).toBeNull();
+    await answer();
+    expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
   it("leaves an unusable canvas empty and draws again on a working canvas", async () => {
     attachCanvas({ dataset: {}, getContext: () => null } as unknown as HTMLCanvasElement);
     await answer();
