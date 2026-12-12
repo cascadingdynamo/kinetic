@@ -27,11 +27,19 @@ export interface UnsavedSource {
   /** Finish pending saves before deciding whether the quit needs a question. */
   flush?(): Promise<void>;
   subscribe(fn: () => void): () => void;
-  /** The user chose to go on without them (they stop counting; the ending still tries once). */
-  discard(): void;
+  /** Release the hold for this quit. Return how to restore it if the app runs on. */
+  discard(): () => void;
 }
 
 const sources = new Set<UnsavedSource>();
+// A launch can turn back a quit even after the page's final save. Restore
+// the draft holds before main asks the page to open the parked folder.
+const restoreHolds = new Map<UnsavedSource, () => void>();
+function quitCancelled(): void {
+  for (const restore of restoreHolds.values()) restore();
+  restoreHolds.clear();
+}
+
 const sourceListeners = new Set<() => void>();
 const sourcesChanged = () => {
   for (const fn of [...sourceListeners]) fn();
@@ -45,6 +53,7 @@ export function registerUnsavedSource(src: UnsavedSource): () => void {
   sourcesChanged();
   return () => {
     sources.delete(src);
+    restoreHolds.delete(src);
     sourceSubs.get(src)?.();
     sourceSubs.delete(src);
     sourcesChanged();
@@ -87,6 +96,7 @@ export function questionHeld(on: boolean): void {
 export function holdCloseWhileUnsaved(): () => void {
   reported = undefined;
   void report();
+  const offResume = window.kinetic.app.onRunsOn(quitCancelled);
   const offHistory = subscribeHistory(() => void report());
   const offSources = (() => {
     const fn = () => void report();
@@ -94,6 +104,7 @@ export function holdCloseWhileUnsaved(): () => void {
     return () => sourceListeners.delete(fn);
   })();
   return () => {
+    offResume();
     offHistory();
     offSources();
   };
@@ -122,7 +133,11 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
   if (!yes) return false;
   // A switch that fails leaves the same project and drafts open. Its successful
   // replacement resets the editor. Only an actual quit may release its close hold.
-  if (kind === "quit") for (const src of [...sources]) src.discard();
+  if (kind === "quit") {
+    for (const src of [...sources]) {
+      if (!restoreHolds.has(src)) restoreHolds.set(src, src.discard());
+    }
+  }
   await discardUnsaved();
   return true;
 }
@@ -144,13 +159,19 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   // A save may also have finished in transit. In that case the quit goes ahead.
   if (quitting) return;
   quitting = true;
+  let requested = false;
   try {
     for (const src of [...sources]) await src.flush?.();
     if (closeHeld() || !(await confirmLoseUnsaved("quit"))) return;
     // main must know before the close comes back: the window's close then quits the app
     await report();
-    if (!question && unsavedTotal() === 0) mainWindow().close();
+    if (!question && unsavedTotal() === 0) {
+      mainWindow().close();
+      requested = true;
+    }
   } finally {
     quitting = false;
+    // New input or a question can stop us before main even starts its ending.
+    if (!requested) quitCancelled();
   }
 }

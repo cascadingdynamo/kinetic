@@ -55,15 +55,11 @@ export function mergeCode(base: string, typed: string, disk: string): string | n
     // or interleave competing lines. Keep both versions for the user instead.
     if (previous && change.from === end && previous.insert && change.insert) {
       if (addsLines(previous) && addsLines(change)) return null;
-      // A deletion can mask the inserted line in the net line count. Check
-      // both sides of the shared gap even when a replacement became shorter.
-      const left = linesOf(previous.insert);
-      const right = linesOf(change.insert);
-      if (
-        (addsLines(previous) || addsLines(change)) &&
-        (left.includes(right[0] as string) || right.includes(left.at(-1) as string))
-      )
-        return null;
+      // Deletions can hide a shared insertion anywhere in either replacement.
+      // Ignore line endings only for this comparison, keeping the original bytes.
+      const content = (line: string) => line.replace(/[\r\n]+$/, "");
+      const left = new Set(linesOf(previous.insert).map(content));
+      if (linesOf(change.insert).some((line) => left.has(content(line)))) return null;
     }
     // One side removed the final line break, the other appended a line at that gap.
     // Combining them would silently join two lines of code.

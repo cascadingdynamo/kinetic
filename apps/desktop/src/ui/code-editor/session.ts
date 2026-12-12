@@ -89,8 +89,8 @@ export interface EditorSession {
   /** Pending or refused writes hold quit until saved or explicitly discarded. */
   unsavedFiles(): string[];
   /** The user chose to go on without that typing (the quit's question): it no longer counts
-      until a save of it is refused again. */
-  acceptLoss(): void;
+      during the final retry. Return the release in case the app runs on. */
+  acceptLoss(): () => void;
   /** Another program changed the file: writes the tab's text over what the disk holds now. */
   keepMine(file: string): Promise<Done>;
   /** Another program changed the file: drops the typing and shows the disk's text. */
@@ -183,6 +183,10 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         changed();
         continue;
       }
+      // The ending retries even a draft the user agreed to lose. A refusal
+      // of that same retry must not cancel their quit. New typing clears
+      // acceptance immediately, including while this write is in flight.
+      const retryAfterDiscard = tab.accepted;
       tab.save = "saving";
       changed();
       const r = await apply({ kind: "write", file: tab.file, text, expect: tab.hash });
@@ -191,7 +195,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         tab.save = "failed";
         tab.dirty = tab.text !== tab.saved;
         tab.refusal = r.refusal.code;
-        tab.accepted = false;
+        if (!retryAfterDiscard) tab.accepted = false;
         if (!tab.said) {
           tab.said = true;
           deps.say(tab.file, r.refusal);
@@ -385,8 +389,13 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     settled,
     unsavedFiles: () => tabs.filter(holdsQuit).map((t) => t.file),
     acceptLoss() {
-      for (const t of tabs) if (holdsQuit(t)) t.accepted = true;
+      const drafts = tabs.filter(holdsQuit);
+      for (const t of drafts) t.accepted = true;
       changed();
+      return () => {
+        for (const t of drafts) t.accepted = false;
+        changed();
+      };
     },
     async keepMine(file) {
       const tab = tabOf(file);

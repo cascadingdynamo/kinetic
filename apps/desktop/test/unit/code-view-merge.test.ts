@@ -77,6 +77,32 @@ describe("typing while another editor saves (Task 26A)", () => {
     }
   });
 
+  it("rejects duplicate declarations hidden by deletions on both sides of a gap", () => {
+    const base = "a();\nb();\nc();\nd();\n";
+    const left = "A();\nconst x = 1;\nc();\nd();\n";
+    const right = "a();\nb();\nconst x = 1;\nD();\n";
+    expect(mergeCode(base, left, right)).toBeNull();
+    expect(mergeCode(base, right, left)).toBeNull();
+  });
+
+  it("spots the same declaration even when its line ending differs or is absent", () => {
+    const base = "a();\nb();\n";
+    const left = "a();\nconst x = 1;\nb();\n";
+    for (const eol of ["", "\r", "\r\n"]) {
+      const right = `a();\nconst x = 1;${eol}`;
+      expect(mergeCode(base, left, right)).toBeNull();
+      expect(mergeCode(base, right, left)).toBeNull();
+    }
+  });
+
+  it("rejects a shared line inside both adjacent replacements", () => {
+    const base = "a\nb\nc\nd\ne\nf\n";
+    const left = "A\nconst x = 1;\ny\nd\ne\nf\n";
+    const right = "a\nb\nc\nz\nconst x = 1;\nF\n";
+    expect(mergeCode(base, left, right)).toBeNull();
+    expect(mergeCode(base, right, left)).toBeNull();
+  });
+
   it("does not interleave competing insertions at the edge of a replacement", () => {
     for (const [left, right] of [
       ["x\nB\n", "y\nb\n"],

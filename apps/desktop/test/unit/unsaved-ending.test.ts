@@ -30,6 +30,7 @@ let held: boolean[];
 /** The unsaved counts told with each hold. */
 let counts: (number | undefined)[];
 let closed: number;
+const resumed = new Set<() => void>();
 
 beforeEach(async () => {
   answer = false;
@@ -37,8 +38,15 @@ beforeEach(async () => {
   held = [];
   counts = [];
   closed = 0;
+  resumed.clear();
   vi.stubGlobal("window", {
     kinetic: {
+      app: {
+        onRunsOn(fn: () => void) {
+          resumed.add(fn);
+          return () => resumed.delete(fn);
+        },
+      },
       project: {
         applyBatch: vi.fn(async () => ({
           problem: { key: "project.write.readOnly" },
@@ -172,8 +180,13 @@ describe("the Code Editor's typing a save refused joins the one question (review
         return () => fns.delete(fn);
       },
       discard: vi.fn(() => {
+        const previous = held;
         held = [];
         for (const fn of fns) fn();
+        return () => {
+          held = previous;
+          for (const fn of fns) fn();
+        };
       }),
     };
     return {
@@ -295,6 +308,105 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       d.cleanup();
     }
   });
+  it("Quit Without Saving survives a final refused write in main's ending", async () => {
+    const { holdQuitForWrites, makeEndRun } = await import("../../src/main/end-run.js");
+    const d = await setup(true);
+    try {
+      const done = Promise.withResolvers<string>();
+      let before: ((event: { preventDefault(): void }) => void) | undefined;
+      const app = {
+        on(_event: "before-quit", handler: (event: { preventDefault(): void }) => void) {
+          before = handler;
+        },
+        quit() {
+          let prevented = false;
+          before?.({
+            preventDefault: () => {
+              prevented = true;
+            },
+          });
+          if (!prevented) done.resolve("quit");
+        },
+      };
+      // The page's retried close becomes app.quit(). Main checks the hold again
+      // after the page tries to save its drafts once more, even on a failed save.
+      window.close = app.quit;
+      holdQuitForWrites(
+        app,
+        makeEndRun({
+          boundMs: 10_000,
+          stopAgents: async () => {},
+          savePage: () => d.session.settled(),
+          finishWrites: async () => true,
+          flushLog: async () => {},
+          markClean: () => {},
+        }),
+        {
+          closeHeld: () => held.at(-1) === true,
+          resumed: () => done.resolve("resumed"),
+        },
+      );
+      answer = true;
+      d.release.resolve();
+      await ending.closeBlocked("main", false);
+      expect(await done.promise).toBe("quit");
+      expect(asked).toHaveLength(1);
+      expect(d.writes).toEqual(["first", "first"]);
+      expect(held.at(-1)).toBe(false);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("a launch that turns back quit protects the refused draft before opening its folder", async () => {
+    const d = await setup(true);
+    try {
+      answer = true;
+      d.release.resolve();
+      await ending.closeBlocked();
+      expect(closed).toBe(1);
+      expect(await d.session.settled()).toBe(false);
+      expect(held.at(-1)).toBe(false);
+      // Main sends app:runsOn before project:openRequested for the parked launch.
+      for (const run of resumed) run();
+      expect(d.session.unsavedFiles()).toEqual([d.file]);
+      expect(held.at(-1)).toBe(true);
+      answer = false;
+      const { leaveProject } = await import("../../src/ui/project.js");
+      expect(await leaveProject()).toBe(false);
+      expect(asked.at(-1)?.title).toBe("Close without saving changes?");
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("new typing on another tab while main acknowledges the release protects both drafts", async () => {
+    const d = await setup(true);
+    const ack = Promise.withResolvers<void>();
+    const sent = Promise.withResolvers<void>();
+    try {
+      const other = "components/Other.ts";
+      await d.session.open(other);
+      vi.mocked(window.kinetic.window.setCloseHeld).mockImplementationOnce(() => {
+        sent.resolve();
+        return ack.promise;
+      });
+      d.release.resolve();
+      answer = true;
+      const closing = ending.closeBlocked();
+      await sent.promise;
+      d.session.typed(other, "new");
+      ack.resolve();
+      await closing;
+      expect(closed).toBe(0);
+      expect(d.session.unsavedFiles()).toEqual([d.file, other]);
+      expect(counts.at(-1)).toBe(2);
+    } finally {
+      ack.resolve();
+      d.cleanup();
+    }
+  });
+
   it("continues a held quit when the pending save already finished before delivery", async () => {
     const d = await setup(false);
     try {
