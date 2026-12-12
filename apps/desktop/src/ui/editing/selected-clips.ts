@@ -3,6 +3,8 @@ export interface SelectedClip {
   clip: Readonly<Record<string, unknown>> & { id: string };
   /** On a visual track: it draws (a transform, a component, modifiers). */
   visual: boolean;
+  /** An explicitly locked track refuses edits. */
+  locked?: true;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -16,7 +18,11 @@ export function selectedClips(doc: unknown, ids: readonly string[]): SelectedCli
     if (!isRecord(t) || !Array.isArray(t.clips)) continue;
     for (const c of t.clips)
       if (isRecord(c) && typeof c.id === "string" && !found.has(c.id))
-        found.set(c.id, { clip: c as SelectedClip["clip"], visual: t.kind === "visual" });
+        found.set(c.id, {
+          clip: c as SelectedClip["clip"],
+          visual: t.kind === "visual",
+          ...(t.locked === true ? { locked: true as const } : {}),
+        });
   }
   return ids.flatMap((id) => {
     const c = found.get(id);

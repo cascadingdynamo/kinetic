@@ -3,6 +3,7 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
+import { defaultTransform } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface Pending {
@@ -27,7 +28,11 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
         pending.push({
           frame: n,
           resolve: () =>
-            resolve({ bitmap: { width: 1080, height: 1920, close() {} }, clipErrors: [] }),
+            resolve({
+              bitmap: { width: 1080, height: 1920, close() {} },
+              clipErrors: [],
+              clips: [{ clipId: "box", transform: defaultTransform(1080, 1920), bounds: null }],
+            }),
           reject,
         });
       });
@@ -36,9 +41,13 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
   },
 }));
 
+const { beginGesture, cancelGesture, endGestureFirst } = await import("../../src/ui/history.js");
 const { useStore } = await import("../../src/ui/store.js");
-const { attachCanvas, startPlayback } = await import("../../src/ui/panels/preview/playback.js");
+const { attachCanvas, getPreviewGeometry, startPlayback } = await import(
+  "../../src/ui/panels/preview/playback.js"
+);
 
+const transfer = vi.fn();
 let now = 0;
 let rafs: (() => void)[] = [];
 let stop: () => void = () => {};
@@ -95,13 +104,15 @@ beforeEach(async () => {
     width: 0,
     height: 0,
     dataset: {},
-    getContext: () => ({ transferFromImageBitmap() {} }),
+    getContext: () => ({ transferFromImageBitmap: transfer }),
   } as unknown as HTMLCanvasElement);
   await flush();
   await answer();
+  transfer.mockClear();
 });
 
 afterEach(() => {
+  endGestureFirst();
   stop();
   st().closeProject();
   vi.restoreAllMocks();
@@ -109,6 +120,120 @@ afterEach(() => {
 });
 
 describe("preview playback engine", () => {
+  it("publishes only the geometry of the bitmap on the paused canvas", async () => {
+    st().setFrame(11);
+    expect(getPreviewGeometry()?.frame).toBe(0);
+    await answer();
+    expect(getPreviewGeometry()).toEqual({
+      frame: 11,
+      clips: [{ clipId: "box", transform: defaultTransform(1080, 1920), bounds: null }],
+    });
+    const detach = attachCanvas({
+      dataset: {},
+      getContext: () => ({ transferFromImageBitmap() {} }),
+    } as unknown as HTMLCanvasElement);
+    expect(getPreviewGeometry()).toBeNull();
+    detach();
+    await answer();
+    expect(getPreviewGeometry()).toBeNull();
+  });
+
+  it("leaves an unusable canvas empty and draws again on a working canvas", async () => {
+    attachCanvas({ dataset: {}, getContext: () => null } as unknown as HTMLCanvasElement);
+    await answer();
+    expect(getPreviewGeometry()).toBeNull();
+    attachCanvas({
+      dataset: {},
+      getContext: () => ({ transferFromImageBitmap() {} }),
+    } as unknown as HTMLCanvasElement);
+    await answer();
+    expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
+  const move = () => st().showDocument({ settings: { fps: 30, durationFrames: 450 }, tracks: [] });
+
+  it("keeps painting during continuous drags without publishing obsolete hit targets", async () => {
+    const loads = vi.fn(loadAnswer);
+    loadAnswer = loads;
+    beginGesture();
+    move();
+    for (let n = 1; n <= 3; n++) {
+      move();
+      move();
+      pending.shift()?.resolve();
+      await flush();
+      expect(transfer).toHaveBeenCalledTimes(n);
+      expect(getPreviewGeometry()).toBeNull();
+      expect(loads).toHaveBeenCalledTimes(n + 1);
+      expect(pending).toHaveLength(1);
+    }
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(4);
+    expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
+  it("immediately forwards a code reload during a slow drag and drops the old pixels", async () => {
+    const loads = vi.fn(loadAnswer);
+    loadAnswer = loads;
+    beginGesture();
+    move();
+    const project = st().project;
+    if (!project) throw new Error("no project");
+    st().applyPayload({
+      dir: project.dir,
+      name: project.name,
+      load: { ...project.load, componentCode: "// fixed" },
+      problems: [],
+      changed: ["components/Box.ts"],
+      reason: "reload",
+    });
+    expect(loads).toHaveBeenCalledTimes(2);
+    pending.shift()?.resolve();
+    await flush();
+    expect(transfer).not.toHaveBeenCalled();
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot paint an intermediate bitmap from a previous drag", async () => {
+    const id = beginGesture();
+    move();
+    move();
+    cancelGesture(id);
+    beginGesture();
+    move();
+    pending.shift()?.resolve();
+    await flush();
+    expect(transfer).not.toHaveBeenCalled();
+    expect(getPreviewGeometry()).toBeNull();
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a late bitmap after an optimistic edit and redraws the same frame", async () => {
+    st().setFrame(9);
+    st().showDocument({ settings: { fps: 30, durationFrames: 450 }, tracks: [] });
+    expect(getPreviewGeometry()).toBeNull();
+    pending.shift()?.resolve();
+    await flush();
+    expect(getPreviewGeometry()).toBeNull();
+    expect(pending[0]?.frame).toBe(9);
+    await answer();
+    expect(getPreviewGeometry()?.frame).toBe(9);
+    st().closeProject();
+    expect(getPreviewGeometry()).toBeNull();
+  });
+
+  it("recovers the previous frame's geometry after a failed seek", async () => {
+    st().setFrame(1);
+    pending.shift()?.reject(new Error("boom"));
+    await flush();
+    expect(getPreviewGeometry()).toBeNull();
+    st().setFrame(0);
+    await answer();
+    expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
   it("a loop wrap is not counted as dropping frames", async () => {
     st().setLoop(true);
     st().setFrame(440);

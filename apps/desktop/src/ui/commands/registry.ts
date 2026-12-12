@@ -63,6 +63,9 @@ export interface Command {
    * `apps/desktop/src/ui/values/`).
    */
   needsPanel?: string;
+  /** The shortcut applies only inside this command's needsPanel. It takes precedence over
+      the global binding even when the panel command is unavailable. */
+  panelShortcut?: true;
   /**
    * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
    * inert behind the start screen). With no project open it can't run and its key does nothing;
@@ -392,6 +395,7 @@ function bindPanel(c: Command): () => void {
 function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
+  if (c.panelShortcut && !c.needsPanel) throw new Error(`Panel shortcut "${c.id}" needs a panel`);
   const keys: string[] = [];
   const taken: { key: string; holder: Command; all: boolean }[] = [];
   for (const shortcut of [
@@ -406,6 +410,8 @@ function register(c: Command, yields: boolean): () => void {
       throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${c.id}"`);
     for (const holder of byShortcut.get(key) ?? []) {
       if (!keyScopesMeet(holder, key, c)) continue;
+      // Only built-ins may share a key this way. Extensions still yield to built-ins.
+      if (!yields && !yielding.has(holder) && shortcutPanel(holder) !== shortcutPanel(c)) continue;
       if (!(!opts.yields && yielding.has(holder)))
         throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
       // a built-in takes the key only where it runs (review F6)
@@ -746,17 +752,31 @@ export function getCommandsVersion(): number {
   return version;
 }
 
+function shortcutPanel(c: Command): string | undefined {
+  return c.panelShortcut ? c.needsPanel : undefined;
+}
+
 /** The command a key press runs in the window `windowKey` (the current one unless named). */
 export function matchShortcut(
   e: KeyboardEvent,
   windowKey: string = currentWindowKey(),
 ): Command | undefined {
   const s = eventToShortcut(e);
-  const c =
-    s === undefined
-      ? undefined
-      : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey));
-  return c && isAvailable(c, windowKey) ? c : undefined;
+  if (s === undefined) return undefined;
+  const bindings = byShortcut.get(s);
+  if (!bindings) return undefined;
+  let global: Command | undefined;
+  for (const c of bindings) {
+    if (!runsInWindow(c, windowKey) || !holdsKeyIn(c, s, windowKey)) continue;
+    if (!c.panelShortcut) {
+      global = c;
+      continue;
+    }
+    // The tab strip owns its own navigation. Only focus within the panel body counts.
+    const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
+    if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
+  }
+  return global && isAvailable(global, windowKey) ? global : undefined;
 }
 
 /** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */

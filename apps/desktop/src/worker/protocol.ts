@@ -2,7 +2,7 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { Bounds, ClipError } from "@kinetic/engine";
+import type { Bounds, ClipError, Transform } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "./describe-components.js";
 
@@ -14,6 +14,13 @@ export type AssetKind = "image" | "font" | "audio";
  * listed; null when its bounds failed.
  */
 export type ClipBoundsMap = Record<string, Bounds | null>;
+
+/** A successfully drawn Preview clip. Its local box is null when absent or unreadable. */
+export interface ClipGeometry {
+  clipId: string;
+  transform: Transform;
+  bounds: Bounds | null;
+}
 
 export interface LoadAsset {
   id: string;
@@ -79,7 +86,7 @@ export type FromWorker =
       frame: number;
       bitmap: ImageBitmap;
       clipErrors: ClipError[];
-      bounds: ClipBoundsMap;
+      clips: ClipGeometry[];
     }
   | { type: "progress"; done: number; total: number }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }

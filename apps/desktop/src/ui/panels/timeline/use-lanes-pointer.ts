@@ -32,7 +32,7 @@ import {
   type GestureId,
   previewGesture,
 } from "../../history.js";
-import { hostWindow, isHTMLElement } from "../../look/kit/host-window.js";
+import { hostWindow } from "../../look/kit/host-window.js";
 import { wireScrub } from "../../look/kit/number-scrub.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
@@ -88,8 +88,6 @@ export function useLanesPointer(o: LanesInput): {
   const onPress = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || abort.current) return;
     e.preventDefault();
-    const had = e.currentTarget.ownerDocument.activeElement;
-    if (isHTMLElement(had) && e.currentTarget.contains(had)) had.blur();
     const box = e.currentTarget.getBoundingClientRect();
     abort.current = wireLanePress({
       target: e.currentTarget,

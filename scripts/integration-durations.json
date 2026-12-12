@@ -24,6 +24,7 @@
     "app-palette.test.ts": 622,
     "app-panel-scroll.test.ts": 3,
     "app-playback.test.ts": 231,
+    "app-preview-handles.test.ts": 20,
     "app-preview-render.test.ts": 26,
     "app-project-length.test.ts": 33,
     "app-project-prefs.test.ts": 53,
@@ -47,6 +48,7 @@
     "app-windows.test.ts": 43,
     "bounds.test.ts": 1,
     "cli.test.ts": 35,
+    "component-ink.test.ts": 4,
     "golden.test.ts": 1,
     "modifiers.test.ts": 2,
     "render-host.test.ts": 25

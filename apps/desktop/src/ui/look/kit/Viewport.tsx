@@ -348,6 +348,7 @@ export function Viewport({
   className,
   onDoubleClick,
   onPress,
+  focusable,
   placed,
   label,
   children,
@@ -359,6 +360,8 @@ export function Viewport({
   /** A press on the surface, before it can start a pan: calling `preventDefault` keeps it (the
       Timeline's left button selects what it hit). */
   onPress?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** A surface with keyboard commands of its own. */
+  focusable?: boolean;
   /** The children are placed through the view by the caller: no layer at the view's offset. */
   placed?: boolean;
   /** The surface's accessible name, as a group (the Timeline's "Clips"). */
@@ -383,8 +386,12 @@ export function Viewport({
       ref={view.bind.ref}
       className={cls}
       data-viewport
+      tabIndex={focusable ? 0 : undefined}
       {...(label ? { role: "group", "aria-label": label } : {})}
       onPointerDown={(e) => {
+        // A claimed drag prevents native focus. Transfer panel shortcuts before it starts.
+        if (focusable && e.button === 0 && !e.defaultPrevented && !inNoDrag(e))
+          e.currentTarget.focus({ preventScroll: true });
         onPress?.(e);
         view.bind.onPointerDown(e);
       }}
