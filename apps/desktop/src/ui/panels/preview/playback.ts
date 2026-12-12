@@ -29,6 +29,7 @@ import { soloTracks } from "../../solo.js";
 import { playStartFrame, type StoreState, useStore } from "../../store.js";
 import { activeRange, type PlayRange } from "../play-range.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
+import { samePicture } from "./same-picture.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
 const DROP_HOLD_MS = 1000;
@@ -72,6 +73,8 @@ let inFlight: "gesture" | "frame" | null = null;
 let loadPending = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
 let shown: PreviewGeometry | null = null;
+// Keep equivalent grips hittable while the worker redraws the reloaded view (#364).
+let shownView: LoadPayload | undefined;
 
 export type { ClipGeometry };
 export interface PreviewGeometry {
@@ -84,6 +87,7 @@ const geometryListeners = new Set<() => void>();
 function setShown(next: PreviewGeometry | null): void {
   if (shown === next) return;
   shown = next;
+  shownView = next ? drawn : undefined;
   notifyAll(geometryListeners, "preview geometry");
 }
 function subscribeGeometry(l: () => void): () => void {
@@ -193,7 +197,7 @@ function sync(s: StoreState, prev: StoreState): void {
     loaded = load;
     drawn = view;
     failedFrame = null;
-    setShown(null);
+    if (previousSolo !== soloCache?.solo || !samePicture(prev.project, s.project)) setShown(null);
     if (!load || load.readOnly) {
       // no project, or one from a newer Kinetic: nothing to draw. The worker never sees a newer
       // project, so the Preview's read-only notice is the one place that says why.
@@ -318,7 +322,7 @@ function pump(): void {
   }
   if (inFlight || !canvas) return;
   const want = store().playback.frame;
-  if (want === shown?.frame || want === failedFrame) return;
+  if ((want === shown?.frame && shownView === drawn) || want === failedFrame) return;
   inFlight = gestureInProgress() ? "gesture" : "frame";
   const asked = { view: drawn, gen: anchor.gen, raw: clockRaw() };
   w.frame(want).then(

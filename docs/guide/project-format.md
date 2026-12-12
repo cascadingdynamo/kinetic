@@ -57,6 +57,8 @@ The clip operations keep the rules that checks only reported before: no overlap 
 - The app writes these through `apps/desktop/src/main/project-write.ts` (read fresh, refused when it would add a validation error or the file isn't valid JSON, atomic, read again just before the rename so an outside edit saved meanwhile is kept) and keeps Undo and Redo in `apps/desktop/src/ui/history.ts`; see [settings](settings.md#project-prefs-undo-and-redo).
 - A pref that the edit rewrites is written as JSON prints it (`1.0` becomes `1`, a number beyond double precision loses digits); prefs it doesn't touch keep their text. The inverse gives back the document (an undone removal at its place, a hand-written empty `"prefs": {}` kept), but a value it rewrites is printed as JSON prints it. The app's Undo keeps even that while the file is unchanged since the write: it puts back the earlier bytes verbatim ([settings.md](settings.md), the history).
 
+The edit self-check and Preview both use `sameDocument` from `@kinetic/project`. It compares parsed values and object key order, so whitespace alone makes no difference. When only the project file reloads during a drag, Preview compares the documents with the current gesture applied. A matching picture keeps its handles during the redraw. A change from another editor cancels the gesture before the new values appear.
+
 ## Saved form
 `serializeProject` writes a fixed key order (`prefs` last, its keys sorted; keyframes as `id`, `frame`, `value`, `easing`), sorted `props` and `transform` keys, 2-space indent and a trailing newline, so diffs stay small and a load/save round trip is byte-identical.
 
