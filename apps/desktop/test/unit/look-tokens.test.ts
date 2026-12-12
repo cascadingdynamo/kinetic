@@ -78,3 +78,16 @@ describe("look tokens", () => {
     expect(literals("a { white-space: nowrap; }")).toEqual([]);
   });
 });
+
+it("waveforms, group links and key diamonds share the tested clip foreground", () => {
+  const css = readFileSync(join(UI_DIR, "look", "kit.css"), "utf8");
+  for (const [name, property] of [
+    ["group", "color"],
+    ["keys", "color"],
+    ["wave-mid", "stroke"],
+    ["wave-shape", "fill"],
+  ]) {
+    const rule = css.split(`.k-tlclip-${name} {`)[1]?.split("}")[0];
+    expect(rule).toContain(`${property}: var(--k-tlclip-wave)`);
+  }
+});

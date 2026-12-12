@@ -85,6 +85,11 @@ export const checkTitles = {
     slot: "status",
     note: "Name of the Live Checks check that finds a component file that doesn't build, shown in quotes in its Mute and Unmute buttons.",
   },
+  "checks.title.unreadableAssetFile": {
+    text: "Unreadable asset file",
+    slot: "status",
+    note: "Name of the Live Checks check for an asset Kinetic cannot read.",
+  },
   "checks.title.missingAssetFile": {
     text: "Missing asset file",
     slot: "status",

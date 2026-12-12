@@ -8,18 +8,21 @@
  */
 import type { Text } from "./text.js";
 
-export interface ToggleProps {
-  label: Text<"label">;
+/** Its name: its own label, shown beside it, or an element outside it (`labelledBy`), when its
+    own label may be left out. */
+type ToggleName =
+  | { label: Text<"label">; labelledBy?: string | undefined }
+  | { label?: Text<"label">; labelledBy: string };
+
+export type ToggleProps = ToggleName & {
   checked: boolean;
   /** Several values that differ: on neither side. */
   mixed?: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
-  /** The id of the element that names it; its own label is not shown then. */
-  labelledBy?: string | undefined;
   /** Ids of elements that describe it (a hint, an error). */
   describedBy?: string | undefined;
-}
+};
 
 export function Toggle({
   label,

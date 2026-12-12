@@ -218,12 +218,18 @@ interface Analysis {
   helpers: Helper[];
 }
 
-function analyse(code: string, masked: string): Analysis {
-  const reads = indexes(masked, READ).filter((i) => {
-    const open = masked.indexOf("(", i);
-    const args = code.slice(open, matchClose(masked, open) + 1);
-    return !/\/proc\//.test(args);
-  });
+/** Polling metadata is still polling the disk. Separate this from the app-write
+    barrier, which applies specifically to reading file contents after a save. */
+const META = /\b(?:readdir|l?stat|exists)(?:Sync)?\s*\(/g;
+
+function analyse(code: string, masked: string, polling = false): Analysis {
+  const reads = [...indexes(masked, READ), ...(polling ? indexes(masked, META) : [])].filter(
+    (i) => {
+      const open = masked.indexOf("(", i);
+      const args = code.slice(open, matchClose(masked, open) + 1);
+      return !/\/proc(?:\/|["'`])/.test(args);
+    },
+  );
   const writes = indexes(masked, WRITE);
   const helpers = helpersOf(masked);
   const a: Analysis = {
@@ -413,7 +419,7 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
 
   if (isUnitTest(file)) {
     // rule 3 in a unit test: a poll whose callback reads a file
-    const a = analyse(code, masked);
+    const a = analyse(code, masked, true);
     for (const i of indexes(masked, POLL)) {
       const open = masked.indexOf("(", i);
       const first = splitTop(masked.slice(open + 1, matchClose(masked, open)), ",")[0] ?? "";
@@ -423,6 +429,7 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
 
   if (isIntegration(file)) {
     const a = analyse(code, masked);
+    const polling = analyse(code, masked, true);
     const drivesApp =
       file.endsWith(".test.ts") &&
       (imports(code).some((s) => /(^|\/)app-harness(\.js)?$/.test(s)) ||
@@ -434,7 +441,7 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
       const close = matchClose(masked, open);
       const first = splitTop(masked.slice(open + 1, close), ",")[0] ?? "";
       const from = open + 1;
-      if (readsIn(a, masked, from, from + first.length).length > 0) {
+      if (readsIn(polling, masked, from, from + first.length).length > 0) {
         add(i, "poll-file");
         polls.push([from, from + first.length]);
       }
@@ -463,7 +470,7 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
       if (marker < 0) return;
       const at = (starts[n] as number) + marker;
       const loop = loopAround(masked, at);
-      if (loop && readsIn(a, masked, loop[0], loop[1]).length > 0) add(at, "poll-file");
+      if (loop && readsIn(polling, masked, loop[0], loop[1]).length > 0) add(at, "poll-file");
     });
   }
 

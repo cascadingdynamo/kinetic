@@ -31,6 +31,35 @@ describe("playback clock", () => {
     );
   });
 
+  it("with a range (Task 38): loop wraps inside it, either way", () => {
+    const range = { from: 100, to: 129 }; // 30 frames
+    // 120 + 30 = 150 → 120 again
+    expect(nextFrame({ ...base, range, startFrame: 120, loop: true, nowMs: 2000 })).toEqual({
+      frame: 120,
+      ended: false,
+    });
+    // 110 - 30 = 80 → 110
+    expect(
+      nextFrame({ ...base, range, startFrame: 110, speed: -1, loop: true, nowMs: 2000 }).frame,
+    ).toBe(110);
+  });
+
+  it("with a range and no loop: ends at its out point (backwards: its in point)", () => {
+    const range = { from: 100, to: 129 };
+    expect(nextFrame({ ...base, range, startFrame: 120, nowMs: 2000 })).toEqual({
+      frame: 129,
+      ended: true,
+    });
+    expect(nextFrame({ ...base, range, startFrame: 110, speed: -1, nowMs: 2000 })).toEqual({
+      frame: 100,
+      ended: true,
+    });
+    expect(nextFrame({ ...base, range, startFrame: 100, nowMs: 1500 })).toEqual({
+      frame: 115,
+      ended: false,
+    });
+  });
+
   it("no loop → ended at duration-1", () => {
     expect(nextFrame({ ...base, startFrame: 440, nowMs: 2000 })).toEqual({
       frame: 449,

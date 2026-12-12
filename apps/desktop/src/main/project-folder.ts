@@ -103,11 +103,27 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       });
       continue;
     }
-    const ok = await stat(abs).then(
-      (s) => s.isFile(),
-      () => false,
-    );
-    if (!ok) {
+    let realRel: string | undefined;
+    try {
+      if ((await stat(abs)).isFile()) {
+        const real = await realpath(abs);
+        realRel = relative(await realpath(root), real);
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
+        const reason =
+          code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
+        loaded.problems.push({
+          severity: "error",
+          code: "unreadable-asset-file",
+          message: `Kinetic can't read ${a.path}: ${reason} (asset "${a.id}")`,
+          path: ["assets", a.index, "path"],
+        });
+        continue;
+      }
+    }
+    if (realRel === undefined) {
       loaded.problems.push({
         severity: "error",
         code: "missing-asset-file",
@@ -116,8 +132,6 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       });
       continue;
     }
-    const real = await realpath(abs);
-    const realRel = relative(await realpath(root), real);
     if (realRel.startsWith("..") || isAbsolute(realRel)) {
       loaded.problems.push({
         severity: "error",

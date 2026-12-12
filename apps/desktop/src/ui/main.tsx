@@ -26,7 +26,7 @@ import { onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { addTemplates } from "./new-project/test-templates.js";
-import { listOutput } from "./output/log.js";
+import { appendOutput, listOutput } from "./output/log.js";
 import { followPageLanguage } from "./page-language.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
@@ -154,6 +154,8 @@ exposeForTests("__kineticTest", {
   toasts: () => [...toastsRaised.values()],
   /** The text of every Output line of this page, in order. */
   output: () => listOutput().map((e) => e.text),
+  /** Adds an info line to this page's Output (a log long enough to scroll, for key tests). */
+  appendOutput: (text: string) => void appendOutput({ level: "info", source: "Test", text }),
   /** Main's answer about the last session, once the page has it (see CrashDialog). */
   lastSession: lastSessionAnswer,
   /** Where the page last saw the pointer. */

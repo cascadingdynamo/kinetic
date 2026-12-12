@@ -15,11 +15,13 @@
  * and hit. A clip that starts left of the view keeps its name at the view's left edge (`nameX`),
  * so a zoomed-in Timeline still says what each clip is.
  */
+
 import type { ClipLabel } from "@kinetic/project";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
 import { type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
-import { type TimelineModel, visibleClips } from "./model/model.js";
+import { groupOf, type TimelineModel, visibleClips } from "./model/model.js";
+import { WAVE_COLUMN_PX } from "./waveform/peaks.js";
 
 /**
  * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
@@ -50,6 +52,13 @@ export interface DrawnClip {
   readonly end: number;
   readonly label?: ClipLabel;
   readonly enabled: boolean;
+  /** In a group (it selects and moves with the group's other clips). */
+  readonly grouped: boolean;
+  /** Its group's id, while the group has two or more clips (pointing at it rings the others). */
+  readonly group?: string;
+  /** An audio clip's sound (Task 39): its asset, and the content frames (fractional: drawing
+      only) its drawn box shows, from its left to its right. */
+  readonly sound?: { readonly asset: string; readonly from: number; readonly to: number };
   readonly selected: boolean;
   /** On a locked track. */
   readonly locked: boolean;
@@ -131,6 +140,8 @@ export function timelineScene(o: SceneInput): Scene {
     const x1 = x0 + framesPx(view, c.end - c.from);
     if (x1 <= left || x0 >= right) continue;
     let x = Math.max(x0, left);
+    // Overscan up to one extra column, anchoring the wave to absolute clip pixels.
+    if (c.sound && x > x0) x = x0 + Math.floor((x - x0) / WAVE_COLUMN_PX) * WAVE_COLUMN_PX;
     let w = Math.min(x1, right) - x;
     if (w < MIN_CLIP_PX) {
       x -= (MIN_CLIP_PX - w) / 2;
@@ -147,6 +158,8 @@ export function timelineScene(o: SceneInput): Scene {
       keys.push({ frame: k.frame, x: inside });
     }
     const t = model.tracks[c.track];
+    // a group of one (its other clips deleted) is not called grouped
+    const grouped = groupOf(model, c.id).length > 1;
     clips.push({
       id: c.id,
       name: c.name,
@@ -155,6 +168,18 @@ export function timelineScene(o: SceneInput): Scene {
       end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
+      grouped,
+      ...(grouped && c.group !== undefined ? { group: c.group } : {}),
+      ...(c.sound
+        ? {
+            sound: {
+              asset: c.sound.asset,
+              // a clip widened to its least width shows no more than its own frames
+              from: c.sound.offset + Math.max(0, (x - x0) / framesPx(view, 1)),
+              to: c.sound.offset + Math.min(c.end - c.from, (x + w - x0) / framesPx(view, 1)),
+            },
+          }
+        : {}),
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,
@@ -165,4 +190,16 @@ export function timelineScene(o: SceneInput): Scene {
     });
   }
   return { lanes, clips, height: layout.height };
+}
+
+/** The clips the pointer's clip `pointed` rings (owner pick, Task 37 step 0c): its group's other
+    clips, so several groups that look alike tell apart while pointed at. None for a clip in no
+    group, or no clip. */
+export function matesOf(
+  clips: readonly { readonly id: string; readonly group?: string | undefined }[],
+  pointed: string | null,
+): ReadonlySet<string> {
+  const group = pointed === null ? undefined : clips.find((c) => c.id === pointed)?.group;
+  if (group === undefined) return new Set();
+  return new Set(clips.filter((c) => c.group === group && c.id !== pointed).map((c) => c.id));
 }

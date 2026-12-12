@@ -4,6 +4,8 @@
  * it is, and one failed frame does not stop drawing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
+import { setLocalValues } from "../../src/ui/settings/registry.js";
 
 interface Pending {
   frame: number;
@@ -103,6 +105,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   stop();
+  setLocalValues({});
   st().closeProject();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -131,6 +134,57 @@ describe("preview playback engine", () => {
     st().setFrame(300); // Home/End/G/scrub while playing
     await answer();
     expect(st().playback.dropping).toBe(false);
+  });
+
+  it.each([
+    { dir: 1, seek: 0, edge: 300 },
+    { dir: -1, seek: 449, edge: 360 },
+  ] as const)(
+    "a running seek to $seek continues from $edge without waiting",
+    async ({ dir, seek, edge }) => {
+      setLocalValues({ [PLAY_RANGE_ID]: { in: 300, out: 360 } });
+      st().setLoop(false);
+      st().setFrame(330);
+      st().shuttle(dir);
+      st().setFrame(seek);
+      expect(st().playback.frame).toBe(edge);
+      await step(1000 / 30);
+      expect(st().playback).toMatchObject({ frame: edge + dir, playing: true });
+    },
+  );
+
+  it.each([
+    { change: "clearing", range: null, next: 121 },
+    { change: "widening", range: { in: 100, out: 170 }, next: 121 },
+    { change: "moving", range: { in: 300, out: 360 }, next: 301 },
+  ])(
+    "$change a range after a wrap counts from the visible frame or the new in point",
+    async ({ range, next }) => {
+      setLocalValues({ [PLAY_RANGE_ID]: { in: 100, out: 129 } });
+      st().setLoop(true);
+      st().setFrame(120);
+      st().play();
+      await step(1000);
+      expect(st().playback.frame).toBe(120); // unwrapped clock is at 150
+      setLocalValues({ [PLAY_RANGE_ID]: range });
+      await step(1000 / 30);
+      expect(st().playback.frame).toBe(next);
+    },
+  );
+
+  it("an unchanged range keeps partial frame time and marking Out stops at that frame", async () => {
+    const range = { in: 100, out: 129 };
+    setLocalValues({ [PLAY_RANGE_ID]: range });
+    st().setLoop(false);
+    st().setFrame(120);
+    st().play();
+    await step(20);
+    setLocalValues({ [PLAY_RANGE_ID]: { ...range } });
+    await step(20);
+    expect(st().playback.frame).toBe(121);
+    setLocalValues({ [PLAY_RANGE_ID]: { ...range, out: 121 } });
+    await step(1000 / 30);
+    expect(st().playback).toMatchObject({ frame: 121, playing: false });
   });
 
   it("a slow frame is counted as dropping frames", async () => {

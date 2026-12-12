@@ -93,7 +93,13 @@ export interface ProjectOutsideChange {
   label?: string;
 }
 
+export type WaveformKey = { hash: string } | { reason: "size" | "read" } | null;
+
 export interface ProjectPayload {
+  /** Audio asset ids to opaque file identities. No paths or sound bytes in this payload. */
+  waveSources?: Record<string, string>;
+  /** Added at the IPC boundary. Stable across reloads, distinct for every successful open. */
+  sessionId?: number;
   dir: string;
   name: string;
   /** null when the project can't be rendered (see `problems`) */
@@ -418,6 +424,17 @@ export interface KineticBridge {
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
+    /** The content hash, before the page asks for audio bytes. */
+    waveformKey(source: string, sessionId: number): Promise<WaveformKey>;
+    /** An audio asset's file bytes (for its waveform; the render worker never gets them), or
+        null when the session changed, the asset is missing or its file cannot be read. */
+    audioBytes(source: string, sessionId: number): Promise<Uint8Array | null>;
+    /** A file of the open project's cache folder (`.kinetic/cache/<name>`, view data such as a
+        sound's waveform peaks): its bytes, or null when there is none (or the session changed). */
+    cacheRead(name: string, sessionId: number): Promise<Uint8Array | null>;
+    /** Writes a cache file (`project-cache.ts`: one plain name, never through a link); nothing
+        when the session changed. */
+    cacheWrite(name: string, bytes: Uint8Array, sessionId: number): Promise<void>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */

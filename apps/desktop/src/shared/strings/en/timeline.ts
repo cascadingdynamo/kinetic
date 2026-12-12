@@ -217,6 +217,56 @@ export const timeline = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Trim End to Playhead.",
   },
+  "command.timeline.previousEditPoint": {
+    text: "Previous Edit Point",
+    slot: "menu",
+    note: "Command and Playback menu item (ArrowUp): moves the playhead back to the nearest clip start or end, on any track. 'Edit point' is the editing term for a place where a clip starts or ends.",
+  },
+  "command.timeline.previousEditPoint.does": {
+    text: "Moves the playhead to the nearest clip start or end before it",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Previous Edit Point.",
+  },
+  "command.timeline.nextEditPoint": {
+    text: "Next Edit Point",
+    slot: "menu",
+    note: "Command and Playback menu item (ArrowDown): moves the playhead on to the nearest clip start or end, on any track.",
+  },
+  "command.timeline.nextEditPoint.does": {
+    text: "Moves the playhead to the nearest clip start or end after it",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Next Edit Point.",
+  },
+  "command.clip.rippleDelete": {
+    text: "Delete and Close Gap",
+    slot: "menu",
+    note: "Command and menu item (Shift+Delete): deletes the selected clips and moves the later clips on each one's track back by its length, so no gap is left. Clips grouped with a moved clip move with it.",
+  },
+  "command.clip.rippleDelete.does": {
+    text: "Deletes the selected clips and moves the later clips back into their place",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Delete and Close Gap.",
+  },
+  "command.clip.rippleTrimStart": {
+    text: "Ripple Trim Start",
+    slot: "menu",
+    note: "Command and menu item (Q): the part of the selected clips before the playhead is cut off, and the clip and the later clips on its track move back so it still starts where it did. 'Ripple' is the editing term for an edit that moves the clips after it.",
+  },
+  "command.clip.rippleTrimStart.does": {
+    text: "Cuts off the part before the playhead and moves the later clips back by as much",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Ripple Trim Start.",
+  },
+  "command.clip.rippleTrimEnd": {
+    text: "Ripple Trim End",
+    slot: "menu",
+    note: "Command and menu item (W): the selected clips end at the playhead, and the later clips on each one's track move back (or on) by as much, so no gap opens. 'Ripple' is the editing term for an edit that moves the clips after it.",
+  },
+  "command.clip.rippleTrimEnd.does": {
+    text: "Ends the selected clips at the playhead and moves the later clips by as much",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Ripple Trim End.",
+  },
   "command.clip.toPreviousTrack": {
     text: "Move to Track Above",
     slot: "menu",
@@ -236,25 +286,5 @@ export const timeline = {
     text: "Moves the selected clips down to the nearest track of their kind that isn't locked",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Below.",
-  },
-  "timeline.clip.label": {
-    text: "{name}, {track}, {start} to {end}",
-    slot: "aria",
-    note: "Accessible name of a clip on the Timeline: its name, its track's name, and its first and end frame in the user's time format.",
-  },
-  "timeline.clip.label.off": {
-    text: "{name}, {track}, {start} to {end}, Off",
-    slot: "aria",
-    note: "As timeline.clip.label, for a clip that is turned off (not drawn).",
-  },
-  "timeline.clip.label.locked": {
-    text: "{name}, {track}, {start} to {end}, Locked",
-    slot: "aria",
-    note: "As timeline.clip.label, for a clip on a locked track (it can't be edited).",
-  },
-  "timeline.clip.label.offLocked": {
-    text: "{name}, {track}, {start} to {end}, Off, Locked",
-    slot: "aria",
-    note: "As timeline.clip.label, for a clip that is off and on a locked track.",
   },
 } as const satisfies Record<string, StringEntry>;

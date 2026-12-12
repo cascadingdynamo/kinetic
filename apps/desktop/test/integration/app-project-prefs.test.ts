@@ -88,8 +88,29 @@ describe("project prefs, Undo and Redo", () => {
       "Delete Clips",
       "Trim Start to Playhead",
       "Trim End to Playhead",
+      "Delete and Close Gap",
+      "Ripple Trim Start",
+      "Ripple Trim End",
+      "Turn Clips Off",
+      "Group Clips",
+      "Ungroup Clips",
     ]);
-    expect(items.map(([, off]) => off)).toEqual([false, true, true, true, true, true, true, true]);
+    expect(items.map(([, off]) => off)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
     await a.settle();
