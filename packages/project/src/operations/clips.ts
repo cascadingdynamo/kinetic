@@ -403,6 +403,7 @@ export function clipRulesProblem(
         );
         return {
           code: "clip.overlap",
+          overlap: { moved: moved.id, other: other.id, track: trackName(t) },
           message: `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}". ${fix.says}`,
           ...(fix.field !== undefined ? { field: fix.field } : {}),
           accepted: fix.accepted,

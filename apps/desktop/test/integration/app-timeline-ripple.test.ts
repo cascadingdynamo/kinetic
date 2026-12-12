@@ -36,22 +36,23 @@ const PROJECT = timelineProject([
   { id: "over", name: "Over", kind: "visual", clips: [rect("d", 70, 10)] },
 ]);
 
-/** PROJECT with c grouped with y on a locked track, Held (y 70–80). */
-const LOCKED = timelineProject([
-  {
-    id: "main",
-    name: "Main",
-    kind: "visual",
-    clips: [rect("a", 0, 30), rect("b", 30, 30), { ...rect("c", 60, 30), group: "g" }],
-  },
-  {
-    id: "held",
-    name: "Held",
-    kind: "visual",
-    locked: true,
-    clips: [{ ...rect("y", 70, 10), group: "g" }],
-  },
-]);
+/** Moving c also moves y on Held back from 70 to 40. */
+const grouped = (locked: boolean) =>
+  timelineProject([
+    {
+      id: "main",
+      name: "Main",
+      kind: "visual",
+      clips: [rect("a", 0, 30), rect("b", 30, 30), { ...rect("c", 60, 30), group: "g" }],
+    },
+    {
+      id: "held",
+      name: "Held",
+      kind: "visual",
+      locked,
+      clips: [...(locked ? [] : [rect("x", 40, 10)]), { ...rect("y", 70, 10), group: "g" }],
+    },
+  ]);
 
 const ENTRIES = "window.__kineticTest.history.entries().length";
 const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
@@ -95,30 +96,37 @@ describe("ripple edits", () => {
   });
 });
 
-describe("a ripple a lock refuses (I3)", () => {
-  it("Shift+Delete whose follower sits on a locked track: one toast naming the lock, no entry", async () => {
-    const dir = project(LOCKED);
-    const a = await openTimeline(dir);
-    await a.whenSettled();
-    const before = readFileSync(join(dir, "project.json"), "utf8");
-    const n0 = (await a.ui(ENTRIES)) as number;
-    await clickOn(a, `${TL} [data-clip="b"]`);
-    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
-    press(a, "Delete", ["shift"]);
-    await a.waitFor(`${BAD_TOASTS}.length > 0`);
-    await a.whenSettled();
-    const toasts = (await a.ui(BAD_TOASTS)) as string[];
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0]).toMatch(/track “Held” is locked/);
-    expect(toasts[0]).toMatch(/Turn off “Lock Track” on “Held”/);
-    expect(toasts[0]).not.toMatch(/See Output/);
-    // refused whole: b still there, nothing moved, no entry, the file untouched
-    expect(await a.ui(`${DOC}.tracks[0].clips.map((c) => c.id + c.from).join()`)).toBe(
-      "a0,b30,c60",
-    );
-    expect(await a.ui(ENTRIES)).toBe(n0);
-    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
-  });
+describe("a refused ripple", () => {
+  it.each([true, false])(
+    "Shift+Delete, locked=%s: one specific toast and no entry (#336)",
+    async (locked) => {
+      const dir = project(grouped(locked));
+      const a = await openTimeline(dir);
+      await a.whenSettled();
+      const before = readFileSync(join(dir, "project.json"), "utf8");
+      const n0 = (await a.ui(ENTRIES)) as number;
+      await clickOn(a, `${TL} [data-clip="b"]`);
+      await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+      press(a, "Delete", ["shift"]);
+      await a.waitFor(`${BAD_TOASTS}.length > 0`);
+      await a.whenSettled();
+      const toasts = (await a.ui(BAD_TOASTS)) as string[];
+      expect(toasts).toHaveLength(1);
+      if (locked) {
+        expect(toasts[0]).toMatch(/track “Held” is locked/);
+        expect(toasts[0]).toMatch(/Turn off “Lock Track” on “Held”/);
+      } else {
+        expect(toasts[0]).toMatch(/“y” would overlap “x” on track “Held”/);
+      }
+      expect(toasts[0]).not.toMatch(/See Output/);
+      // refused whole: b still there, nothing moved, no entry, the file untouched
+      expect(await a.ui(`${DOC}.tracks[0].clips.map((c) => c.id + c.from).join()`)).toBe(
+        "a0,b30,c60",
+      );
+      expect(await a.ui(ENTRIES)).toBe(n0);
+      expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+    },
+  );
 });
 
 describe("edit points", () => {

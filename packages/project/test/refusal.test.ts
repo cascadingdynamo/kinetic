@@ -91,7 +91,12 @@ describe("an overlap names the nearest free start", () => {
   it("moving onto another clip", () => {
     // box is 60 frames long at 120; title covers 0-89 on Main, so 90 is the nearest free start
     const r = run({ type: "moveClip", payload: { clip: "box", from: 30 } });
-    expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "from", accepted: 90 });
+    expect(r.refusal).toMatchObject({
+      code: "clip.overlap",
+      field: "from",
+      accepted: 90,
+      overlap: { moved: "box", other: "title", track: "Main" },
+    });
     expect(r.problem).toBe(
       'Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.',
     );

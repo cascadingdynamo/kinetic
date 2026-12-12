@@ -459,8 +459,18 @@ const folderGone = (): boolean =>
 
 /** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
     a gone folder was said already). */
-const sayWriteProblem = (p: ProjectWriteProblem, change?: string): void =>
-  askedIn(() => useStore.getState().toast(projectWriteText(p, change), "bad", undefined, p.key));
+const sayWriteProblem = (p: ProjectWriteProblem, change?: string, refusal?: Refusal): void =>
+  askedIn(() =>
+    useStore.getState().toast(projectWriteText(p, change, refusal), "bad", undefined, p.key),
+  );
+
+function logWriteProblem(reason: string, code?: string): void {
+  appendOutput({
+    level: "warn",
+    source: "Project",
+    text: code ? `Change not saved (${code}): ${reason}` : `Change not saved: ${reason}`,
+  });
+}
 
 /** The window the queued job running now was asked in (`carryWindow`, taken when it was asked):
     what it says goes there, Settings' window for an edit made in it (owner G2, review I2). Jobs
@@ -705,14 +715,8 @@ async function write(
   }
   if ("problem" in r) {
     const kept = keep(r.problem);
-    if (r.reason)
-      appendOutput({
-        level: "warn",
-        source: "Project",
-        text: r.code
-          ? `Change not saved (${r.code}): ${r.reason}`
-          : `Change not saved: ${r.reason}`,
-      });
+    const reason = r.reason ?? r.refusal?.message;
+    if (reason) logWriteProblem(reason, r.code);
     if (kept) {
       if (r.code) unsavedCode = r.code;
       return { kept: r.problem };
@@ -733,6 +737,7 @@ async function write(
       meta.step === "change"
         ? entryName({ by: meta.by, calls, before: p.before }, names())
         : undefined,
+      r.refusal,
     );
     return null;
   }
@@ -2258,7 +2263,7 @@ interface UndoPlan {
       there, so no question is asked, and the undo is refused on the page with the lock's own
       refusal and toast, never sent (`refuseForLock`). `order`, `calls` and `steps` still hold
       the whole set (review I1, m2). */
-  locked?: string;
+  locked?: { track: string; reason: string; relock?: Named };
 }
 
 /**
@@ -2319,8 +2324,15 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
     // them stops the planning before anything is pulled (see above); the set's calls all stay
     // (review I1, m2: a write that gets through, the lock gone meanwhile, is never a part of it)
     const run = doc ? runOnDoc(doc, own, ctx()) : undefined;
-    const locked = run && "problem" in run ? lockedTrackOfRefusal(run.refusal) : undefined;
-    if (locked !== undefined) plan.locked ??= locked;
+    if (run && "problem" in run) {
+      const track = lockedTrackOfRefusal(run.refusal);
+      if (track !== undefined) {
+        const relock = plan.steps.findLast((s) =>
+          touchesOverlap(s.touched, [{ path: ["tracks", track, "locked"] }]),
+        )?.named;
+        plan.locked = { track, reason: run.problem, ...(relock ? { relock } : {}) };
+      }
+    }
     if (plan.locked !== undefined) {
       const step = plannedStep(e, i, undefined, undefined);
       plan.steps.push(step);
@@ -2772,17 +2784,24 @@ const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
  * the reload that shows it, so the plan may still have run on the locked copy) main would write
  * it, taking back the other track's change unasked (review I1).
  */
-function refuseForLock(track: string): void {
+function refuseForLock({ track, reason, relock }: NonNullable<UndoPlan["locked"]>): void {
   const tracks = top()?.tracks;
-  const named = Array.isArray(tracks)
-    ? (tracks as { id?: unknown; name?: unknown }[]).find((x) => x.id === track)?.name
+  const current = Array.isArray(tracks)
+    ? tracks.find((x): x is ProjectDoc => isDoc(x) && x.id === track)
     : undefined;
+  const name = typeof current?.name === "string" && current.name !== "" ? current.name : track;
+  if (relock && current?.locked !== true) {
+    logWriteProblem(`Undo would restore a lock. ${reason}`);
+    sayWriteProblem({
+      key: "project.write.relock",
+      track: name,
+      change: entryName(relock, names()),
+    });
+    return;
+  }
+  logWriteProblem(reason);
   notifyAll(lockListeners, "track lock refused", track);
-  sayWriteProblem({
-    key: "project.write.trackLocked",
-    track,
-    name: typeof named === "string" && named !== "" ? named : track,
-  });
+  sayWriteProblem({ key: "project.write.trackLocked", track, name });
 }
 
 /**
