@@ -2,12 +2,14 @@
 /**
  * No vitest poll on its 1 s default in integration tests (issue #26): `vi.waitFor`,
  * `vi.waitUntil` and `expect.poll` must name one of the harness's wait bounds as their timeout.
- * Rules in wait-bounds.ts.
+ * Integration files also keep literal test titles unique and in-page frame polls bounded (#335).
+ * Rules in wait-bounds.ts and integration-scan.ts.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { duplicateTests, unboundedFrames } from "./integration-scan.js";
 import { findDefaultWaits, waitBounds } from "./wait-bounds.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -118,11 +120,56 @@ describe("findDefaultWaits", () => {
   });
 });
 
+describe("integration registration and page waits (#335)", () => {
+  it("rejects repeated literal titles, including guarded tests in repeated suites", () => {
+    const src = [
+      'inWindow("cue", () => { it("draws a ring", fn); });',
+      "inWindow(\"cue\", () => { it.skipIf(!enabled())('draws a ring', fn); });",
+      '// it("draws a ring", fn)',
+      'const page = `it("draws a ring", fn)`;',
+      "test.only(`draws a ring`, fn);",
+    ].join("\n");
+    expect(duplicateTests(src).map((f) => f.line)).toEqual([2, 5]);
+  });
+
+  it("finds recursive page waits, even when an adjacent promise has a deadline", () => {
+    const src = [
+      "new Promise(r => { const poll = () => { if (performance.now() > until) r(null); else requestAnimationFrame(poll); }; poll(); })",
+      "new Promise(r => { function look() { if (visible()) r(true); else window.requestAnimationFrame(look); } look(); })",
+      "new Promise(r => { const tick = () => { if (ready()) r(1); else requestAnimationFrame(tick); }; tick(); })",
+      "const read = `new Promise((resolve) => {",
+      "  const loop = () => found() ? resolve(1) : requestAnimationFrame(() => loop());",
+      "  loop(); })`;",
+    ].join("\n");
+    expect(unboundedFrames(src).map((f) => f.line)).toEqual([2, 3, 4]);
+  });
+
+  it("allows one-shot frames, frame counters and a bounded clock, not an incidental clock read", () => {
+    const src = [
+      "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
+      "new Promise(r => {let i=0; const f=()=>++i > 4 ? r() : requestAnimationFrame(f); f();})",
+      "new Promise(r => {const f=()=>performance.now() - start > 500 ? r(null) : requestAnimationFrame(f); f();})",
+      "new Promise(r => {const f=()=>{log(performance.now()); if (visible()) r(); else requestAnimationFrame(f);}; f();})",
+    ].join("\n");
+    expect(unboundedFrames(src).map((f) => f.line)).toEqual([4]);
+  });
+});
+
 describe("integration tests", () => {
   const files = readdirSync(INTEGRATION, { recursive: true, encoding: "utf8" })
     .filter((f) => f.endsWith(".ts"))
     .map((f) => join(INTEGRATION, f));
   const bounds = waitBounds(readFileSync(join(INTEGRATION, "app-harness.ts"), "utf8"));
+
+  it("have unique test names and bound their in-page frame polls (#335)", () => {
+    const found = files.flatMap((f) => {
+      const source = readFileSync(f, "utf8");
+      return [...duplicateTests(source), ...unboundedFrames(source)].map(
+        (w) => `${relative(ROOT, f)}:${w.line}: ${w.problem}`,
+      );
+    });
+    expect(found).toEqual([]);
+  });
 
   it("bound every vitest poll by a named harness wait bound", () => {
     expect(files.length).toBeGreaterThan(10);
