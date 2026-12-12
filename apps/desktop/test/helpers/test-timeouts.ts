@@ -38,3 +38,7 @@ export const UNIT_WAIT_CAP_MS = (Math.min(UNIT_TIMEOUT_MS, UNIT_HOOK_TIMEOUT_MS)
  */
 export const INTEGRATION_TIMEOUT_MS = 60_000;
 export const INTEGRATION_HOOK_TIMEOUT_MS = 60_000;
+
+/** Serial file steps allowed for one project edit, including lock and release.
+    write-lock.test.ts checks this on the real write path with a simulated slow disk. */
+export const PROJECT_WRITE_STEPS = 20;

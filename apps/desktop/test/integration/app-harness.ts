@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, expect } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
+import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
@@ -177,14 +178,6 @@ export const OPEN_WAIT_MS = 20_000;
  * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
  */
 export const SNAPSHOT_STEPS = 50;
-
-/**
- * The file steps one project write takes, one after another (about 15: the folder look, the write
- * lock's file and its check, the read, the access checks, the temp file and its mode, the read
- * before the rename, the rename, the lock's release), with room: each is slowed in the slow-disk
- * mode.
- */
-export const PROJECT_WRITE_STEPS = 20;
 
 /**
  * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,

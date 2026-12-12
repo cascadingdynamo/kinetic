@@ -209,8 +209,13 @@ export async function withWriteLock<T>(
   }
   const boot = (o.bootId ?? linuxBootId)();
   const ticks = startOf(pid);
-  const plainDirectory = async () =>
-    (await io.lstat(folder)).isDirectory() && (await io.lstat(path)).isDirectory();
+  const plainDirectory = async () => {
+    const [local, lock] = await Promise.allSettled([io.lstat(folder), io.lstat(path)]);
+    if (local.status === "rejected") throw local.reason;
+    if (!local.value.isDirectory()) return false;
+    if (lock.status === "rejected") throw lock.reason;
+    return lock.value.isDirectory();
+  };
 
   /** The lock as last seen (bytes and mtime) and since when, on the monotonic clock. */
   let seen: { key: string; since: number } | undefined;
@@ -243,6 +248,7 @@ export async function withWriteLock<T>(
   let holder: number | null = null;
   // A late rmdir can at worst take a new, still-empty directory. If we wrote our
   // token into a replacement, never enter while anyone else's token is present.
+  let stopping = false;
   const claim = async () => {
     try {
       await io.mkdir(path, false);
@@ -253,13 +259,18 @@ export async function withWriteLock<T>(
     const token = randomBytes(8).toString("hex");
     const name = `${token}.json`;
     const owner = join(path, name);
-    const mine = async () =>
-      (await plainDirectory()) &&
-      (await io.lstat(owner)).isFile() &&
-      bodyOf(await io.readFile(owner))?.token === token;
+    let verifiedAtStop = false;
+    const mine = async () => {
+      if (!(await plainDirectory()) || !(await io.lstat(owner)).isFile()) return false;
+      // Only a token read begun after the write ended can authorize release.
+      const final = stopping;
+      const owned = bodyOf(await io.readFile(owner))?.token === token;
+      if (final && owned) verifiedAtStop = true;
+      return owned;
+    };
     const release = async () => {
       try {
-        if (await mine()) {
+        if (verifiedAtStop || (await mine())) {
           await io.unlink(owner);
           await io.rmdir(path);
         }
@@ -278,7 +289,7 @@ export async function withWriteLock<T>(
         return {
           release,
           beat: async () => {
-            if (await mine()) await touch(owner, now());
+            if ((await mine()) && !stopping) await touch(owner, now());
           },
         };
     } catch (e) {
@@ -363,6 +374,7 @@ export async function withWriteLock<T>(
   try {
     return await fn();
   } finally {
+    stopping = true;
     stop();
     await beating;
     await release();

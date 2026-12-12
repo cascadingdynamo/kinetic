@@ -19,12 +19,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { REAL_IO } from "../../src/main/atomic-file.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { CONFIRM_MS, HEARTBEAT_MS, WriteLocked, withWriteLock } from "../../src/main/write-lock.js";
 import { keepsChange, projectWriteParts } from "../../src/shared/project-write.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let dir: string;
 const lock = () => join(dir, ".kinetic", "write.lock");
@@ -80,6 +82,31 @@ afterEach(() => {
 });
 
 describe("withWriteLock", () => {
+  it("leaves room for reload within a ten-second edit on a 400 ms disk", async () => {
+    mkdirSync(join(dir, ".kinetic"));
+    writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const ft = fakeTimeIo();
+    let complete = false;
+    const write = applyProjectBatch(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      slowIo(ft.io, 400),
+    ).then((result) => {
+      complete = true;
+      return result;
+    });
+    try {
+      const onTime = await ft.advanceUntil(() => complete, PROJECT_WRITE_STEPS * 400);
+      const result = await ft.run(write);
+      if ("problem" in result) throw new Error(result.reason);
+      expect(existsSync(lock())).toBe(false);
+      expect(onTime).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds the lock while the write runs (pid, token, boot, start ticks) and removes it after", async () => {
     const seen = await withWriteLock(dir, async () => JSON.parse(readFileSync(owner(), "utf8")), {
       pid: 7,
@@ -319,6 +346,70 @@ describe("withWriteLock", () => {
     order.push(`released, lock ${existsSync(lock()) ? "held" : "gone"}`);
     // never a touch after the release, when the name may be another write's
     expect(order).toEqual(["touched, lock held", "released, lock gone"]);
+  });
+
+  it("does not reuse a heartbeat token read started before the write ended", async () => {
+    let beat!: () => Promise<void>;
+    const captured = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    await withWriteLock(
+      dir,
+      async () => {
+        void beat();
+        await captured.promise;
+        writeFileSync(owner(), JSON.stringify(OTHER));
+      },
+      {
+        every: (_interval, fn) => {
+          beat = fn;
+          return stopped.resolve;
+        },
+        io: {
+          async readFile(path) {
+            const bytes = await REAL_IO.readFile(path);
+            captured.resolve();
+            await stopped.promise;
+            return bytes;
+          },
+        },
+      },
+    );
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+  });
+
+  it("checks the token again after a slow final touch", async () => {
+    const ft = fakeTimeIo();
+    const touching = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let beat!: () => Promise<void>;
+    const run = withWriteLock(
+      dir,
+      async () => {
+        void beat();
+        await touching.promise;
+      },
+      {
+        io: ft.io,
+        every: (_ms, fn) => {
+          beat = fn;
+          return stopped.resolve;
+        },
+        touch: async () => {
+          touching.resolve();
+          await finish.promise;
+        },
+      },
+    );
+    await stopped.promise;
+    try {
+      await ft.settle();
+      writeFileSync(owner(), JSON.stringify(OTHER));
+    } finally {
+      finish.resolve();
+      await run;
+    }
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("beats never overlap: one still running is the next one", async () => {

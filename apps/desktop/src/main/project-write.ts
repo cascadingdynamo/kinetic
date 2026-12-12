@@ -738,12 +738,13 @@ export async function applyProjectBatch(
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
   const named = join(dir, "project.json");
   return whileNoWrite(dir, io, async () => {
-    let file = named;
-    try {
-      file = await io.realpath(file);
-    } catch {
-      // missing (or a dangling link): the read below says so
-    }
+    const [file, local] = await Promise.all([
+      io.realpath(named).catch(() => named), // a missing file is reported by the read below
+      io.lstat(join(dir, LOCAL_DIR)).then(
+        () => true,
+        () => false,
+      ),
+    ]);
     const run = (dry: boolean, runCtx: OperationContext) =>
       applyNow(
         file,
@@ -762,12 +763,7 @@ export async function applyProjectBatch(
     // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
     // refused or changing nothing is answered from a read without the lock (a read is whole: the
     // file is only ever renamed over), with its own ids, the write's left for the write
-    if (
-      !(await io.lstat(join(dir, LOCAL_DIR)).then(
-        () => true,
-        () => false,
-      ))
-    ) {
+    if (!local) {
       const dry = await run(true, { ...ctx, newId: createOperationContext().newId });
       if (dry !== WOULD_WRITE) return dry;
     }
