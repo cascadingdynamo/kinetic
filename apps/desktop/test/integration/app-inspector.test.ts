@@ -606,6 +606,20 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       };
     })()`)) as { start: number; end: number; line: boolean; first: boolean; hit: boolean };
       expect(geo).toEqual({ start: 0, end: 0, line: true, first: true, hit: true });
+      // Give a wrapping group room to put the first field beside its number.
+      // Even here, every list row must fill the same column as the outer rows.
+      const wide = await a.ui(`(() => {
+        const panel = document.querySelector('[data-panel-body="inspector"]');
+        panel.style.width = "640px";
+        panel.style.flex = "none";
+        const item = ${ITEM};
+        const rect = (el) => el.getBoundingClientRect();
+        const row = rect(item.querySelector(".k-insp-row"));
+        const legend = rect(item.querySelector("legend"));
+        const outer = rect(document.querySelector('${section("inspector.content")} .k-insp-row'));
+        return { below: row.top >= legend.bottom, end: Math.round(outer.right - row.right) };
+      })()`);
+      expect(wide).toEqual({ below: true, end: 0 });
     },
   );
 
