@@ -16,6 +16,14 @@ export const TL = '[data-panel-body="timeline"]';
 
 /** Let startup messages leave the lanes before taking a release screenshot. */
 export async function clearShot(a: AppHarness): Promise<void> {
+  // The Compact suggestion has actions, so it stays until answered. Close only
+  // that suggestion, without changing the layout or hiding a waveform failure.
+  await a.ui(`(() => {
+    const offer = [...document.querySelectorAll(".k-toast-actions button")]
+      .find(button => button.textContent === "Use Compact");
+    offer?.closest(".k-toast")?.querySelector('button[aria-label="Close"]')?.click();
+    return 0;
+  })()`);
   await a.waitFor("!document.querySelector('.k-toast-text')", {
     label: "the lanes unobstructed",
     timeoutMs: 15000,
