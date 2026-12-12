@@ -3,6 +3,7 @@
 The hub for every doc. A doc that is not linked from here (or from [README.md](../README.md) or [CLAUDE.md](../CLAUDE.md)) and mapped in `doc-map.json` fails `npm run docs:check`.
 
 ## Current docs
+- [Development](development/README.md) routes a change to existing code, worked examples and verification.
 - [ROADMAP.md](../ROADMAP.md): what is done, what is being built, and what comes next.
 - [CLAUDE.md](../CLAUDE.md): rules for every session (architecture, hard rules, extension points, commands, docs rules).
 - [VERSIONING.md](VERSIONING.md): commit labels, computed versions, releases.

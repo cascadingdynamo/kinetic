@@ -22,6 +22,7 @@
  */
 import { constants } from "node:fs";
 import { join } from "node:path";
+import { MAX_RECENT } from "../shared/recent-projects.js";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
@@ -255,7 +256,6 @@ function mergeRecent(v1: unknown, base: unknown): unknown {
   if (!Array.isArray(v1) || !Array.isArray(base)) return Array.isArray(v1) ? v1 : base;
   return [...new Set([...list(v1), ...list(base)])].slice(0, MAX_RECENT);
 }
-const MAX_RECENT = 10;
 
 /**
  * Keeps the v1 file byte for byte as `settings.v1.json`, never over an earlier backup (then
