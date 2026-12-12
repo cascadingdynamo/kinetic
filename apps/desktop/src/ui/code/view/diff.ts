@@ -36,6 +36,8 @@ export function textChanges(from: string, to: string): TextChange[] {
 export function mergeCode(base: string, typed: string, disk: string): string | null {
   if (typed === disk || typed === base) return disk;
   if (disk === base) return typed;
+  const addsLines = (change: TextChange) =>
+    linesOf(change.insert).length > linesOf(base.slice(change.from, change.to)).length;
   const changes = [...lineChanges(base, typed), ...lineChanges(base, disk)];
   // At a boundary, insert first, then replace the line starting there.
   changes.sort((a, b) => a.from - b.from || a.to - b.to);
@@ -48,6 +50,21 @@ export function mergeCode(base: string, typed: string, disk: string): string | n
     }
     const end = previous?.to ?? 0;
     if (change.from < end) return null;
+    // A replacement with extra lines can hide an insertion at either edge.
+    // Combining an insertion at that same gap could duplicate a declaration
+    // or interleave competing lines. Keep both versions for the user instead.
+    if (previous && change.from === end && previous.insert && change.insert) {
+      if (addsLines(previous) && addsLines(change)) return null;
+      // A deletion can mask the inserted line in the net line count. Check
+      // both sides of the shared gap even when a replacement became shorter.
+      const left = linesOf(previous.insert);
+      const right = linesOf(change.insert);
+      if (
+        (addsLines(previous) || addsLines(change)) &&
+        (left.includes(right[0] as string) || right.includes(left.at(-1) as string))
+      )
+        return null;
+    }
     // One side removed the final line break, the other appended a line at that gap.
     // Combining them would silently join two lines of code.
     if (previous?.insert && change.from === end && !/[\r\n]$/.test(previous.insert)) return null;

@@ -148,6 +148,27 @@ describe("the one leaving gate (review 48B I3): every path that changes the proj
   });
 
   for (const [name, go] of Object.entries(paths)) {
+    it(`${name}: hold editor input until main answers, including a failed switch`, async () => {
+      const p = await import("../../src/ui/project.js");
+      push(payload());
+      const states: boolean[] = [];
+      const stop = p.subscribeProjectSwitch(() => states.push(p.isSwitchingProject()));
+      const pending = Promise.withResolvers<never>();
+      ({ open, close, create })[name as keyof ReturnType<typeof calls>].mockReturnValueOnce(
+        pending.promise,
+      );
+      try {
+        const change = go(p).catch(() => {});
+        await vi.waitFor(() => expect(calls()[name as keyof ReturnType<typeof calls>]).toBe(1));
+        expect(states).toEqual([true]);
+        pending.reject(new Error("unavailable"));
+        await change;
+        expect(states).toEqual([true, false]);
+      } finally {
+        stop();
+      }
+    });
+
     it(`${name}: the leaving steps run, then the one question; Cancel changes nothing`, async () => {
       const p = await import("../../src/ui/project.js");
       const { confirmLoseUnsaved } = await import("../../src/ui/shell/unsaved-ending.js");
@@ -156,14 +177,17 @@ describe("the one leaving gate (review 48B I3): every path that changes the proj
       const order: string[] = [];
       const offStep = p.onProjectLeaving(async () => {
         order.push("step");
+        expect(p.isSwitchingProject()).toBe(true);
         return true;
       });
       vi.mocked(confirmLoseUnsaved).mockImplementationOnce(async () => {
         order.push("question");
+        expect(p.isSwitchingProject()).toBe(true);
         return false;
       });
       await go(p);
       expect(order).toEqual(["step", "question"]);
+      expect(p.isSwitchingProject()).toBe(false);
       expect(confirmLoseUnsaved).toHaveBeenCalledWith("close");
       expect(calls()).toEqual({ open: 0, close: 0, create: 0 });
       // the user lets the changes go: the project changes

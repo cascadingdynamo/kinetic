@@ -49,6 +49,49 @@ describe("typing while another editor saves (Task 26A)", () => {
     expect(mergeCode("a\nb\n", "", "a\nx\nb\n")).toBeNull();
   });
 
+  it("does not duplicate shared inserted lines next to a replacement", () => {
+    const base = "run();\n";
+    const changed = "newRun();\n";
+    const extra = "const x = 1;\n";
+    for (const first of [true, false]) {
+      const add = (line: string) => (first ? extra + line : line + extra);
+      for (const [left, right] of [
+        [add(base), add(changed)],
+        [add(changed), add(base)],
+      ] as const) {
+        const merged = mergeCode(base, left, right);
+        expect([null, add(changed)]).toContain(merged);
+      }
+    }
+  });
+
+  it("does not duplicate declarations when another deletion masks an insertion", () => {
+    const base = "run();\nold();\n";
+    const declaration = "const x = 1;\n";
+    for (const first of [true, false]) {
+      const add = (text: string) => (first ? declaration + text : text + declaration);
+      for (const replacement of ["newRun();\n", ""]) {
+        expect(mergeCode(base, add(base), add(replacement))).toBeNull();
+        expect(mergeCode(base, add(replacement), add(base))).toBeNull();
+      }
+    }
+  });
+
+  it("does not interleave competing insertions at the edge of a replacement", () => {
+    for (const [left, right] of [
+      ["x\nB\n", "y\nb\n"],
+      ["B\nx\n", "b\ny\n"],
+    ] as const) {
+      expect(mergeCode("b\n", left, right)).toBeNull();
+      expect(mergeCode("b\n", right, left)).toBeNull();
+    }
+  });
+
+  it("keeps a shared gap safe when both adjacent lines also change", () => {
+    expect(mergeCode("a\nb\n", "A\nx\nb\n", "a\nx\nB\n")).toBeNull();
+    expect(mergeCode("a\nb\n", "A\nx\nb\n", "a\ny\nB\n")).toBeNull();
+  });
+
   it("never guesses through an overlapping span beyond the diff budget", () => {
     const base = "a\n".repeat(510);
     const disk = ["a\n".repeat(250), "b\n", "a\n".repeat(259)].join("");

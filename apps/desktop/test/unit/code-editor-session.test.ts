@@ -418,35 +418,35 @@ describe("a refused save is tried again before it counts as lost (review 48B I1)
     const release = d.hold();
     const retry = s.save(T, "abc");
     expect(s.get().tabs[0]?.save).toBe("saving");
-    expect(s.failedFiles()).toEqual([T]);
+    expect(s.unsavedFiles()).toEqual([T]);
     s.acceptLoss();
-    expect(s.failedFiles()).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
     release();
     await retry;
-    expect(s.failedFiles()).toEqual([T]);
+    expect(s.unsavedFiles()).toEqual([T]);
     d.refuseAll(null);
     await s.save(T, "abc");
-    expect(s.failedFiles()).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
     expect(d.files[T]).toBe("abc");
   });
 
-  it("failedFiles() lists the tabs whose typing a refused save holds", async () => {
+  it("unsavedFiles() lists the tabs whose typing a refused save holds", async () => {
     const d = disk({ [T]: "a", [L]: "b" });
     const s = createEditorSession(d.deps);
     await s.open(T);
     await s.open(L);
-    expect(s.failedFiles()).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
     s.typed(T, "a!");
     d.refuseAll("code.readOnly");
     await s.save(T, "a!");
-    expect(s.failedFiles()).toEqual([T]);
+    expect(s.unsavedFiles()).toEqual([T]);
     // the user chose to quit without it: no longer counted (the ending still tries once more)
     s.acceptLoss();
-    expect(s.failedFiles()).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
     // a new refusal counts again
     s.typed(T, "a!!");
     await s.save(T, "a!!");
-    expect(s.failedFiles()).toEqual([T]);
+    expect(s.unsavedFiles()).toEqual([T]);
   });
 });
 
@@ -525,11 +525,11 @@ describe("another program changed the file (review 48B I2, M4)", () => {
     d.otherProgram(T, "same");
     s.typed(T, "same");
     await s.save(T, "same");
-    expect(s.failedFiles()).toEqual([T]);
+    expect(s.unsavedFiles()).toEqual([T]);
     const writes = d.calls.length;
     expect(await s.keepMine(T)).toEqual({ ok: true });
     expect(d.calls).toHaveLength(writes);
-    expect(s.failedFiles()).toEqual([]);
+    expect(s.unsavedFiles()).toEqual([]);
     expect(s.get().tabs[0]).toMatchObject({
       save: "saved",
       dirty: false,
@@ -604,5 +604,82 @@ describe("another program changed the file (review 48B I2, M4)", () => {
     await s.save(T, "typed");
     expect(d.files[T]).toBe("undone");
     expect(s.get().tabs[0]).toMatchObject({ save: "failed", refusal: "code.changed" });
+  });
+});
+
+describe("typing during a slow transition (#345)", () => {
+  it("saves newer typing before settled lets the project leave", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "first");
+    const release = d.hold();
+    const leaving = s.settled();
+    expect(d.calls).toHaveLength(1);
+    s.typed(T, "later");
+    release();
+    expect(await leaving).toBe(true);
+    expect(d.files[T]).toBe("later");
+    expect(d.calls).toHaveLength(2);
+  });
+
+  it("keeps typing received after the delete reached the disk", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    const deleting = s.remove(T);
+    await settle();
+    expect(d.calls[0]?.kind).toBe("delete");
+    s.typed(T, "after");
+    release();
+    await deleting;
+    expect(d.files[T]).toBeUndefined();
+    expect(s.get().tabs[0]).toMatchObject({ text: "after", dirty: true, gone: false });
+    expect(await s.settled()).toBe(false);
+    expect(s.unsavedFiles()).toEqual([T]);
+  });
+
+  it("does not let an old delete remove a newly reopened tab", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    const deleting = s.remove(T);
+    await settle();
+    s.reset();
+    await s.open(T);
+    s.typed(T, "another project");
+    release();
+    await deleting;
+    expect(s.get().tabs[0]?.text).toBe("another project");
+  });
+
+  it("does not replace text typed while Use the File on Disk is reading", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.otherProgram(T, "theirs");
+    s.typed(T, "mine");
+    await s.save(T, "mine");
+    const original = d.deps.read;
+    const read = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    d.deps.read = async (file) => {
+      read.resolve();
+      await release.promise;
+      return original(file);
+    };
+    const take = s.takeDisk(T);
+    await read.promise;
+    s.typed(T, "after confirmation");
+    release.resolve();
+    await take;
+    expect(s.get().tabs[0]).toMatchObject({
+      text: "after confirmation",
+      dirty: true,
+      refusal: "code.changed",
+    });
+    expect(s.unsavedFiles()).toEqual([T]);
   });
 });

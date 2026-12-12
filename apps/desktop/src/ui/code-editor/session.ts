@@ -16,8 +16,8 @@
  *   picks one side, `keepMine` (the typing written over the file now on the disk) or `takeDisk`
  *   (the typing dropped, the disk's text shown).
  * - **Typing a save can't keep**: closing its tab or deleting its file answers `{ unsaved }` and
- *   changes nothing, unless asked with `drop` (the window asks the user first). `failedFiles`
- *   lists those tabs for the quit's question (Task 20's held close); `acceptLoss` stops counting
+ *   changes nothing, unless asked with `drop` (the window asks the user first). `unsavedFiles`
+ *   lists all pending or failed writes for the quit's question (Task 20's held close); `acceptLoss` stops counting
  *   them once the user chose to quit without them.
  * - **What the history changes** (Undo, Redo of a code entry: `onApplied`): a file a tab shows is
  *   read again and its text put there in place (`onShown`: the view keeps the cursor); a file
@@ -86,8 +86,8 @@ export interface EditorSession {
   /** Flushes, saves each refused tab once more, waits for every save; true when no typing is
       left unsaved. */
   settled(): Promise<boolean>;
-  /** The files whose typing a refused save holds (not yet let go by `acceptLoss`). */
-  failedFiles(): string[];
+  /** Pending or refused writes hold quit until saved or explicitly discarded. */
+  unsavedFiles(): string[];
   /** The user chose to go on without that typing (the quit's question): it no longer counts
       until a save of it is refused again. */
   acceptLoss(): void;
@@ -111,7 +111,9 @@ interface Held extends EditorTab {
   /** The hash of the bytes last read or written: the next change's `expect`. */
   hash: string;
   /** The text those bytes hold. */
-  saved: string;
+  saved: string | undefined;
+  /** Only typing changes this, including typing that returns to the same text. */
+  revision: number;
   /** The write in flight, and the text asked after it (only the latest). */
   inflight?: Promise<void>;
   next?: string;
@@ -166,8 +168,9 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     tab.dirty = tab.text !== text;
   }
 
-  /** A retry changes the badge to Saving, but the earlier refusal still holds the quit. */
-  const holdsQuit = (tab: Held) => tab.dirty && tab.refusal !== null && !tab.accepted;
+  // Hold quit from the first keystroke. Waiting for a refusal leaves a gap while
+  // the save timer or the first write is still pending (#345).
+  const holdsQuit = (tab: Held) => (tab.dirty || tab.save === "saving") && !tab.accepted;
 
   /** Writes the tab's latest asked text, one write at a time. */
   async function drain(tab: Held, mark: number): Promise<void> {
@@ -267,7 +270,14 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
   async function saveNow(of: () => Held[]): Promise<void> {
     flusher?.();
     for (const t of of()) if (t.dirty && !t.inflight) void save(t.file, t.text);
-    await idle(of);
+    // New typing can arrive while a write is pending. Drain it too, without
+    // retrying a refused write in a loop. The next explicit save can retry it.
+    for (;;) {
+      await idle(of);
+      const pending = of().filter((t) => t.dirty && t.save === "saved");
+      if (!pending.length) return;
+      for (const t of pending) void save(t.file, t.text);
+    }
   }
 
   function drop(tab: Held): void {
@@ -286,8 +296,10 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     if (!tab) return { closed: true };
     if (opts.drop) {
       // its pending typing is handed over (and dropped with the tab); a save in flight ends
+      const revision = tab.revision;
       if (active === file) flusher?.();
       await idle(() => [tab]);
+      if (revision !== tab.revision) return { unsaved: true };
     } else {
       await saveNow(() => (tabs.includes(tab) ? [tab] : []));
       if (tab.dirty && tabs.includes(tab)) return { unsaved: true };
@@ -314,6 +326,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         refusal: null,
         hash: f.hash,
         saved: f.text,
+        revision: 0,
       },
     ];
     active = f.file;
@@ -360,6 +373,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const tab = tabOf(file);
       if (!tab || tab.text === text) return;
       tab.text = text;
+      tab.revision++;
+      tab.accepted = false;
       tab.dirty = text !== tab.saved;
       changed();
     },
@@ -368,7 +383,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       flusher = fn;
     },
     settled,
-    failedFiles: () => tabs.filter(holdsQuit).map((t) => t.file),
+    unsavedFiles: () => tabs.filter(holdsQuit).map((t) => t.file),
     acceptLoss() {
       for (const t of tabs) if (holdsQuit(t)) t.accepted = true;
       changed();
@@ -396,10 +411,12 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     async takeDisk(file) {
       const tab = tabOf(file);
       if (!tab) return { ok: true };
+      const revision = tab.revision;
       await idle(() => [tab]);
       const r = await deps.read(file);
       if ("refusal" in r) return r;
-      if (!tabs.includes(tab)) return { ok: true };
+      // Confirmation was for the text the user saw, never later typing.
+      if (tabOf(file) !== tab || tab.revision !== revision) return { ok: true };
       tab.text = r.text;
       saved(tab, r.text, r.hash);
       changed();
@@ -439,7 +456,9 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     async remove(file, opts = {}) {
       // its typing saved first, so the delete's Undo brings back what was typed; typing a refused
       // save holds is deleted only when the user said so (`drop`), the disk's bytes then
+      const mark = epoch;
       const held = tabOf(file);
+      const revision = held?.revision;
       if (held && !opts.drop) {
         await saveNow(() => (tabs.includes(held) ? [held] : []));
         if (held.dirty && tabs.includes(held)) return { unsaved: true };
@@ -448,10 +467,21 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const disk = opts.drop ? await deps.read(file) : null;
       const expect = disk ? ("refusal" in disk ? disk : disk.hash) : await hashOf(file);
       if (typeof expect !== "string") return expect;
+      if (mark !== epoch || tabOf(file) !== held || held?.revision !== revision)
+        return { ok: true };
       const r = await apply({ kind: "delete", file, expect });
       if ("refusal" in r) return r;
-      const tab = tabOf(file);
-      if (tab) drop(tab);
+      if (mark !== epoch || !held || held !== tabOf(file)) return { ok: true };
+      if (held.revision === revision) drop(held);
+      else {
+        // The delete already reached disk. Its Undo restores those bytes, not the
+        // later draft. Leave that draft visible, editable and protected on quit.
+        held.saved = undefined;
+        held.dirty = true;
+        held.save = "failed";
+        held.refusal = "code.missing";
+        changed();
+      }
       return { ok: true };
     },
     reset() {

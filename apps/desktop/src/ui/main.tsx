@@ -199,7 +199,7 @@ registerBuiltInTemplates();
 // kept unsaved: the held close asks before it quits without them (shell/unsaved-ending.ts).
 onHeldChange(questionHeld);
 holdCloseWhileUnsaved();
-window.kinetic?.window.onCloseBlocked((key) => void closeBlocked(key));
+window.kinetic?.window.onCloseBlocked((key, forQuestion) => void closeBlocked(key, forQuestion));
 // The ending writes those changes once more, or says the page couldn't save (a restart stops).
 onEnding(saveUnsavedForEnding);
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the

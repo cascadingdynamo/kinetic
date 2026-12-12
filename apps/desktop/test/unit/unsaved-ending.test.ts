@@ -64,7 +64,11 @@ beforeEach(async () => {
     {
       dir: "/p",
       name: "p",
-      load: { project: { settings: {}, tracks: [], assets: [] }, componentCode: "", assets: [] },
+      load: {
+        project: { settings: { fps: 30, durationFrames: 10 }, tracks: [], assets: [] },
+        componentCode: "",
+        assets: [],
+      },
       problems: [],
       changed: [],
       reason: "open",
@@ -224,5 +228,165 @@ describe("the Code Editor's typing a save refused joins the one question (review
       body: "1 change isn't in project.json, and your typing in 2 code files isn't in them.",
     });
     offSrc();
+  });
+});
+
+describe("Code Editor transitions with real tab state (#345)", () => {
+  async function setup(refuse: boolean) {
+    const { createEditorSession } = await import("../../src/ui/code-editor/session.js");
+    const { registerEditorSaves } = await import("../../src/ui/code-editor/leaving.js");
+    const release = Promise.withResolvers<void>();
+    const start = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const session = createEditorSession({
+      read: async (file) => ({ file, text: "old", hash: "h" }),
+      say: vi.fn(),
+      onApplied: () => () => {},
+      apply: async (change) => {
+        if (change.kind !== "write") throw Error("unexpected operation");
+        writes.push(change.text);
+        start.resolve();
+        await release.promise;
+        return refuse
+          ? { refusal: { code: "code.diskFull", message: "full" } }
+          : {
+              undo: { ...change, text: "old" },
+              touched: [{ file: change.file }],
+              hash: change.text,
+            };
+      },
+    });
+    const file = "components/Title.ts";
+    await session.open(file);
+    const off = registerEditorSaves(session);
+    const stop = ending.holdCloseWhileUnsaved();
+    session.typed(file, "first");
+    return {
+      writes,
+      session,
+      file,
+      release,
+      start,
+      cleanup() {
+        off();
+        stop();
+      },
+    };
+  }
+  it("holds a user's quit through pending typing and asks once on refusal", async () => {
+    const d = await setup(true);
+    try {
+      expect(held.at(-1)).toBe(true);
+      const closing = ending.closeBlocked();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      const repeated = ending.closeBlocked();
+      d.release.resolve();
+      await Promise.all([closing, repeated]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.title).toBe("Quit without saving changes?");
+      expect(closed).toBe(0);
+      expect(d.session.get().tabs[0]?.text).toBe("later");
+      answer = true;
+      await ending.closeBlocked();
+      expect(asked).toHaveLength(2);
+      expect(closed).toBe(1);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("continues a held quit when the pending save already finished before delivery", async () => {
+    const d = await setup(false);
+    try {
+      d.release.resolve();
+      await d.session.settled();
+      await ending.closeBlocked("main", false);
+      expect(closed).toBe(1);
+      expect(asked).toHaveLength(0);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("waits for main to acknowledge the last hold release before closing again", async () => {
+    const d = await setup(false);
+    const ack = Promise.withResolvers<void>();
+    try {
+      vi.mocked(window.kinetic.window.setCloseHeld).mockImplementationOnce(() => ack.promise);
+      d.release.resolve();
+      await d.session.settled();
+      const closing = ending.closeBlocked("main", false);
+      await new Promise<void>((done) => setImmediate(done));
+      expect(closed).toBe(0);
+      ack.resolve();
+      await closing;
+      expect(closed).toBe(1);
+    } finally {
+      ack.resolve();
+      d.cleanup();
+    }
+  });
+  it("never replays a close meant for a question that just ended", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      ending.questionHeld(true);
+      expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 1, true);
+      ending.questionHeld(false);
+      await ending.closeBlocked("main", true);
+      expect(asked).toHaveLength(0);
+      expect(closed).toBe(0);
+      expect(d.writes).toEqual([]);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("keeps the original draft protected if opening the next project fails", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      answer = true;
+      const { createProject } = await import("../../src/ui/project.js");
+      Object.assign(window.kinetic.project, {
+        create: async () => {
+          throw Error("unavailable");
+        },
+      });
+      await expect(createProject({} as never)).rejects.toThrow("unavailable");
+      expect(asked).toHaveLength(1);
+      expect(d.session.unsavedFiles()).toEqual([d.file]);
+      expect(held.at(-1)).toBe(true);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("saves all pending typing before a clean quit without asking", async () => {
+    const d = await setup(false);
+    try {
+      const closing = ending.closeBlocked();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      d.release.resolve();
+      await closing;
+      expect(d.writes).toEqual(["first", "later"]);
+      expect(asked).toHaveLength(0);
+      expect(closed).toBe(1);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("the project gate saves the later text too, with no discard question", async () => {
+    const { leaveProject } = await import("../../src/ui/project.js");
+    const d = await setup(false);
+    try {
+      const leaving = leaveProject();
+      await d.start.promise;
+      d.session.typed(d.file, "later");
+      d.release.resolve();
+      expect(await leaving).toBe(true);
+      expect(d.writes).toEqual(["first", "later"]);
+      expect(asked).toHaveLength(0);
+    } finally {
+      d.cleanup();
+    }
   });
 });

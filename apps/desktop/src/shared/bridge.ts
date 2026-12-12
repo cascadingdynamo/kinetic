@@ -295,12 +295,12 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
-    /** Tells main whether a question is open in the page: while true, main holds the window's
-        close (the OS's close) and sends `onCloseBlocked` instead. */
-    setCloseHeld(held: boolean, unsaved?: number): Promise<void>;
-    /** Calls `cb` when main held a close of an app window while a question is open, with that
-        window's key ("main" for the main window); returns the unsubscribe function. */
-    onCloseBlocked(cb: (key: string) => void): () => void;
+    /** Hold the OS close for a question, unsaved changes or both. The question
+        flag distinguishes a dismissed question from a completed save. */
+    setCloseHeld(held: boolean, unsaved?: number, question?: boolean): Promise<void>;
+    /** Calls `cb` with the blocked window's key and whether a question held
+        the main window's close. Returns the unsubscribe function. */
+    onCloseBlocked(cb: (key: string, forQuestion: boolean) => void): () => void;
   };
   /**
    * The extra windows (ADR 0016). The page `prepare`s a window, then opens

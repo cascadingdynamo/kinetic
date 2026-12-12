@@ -111,7 +111,17 @@ describe("holding the window's close", () => {
     expect(win.restore).toHaveBeenCalled();
     expect(win.show).toHaveBeenCalled();
     expect(win.focus).toHaveBeenCalled();
-    expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "main");
+    expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "main", true);
+  });
+  it("tells a delayed save close apart from a close during a question with unsaved files", () => {
+    const { win, wc, close } = fakeWindow();
+    holdWindowClose(win as never);
+    setCloseHeld(wc as never, true, 1, false);
+    expect(close()).toBe(true);
+    expect(wc.send).toHaveBeenLastCalledWith("window:closeBlocked", "main", false);
+    setCloseHeld(wc as never, true, 1, true);
+    expect(close()).toBe(true);
+    expect(wc.send).toHaveBeenLastCalledWith("window:closeBlocked", "main", true);
   });
   it("a hold ends with a new page (a committed navigation) or a dead one, not a navigation main cancels", () => {
     const { win, wc, close } = fakeWindow();

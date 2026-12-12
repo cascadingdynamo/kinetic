@@ -432,14 +432,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     services.windows?.()?.setZoom(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
-  ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown) => {
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown, question: unknown) => {
     if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
     if (
       unsaved !== undefined &&
       (typeof unsaved !== "number" || !Number.isSafeInteger(unsaved) || unsaved < 0)
     )
       throw new Error("window:setCloseHeld: unsaved must be a count");
-    setCloseHeld(e.sender, held, unsaved ?? 0);
+    if (question !== undefined && typeof question !== "boolean")
+      throw new Error("window:setCloseHeld: question must be true or false");
+    setCloseHeld(e.sender, held, unsaved ?? 0, question);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");

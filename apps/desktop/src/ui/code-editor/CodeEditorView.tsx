@@ -43,6 +43,7 @@ import { ariaKeyShortcuts } from "../look/kit/Tooltip.js";
 import { keepOnTop, subscribeWindows } from "../windows/index.js";
 import { closeTab, keepMine, openCodeFile, takeDisk } from "./actions.js";
 import { editorAsks } from "./asks.js";
+import { trackEditorSwitch } from "./leaving.js";
 import "./code-editor.css";
 import { codeEditor } from "./editor.js";
 import { FilesMenu } from "./FilesMenu.js";
@@ -66,6 +67,7 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
   const shown = tabs.find((tab) => tab.file === active) ?? null;
   const panel = useId();
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (root.current ? trackEditorSwitch(root.current) : undefined), []);
   /** An overlay covers the code (no file, or its file gone): the code takes no keys. */
   const covered = tabs.length === 0 || !!shown?.gone;
   // the keyboard leaves the covered code: to the empty state's Go to File, else the strip

@@ -175,6 +175,29 @@ export async function leaveProject(): Promise<boolean> {
   return confirmLoseUnsaved("close");
 }
 
+/** Freeze editing before the last save, through any discard question and until
+    main answers. Overlapping requests release input only after the last one (#345). */
+const switches = new Set<() => void>();
+let switching = 0;
+export const isSwitchingProject = () => switching > 0;
+export function subscribeProjectSwitch(fn: () => void): () => void {
+  switches.add(fn);
+  return () => {
+    switches.delete(fn);
+  };
+}
+
+async function duringSwitch<T>(fn: () => Promise<T>): Promise<T> {
+  switching++;
+  try {
+    if (switching === 1) for (const notify of [...switches]) notify();
+    return await fn();
+  } finally {
+    switching--;
+    if (switching === 0) for (const notify of [...switches]) notify();
+  }
+}
+
 /** Runs `fn`, a call that opens a project (an open, a create), as one the page asked for: the
     open payload it brings is expected (nothing unsaved is dropped unasked). */
 export async function asOpening<T>(fn: () => Promise<T>): Promise<T> {
@@ -194,26 +217,30 @@ export async function openProjectFolder(
   dir: string,
   slot: StartSlot = "actions",
 ): Promise<boolean> {
-  clearStartFailure();
-  // opening another project closes this one: the leaving gate saves and asks first
-  if (!(await leaveProject())) return false;
-  try {
-    const r = await asOpening(() => window.kinetic.project.open(dir));
-    if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
-    return r.ok;
-  } catch (e) {
-    reportFailure({ id: "file.open", title: t("command.file.open") }, e);
-    return false;
-  } finally {
-    void refreshRecent();
-  }
+  return duringSwitch(async () => {
+    clearStartFailure();
+    // opening another project closes this one: the leaving gate saves and asks first
+    if (!(await leaveProject())) return false;
+    try {
+      const r = await asOpening(() => window.kinetic.project.open(dir));
+      if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
+      return r.ok;
+    } catch (e) {
+      reportFailure({ id: "file.open", title: t("command.file.open") }, e);
+      return false;
+    } finally {
+      void refreshRecent();
+    }
+  });
 }
 
 /** New Project's Create: makes the project and opens it, once the leaving gate let the open
     project go. Null when the user kept it (nothing made). */
 export async function createProject(req: NewProjectRequest): Promise<CreateResult | null> {
-  if (!(await leaveProject())) return null;
-  return asOpening(() => window.kinetic.project.create(req));
+  return duringSwitch(async () => {
+    if (!(await leaveProject())) return null;
+    return asOpening(() => window.kinetic.project.create(req));
+  });
 }
 
 /** Shows the folder picker, then opens the chosen folder. */
@@ -229,12 +256,14 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
-  if (!(await leaveProject())) return;
-  await window.kinetic.project.close();
-  clearHistory();
-  clearProjectValues();
-  useStore.getState().closeProject();
-  void refreshRecent();
+  return duringSwitch(async () => {
+    if (!(await leaveProject())) return;
+    await window.kinetic.project.close();
+    clearHistory();
+    clearProjectValues();
+    useStore.getState().closeProject();
+    void refreshRecent();
+  });
 }
 
 /**

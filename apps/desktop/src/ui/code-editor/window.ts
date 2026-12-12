@@ -24,9 +24,7 @@ import { t, userText } from "../../shared/strings/index.js";
 import { commandStatesChanged } from "../commands/registry.js";
 import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
-import { onProjectLeaving } from "../project.js";
 import { onEnding } from "../shell/app-ending.js";
-import { registerUnsavedSource } from "../shell/unsaved-ending.js";
 import { useStore } from "../store.js";
 import { onWindowClosed } from "../window-scope.js";
 import {
@@ -39,6 +37,7 @@ import {
 import { askInEditor, openCodeFile } from "./actions.js";
 import { CodeEditorView } from "./CodeEditorView.js";
 import { CODE_EDITOR_WINDOW, codeEditor } from "./editor.js";
+import { registerEditorSaves } from "./leaving.js";
 import { nameOf } from "./words.js";
 
 export { CODE_EDITOR_WINDOW, codeEditor };
@@ -99,16 +98,7 @@ export function registerCodeEditorWindow(): () => void {
       });
     throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);
   });
-  // its typing saved first; the project's one question then asks about what a save refused
-  const offLeaving = onProjectLeaving(async () => {
-    await codeEditor.settled();
-    return true;
-  });
-  const offUnsaved = registerUnsavedSource({
-    files: () => codeEditor.failedFiles(),
-    subscribe: codeEditor.subscribe,
-    discard: () => codeEditor.acceptLoss(),
-  });
+  const offLeaving = registerEditorSaves(codeEditor);
   // its files are the open project's: another project (or none) closes it
   let dir = useStore.getState().project?.dir ?? null;
   const offProject = useStore.subscribe((s) => {
@@ -123,7 +113,6 @@ export function registerCodeEditorWindow(): () => void {
   return () => {
     offWindows();
     offProject();
-    offUnsaved();
     offLeaving();
     offEnding();
     offClosed();
