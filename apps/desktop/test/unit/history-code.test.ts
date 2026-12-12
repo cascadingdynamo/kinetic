@@ -100,6 +100,18 @@ describe("outside code saves (Task 26B)", () => {
     return { file: path, text, hash: hash(text) };
   }
 
+  it("an immediate Undo waits for a code write and never falls through its refusal (#274)", async () => {
+    outside("original");
+    const saved = h.applyCodeChange(write(path, "original", "next"), { by: "you" });
+    expect(h.canUndo()).toBe(true);
+    await Promise.all([saved, h.undo()]);
+    expect(code(path)).toBe("original");
+    await h.applyOp(set(8), "you");
+    const stale = h.applyCodeChange(write(path, "wrong", "changed"), { by: "you" });
+    await Promise.all([stale, h.undo()]);
+    expect(pref()).toBe(8);
+  });
+
   it("records one observation without a write and undoes it on the others track", async () => {
     const disk = outside("other\r\n");
     for (let i = 0; i < 2; i++) expect(await h.recordOutsideCode(disk, "a1\n", current)).toBe(true);

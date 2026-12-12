@@ -478,6 +478,34 @@ function enqueue<T>(job: () => Promise<T>, back = carryWindow()): Promise<T> {
   return run;
 }
 
+/** An Undo requested before a write answers belongs to that write. A refusal or
+    no-op must never turn the press into an Undo of the previous entry. */
+interface Landing {
+  entry?: number;
+  kept?: Pending;
+}
+const landing: Record<Track, Set<Landing>> = { you: new Set(), others: new Set() };
+
+function enqueueChange<T>(
+  track: Track,
+  job: (target: Landing) => Promise<T>,
+  schedule: typeof enqueue = enqueue,
+): Promise<T> {
+  const writes = landing[track];
+  const target: Landing = {};
+  writes.add(target);
+  const run = schedule(async () => {
+    try {
+      return await job(target);
+    } finally {
+      writes.delete(target);
+      if (!writes.size && target.entry === undefined && !target.kept) changed();
+    }
+  });
+  if (writes.size === 1) changed();
+  return run;
+}
+
 /** Undos and redos queued and not yet ended: a change asked behind one shows in its turn. */
 let flipsQueued = 0;
 
@@ -974,7 +1002,8 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
   const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
   if (early) tell(early);
-  return enqueue(async (): Promise<Outcome> => {
+  const track = trackOfBatch(o);
+  return enqueueChange(track, async (target): Promise<Outcome> => {
     if (mine !== era) return { ok: false };
     const shown = early ?? runOptimistic(calls, ids);
     if (!early) tell(shown);
@@ -982,14 +1011,28 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       settle(shown, false);
       return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
     }
-    const u: Unsaved = { calls, o, at, seq: clock, shown, ...(madeIn ? { window: madeIn } : {}) };
+    const options: BatchOptions = {
+      ...o,
+      entry(id) {
+        target.entry = id;
+        o.entry?.(id);
+      },
+    };
+    const u: Unsaved = {
+      calls,
+      o: options,
+      at,
+      seq: clock,
+      shown,
+      ...(madeIn ? { window: madeIn } : {}),
+    };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
-    const track = trackOfBatch(o);
     undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
     if (unsaved.length > 0) {
+      target.kept = shown;
       keep(u);
       return { ok: true, shown };
     }
@@ -1018,12 +1061,13 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
+      target.kept = shown;
       keep(u);
       if (!(w.kept.key === "project.write.gone" && folderGone())) sayWriteProblem(w.kept);
       return { ok: true, shown };
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at, shown.before, madeIn);
+      record(calls, w, options, at, shown.before, madeIn);
       changed();
     }
     return { ok: true, shown, touched: w.touched };
@@ -1403,23 +1447,24 @@ export function applyCodeChange(
   o: { by: ChangeBy; label?: StringKey; current?: () => boolean },
 ): Promise<CodeAnswer> {
   const mine = era;
-  return enqueue(async () => {
+  const track = trackOf(o.by);
+  return enqueueChange(track, async (target) => {
     if (mine !== era || (o.current && !o.current())) return NO_PROJECT_CODE;
     const r = await window.kinetic.code.apply(change);
     if ("refusal" in r || mine !== era) return r;
     if (r.touched.length > 0) {
-      const track = trackOf(o.by);
       const now = Date.now();
       const last = joinable(change, track, o.by, now);
       if (last?.code?.kind === "write" && r.undo.kind === "write") {
         // the same entry, now taking the file back from this save: the first text, the new hash
+        target.entry = last.id;
         last.code = { ...last.code, expect: r.undo.expect };
         last.touched = mergeTouched(last.touched, r.touched);
         last.at = now;
         last.seq = codeSeq();
         last.pos = codePos();
       } else {
-        addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label);
+        target.entry = addCodeEntry(fileOf(change), r.undo, r.touched, o.by, now, o.label).id;
       }
       capCodeHistory();
       notifyAll(codeListeners, "history code", change);
@@ -1794,34 +1839,39 @@ async function writeSnapshot(token: string, mine: number): Promise<SnapshotAnswe
 export function restoreSnapshot(token: string): Promise<SnapshotAnswer> {
   const mine = era;
   endGestureFirst();
-  return enqueueFlip(async (): Promise<SnapshotAnswer> => {
-    if (mine !== era) return { refusal: NO_PROJECT };
-    if (unsaved.length > 0)
-      return { refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") } };
-    const r = await writeSnapshot(token, mine);
-    if ("refusal" in r || !r.undo || mine !== era) return r;
-    endRedo("you");
-    undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== "you");
-    const e: Entry = {
-      id: nextId++,
-      by: "you",
-      track: "you",
-      target: "project",
-      label: "history.snapshot.restore",
-      calls: [],
-      inverse: [],
-      touched: r.touched,
-      at: Date.now(),
-      seq: codeSeq(),
-      pos: codePos(),
-    };
-    snapshots.set(e, r.undo);
-    known.set(e.id, e);
-    listEntry(e);
-    activeDocument = e.id;
-    changed();
-    return r;
-  });
+  return enqueueChange(
+    "you",
+    async (target): Promise<SnapshotAnswer> => {
+      if (mine !== era) return { refusal: NO_PROJECT };
+      if (unsaved.length > 0)
+        return { refusal: { code: "snapshot.dirty", message: t("history.snapshot.dirty") } };
+      const r = await writeSnapshot(token, mine);
+      if ("refusal" in r || !r.undo || mine !== era) return r;
+      endRedo("you");
+      undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== "you");
+      const e: Entry = {
+        id: nextId++,
+        by: "you",
+        track: "you",
+        target: "project",
+        label: "history.snapshot.restore",
+        calls: [],
+        inverse: [],
+        touched: r.touched,
+        at: Date.now(),
+        seq: codeSeq(),
+        pos: codePos(),
+      };
+      snapshots.set(e, r.undo);
+      known.set(e.id, e);
+      listEntry(e);
+      target.entry = e.id;
+      activeDocument = e.id;
+      changed();
+      return r;
+    },
+    enqueueFlip,
+  );
 }
 
 async function flipSnapshot(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
@@ -2979,9 +3029,15 @@ export function undo(track: Track = "you"): Promise<void> {
   // a press dropped while busy changes nothing, so the gesture goes on
   if (busy) return dropWhileBusy();
   endGestureFirst();
+  const mine = era;
+  // Each press claims one unanswered edit, newest first.
+  const target = [...landing[track]].at(-1);
+  if (target) landing[track].delete(target);
   return enqueueFlip(async () => {
+    if (mine !== era) return;
     const k = undoableKept(track);
     if (k) {
+      if (target && target.kept !== k.shown) return;
       unsaved.pop();
       settle(k.shown, false);
       undoneKept.push({ ...k, undoneAt: clock });
@@ -2990,9 +3046,10 @@ export function undo(track: Track = "you"): Promise<void> {
       return;
     }
     // the unsaved changes first: an undo comes after them on disk too
-    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
+    if (target && target.entry === undefined && !target.kept) return;
+    if (!(await saveUnsaved(mine, { say: true, ask: true })) || mine !== era) return;
     const top = undoStack(track).at(-1);
-    if (top) await undoChosen(track, [top], era);
+    if (top && (!target || top.id === target.entry)) await undoChosen(track, [top], mine);
   });
 }
 
@@ -3397,6 +3454,7 @@ export function undoAuthors(): ChangeBy[] {
     no write), or its newest entry once nothing is unsaved. While changes are kept, an Undo of an
     entry would first save them, which is what is failing: Retry Save is the way then. */
 export function canUndo(track: Track = "you"): boolean {
+  if (landing[track].size) return true;
   if (undoableKept(track) !== undefined) return true;
   return canUndoEntries() && undoStack(track).length > 0;
 }
@@ -3447,6 +3505,8 @@ export function clearHistory(): void {
   steps = [];
   stepsOf = new Map();
   pending = [];
+  landing.you.clear();
+  landing.others.clear();
   unsaved = [];
   undoneKept = [];
   unsavedCode = "";
