@@ -1,0 +1,67 @@
+name: macOS
+# The app and its dev tooling on macOS (Apple silicon): check:fast and a real export through
+# Electron on one runner, then every integration test of the real window on four. On the runner
+# the app's extra windows are real windows (extra-windows.ts), so the tests a developer's Mac
+# skips (they would show windows on its screen) run here. No release carries a Mac app yet
+# (ADR 0008). Same triggers as the Windows workflow: pull requests that change the app, its
+# packages, its tests or the tooling.
+on:
+  pull_request:
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "scripts/**"
+      - ".githooks/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vitest.config.ts"
+      - ".github/workflows/macos.yml"
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run check:fast
+      - name: Export the example through Electron
+        run: npm run cli -- export examples/hello-short --out "$RUNNER_TEMP/hello.mp4"
+  integration:
+    # As on Windows: one Electron test file per desktop at a time, so two windows on the same
+    # desktop never steal focus from each other between a command and its assertion.
+    name: integration (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Electron runs on the runner's own desktop session, as on Windows.
+      - name: Integration tests
+        run: npm run test:integration -- --silent=false --balanced-shard=${{ matrix.shard }}/4 --maxWorkers=1

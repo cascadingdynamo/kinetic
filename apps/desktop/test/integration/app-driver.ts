@@ -46,6 +46,7 @@ type Cmd =
   | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
+  | { id: number; cmd: "editCommand"; what: "selectAll" | "copy" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
@@ -521,11 +522,14 @@ startWindowApp({
   // window runs (the ending's hide, ending-window.ts); it still draws off-screen, nothing appears
   if (process.env.KINETIC_WINDOW_MODE === "shown") app.window.show();
   // the window's hides (the ending hides it: `hideWindow` in end-run.ts), for `windowShown` and
-  // the quit's answer
+  // the quit's answer. Counted at the call: macOS sends "hide" later, and never for this
+  // off-screen window
   let hides = 0;
-  app.window.on("hide", () => {
+  const hide = app.window.hide.bind(app.window);
+  app.window.hide = () => {
     hides++;
-  });
+    hide();
+  };
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
@@ -894,6 +898,10 @@ startWindowApp({
         return errors;
       case "clipboard":
         return clipboard.readText();
+      case "editCommand":
+        // what the native Edit menu's role runs (app-menu.ts)
+        app.window.webContents[c.what]();
+        return true;
       case "title":
         return app.window.getTitle();
       case "windowShown":

@@ -11,6 +11,7 @@ import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
+import { appMenuTemplate } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
   beginSystemQuit,
@@ -193,9 +194,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // Tests only: a Documents folder of their own, so New Project never touches the real one.
   const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
   if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
-  // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
-  // would show a second bar above it. Copy and paste keys still work without it on Linux.
-  Menu.setApplicationMenu(null);
+  // The app draws its own menu bar; macOS still needs a native one for its system keys (app-menu.ts).
+  const menu = appMenuTemplate(process.platform);
+  Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu));
   // The languages this build has decide which language settings are valid (main and page alike).
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
   // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it

@@ -40,9 +40,9 @@ describe.each([
     expect(await app.ui("!!document.querySelector('[data-dock]')")).toBe(true);
   });
 
-  it("has no native menu bar, only the app's own menus", async () => {
+  it("has no native menu bar, only the app's own menus (macOS: the system's, app-menu.ts)", async () => {
     const a = await start();
-    expect(await a.nativeMenu()).toBe(false);
+    expect(await a.nativeMenu()).toBe(process.platform === "darwin");
   });
 
   it("opens one UI window from the custom scheme", async () => {

@@ -16,7 +16,7 @@ export const FACTS = {
     values: {
       linux: "Linux (Ubuntu-based, Arch-based or any other distribution).",
       windows: "Windows.",
-      mac: "macOS (no package is built for it yet).",
+      mac: "macOS (built on the Mac itself; no release carries it yet).",
     },
   },
   install: {

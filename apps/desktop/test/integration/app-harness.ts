@@ -3,12 +3,13 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { afterAll, expect } from "vitest";
+import { afterAll, beforeAll, expect } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
@@ -32,7 +33,16 @@ export function newProfileDir(): string {
 /** A project folder to open at launch, for tests that need the editor (not the start screen):
     this test file's own copy of the example (`copyExample`), never the repo's, removed after the
     file. A test that changes it makes its own copy. */
-export const EXAMPLE_PROJECT = copyExample();
+export const EXAMPLE_PROJECT = join(
+  tmpdir(),
+  `kinetic-example-${process.pid}-${randomUUID().slice(0, 8)}`,
+  "hello-short",
+);
+// made in beforeAll, not at import: a file whose tests all skip runs neither hook, so it would
+// leave the copy behind (macOS skips whole files that need real extra windows)
+beforeAll(() => {
+  copyExample(EXAMPLE_PROJECT);
+});
 afterAll(() => removeExampleCopy(EXAMPLE_PROJECT));
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -53,6 +63,19 @@ export function press(a: Pick<AppHarness, "input">, key: string, modifiers: KeyM
   const ch = charOf(keyCode, modifiers);
   if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
+}
+
+/**
+ * Select All or Copy in the focused field, as the user's keys do it. Elsewhere that is Ctrl+A or
+ * Ctrl+C. On macOS Cmd+A and Cmd+C go through the native Edit menu (app-menu.ts), which
+ * synthetic key events never reach, so the test runs what the menu item runs.
+ */
+export async function editKey(
+  a: Pick<AppHarness, "input" | "editCommand">,
+  what: "selectAll" | "copy",
+): Promise<void> {
+  if (process.platform !== "darwin") return press(a, what === "copy" ? "c" : "a", ["control"]);
+  await a.editCommand(what);
 }
 
 /** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
@@ -427,6 +450,8 @@ export interface AppHarness {
   >;
   /** What is on the system clipboard as text. */
   clipboardText(): Promise<string>;
+  /** Runs Select All or Copy in the window as the native Edit menu does (macOS: `editKey`). */
+  editCommand(what: "selectAll" | "copy"): Promise<boolean>;
   /** The native window's title. */
   title(): Promise<string>;
   /** Whether the window is visible (`mode: "shown"` launches it so) and how often it was hidden
@@ -706,6 +731,8 @@ export async function launchApp(o: {
     folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
     restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
     clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    editCommand: (what) =>
+      order.readOther(() => driver.call<boolean>({ cmd: "editCommand", what })),
     title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
     async windowShown() {
       return await driver.call<{ visible: boolean; hides: number }>({ cmd: "windowShown" });

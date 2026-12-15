@@ -21,7 +21,7 @@ import * as packager from "../package/package.mjs";
 // @ts-expect-error -- plain .mjs script without type declarations
 import * as stager from "../package/stage.mjs";
 
-type Target = "linux" | "win";
+type Target = "linux" | "win" | "mac";
 const { clearOutput } = packager as {
   clearOutput: (dir: string, o?: { root?: string; targets?: Target[] }) => Promise<string[]>;
 };
@@ -350,5 +350,17 @@ describe("chooseTargets", () => {
     expect(chooseTargets(["--linux"], { platform: "linux", hasWine: false }).targets).toEqual([
       "linux",
     ]);
+  });
+  it("builds the Mac app on a Mac only: by default there, and --mac refused elsewhere", () => {
+    expect(chooseTargets([], { platform: "darwin", hasWine: false })).toEqual({
+      targets: ["mac"],
+      skipped: null,
+    });
+    expect(chooseTargets(["--mac"], { platform: "darwin", hasWine: false }).targets).toEqual([
+      "mac",
+    ]);
+    expect(() => chooseTargets(["--mac"], { platform: "linux", hasWine: true })).toThrow(
+      /--mac needs a Mac/,
+    );
   });
 });

@@ -95,6 +95,17 @@ describe("key names", () => {
     expect(ariaKeyShortcuts("Umschalt+←")).toBe("Shift+ArrowLeft");
     expect(ariaKey("K")).toBe("K");
   });
+
+  it("on macOS are the modifier glyphs (Cmd for Ctrl, as the keys match), in any language", () => {
+    vi.stubGlobal("window", { kinetic: { app: { facts: { os: "mac" } } } });
+    try {
+      expect(formatShortcut("Ctrl+Shift+Z")).toBe("⌘+⇧+Z");
+      expect(formatShortcut("Alt+ArrowLeft")).toBe("⌥+←");
+      expect(ariaKeyShortcuts("⌘+⇧+Z")).toBe("Meta+Shift+Z");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("the editor's failures (E18)", () => {
