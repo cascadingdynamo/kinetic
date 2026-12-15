@@ -1,7 +1,8 @@
 // Builds the release packages into apps/desktop/release/out.
 // Usage: npm run package [-- --linux] [-- --win] [-- --mac] [-- --run <N>]
 //        [-- --release --version <x.y.z>]
-// (default: Linux and Windows; on a Mac, the Mac app only, as it can be built nowhere else). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
+// (default: Linux and Windows; on a Mac, the Mac app only, as it can be built nowhere
+// else). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
 // a build is <next>-<N> (N = --run, 0 by default; the dry run passes the GitHub run number), a
 // release (--release, only the release workflow's package job) is the plain next version.
 // --version is checked against that rule, never trusted. After building, each package's version

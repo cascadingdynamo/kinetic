@@ -1,6 +1,6 @@
 /**
  * The native application menu: none on Linux and Windows (the app draws its own menu bar), and
- * on macOS the minimum the system routes keys through (Cmd+Q, Cmd+H, Cmd+C/V/X/A in text fields).
+ * on macOS the minimum the system routes keys through (Cmd+Q, Cmd+H, Cmd+Z/C/V/X/A in text fields).
  */
 import { describe, expect, it } from "vitest";
 import { appMenuTemplate } from "../../src/main/app-menu.js";
@@ -23,9 +23,8 @@ describe("appMenuTemplate", () => {
     expect(r).toContain("selectAll");
   });
 
-  it("leaves undo and redo to the app's commands (its history, not the text field's)", () => {
+  it("has Undo and Redo for text fields, which the app's commands leave to the field", () => {
     const r = roles(appMenuTemplate("darwin") ?? []);
-    expect(r).not.toContain("undo");
-    expect(r).not.toContain("redo");
+    expect(r).toEqual(expect.arrayContaining(["undo", "redo"]));
   });
 });

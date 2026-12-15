@@ -41,6 +41,7 @@ export const EXAMPLE_PROJECT = join(
 // made in beforeAll, not at import: a file whose tests all skip runs neither hook, so it would
 // leave the copy behind (macOS skips whole files that need real extra windows)
 beforeAll(() => {
+  mkdirSync(dirname(EXAMPLE_PROJECT), { mode: 0o700 }); // private, as mkdtemp makes it
   copyExample(EXAMPLE_PROJECT);
 });
 afterAll(() => removeExampleCopy(EXAMPLE_PROJECT));
