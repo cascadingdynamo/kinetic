@@ -66,17 +66,44 @@ export function press(a: Pick<AppHarness, "input">, key: string, modifiers: KeyM
   a.input({ type: "keyUp", keyCode, modifiers });
 }
 
+/** A text field's own edit command, as the native Edit menu names it. */
+export type EditCommand = "selectAll" | "copy" | "undo";
+const EDIT_KEYS: Record<EditCommand, string> = { selectAll: "a", copy: "c", undo: "z" };
+
 /**
- * Select All or Copy in the focused field, as the user's keys do it. Elsewhere that is Ctrl+A or
- * Ctrl+C. On macOS Cmd+A and Cmd+C go through the native Edit menu (app-menu.ts), which
- * synthetic key events never reach, so the test runs what the menu item runs.
+ * Select All, Copy or Undo in the focused text field, as the user's keys do it. Elsewhere that is
+ * Ctrl+A, Ctrl+C or Ctrl+Z. On macOS Cmd+A, Cmd+C and Cmd+Z in a field go through the native Edit
+ * menu (app-menu.ts), which synthetic key events never reach, so the test runs what the menu item
+ * runs, in the window `a` drives.
  */
 export async function editKey(
   a: Pick<AppHarness, "input" | "editCommand">,
-  what: "selectAll" | "copy",
+  what: EditCommand,
 ): Promise<void> {
-  if (process.platform !== "darwin") return press(a, what === "copy" ? "c" : "a", ["control"]);
+  if (process.platform !== "darwin") return press(a, EDIT_KEYS[what], ["control"]);
   await a.editCommand(what);
+}
+
+/**
+ * Moves the focused closed select that `js` finds one option up or down, as its arrow keys do on
+ * Linux and Windows. On macOS the arrows open the select's native menu instead, which synthetic
+ * keys never reach, so the test picks the option there as the menu does: one change event.
+ */
+export async function stepSelect(
+  a: Pick<AppHarness, "input" | "ui">,
+  js: string,
+  key: "Up" | "Down",
+): Promise<void> {
+  if (process.platform !== "darwin") return press(a, key);
+  const by = key === "Up" ? -1 : 1;
+  await a.ui(`(() => {
+    const s = ${js};
+    const i = Math.min(Math.max(s.selectedIndex + ${by}, 0), s.options.length - 1);
+    if (i === s.selectedIndex) return 0;
+    s.selectedIndex = i;
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    return 0;
+  })()`);
 }
 
 /** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
@@ -346,6 +373,8 @@ export interface WindowDriver {
   axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
   /** As the harness's `ime`, to this window's focused element. */
   ime(step: { compose: string } | { commit: string }): Promise<void>;
+  /** As the harness's `editCommand`, in this window. */
+  editCommand(what: EditCommand): Promise<boolean>;
 }
 
 /** What `frames()` gives: off-screen frames painted, their bytes, main's memory (MB) now and at
@@ -451,8 +480,9 @@ export interface AppHarness {
   >;
   /** What is on the system clipboard as text. */
   clipboardText(): Promise<string>;
-  /** Runs Select All or Copy in the window as the native Edit menu does (macOS: `editKey`). */
-  editCommand(what: "selectAll" | "copy"): Promise<boolean>;
+  /** Runs a text field's edit command in the window as the native Edit menu does (macOS:
+      `editKey`). */
+  editCommand(what: EditCommand): Promise<boolean>;
   /** The native window's title. */
   title(): Promise<string>;
   /** Whether the window is visible (`mode: "shown"` launches it so) and how often it was hidden
@@ -867,6 +897,7 @@ export async function launchApp(o: {
         zoom: () => step({ op: "zoom" }),
         axNode: (selector) => step({ op: "axNode", selector }),
         ime: async (s) => void (await step({ op: "ime", ...s })),
+        editCommand: (what) => step({ op: "edit", what }),
       };
     },
     windows: () => order.readOther(() => driver.call<string[]>({ cmd: "windows" })),

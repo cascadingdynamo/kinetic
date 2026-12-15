@@ -4,7 +4,7 @@
  * entry that one Ctrl+Z in the main window takes back; no row of Settings moves meanwhile. The
  * project is a copy of hello-short in a temp folder, upgraded to the current format first. Set
  * KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the section. Settings is its own window
- * (#120): a real one only on the private display or GitHub's Windows runner (extra-windows.ts);
+ * (#120): a real one only on the private display or GitHub's Windows or macOS runner (extra-windows.ts);
  * elsewhere these tests skip.
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import {
   launchApp,
   press,
   slowWritesMs,
+  stepSelect,
   type WindowDriver,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -234,7 +235,11 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
       expect(await s.ui(BOXES_SEEN)).toEqual(["ok", "ok", "ok", "ok"]);
       // matching the final clip, the time box is disabled: still seen
       await s.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
-      press(s, "Up");
+      await stepSelect(
+        s,
+        `document.querySelector('.k-settings-pane .k-settings-length select')`,
+        "Up",
+      );
       await a.whenSettled();
       expect(
         await a.ui(
@@ -346,7 +351,11 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
     if (await s.ui(`!!document.querySelector('${radio}')`)) await clickOn(s, radio);
     else {
       await s.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
-      press(s, "Up");
+      await stepSelect(
+        s,
+        `document.querySelector('.k-settings-pane .k-settings-length select')`,
+        "Up",
+      );
     }
     await a.whenSettled();
     expect(settingsIn(file)).toEqual({ ...before, durationFrames: "fit" });
@@ -382,7 +391,11 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
       expect(await s.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
       const rows = await s.ui(ROWS);
       await s.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
-      press(s, "Up");
+      await stepSelect(
+        s,
+        `document.querySelector('.k-settings-pane .k-settings-length select')`,
+        "Up",
+      );
       await a.whenSettled();
       expect(
         await a.ui(

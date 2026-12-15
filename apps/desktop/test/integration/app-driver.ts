@@ -25,6 +25,7 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
@@ -46,7 +47,7 @@ type Cmd =
   | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
-  | { id: number; cmd: "editCommand"; what: "selectAll" | "copy" }
+  | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
@@ -94,7 +95,8 @@ type WinOp =
   | { op: "prefs" }
   | { op: "zoom" }
   | { op: "axNode"; selector: string }
-  | { op: "ime"; compose?: string; commit?: string };
+  | { op: "ime"; compose?: string; commit?: string }
+  | { op: "edit"; what: EditCommand };
 
 const send = (m: unknown) => process.send?.(m);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
@@ -458,7 +460,7 @@ startWindowApp({
   // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
-  // On a private display (the runner's kwin or Xvfb) or GitHub's Windows runner, extra windows
+  // On a private display (the runner's kwin or Xvfb) or GitHub's Windows or macOS runner, extra windows
   // are real windows: an off-screen extra window has no size in Electron 45 (no layout, input or
   // pixels). Anywhere else they stay off-screen, so nothing appears on anyone's screen.
   ...(realExtraWindows() ? { realExtraWindows: true } : {}),
@@ -808,6 +810,10 @@ startWindowApp({
           cwc.focus();
         }
         return await imeStep(cwc, o);
+      case "edit":
+        // what the native Edit menu's role runs in the focused window (app-menu.ts)
+        cwc[o.what]();
+        return true;
       case "url":
         return cwc.getURL();
       case "prefs": {

@@ -442,9 +442,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // under the test harness, as the main window (a child doesn't inherit off-screen)
     ...(o.hidden
       ? { test: { hidden: true } }
-      : o.offscreen && !(o.testHooks === true && o.realExtraWindows === true)
-        ? { test: { offscreen: true } }
-        : {}),
+      : o.testHooks === true && o.realExtraWindows === true
+        ? { test: { largerThanScreen: true } }
+        : o.offscreen
+          ? { test: { offscreen: true } }
+          : {}),
     placement: () => placement,
     displays,
     primaryId: () => screen.getPrimaryDisplay().id,

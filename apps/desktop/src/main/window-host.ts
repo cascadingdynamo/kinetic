@@ -108,6 +108,7 @@ interface ChildShape {
   y?: number;
   useContentSize?: boolean;
   fullscreen?: boolean;
+  enableLargerThanScreen?: true;
   webPreferences: {
     partition: string;
     sandbox: true;
@@ -124,8 +125,10 @@ export interface WindowHostDeps {
   main(): HostWindowLike | undefined;
   /** The UI session's partition (the main window's). */
   partition: string;
-  /** Under the test harness, as the main window: off-screen, or never shown. */
-  test?: { offscreen?: boolean; hidden?: boolean };
+  /** Under the test harness, as the main window: off-screen, or never shown. `largerThanScreen`:
+      a test may size a real extra window past a small screen (macOS keeps a window within its
+      screen unless asked not to; Windows and Linux allow it anyway). */
+  test?: { offscreen?: boolean; hidden?: boolean; largerThanScreen?: boolean };
   /** The machine fact `windowPlace`. */
   placement(): Placement;
   displays(): readonly DisplayLike[];
@@ -430,6 +433,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
         ...(pageSized ? { useContentSize: true } : {}),
         ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
         ...(full ? { fullscreen: true } : {}),
+        ...(deps.test?.largerThanScreen ? { enableLargerThanScreen: true as const } : {}),
         // no preload (no `window.kinetic` in the child), no zoomFactor (zoom is per origin: a
         // child's own factor would set the main window's too, ADR 0016)
         webPreferences: {
