@@ -232,10 +232,11 @@ export async function serveGate(
     giveWay: (d) => lock.giveWay(d.to, log),
     memory,
   });
-  const path = join(
-    dir || process.env.XDG_RUNTIME_DIR || tmpdir(),
-    `kinetic-gate-${process.pid}.sock`,
-  );
+  const name = `kinetic-gate-${process.pid}.sock`;
+  const wanted = join(dir || process.env.XDG_RUNTIME_DIR || tmpdir(), name);
+  // a socket path must fit sun_path (104 bytes with its NUL on macOS, 108 on Linux); a deep temp
+  // folder (macOS's per-user one, a test run's) can pass that, so the socket goes in /tmp then
+  const path = Buffer.byteLength(wanted) < 104 ? wanted : join("/tmp", name);
   rmSync(path, { force: true });
   const server = createServer((sock) => {
     const c = {
