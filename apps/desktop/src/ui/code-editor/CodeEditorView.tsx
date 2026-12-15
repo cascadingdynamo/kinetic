@@ -95,7 +95,7 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
             icon={<SearchIcon />}
             aria-haspopup="menu"
             aria-expanded={asks.files}
-            aria-keyshortcuts="Control+P"
+            aria-keyshortcuts={ariaKeyShortcuts(formatShortcut("Ctrl+P"))}
             onClick={() => editorAsks.set({ files: !asks.files })}
           >
             <span className="k-ce-goto-text">{t("codeEditor.goToFile.button")}</span>

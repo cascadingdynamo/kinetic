@@ -116,7 +116,8 @@ async function openEditor(a: AppHarness): Promise<WindowDriver> {
 
 /** Opens a code file by its name through Go to File. */
 async function goTo(s: WindowDriver, name: string): Promise<void> {
-  press(s, "p", ["control"]);
+  // MOD: in the code on macOS Ctrl+P is the editor's line up; Cmd+P reaches the command
+  press(s, "p", [MOD]);
   await s.waitFor(`!!document.querySelector('.k-menu--filter input')`, {
     label: "Go to File open",
   });
@@ -343,7 +344,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
   });
 
   it("Go to File lists the code files and opens one", async () => {
-    press(s, "p", ["control"]);
+    press(s, "p", [MOD]);
     await s.waitFor(`!!document.querySelector('.k-menu--filter input')`, {
       label: "Go to File open",
     });
@@ -394,6 +395,12 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
         `[...document.querySelectorAll("[data-code-editor] [role=tab]")].every((t) => t.getAttribute("aria-keyshortcuts") === "${CTRL_ARIA}+W")`,
       ),
     ).toBe(true);
+    // Go to File says its key as the system names it (Cmd+P on macOS, as its key cap shows)
+    expect(
+      await s.ui(
+        `document.querySelector("[data-code-editor] .k-ce-goto").getAttribute("aria-keyshortcuts")`,
+      ),
+    ).toBe(`${CTRL_ARIA}+P`);
   });
 
   it("arrow keys keep the keyboard in the tab strip (I5)", async () => {
