@@ -7,8 +7,8 @@
 //        node scripts/heavy-lock.mjs extend "<reason>" [--minutes N]   (re-justify a hold)
 // The lock file does not depend on the checkout or TMPDIR, so every checkout and worktree
 // shares it. Skipped in CI. Re-entrant: a command run under the lock sees
-// KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1); without it (Windows) the
-// command runs unlocked, with a notice (on Windows by design, see the guide). Waits at most
+// KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1) on Linux; elsewhere (Windows,
+// macOS) the command runs unlocked, with a notice (by design, see the guide). Waits at most
 // KINETIC_HEAVY_LOCK_WAIT_S (default 20 min for a command; 0 waits for ever), repeating who it
 // waits for every 30 s and whenever its place in line changes.
 // Waiters queue in <lock>.waiters/ and take turns in the order of `orderWaiters`: branches with
@@ -545,6 +545,12 @@ export function placeText(index) {
 export function lockPlan({ env, platform, flock }) {
   if (env.CI) return { mode: "skip" };
   if (env[HELD_VAR]) return { mode: "held" };
+  // macOS: Homebrew's flock(1) exists, but the holder's process checks read /proc, which macOS lacks
+  if (platform === "darwin")
+    return {
+      mode: "unlocked",
+      notice: "macOS has no /proc, so heavy Kinetic jobs are not serialized across checkouts",
+    };
   if (flock) return { mode: "flock" };
   return {
     mode: "unlocked",
@@ -1694,7 +1700,7 @@ export const oomReserveMb = (totalMb, platform = process.platform) =>
  * Windows has no killer: a wait there would slow work without saving a run. Pure.
  */
 export function memoryGate(kind, platform = process.platform) {
-  if (platform === "win32") return "warn";
+  if (platform !== "linux") return "warn"; // only Linux measures what is available (MemAvailable)
   return kind === "files" || kind === "suite" ? "wait" : "warn";
 }
 

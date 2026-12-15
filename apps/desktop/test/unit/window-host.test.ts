@@ -236,6 +236,7 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
     expect(o.webPreferences && "preload" in o.webPreferences).toBe(false);
     expect(o.webPreferences && "zoomFactor" in o.webPreferences).toBe(false);
     expect(o.webPreferences?.offscreen).toBeUndefined();
+    expect(o.enableLargerThanScreen).toBeUndefined();
     // a second open of the same key (still opening) is denied
     expect(host.handleOpen(urlOf("settings"), "settings")).toEqual({ action: "deny" });
   });
@@ -281,6 +282,15 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
     host.prepare(SPEC);
     const r = host.handleOpen(urlOf("settings"), "settings");
     expect(r.action === "allow" && r.overrideBrowserWindowOptions.webPreferences?.offscreen).toBe(
+      true,
+    );
+  });
+
+  it("may be sized past its screen under the test harness, as Windows and Linux allow", () => {
+    const { host } = setup({ test: { largerThanScreen: true } });
+    host.prepare(SPEC);
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    expect(r.action === "allow" && r.overrideBrowserWindowOptions.enableLargerThanScreen).toBe(
       true,
     );
   });

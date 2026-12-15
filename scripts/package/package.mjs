@@ -1,6 +1,8 @@
 // Builds the release packages into apps/desktop/release/out.
-// Usage: npm run package [-- --linux] [-- --win] [-- --run <N>] [-- --release --version <x.y.z>]
-// (default: both targets). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
+// Usage: npm run package [-- --linux] [-- --win] [-- --mac] [-- --run <N>]
+//        [-- --release --version <x.y.z>]
+// (default: Linux and Windows; on a Mac, the Mac app only, as it can be built nowhere
+// else). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
 // a build is <next>-<N> (N = --run, 0 by default; the dry run passes the GitHub run number), a
 // release (--release, only the release workflow's package job) is the plain next version.
 // --version is checked against that rule, never trusted. After building, each package's version
@@ -39,6 +41,7 @@ const BUILD_OUTPUT = {
     // electron-builder's scratch folder for the converted Windows icon.
     /^\.icon-ico$/,
   ],
+  mac: [/^Kinetic-.+-mac-(arm64|x64)\.dmg(\.blockmap)?$/, /^latest-mac\.yml$/, unpacked("mac")],
 };
 /** electron-builder's log of the effective config, rewritten by every build of any target. */
 const BUILD_LOG = /^builder-debug\.yml$/;
@@ -108,8 +111,14 @@ export function builderEnv(env, target, version, platform = process.platform) {
 export function chooseTargets(args, { platform = process.platform, hasWine }) {
   const wantLinux = args.includes("--linux");
   const wantWin = args.includes("--win");
+  const wantMac = args.includes("--mac");
+  if (wantMac && platform !== "darwin") {
+    throw new Error("--mac needs a Mac: the Mac app is signed and packed with macOS's own tools");
+  }
+  // A Mac builds only the Mac app: the Linux and Windows packages come from Linux (ADR 0008).
+  if (platform === "darwin" && !wantLinux && !wantWin) return { targets: ["mac"], skipped: null };
   const both = !wantLinux && !wantWin;
-  const targets = [];
+  const targets = wantMac ? ["mac"] : [];
   let skipped = null;
   if (both || wantLinux) targets.push("linux");
   if (both || wantWin) {
@@ -141,8 +150,9 @@ async function build(target, version) {
   const cli = join(repo, "node_modules/electron-builder/cli.js");
   const args = [
     cli,
-    target === "win" ? "--win" : "--linux",
-    "--x64",
+    `--${target}`,
+    // the Mac app is built for the Mac's own chip; the others are x64 only
+    target === "mac" ? `--${process.arch}` : "--x64",
     "--config",
     "apps/desktop/electron-builder.config.cjs",
     "--publish",
@@ -174,7 +184,10 @@ async function main() {
   const cleared = await clearOutput(output, { targets });
   if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
   for (const target of targets) await build(target, version);
-  const problems = await versionProblems(output, { kind, next, latest }, targets);
+  // shortcut: the Mac app is not version-checked (verify.mjs knows only the release packages),
+  // add it to verify.mjs's PACKAGES when the release builds it
+  const checked = targets.filter((t) => t !== "mac");
+  const problems = await versionProblems(output, { kind, next, latest }, checked);
   if (problems.length > 0) {
     throw new Error(`the packages do not carry ${version}:\n${problems.join("\n")}`);
   }

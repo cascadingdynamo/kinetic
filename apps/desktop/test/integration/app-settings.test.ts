@@ -16,6 +16,7 @@ import {
   type AppInput,
   clickOn,
   EXAMPLE_PROJECT,
+  editKey,
   INPUT_WAIT_MS,
   launchApp,
   needsFullSize,
@@ -215,7 +216,7 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     // the keyboard starts in Settings, in its search field
     expect(await s.ui("!!document.activeElement?.closest('[data-settings-search]')")).toBe(true);
     await clickOn(s, `${row(UI_SCALE)} input[inputmode=decimal]`);
-    press(s, "A", ["control"]);
+    await editKey(s, "selectAll");
     for (const ch of "150") press(s, ch);
     press(s, "Enter");
     await until(s, `document.querySelector('${row(UI_SCALE)} input[type=range]')?.value === '150'`);
@@ -1415,7 +1416,7 @@ inWindow("settings search (plan Task 17)", () => {
       });
       await shot(a, `changed-${w}`, "t17");
       // no match: one line in the pane
-      press(a, "A", ["control"]);
+      await editKey(a, "selectAll");
       await typeEach(a, "zzz", same);
       await until(a, "!!document.querySelector('[data-settings] .k-settings-pane .k-empty')");
       expect(await a.ui("document.querySelector('.k-settings-pane .k-empty').textContent")).toBe(
@@ -1471,7 +1472,7 @@ inWindow("settings search (plan Task 17)", () => {
       items.some(([n, tip]) => n === "Run Size Limit" && tip.startsWith("In Settings at")),
     ).toBe(true);
     await shot(app, "palette", "t17");
-    press(app, "A", ["control"]);
+    await editKey(app, "selectAll");
     await typeEach(app, "Interface Size");
     await until(
       app,

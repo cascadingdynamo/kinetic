@@ -9,7 +9,7 @@
  * with no room go into a More list; typing a save refused is never dropped unasked (a tab's close,
  * a delete, the quit, Close Project: one question each); a concurrent edit merges or offers
  * one Undo to recover the typing. The window is a real
- * one only on the private display or GitHub's Windows runner (extra-windows.ts); elsewhere these
+ * one only on the private display or GitHub's Windows or macOS runner (extra-windows.ts); elsewhere these
  * skip.
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +24,7 @@ import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
+  editKey,
   INPUT_WAIT_MS,
   launchApp,
   press,
@@ -34,7 +35,11 @@ import {
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { MOD } from "./key-chars.js";
 import { previewCanvas, previewPixel } from "./preview-pixel.js";
+
+/** The app's Ctrl as aria-keyshortcuts names it: Cmd (Meta) on macOS (key-names.ts). */
+const CTRL_ARIA = process.platform === "darwin" ? "Meta" : "Control";
 
 // The slow-disk lane delays each file step. A code change checks the path and hash,
 // writes, then reloads the file. A merge can also retry a refused write.
@@ -111,7 +116,8 @@ async function openEditor(a: AppHarness): Promise<WindowDriver> {
 
 /** Opens a code file by its name through Go to File. */
 async function goTo(s: WindowDriver, name: string): Promise<void> {
-  press(s, "p", ["control"]);
+  // MOD: in the code on macOS Ctrl+P is the editor's line up; Cmd+P reaches the command
+  press(s, "p", [MOD]);
   await s.waitFor(`!!document.querySelector('.k-menu--filter input')`, {
     label: "Go to File open",
   });
@@ -198,7 +204,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     const before = (await app.ui(`${CODE_ENTRIES}.length`)) as number;
     await app.ui(COUNT_WRITES);
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "Home", ["control"]);
+    press(s, "Home", [MOD]);
     typeText(s, "// a ");
     await s.waitFor(`${DOC}.startsWith("// a")`, { label: "typed" });
     // dirty until the pause: the tab's dot and the status bar's Saving
@@ -220,7 +226,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
 
   it("a composition is never saved half-way (#249)", async () => {
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "End", ["control"]);
+    press(s, "End", [MOD]);
     await s.settle();
     const was = await settledText(app, proj, TITLE);
     await app.ui(COUNT_WRITES);
@@ -242,7 +248,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
 
   it("Undo outside the code shows the file's earlier text in place, the cursor kept", async () => {
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "Home", ["control"]);
+    press(s, "Home", [MOD]);
     typeText(s, "zz");
     await saved(s);
     expect((await settledText(app, proj, TITLE))?.startsWith("zz")).toBe(true);
@@ -321,7 +327,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     for (const name of ["../escape.ts", "project.json"]) {
       await run(app, "codeEditor.newFile");
       await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
-      press(s, "a", ["control"]);
+      await editKey(s, "selectAll");
       typeText(s, name);
       press(s, "Enter");
       await s.waitFor(
@@ -338,7 +344,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
   });
 
   it("Go to File lists the code files and opens one", async () => {
-    press(s, "p", ["control"]);
+    press(s, "p", [MOD]);
     await s.waitFor(`!!document.querySelector('.k-menu--filter input')`, {
       label: "Go to File open",
     });
@@ -386,9 +392,15 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     }
     expect(
       await s.ui(
-        `[...document.querySelectorAll("[data-code-editor] [role=tab]")].every((t) => t.getAttribute("aria-keyshortcuts") === "Control+W")`,
+        `[...document.querySelectorAll("[data-code-editor] [role=tab]")].every((t) => t.getAttribute("aria-keyshortcuts") === "${CTRL_ARIA}+W")`,
       ),
     ).toBe(true);
+    // Go to File says its key as the system names it (Cmd+P on macOS, as its key cap shows)
+    expect(
+      await s.ui(
+        `document.querySelector("[data-code-editor] .k-ce-goto").getAttribute("aria-keyshortcuts")`,
+      ),
+    ).toBe(`${CTRL_ARIA}+P`);
   });
 
   it("arrow keys keep the keyboard in the tab strip (I5)", async () => {
@@ -420,13 +432,13 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await named(file, "typescript");
     const before = await s.ui(DOC);
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "Home", ["control"]);
+    press(s, "Home", [MOD]);
     typeText(s, "// abc");
     await saved(s);
     const cursor = await s.ui(HEAD);
     await run(app, "codeEditor.renameFile");
     await s.waitFor(`!!document.querySelector("[data-name-dialog] input")`, { label: "asked" });
-    press(s, "a", ["control"]);
+    await editKey(s, "selectAll");
     typeText(s, "components/Renamed.js");
     press(s, "Enter");
     await named("components/Renamed.js", "javascript");
@@ -435,7 +447,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     await named(file, "typescript");
     expect(await s.ui(HEAD)).toBe(cursor);
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "z", ["control"]);
+    press(s, "z", [MOD]);
     await s.waitFor(`${DOC} === ${JSON.stringify(before)}`, {
       label: "local Undo restored typing",
     });
@@ -557,7 +569,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
 
   it("blur saves the typing at once, before the pause", async () => {
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "End", ["control"]);
+    press(s, "End", [MOD]);
     await app.ui(COUNT_WRITES);
     const release = await holdTimer(app, SAVE_PAUSE_MS);
     try {
@@ -579,7 +591,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
       `document.querySelector("[data-code-editor] [role=tab][aria-selected=true] .k-filetab-name").textContent`,
     )) as string;
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "End", ["control"]);
+    press(s, "End", [MOD]);
     typeText(s, "//q");
     await s.waitFor(`${DOC}.endsWith("//q")`, { label: "typed" });
     await s.closeWindow();
@@ -723,7 +735,7 @@ describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
       const release = await holdTimer(app, GRACE_MS);
       try {
         await s.ui(`(${VIEW}.focus(), 0)`);
-        press(s, "Home", ["control"]);
+        press(s, "Home", [MOD]);
         typeText(s, "]");
         await app.waitFor(
           `${count} === 1 && ${viewer}?.startsWith("]function")`,
@@ -854,7 +866,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     await s.waitFor(`${DOC} === ${JSON.stringify(base)}`, fileWait("clean reload"));
     await app.waitFor(`${CODE_ENTRIES}.length === 1`, { label: "the outside change in history" });
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "Home", ["control"]);
+    press(s, "Home", [MOD]);
     typeText(s, "mine");
     await s.waitFor(`${DOC}.startsWith("mine")`, { label: "typing" });
     const theirs = "// another editor\n// second\n";
@@ -873,7 +885,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     await app.ui(answer("Cancel"));
     await app.waitFor(`${QUESTIONS} === 0`, { label: "Cancel" });
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "z", ["control"]);
+    press(s, "z", [MOD]);
     const recovered = `mine${base}`;
     await s.waitFor(`${DOC} === ${JSON.stringify(recovered)}`, {
       label: "one Undo restores typing",
@@ -890,7 +902,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     const s = await openEditor(app);
     const base = await settledText(app, proj, TITLE);
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "Home", ["control"]);
+    press(s, "Home", [MOD]);
     typeText(s, "mine");
     await s.waitFor(`${DOC}.startsWith("mine")`, { label: "typing" });
     const outside = `${base}// outside\n`;
@@ -914,7 +926,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
     const s = await openEditor(app);
     const was = await settledText(app, proj, TITLE);
     await s.ui(`(${VIEW}.focus(), 0)`);
-    press(s, "End", ["control"]);
+    press(s, "End", [MOD]);
     typeText(s, "//end");
     await s.waitFor(`${DOC}.endsWith("//end")`, { label: "typed" });
     const a = app;

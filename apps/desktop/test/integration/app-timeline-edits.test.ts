@@ -23,6 +23,7 @@ import {
   ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
+  editKey,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -969,7 +970,7 @@ describe("Timeline keyframes", () => {
     press(a, "Enter");
     await a.waitFor(`document.activeElement?.matches('${field}[aria-invalid="true"]')`);
     expect(await a.ui(frames)).toBe("5,21,13");
-    press(a, "A", ["control"]);
+    await editKey(a, "selectAll");
     typeText(a, "15");
     press(a, "Enter");
     await a.waitFor(`${frames}==="7,21,15" && ${buttonFocus}`);
