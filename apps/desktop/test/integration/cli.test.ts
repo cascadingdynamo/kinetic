@@ -114,7 +114,9 @@ describe("learn", () => {
     expect(list.stdout).toMatch(/^operation:moveClip {2}\S/m);
     expect(list.stdout).toContain("technique:whip  Whip Pan: A fast pan. (from the project)");
     expect(list.stdout).toContain("bad");
-    const one = await cli("learn", "technique:whip", "--project", dir);
+    // the topic last: Electron on Windows ends at once when a plain argument follows an "x:y" one
+    const one = await cli("learn", "--project", dir, "technique:whip");
+    expect(one.code, one.stderr).toBe(0);
     expect(one.stdout).toContain("not from Kinetic");
     expect(one.stdout).toContain("run.sh");
     // a file can't send the terminal a command
