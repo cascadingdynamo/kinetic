@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, beforeAll, expect } from "vitest";
+import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
@@ -221,13 +222,6 @@ export const INPUT_WAIT_MS = 10_000;
  * loaded machine. Like INPUT_WAIT_MS, it only decides how long a real failure takes to report.
  */
 export const OPEN_WAIT_MS = 20_000;
-
-/**
- * The file steps a snapshot of a project like the examples takes, one after another (about 35:
- * the .kinetic folders, a look, size and read of each component, a folder look and write of
- * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
- */
-export const SNAPSHOT_STEPS = 50;
 
 export { slowWritesMs } from "../helpers/test-timeouts.js";
 
@@ -513,7 +507,8 @@ export interface AppHarness {
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
-      test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
+      test that holds a write at quit. `file` (settings.json, say): only that file's writes;
+      "snapshots": the files of a project snapshot being made. */
   holdWrites(on: boolean, file?: string): Promise<void>;
   /** A second launch hands `folder` over now (main's `second-instance` event, sent by the driver). */
   launchArrives(folder?: string): Promise<void>;

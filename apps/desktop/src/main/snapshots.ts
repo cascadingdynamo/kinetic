@@ -53,6 +53,13 @@ import { snapshotDigest } from "./snapshot-digest.js";
 export const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
 /** The snapshots' folder in `.kinetic`. */
 export const SNAPSHOTS_DIR = "snapshots";
+
+/**
+ * The file steps a snapshot of a project like the examples takes, one after another (about 35:
+ * the .kinetic folders, a look, size and read of each component, a folder look and write of
+ * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
+ */
+export const SNAPSHOT_STEPS = 50;
 /** A file of components/ larger than this is left out (no component is this big as text). */
 export const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 /** A snapshot holds at most this many files and bytes in all; a project past them gets none (one
@@ -160,14 +167,6 @@ const raced = (e: unknown) => {
   return code === "ENOENT" || code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM";
 };
 
-interface OpeningCopy {
-  controller: AbortController;
-  tail: Promise<unknown>;
-  result: Promise<SnapshotResult>;
-  bytes: Buffer | undefined;
-  digest?: string;
-}
-
 export class ProjectSnapshots {
   private readonly io: FileIo;
   private readonly now: () => number;
@@ -180,8 +179,6 @@ export class ProjectSnapshots {
   private lastTry = Number.NEGATIVE_INFINITY;
   /** One snapshot at a time, in the order asked. */
   private queue: Promise<unknown> = Promise.resolve();
-  /** Only the opening copy may be abandoned. Never cancel a pre-edit or restore backup. */
-  private opening: OpeningCopy | undefined;
   private edits = 0;
   private publishedAt = 0;
 
@@ -258,7 +255,7 @@ export class ProjectSnapshots {
     return files;
   }
 
-  private async readCopy(name: string, signal?: AbortSignal) {
+  private async readCopy(name: string) {
     if (
       !Number.isFinite(snapshotTime(name)) ||
       !(await listSnapshots(this.projectDir, this.io)).includes(name)
@@ -271,7 +268,7 @@ export class ProjectSnapshots {
       if (entry !== MANIFEST) throw new Error("Unexpected snapshot entry");
     }
     const meta = await this.manifest(dir);
-    const files = await this.filesOf(dir, "snapshot", undefined, [], signal);
+    const files = await this.filesOf(dir, "snapshot");
     const skipped = meta?.skipped ?? [];
     const digest = snapshotDigest(files, skipped);
     if (meta && digest !== meta.digest) throw new Error("Snapshot contents have changed");
@@ -293,31 +290,9 @@ export class ProjectSnapshots {
   take(why: SnapshotWhy, bytes?: Buffer): Promise<SnapshotResult> {
     this.lastTry = this.elapsed();
     const atEdit = this.edits;
-    const controller = why === "open" ? new AbortController() : undefined;
-    const open = this.opening;
-    const matching =
-      why === "upgrade" && bytes && open && open.tail === this.queue && open.bytes?.equals(bytes)
-        ? this.matchOpening(open, bytes)
-        : undefined;
-    const run = this.queue
-      .then(async () => (await matching) ?? this.takeNow(why, bytes, atEdit, controller?.signal))
-      .finally(() => {
-        if (controller && this.opening?.controller === controller) this.opening = undefined;
-      });
+    const run = this.queue.then(() => this.takeNow(why, bytes, atEdit));
     this.queue = run.catch(() => {});
-    if (controller) this.opening = { controller, tail: this.queue, result: run, bytes };
     return run;
-  }
-
-  /** Check the upgrade's component files while the open copy is being published.
-      Only that same successful copy can satisfy both requests. */
-  private async matchOpening(open: OpeningCopy, bytes: Buffer) {
-    const skipped: string[] = [];
-    const files = await this.filesOf(this.projectDir, "copy", bytes, skipped).catch(() => null);
-    if (!files) return;
-    const digest = snapshotDigest(files, skipped);
-    const copy = await open.result;
-    if (copy.ok && open.digest === digest) return copy;
   }
 
   /**
@@ -346,66 +321,35 @@ export class ProjectSnapshots {
     return this.queue.then(() => {});
   }
 
-  /** On leaving, stop a redundant open copy and wait for the current disk step, cleanup
-      and any queued backups. If the user already edited, keep the open preimage too. */
-  async finishOpening(): Promise<void> {
-    if (this.edits === 0 && this.opening) {
-      // The wait may time out and editing resume before a blocked I/O step returns.
-      // The next edit must be due immediately unless another copy is already queued.
-      if (this.queue === this.opening.tail) this.lastTry = Number.NEGATIVE_INFINITY;
-      this.opening.controller.abort();
-    }
-    let tail: Promise<unknown>;
-    do {
-      tail = this.queue;
-      await this.whenIdle();
-    } while (tail !== this.queue);
-  }
-
-  /** Another program changed the project: the opening copy may be the only one of what was there,
-      so leaving waits for it. */
-  keepOpening(): void {
-    this.opening = undefined;
-  }
-
   private async takeNow(
     why: SnapshotWhy,
     bytes: Buffer | undefined,
     atEdit: number,
-    signal?: AbortSignal,
   ): Promise<SnapshotResult> {
     const at = this.now();
     const partial = join(this.folder, `${PARTIAL}${process.pid}-${randomBytes(4).toString("hex")}`);
     let made = false;
     let name: string;
     try {
-      signal?.throwIfAborted();
       await ensureLocalFolder(this.io, this.local);
-      signal?.throwIfAborted();
       await ensurePlainFolder(this.io, this.folder);
-      signal?.throwIfAborted();
       const skipped: string[] = [];
       const files = await this.filesOf(
         this.projectDir,
         why === "restore" ? "restore" : "copy",
         bytes,
         skipped,
-        signal,
       );
-      signal?.throwIfAborted();
       const digest = snapshotDigest(files, skipped);
-      if (signal && this.opening?.controller.signal === signal) this.opening.digest = digest;
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
       if (newest !== undefined) {
         // A damaged or unreadable newest copy must not suppress a fresh backup.
-        const previous = await this.readCopy(newest, signal).catch(() => null);
+        const previous = await this.readCopy(newest).catch(() => null);
         if (previous?.digest === digest) return { ok: true, name: newest };
       }
-      signal?.throwIfAborted();
       await this.io.mkdir(partial, false);
       made = true;
       for (const [path, data] of files) {
-        signal?.throwIfAborted();
         const parts = path.split("/");
         for (let i = 1; i < parts.length; i++) {
           const dir = join(partial, ...parts.slice(0, i));
@@ -413,7 +357,6 @@ export class ProjectSnapshots {
         }
         await this.io.writeNew(join(partial, ...parts), data);
       }
-      signal?.throwIfAborted();
       const meta: Manifest = { digest, skipped, edits: atEdit - this.publishedAt || null };
       const manifest = JSON.stringify(meta);
       if (Buffer.byteLength(manifest) > MAX_TEXT_BYTES)
@@ -424,9 +367,6 @@ export class ProjectSnapshots {
       made = false;
     } catch (e) {
       if (made) await this.removeTree(partial).catch(() => {});
-      if (signal?.aborted && e === signal.reason) {
-        return { ok: false, reason: "The opening snapshot was cancelled" };
-      }
       return this.failed(e, why);
     }
     // Retention may be one. Never discard a good recovery point in favour of
@@ -491,9 +431,7 @@ export class ProjectSnapshots {
     mode: "copy" | "restore" | "snapshot",
     bytes?: Buffer,
     skipped: string[] = [],
-    signal?: AbortSignal,
   ): Promise<Files> {
-    signal?.throwIfAborted();
     const omit = (path: string) => {
       if (skipped.length >= MAX_SNAPSHOT_FILES) throw new TooBig("Too many omitted snapshot files");
       skipped.push(path);
@@ -520,7 +458,6 @@ export class ProjectSnapshots {
 
     const walk = async (dir: string, rel: string): Promise<void> => {
       for (const name of (await this.io.readdir(dir)).sort()) {
-        signal?.throwIfAborted();
         if (isTempName(name)) continue;
         const src = join(dir, name);
         const path = `${rel}/${name}`;

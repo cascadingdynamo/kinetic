@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
+import { ioOf } from "../../src/main/atomic-file.js";
 import {
   listSnapshots,
   MAX_SNAPSHOT_BYTES,
@@ -71,122 +71,6 @@ function snapshots(
   });
   return { s, clock, failures };
 }
-
-describe("leaving while snapshots are queued (#283)", () => {
-  it("cancels only the opening copy and keeps the upgrade preimage", async () => {
-    const dir = project();
-    const { s, failures } = snapshots(dir);
-    const open = s.take("open");
-    const upgrade = s.take("upgrade", Buffer.from("before upgrade"));
-    await s.finishOpening();
-    expect(await open).toMatchObject({ ok: false });
-    const copy = await upgrade;
-    if (!copy.ok) throw new Error(copy.reason);
-    expect((await s.read(copy.name)).get("project.json")?.toString()).toBe("before upgrade");
-    expect(failures).toEqual([]);
-  });
-
-  it.each(["same", "new component", "different document", "failed open"])(
-    "verifies an overlapping upgrade during the open copy (%s)",
-    async (kind) => {
-      const dir = project();
-      const bytes = bytesOf(dir);
-      const ready = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const publishedReads: string[] = [];
-      let first = true;
-      const { s, failures } = snapshots(dir, {
-        io: {
-          async writeNew(path, data) {
-            if (first && path.endsWith("project.json")) {
-              first = false;
-              ready.resolve();
-              await release.promise;
-              if (kind === "failed open") throw new Error("disk error");
-            }
-            return REAL_IO.writeNew(path, data);
-          },
-          async readFile(path) {
-            if (path.includes(snapshotName(1, T0))) publishedReads.push(path);
-            return REAL_IO.readFile(path);
-          },
-        },
-      });
-      const open = s.take("open", bytes);
-      await ready.promise;
-      if (kind === "new component") writeFileSync(join(dir, "components", "New.ts"), "new");
-      const original = kind === "different document" ? Buffer.from("a different original") : bytes;
-      const upgrade = s.beforeWrite({ bytes: original, upgrade: true });
-      s.edited();
-      const draining = s.finishOpening();
-      release.resolve();
-      await draining;
-      await Promise.all([open, upgrade]);
-      if (kind === "same") expect(publishedReads).toEqual([]);
-      expect(failures).toHaveLength(kind === "failed open" ? 1 : 0);
-      const copies = await s.list();
-      expect(copies).toHaveLength(
-        kind === "new component" || kind === "different document" ? 2 : 1,
-      );
-      const latest = await s.read(copies[0]?.name ?? "");
-      expect(latest.get("project.json")).toEqual(original);
-      if (kind === "new component") expect(latest.get("components/New.ts")?.toString()).toBe("new");
-    },
-  );
-
-  it("preserves the opening preimage when the project has been edited", async () => {
-    const dir = project();
-    const { s } = snapshots(dir);
-    const open = s.take("open", bytesOf(dir));
-    s.edited();
-    await s.finishOpening();
-    expect(await open).toMatchObject({ ok: true });
-  });
-
-  it("backs up a resumed edit while the cancelled copy still holds a disk step", async () => {
-    const dir = project();
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const { s } = snapshots(dir, {
-      io: {
-        async readdir(path) {
-          started.resolve();
-          await release.promise;
-          return REAL_IO.readdir(path);
-        },
-      },
-    });
-    const open = s.take("open");
-    await started.promise;
-    const draining = s.finishOpening();
-    const edit = s.beforeWrite({ bytes: Buffer.from("first edit"), upgrade: false });
-    release.resolve();
-    await Promise.all([open, draining, edit]);
-    const [copy] = await s.list();
-    expect(copy).toBeDefined();
-    if (copy) expect((await s.read(copy.name)).get("project.json")?.toString()).toBe("first edit");
-    await s.beforeWrite({ bytes: Buffer.from("second edit"), upgrade: false });
-    expect(await s.list()).toHaveLength(1);
-  });
-
-  it("does not reset the interval for a completed open", async () => {
-    const { s } = snapshots(project());
-    await s.take("open");
-    await s.finishOpening();
-    await s.beforeWrite({ bytes: Buffer.from("first edit"), upgrade: false });
-    expect(await s.list()).toHaveLength(1);
-  });
-
-  it("a cancelled ending leaves a resumed project due for its first backup", async () => {
-    const dir = project();
-    const { s } = snapshots(dir);
-    const open = s.take("open");
-    await s.finishOpening();
-    expect(await open).toMatchObject({ ok: false });
-    await s.beforeWrite({ bytes: bytesOf(dir), upgrade: false });
-    expect(await s.list()).toHaveLength(1);
-  });
-});
 
 const snapDir = (dir: string) => join(dir, ".kinetic", "snapshots");
 const bytesOf = (dir: string) => readFileSync(join(dir, "project.json"));

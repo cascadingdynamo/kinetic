@@ -37,6 +37,8 @@ vi.mock("electron", () => ({
 /** Where the open session tells of another program's save (`tellOutside` in a test). */
 let watcher: (data: unknown) => void = () => {};
 let tellOutside: (c: unknown) => void = () => {};
+/** A folder that can't be opened. */
+const MISSING = "/no/such/folder";
 /** The open session's reload under way (`whenRead`). */
 let reload: Promise<void> | undefined;
 
@@ -50,6 +52,7 @@ vi.mock("../../src/main/project-session.js", () => {
       send: (p: unknown) => void,
       o: { onOutside?: (c: unknown) => void } = {},
     ) {
+      if (dir === MISSING) throw new Error("no such folder");
       send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
       watcher = send;
       const s = new FakeSession(dir);
@@ -732,6 +735,23 @@ describe("issued writes only (#205, Task 18 fix round 1)", () => {
 
 describe("snapshots of the open project (plan Task 21)", () => {
   const outputLines = () => sent.filter((m) => m.channel === "output:line").map((m) => m.data);
+  /** Opens the project and holds its opening copy half made, until the answer is called. */
+  const openHeld = async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    holdCopy = () => {
+      started.resolve();
+      return release.promise;
+    };
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await started.promise;
+    return () => {
+      holdCopy = undefined;
+      release.resolve();
+    };
+  };
+  const copied = (name: string, file: string) =>
+    readFileSync(join(project, ".kinetic", "snapshots", name, file), "utf8");
 
   it.each(["close", "switch", "reopen", "ending"])(
     "%s drains a slow opening snapshot before releasing its folder (#283)",
@@ -779,9 +799,9 @@ describe("snapshots of the open project (plan Task 21)", () => {
     "keeps a candidate's %s while the old copy drains (#283)",
     async (event) => {
       await call("project:open", project);
-      const drain = ProjectSnapshots.prototype.finishOpening;
+      const drain = ProjectSnapshots.prototype.whenIdle;
       const wait = vi
-        .spyOn(ProjectSnapshots.prototype, "finishOpening")
+        .spyOn(ProjectSnapshots.prototype, "whenIdle")
         .mockImplementationOnce(function (this: ProjectSnapshots) {
           watcher({
             dir: home,
@@ -819,37 +839,14 @@ describe("snapshots of the open project (plan Task 21)", () => {
     },
   );
 
-  it("a late open cannot start a new copy after the ending drained it (#283)", async () => {
-    const take = vi.spyOn(ProjectSnapshots.prototype, "take");
-    try {
-      const opening = call("project:open", project);
-      creates.close();
-      await finishSnapshots();
-      await opening;
-      expect(take).not.toHaveBeenCalled();
-    } finally {
-      take.mockRestore();
-    }
-  });
-
-  it("keeps the opening copy for a write queued behind a no-op during shutdown (#283)", async () => {
-    await call("project:open", project);
-    const drain = vi.spyOn(ProjectSnapshots.prototype, "finishOpening");
-    answers.push({ inverse: [PREF_UNDO], touched: [] });
-    const first = call("project:applyBatch", [set(1)], { by: "you" });
-    await writeStarted(1);
-    const finish = finishSnapshots();
-    const second = call("project:applyBatch", [set(2)], { by: "you" });
-    writes[0]?.finish();
-    await writeStarted(2);
-    try {
-      await turn();
-      expect(drain).not.toHaveBeenCalled();
-    } finally {
-      writes[1]?.finish();
-      await Promise.all([first, second, finish]);
-      drain.mockRestore();
-    }
+  it("an open during an ending that is turned back still gets its copy (#283)", async () => {
+    const opening = call("project:open", project);
+    creates.close();
+    await finishSnapshots();
+    await opening;
+    creates.reopen();
+    await snapshotsTaken();
+    expect(await listSnapshots(project)).toHaveLength(1);
   });
 
   it.each(["ending", "close"])(
@@ -876,27 +873,85 @@ describe("snapshots of the open project (plan Task 21)", () => {
   );
 
   it.each(["project.json", "components/Title.ts"])(
-    "another program's change to %s keeps the opening copy, its only preimage (#283)",
+    "a close right after another program changes %s keeps what was there before (#283)",
     async (file) => {
+      mkdirSync(join(project, "components"));
       writeFileSync(join(project, "project.json"), "{}");
-      const started = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      holdCopy = () => {
-        started.resolve();
-        return release.promise;
-      };
-      await call("project:open", project);
-      await started.promise;
-      if (file === "project.json") tellOutside({ inverse: [PREF_UNDO], touched: [] });
-      else watcher({ dir: project, reason: "reload", changed: [file], load: {}, problems: [] });
+      writeFileSync(join(project, "components/Title.ts"), "original");
+      const release = await openHeld();
+      // the session has not noticed it: nothing tells main
+      writeFileSync(join(project, file), "changed outside");
       const closing = call("project:close");
       await turn();
-      holdCopy = undefined;
-      release.resolve();
+      release();
       await closing;
-      expect(await listSnapshots(project)).toHaveLength(1);
+      const names = await listSnapshots(project);
+      expect(names).toHaveLength(1);
+      expect(copied(names[0] as string, "project.json")).toContain("at open");
+      expect(copied(names[0] as string, "components/Title.ts")).toBe("original");
     },
   );
+
+  it.each([
+    "a close that timed out",
+    "a refused switch",
+    "a close overtaken by an open that fails",
+    "a failed restart",
+    "a quit a launch turned back",
+  ])("%s leaves the open project its opening copy (#283)", async (how) => {
+    const release = await openHeld();
+    const payload = sent.find((m) => m.channel === "project:payload")?.data as {
+      sessionId: number;
+    };
+    let ending: Promise<unknown> = Promise.resolve();
+    try {
+      if (how === "a close overtaken by an open that fails") {
+        ending = call("project:close");
+        await turn();
+        expect(await call("project:open", MISSING)).toMatchObject({ ok: false });
+      } else if (how === "a quit a launch turned back") {
+        creates.close();
+        ending = finishSnapshots(); // nothing more: the app runs on
+        await turn();
+        creates.reopen();
+      } else {
+        stalled = true;
+        if (how === "a refused switch")
+          expect(await call("project:open", home)).toMatchObject({ ok: false, project: true });
+        else if (how === "a failed restart") {
+          restartSave = ({ writesDone }) => writesDone("settle");
+          await expect(call("app:restart")).rejects.toThrow(/snapshot/);
+        } else await expect(call("project:close")).rejects.toThrow(/snapshot/);
+      }
+    } finally {
+      stalled = false;
+      release();
+      await ending;
+      await snapshotsTaken();
+    }
+    expect(await call("project:waveformKey", "tone", payload.sessionId)).toEqual({ hash: "abc" });
+    expect(await listSnapshots(project)).toHaveLength(1);
+  });
+
+  it("a restart takes an edit made while the copy finishes, and waits for it (#283)", async () => {
+    const release = await openHeld();
+    restartSave = async ({ writesDone }) => {
+      await writesDone("settle");
+      steps.push("exit");
+    };
+    const restart = call("app:restart");
+    await turn();
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1); // not refused
+    release();
+    await snapshotsTaken();
+    await turn();
+    expect(steps).toEqual([]);
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    await restart;
+    expect(steps).toEqual(["exit"]);
+  });
 
   it("a close a newer open overtook never closes the project that open brought (#283)", async () => {
     await call("project:open", project);

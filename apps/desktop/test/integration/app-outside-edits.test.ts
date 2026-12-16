@@ -11,7 +11,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,9 +20,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import { keepRevision } from "../../src/main/revisions.js";
+import { listSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
+import { type AppHarness, launchApp, OPEN_WAIT_MS, slowWritesMs } from "./app-harness.js";
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 
@@ -41,7 +41,7 @@ const OWN = "test.own.n";
     its project.json path, document and bytes as opened. */
 async function openCopy(
   size?: [number, number],
-  beforeOpen?: (proj: string) => void,
+  beforeOpen?: (a: AppHarness) => Promise<void>,
 ): Promise<{
   file: string;
   doc: { prefs: Record<string, number> };
@@ -62,7 +62,7 @@ async function openCopy(
   const original = readFileSync(file);
   app = await launchApp({ size: size ?? [1280, 800] });
   if (size) await verifyEditingSize(app, size);
-  beforeOpen?.(proj);
+  await beforeOpen?.(app);
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -350,19 +350,27 @@ describe("the project ends while writes are under way (#283)", () => {
     ...readdirSync(join(dir, ".kinetic", "snapshots")).filter((n) => n.startsWith(".")),
   ];
 
-  it("a quit right after the open leaves no half copy", async () => {
-    const copying = Promise.withResolvers<void>();
-    const { file, a } = await openCopy(undefined, (proj) => {
-      const w = watch(proj, { recursive: true }, (_, name) => {
-        if (!name?.includes(".partial-")) return;
-        w.close();
-        copying.resolve();
-      });
+  it("a quit right after the open waits for the opening copy", async () => {
+    const { file, original, a } = await openCopy(undefined, (app) =>
+      app.holdWrites(true, "snapshots"),
+    );
+    const dir = join(file, "..");
+    // the harness fails a normal-speed quit this late, once the app has exited: expected here
+    const quitting = a.quit().catch((e: unknown) => {
+      if (!String(e).includes("outlived the shown bound")) throw e;
     });
-    await copying.promise;
+    // the shown bound has passed with the copy half made: the quit waits on, hidden
+    await expect
+      .poll(async () => (await a.endingNotes()).join("\n"), { timeout: OPEN_WAIT_MS })
+      .toContain("outlived the shown bound");
+    await a.holdWrites(false);
+    await quitting;
     app = undefined;
-    await a.quit();
-    expect(leftovers(join(file, ".."))).toEqual([]);
+    expect(leftovers(dir)).toEqual([]);
+    const copies = await listSnapshots(dir);
+    expect(copies).toHaveLength(1);
+    const copy = join(dir, ".kinetic", "snapshots", copies[0] ?? "", "project.json");
+    expect(readFileSync(copy)).toEqual(original);
   });
 
   it.each(["close", "quit"])(

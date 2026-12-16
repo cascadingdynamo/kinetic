@@ -621,8 +621,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const outsideSaves: { write: number; touched: Touched[] }[] = [];
   /** The open project's snapshots (plan Task 21): one on open, then before writes when due. */
   let snapshots: ProjectSnapshots | undefined;
-  // Do not cancel the opening preimage until an in-flight edit has had its chance
-  // to mark the project edited or request a backup. Restart shares the same drain.
+  // Waits for the writes asked for and every snapshot, the opening copy too. That copy is never
+  // cancelled: it may hold the only record of what another program has just changed, and a close,
+  // quit or restart may still not go through.
   async function writesDone(active?: ProjectSnapshots) {
     for (;;) {
       const seen = projectWrites;
@@ -631,7 +632,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       await Promise.all([seen, code]);
       if (!drained()) continue;
       // Restart still accepts edits while a backup is finishing.
-      if (active) await active.finishOpening();
+      if (active) await active.whenIdle();
       if (drained()) return;
     }
   }
@@ -692,7 +693,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // kept by number, so an undo the page asked before it heard of this save never writes over it
     outsideSaves.push({ write: c.write, touched: c.touched });
     if (outsideSaves.length > MAX_OUTSIDE_KEPT) outsideSaves.shift();
-    snapshots?.keepOpening();
     const exact = outsideExact(c);
     issued.remember(c.inverse, exact);
     services.diagnostics?.recordOperation(outsideRecord(c.touched, c.by));
@@ -731,7 +731,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
           // Later payloads are the watcher's (reload, gone): straight to the page.
           if (session !== next || wc.isDestroyed()) return;
-          if (p.changed.length > 0) snapshots?.keepOpening();
           // A page reload gets the last good project again, as an open.
           if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
           wc.send("project:payload", p);
@@ -814,8 +813,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     browser = new SnapshotSession(next.dir, snaps, next, services.io);
     // never waited for: the project is open whether or not it can be taken; of the bytes the
     // open read, so a save just after the open is not in the open's snapshot
-    // A late open must not start a copy after the shared ending drained the queue.
-    if (!creates.isClosed()) void snapshots.take("open", next.openedBytes ?? undefined);
+    void snapshots.take("open", next.openedBytes ?? undefined);
     lastPayload = payload;
     wc.send("project:payload", {
       ...payload,

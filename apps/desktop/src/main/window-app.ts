@@ -67,6 +67,7 @@ import {
   smokeExit,
   smokeKeysFromEnv,
 } from "./smoke.js";
+import { SNAPSHOT_STEPS } from "./snapshots.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
@@ -313,9 +314,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // New Project creates under way: the ending waits for them briefly, then removes their build
   // folders (templates/creates-in-flight.ts)
   const creates = new CreatesInFlight();
+  /** What the slow-disk mode adds to a snapshot (nothing on a real disk): a close and a restart
+      wait for one under way. */
+  const snapshotMs = SNAPSHOT_STEPS * slowMs;
   handlers = registerBridgeHandlers({
     creates,
-    snapshotWaitMs: flushBoundMs(slowMs),
+    snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
     settings,
     settingsAtStart,
     restart: async (open) => {
@@ -533,7 +537,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         () => endingWork.writes(lateAfterMs ?? boundMs),
       ],
       log: endingLog,
-      boundMs,
+      boundMs: strict ? boundMs + snapshotMs : boundMs,
       ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
       strict,
       // what is under way, and the slow steps that came before it (the ending's timeline)

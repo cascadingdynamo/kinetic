@@ -238,8 +238,8 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
-/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
-    gate, as on a stalled disk. */
+/** `holdWrites`: while set, each settings file write (or only those of `file`; "snapshots" holds
+    the snapshots' files instead) waits at this gate, as on a stalled disk. */
 let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
@@ -480,6 +480,10 @@ startWindowApp({
       if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
         await held.released;
       return await io.writeFile(path, data);
+    },
+    writeNew: async (path, data) => {
+      if (writesHeld?.file === "snapshots" && path.includes(".partial-")) await writesHeld.released;
+      return await io.writeNew(path, data);
     },
   }),
   restartSeam: {
