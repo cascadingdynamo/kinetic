@@ -163,36 +163,13 @@ describe("settings.json and machine.json", () => {
     await burst;
   });
 
-  it("another process gets its turn while this one saves without a pause", {
-    timeout: 60_000,
-  }, async () => {
-    const { saved, rename } = slowDisk();
-    const { file: app } = await KeyedFile.load(dir, "settings.json", { rename });
-    let done = false;
-    const burst = (async () => {
-      for (let i = 0; !done; i++) await app.set("a.b.n", i);
-    })();
-    await app.set("a.b.first", 1);
-    // polls for the lock as another Kinetic does
-    const script = `
-        const fs = require("node:fs");
-        const lock = process.argv[1];
-        const timer = setInterval(() => {
-          try { fs.mkdirSync(lock); } catch { return; }
-          fs.rmdirSync(lock);
-          clearInterval(timer);
-        }, 25);`;
-    await new Promise((r) =>
-      spawn(process.execPath, ["-e", script, join(dir, ".kinetic", "write.lock")]).on("exit", r),
-    );
-    done = true;
-    // a second's saves and those while the other process starts; without turns, 30 to 130
-    expect(saved.length).toBeLessThan(25);
-    await burst;
-  });
-
   it("a lock another process never gives back: the change waits beside the file, then joins it", async () => {
-    const stores = await SettingsStores.load(dir);
+    const locked: boolean[] = [];
+    const rename = async (from: string, to: string) => {
+      if (to.endsWith("settings.json")) locked.push(existsSync(join(dir, ".kinetic/write.lock")));
+      renameSync(from, to);
+    };
+    const stores = await SettingsStores.load(dir, { rename });
     const free = stuckLock(dir);
     await stores.user.set("a.b.app", 2);
     expect(stores.user.values()).toEqual({ "a.b.app": 2 });
@@ -203,6 +180,7 @@ describe("settings.json and machine.json", () => {
     });
     free();
     await joined;
+    expect(locked).toEqual([true]); // the merge holds the lock too
     expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
     expect(read("settings.json").values).toEqual({ "a.b.app": 2 });
     await stores.user.set("a.b.app", 3);
@@ -251,6 +229,21 @@ describe("settings.json and machine.json", () => {
     await app.refresh();
     expect(app.values()).toEqual({ "a.b.both": 2, "a.b.cli": 2 });
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a lock that can't be made: the save fails with the disk's own error",
+    async () => {
+      const app = await load();
+      await app.set("a.b.app", 1);
+      const folder = join(dir, ".kinetic");
+      chmodSync(folder, 0o500);
+      try {
+        await expect(app.set("a.b.app", 2)).rejects.toMatchObject({ code: "EACCES" });
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+    },
+  );
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "a file that may no longer be read is replaced by the next save",

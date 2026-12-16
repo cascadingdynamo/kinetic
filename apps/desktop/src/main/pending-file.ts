@@ -317,6 +317,25 @@ export class PendingLock {
     return true;
   }
 
+  /**
+   * Runs `save`, which puts this record's changes in the file and names its id there. A change
+   * the ending session adds meanwhile (`addSync`) goes under a new id, or the next start would
+   * take it for applied; with no base, since the save itself changes the file. False when the save
+   * failed or a change was added: to be joined again.
+   */
+  async join(save: () => Promise<void>): Promise<boolean> {
+    const joined = this.record;
+    const later: PendingRecord = { id: randomUUID(), changes: joined.changes };
+    this.record = later;
+    const saved = await save().then(
+      () => true,
+      () => false,
+    );
+    if (this.record !== later) return false;
+    this.record = joined;
+    return saved;
+  }
+
   /** The broken bytes found when the lock cleared, copied to `.corrupt` once per episode. */
   async keepCorrupt(bytes: Buffer): Promise<void> {
     const hash = createHash("sha256").update(bytes).digest("hex");

@@ -25,6 +25,8 @@ import { applyProjectBatch } from "../../src/main/project-write.js";
 import {
   CONFIRM_MS,
   HEARTBEAT_MS,
+  POLL_MS,
+  TURN_MS,
   WriteLocked,
   withWriteLock,
   withWriteLockSync,
@@ -589,6 +591,34 @@ describe("withWriteLock", () => {
       expect(existsSync(lock())).toBe(false);
     },
   );
+
+  it("after a second of writes without a gap, pauses once with the lock free", async () => {
+    let t = 1_000_000;
+    const freeAtPause: boolean[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 2 * POLL_MS) freeAtPause.push(!existsSync(lock()));
+      return setImmediate(fn);
+    }) as unknown as typeof setTimeout);
+    const write = (took: number) =>
+      withWriteLock(dir, async () => {
+        t += took;
+      });
+    try {
+      await write(TURN_MS - 1);
+      await write(1);
+      expect(freeAtPause).toEqual([]);
+      await write(1);
+      expect(freeAtPause).toEqual([true]);
+      await write(TURN_MS); // counted anew from the pause
+      expect(freeAtPause).toEqual([true]);
+      t += POLL_MS + 1; // a gap another process's poll fits in
+      await write(1);
+      expect(freeAtPause).toEqual([true]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   it("a synchronous write knows this process's own lock at each of its steps", async () => {
     const seen: string[] = [];
