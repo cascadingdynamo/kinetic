@@ -3,7 +3,7 @@
  * it is given: another spelling, a link to it or a hard link. Asked before anything is drawn, and
  * again right before the output is written.
  */
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseProjectText } from "@kinetic/project";
 import { CODE_FOLDER } from "../shared/code-files.js";
@@ -56,14 +56,21 @@ async function assetPaths({ dir, json }: Project): Promise<string[]> {
   );
 }
 
+/** The files in a folder and its folders; a link isn't gone into, it may lead round in a circle. */
+async function filesIn(folder: string): Promise<string[]> {
+  const files: string[] = [];
+  const folders = [folder];
+  for (const at of folders)
+    for (const f of await readdir(at, { withFileTypes: true }).catch(() => []))
+      (f.isDirectory() ? folders : files).push(join(at, f.name));
+  return files;
+}
+
 /** The files of the project that are there under a fixed name, and its assets. */
 async function ownFiles(project: Project): Promise<string[]> {
   const { dir } = project;
   const top = await readdir(dir).catch(() => []);
-  const folders = [CODE_FOLDER, "techniques", LOCAL_DIR].map(async (folder) => {
-    const names = await readdir(join(dir, folder), { recursive: true }).catch(() => []);
-    return names.map((name) => join(dir, folder, name));
-  });
+  const folders = [CODE_FOLDER, "techniques", LOCAL_DIR].map((f) => filesIn(join(dir, f)));
   return [
     ...["project.json", ...top.filter((name) => PROJECT_FILE.test(name))].map((f) => join(dir, f)),
     ...(await assetPaths(project)),
@@ -81,6 +88,8 @@ export async function whyNotWrite(file: string, project: Project): Promise<strin
   if (await within(folder, join(project.dir, LOCAL_DIR)))
     return no(`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
   if (!there) {
+    if ((await lstat(file).catch(() => null))?.isSymbolicLink())
+      return no("it is a link to a file that isn't there");
     // a missing file has no id, so by path: it would silently become the asset
     const name = folded(join(folder, basename(file)));
     for (const path of await assetPaths(project)) {
@@ -92,6 +101,11 @@ export async function whyNotWrite(file: string, project: Project): Promise<strin
   }
   const own = no("the project needs the file that is there");
   if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
+  // by where it is too, as given and in fact: a link may lead out of them, or a folder in them
+  // not be readable
+  for (const name of [CODE_FOLDER, "techniques"])
+    for (const at of [dirname(resolve(file)), folder])
+      if (await within(at, join(project.dir, name))) return own;
   for (const path of await ownFiles(project)) if (same(there, await placeOf(path))) return own;
   return null;
 }

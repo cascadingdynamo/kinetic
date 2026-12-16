@@ -1,9 +1,24 @@
 /** Which files an output may not replace. The commands that ask: test/integration/cli.test.ts. */
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  type BigIntStats,
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whyNotWrite } from "../../src/main/output-guard.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, stat: vi.fn(real.stat) };
+});
 
 let base: string;
 let dir: string;
@@ -31,7 +46,10 @@ beforeEach(() => {
   ])
     write(join(dir, file));
 });
-afterEach(() => rmSync(base, { recursive: true, force: true }));
+afterEach(() => {
+  vi.mocked(stat).mockRestore();
+  rmSync(base, { recursive: true, force: true });
+});
 
 it.each([
   "project.json",
@@ -110,4 +128,47 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
   for (const name of ["Caf\u00e9.png", "caf\u00e9.PNG", "Cafe\u0301.png"])
     expect(await why(join(dir, "media", name), gone), name).toContain("Choose another name");
   expect(await why(join(dir, "media", "Cafe.png"), gone)).toBeNull();
+});
+
+// Windows lets only some users make links
+describe.skipIf(process.platform === "win32")("with links", () => {
+  it("doesn't go round in folders that link to each other", async () => {
+    symlinkSync(join(dir, "techniques"), join(dir, "components", "round"));
+    symlinkSync(join(dir, "components"), join(dir, "techniques", "round"));
+    symlinkSync(dir, join(dir, "components", "all"));
+    expect(await why(join(dir, "components/Ok.ts"))).not.toBeNull();
+    expect(await why(join(dir, "renders/old.png"))).toBeNull();
+  }, 2_000);
+
+  it("refuses a link to a file that isn't there", async () => {
+    symlinkSync(join(dir, "media", "new.png"), join(base, "out.png"));
+    expect(await why(join(base, "out.png"))).toContain("Choose another name");
+  });
+
+  it("still knows the other files when a folder can't be read, and those in it by name", async () => {
+    const locked = join(dir, "components", "lib");
+    linkSync(join(dir, "components", "Ok.ts"), join(base, "hard.png"));
+    symlinkSync(join(locked, "noise.png"), join(base, "soft.png"));
+    chmodSync(locked, 0o300);
+    try {
+      for (const file of [
+        join(base, "hard.png"),
+        join(locked, "noise.png"),
+        join(base, "soft.png"),
+      ])
+        expect(await why(file), file).not.toBeNull();
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+});
+
+it("goes by the path on a drive that gives every file the id 0", async () => {
+  const real = vi.mocked(stat).getMockImplementation() as typeof stat;
+  vi.mocked(stat).mockImplementation((async (...args: Parameters<typeof stat>) =>
+    Object.assign((await real(...args)) as unknown as BigIntStats, { ino: 0n })) as typeof stat);
+  expect(await why(join(dir, "media/logo.png"))).not.toBeNull();
+  expect(await why(join(dir, "components/lib/noise.png"))).not.toBeNull();
+  expect(await why(join(dir, "renders/old.png"))).toBeNull();
+  expect(await why(join(dir, "renders/new.png"))).toBeNull();
 });
