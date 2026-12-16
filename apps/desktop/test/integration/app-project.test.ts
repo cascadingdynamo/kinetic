@@ -114,6 +114,8 @@ describe("opening a project", () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
     await until(app, `!${START}`);
+    // the close waits for the opening copy: on the slow disk, longer than the waits below
+    await app.snapshotsTaken();
     // Through the File menu, as a user would.
     await app.ui(
       "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",

@@ -245,6 +245,8 @@ describe("the restart prompt and badge", () => {
     await set(app, RUNS, 20);
     await app.waitFor(`!!${BADGE}`, { label: "the badge" });
     await app.whenSettled();
+    // the restart waits for the opening copy: on the slow disk, longer than the settle below
+    await app.snapshotsTaken();
 
     await promptFromBadge(app);
     expect(await app.ui(PROMPT_TEXT)).toContain(
