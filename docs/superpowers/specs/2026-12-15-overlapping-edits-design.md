@@ -115,7 +115,10 @@ New `packages/project/src/conflicts.ts`:
   moves the clip in time, or changes its start or length, is refused `conflict.changedSince`
   before anything is rebased, and the batch with it: the two moves are never added together.
 - A format upgrade between base and now: the base copy is migrated before diffing. A frame-rate
-  change since the base touches every frame value, so frame edits conflict (the safe direction).
+  change since the base touches every frame value, so frame edits conflict (the safe direction):
+  a write that carries frames (a start, a length, a key, a prop that counts frames) also counts as
+  writing `settings.fps` (`withFrameRate`), so one at a frame the change left alone (0) conflicts
+  too. An edit without frames goes through.
 
 ### 2. Revisions (desktop main)
 
@@ -132,9 +135,9 @@ The check runs under the write lock on the bytes the write itself read (a new `g
 `applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
 revision as now: no check. Unknown revision (pruned, never handed out): refused,
 `conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
-`--base`, apply behaves as today (open question 2). A refused dry run of a step whose ledger
-exists records the refusal there as a real one does, under the write lock, so the read again
-counts; a dry run never changes project.json.
+`--base`, apply behaves as today (open question 2). A dry run of a step whose ledger exists
+keeps the read it was given and its refusal there as a real step does, under the write lock; it
+never makes a ledger or changes project.json.
 
 ### 4. Requests
 
@@ -143,11 +146,18 @@ counts; a dry run never changes project.json.
 write lock at each step: the revision the step left, what others changed since the read, the
 revisions the request was given or gave, and the one it was last refused at. A later apply of the
 same request, without `--base` or with a known one, is checked from `last` and `theirs`; a `--base`
-it doesn't know, or the one it was refused at, is a read again and starts the ledger over. Steps
-run one after another. A first step that writes nothing keeps no ledger, so `--base` is given
-until a step has been written. The agent-write note carries the
+it doesn't know, or the one it was refused at, is a read again and starts the ledger over,
+whether the step writes, changes nothing, is refused by its operation or is a dry run. Steps
+run one after another. A first step that writes nothing keeps no ledger. After
+every read `--base` is given until a step has been written. The agent-write note carries the
 request id, so the open app's History knows it. Without `--request`, each apply is its own
 request, as today.
+
+Accepted limit: a read again of a state the request knew can't be told from a repeated `--base`
+(a revision is a hash of the bytes). If, after that read and before the step, the user puts back
+exactly the state the last step left, the step may write over any value of that state: the
+request's own, or one the user typed and the agent read earlier. Other such reads cost one more
+refusal at most.
 
 ### 5. History
 

@@ -1,5 +1,7 @@
 # Overlapping Edits and Whole-Request Undo Implementation Plan (#248 Layer 1, #289)
 
+> The request ledger was reworked in the final review (`theirs` and `known` in place of `base`, `own` and `nextOwn`): the spec, §1 and §4, says how it works now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. Review depth follows each task's risk tier (CLAUDE.md, Plans).
 
 **Goal:** An agent's write is refused where it would overwrite a value changed since the agent's read, and an agent's whole request is one History group that Undo and Redo Agent Change take back and put back whole.
