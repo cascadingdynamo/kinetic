@@ -123,6 +123,7 @@ exposeForTests("__kineticTest", {
         by: e.by,
         track: e.track,
         ...(e.title ? { title: e.title } : {}),
+        request: e.request,
         touched: e.touched,
         // project.json, or a code file's change (Task 48)
         target: e.target,

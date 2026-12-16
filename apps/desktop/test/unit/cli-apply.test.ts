@@ -17,7 +17,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readRequest, recordRequest } from "../../src/main/agent-requests.js";
-import { readAgentNote } from "../../src/main/agent-write.js";
+import { readAgentNotes } from "../../src/main/agent-write.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import {
   KEPT_REVISIONS,
@@ -299,8 +299,9 @@ describe("applyCalls", () => {
       undefined,
       { agent: "Claude", label: "Slide in" },
     );
-    const note = JSON.parse(readFileSync(join(dir, ".kinetic", "agent-write.json"), "utf8"));
-    expect(note).toMatchObject({ by: "agent:Claude", label: "Slide in" });
+    const notes = JSON.parse(readFileSync(join(dir, ".kinetic", "agent-write.json"), "utf8"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ by: "agent:Claude", label: "Slide in" });
   });
 
   it("applies a batch atomically: every call, in one write", async () => {
@@ -871,7 +872,6 @@ describe("applyCalls with a base (#248)", () => {
       expect(r.result.warnings).toEqual([]);
       expect(formatApplied("p/project.json", 1, r)).not.toMatch(/Revision/);
     }
-    expect(existsSync(join(dir, ".kinetic", "revisions"))).toBe(false);
   });
 
   it("a frame rate changed since the read refuses every edit that carries frames", async () => {
@@ -1450,12 +1450,12 @@ describe("applyCalls with a base (#248)", () => {
       await step(textTo("One"), { base });
       writeFileSync(file(), TEXT);
       const snapshots = readdirSync(join(dir, ".kinetic", "snapshots"));
-      const note = await readAgentNote(dir);
+      const notes = await readAgentNotes(dir);
       const dry = { base, dryRun: true };
       expect(await step(textTo("Two"), dry)).toMatchObject({ ok: false });
       expect(readFileSync(file(), "utf8")).toBe(TEXT);
       expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toEqual(snapshots);
-      expect(await readAgentNote(dir)).toEqual(note);
+      expect(await readAgentNotes(dir)).toEqual(notes);
       expect(existsSync(join(dir, ".kinetic", "write.lock"))).toBe(false);
       expect(await inspect()).toBe(base);
       expect(await step(textTo("Two"), dry)).toMatchObject({ ok: true, wouldWrite: true });
@@ -1792,7 +1792,74 @@ describe("applyCalls with a base (#248)", () => {
         ...as,
         base: await inspect(),
       });
-      expect(await readAgentNote(dir)).toMatchObject({ by: "agent:Claude", request: "r-1" });
+      expect(await readAgentNotes(dir)).toMatchObject([{ by: "agent:Claude", request: "r-1" }]);
+    });
+
+    it("every write keeps the revision before and after it (#398)", async () => {
+      const kept = () =>
+        readdirSync(join(dir, ".kinetic", "revisions"))
+          .map((n) => n.slice(0, 16))
+          .sort();
+      const other = () =>
+        userEdit((d) => {
+          titleOf(d).props.size = 72;
+        });
+      const cases: [string, () => Promise<{ base?: string; request?: string }>][] = [
+        ["no base", async () => ({})],
+        ["a base", async () => ({ base: await inspect() })],
+        ["a request", async () => ({ base: await inspect(), request: "r-1" })],
+        [
+          "a base, others changed something",
+          async () => {
+            const base = await inspect();
+            other();
+            return { base };
+          },
+        ],
+        [
+          "a request, others changed something",
+          async () => {
+            const base = await inspect();
+            other();
+            return { base, request: "r-2" };
+          },
+        ],
+      ];
+      for (const [name, of] of cases) {
+        writeFileSync(file(), TEXT);
+        const o = await of();
+        rmSync(join(dir, ".kinetic", "revisions"), { recursive: true, force: true });
+        // the base's copy only: what the check itself needs
+        if (o.base) await keepRevision(dir, Buffer.from(TEXT), QUICK);
+        const before = revisionOf(readFileSync(file()));
+        const r = await applyCalls(dir, textTo(name), ctx(), QUICK, undefined, o);
+        expect(r, name).toMatchObject({ ok: true, written: true });
+        expect(kept(), name).toEqual(
+          expect.arrayContaining([before, revisionOf(readFileSync(file()))]),
+        );
+      }
+    });
+
+    it("a dry run racing a real step leaves the ledger as the real step wrote it (#398)", async () => {
+      await step(textTo("One"), { base: await inspect() });
+      let real: unknown;
+      let raced = false;
+      const io = {
+        ...QUICK,
+        // the real step lands just after the dry run read project.json
+        readFile: async (path: string) => {
+          if (raced || !path.includes(join(".kinetic", "requests"))) return readFileSync(path);
+          raced = true;
+          expect(await step(textTo("Two"))).toMatchObject({ ok: true, written: true });
+          real = await readRequest(dir, "Claude", "r-1");
+          return readFileSync(path);
+        },
+      };
+      await applyCalls(dir, textTo("Three"), ctx(), io, undefined, { ...as, dryRun: true });
+      expect(raced).toBe(true);
+      expect(await readRequest(dir, "Claude", "r-1")).toEqual(real);
+      // so the request goes on
+      expect(await step(textTo("Four"))).toMatchObject({ ok: true, written: true });
     });
   });
 });

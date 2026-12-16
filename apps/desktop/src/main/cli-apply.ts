@@ -326,13 +326,14 @@ export async function applyCalls(
     if (theirs.length === 0) known.add(newReadId(last)); // the result gives it
     return { last, theirs, known: [...known] };
   };
-  /** Writes the ledger. A dry run holds no write lock, so it takes it for this, and leaves a
-      ledger another step wrote meanwhile. */
-  const keepLedger = async (id: string, l: RequestLedger) => {
+  /** Writes the ledger. A dry run holds no write lock, so it takes it for this, and leaves the
+      ledger when another step wrote it meanwhile or project.json is no longer `checked` (#398). */
+  const keepLedger = async (id: string, l: RequestLedger, checked: Buffer) => {
     kept = true;
     if (!o.dryRun) return recordRequest(dir, agent, id, l, io);
     const unchanged = async () =>
-      JSON.stringify(await readRequest(dir, agent, id, io)) === JSON.stringify(from);
+      JSON.stringify(await readRequest(dir, agent, id, io)) === JSON.stringify(from) &&
+      (await ioOf(io).readFile(join(dir, "project.json"))).equals(checked);
     const write = async () => {
       if (await unchanged()) await recordRequest(dir, agent, id, l, io);
     };
@@ -380,7 +381,7 @@ export async function applyCalls(
       c = step;
       try {
         const l = await checkedLedger(step, w.bytes);
-        if (l !== null) await keepLedger(request, l);
+        if (l !== null) await keepLedger(request, l, w.bytes);
       } catch {
         // lost: later steps are checked from the older ledger, and a read again may be refused once
       }
@@ -396,7 +397,7 @@ export async function applyCalls(
     wrote = undefined; // a retry that fails to record has recorded nothing
     if (request === undefined || seen?.changed === undefined) return;
     const l = await leaving(next, seen.changed);
-    await keepLedger(request, l);
+    await keepLedger(request, l, next);
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
   };
   const given = () => at?.known ?? (o.base === undefined ? [] : [o.base]);

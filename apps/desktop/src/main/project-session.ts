@@ -18,10 +18,10 @@
 import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { Problem } from "@kinetic/project";
+import type { Problem, Touched } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
-import { agentOfChange, readAgentNote } from "./agent-write.js";
+import { type AgentNote, agentSteps, hashOf, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -33,6 +33,7 @@ import {
   whileNoWrite,
 } from "./project-write.js";
 import { WaveformFiles, type WaveformSource } from "./waveform-files.js";
+import { withWriteLock } from "./write-lock.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
 const unavailable = (what: string) => `Kinetic can't read ${what}: storage unavailable`;
@@ -420,48 +421,67 @@ export class ProjectSession {
     this.parentWatcher = undefined;
   }
 
-  /**
-   * project.json read as `bytes` (under the writes' lock): another program's save when they are
-   * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
-   * numbered outside change; an invalid one changes nothing here (the reload reports it).
-   */
-  /** The id of the last agent note looked at (agent-write.ts), the one there at open first: a
-      note names one change. */
-  private usedNote: string | undefined;
+  /** The agent notes looked at (agent-write.ts), by id, the ones there at open first: a note names
+      one change, once. */
+  private readonly seenNotes = new Set<string>();
+  private readonly unseen = (notes: readonly AgentNote[]) =>
+    notes.filter((n) => !this.seenNotes.has(n.id));
+  private see(notes: readonly AgentNote[]): void {
+    for (const n of notes) this.seenNotes.add(n.id);
+  }
 
-  private async observe(bytes: Buffer): Promise<OutsideChange | null> {
-    if (this.closed || this.gone || this.known?.equals(bytes)) return null;
+  /**
+   * project.json read as `bytes` (under the writes' lock), with the agent notes there then: another
+   * program's save when they are not the bytes kept. A valid one becomes the bytes kept and, when
+   * it changed a value, one numbered outside change, or one for each write of agents from another
+   * process (`kinetic apply`) when their notes account for all of it; an invalid one changes
+   * nothing here (the reload reports it). Gives the values touched, or null when none was told.
+   */
+  private async observe(bytes: Buffer, notes: readonly AgentNote[]): Promise<Touched[] | null> {
+    if (this.closed || this.gone) return null;
+    const was = this.known;
+    if (was?.equals(bytes)) {
+      this.see(notes); // written and taken back since: no change, now or later
+      return null;
+    }
     if (!isGoodProject(bytes)) return null;
-    // an agent's write from another process (`kinetic apply`) is told as its change
-    const note = await readAgentNote(this.dir, this.io);
+    const steps = was && (await agentSteps(this.dir, this.unseen(notes), was, bytes, this.io));
     // still under the writes' lock: nothing else read or wrote meanwhile, but the session may
     // have closed
-    if (this.closed || this.gone || this.known?.equals(bytes)) return null;
+    if (this.closed || this.gone) return null;
+    this.see(notes);
     this.ownDocument = null;
-    const was = this.known;
     this.known = bytes;
-    // a note names one change, once: from the bytes kept to the agent's (the first read only
-    // marks the note there as used)
-    const fresh = note !== null && note.id !== this.usedNote ? note : null;
-    if (note) this.usedNote = note.id;
-    const agent = was && agentOfChange(fresh, was, bytes);
-    const change = was && outsideChangeOf(was, bytes, agent !== null);
-    if (!change) return null;
-    const told = { ...change, write: ++this.writes, ...(agent ?? {}) };
-    this.onOutside(told);
-    return told;
+    if (!was) return null;
+    const run = steps?.every((s) => isGoodProject(s.after)) ? steps : null;
+    const touched: Touched[] = [];
+    for (const step of run ?? [{ before: was, after: bytes }]) {
+      const change = outsideChangeOf(step.before, step.after, run !== null);
+      if (!change) continue;
+      touched.push(...change.touched);
+      this.onOutside({ ...step, ...change, write: ++this.writes });
+    }
+    return touched.length > 0 ? touched : null;
   }
 
   /** Reads project.json under the writes' lock and looks at it; null when it can't be read. */
   private readProject(): Promise<{ bytes: Buffer | null; writes: number }> {
     return whileNoWrite(this.dir, this.io, async () => {
-      let bytes: Buffer | null = null;
-      try {
-        bytes = await this.io.readFile(join(this.dir, "project.json"));
-      } catch {
-        // the load reports it
-      }
-      if (bytes) await this.observe(bytes);
+      const look = async () => ({
+        // the load reports one that can't be read
+        bytes: await this.io.readFile(join(this.dir, "project.json")).catch(() => null),
+        notes: await readAgentNotes(this.dir, this.io),
+      });
+      let { bytes, notes } = await look();
+      // a newest note that doesn't end at these bytes: an agent's write may be between its note and
+      // its rename, or have landed since the read. Read both again between writes
+      const last = this.unseen(notes).at(-1);
+      if (bytes && last && last.after !== hashOf(bytes))
+        ({ bytes, notes } = await withWriteLock(this.dir, look, { io: this.io }).catch(() => ({
+          bytes,
+          notes,
+        })));
+      if (bytes) await this.observe(bytes, notes);
       return { bytes, writes: this.writes };
     });
   }
@@ -474,13 +494,13 @@ export class ProjectSession {
   writeWatch(): WriteWatch {
     return {
       read: async (bytes) => {
-        const told = await this.observe(bytes);
+        const told = await this.observe(bytes, await readAgentNotes(this.dir, this.io));
         // a reload reads after this one's numbers, even if the watch misses the save
         if (told && !this.closed && !this.gone) {
           this.changed.add("project.json");
           this.schedule();
         }
-        return told ? told.touched : null;
+        return told;
       },
       wrote: (bytes) => {
         this.ownDocument = bytes;
@@ -561,9 +581,9 @@ export class ProjectSession {
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
     }
-    // a note already there names a change made before this open: never one the session tells
+    // the notes already there name changes made before this open: never ones the session tells
     // (read after the load, so a note written meanwhile is marked too: outside, the safe side)
-    session.usedNote = (await readAgentNote(abs, io))?.id;
+    session.see(await readAgentNotes(abs, io));
     const waveSources = await session.waves.refresh(audioFilesOf(loaded));
     session.start(loaded, send);
     send({
