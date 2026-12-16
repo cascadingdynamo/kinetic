@@ -80,7 +80,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [x] **Step 1: Failing tests:**
   - the exact sequence in #399, with read ids, is refused on its last step; with bare revisions it behaves as today (the known gap, named in the test)
   - the sequence in #402 lands at 60, or is refused: a new id whose step was refused still starts the request over
-  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again
+  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again; it never follows a clip others moved (one more read, as with a bare revision)
   - `refusedAt` still makes a bare revision a new read
   - a write without a base is still checked from the command's own first read
   - a ledger written before this change still reads; a malformed id is `conflict.baseUnknown`

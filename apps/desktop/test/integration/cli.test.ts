@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -22,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
-import { revisionOf } from "../../src/main/revisions.js";
+import { parseBase, revisionOf } from "../../src/main/revisions.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
@@ -298,6 +299,8 @@ describe("inspect", () => {
     expect(revision).toMatch(new RegExp(`^${revisionOf(bytes)}-[0-9a-f]{15}$`));
     const kept = join(copy, ".kinetic", "revisions", `${revisionOf(bytes)}.json`);
     expect(readFileSync(kept)).toEqual(bytes);
+    // dated when the read began, not once it was done: a write may land in between
+    expect(parseBase(revision)?.read).toBeLessThan(statSync(kept).mtimeMs);
     // another read of the same bytes has an id of its own (#399)
     const text = (await cli("inspect", copy)).stdout;
     expect(text).toContain(`Revision: ${revisionOf(bytes)}-`);

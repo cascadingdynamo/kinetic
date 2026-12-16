@@ -456,7 +456,8 @@ the server; the request id only groups History. So there are never two answers.
   doesn't name.
 - `refusedAt` is used only for a bare revision, where it guesses that the project was read again. With
   a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
-  equals `refusedAt`, so it goes on and is refused again.
+  equals `refusedAt`, so it goes on and is refused again. It may come after a newer read the request
+  wasn't given, so frames of a clip others moved are refused, not moved along.
 - A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
   one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart with the id left out, as above.
 

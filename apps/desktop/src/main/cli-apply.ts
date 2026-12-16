@@ -408,7 +408,8 @@ export async function applyCalls(
   const recordStep = async (next: Buffer) => {
     left = wrote = undefined; // a retry that fails to record has recorded nothing
     if (request === undefined || seen?.changed === undefined) return;
-    const l = { ...(await leaving(next, seen.changed)), time: Date.now() };
+    // later than any read until the file is in place, so a lost second stamp only refuses one read
+    const l = { ...(await leaving(next, seen.changed)), time: Number.MAX_SAFE_INTEGER };
     await keepLedger(request, l);
     left = l;
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
@@ -449,6 +450,10 @@ export async function applyCalls(
     },
     ...(signal ? { lock: { signal } } : {}),
   });
+  // the real time, now the file is in place (or the write failed): a read begun before may not have
+  // seen this step
+  if (request !== undefined && left)
+    await keepLedger(request, { ...left, time: Date.now() }, left).catch(() => {});
   // a conflict is not one call's fault: the guard's refusal as it gave it
   const conflict = seen?.refusal;
   if ("problem" in r)
@@ -459,9 +464,6 @@ export async function applyCalls(
         : refusalOf(r, seen?.calls ?? calls, dir),
     };
   const written = r.exact !== undefined;
-  // again, now the file is in place: a read begun before it was may not have seen this step
-  if (written && request !== undefined && left)
-    await keepLedger(request, { ...left, time: Date.now() }, left).catch(() => {});
   const run = seen?.calls ?? calls;
   const revision =
     written && wrote !== undefined && seen?.changed?.length === 0
@@ -565,15 +567,14 @@ async function checkStep(
   io: Partial<FileIo>,
 ): Promise<Checked> {
   if (ledger === null) return { changed: [], refusal: baseUnknownRefusal("", id) };
-  // shortcut: given as a bare revision, a read again of a state the request knew looks like a
-  // repeat. What others changed since the last step still counts, but not a value they put back,
+  // a base given again may come after a newer read the request wasn't given, so a move is refused,
+  // not followed. shortcut: a bare revision of a state the request knew, read again, looks like a
+  // repeat too. What others changed since the last step still counts, but not a value they put back,
   // after that read and before the step, to what the last step left: the step may then write over
   // that value, the request's own or one the user typed and the agent read earlier, or place frames
   // by a clip's older start. A read id tells the two apart (#399): drop bare revisions to close it.
   const unsure =
-    base !== undefined &&
-    baseOf(base).read === undefined &&
-    (base !== ledger.last || ledger.theirs.length > 0);
+    base !== undefined && (baseOf(base).revision !== ledger.last || ledger.theirs.length > 0);
   return checkBase(dir, ledger.last, ledger.theirs, calls, ctx, now, io, {
     ...(goesOn ? { id } : {}),
     unsure,

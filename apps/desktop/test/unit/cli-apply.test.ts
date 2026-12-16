@@ -1749,12 +1749,36 @@ describe("applyCalls with a base (#248)", () => {
         expect(bare).toMatchObject({ ok: true, wouldWrite: true });
       });
 
-      it("an id already seen follows a move as a step without one does", async () => {
+      it("an id already seen never follows a move: it may be given after a newer read", async () => {
         const base = await inspectId();
         await step(moveTo(20), { base });
         writeFileSync(file(), TEXT);
-        expect(await step(keyAt(40), { base })).toMatchObject({ ok: true, written: true });
+        expect(await step(keyAt(40), { base })).toMatchObject({
+          ok: false,
+          refusal: {
+            code: "conflict.changedSince",
+            conflicts: [{ clip: "title", path: ["from"], now: 0 }],
+          },
+        });
+        // without one the frames are the request's own last, and follow
+        expect(await step(keyAt(40))).toMatchObject({ ok: true, written: true });
         expect(keyFramesOf()).toContainEqual(expect.objectContaining({ frame: 20, value: 140 }));
+      });
+
+      it("an id already seen is no base for a value the user put back since a newer read", async () => {
+        const base = await inspectId();
+        await step(textTo("One"), { base });
+        const one = readFileSync(file());
+        await step(moveTo(15));
+        writeFileSync(file(), TEXT);
+        await inspectId(); // the agent sees the first text again, and gives the old id all the same
+        writeFileSync(file(), one); // the user takes the text back, with the clip where it was
+        expect(await step(textTo("Two"), { base })).toMatchObject({
+          ok: false,
+          refusal: { code: "conflict.changedSince" },
+        });
+        expect(readFileSync(file()).equals(one)).toBe(true);
+        expect(await step(textTo("Two"), { base: await inspectId() })).toMatchObject({ ok: true });
       });
 
       it("the bare revision of an id already seen is no new read", async () => {
@@ -1795,7 +1819,10 @@ describe("applyCalls with a base (#248)", () => {
         const was = readFileSync(file());
         expect(await step(calls, { base })).toMatchObject({
           ok: false,
-          refusal: { code: "conflict.baseUnknown", message: expect.stringContaining("older") },
+          refusal: {
+            code: "conflict.baseUnknown",
+            message: expect.stringContaining("from before"),
+          },
         });
         expect(readFileSync(file()).equals(was)).toBe(true);
         expect(await step(calls, { base: await inspectId() })).toMatchObject({
@@ -1866,6 +1893,65 @@ describe("applyCalls with a base (#248)", () => {
         expect(during).not.toBe("");
         writeFileSync(file(), TEXT);
         await refusedAsOlder(during);
+      });
+
+      it("so is it when the write was stopped (Ctrl+C) as its file was put in place", async () => {
+        const base = await inspectId();
+        let during = "";
+        const stop = new AbortController();
+        const io = {
+          ...QUICK,
+          rename: async (a: string, b: string) => {
+            if (b === file()) {
+              during = await inspectId();
+              stop.abort(new Error("stopped"));
+            }
+            renameSync(a, b);
+          },
+        };
+        const o = { request: "r-1", agent: "Claude", base };
+        await applyCalls(dir, textTo("One"), ctx(), io, stop.signal, o).catch(() => {});
+        expect(textOf()).toBe("One");
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(during);
+        // the one refusal set a real time again
+        expect(await step(textTo("Three"), { base: await inspectId() })).toMatchObject({
+          ok: true,
+        });
+        expect((await readRequest(dir, "Claude", "r-1"))?.time).toBeLessThanOrEqual(Date.now());
+      });
+
+      it("a write that failed leaves the next read a new one", async () => {
+        const io = {
+          ...QUICK,
+          rename: async (a: string, b: string) => {
+            if (b === file()) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+            renameSync(a, b);
+          },
+        };
+        const o = { request: "r-1", agent: "Claude", base: await inspectId() };
+        expect(await applyCalls(dir, textTo("One"), ctx(), io, undefined, o)).toMatchObject({
+          ok: false,
+        });
+        expect(await step(textTo("One"), { base: await inspectId() })).toMatchObject({ ok: true });
+      });
+
+      it("a refused older read leaves the request as it was, for a step without a base", async () => {
+        const one = await inspectId();
+        await step(textTo("One"), { base: await inspectId() });
+        const was = await readRequest(dir, "Claude", "r-1");
+        expect(await step(textTo("Two"), { base: one })).toMatchObject({ ok: false });
+        expect(await readRequest(dir, "Claude", "r-1")).toMatchObject({ ...was });
+        expect(await step(textTo("Two"))).toMatchObject({ ok: true, written: true });
+      });
+
+      it("a read older than one only tried in a dry run is refused too", async () => {
+        await step(textTo("One"), { base: await inspectId() });
+        const [older, newer] = [await inspectId(), await inspectId()];
+        expect(await step(textTo("Two"), { base: newer, dryRun: true })).toMatchObject({
+          ok: true,
+        });
+        await refusedAsOlder(older);
       });
 
       it("so is the id of a dry run another step wrote during", async () => {
