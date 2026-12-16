@@ -75,6 +75,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     summary: "Summarize a project: settings, tracks, clips and every component's props.",
     notes: [
       "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. Each track shows its toggles: `locked` (its clips refuse every change), and `hidden` on a visual track or `muted` on an audio one (not drawn or heard, in the Preview and the export); setTrackMeta changes them. Solo is the app's view on one computer and never shows here. JSON fields: `settings`, `tracks`, `components`.",
+      "The first line, `Revision: <revision>` (JSON: `revision`), names the project.json you read: 16 hex digits of a hash of its bytes, null when it could not be read. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.",
     ],
     positionals: [DIR],
     options: [JSON_OPTION],

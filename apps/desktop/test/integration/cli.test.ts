@@ -18,14 +18,15 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
+import { revisionOf } from "../../src/main/revisions.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
-/** Read-only commands (validate, inspect, export) read the example as it ships; a write gets a
-    copy (`copyExample`). */
+/** Read-only commands (validate, export) read the example as it ships; a write, and inspect
+    (it keeps the revision it read in `.kinetic`), gets a copy (`copyExample`). */
 const example = EXAMPLE_SOURCE;
 const fixtures = join(here, "..", "fixtures");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
@@ -251,7 +252,8 @@ describe("validate", () => {
 
 describe("inspect", () => {
   it("summarizes clips and every component's props", async () => {
-    const r = await cli("inspect", example, "--json");
+    const copy = copyExample(join(tmpRoot, "inspect-example"));
+    const r = await cli("inspect", copy, "--json");
     expect(r.code, r.stderr).toBe(0);
     const out = json(r) as {
       ok: boolean;
@@ -286,6 +288,13 @@ describe("inspect", () => {
       expect(slam[k]?.kind, k).toBe("select");
     expect(out.components.BarChart?.props.growEasing?.kind).toBe("select");
     expect(out.components.Text?.source).toBe("builtin");
+    // the revision it read, kept for a later write to be checked against (#248)
+    const bytes = readFileSync(join(copy, "project.json"));
+    const revision = (out as unknown as { revision: string }).revision;
+    expect(revision).toBe(revisionOf(bytes));
+    expect(readFileSync(join(copy, ".kinetic", "revisions", `${revision}.json`))).toEqual(bytes);
+    const text = await cli("inspect", copy);
+    expect(text.stdout).toContain(`Revision: ${revision}`);
   });
 });
 
@@ -676,7 +685,12 @@ describe("the documented commands", () => {
 
   it("the kinetic bin prints nothing but the JSON on stdout", async () => {
     const bin = join(desktopDir, "bin", "kinetic.mjs");
-    const r = await sh(process.execPath, [bin, "inspect", example, "--json"]);
+    const r = await sh(process.execPath, [
+      bin,
+      "inspect",
+      copyExample(join(tmpRoot, "inspect-bin")),
+      "--json",
+    ]);
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true });
   });
