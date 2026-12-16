@@ -69,6 +69,18 @@ Defaults (exceptions allowed, each with a written reason):
 
 Every public operation's `about` is checked by `aboutProblems` when it registers: a summary, `whenToUse` (naming the sibling operation where one exists: setProp vs setKeyframe, moveClip vs trimClip), `verify` (kind and a sentence), every payload member described with its unit, an example that is accepted and refusals that are refused. The [operations reference](../generated/operations.md) is generated from it.
 
+## Agent tools
+
+The MCP server (being built, #414) will list only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds no tool yet. A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+
+- **Coverage:** a purpose, a resource, a description, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only Kinetic's own tools may work the category out from the input.
+- **Input:** `z.strictObject` at every depth, and every parameter described. Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its description or name. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check.
+- **Output:** strict too, but a map by name is fine. Every id has its name beside it (`id` and `name`, `clip_id` and `clip_name`), except `read_id` and `request_id`.
+- **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse.
+- **Names:** Kinetic's are bare (`find`), an extension's are `<owner>.<name>`. Two names that differ only by `.` and `_` are refused.
+
+An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from, what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
+
 ## Prop and modifier words
 
 Every `p.*()` takes `title` (Title Case, the Inspector's label: "Corner Radius"), `description` (one sentence, the Inspector's tooltip) and, for a number, `unit` (a word from `UNIT_WORDS`); `defineModifier` requires a `summary` (one sentence on what it does). The Inspector, agents and the [components reference](../generated/components.md) read these words; there is no second label table.

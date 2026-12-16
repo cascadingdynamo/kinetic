@@ -121,6 +121,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/layout/seams.ts: sigOf": GATED("the dock tree built from a checked layout"),
   "packages/project/src/operations/about.ts: typesOf":
     "an operation's payload schema, written in code",
+  "apps/desktop/src/main/mcp/tool-lint.ts: holdsNumber":
+    "a tool's own schemas, written in code; one that holds itself is followed once",
+  "apps/desktop/src/main/mcp/tool-lint.ts: visit":
+    "a tool's own schemas, written in code; one that holds itself is followed once",
   "apps/desktop/src/main/smoke.ts: listener": LISTENER,
   "apps/desktop/src/ui/extension-api/host.ts: un": LISTENER,
   "apps/desktop/src/ui/layout/dockview-adapter.ts: done": LISTENER,
