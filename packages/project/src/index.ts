@@ -259,7 +259,6 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export {
-  bothOf,
   changedBetween,
   everyValue,
   OWN,

@@ -17,7 +17,6 @@ import { basename, join } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
   addChanged,
-  bothOf,
   type Conflict,
   changedBetween,
   changedWords,
@@ -46,6 +45,8 @@ type Refused = Refusal & { fix: string };
 const NO_STATE = "0".repeat(16);
 /** `rd_<revision>_`, then its server's mark and a random part. */
 const READ_ID = /^rd_([0-9a-f]{16})_([0-9a-f]{8})[0-9a-f]{8}$/;
+/** A read id or a find's cursor: the mark in it. */
+const MARKED = /^(?:rd_[0-9a-f]{16}|cur)_([0-9a-f]{8})[0-9a-f]+$/;
 
 /** What others changed at one time. */
 interface Outside {
@@ -77,22 +78,23 @@ export class ProjectReads implements Reads {
   private reaches = 0;
   /** What others changed since this server first looked, and the last state before that. */
   private origin = { changed: [] as Touched[], state: NO_STATE };
-  /** The server was given an id that names nothing: a session from before has read this project. */
-  private doubted = false;
-  /** The same, for ids that do name a state: what changed since those. */
-  private stale: Touched[] = [];
+  /** A session from before this server has read the project (`hear`), or what changed is no longer
+      known: a chain started without an id has then seen only what it was shown. */
+  doubted = false;
   /** The ids given, the one used last at the end. */
   private readonly chains = new Map<string, Chain>();
   private weight = 0;
   /** This server's write, from just before its rename until it is known to have landed. */
   private pending: { next: Buffer } | undefined;
-  /** Tells this server's ids from an older one's. */
-  private readonly mark = randomBytes(4).toString("hex");
 
   constructor(
     private readonly dir: string,
     private readonly all: SeenProjects,
   ) {}
+
+  get mark(): string {
+    return this.all.mark;
+  }
 
   has(id: string): boolean {
     return this.chains.has(id);
@@ -110,10 +112,7 @@ export class ProjectReads implements Reads {
       // another call moved on meanwhile: these bytes may be from before
       if (seq !== this.seq) continue;
       const read = loaded.bytes !== null && this.adopt(loaded.bytes);
-      if (!read) {
-        if (root === "expired" || (typeof root === "object" && "doc" in root)) this.doubted = true;
-        return { loaded, chain: null, unseen: { changed: [], unshown: [] }, known: false };
-      }
+      if (!read) return { loaded, chain: null, unseen: { changed: [], unshown: [] }, known: false };
       const known = typeof root === "object" && "chain" in root && root.chain.seq >= this.reaches;
       const chain = this.open(root);
       return { loaded, chain, unseen: this.unseenFor(chain), known };
@@ -135,9 +134,8 @@ export class ProjectReads implements Reads {
         unshown: withoutShown(last.unshown, shown),
       };
       const left = this.unseenFor(next);
-      const doubted = next.rootless && (this.doubted || this.stale.length > 0);
       if (none(left)) next.state = next.at;
-      else if (doubted) next.state = NO_STATE;
+      else if (next.rootless && this.doubted) next.state = NO_STATE;
       // also one it was shown part of: a value of it may be put back (`rootOf`)
       names ||= next.state !== NO_STATE;
       const random = randomBytes(4).toString("hex");
@@ -172,6 +170,8 @@ export class ProjectReads implements Reads {
     let ours: Refusal | undefined;
     const r = await apply({
       unseen: (now) => {
+        // asked again: the try before this one never landed, so nothing on disk is this server's
+        if (mine && this.pending === mine) this.pending = undefined;
         const unseen = chain && this.unseenAt(chain, now);
         if (!unseen) ours = expired(readId ?? "");
         return unseen ?? (ours as Refusal);
@@ -218,7 +218,8 @@ export class ProjectReads implements Reads {
     const bytes = revision === NO_STATE ? null : await readRevision(this.dir, revision);
     const doc = bytes && writeDocumentOf(bytes);
     if (!doc) return "expired";
-    return { doc, revision, others: (await keptRevisions(this.dir)).map(writeDocumentOf) };
+    const others = (await keptRevisions(this.dir)).map((b) => b && writeDocumentOf(b));
+    return { doc, revision, others };
   }
 
   /** The chain `root` starts or goes on, for what was just read. */
@@ -240,14 +241,9 @@ export class ProjectReads implements Reads {
           const since = other && changedBetween(other, doc);
           changed = changed && since && addChanged(changed, unfollowed(since));
         }
-        if (changed) {
-          // moves in it are not followed: two ids' parts may hold the same one
-          this.stale = addChanged(this.stale, unfollowed(changed));
-          return { ...nothing, changed, state, unshown: [] };
-        }
+        if (changed) return { ...nothing, changed, state, unshown: [] };
       }
     }
-    this.doubted = true;
     return { ...nothing, unshown: everyValue(doc) };
   }
 
@@ -265,9 +261,7 @@ export class ProjectReads implements Reads {
 
   /** What counts as unseen for `chain` as it stands. */
   private unseenFor({ changed, unshown, rootless }: Chain): Unseen {
-    if (!rootless || this.doubted) return { changed, unshown };
-    if (this.stale.length === 0) return { changed, unshown: [] };
-    return { changed: addChanged(changed, bothOf(this.stale, unshown)), unshown: [] };
+    return { changed, unshown: !rootless || this.doubted ? unshown : [] };
   }
 
   /** What is unseen for `chain` in the project a write found under its lock; null when that is no
@@ -370,6 +364,8 @@ export class ProjectReads implements Reads {
 /** The records of a server's projects. */
 export class SeenProjects {
   private readonly projects = new Map<string, ProjectReads>();
+  /** Tells this server's ids and cursors from an older one's. */
+  readonly mark = randomBytes(4).toString("hex");
 
   /** `several`: more than one project can be reached, so a call has to name its own. */
   constructor(readonly several = false) {}
@@ -381,6 +377,19 @@ export class SeenProjects {
       this.projects.set(dir, reads);
     }
     return reads;
+  }
+
+  /**
+   * Hears what a call gives, before anything can refuse the call: an id or a cursor that isn't this
+   * server's is from a session before it, whose agent may have seen an older project. That counts
+   * for the project the call names by its folder, else for each of `projects`.
+   */
+  hear(given: unknown, projects: readonly string[]): void {
+    const { project, read_id, cursor } = Object(given) as Record<string, unknown>;
+    const ids = [read_id, cursor].filter((id): id is string => typeof id === "string" && id !== "");
+    if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark)) return;
+    const named = projects.filter((p) => p === project);
+    for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;
   }
 
   /** The project `readId` was given for. */

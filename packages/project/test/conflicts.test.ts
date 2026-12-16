@@ -109,6 +109,15 @@ describe("changedSince and conflictRefusal", () => {
   });
 });
 
+it("a refusal names a key by its clip and prop, never by its id", () => {
+  const path = ["props", "size", "keyframes", "k_gone", "value"];
+  const changed: Touched[] = [{ clip: "title", path }];
+  expect(conflictRefusal(changed, changed, exampleProject())).toMatchObject({
+    message: expect.stringMatching(/^A key of "props\.size" of clip "title" changed/),
+    conflicts: [{ clip: "title", path }],
+  });
+});
+
 describe("what others changed (review fixes)", () => {
   const base = withOpacity(exampleProject(), 1);
   it("more than MAX_TOUCHED values over the steps are the whole project, and stay it", () => {

@@ -187,11 +187,14 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 /** Where a value is, in words: `"props.opacity" of clip "title"`. */
 function place(c: Value): string {
+  // a key is named by its prop: its id says nothing to whoever was shown its frame
+  const keys = c.path.indexOf("keyframes", 2);
+  const key = keys > 0 ? "a key of " : "";
   // cut so the longest message stays under MAX_REFUSAL_LENGTH
-  const path = cut(c.path.join("."), 28);
+  const path = cut((keys > 0 ? c.path.slice(0, keys) : c.path).join("."), 28);
   const clip = c.clip === undefined ? "" : cut(c.clip, 20);
   if (c.clip === undefined) return path === "" ? "the project" : `"${path}"`;
-  return path === "" ? `clip "${clip}"` : `"${path}" of clip "${clip}"`;
+  return path === "" ? `clip "${clip}"` : `${key}"${path}" of clip "${clip}"`;
 }
 
 /** No value to show: an order or a place ("#order", "#place"), or the whole project. */

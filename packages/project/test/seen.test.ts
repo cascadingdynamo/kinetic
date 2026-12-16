@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
-  bothOf,
   changedBetween,
   everyValue,
   exampleProject,
@@ -169,15 +168,6 @@ describe("withoutShown", () => {
     expect(withoutShown(came, [clip("a", "#place")])).toEqual([]);
     expect(withoutShown(came, [clip("a", "from")])).toEqual(came);
     expect(withoutShown(came, [clip("b")])).toEqual(came);
-  });
-});
-
-describe("bothOf", () => {
-  it("keeps of a change what is unseen too", () => {
-    const changed = [clip("a", "props", "size"), clip("b", "from"), at("settings", "width")];
-    expect(bothOf(changed, [clip("a")])).toEqual([changed[0]]);
-    expect(bothOf([clip("a")], [clip("a", "name")])).toEqual([clip("a", "name")]);
-    expect(bothOf(changed, [])).toEqual([]);
   });
 });
 

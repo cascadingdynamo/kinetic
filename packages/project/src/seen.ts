@@ -110,29 +110,6 @@ export function withoutShown(unseen: readonly Touched[], shown: readonly Touched
   return unseen.flatMap((u): Touched[] => ("file" in u ? [u] : left(u)));
 }
 
-/** Of what changed (`changed`), the part that is also in `unseen`. */
-export function bothOf(changed: readonly Touched[], unseen: readonly Touched[]): Touched[] {
-  const byClip = new Map<string | undefined, Value[]>();
-  for (const u of unseen) {
-    if ("file" in u) continue;
-    const group = byClip.get(u.clip);
-    if (group) group.push(u);
-    else byClip.set(u.clip, [u]);
-  }
-  return changed.flatMap((c): Touched[] => {
-    if ("file" in c) return [c];
-    const member = memberOf(c);
-    const here = [
-      ...(byClip.get(c.clip) ?? []),
-      ...(member === undefined
-        ? []
-        : (byClip.get(member) ?? []).filter((u) => u.path.length === 0 || u.path[0] === "#place")),
-    ];
-    if (here.some((u) => u.clip !== c.clip || starts(u.path, c.path))) return [c];
-    return here.filter((u) => starts(c.path, u.path));
-  });
-}
-
 /** Whether changes in `doc` can be told apart: each track and each clip has an id of its own. */
 function comparable(doc: ProjectDoc): boolean {
   if (!Array.isArray(doc.tracks)) return false;

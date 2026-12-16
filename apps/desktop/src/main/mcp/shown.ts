@@ -237,7 +237,7 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
       has(has({}, Object.entries(more)), [["settings", Object.fromEntries(others)]]),
     );
     const read = itemOf(r);
-    for (const k of new Set(["prefs", ...Object.keys(read)]))
+    for (const k of Object.keys(read))
       if (k !== "settings" && same(read[k], was[k])) yield { path: [k] };
     if (detailed && done && same(read, was)) yield { path: [OWN] };
   }

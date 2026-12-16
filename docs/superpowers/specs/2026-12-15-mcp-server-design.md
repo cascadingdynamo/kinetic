@@ -373,9 +373,9 @@ parallel, because each continues from the same id and neither covers the other.
   id starts from that state: everything changed since is unseen, the agent's own edits included, until
   shown. So is every value that differs in any other revision kept: the agent may have seen that one
   before the user put the value back. It costs a look at what changed shortly before, too. A state that
-  is no longer among the 32 kept can't tell. If that revision is gone, the id has expired (below). **If the id is left out** and nothing
-  else shows that the session is an old one, it looks like a new session, and the agent can replace a
-  change it last saw the old value of.
+  is no longer among the 32 kept can't tell. If that revision is gone, or any kept one can't be read,
+  the id has expired (below). **If the id is left out** and nothing else shows that the session is an
+  old one, it looks like a new session, and the agent can replace a change it last saw the old value of.
 - **An id given without one, before an expired id came,** names a project state. After yet another
   restart it starts from that state, so what its agent had missed before it isn't unseen any more.
   Closing this would mean storing chains.
@@ -406,8 +406,9 @@ the revision it names (the newest 32 are kept). So is one it can't read.
   that reason, and the agent is told to leave it and tell the user.
 - **Leaving the id out afterwards doesn't help.** Once the server has been given an expired id for a
   project, every chain started without an id there, **earlier ones included**, counts only what its own
-  finds showed, for as long as the server runs. The same goes for an id whose revision is kept: what changed since that revision is
-  unseen for chains started without an id as well.
+  finds showed, for as long as the server runs. The same goes for an old id whose revision is kept, and
+  for a `find` cursor of an older server. Each counts as soon as a call gives it, also when that call is
+  refused for something else.
 - **A new session** is a server that was never given an id it doesn't know. Its first `find` starts
   fresh, with no extra refusals. An empty id counts as left out. An id this server gave for another of
   its projects is refused, names that project, and marks nothing as expired. An id from another server
@@ -415,6 +416,11 @@ the revision it names (the newest 32 are kept). So is one it can't read.
 
 **The cost:** after a long break or a restart an agent may have to look again at a value nobody changed,
 because Kinetic can't tell. Nothing about a chain is stored, only the revisions kept today.
+
+**Large projects forget ids sooner.** The server remembers about 200,000 unseen values for each project,
+and a `find` without an id counts every value it didn't show. In a project with 1,500 clips one overview
+is 36 pages, and only the newest 14 ids of an untouched project are still known at its end. An older
+one is refused with the `find` to call. It costs calls, never a change.
 
 ### How reads add up
 

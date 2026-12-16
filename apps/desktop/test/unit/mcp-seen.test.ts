@@ -1,7 +1,8 @@
 /** What an agent has seen, and which edits that lets through (the MCP spec's section 3). */
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { applyBatchToText, createOperationContext } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
@@ -247,8 +248,9 @@ describe("how reads add up", () => {
     const [x, y] = [await a.find(only("a")), await a.find(only("d"))];
     expect((await a.edit(x, set("b", "one"), { request: "r1" })).ok).toBe(true);
     expect((await a.edit(y, set("b", "two"), { request: "r2" })).ok).toBe(true);
-    const ctx = (await import("@kinetic/project")).createOperationContext();
-    await applyCalls(dir, [set("b", "theirs")], ctx, {}, undefined, { agent: "Test" });
+    await applyCalls(dir, [set("b", "theirs")], createOperationContext(), {}, undefined, {
+      agent: "Test",
+    });
     await refusedThenPasses("conflict.changedSince", x, set("b", "three"));
   });
 
@@ -304,6 +306,108 @@ describe("a save between the check and the write", () => {
       refusal: { code: "conflict.changedSince" },
     });
     expect(textOf("b")).toBe("user");
+  });
+});
+
+describe("what is this server's own write", () => {
+  it("isn't the same change made by the user between the check and the write", async () => {
+    const id = await a.find();
+    const by: Call = { type: "moveClips", payload: { clips: ["b"], by: 10 } };
+    let asked = 0;
+    const allowed = async () => {
+      if (asked++ === 0) {
+        const done = applyBatchToText(a.text(), [by], createOperationContext());
+        if ("problem" in done) throw new Error("not applied");
+        writeFileSync(join(dir, "project.json"), done.text);
+      }
+      return null;
+    };
+    expect(await a.edit(id, by, { allowed })).toMatchObject({
+      refusal: { code: "conflict.changedSince" },
+    });
+    expect(clipIn(a.json(), "b").from).toBe(70);
+  });
+
+  it("isn't any other change found while it waits to land", async () => {
+    const id = await a.find();
+    let landing = 0;
+    const rename = async (from: string, to: string) => {
+      if (basename(to) !== "project.json")
+        return (await import("node:fs/promises")).rename(from, to);
+      landing++;
+      userSets("d", "user");
+      await a.find(only("a"));
+      throw Object.assign(new Error("no"), { code: "EIO" });
+    };
+    expect((await a.edit(id, set("b", "x"), {}, { rename } as never)).ok).toBe(false);
+    expect(landing).toBeGreaterThan(0);
+    expect((await a.refused(id, set("d", "x"))).code).toBe("conflict.changedSince");
+  });
+
+  it("is never taken back by a find that read the project before it", async () => {
+    const id = await a.find();
+    let loads = 0;
+    const read = await a.seen.of(dir).snapshot(id, async () => {
+      const bytes = Buffer.from(a.text());
+      if (loads++ === 0) await passes(id, set("b", "agent"));
+      return { bytes };
+    });
+    if ("code" in read) throw new Error(read.code);
+    expect(loads).toBe(2);
+    expect(read.loaded.bytes.toString()).toContain("agent");
+    await passes(id, set("b", "again"));
+  });
+});
+
+describe("an id or a cursor from an older session, in a call that is refused", () => {
+  const cursor = `cur_${"0123456789abcdef".repeat(2)}`;
+  it.each([
+    ["a cursor", () => ({ cursor }), "find.cursorGone"],
+    ["a cursor with its id", (read_id: string) => ({ cursor, read_id }), "find.cursorGone"],
+    [
+      "a bad range",
+      (read_id: string) => ({ from_frame: 5, to_frame: 1, read_id }),
+      "find.badRange",
+    ],
+    [
+      "a filter that is for clips",
+      (read_id: string) => ({ kind: "track" as const, track: "t1", read_id }),
+      "find.clipsOnly",
+    ],
+    ["an item that isn't there", (read_id: string) => ({ item: "zz", read_id }), "item.notFound"],
+  ])("is heard: %s", async (_, input, code) => {
+    for (const kept of [true, false]) {
+      const id = kept ? await a.find() : await goneId();
+      userSets("b", `user ${kept}`);
+      a.restart();
+      expect(await a.ask(input(id))).toMatchObject({ code });
+      await refusedThenPasses(undefined, await a.find({ kind: "track" }), set("b", "agent"));
+    }
+  });
+
+  it("is heard while project.json can't be read", async () => {
+    for (const kept of [true, false]) {
+      const id = kept ? await a.find() : await goneId();
+      a.restart();
+      const good = a.json();
+      writeFileSync(join(dir, "project.json"), "{");
+      expect(await a.ask({ read_id: id })).toMatchObject({ code: "project.unreadable" });
+      write(good);
+      userSets("b", "user");
+      await refusedThenPasses("read.refresh", await a.find({ kind: "track" }), set("b", "agent"));
+    }
+  });
+
+  it("the cursor's refusal says to give the read_id", async () => {
+    expect(await a.ask({ cursor })).toMatchObject({ fix: expect.stringContaining("`read_id`") });
+  });
+
+  it("this server's own forgotten cursor says nothing of an older session", async () => {
+    writeManyClips(dir);
+    const { answer } = await a.page({ kind: "clip" });
+    const gone = answer.more?.cursor.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
+    expect(await a.ask({ cursor: gone })).toMatchObject({ code: "find.cursorGone" });
+    await passes(await a.find({ kind: "track" }), set("titles-3", "x"));
   });
 });
 
@@ -409,6 +513,15 @@ describe("an expired id", () => {
     await refusedThenPasses("read.refresh", next, set("b", "x"));
   });
 
+  it("is one with a kept revision that can't be read beside it", async () => {
+    const id = await a.find();
+    rmSync(join(dir, ".kinetic", "revisions", `${"a".repeat(16)}.json`), { force: true });
+    mkdirSync(join(dir, ".kinetic", "revisions", `${"a".repeat(16)}.json`));
+    a.restart();
+    const next = await a.find({ ...only("a"), read_id: id });
+    await refusedThenPasses("read.refresh", next, set("b", "x"));
+  });
+
   it("nor does an id found before it without one", async () => {
     const id = await goneId();
     const before = await a.find(only("a"));
@@ -419,7 +532,7 @@ describe("an expired id", () => {
   });
 
   it.each(["before", "after"])(
-    "a kept one does the same for what changed since (%s)",
+    "a kept one does the same, also for what nobody changed (%s)",
     async (when) => {
       const id = await a.find();
       userSets("b", "user");
@@ -427,8 +540,8 @@ describe("an expired id", () => {
       const early = await a.find(only("a"));
       await a.refused(id, set("b", "x"));
       const next = when === "before" ? early : await a.find(only("a"));
-      await passes(next, set("d", "x"));
-      await refusedThenPasses("conflict.changedSince", next, set("b", "x"));
+      await refusedThenPasses("read.refresh", next, set("d", "x"));
+      await refusedThenPasses("read.refresh", next, set("b", "x"));
     },
   );
 
@@ -504,6 +617,17 @@ describe("an expired id", () => {
     const next = await a.find({ ...only("a"), read_id: before });
     await a.refused(id, set("b", "x"));
     await refusedThenPasses("read.refresh", next, set("b", "x"));
+  });
+});
+
+describe("a find without an id", () => {
+  it("knows nothing of any change since this server's first look", async () => {
+    await a.find();
+    userSets("b", "user");
+    await a.find({ kind: "track" });
+    userSets("d", "user");
+    const next = await a.find({ kind: "track" });
+    await refusedThenPasses("conflict.changedSince", next, [set("b", "x"), set("d", "x")]);
   });
 });
 
@@ -663,6 +787,20 @@ describe("values that aren't simple", () => {
     expect(again.answer.items).toEqual([]);
     expect(again.answer.note).toContain("haven't seen");
     await refusedThenPasses("conflict.changedSince", start, pref(9));
+  });
+
+  it("cleared project settings are told by a detailed find only", async () => {
+    a.save((d) => {
+      d.prefs = { "test.seen.one": 1 };
+    });
+    const start = await a.find();
+    a.save((d) => {
+      delete d.prefs;
+    });
+    const concise = await a.find({ kind: "project", read_id: start });
+    expect((await a.refused(concise, pref(5))).code).toBe("conflict.changedSince");
+    const detailed = { kind: "project", response_format: "detailed" } as const;
+    await passes(await a.find({ ...detailed, read_id: start }), pref(5));
   });
 
   it("changed_by_others is narrowed by the other arguments", async () => {
@@ -925,6 +1063,17 @@ describe("room", () => {
     // one from after them still knows what changed since
     expect((await a.refused(mid, set("d", "x"))).code).not.toBe("read.expired");
     expect((await a.refused(now, set("d", "x"))).code).not.toBe("read.expired");
+  });
+
+  it("is made by forgetting what changed since the first look: then a find shows it first", async () => {
+    await a.find();
+    userSets("b", "user");
+    await a.find({ kind: "track" });
+    const { origin } = a.seen.of(dir) as unknown as { origin: { changed: unknown[] } };
+    origin.changed = Array.from({ length: MAX_UNSEEN }, (_, i) => ({ path: ["prefs", `${i}`] }));
+    userSets("d", "user");
+    const next = await a.find({ kind: "track" });
+    await refusedThenPasses("read.refresh", next, set("b", "x"));
   });
 
   it("weighs what it holds, and no more", async () => {
