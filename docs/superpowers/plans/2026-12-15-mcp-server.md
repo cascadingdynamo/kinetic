@@ -140,7 +140,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, `items.ts`, `pages.ts` and `budgets.ts` beside its folder, the eval task, and the 500-clip project in `evals/mcp/many-clips.ts`, which the tests use too. Test: `mcp-find.test.ts`; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
 
-**Interfaces:** Produces `resolveItem(items, text, field)`: one item, or a refusal listing the matches (`itemsOf(project, components)` gives the items). `findPage` gives each page with its own `read_id` (`rd_<revision>_<hex>`), the read it continues and the list of values it showed in full, for Task 9. `changed_by_others` comes with Task 9's record.
+**From the review:** `find` must not ship together with `edit` before Task 9: until then nothing uses what it says was shown, and an agent could overwrite a change it never saw.
+
+**Interfaces:** Produces `resolveItem(items, text, field, narrow?)`: one item, or a refusal listing the matches (`itemsOf(project, components)` gives the items). `findPage` gives each page with its own `read_id` (`rd_<revision>_<hex>`), the read it continues and the list of values it showed in full, for Task 9. `changed_by_others` comes with Task 9's record.
 
 - [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; **one id per page, one snapshot:** the pages of a long answer together give every item once, each with an id that continues the last page's, also when the project changes between pages; a value too long for the budget is paged on its own for a single item, and its parts together give the whole value; a cut answer says how many are missing and which argument narrows it; a value cut short isn't in the list of values shown; **a tool description over 4,000 characters is refused when the tool registers,** by the tool lint, from the same constant the budgets use; `detailed` gives each key's value and easing, the component's source and its editable props.
 - [ ] **Step 2: Failing contract tests (guards 3 and 5),** for every registered tool: the default call on 500 clips stays in budget, and every refusal passes `refusalLint`.
@@ -291,7 +293,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [ ] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
 - [ ] **Step 3:** The runner prints the expected cost and stops at a limit. **Measure the cost first:** one small run of a few tasks, then report the cost per task and for a whole baseline to the owner. No recurring budget or threshold before that.
 - [ ] **Step 4:** With the owner's yes to that cost, run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
-- [ ] **Step 5:** Run T1 and T5. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
+- [ ] **Step 5:** Run T1 and T5. T5 also measures tokens for Arabic, Chinese and emoji: the budgets count characters, and "four to a token" probably fails there, so an AI app could cut a page that Kinetic counts as shown. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
 
 ### Task 17: Packaged builds and the guide
 

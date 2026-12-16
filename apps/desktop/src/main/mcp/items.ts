@@ -4,6 +4,8 @@
  * the project's own never share a name: what Kinetic doesn't know is in `other`, at every level.
  * Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
+
+import { projectLength } from "@kinetic/engine";
 import {
   type AudioClip,
   closest,
@@ -105,6 +107,15 @@ const DRAWN = "component props transform modifiers".split(" ");
 const TRACK = "id name kind clips locked hidden muted".split(" ");
 const TOGGLES = ["locked", "hidden", "muted"] as const;
 
+/** Why a clip isn't seen at its frames, or not heard. */
+export const NOT_ON_SCREEN = [
+  "disabled",
+  "track_hidden",
+  "sound_only",
+  "track_muted",
+  "after_the_end",
+] as const;
+
 const sourceOf = (c: ComponentInfo) =>
   c.source === "builtin" ? "built-in" : cut(c.file ?? "project");
 
@@ -115,6 +126,7 @@ export function itemsOf(
 ): Item[] {
   const { fps } = project.settings;
   const assets = new Map(project.assets.map((a) => [a.id, a.path]));
+  const length = projectLength(project);
   const tracks: Item[] = [];
   const clips: Item[] = [];
   for (const track of project.tracks) {
@@ -151,6 +163,14 @@ export function itemsOf(
       const info = drawn && components[source];
       const end = clip.from + clip.duration;
       const modifiers = drawn?.modifiers ?? [];
+      const unseen = {
+        disabled: clip.enabled === false,
+        track_hidden: toggles.hidden === true,
+        sound_only: !drawn,
+        track_muted: toggles.muted === true,
+        after_the_end: clip.from >= length,
+      };
+      const why = NOT_ON_SCREEN.filter((k) => unseen[k]);
       const isCut = [...(short === name ? [] : ["name"]), ...(cut(source) === source ? [] : [key])];
       clips.push({
         kind: "clip",
@@ -169,6 +189,7 @@ export function itemsOf(
             ? { component: cut(source) }
             : { asset_id: cut(source), asset_name: cut(asset) }),
           ...(clip.enabled === false ? { enabled: false } : {}),
+          ...(why.length > 0 ? { not_on_screen: why } : {}),
         },
         values: [
           ...isCut.map((k) => member(["other", k], k === "name" ? name : source)),
@@ -239,7 +260,40 @@ export function itemsOf(
 /** Where an item is, for telling two of one name apart. */
 const whereOf = ({ kind, short }: Item) =>
   typeof short.where === "string" ? short.where : `${cut(short.name, 60)}, ${kind}`;
-const named = (item: Item) => ({ id: item.short.id, where: whereOf(item) });
+export const named = (item: Item) => ({
+  kind: item.kind,
+  id: item.short.id,
+  where: whereOf(item),
+});
+
+/** The items `text` names: by id, else by exact name. A component's name is all it has, so it never
+    wins over another item of that name. */
+export function matching(items: readonly Item[], text: string): Item[] {
+  const byId = items.filter((i) => i.id === text);
+  if (byId.some((i) => i.kind !== "component")) return byId;
+  return items.filter((i) => i.id === text || i.name === text);
+}
+
+/** How to say which of `found` is meant. `narrow`: the tool's arguments that leave items out. */
+function apart(found: readonly Item[], text: string, field: string, narrow: readonly string[]) {
+  // only clips have a track and frames
+  const differ = (of: (i: Item) => unknown) =>
+    new Set(found.map(of).filter((v) => v !== undefined)).size > 1;
+  const ways = [
+    ...(differ((i) => i.kind) ? ["kind"] : []),
+    ...(differ((i) => i.clip?.track) ? ["track"] : []),
+    ...(differ((i) => i.clip?.first) ? ["from_frame", "to_frame"] : []),
+  ]
+    .filter((way) => narrow.includes(way))
+    .map((way) => `\`${way}\``)
+    .join(", ");
+  const ids = new Set(found.map((i) => i.id));
+  const byId = ids.size === found.length && !ids.has(text);
+  if (byId)
+    return `Call again with one of these ids in \`${field}\`${ways ? `, or narrow with ${ways}` : ""}.`;
+  if (ways) return `An id alone doesn't say which: call again with ${ways} too.`;
+  return "In project.json, give each of these its own id: nothing else tells them apart.";
+}
 
 /**
  * The one of `items` that `text` names, given in the argument `field`: by its id, else by its exact
@@ -249,29 +303,27 @@ export function resolveItem(
   items: readonly Item[],
   text: string,
   field: string,
+  narrow: readonly string[] = [],
 ): Item | (Refusal & { fix: string }) {
-  const byId = items.filter((i) => i.id === text);
-  const found = byId.length > 0 ? byId : items.filter((i) => i.name === text);
+  const found = matching(items, text);
   const [only] = found;
   if (only !== undefined && found.length === 1) return only;
   if (only !== undefined)
     return {
       code: "item.ambiguous",
-      message: `"${cut(text, 60)}" is ${found.length} items: give the id of the one you mean.`,
+      message: `"${cut(text, 60)}" is ${found.length} items: give the one you mean.`,
       field,
       accepted: found.map(named),
-      fix: `Call again with one of these ids in \`${field}\`.`,
+      fix: apart(found, text, field, narrow),
     };
   const near = (s: string) => cut(s, 60);
   const keep = closest([...new Set(items.flatMap((i) => [near(i.id), near(i.name)]))], near(text));
+  const close = items.filter((i) => keep.has(near(i.id)) || keep.has(near(i.name))).slice(0, 8);
   return {
     code: "item.notFound",
-    message: `Nothing here has the id or exact name "${cut(text, 60)}".`,
+    message: `Nothing here has the id or exact name "${cut(text, 60)}". Use one that find lists.`,
     field,
-    accepted: items
-      .filter((i) => keep.has(near(i.id)) || keep.has(near(i.name)))
-      .slice(0, 8)
-      .map(named),
-    fix: "Give one of the ids listed, which are the closest, or search with find's `query`.",
+    ...(close.length > 0 ? { accepted: close.map(named) } : {}),
+    fix: `${close.length > 0 ? "Give one of the ids listed, which are the closest, or search" : "Search"} with find's \`query\`.`,
   };
 }
