@@ -77,6 +77,13 @@ export const addClip: Operation<AddClipPayload> = {
       return "A clip id must be a non-empty string";
     const frames = clipFramesProblem(p.clip);
     if (frames) return frames;
+    if (p.clip.component !== undefined && p.clip.props === undefined)
+      return {
+        code: "addClip.refused",
+        message: "The clip has no props: give them, or {} to leave each at its default.",
+        field: "clip.props",
+        accepted: { type: "addClip", payload: addClip.about?.example },
+      };
     const n = found.track.clips.length;
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, found.track, n);
     return null;

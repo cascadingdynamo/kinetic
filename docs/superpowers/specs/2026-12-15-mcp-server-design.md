@@ -267,6 +267,11 @@ Out: the shared `ChangeResult`.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
+  It only groups: an edit sent twice runs twice.
+- A member that an operation doesn't have is refused, never dropped.
+- Edits run in the order their calls came in, one queue for the whole server.
+- When the answer is too long, warnings are cut first; `left_out` counts what is missing of each list.
+  The project's own settings are never in `changed`.
 
 ```json
 { "read_id": "rd_4c1d0e7fa2b39586_91c2", "request_id": "bigger-title", "label": "Make the title bigger",
@@ -371,9 +376,14 @@ parallel, because each continues from the same id and neither covers the other.
 - **After a restart,** the server has forgotten the chain. The id therefore names the last project
   state in which nothing was unseen for it, which the server keeps as a revision. A `find` with the old
   id starts from that state: everything changed since is unseen, the agent's own edits included, until
-  shown. If that revision is gone, the id has expired (below). **If the id is left out** and nothing
-  else shows that the session is an old one, it looks like a new session, and the agent can replace a
-  change it last saw the old value of.
+  shown. So is every value that differs in any other revision kept: the agent may have seen that one
+  before the user put the value back. It costs a look at what changed shortly before, too. A state that
+  is no longer among the 32 kept can't tell. If that revision is gone, or any kept one can't be read,
+  the id has expired (below). **If the id is left out** and nothing else shows that the session is an
+  old one, it looks like a new session, and the agent can replace a change it last saw the old value of.
+- **An id given without one, before an expired id came,** names a project state. After yet another
+  restart it starts from that state, so what its agent had missed before it isn't unseen any more.
+  Closing this would mean storing chains.
 - **An id passed from one agent to another** counts as if the second had seen it all.
 - **Subagents of one server can replace each other's work,** because the server's own edits count as
   known. The instructions say to give each its own clips and its own chain.
@@ -396,11 +406,14 @@ the revision it names (the newest 32 are kept). So is one it can't read.
 - **The way out always ends.** Both refusals give one complete `find` call that shows the values in
   full: a `detailed` one for a single item, else `changed_by_others`, narrowed to the track or frames the
   edit touches where that covers it. Once its last page is read, the same edit passes, unless someone
-  changed one of its values meanwhile. An edit of the whole project needs the whole project's pages.
+  changed one of its values meanwhile. An edit of the whole project needs the whole project's pages. Only an id
+  over 200 characters, or a very long name, is never shown whole: an edit that needs it is refused with
+  that reason, and the agent is told to leave it and tell the user.
 - **Leaving the id out afterwards doesn't help.** Once the server has been given an expired id for a
   project, every chain started without an id there, **earlier ones included**, counts only what its own
-  finds showed, for as long as the server runs. The same goes for an id whose revision is kept: what changed since that revision is
-  unseen for chains started without an id as well.
+  finds showed, for as long as the server runs. The same goes for an old id whose revision is kept, and
+  for a `find` cursor of an older server. Each counts as soon as a call gives it, also when that call is
+  refused for something else.
 - **A new session** is a server that was never given an id it doesn't know. Its first `find` starts
   fresh, with no extra refusals. An empty id counts as left out. An id this server gave for another of
   its projects is refused, names that project, and marks nothing as expired. An id from another server
@@ -408,6 +421,11 @@ the revision it names (the newest 32 are kept). So is one it can't read.
 
 **The cost:** after a long break or a restart an agent may have to look again at a value nobody changed,
 because Kinetic can't tell. Nothing about a chain is stored, only the revisions kept today.
+
+**Large projects forget ids sooner.** The server remembers about 200,000 unseen values for each project,
+and a `find` without an id counts every value it didn't show. In a project with 1,500 clips one overview
+is 36 pages, and only the newest 14 ids of an untouched project are still known at its end. An older
+one is refused with the `find` to call. It costs calls, never a change.
 
 ### How reads add up
 
@@ -424,7 +442,7 @@ the server; the request id only groups History. So there are never two answers.
 | Pages of one `find` | One snapshot of the project. Each page has its own id, continuing the last page's, so an edit sent with page 2 doesn't count page 2 |
 | Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short or paged counts once its last part is shown |
 | Edits by this server | Known to every chain |
-| A change put back, or an Undo by the user | Unseen until shown |
+| A change put back, or an Undo by the user | Unseen until shown, also after a restart while the state between is kept |
 | `look`, `check`, `learn`, a dry run, a refusal | Never count as reading. Sending a refused edit again is refused again |
 | A save between the check and the write | Compared again under the write lock, from the last state the server knew, with what was already unseen |
 
@@ -434,6 +452,8 @@ the server; the request id only groups History. So there are never two answers.
   whole track; a clip's place when the clip is listed.
 - **A clip someone moved:** edits inside it follow the move, as today, until a `find` shows its new
   timing. Moving, trimming or splitting it is refused.
+- **A clip whose component was swapped,** or a modifier whose type was: an edit of its props is refused
+  until a `find` shows it (#432). Its place, name and transform can still be edited.
 - **More than 256 changed values:** today that counts as the whole project. The server's record has no
   such limit, so each clip can still be cleared by seeing it; only the list in the refusal is cut.
 - **A project replaced by something Kinetic can't compare:** every id given before it counts as
@@ -565,8 +585,8 @@ has its own level: `allowed` is read and written, `ask` is read and only written
   it must not replace a change the agent hasn't seen, and it belongs to its request in History. Today
   `setSetting` passes on only the agent's name. **No setting is stored in project.json yet**, so this is
   needed with the first one that is.
-- **No way around through `edit`.** Its `setProjectPref` operation doesn't look at the setting's own level
-  yet, nor does `kinetic apply`. The same rule must hold there.
+- **No way around through `edit`.** Its `setProjectPref` operation follows the setting's own level, in `kinetic
+  apply` too (#406). An extension's setting is known only in the app's window, so its level isn't checked.
 
 ## 6. Safe zones (#88)
 

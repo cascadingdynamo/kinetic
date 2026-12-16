@@ -6,8 +6,12 @@
  * buckets of its content time (the engine's `frame - from + offset`, at the project's fps).
  */
 
-/** Buckets a second: fine enough for a zoomed-in clip, small enough to cache (an hour: 360 kB). */
-export const PEAKS_PER_SECOND = 100;
+import {
+  PEAK_HEADER_BYTES as HEADER,
+  PEAKS_PER_SECOND,
+} from "../../../../shared/waveform-cache.js";
+
+export { PEAKS_PER_SECOND };
 
 export interface Peaks {
   /** Buckets a second. */
@@ -54,7 +58,6 @@ export async function foldPeaks(
 // ---- the cache file: "KWF1", buckets a second (u16), the count (u32), then the bytes ----
 
 const MAGIC = [0x4b, 0x57, 0x46, 0x31]; // KWF1
-const HEADER = 10;
 
 export function writePeaksFile(p: Peaks): Uint8Array {
   const out = new Uint8Array(HEADER + p.peaks.length);

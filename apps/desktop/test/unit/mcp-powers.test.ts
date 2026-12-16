@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createOperationContext, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Asked } from "../../src/main/mcp/tool.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -13,7 +14,9 @@ const OK = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
 let base: string;
 let project: string;
 let other: string;
+let seen: SeenProjects;
 beforeEach(() => {
+  seen = new SeenProjects();
   base = realTempDir("kinetic-mcp-powers-");
   [project, other] = ["project", "other"].map((name) => join(base, name)) as [string, string];
   for (const dir of [project, other]) cpSync(OK, dir, { recursive: true });
@@ -24,7 +27,11 @@ const host = { exportMp4: vi.fn<PowerHost["exportMp4"]>() };
 beforeEach(() => host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] }));
 const NO: Refusal = { code: "agentAccess.blocked", message: "No." };
 const powers = (o: Partial<Asked> = {}) =>
-  powersOf([project], async () => host)("agent:test", {
+  powersOf(
+    [project],
+    async () => host,
+    seen,
+  )("agent:test", {
     allowed: async () => null,
     signal: new AbortController().signal,
     ...o,
@@ -32,11 +39,21 @@ const powers = (o: Partial<Asked> = {}) =>
 
 const width = (dir: string) =>
   JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).settings.width;
-const edit = (o?: Partial<Asked>, dir = project) =>
+/** The read id of an agent that has just looked. */
+async function look(dir = project) {
+  const bytes = readFileSync(join(dir, "project.json"));
+  const reads = seen.of(dir);
+  const read = await reads.snapshot(undefined, async () => ({ bytes }));
+  if ("code" in read || !read.chain) throw new Error("not read");
+  const [readId] = await reads.found(read.chain, bytes, [[]]);
+  return readId;
+}
+const edit = async (o?: Partial<Asked>, dir = project) =>
   powers(o).editing(
     dir,
     [{ type: "updateSettings", payload: { width: 110 } }],
     createOperationContext(null),
+    { readId: await look(dir) },
   );
 const exported = (o?: Partial<Asked>, file = "a.mp4", dir = project) =>
   powers(o).exporting(dir, file);
@@ -48,6 +65,16 @@ describe("editing", () => {
     expect(readFileSync(join(project, ".kinetic", "agent-write.json"), "utf8")).toContain(
       "agent:test",
     );
+  });
+
+  it("needs to know what the agent has seen", async () => {
+    const before = width(project);
+    const calls = [{ type: "updateSettings", payload: { width: 110 } }];
+    const r = await powers().editing(project, calls, createOperationContext(null), {
+      readId: undefined,
+    });
+    expect(r).toMatchObject({ refusal: { code: "arguments.missing", field: "read_id" } });
+    expect(width(project)).toBe(before);
   });
 
   it("reaches only the server's projects", async () => {
@@ -124,8 +151,11 @@ describe("editing", () => {
 
   it("passes the caller's options on, but never another agent's name or a yes of its own", async () => {
     const calls = [{ type: "updateSettings", payload: { width: 110 } }];
-    const run = (o: object, asked?: Partial<Asked>) =>
-      powers(asked).editing(project, calls, createOperationContext(null), o);
+    const run = async (o: object, asked?: Partial<Asked>) =>
+      powers(asked).editing(project, calls, createOperationContext(null), {
+        readId: await look(),
+        ...o,
+      });
     const before = width(project);
     expect(await run({ dryRun: true })).toMatchObject({ ok: true, dryRun: true, wouldWrite: true });
     expect(width(project)).toBe(before);

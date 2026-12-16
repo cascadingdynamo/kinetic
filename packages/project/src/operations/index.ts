@@ -30,6 +30,7 @@ export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
   asRefusal,
+  type Conflict,
   closest,
   isRefusal,
   MAX_REFUSAL_LENGTH,
@@ -94,6 +95,7 @@ export {
   VERIFY_KINDS,
   type VerifyKind,
 } from "./types.js";
+export { unknownMember } from "./unknown-member.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { FPS_RANGE, type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
 
