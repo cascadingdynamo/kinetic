@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, beforeAll, expect } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
-import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
@@ -230,13 +229,7 @@ export const OPEN_WAIT_MS = 20_000;
  */
 export const SNAPSHOT_STEPS = 50;
 
-/**
- * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,
- * `app.slowIoMs()`): what a bound that waits them out adds. 0 on a normal disk.
- */
-export function slowWritesMs(writes: number, slowMs: number): number {
-  return writes * PROJECT_WRITE_STEPS * slowMs;
-}
+export { slowWritesMs } from "../helpers/test-timeouts.js";
 
 /**
  * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns

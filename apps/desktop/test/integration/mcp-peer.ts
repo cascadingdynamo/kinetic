@@ -5,11 +5,11 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { assertTestDisplay } from "./display-guard.js";
 import { buildOnce, envWith, removeTestDir } from "./electron-harness.js";
 
@@ -133,7 +133,7 @@ const peers: Peer[] = [];
 
 /** One test's project (a copy, in a folder with a difficult name) and empty profile. */
 export class Place {
-  readonly base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic mcp ü 'q' ")));
+  readonly base = realTempDir("kinetic mcp ü 'q' ");
   readonly project = join(this.base, "my project");
   readonly profile = join(this.base, "profile");
 
