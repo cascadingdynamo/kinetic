@@ -5,7 +5,12 @@
  * can't decode draws flat with one Output line and no toast; two clips of one file decode it once.
  * The same audio file keeps its identity across reloads. Only cache misses request bytes.
  */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readCache, writeCache } from "../../src/main/project-cache.js";
+import { MAX_WAVEFORM_MINUTES } from "../../src/shared/waveform-limits.js";
 import { listOutput } from "../../src/ui/output/log.js";
 import { PEAKS_PER_SECOND, writePeaksFile } from "../../src/ui/panels/timeline/waveform/peaks.js";
 import {
@@ -122,6 +127,34 @@ describe("waveforms", () => {
     }
     expect(decodes).toBe(1);
     expect(writes).toEqual(["waveform-2-7.bin"]);
+  });
+
+  it("rebuilds an oversized but valid peaks file without changing project.json (#359)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-peaks-"));
+    try {
+      const doc = join(dir, "project.json");
+      writeFileSync(doc, "{}");
+      world.read = (name) => readCache({}, dir, name);
+      world.write = (name, bytes) => writeCache({}, dir, name, bytes);
+      const name = "waveform-1.bin";
+      await writeCache(
+        {},
+        dir,
+        name,
+        writePeaksFile({
+          perSecond: PEAKS_PER_SECOND,
+          peaks: new Uint8Array(MAX_WAVEFORM_MINUTES * 60 * PEAKS_PER_SECOND + 1),
+        }),
+      );
+      const w = await settled({ id: "music", bytes: Uint8Array.of(1) });
+      expect(decodes).toBe(1);
+      expect(w.kind).toBe("ready");
+      if (w.kind === "ready")
+        expect(await readCache({}, dir, name)).toEqual(writePeaksFile(w.peaks));
+      expect(readFileSync(doc, "utf8")).toBe("{}");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("drops replaced peaks but keeps a source still shared by another asset", async () => {
