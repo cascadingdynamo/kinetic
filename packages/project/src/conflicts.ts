@@ -1,0 +1,152 @@
+/**
+ * The conflict rule for agent writes (#248 Layer 1; spec 2026-12-15-overlapping-edits, §1). An
+ * agent writes from what it read (its base). Its write is refused where it would overwrite a
+ * value changed since that read by anyone but the request itself (`changedSince`,
+ * `conflictRefusal`); a whole-clip move since the read is followed instead (`followMoves`). The
+ * one place that diffs a base: `kinetic apply` uses it now, the MCP server later.
+ */
+import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
+import type { Conflict, Refusal } from "./operations/refusal.js";
+import type { OperationCall, ProjectDoc } from "./operations/types.js";
+import { mentions, rebaseCalls } from "./shift.js";
+import { isShiftMarker, shiftsOf, type Touched, touchedValues, touchesOverlap } from "./touched.js";
+
+type Value = Exclude<Touched, { file: string }>;
+type Obj = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isValue = (t: Touched): t is Value => !("file" in t);
+
+/**
+ * `doc` in the current format, as `now` is (a base read before an upgrade); null when it can't
+ * be upgraded. shortcut: a v1 base gets fresh key ids, so its keys all count as changed (the
+ * safe direction); match ids by place if a v1 base between read and write is ever seen.
+ */
+function upgraded(doc: ProjectDoc): ProjectDoc | null {
+  const v = doc.schemaVersion;
+  if (typeof v !== "number" || v >= CURRENT_SCHEMA_VERSION) return doc;
+  const m = migrate(doc);
+  return "problem" in m || !isObj(m.json) ? null : m.json;
+}
+
+/** True when `own` holds `t` or a value around it (same clip, a prefix of its path); never the
+    whole project (`MAX_TOUCHED`'s cap), which would hide every change. */
+function covered(t: Value, own: readonly Touched[]): boolean {
+  return own.some(
+    (o) =>
+      isValue(o) &&
+      o.clip === t.clip &&
+      (o.clip !== undefined || o.path.length > 0) &&
+      o.path.length <= t.path.length &&
+      o.path.every((p, i) => p === t.path[i]),
+  );
+}
+
+/**
+ * The values changed between the agent's `base` and `now`, leaving out those only the request
+ * itself changed (`own.touched`, up to its last write `own.last`): every value it touched that
+ * changed again since `own.last` still counts. A base in an older format is upgraded first, so
+ * only real changes count; one that can't be is the whole project.
+ */
+export function changedSince(
+  base: ProjectDoc,
+  now: ProjectDoc,
+  own?: { touched: readonly Touched[]; last: ProjectDoc },
+): Touched[] {
+  const from = upgraded(base);
+  if (from === null) return [{ path: [] }];
+  const all = touchedValues(from, now);
+  if (!own) return all;
+  const last = upgraded(own.last);
+  if (last === null) return [{ path: [] }];
+  const since = touchedValues(last, now);
+  const key = (t: Touched) => JSON.stringify(t);
+  const out = all.filter((t) => !isValue(t) || !covered(t, own.touched));
+  const seen = new Set(out.map(key));
+  for (const t of since) if (!seen.has(key(t))) out.push(t);
+  return out;
+}
+
+/** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
+function valueAt(doc: ProjectDoc, t: Value): unknown {
+  let at: unknown = doc;
+  if (t.clip !== undefined) {
+    at = undefined;
+    for (const track of Array.isArray(doc.tracks) ? doc.tracks : [])
+      for (const c of isObj(track) && Array.isArray(track.clips) ? track.clips : [])
+        if (isObj(c) && c.id === t.clip) at = c;
+  }
+  for (const p of t.path) {
+    if (Array.isArray(at)) at = at.find((x) => isObj(x) && x.id === p);
+    else if (isObj(at) && Object.hasOwn(at, p)) at = at[p];
+    else return undefined;
+  }
+  return at;
+}
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Where a value is, in words: `"props.opacity" of clip "title"`. */
+function place(c: Conflict): string {
+  const path = cut(c.path.join("."), 40);
+  const clip = c.clip === undefined ? "" : cut(c.clip, 32);
+  if (c.clip === undefined) return path === "" ? "the project" : `"${path}"`;
+  return path === "" ? `clip "${clip}"` : `"${path}" of clip "${clip}"`;
+}
+
+/** What a value is now, in words; nothing for an order or a place ("#order", "#place"). */
+function nowText(c: Conflict): string {
+  if (c.path.some((p) => p.startsWith("#"))) return "";
+  if (c.now === undefined) return " (now gone)";
+  return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 32)})`;
+}
+
+/**
+ * The refusal for a planned write (`planned`: what it touches on `now`) that overlaps a value
+ * changed since the read (`changedSince`), or null when it overlaps none. It names every such
+ * value with what it is now (`conflicts`) and the current `revision`, to read again from. Never
+ * an `accepted` call: that would undo whoever changed the value.
+ */
+export function conflictRefusal(
+  changed: readonly Touched[],
+  planned: readonly Touched[],
+  now: ProjectDoc,
+  revision: string,
+): Refusal | null {
+  const conflicts: Conflict[] = changed
+    .filter((t): t is Value => isValue(t) && !isShiftMarker(t) && touchesOverlap([t], planned))
+    .map((t) => ({
+      ...(t.clip === undefined ? {} : { clip: t.clip }),
+      path: t.path,
+      now: valueAt(now, t),
+    }));
+  const first = conflicts[0];
+  if (first === undefined) return null;
+  const what = `${place(first)} changed since your read${nowText(first)}`;
+  const lead =
+    conflicts.length === 1
+      ? `${what.charAt(0).toUpperCase()}${what.slice(1)}.`
+      : `${conflicts.length} values you write changed since your read; first ${place(first)}${nowText(first)}.`;
+  return {
+    code: "conflict.changedSince",
+    message: `${lead} Read the project again and use its revision as your base.`,
+    conflicts,
+    revision,
+  };
+}
+
+/**
+ * `calls` following each whole-clip move among `changed` of a clip they name (`rebaseCalls`),
+ * with those moves (`moved`: clip → frames, for the result's warning); null when a call can't
+ * follow one, which counts as a conflict.
+ */
+export function followMoves(
+  calls: readonly OperationCall[],
+  changed: readonly Touched[],
+): { calls: OperationCall[]; moved: Map<string, number> } | null {
+  const moved = new Map(
+    [...shiftsOf(changed)].filter(([clip]) => calls.some((c) => mentions(c.payload, clip))),
+  );
+  const out = rebaseCalls(calls, moved);
+  return out === null ? null : { calls: out, moved };
+}
