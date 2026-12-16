@@ -122,7 +122,7 @@ describe("release workflow", () => {
       ].join(" && "),
     );
     // Every other release job runs only after the gated draft, so it inherits the gate.
-    for (const name of ["package", "smoke", "smoke-windows", "publish"]) {
+    for (const name of ["package", "smoke", "smoke-windows", "publish", "start-mac"]) {
       expect(needs(job(name)), name).toContain("draft");
       expect(words(job(name).if), name).toBe(
         "github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'",
@@ -193,6 +193,7 @@ describe("release workflow", () => {
       "smoke-dry-run",
       "smoke-windows",
       "smoke-windows-dry-run",
+      "start-mac",
     ]);
     expect(needs(jobs.draft)).toEqual([]);
     expect(needs(jobs.dryRun)).toEqual([]);
@@ -609,8 +610,10 @@ describe("release workflow", () => {
     expect(release.permissions).toEqual({});
     for (const [name, j] of Object.entries(release.jobs)) {
       const write = Object.entries(j.permissions ?? {}).filter(([, v]) => v === "write");
-      for (const [scope] of write) expect(scope, name).toBe("contents");
-      if (write.length > 0) expect(touchesRelease(j), name).toBe(true);
+      // start-mac writes to no release: it only starts release-mac.yml (release-mac.test.ts).
+      const scopeOf = name === "start-mac" ? "actions" : "contents";
+      for (const [scope] of write) expect(scope, name).toBe(scopeOf);
+      if (write.length > 0 && name !== "start-mac") expect(touchesRelease(j), name).toBe(true);
     }
   });
 

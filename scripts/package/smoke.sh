@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke-tests one installed Kinetic package. The release workflow runs it for the .deb and the
-# AppImage on Ubuntu 22.04 and 24.04 before it publishes the draft.
+# AppImage on Ubuntu 22.04 and 24.04 before it publishes the draft; smoke-mac.sh for the Mac app.
 #
 # Usage: scripts/package/smoke.sh --sandbox true|false -- <launcher> [launcher args...]
 #   scripts/package/smoke.sh --sandbox true -- kinetic
@@ -16,8 +16,8 @@
 # 2. Exports apps/desktop/test/fixtures/ok, copied to a folder named "Ünï cödé proj", to an MP4:
 #    exit 0, a final {"type":"done","ok":true} line, and a file over 0 bytes.
 # Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
-# with a fresh profile (XDG_CONFIG_HOME), and under xvfb-run when it is installed (CI);
-# without xvfb-run it uses the current display.
+# with a fresh profile (XDG_CONFIG_HOME; on a Mac KINETIC_USER_DATA), and under xvfb-run when it
+# is installed (CI); without xvfb-run, and on a Mac, it uses the current display.
 # The export's stdout and stderr are always printed; a failure adds the app's crash reports and
 # session logs from this run's profiles.
 # SMOKE_LOCALES_DIR (tests only) is where the expected language texts come from, instead of the
@@ -46,7 +46,13 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture="$repo/apps/desktop/test/fixtures/ok"
 command -v jq >/dev/null || { echo "smoke: jq is required" >&2; exit 2; }
 
-if command -v xvfb-run >/dev/null; then
+mac=""
+if [[ "$OSTYPE" = darwin* ]]; then
+  mac=1
+  display=(env) # runs the command as it is: bash 3.2 (macOS) calls an empty array unset
+  # macOS has no timeout before version 27; the alarm outlives exec and ends the app (exit 142).
+  timeout() { shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+elif command -v xvfb-run >/dev/null; then
   display=(xvfb-run -a -s "-screen 0 1920x1080x24")
 elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   display=()
@@ -56,6 +62,7 @@ else
 fi
 
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kinetic-smoke.XXXXXX")"
+work="$(cd "$work" && pwd)" # macOS's TMPDIR ends in a slash, and the app reports a clean path
 trap 'rm -rf "$work"' EXIT
 label="$*"
 
@@ -85,12 +92,14 @@ fail() {
   exit 1
 }
 
-# run <name> <seconds> <env...> -- <command...>: stdout to $work/<name>.out, stderr to .err.
+# run <name> <seconds> <profile> <env...> -- <command...>: stdout to $work/<name>.out, stderr to
+# .err. The app's profile is <profile>/Kinetic.
 run() {
   local name="$1"
   secs="$2"
-  shift 2
-  local envs=()
+  local envs=("XDG_CONFIG_HOME=$3")
+  [ -z "$mac" ] || envs=("KINETIC_USER_DATA=$3/Kinetic")
+  shift 3
   while [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
   set +e
@@ -103,8 +112,8 @@ run() {
 # 1. The window starts and reports its sandbox.
 profile="$work/profile-window"
 mkdir -p "$profile"
-run window 120 KINETIC_SMOKE=1 "XDG_CONFIG_HOME=$profile" -- "$@"
-[ "$code" -ne 124 ] && [ "$code" -ne 137 ] || fail "the app did not exit within $secs s"
+run window 120 "$profile" KINETIC_SMOKE=1 -- "$@"
+[ "$code" -ne 124 ] && [ "$code" -ne 137 ] && [ "$code" -ne 142 ] || fail "the app did not exit within $secs s"
 lines="$(jq -R -c 'fromjson? | select(type == "object" and has("smoke"))' <"$work/window.out")"
 count="$(printf '%s' "$lines" | grep -c . || true)"
 [ "$count" -eq 1 ] || fail "expected one smoke line, got $count (exit $code)"
@@ -144,7 +153,7 @@ for lang in $others; do
   mkdir -p "$lprofile/$rel"
   printf '{ "version": 2, "values": { "kinetic.appearance.language": "%s" } }\n' "$lang" \
     >"$lprofile/$rel/settings.json"
-  run "language-$lang" 120 KINETIC_SMOKE=1 "KINETIC_SMOKE_KEYS=$keys" "XDG_CONFIG_HOME=$lprofile" -- "$@"
+  run "language-$lang" 120 "$lprofile" KINETIC_SMOKE=1 "KINETIC_SMOKE_KEYS=$keys" -- "$@"
   [ "$code" -eq 0 ] || fail "the start in $lang exited $code"
   lline="$(jq -R -c 'fromjson? | select(type == "object" and has("smoke"))' <"$work/language-$lang.out")"
   echo "smoke line ($lang): $lline"
@@ -164,13 +173,13 @@ proj="$work/Ünï cödé proj"
 cp -R "$fixture" "$proj"
 mp4="$work/Ünï cödé out.mp4"
 mkdir -p "$work/profile-export"
-run export 300 "XDG_CONFIG_HOME=$work/profile-export" -- "$@" export "$proj" --out "$mp4" --json
+run export 300 "$work/profile-export" -- "$@" export "$proj" --out "$mp4" --json
 [ "$code" -eq 0 ] || fail "export exited $code"
 show >&2
 last="$(jq -R -c 'fromjson? | select(type == "object")' <"$work/export.out" | tail -n 1)"
 printf '%s' "$last" | jq -e '.type == "done" and .ok == true' >/dev/null ||
   fail "export's last line is not {\"type\":\"done\",\"ok\":true}: $last"
 [ -s "$mp4" ] || fail "no MP4 at $mp4"
-bytes="$(stat -c %s "$mp4")"
+bytes="$(wc -c <"$mp4" | tr -d " ")"
 echo "export: $bytes bytes"
 echo "smoke ok ($label): sandbox $want, export written"
