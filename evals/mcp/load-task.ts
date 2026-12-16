@@ -4,7 +4,7 @@
  * (`export default { … } satisfies EvalTask`), and a tool names its own in `evals`. Loading one
  * runs no model.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -16,6 +16,22 @@ export interface EvalTask {
   request: string;
   /** Why the result is wrong, one reason per fault; none when it is right. */
   check(result: EvalResult): string[] | Promise<string[]>;
+  /** The user's own Kinetic settings while it runs, by id. */
+  settings?: Record<string, unknown>;
+  /** What the user changes in the project themselves, right after the agent first read it. */
+  meanwhile?(projectDir: string): void;
+  /** Never tune a tool or its texts against this one: the runner leaves it out unless asked for, and
+      then says only whether it passed. */
+  heldOut?: true;
+}
+
+/** One call of a tool, as the agent made it. */
+export interface ToolCall {
+  tool: string;
+  input: Record<string, unknown>;
+  /** The text it got back. */
+  answer: string;
+  refused: boolean;
 }
 
 /** What is there once the agent is done. */
@@ -24,15 +40,21 @@ export interface EvalResult {
   projectDir: string;
   /** The agent's last message. */
   answer: string;
+  /** Its calls in order; left out where only the project and the answer count. */
+  calls?: readonly ToolCall[];
 }
 
-const REPO = resolve(import.meta.dirname, "../..");
+export const REPO = resolve(import.meta.dirname, "../..");
+const TASKS = join(import.meta.dirname, "tasks");
+
+/** Every task's name. */
+export const evalTaskNames = (): string[] =>
+  readdirSync(TASKS)
+    .map((f) => f.replace(/\.ts$/, ""))
+    .sort();
 
 /** The task `name` in `dir`. Throws with what to change when it is missing or incomplete. */
-export async function loadEvalTask(
-  name: string,
-  dir = join(import.meta.dirname, "tasks"),
-): Promise<EvalTask> {
+export async function loadEvalTask(name: string, dir = TASKS): Promise<EvalTask> {
   const file = join(dir, `${name}.ts`);
   const fail = (why: string) => new Error(`Eval task "${name}" (${file}): ${why}`);
   if (!existsSync(file))

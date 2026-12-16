@@ -126,6 +126,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, that the old working name is gone (outside history folders), and that every task of a new plan has a risk tier; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run eval:mcp -- --limit <US dollars>` gives the MCP eval tasks to an AI app: it costs money, so only with the owner's yes to the amount; `-- --dry` is free (guide: `docs/guide/ax.md`, Measured)
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
 - `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; building the Windows installer on Linux needs `wine`); on a Mac, the Mac app only. It takes the heavy lock (waits its turn behind test runs) and prints one line when memory is short, without waiting for it. Guide: `docs/guide/packaging.md`
