@@ -13,15 +13,12 @@ import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/s
 import { z } from "zod";
 import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
-import { agentOf } from "../../shared/change-by.js";
 import { storedUserSettings } from "../agent-access.js";
-import { applyCalls } from "../cli-apply.js";
-import { loadProjectFolder } from "../project-folder.js";
 import type { RenderHost } from "../render-host.js";
-import { agentOfClient, confine, resolveProject } from "./projects.js";
+import { powersOf } from "./powers.js";
+import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool } from "./run-tool.js";
-import type { Powers } from "./tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -83,31 +80,16 @@ export interface ServeOptions {
 }
 
 /** Serves until the client closes the input or a signal comes, then ends the running calls. Gives
-    the signal, if one ended it. */
-export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | undefined> {
+    what ended it, unless the client did: the signal, or the fault. */
+export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error | undefined> {
   const { projects, diagnostics } = o;
   const output = claimStdout();
   const running = new Set<Promise<unknown>>();
+  const closing = new AbortController();
   const log = (level: "info" | "warn") => (message: unknown) =>
     diagnostics.log(level, "mcp", { message: String(message) });
 
-  const powers = (agent: `agent:${string}`, signal: AbortSignal): Powers => ({
-    async editing(dir, calls, operations, options) {
-      const project = await resolveProject(projects, dir);
-      if (typeof project !== "string")
-        return { ok: false, refusal: { index: null, type: null, at: "", ...project } };
-      const by = agentOf(agent) as string;
-      return applyCalls(project, calls, operations, {}, signal, { ...options, agent: by });
-    },
-    async exporting(dir, outFile, onProgress) {
-      const project = await resolveProject(projects, dir);
-      if (typeof project !== "string") return project;
-      const file = await confine(project, outFile, "out_file");
-      if (typeof file !== "string") return file;
-      const host = await o.renderHost();
-      return host.exportMp4(await loadProjectFolder(project), file, onProgress, signal);
-    },
-  });
+  const powers = powersOf(projects, o.renderHost);
 
   const create = () => {
     const tools = listTools();
@@ -137,7 +119,9 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | undefi
           },
         },
         (input: unknown, ctx) => {
-          const { signal, envelope } = ctx.mcpReq;
+          const { envelope } = ctx.mcpReq;
+          // the SDK aborts a call by its id: it loses one whose id a later request took
+          const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
           // newer clients say who they are with each request, older ones once at the start
           const sent = envelope as Record<string, { name?: unknown } | undefined> | undefined;
           const client = sent?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
@@ -156,7 +140,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | undefi
             },
             gate: async (category) =>
               agentAccess(category, await storedUserSettings(o.userDataDir)),
-            powers: powers(agent, signal),
+            powers: (asked) => powers(agent, asked),
             report: (e) => {
               const error = e instanceof Error ? e : new Error(String(e));
               void diagnostics
@@ -179,16 +163,28 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | undefi
   };
 
   let stoppedBy: NodeJS.Signals | undefined;
+  let fault: Error | undefined;
   const handlers: (() => void)[] = [];
   await new Promise<void>((ended) => {
+    const input = openInput();
+    const warn = log("warn");
+    let last: Error | undefined;
     // closed however it ends: the input's end, a broken output, a message too long, a signal
     const transport = new (class extends StdioServerTransport {
       override async close() {
         await super.close();
+        // neither the client nor a signal: the SDK gave up after the error it told last
+        if (!stoppedBy && !input.readableEnded && !input.destroyed && !output.errored)
+          fault ??= last;
+        closing.abort();
         ended();
       }
-    })(openInput(), output);
-    const handle = serveStdio(create, { transport, onerror: log("warn") });
+    })(input, output);
+    const onerror = (e: Error) => {
+      last = e;
+      warn(e);
+    };
+    const handle = serveStdio(create, { transport, onerror });
     for (const signal of o.stopSignals) {
       const stop = () => {
         stoppedBy ??= signal;
@@ -207,5 +203,5 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | undefi
   await Promise.race([Promise.allSettled([...running, flushed]), late]);
   clearTimeout(timer);
   for (const off of handlers) off();
-  return stoppedBy;
+  return stoppedBy ?? fault;
 }

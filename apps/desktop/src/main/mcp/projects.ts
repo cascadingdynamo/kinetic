@@ -30,8 +30,10 @@ export async function resolveProjects(folders: readonly string[]): Promise<strin
 
 /** Whether `p` is on `root`'s drive or share. Asked before the disk is: only looking at a network
     path already sends the user's Windows login to the computer it names. */
-const sameDrive = (root: string, p: string, o: Paths) =>
-  o.path.parse(root).root.toLowerCase() === o.path.parse(p).root.toLowerCase();
+const sameDrive = (root: string, p: string, o: Paths) => {
+  const drive = (q: string) => o.path.parse(o.path.resolve(q)).root.toLowerCase();
+  return drive(root) === drive(p);
+};
 
 const leadsTo = (p: string, o: Paths) => o.realpath(p).catch(() => undefined);
 
@@ -78,6 +80,14 @@ export async function resolveProject(
       message: `The project folder ${project} is gone, or leads to another place since the server started.`,
       fix: "Ask the user to put the folder back, or to start the server again with the right one.",
     };
+  // the command line follows these links; what an agent does stays in the folder the user named
+  for (const name of ["project.json", ".kinetic"])
+    if (typeof (await confine(project, name, "project", o)) !== "string")
+      return {
+        code: "project.linksOut",
+        message: `${name} in ${project} is a link that doesn't lead to a place inside the project folder.`,
+        fix: "Tell the user: these tools work only on a project whose own files are in its folder.",
+      };
   return project;
 }
 
@@ -94,10 +104,17 @@ export async function confine(
 ): Promise<string | AccessRefusal> {
   const refusal: AccessRefusal = {
     code: "path.outside",
-    message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way leads out of it.`,
+    message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
     field,
     fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
   };
+  const unusable = (why: string): AccessRefusal => ({
+    code: "path.unusable",
+    message: `"${given.slice(0, 200)}" can't be used: ${why}.`,
+    field,
+    fix: `Give \`${field}\` as another path inside the project folder, such as "exports/draft.mp4".`,
+  });
+  let why = "";
   const full = o.path.resolve(root, given);
   if (given.includes("\0") || !sameDrive(root, full, o)) return refusal;
   if ((await leadsTo(root, o)) !== root) return refusal;
@@ -108,14 +125,20 @@ export async function confine(
       real = await o.realpath(there);
     } catch (e) {
       const up = o.path.dirname(there);
-      const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-      // something is there all the same: a link to nothing, which a write would follow
-      if (!missing || up === there || (await lstat(there).catch(() => null))) return refusal;
+      // something is there all the same: a link to nothing or to itself
+      if (up === there || (await lstat(there).catch(() => null))) return refusal;
+      const { code } = e as NodeJS.ErrnoException;
+      if (code === "ENAMETOOLONG") why = "a name in it is too long";
+      else if (code !== "ENOENT" && code !== "ENOTDIR") why = `the system says ${code}`;
       there = up;
       continue;
     }
     const whole = o.path.join(real, o.path.relative(there, full));
-    return isInside(root, whole, o.path) ? whole : refusal;
+    // first of all: nothing is told about what is outside
+    if (!isInside(root, whole, o.path)) return refusal;
+    if (there !== full && (await stat(real).catch(() => null))?.isDirectory() === false)
+      return unusable(`${o.path.relative(root, real)} is a file, not a folder`);
+    return why ? unusable(why) : whole;
   }
 }
 

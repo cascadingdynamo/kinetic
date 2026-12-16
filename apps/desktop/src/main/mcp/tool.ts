@@ -13,8 +13,17 @@ import type { RenderHost } from "../render-host.js";
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
 
+/** What a power checks with, right before it acts. */
+export interface Asked {
+  /** Whether the call may still act: its end, then the user's setting as it is now. Null: it may.
+      The one place that says yes, for the wrapper and for each power. */
+  allowed(): Promise<Refusal | null>;
+  /** Aborts when the call is stopped, and when it ends. */
+  signal: AbortSignal;
+}
+
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
-    now, and stop when the call is stopped (a write that has started ends whole). */
+    now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<AgentAccessCategory, unknown> {
   /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`). */
   editing(
@@ -37,7 +46,7 @@ export interface ToolContext {
   project(given?: string): Promise<string | Refusal>;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;
-  /** Aborts when the client cancels the call or goes away. */
+  /** Aborts when the client cancels the call or goes away, and once the call has ended. */
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
   renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;

@@ -32,7 +32,11 @@ app.stdout.pipe(dropBlankStart).pipe(process.stdout);
 // the client is gone: closing Kinetic's input ends it, and its end ends this
 const end = () => app.stdin.end();
 process.stdin.on("error", end);
-process.stdout.on("error", end);
+process.stdout.on("error", () => {
+  end();
+  // nobody reads it now, but Kinetic must get rid of it to end
+  app.stdout.unpipe(dropBlankStart).resume();
+});
 // Kinetic is gone: "close" below
 app.stdin.on("error", () => {});
 app.on("error", (e) => {

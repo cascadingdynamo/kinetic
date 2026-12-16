@@ -48,6 +48,7 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
+import { KeptHost } from "./kept-host.js";
 import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { resolveProjects, setupBlock } from "./mcp/projects.js";
@@ -138,17 +139,16 @@ async function accessRefusal(command: string, o: Options): Promise<AccessRefusal
 }
 
 class Cli {
-  private host: RenderHost | undefined;
+  private readonly host = new KeptHost(() => RenderHost.start({ diagnostics: this.diag }));
 
   constructor(private readonly diag: Diagnostics) {}
 
-  private async renderHost(): Promise<RenderHost> {
-    this.host ??= await RenderHost.start({ diagnostics: this.diag });
-    return this.host;
+  private renderHost(): Promise<RenderHost> {
+    return this.host.get();
   }
 
   async close(): Promise<void> {
-    await this.host?.close();
+    await this.host.close();
   }
 
   /** Loads the folder and validates it in the render host. Blocked projects skip the host. */
@@ -457,7 +457,7 @@ class Cli {
       // the operations see the project's own components' props, as the app's do: from a load in
       // the render worker (none when they don't build: an operation that needs them says so)
       const { loaded } = await this.inspectProject(pos.dir as string);
-      const table = this.host?.componentTable(loaded.dir) ?? null;
+      const table = this.host.host?.componentTable(loaded.dir) ?? null;
       if (!stoppedBy)
         r = await applyCalls(
           loaded.dir,
@@ -565,14 +565,15 @@ class Cli {
       );
       return EXIT.ok;
     }
-    const stoppedBy = await serveMcp({
+    const end = await serveMcp({
       projects,
       userDataDir: app.getPath("userData"),
       diagnostics: this.diag,
       renderHost: () => this.renderHost(),
       stopSignals: STOP_SIGNALS,
     });
-    return stoppedBy ? STOP_EXIT[stoppedBy as StopSignal] : EXIT.ok;
+    if (end instanceof Error) throw new CommandError(`mcp: the server ended: ${end.message}`);
+    return end ? STOP_EXIT[end as StopSignal] : EXIT.ok;
   }
 
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {

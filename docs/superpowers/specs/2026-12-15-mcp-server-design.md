@@ -603,7 +603,8 @@ replaces dots in some tool names with `_`, so two names that differ only there a
 - **Project text is data.** Results carry it in named fields, never in tool descriptions or server
   instructions, and `learn` marks what came from the project. This reduces prompt injection; it can't
   rule it out.
-- **Paths** are checked after resolving links, for every read and write.
+- **Paths** are checked after resolving links, for every read and write. A project whose `project.json`
+  or `.kinetic` leads out of its folder is refused; the command line follows such links.
 - **Approval answers, signed state and read ids come from the client** and are checked as untrusted.
 - **Component code** runs where it does today: the render sandbox, with no network or file access.
 - **Nothing leaves through Kinetic:** no port, no account. On Windows there may be a channel on this
