@@ -68,10 +68,13 @@ registerTool(
     resource: "the project",
     access: "editing",
     hints: WRITES,
-    input: z.strictObject({ size: z.int().describe("The new size, in pixels.") }),
+    input: z.strictObject({
+      size: z.int().describe("The new size, in pixels."),
+      read_id: z.string().optional().describe("What was seen; left out, the tool looks itself."),
+    }),
     output: z.strictObject({ applied: z.int() }),
     example: { size: 100 },
-    run: async ({ size }, context) => {
+    run: async ({ size, read_id }, context) => {
       const dir = await context.project();
       if (typeof dir !== "string") return dir;
       const reads = context.reads(dir);
@@ -79,7 +82,7 @@ registerTool(
       if ("code" in read) return read;
       const { loaded, chain } = read;
       if (chain === null || loaded.bytes === null) throw new Error("no project");
-      const [readId] = await reads.found(chain, loaded.bytes, [[]]);
+      const [readId] = read_id ? [read_id] : await reads.found(chain, loaded.bytes, [[]]);
       const renderer = await context.renderer();
       await renderer.inspect(loaded);
       const calls = [

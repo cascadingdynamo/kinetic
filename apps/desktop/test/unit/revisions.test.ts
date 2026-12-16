@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   keepRevision,
+  keptRevisions,
   newReadId,
   parseBase,
   readRevision,
@@ -75,6 +76,31 @@ describe("revisions", () => {
     const now = [await keep(100), await keep(101), await keep(102)];
     for (const rev of now) expect(await readRevision(dir, rev), rev).not.toBeNull();
     expect(readdirSync(folder).length).toBe(32);
+  });
+
+  it("the newest stay on a drive whose clock is ahead of this computer's", async () => {
+    const dir = project();
+    const lstat = async (path: string) => {
+      const { mtimeMs } = await (await import("node:fs/promises")).lstat(path);
+      const mode = { isDirectory: () => !path.endsWith(".json"), isSymbolicLink: () => false };
+      return { ...mode, isFile: () => path.endsWith(".json"), mtimeMs: mtimeMs + 3_600_000 };
+    };
+    const revs: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const rev = await keepRevision(dir, bytes(`{"n":${i}}\n`), { lstat } as never);
+      // a second apart, whatever the folder's own times are rounded to
+      const at = new Date(Date.now() - (40 - i) * 1000);
+      utimesSync(join(dir, ".kinetic", "revisions", `${rev}.json`), at, at);
+      revs.push(rev);
+    }
+    for (const rev of revs.slice(-32)) expect(await readRevision(dir, rev), rev).not.toBeNull();
+  });
+
+  it("a folder of revisions that can't be read counts as one unreadable revision", async () => {
+    const dir = project();
+    mkdirSync(join(dir, ".kinetic"));
+    writeFileSync(join(dir, ".kinetic", "revisions"), "no folder");
+    expect(await keptRevisions(dir)).toEqual([null]);
   });
 
   it("an unknown or malformed revision reads as none", async () => {

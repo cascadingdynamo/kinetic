@@ -111,6 +111,37 @@ describe("kinetic mcp", () => {
     });
   });
 
+  it("hears an old read_id or cursor in a refused call, and never edits over the user's change", async () => {
+    const file = join(place.project, "project.json");
+    const refused: [string, string, (read_id: string) => object][] = [
+      ["find.cursorGone", "find", () => ({ cursor: `cur_${"01234567".repeat(4)}` })],
+      ["find.badRange", "find", (read_id) => ({ from_frame: 9, to_frame: 1, read_id })],
+      ["arguments.missing", "edit", (read_id) => ({ read_id })],
+    ];
+    const look = async (server: Peer, input: object) => {
+      const { result } = await server.call("find", input);
+      return (result as { structuredContent: { read_id: string } }).structuredContent.read_id;
+    };
+    for (const [code, tool, input] of refused) {
+      const before = await place.serve();
+      await before.hello();
+      const old = await look(before, { response_format: "detailed" });
+      await before.end();
+      const doc = JSON.parse(readFileSync(file, "utf8"));
+      doc.tracks[0].clips[0].props.size++;
+      writeFileSync(file, JSON.stringify(doc));
+      const users = place.size();
+
+      const server = await place.serve();
+      await server.hello();
+      expect(textOf(await server.call(tool, input(old)))).toContain(code);
+      const read_id = await look(server, { kind: "track" });
+      expect(textOf(await server.call("edit", { size: 7, read_id }))).toContain("read.refresh");
+      expect(place.size()).toBe(users);
+      await server.end();
+    }
+  });
+
   it("writes only protocol to standard output, whatever prints, also when a draw fails", async () => {
     const badge = join(place.project, "components", "Badge.ts");
     const code = readFileSync(badge, "utf8").replace(

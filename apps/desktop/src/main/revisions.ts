@@ -62,16 +62,19 @@ export async function keepRevision(
   // the one just kept always stays, however the file times of the others compare
   const others = (await io.readdir(folder)).filter((n) => FILE.test(n) && n !== `${rev}.json`);
   if (others.length < KEPT_REVISIONS) return rev;
-  // one from clearly later than now was kept before the clock was set back: the oldest
-  const latest = Date.now() + 60_000;
+  const timeOf = (name: string) =>
+    io.lstat(join(folder, name)).then(
+      ({ mtimeMs = 0 }) => mtimeMs,
+      () => 0,
+    );
+  // one from clearly later than the one just kept is from before the clock was set back: the oldest.
+  // By the files' own times, as the drive's clock may not be this computer's
+  const latest = ((await timeOf(`${rev}.json`)) || Number.POSITIVE_INFINITY) + 60_000;
   const timed = await Promise.all(
-    others.map(async (name) => ({
-      name,
-      at: await io.lstat(join(folder, name)).then(
-        ({ mtimeMs = 0 }) => (mtimeMs > latest ? 0 : mtimeMs),
-        () => 0,
-      ),
-    })),
+    others.map(async (name) => {
+      const at = await timeOf(name);
+      return { name, at: at > latest ? 0 : at };
+    }),
   );
   timed.sort((a, b) => b.at - a.at);
   for (const { name } of timed.slice(KEPT_REVISIONS - 1))
