@@ -297,7 +297,7 @@ export async function applyCalls(
       refused if there is a project.json to write; default: as read here). Without a
       `base` or `request` the write is checked from them: what the agent read before is unknown,
       but it can't have seen a value saved since. `allowed`: asked under the write lock, before
-      each try: a refusal writes nothing. No form may wait in it, as every other write waits too. */
+      each try, with the bytes that try read: a refusal writes nothing. No form may wait in it, as every other write waits too. */
   o: {
     agent?: string;
     label?: string;
@@ -305,7 +305,7 @@ export async function applyCalls(
     base?: string;
     request?: string;
     read?: Buffer | null;
-    allowed?: () => Promise<Refusal | null>;
+    allowed?: (bytes: Buffer) => Promise<Refusal | null>;
   } = {},
 ): Promise<ApplyResult> {
   const agent = o.agent ?? DEFAULT_AGENT;
@@ -358,7 +358,7 @@ export async function applyCalls(
     .catch(() => undefined);
   const first = o.read === undefined ? read : (o.read ?? undefined);
   const guard: WriteGuard = async (w) => {
-    const no = await o.allowed?.();
+    const no = await o.allowed?.(w.bytes);
     if (no) {
       seen = { bytes: w.bytes, refusal: no };
       return { refusal: no };

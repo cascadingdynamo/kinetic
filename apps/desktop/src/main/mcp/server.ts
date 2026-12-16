@@ -5,7 +5,11 @@
 import { Socket } from "node:net";
 import { type Readable, Writable } from "node:stream";
 import {
+  type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
+  type ClientCapabilities,
+  inputRequired,
   McpServer,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
@@ -15,10 +19,11 @@ import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
 import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
+import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { powersOf } from "./powers.js";
 import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
-import { type CallContext, runTool } from "./run-tool.js";
+import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -34,6 +39,29 @@ const INSTRUCTIONS = [
 /** How long calls that are stopped may take to end before the process ends without them. A write
     that has started is one atomic rename, so even then project.json is never half written. */
 const END_MS = 10_000;
+
+/** The form's name in an answer. */
+const FORM = "approval";
+
+/** Whether a client shows forms: one that only says `elicitation: {}` does, from before there was
+    another kind. The SDK holds it to the same. */
+const showsForms = (c: ClientCapabilities | undefined): boolean =>
+  c?.elicitation !== undefined &&
+  (c.elicitation.form !== undefined || c.elicitation.url === undefined);
+
+/** The answer as the SDK takes it. A form goes out with it, also to older clients, which the SDK
+    asks in their own way; the tool is then called again with the answer. */
+function sent({ asks, ...answer }: ToolAnswer): CallToolResult | ReturnType<typeof inputRequired> {
+  if (!asks) return answer;
+  const choice = { type: "string" as const, title: "Your answer", enum: [ALLOW_ONCE, DONT_ALLOW] };
+  const requestedSchema = {
+    type: "object" as const,
+    properties: { choice },
+    required: ["choice"],
+  };
+  const form = inputRequired.elicit({ message: asks.question.text, requestedSchema });
+  return inputRequired({ inputRequests: { [FORM]: form }, requestState: asks.state });
+}
 
 /** A schema the SDK publishes but doesn't check with: `runTool` checks, and refuses in Kinetic's
     own words. */
@@ -89,6 +117,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const log = (level: "info" | "warn") => (message: unknown) =>
     diagnostics.log(level, "mcp", { message: String(message) });
 
+  const approvals = new Approvals();
   const powers = powersOf(projects, o.renderHost);
 
   const create = () => {
@@ -119,12 +148,19 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           },
         },
         (input: unknown, ctx) => {
-          const { envelope } = ctx.mcpReq;
+          const { envelope, inputResponses } = ctx.mcpReq;
           // the SDK aborts a call by its id: it loses one whose id a later request took
           const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
           // newer clients say who they are with each request, older ones once at the start
-          const sent = envelope as Record<string, { name?: unknown } | undefined> | undefined;
-          const client = sent?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+          const own = envelope as Record<string, { name?: unknown } | undefined> | undefined;
+          const client = own?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+          const can = own
+            ? own[CLIENT_CAPABILITIES_META_KEY]
+            : server.server.getClientCapabilities();
+          // checked in approval.ts: the SDK's own check answers with an error no agent can act on
+          const state = ctx.mcpReq.requestState<string>();
+          const answered = state !== undefined || inputResponses !== undefined;
+          const reply = { state, answer: inputResponses?.[FORM] };
           const agent = agentOfClient(client?.name);
           const context: CallContext = {
             project: (given) => resolveProject(projects, given),
@@ -140,6 +176,9 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             },
             gate: async (category) =>
               agentAccess(category, await storedUserSettings(o.userDataDir)),
+            form: showsForms(can as ClientCapabilities | undefined)
+              ? { approvals, ...(answered ? { reply } : {}) }
+              : undefined,
             powers: (asked) => powers(agent, asked),
             report: (e) => {
               const error = e instanceof Error ? e : new Error(String(e));
@@ -156,7 +195,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           };
           const call = runTool(tool, input, context);
           running.add(call);
-          return call.finally(() => running.delete(call));
+          return call.finally(() => running.delete(call)).then(sent);
         },
       );
     return server;

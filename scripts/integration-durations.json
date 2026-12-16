@@ -59,6 +59,7 @@
     "cli.test.ts": 34,
     "component-ink.test.ts": 2,
     "golden.test.ts": 1,
+    "mcp-approval.test.ts": 10,
     "mcp-server.test.ts": 40,
     "modifiers.test.ts": 2,
     "render-host.test.ts": 25

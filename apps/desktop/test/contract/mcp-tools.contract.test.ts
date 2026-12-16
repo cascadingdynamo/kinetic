@@ -113,10 +113,10 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
   });
 });
 
-/** Refusals of the server itself, which no tool can bring about: mcp-run-tool.test.ts and
-    mcp-projects.test.ts have them. */
+/** Refusals of the server itself, which no tool can bring about: mcp-run-tool.test.ts,
+    mcp-approval.test.ts and mcp-projects.test.ts have them. */
 const OF_THE_SERVER =
-  /^(arguments|call|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$/;
+  /^(approval|arguments|call|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));

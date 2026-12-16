@@ -5,7 +5,7 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,6 +33,9 @@ export const clientEnv = () =>
 
 interface Message {
   id?: number;
+  /** Only in what the server asks of the client. */
+  method?: string;
+  params?: Record<string, unknown>;
   result?: Record<string, unknown> & {
     tools?: { name: string; inputSchema: unknown }[];
     content?: { text: string }[];
@@ -105,13 +108,17 @@ export class Peer {
   async request(method: string, params: object = {}): Promise<Message> {
     const id = this.next++;
     this.send({ id, method, params });
-    return this.until(() => this.lines().find((m) => m.id === id));
+    return this.until(() => this.lines().find((m) => m.id === id && m.method === undefined));
   }
 
-  async hello(protocolVersion = "2025-11-25", name = "test client"): Promise<Message> {
+  async hello(
+    protocolVersion = "2025-11-25",
+    name = "test client",
+    capabilities: object = {},
+  ): Promise<Message> {
     const answer = await this.request("initialize", {
       protocolVersion,
-      capabilities: {},
+      capabilities,
       clientInfo: { name, version: "1" },
     });
     this.send({ method: "notifications/initialized" });
@@ -167,6 +174,11 @@ export class Place {
       ...env,
       KINETIC_DIAGNOSTICS_DIR: join(this.base, "diagnostics"),
     });
+  }
+
+  /** Sets the user's choices as Settings does. */
+  settings(values: Record<string, string>): void {
+    writeFileSync(join(this.profile, "settings.json"), JSON.stringify({ version: 2, values }));
   }
 
   /** The size in project.json: the server answers an edit once it is written. */

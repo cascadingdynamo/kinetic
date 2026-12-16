@@ -226,6 +226,23 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form if the SDK shows it one, and else `agentAccess.ask`; no text, log or History entry says that a person approved.
 - [ ] **Step 4:** Implement. Check the signed state in our own code, not through the SDK's hook. The key is made at start and never stored.
 - [ ] **Step 5:** Try it by hand in Claude Code and in one other client that says it can show a form: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
+
+  It needs a person at the screen, and Claude Code uses the account's own plan. The tools are the test ones until Tasks 10 and 12. Once, in a shell in the repository:
+
+  ```sh
+  (cd apps/desktop && node build.mjs --driver test/integration/mcp-driver.ts)
+  TRY="$(mktemp -d)"; mkdir "$TRY/profile" && cp -R apps/desktop/test/fixtures/ok "$TRY/Moon Mail"
+  echo '{"version":2,"values":{"kinetic.agents.editing":"ask","kinetic.agents.exporting":"ask"}}' > "$TRY/profile/settings.json"
+  KINETIC_USER_DATA="$TRY/profile" npx electron apps/desktop/dist/test-mcp-driver.cjs mcp "$TRY/Moon Mail" --config > "$TRY/mcp.json"
+  cd "$TRY" && claude --mcp-config "$TRY/mcp.json" --strict-mcp-config
+  ```
+
+  1. **Normal:** say "Use the kinetic edit tool to set the size to 222." Let Claude Code run the tool when it asks for itself. Then Kinetic's form must come: `"…" wants to change 1 clip in "Moon Mail".` with Allow Once and Don't Allow. Choose Allow Once: `grep size "Moon Mail/project.json"` gives 222. Ask for 333 and choose Don't Allow, then again and press Esc: it stays 222, and the agent doesn't try another way.
+  2. **Left alone:** ask for 444 and don't touch the form. Note when it goes away or the call ends (stop after 12 minutes), what the agent says, and that the size is still 222.
+  3. **Unattended:** `claude -p "Use the kinetic edit tool to set the size to 555." --mcp-config "$TRY/mcp.json" --strict-mcp-config --allowedTools mcp__kinetic__edit`. Note the text of the refusal (`agentAccess.ask`, or `approval.declined` when it answers by itself), and that the size is still 222. A 555 means that Claude Code sent Allow Once by itself: write that down.
+  4. **The other client:** the same three with the block of `$TRY/mcp.json` in a client whose documentation lists elicitation, such as VS Code (`.vscode/mcp.json`, where `mcpServers` is called `servers`).
+
+  Write down for each: the client's version, a picture of the form, how long it waited, and what the agent was told.
 - [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
 
 ### Task 12: Files Outside the Project, and `export`
@@ -258,7 +275,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [ ] **Step 2: Failing tests, the old value:** a set and a reset return the value they replaced; with another process writing just before, it is that process's value, read under the write lock; with nothing stored it is the default, marked as not stored.
 - [ ] **Step 3: Failing tests, project settings,** with a test setting, as no real one is kept in project.json yet: the write joins its request's entry in History; one that would replace a change the agent hasn't seen is refused and says to call `find`; without a `read_id` it is refused; a user setting needs neither id.
 - [ ] **Step 4: Failing tests, the tools:** a blocked setting is listed by name and level with no value, and reading it alone is refused; every `kinetic.agents` setting is refused; `query` matches id and name; the pages together give every setting once; the default list stays in budget with 200 settings; values and refusal codes match `kinetic settings`, and the fixes are the server's.
-- [ ] **Step 5:** Implement. The query and the pages belong to the tool; the rest to `agent-settings.ts`. The wrapper doesn't ask the gate for `set_setting`.
+- [ ] **Step 5:** Implement. **From Task 11:** `Approval.use(exact)` is true once, for the call it came with and the `exact` that was asked about, so `setSetting` asks it right before it writes and keeps the answer for its repeats under the lock. `runTool` holds it and gives it to nobody yet: hand it on only for `set_setting`, and give that tool a way to put its question. The query and the pages belong to the tool; the rest to `agent-settings.ts`. The wrapper doesn't ask the gate for `set_setting`.
 - [ ] **Step 6:** Run the full check. Commit the functions and the tools apart: `feat(desktop): let one approval write one setting`, `feat(desktop): give agents the settings tools`.
 
 ## Step 5: Seeing
