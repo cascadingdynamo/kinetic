@@ -92,13 +92,19 @@ export, and list or change settings. They use the code the app and the `kinetic`
 ## What exists
 
 - `applyCalls` (`apps/desktop/src/main/cli-apply.ts`): the checked, locked, all-or-nothing write, with
-  request ledger, dry run, snapshot and the note that names the agent. Branch `fix/apply-race`
-  (6b8da962) also checks a write without a base from the command's own first read. Build on that.
+  request ledger, dry run, snapshot and the note that names the agent. It also checks
+  a write without a base from the command's own first read (#405, merged).
 - Revisions and ledgers (`revisions.ts`, `agent-requests.ts`); the pure conflict rule
   (`packages/project/src/conflicts.ts`).
-- Access (branch `feat/agent-access`, 5f181589): `agentAccess(category, stored)`, the settings
-  `kinetic.agents.editing` and `kinetic.agents.exporting`, and the codes `agentAccess.ask`,
-  `.blocked` and `.unreadable`. Neither branch was merged when this was written.
+- Access (#103, built on branch `feat/agent-access`, in review): the one gate `agentAccess(category,
+  stored)`, the settings `kinetic.agents.editing` and `kinetic.agents.exporting`, and the codes
+  `agentAccess.ask`, `.blocked` and `.unreadable`. Every access refusal has a `fix`.
+- Settings (#104, built on branch `feat/cli-settings`, in review, and merged into the access branch):
+  `listSettings`, `getSetting`, `setSetting` and `resetSetting` in
+  `apps/desktop/src/main/agent-settings.ts`, which `kinetic settings` runs on. They print nothing and
+  take no command-line text, so the server can call them. Their refusals are `setting.unknown`,
+  `.blocked`, `.askFirst`, `.badValue`, `.needsProject`, `.notAProject`, `.busy`, `.fileNotReady`,
+  `.fileUnusable` and `.writeFailed`, each with a `fix`.
 - `RenderHost` (`render-host.ts`): `inspect`, `renderFrame` (a PNG, clip errors, every clip's bounds)
   and `exportMp4` (progress, cancel, safe partial files), in a hidden window.
 - Every public operation's `about`, and the shared `Refusal`, `ChangeResult` and `ChangeBy`.
@@ -182,6 +188,9 @@ sessions that both choose `r1` stay apart.
 - **The words fit the tool.** The conflict rule's "use its revision as your base" is for the command
   line. Here it says: "Call find for clip "Title", then edit with the new read_id." The rule gives the
   facts and each surface its own fix.
+- **Access and settings refusals need the same.** Built for the command line, they name `--project
+  <dir>`, `kinetic validate` and the field `id`. Here the code and the facts stay, and the server gives
+  its own fix and its own argument names (`project`, `setting_id`).
 
 ### `find`
 
@@ -409,7 +418,9 @@ Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
 
 ## 4. Access and approval (#103)
 
-`agentAccess` answers for the CLI and the server, before a tool runs.
+`agentAccess` answers for the CLI and the server, before a tool runs. **Settings are the exception:**
+whether a setting is an edit of the project depends on the setting, so `agent-settings.ts` asks the gate
+itself. The server's wrapper doesn't ask a second time for `set_setting`.
 
 | Level | What happens |
 |---|---|
@@ -417,12 +428,15 @@ Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
 | Ask First, and the client says it can show a form | It shows one. The tool runs only on Allow Once |
 | Ask First, no form | Refused `agentAccess.ask` |
 | Blocked | Refused `agentAccess.blocked` |
-| The choice can't be read | Refused `agentAccess.unreadable` |
+| The choice can't be read, or must be made again because Kinetic repaired its settings | Refused `agentAccess.unreadable` |
 
 - **Files Outside the Project** (`kinetic.agents.outsideFiles`, Ask First) is a new category, built with
-  `export`. It also covers `kinetic export --as` (item 9 to confirm).
-- **The wording in Settings changes when forms exist.** Today each row says Ask First "stops the agent
-  and tells it to ask you first". It will say your AI app asks you, or the agent is stopped if it can't.
+  `export`. It also covers `kinetic export --as` (item 9 to confirm). The built code needs two changes
+  for it: every category now starts at Allowed, so a category must be able to name its own default; and
+  a command names one category, while an export outside the project needs two. The strictest answer wins.
+- **The wording in Settings changes when forms exist.** Today each row says "Ask First has the agent ask
+  you, and stops it until you choose Allowed here." With a form that is only half true: you can also
+  allow one action in your AI app. Without one it stays true, and on the command line always.
 - **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
   remove 1 in Moon Mail.") and one required choice, Allow Once or Don't Allow. Text from the agent or
   the project is quoted and shortened. One action that needs two rows is asked once.
@@ -433,6 +447,13 @@ Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
   project's revision, and lasts 10 minutes. The id is marked used before the action starts, and used
   ids are remembered until they expire, so an approved export can't be replayed. Another argument, a
   changed project or a used id asks again.
+- **Passing an approval on.** For `edit` and `export` the wrapper runs the tool once the answer is Allow
+  Once. `setSetting` is different: it refuses Ask First by itself, both for Agent Edits and for a
+  setting whose own level is `ask`, and today nothing can tell it that the user said yes. It gets an
+  optional approval that only the server's approval code can make, good for one call, one setting and
+  one value. It turns Ask First into yes and nothing else: Blocked and unreadable still refuse, and both
+  levels are read again at the write. **The command line can't pass one:** it has no option for it, and
+  a check fails if any code outside the server makes an approval.
 - **Our handler checks the state,** not the SDK's hook, which answers a bad state with a protocol error
   the agent can't act on.
 - **Time:** Anthropic says to plan for 60 seconds in Claude Code on the web and 90 in chat. A late
@@ -442,21 +463,41 @@ Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
 
 ## 5. Settings (#104)
 
-The same functions as `kinetic settings`, generated from the registry.
+The server calls the functions `kinetic settings` runs on, so both give the same answers. Each setting
+has its own level: `allowed` is read and written, `ask` is read and only written after you say yes,
+`blocked` is only named.
 
-- `list_settings`: in `query?` or `setting_id?`, `cursor?`. Out, per setting: id, title, what it does,
-  scope, type and range, value, default, and the agent's access. Blocked ones are neither listed nor
-  readable; a line says how many are hidden.
-- `set_setting`: in `setting_id`, and `value` or `reset: true`; for a project setting also `read_id` and
-  `request_id`, because that is an edit, and it follows Agent Edits too.
+- `list_settings`: in `query?`, `setting_id?`, `cursor?`. Without `setting_id`, each setting's id, name,
+  value and level; with it, also what it does, scope, accepted values, default and whether a value is
+  stored. `query`, `cursor` and the short form are the tool's own, over the list `listSettings` gives:
+  the list is short today, but extensions will add to it.
+- **Blocked settings are listed by name, with no value,** as `kinetic settings` does. An agent asked to
+  change one then knows that it exists and that only the user can, and says so, instead of searching or
+  trying another way. Hiding them protects nothing: the names are in the public docs.
+- `set_setting`: in `setting_id`, and `value` or `reset: true`. Out: the setting, its old and new value,
+  whether anything was written, whether it needs a restart, and a note on when it shows.
 
 ```json
 { "setting_id": "kinetic.editing.timeFormat", "value": "frames" }
 ```
 ```json
 { "setting": { "id": "kinetic.editing.timeFormat", "name": "Time Format" },
-  "old_value": "seconds", "new_value": "frames", "applies": "live" }
+  "old_value": "seconds", "new_value": "frames", "written": true, "restart": false }
 ```
+
+**What the built functions still need for this:**
+
+- **The old value.** `setSetting` returns only the new one. Item 11 to confirm promises the old one,
+  because Undo doesn't reach app settings. It must be the value the write itself replaced, read under the
+  same lock, not one read before it.
+- **An approval for one call** (section 4), and a way to learn whether a write would be refused anyway
+  before asking you. Today the Ask First answer comes before the value is checked.
+- **`read_id` and `request_id` for a project setting.** Such a write is an edit: it follows Agent Edits,
+  it must not replace a change the agent hasn't seen, and it belongs to its request in History. Today
+  `setSetting` passes on only the agent's name. **No setting is stored in project.json yet**, so this is
+  needed with the first one that is.
+- **No way around through `edit`.** Its `setProjectPref` operation doesn't look at the setting's own level
+  yet, nor does `kinetic apply`. The same rule must hold there.
 
 ## 6. Safe zones (#88)
 
@@ -628,9 +669,9 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 |---|---|
 | Tool shape (#210) | §2, §13 |
 | Techniques (#350) | §7, provisional format |
-| Agent permissions (#103) | §4. Two categories are built on a branch, the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
+| Agent permissions (#103) | §4. Two categories are built, in review; the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
 | Approvals as inline cards (#23) | **Not in v1:** a form in the AI client instead. §4 |
-| Settings tools (#104) | §5 |
+| Settings tools (#104) | §5. The functions are built, in review; §5 lists what the server still needs |
 | Feedback (#74) | §8, next release |
 | Safe-zone core (#88) | §6 |
 | Read ids (#399) | §3. **Stays possible** for a bare revision on the command line, and through the server after a restart without a usable id |

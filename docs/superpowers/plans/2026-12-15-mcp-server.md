@@ -1,6 +1,6 @@
 # MCP Server Implementation Plan (#400, #210)
 
-> **DO NOT START.** This plan waits for the owner to approve the spec. Tasks 1 and 2 (the Windows spike) may start then. From Task 3 on it also waits for #103 (agent access, branch `feat/agent-access`), #104 (settings tools) and the apply fix (branch `fix/apply-race`) to be merged.
+> **DO NOT START.** This plan waits for the owner to approve the spec. Tasks 1 and 2 (the Windows spike) may start then. From Task 3 on it also waits for #103 (agent access, branch `feat/agent-access`) and #104 (settings, branch `feat/cli-settings`) to be merged. Both are built and in review. The apply fix it builds on is merged (#405).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. Review depth follows each task's risk tier (CLAUDE.md, Plans).
 
@@ -12,7 +12,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-mcp-server-design.md`. Decision numbers (D1 to D12) and trials (T1 to T5) are the spec's.
 
-**Decisions and the tasks they change:** D1: 2, 6. D2: 5, 7, 8, 10. D3: 3, 7, 9. D4: 9. D5: 4, 10. D6: 11. D7: 6. D8: 8, 20. D9: 19. D10: 16. D11: 6. D12: 18, 19.
+**Decisions and the tasks they change:** D1: 2, 6. D2: 5, 7, 8, 10. D3: 3, 7, 9. D4: 9. D5: 4, 10. D6: 11, 13. D7: 6. D8: 8, 20. D9: 19. D10: 16. D11: 6. D12: 18, 19.
 
 ## Global Constraints
 
@@ -27,7 +27,7 @@
 ## Review Focus
 
 1. The user changes a value; the agent finds something else, then writes the first value: refused, never replaced (Task 9).
-2. An approved export is sent again, or with other arguments: never runs twice (Task 11).
+2. An approved export is sent again, or with other arguments: never runs twice (Task 11). An approval never reaches `kinetic settings` (Task 13).
 3. The client answers the form with nothing, a wrong type, a cancel, or too late: a no (Task 11).
 4. Two edits of one request arrive together: both land, in order, as one History entry by that agent (Tasks 4, 10).
 5. A path reaches outside through a link, `..` or another drive, or an export names an asset: refused (Tasks 6, 12).
@@ -69,7 +69,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Risk:** High. It decides which of the user's changes an agent may write over, and changes the stored ledger.
 
-**Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, `cli.ts`, `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`. Builds on `fix/apply-race`.
+**Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, `cli.ts`, `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`. Builds on #405.
 
 **Interfaces:** Produces `newReadId(revision): string` (`<revision>-<6 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
 
@@ -122,10 +122,10 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/server.ts`, `run-tool.ts`, `projects.ts`. Modify `cli-commands.ts`, `cli.ts`, `apps/desktop/package.json`; on Windows, what Task 2 decided. Test: `mcp-projects.test.ts`, `mcp-run-tool.test.ts` (unit), `mcp-server.test.ts` (integration).
 
-**Interfaces:** Produces `resolveProject(allowed, given?)` and `confine(root, path)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; `runTool(tool, rawInput, context)`; and `kinetic mcp --config <folder>`.
+**Interfaces:** Produces `fixFor(code, tool)`, the server's advice for a shared refusal; `resolveProject(allowed, given?)` and `confine(root, path)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; `runTool(tool, rawInput, context)`; and `kinetic mcp --config <folder>`.
 
 - [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included.
-- [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack.
+- [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack; **an access, settings or write refusal gets the server's own fix and argument names:** over every `agentAccess.*`, `setting.*` and `project.write.*` code, no text names a `kinetic` command, a `--` option or a field the tool doesn't have, and a code without a server fix fails the test.
 - [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current and an older client list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
 - [ ] **Step 4:** Implement with the SDK's stdio server, registering only from `listTools()`. Give the SDK a schema object that publishes the strict schema and passes the input through.
 - [ ] **Step 5:** Report the installed app's size before and after the dependency. Regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
@@ -196,7 +196,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
 
-- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision".
+- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision"; a `setProjectPref` call for a setting whose own level is `ask` or `blocked` is refused as `setSetting` refuses it, here and in `kinetic apply` (`kinetic apply` doesn't check it today).
 - [ ] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
 - [ ] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
 - [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
@@ -207,33 +207,46 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/approval.ts`. Modify `run-tool.ts`, the Settings descriptions in `app-settings.ts`, `docs/guide/settings.md`, `docs/guide/ax.md`. Test: `mcp-approval.test.ts` (unit and integration).
 
-**Interfaces:** Consumes `agentAccess`. Produces a prepared question `{ text, action, expires }` that the in-app card (#23) can show later.
+**Interfaces:** Consumes `agentAccess`. Produces a prepared question `{ text, action, expires }` that the in-app card (#23) can show later, and `Approval`, an object only this file can make: good for one call and one exact action. Task 13 hands it to `setSetting`.
 
-- [ ] **Step 1: Failing tests, the gate:** each level for each category; a client that declares no form gets `agentAccess.ask`; an unreadable choice gets `agentAccess.unreadable`; a row changed to Blocked while the form is open refuses; a dry run under Ask First is refused and gives no counts; an edit that would be refused anyway never asks.
+- [ ] **Step 1: Failing tests, the gate:** each level for each category; a client that declares no form gets `agentAccess.ask`; an unreadable choice gets `agentAccess.unreadable`, and so does one that must be made again after a repair, with no form shown; a row changed to Blocked while the form is open refuses; a dry run under Ask First is refused and gives no counts; an edit that would be refused anyway never asks.
 - [ ] **Step 2: Failing tests, one use:** Allow Once runs once; **the same approved export sent again asks again and writes nothing**, also when both copies arrive together, and after the first one failed; other arguments, a changed project, a changed signature, an expired state and one from before a restart ask again, as a refusal or a new form, never a protocol error.
 - [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form.
 - [ ] **Step 4:** Implement. Check the signed state in our own code, not through the SDK's hook. The key is made at start and never stored.
 - [ ] **Step 5:** Try it by hand in Claude Code: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
-- [ ] **Step 6:** Change the Settings wording to what Ask First now does. Run. Commit `feat(desktop): ask the user before an ask first action`.
+- [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
 
 ### Task 12: Files Outside the Project, and `export`
 
 **Risk:** High. It writes files, possibly over the user's own and outside the project.
 
-**Files:** Modify `apps/desktop/src/shared/agent-access.ts` and its strings, `cli.ts`, `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/export.ts`. Test: `agent-access.test.ts`, `mcp-export.test.ts`.
+**Files:** Modify `apps/desktop/src/shared/agent-access.ts` and its strings, `cli-commands.ts`, `cli.ts`, `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/export.ts`. Test: `agent-access.test.ts`, `cli-access.test.ts`, `mcp-export.test.ts`.
 
-- [ ] **Step 1: Failing tests, the category:** `kinetic.agents.outsideFiles` is Ask First by default and blocked to agents; a path outside by `..` or by link needs it; `kinetic export --as` needs it too, and an export without `--as` doesn't; one form covers both rows.
+**Interfaces:** A `CATEGORIES` entry names its own default (today the code gives every one Allowed). A command's `access` becomes a list, each with an optional condition on the parsed options (today it is one category). Produces one answer from several rows: Blocked, then unreadable, then Ask First, then Allowed.
+
+- [ ] **Step 1: Failing tests, the category:** `kinetic.agents.outsideFiles` is Ask First by default and blocked to agents, while the other two stay Allowed; a settings file from before it existed reads as Ask First, and after a repair it must be chosen again; with two rows the strictest answer wins, in either order; a command that declares two rows can't skip one; a path outside by `..` or by link needs it; `kinetic export --as` needs it too, and an export without `--as` doesn't; one form covers both rows.
 - [ ] **Step 2: Failing tests, the target:** a name that doesn't end in `.mp4` is refused with a valid one; **a video the project uses is refused even with `overwrite`**, also by another spelling or a link; another existing file is refused without `overwrite`, and with it too unless this server made it and nobody changed it since, with a free name suggested; after a restart its earlier videos are refused; cancelling or closing the input leaves no partial file; a clip that fails to draw is reported with the finished file.
 - [ ] **Step 3:** Implement over `exportMp4`. **Step 4:** Run. Commit the category and the tool apart: `feat(desktop): let the user decide about files outside the project`, `feat(desktop): let agents export through mcp`.
 
 ### Task 13: `list_settings` and `set_setting`
 
-**Risk:** Medium. It writes user settings, through checks #104 already tests.
+**Risk:** High. It lets a write through a gate that refuses it today, once, on the user's yes.
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/settings.ts`. Test: `mcp-settings.test.ts`.
+**Files:** Modify `apps/desktop/src/main/agent-settings.ts`, `cli-settings.ts` (prints the old value), `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/settings.ts`. Test: `agent-settings.test.ts`, `mcp-settings.test.ts`.
 
-- [ ] **Step 1: Failing tests:** a blocked setting is neither listed, readable nor writable, and the answer counts the hidden ones; every `kinetic.agents` setting is refused; an ask setting asks; a project setting is one undoable entry and follows Agent Edits; a refused value names what is accepted; the answers match `kinetic settings`.
-- [ ] **Step 2:** Implement over #104's functions. **Step 3:** Run the full check. Commit `feat(desktop): give agents the settings tools`.
+**Interfaces:** Consumes `Approval` (Task 11) and the record of what was seen (Task 9). `setSetting` and `resetSetting` also take `approval?`, `request?` and what `applyCalls` needs to check for unseen changes, and return `before: { value, stored }`. A new `checkSetting` says, without writing, whether the change would be refused, needs a yes, or may go ahead.
+
+- [ ] **Step 1: Failing tests, one approval:**
+  - with an approval, a setting whose level is `ask` is written once, and the same approval used again is refused
+  - one approval covers both a setting's own `ask` level and Agent Edits at Ask First; one for another setting or value covers neither
+  - Blocked and unreadable refuse even with an approval, also when the row changed while the form was open
+  - **the command line can't pass one:** `kinetic settings` has no option for it, and a check fails when a file outside `main/mcp/` makes or passes an `Approval`
+  - a bad value, an unknown setting and a busy file are refused without asking; without an approval the answers of `kinetic settings` are as before
+- [ ] **Step 2: Failing tests, the old value:** a set and a reset return the value they replaced; with another process writing just before, it is that process's value, read under the write lock; with nothing stored it is the default, marked as not stored.
+- [ ] **Step 3: Failing tests, project settings,** with a test setting, as no real one is kept in project.json yet: the write joins its request's entry in History; one that would replace a change the agent hasn't seen is refused and says to call `find`; without a `read_id` it is refused; a user setting needs neither id.
+- [ ] **Step 4: Failing tests, the tools:** a blocked setting is listed by name and level with no value, and reading it alone is refused; every `kinetic.agents` setting is refused; `query` matches id and name; the pages together give every setting once; the default list stays in budget with 200 settings; values and refusal codes match `kinetic settings`, and the fixes are the server's.
+- [ ] **Step 5:** Implement. The query and the pages belong to the tool; the rest to `agent-settings.ts`. The wrapper doesn't ask the gate for `set_setting`.
+- [ ] **Step 6:** Run the full check. Commit the functions and the tools apart: `feat(desktop): let one approval write one setting`, `feat(desktop): give agents the settings tools`.
 
 ## Step 5: Seeing
 
