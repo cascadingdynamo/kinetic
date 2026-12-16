@@ -76,6 +76,8 @@ export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
       component table for operations). */
   | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
+  /** The component file whose own code runs next; none: they have all run. */
+  | { type: "loading"; file?: string }
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
@@ -100,7 +102,7 @@ export interface JobLimits {
   frameTimeoutMs: number;
   /** Longest time any other phase (loading, encoding, finishing the file) may go without progress. */
   stallTimeoutMs: number;
-  /** Clips disabled by the watchdog earlier, while their code is unchanged. */
+  /** Clips disabled by the watchdog earlier, while the code and project.json are unchanged. */
   skip: string[];
 }
 export type HostJob =
@@ -115,7 +117,8 @@ export type HostReply =
   | { type: "ready" }
   /** Sent about every second by the host page's own main thread (main's liveness check). */
   | { type: "heartbeat" }
-  /** The watchdog disabled this clip; main remembers it until the component code changes. */
+  /** The watchdog disabled this clip; main remembers it until the component code or
+      project.json changes. */
   | { type: "skipped"; jobId: number; clipId: string }
   /** `components`: as the worker described them; main publishes its component table from it. */
   | {
@@ -134,7 +137,8 @@ export type HostReply =
     }
   | { type: "progress"; jobId: number; done: number; total: number }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
-  | { type: "fatal"; jobId: number; message: string; blocked?: boolean };
+  /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
+  | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";
@@ -150,7 +154,7 @@ export function watchdogMessage(ms: number): string {
   return `draw() took longer than ${ms} ms and was stopped`;
 }
 
-/** Message text for a clip that stays disabled after an earlier watchdog stop. */
-export function disabledMessage(ms: number): string {
-  return `draw() was disabled after taking longer than ${ms} ms; it runs again when its code changes`;
+/** Message text for a clip that stays disabled after an earlier watchdog stop, `until` then. */
+export function disabledMessage(ms: number, until = "its code changes"): string {
+  return `draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
 }
