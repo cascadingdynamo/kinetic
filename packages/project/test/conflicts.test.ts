@@ -218,6 +218,55 @@ describe("followMoves", () => {
     expect(conflictRefusal(changed, planned, now, REV)).toBeNull();
   });
 
+  const move = (from: number): OperationCall => ({
+    type: "moveClip",
+    payload: { clip: "title", from },
+  });
+  const key20: OperationCall = {
+    type: "setKeyframe",
+    payload: { clip: "title", path: ["props", "size"], frame: 20, value: 70 },
+  };
+  const movedBy = (changed: Touched[]) => followMoves([key20], changed)?.moved.get("title");
+
+  it("a user move before and after a request write is followed once (review fix)", () => {
+    const base = exampleProject();
+    const n1 = run(base, [move(20)]);
+    const last = run(n1, [
+      { type: "setProp", payload: { clip: "title", path: ["props", "text"], value: "A" } },
+    ]);
+    const now = run(last, [move(30)]);
+    const changed = changedSince(base, now, { touched: touchedValues(n1, last), last });
+    expect(movedBy(changed)).toBe(30);
+    expect(followMoves([key20], changed)?.calls[0]?.payload).toMatchObject({ frame: 50 });
+  });
+
+  it("the request's own moves are never followed, however many (review fix)", () => {
+    const base = exampleProject();
+    const l1 = run(base, [move(20)]);
+    const l2 = run(l1, [move(30)]);
+    const own = nextOwn(touchedValues(base, l1), l1, l1, touchedValues(l1, l2));
+    expect(movedBy(changedSince(base, l2, { touched: own, last: l2 }))).toBeUndefined();
+  });
+
+  it("a user move after the request's own move follows only the user's (review fix)", () => {
+    const base = exampleProject();
+    const last = run(base, [move(20)]);
+    const now = run(last, [move(30)]);
+    const changed = changedSince(base, now, { touched: touchedValues(base, last), last });
+    expect(movedBy(changed)).toBe(10);
+  });
+
+  it("the request's own move stays its own after a user move of the same size (review fix)", () => {
+    const base = exampleProject();
+    const l1 = run(base, [move(15)]);
+    const n2 = run(l1, [move(30)]);
+    const l2 = run(n2, [
+      { type: "setProp", payload: { clip: "title", path: ["props", "text"], value: "A" } },
+    ]);
+    const own = nextOwn(touchedValues(base, l1), l1, n2, touchedValues(n2, l2));
+    expect(movedBy(changedSince(base, l2, { touched: own, last: l2 }))).toBe(15);
+  });
+
   it("a call that can't follow is null; moves of clips the calls don't name aren't listed", () => {
     const base = exampleProject();
     const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);

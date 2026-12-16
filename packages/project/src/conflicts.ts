@@ -13,6 +13,7 @@ import {
   clashing,
   isShiftMarker,
   MAX_TOUCHED,
+  SHIFT,
   shiftsOf,
   type Touched,
   touchedValues,
@@ -73,9 +74,15 @@ export function changedSince(
     const last = upgraded(own.last);
     if (last === null) return [{ path: [] }];
     const key = (t: Touched) => JSON.stringify(t);
-    out = all.filter((t) => !isValue(t) || !covered(t, own.touched));
+    out = all.filter((t) => !isShiftMarker(t) && (!isValue(t) || !covered(t, own.touched)));
     const seen = new Set(out.map(key));
-    for (const t of allTouched(last, now)) if (!seen.has(key(t))) out.push(t);
+    for (const t of allTouched(last, now)) if (!isShiftMarker(t) && !seen.has(key(t))) out.push(t);
+    // moves once per clip: base to now, less the request's own (markers of two diffs would add up)
+    const mine = shiftsOf(own.touched);
+    for (const [clip, d] of shiftsOf(all)) {
+      const left = d - (mine.get(clip) ?? 0);
+      if (left !== 0) out.push({ clip, path: [SHIFT, String(left)] });
+    }
   }
   return out.filter((t) => !isShiftMarker(t)).length > MAX_TOUCHED ? [{ path: [] }] : out;
 }
@@ -94,7 +101,10 @@ export function nextOwn(
 ): Touched[] {
   const was = upgraded(last);
   const since = was === null ? [{ path: [] }] : allTouched(was, now);
-  return [...own.filter((o) => !touchesOverlap([o], since)), ...planned];
+  // shortcut: a coarse own value (a clip the request added) is dropped whole when anyone changes
+  // inside it, so its later writes there are refused until a read; keep the rest if that bites.
+  // a move the request made stays its own: `changedSince` takes it off the clip's moves since base
+  return [...own.filter((o) => isShiftMarker(o) || !touchesOverlap([o], since)), ...planned];
 }
 
 /** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
