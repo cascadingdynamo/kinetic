@@ -10,7 +10,9 @@ import {
   projectLength,
 } from "@kinetic/engine";
 import {
+  CURRENT_SCHEMA_VERSION,
   isRefusal,
+  migrate,
   type Project,
   type Refusal,
   type Touched,
@@ -21,8 +23,17 @@ import type { ComponentInfo } from "../../../worker/describe-components.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER } from "../budgets.js";
-import { cut, ITEM_KINDS, type Item, type ItemKind, itemsOf, resolveItem } from "../items.js";
+import {
+  cut,
+  ITEM_KINDS,
+  type Item,
+  type ItemKind,
+  itemsOf,
+  type Obj,
+  resolveItem,
+} from "../items.js";
 import { type Page, pagesOf } from "../pages.js";
+import { readerOf, type Told } from "../shown.js";
 import { defineTool, type ToolContext } from "../tool.js";
 
 const input = z.strictObject({
@@ -149,15 +160,22 @@ const output = z.strictObject({
     )
     .optional(),
   more: z
-    .strictObject({ items_left: z.int(), pages_left: z.int(), cursor: z.string(), how: z.string() })
+    .strictObject({
+      items_left: z.int(),
+      pages_left: z.int(),
+      cursor: z.string(),
+      rest_follows: z.literal(true).optional(),
+      how: z.string(),
+    })
     .optional(),
 });
 
 /** One page of a find, with what the record of reads needs. */
 export interface FoundPage {
   answer: z.output<typeof output>;
-  /** The project's values this page showed whole, named as the conflict rule names them. One that
-      came in parts is on the page with its last part. */
+  /** The project's values this page showed whole beside those of the pages before it
+      (`readerOf`), named as the conflict rule names them. One that came in parts is on the page
+      with its last part. */
   shown: Touched[];
   /** The read this page goes on from: the page before it, or the `read_id` it was given. */
   continues: string | null;
@@ -165,13 +183,14 @@ export interface FoundPage {
   bytes: Buffer;
 }
 
-/** A find with more than one page, kept for its next ones. */
+/** A find with more than one page, kept for its next ones: each by a cursor of its own, which only
+    the page before it gives, so whoever has a page has had all before it. */
 interface Kept {
   given: Input;
-  pages: FoundPage[];
+  pages: Map<string, FoundPage>;
 }
 const KEPT_FINDS = 8;
-const kept = new Map<string, Kept>();
+let kept: Kept[] = [];
 
 type Refused = Refusal & { fix?: string };
 
@@ -180,9 +199,8 @@ async function nextPage(
   { cursor, read_id: _, ...again }: Input,
   context: Pick<ToolContext, "project">,
 ): Promise<FoundPage | Refused> {
-  const [, id = "", n = ""] = /^cur_([0-9a-f]+)_(\d+)$/.exec(cursor ?? "") ?? [];
-  const find = kept.get(id);
-  const page = find?.pages[Number(n)];
+  const find = kept.find((k) => k.pages.has(cursor ?? ""));
+  const page = find?.pages.get(cursor ?? "");
   if (!find || !page)
     return {
       code: "find.cursorGone",
@@ -285,7 +303,8 @@ export async function findPage(
       ? { project: null, problems: loaded.problems }
       : validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
   const { project } = read;
-  if (project === null || loaded.bytes === null) {
+  const doc = currentForm(loaded.json);
+  if (project === null || doc === null || loaded.bytes === null) {
     const why = read.problems.find((p) => p.severity === "error")?.message ?? "it has another form";
     return {
       code: "project.unreadable",
@@ -298,15 +317,27 @@ export async function findPage(
   const detailed = given.response_format === "detailed";
   const needed = kinds.includes("component") || (detailed && kinds.includes("clip"));
   const components = needed ? await componentsOf(loaded, context) : undefined;
-  const items = narrowed(itemsOf(project, components ?? {}), given, kinds);
+  // from the file itself: loading drops a prop called `__proto__`
+  const items = narrowed(itemsOf(doc as unknown as Project, components ?? {}), given, kinds);
   if (isRefusal(items)) return items;
-  return keep(given, project, loaded.bytes, components, items);
+  return keep(given, project, doc, loaded.bytes, components, items);
 }
+
+/** project.json's JSON in the current format, or null when it can't be upgraded. */
+function currentForm(json: unknown): Obj | null {
+  const version = (json as Obj | null)?.schemaVersion;
+  if (version === CURRENT_SCHEMA_VERSION) return json as Obj;
+  const m = migrate(json);
+  return "problem" in m ? null : (m.json as Obj);
+}
+
+const newCursor = () => `cur_${crypto.randomUUID().replaceAll("-", "")}`;
 
 /** Makes every page of one find, keeps those to come and gives the first. */
 function keep(
   given: Input,
   project: Project,
+  doc: Obj,
   bytes: Buffer,
   components: Record<string, ComponentInfo> | null | undefined,
   items: readonly Item[],
@@ -314,7 +345,6 @@ function keep(
   const { settings, tracks, assets } = project;
   const { width, height, fps, background, durationFrames } = settings;
   const length = projectLength(project);
-  const id = crypto.randomUUID().slice(0, 8);
   const readId = () => `rd_${revisionOf(bytes)}_${crypto.randomUUID().slice(0, 8)}`;
   const notes = [
     ...(components === null
@@ -345,8 +375,7 @@ function keep(
   const answer = (
     page: Page,
     read_id: string,
-    next: number | null,
-    total: number,
+    next: { cursor: string; pages: number } | null,
   ): FoundPage["answer"] => ({
     read_id,
     ...head,
@@ -357,41 +386,40 @@ function keep(
       : {
           more: {
             items_left: page.left,
-            pages_left: total - next,
-            cursor: `cur_${id}_${next}`,
-            how: `${page.goesOn === undefined ? "" : `The rest of "${cut(page.goesOn, 60)}" follows. `}Call find with only this cursor for the next page${narrowing(given)}.`,
+            pages_left: next.pages,
+            cursor: next.cursor,
+            ...(page.goesOn ? { rest_follows: true as const } : {}),
+            how: `${page.goesOn ? "More values of the last item follow. " : ""}Call find with only this cursor for the next page${narrowing(given)}.`,
           },
         }),
   });
   const detailed = given.response_format === "detailed";
-  const none: Page = { items: [], rest: [], shown: [], left: items.length };
+  const none: Page = { items: [], rest: [], left: items.length };
   // with the longest `more` a page can have
   const around = JSON.stringify({
-    ...answer({ ...none, goesOn: "x".repeat(60) }, readId(), 1_000_000, 2_000_000),
+    ...answer({ ...none, goesOn: true }, readId(), { cursor: newCursor(), pages: 1_000_000 }),
     rest: [],
   }).length;
   const pages = pagesOf(items, MAX_ANSWER[detailed ? "detailed" : "concise"] - around, detailed);
-  const seen: Touched[] = Object.keys({ width, height, fps, background, durationFrames }).map(
-    (name) => ({ path: ["settings", name] }),
-  );
+  const read = readerOf(doc, detailed);
   let continues = given.read_id || null;
-  const found = pages.map((page, n): FoundPage => {
+  let cursor = "";
+  const found = new Map<string, FoundPage>();
+  pages.forEach((page, n) => {
     const read_id = readId();
-    const next = n + 1 < pages.length ? n + 1 : null;
-    const one = {
-      answer: answer(page, read_id, next, pages.length),
-      shown: [...seen, ...page.shown],
-      continues,
-      bytes,
-    };
+    const left = pages.length - n - 1;
+    const next = left > 0 ? { cursor: newCursor(), pages: left } : null;
+    // as the agent gets it: the schema may drop what it doesn't know
+    const sent = output.parse(answer(page, read_id, next));
+    const shown = read(JSON.parse(JSON.stringify(sent)) as Told);
+    found.set(cursor, { answer: sent, shown, continues, bytes });
     continues = read_id;
-    return one;
+    cursor = next?.cursor ?? "";
   });
-  if (found.length > 1) {
-    kept.set(id, { given, pages: found });
-    for (const old of [...kept.keys()].slice(0, -KEPT_FINDS)) kept.delete(old);
-  }
-  return found[0] as FoundPage;
+  const first = found.get("") as FoundPage;
+  found.delete("");
+  if (found.size > 0) kept = [...kept, { given, pages: found }].slice(-KEPT_FINDS);
+  return first;
 }
 
 export const find = defineTool({
@@ -411,8 +439,8 @@ export const find = defineTool({
     "How to read the answer:",
     "- Time is whole frames. A clip is on screen from `from_frame` to `to_frame`, both included, so its duration is to_frame - from_frame + 1. `where` says the same in minutes and seconds.",
     "- Tracks come in drawing order: a later one covers an earlier one. Each says how many clips it has. Clips come track by track, in project order. `locked`, `hidden`, `muted` and `enabled` are there only when they differ from usual.",
-    "- A prop that moves has `keys`: each has the `value` at `at_frame` and the `easing` with which it moves to the next key.",
-    '- `more` is there when the answer has another page: `items_left` says how many items are still to come, `pages_left` how many pages. Call find with its `cursor` for the next one. An item with `rest_follows` has values that are too long to show beside it: they come in `rest` on the next pages, in parts until `last`. Join the `text` of the parts as they are. A name that ends in "…" is cut short; detailed has it whole, in `other`.',
+    "- A prop that moves has `keys`: each has the `value` at `at_frame` and the `easing` with which it moves to the next key (none: linear).",
+    '- `more` is there when the answer has another page: `items_left` says how many items are still to come, `pages_left` how many pages. Call find with its `cursor` for the next one. An item with `rest_follows` has values that are too long to show beside it: they come in `rest` on the next pages, in parts until `last`. Join the `text` of the parts as they are; `modifiers`, `#order` is the order of modifiers that came apart. A name that ends in "…" is cut short; detailed has it whole, in `other`.',
     "- `read_id` stands for what you have now seen. Give your newest one to the next find.",
   ].join("\n"),
   input,

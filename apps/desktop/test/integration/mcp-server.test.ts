@@ -174,6 +174,15 @@ describe("kinetic mcp", () => {
     expect(server.stderr).toMatch(/mcp: the server ended: .*maximum size/);
   });
 
+  it("ends well after a line that is no message, once the client closes", async () => {
+    const server = await place.serve();
+    await server.hello();
+    server.child.stdin?.write("no message\n");
+    const echo = await server.call("echo", { text: "still here" });
+    expect(textOf(echo)).toContain("still here");
+    expect(await server.end(), server.stderr).toBe(0);
+  });
+
   it("gives an answer that is on its way whole before it ends", async () => {
     const server = await place.serve();
     await server.hello();
@@ -185,6 +194,10 @@ describe("kinetic mcp", () => {
     await server.until(() => server.stderr.includes("call under way"));
     server.child.stdin?.end();
     await server.until(() => server.stderr.includes("call stopped"));
+    // in the time another one starts and ends, a server that didn't wait for its client is gone
+    const other = await place.serve();
+    await other.hello();
+    expect(await other.end()).toBe(0);
     server.child.stdout?.resume();
     expect((await server.closed)[0]).toBe(0);
     const said = server.lines().find((m) => m.id === 98)?.result?.structuredContent;

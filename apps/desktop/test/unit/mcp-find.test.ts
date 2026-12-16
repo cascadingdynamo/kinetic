@@ -217,6 +217,18 @@ describe("pages", () => {
     expect(names(await page({ kind: "clip" }))).toEqual(["only"]);
   });
 
+  it("are reached only one after another: no cursor tells another page's", async () => {
+    writeManyClips(dir);
+    const cursors = (await pages({ kind: "clip" })).flatMap((p) => p.answer.more?.cursor ?? []);
+    expect(cursors.length).toBeGreaterThan(2);
+    expect(new Set(cursors).size).toBe(cursors.length);
+    for (const cursor of cursors) {
+      expect(cursor).toMatch(/^cur_[0-9a-f]{32}$/);
+      const other = cursor.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
+      expect(await refused({ cursor: other })).toMatchObject({ code: "find.cursorGone" });
+    }
+  });
+
   it("refuse a cursor that isn't kept, and other arguments beside one", async () => {
     writeManyClips(dir);
     const { answer } = await page({ kind: "clip" });
@@ -374,7 +386,7 @@ describe("detailed", () => {
           size: {
             keys: [
               { id: "k1", at_frame: 30, value: 80, easing: "easeOutQuad" },
-              { id: "k2", at_frame: 42, value: 120, easing: "linear" },
+              { id: "k2", at_frame: 42, value: 120 },
               { id: "k3", at_frame: 50, value: 90 },
             ],
           },
@@ -423,7 +435,7 @@ describe("detailed", () => {
     // an agent isn't left to think that no item left means nothing left
     all.slice(0, -1).forEach((p, i) => {
       expect(p.answer.more).toMatchObject({ items_left: 0, pages_left: all.length - i - 1 });
-      expect(p.answer.more?.how).toContain('The rest of "a" follows');
+      expect(p.answer.more?.rest_follows).toBe(true);
     });
     const value = { clip: "a", path: ["props", "text"] };
     const last = all.findIndex((p) => p.answer.rest?.some((r) => r.last));
@@ -456,7 +468,7 @@ describe("detailed", () => {
     for (const p of all) expect(sizeOf(p)).toBeLessThanOrEqual(MAX_ANSWER.detailed);
     const size = JSON.parse(whole(all, "size"));
     expect(size.keys).toHaveLength(3000);
-    expect(size.keys[7]).toEqual({ id: "k7", at_frame: 7, value: 7, easing: "linear" });
+    expect(size.keys[7]).toEqual({ id: "k7", at_frame: 7, value: 7 });
     const [first] = items(all) as { props: object }[];
     const later = rest(all).filter((r) => "value" in r);
     expect(Object.keys(first?.props ?? {}).length + later.length).toBe(900);
