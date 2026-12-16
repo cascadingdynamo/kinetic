@@ -215,7 +215,7 @@ describe("kinetic mcp", () => {
       expect(place.size()).toBe(200 + i);
     }
     const odd = textOf(await resize({ toString: 1, valueOf: 1 }, 1));
-    expect(odd).toContain("arguments.badValue");
+    expect(odd).toContain("arguments.wrongType");
     expect(odd).toContain("project");
   });
 
