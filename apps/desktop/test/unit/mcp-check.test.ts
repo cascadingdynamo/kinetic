@@ -27,11 +27,11 @@ const failure = (frame: number, message = "values is empty") => ({
   message,
 });
 const host = {
-  inspect: vi.fn(async (_: unknown, __?: AbortSignal) => ({
+  inspect: vi.fn(async (_: unknown, __?: AbortSignal, ___?: { loadTimeoutMs?: number }) => ({
     problems: [] as Problem[],
     components: {},
   })),
-  renderFrame: vi.fn(async (_: unknown, frame: number, __?: AbortSignal) => ({
+  renderFrame: vi.fn(async (_: unknown, frame: number, __?: AbortSignal, ___?: object) => ({
     png: new Uint8Array(),
     problems: [],
     clipErrors: [10, 11, 12].includes(frame) ? [failure(frame)] : [],
@@ -277,6 +277,46 @@ describe("with a range", () => {
     const answer = await told({ from_frame: 3 });
     expect(answer).toMatchObject({ drawn_frames: 4, next_from_frame: 7 });
     expect(answer.note).toMatch(/Frames 3 to 6 were drawn.*not frame 7 to 29/);
+  });
+
+  it("draws one frame however long the loading took", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    host.inspect.mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + MAX_DRAW_MS + 1);
+      return { problems: [], components: {} };
+    });
+    const answer = await told({ from_frame: 3 });
+    expect(answer).toMatchObject({ ok: true, drawn_frames: 1, next_from_frame: 4 });
+  });
+
+  it("says so when only the last frame wasn't drawn", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    host.renderFrame.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + MAX_DRAW_MS / 2);
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    });
+    const answer = await told({ from_frame: 0, to_frame: 2 });
+    expect(answer).toMatchObject({ drawn_frames: 2, next_from_frame: 2 });
+    expect(answer.note).toMatch(/not frame 2 to 2/);
+  });
+
+  it("gives each component file less time to load than a render or an export does", async () => {
+    await told({ from_frame: 0, to_frame: 0 });
+    const limit = { loadTimeoutMs: 10_000 };
+    expect(host.inspect.mock.calls[0]?.[2]).toEqual(limit);
+    expect(host.renderFrame.mock.calls[0]?.[3]).toEqual(limit);
+  });
+
+  it("says whose message a fault has when it differs on each frame", async () => {
+    host.renderFrame.mockImplementation(async (_, frame) => ({
+      png: new Uint8Array(),
+      problems: [],
+      clipErrors: [failure(frame, `no value at ${frame}`)],
+      bounds: {},
+    }));
+    const { problems } = await told({ from_frame: 4, to_frame: 6 });
+    expect(problems).toMatchObject([{ message: "no value at 4", at_frame: 4, failed_frames: 3 }]);
+    expect(check.description).toMatch(/`message` is from the first of them/);
   });
 
   it("stops when the call is stopped", async () => {

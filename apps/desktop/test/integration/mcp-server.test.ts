@@ -146,7 +146,7 @@ describe("kinetic mcp", () => {
       {
         code: "component-build",
         file: "components/Bars.ts",
-        message: expect.stringMatching(/doesn't finish loading/),
+        message: expect.stringMatching(/^components\/Bars\.ts didn't finish loading in 10 s:/),
       },
     ]);
   });

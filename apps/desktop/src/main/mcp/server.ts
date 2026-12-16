@@ -133,8 +133,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             renderer: async () => {
               const host = await o.renderHost();
               return {
-                inspect: (p, stop) => host.inspect(p, stop),
-                renderFrame: (p, frame, stop) => host.renderFrame(p, frame, stop),
+                inspect: (...given) => host.inspect(...given),
+                renderFrame: (...given) => host.renderFrame(...given),
                 componentTable: (dir) => host.componentTable(dir),
               };
             },

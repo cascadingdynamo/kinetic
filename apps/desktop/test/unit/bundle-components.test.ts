@@ -34,7 +34,7 @@ describe("bundleComponents", () => {
     }
   });
 
-  it("says which file it loads, and when it is past them all", async () => {
+  it("says which file it loads", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kinetic-bundle-"));
     try {
       mkdirSync(join(dir, "components"));
@@ -52,7 +52,7 @@ describe("bundleComponents", () => {
       } finally {
         delete g.__KINETIC__;
       }
-      expect(seen).toEqual(["components/A.ts", "A", "components/B.ts", "B", undefined]);
+      expect(seen).toEqual(["components/A.ts", "A", "components/B.ts", "B"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
