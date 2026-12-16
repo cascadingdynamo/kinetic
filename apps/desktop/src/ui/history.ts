@@ -8,12 +8,14 @@
  *
  * **Two tracks** (owner, 2026-12-03). Your changes and the extension actions you start are on the
  * `you` track (Ctrl+Z, Ctrl+Shift+Z); agents' changes and edits by other programs on `others`
- * (`history.undoOthers`, `history.redoOthers`). Undo runs an entry's undo calls on the document as
- * it is now, value by value, so the other track's later changes to other values stay; main writes
- * it byte for byte while project.json is still as that entry left it. When a later entry on the
- * other track touched one of the same values, Undo asks (`setConflictChooser`): undo both, the
- * later one first, as one write, or leave it. Redo runs the undo's own undo calls, so it never
- * makes new ids; a value the other track changed since the undo refuses the redo with a toast.
+ * (`history.undoOthers`, `history.redoOthers`); Undo Agent Change takes an agent's whole request
+ * back (`requestGroups`) and Redo Agent Change puts it back whole (`redoGroup`). Undo runs an
+ * entry's undo calls on the document as it is now, value by value, so the other track's later
+ * changes to other values stay; main writes it byte for byte while project.json is still as that
+ * entry left it. When a later entry on the other track touched one of the same values, Undo asks
+ * (`setConflictChooser`): undo both, the later one first, as one write, or leave it. Redo runs
+ * the undo's own undo calls, so it never makes new ids; a value the other track changed since the
+ * undo refuses the redo with a toast.
  * A later whole-clip move on the other track is not asked about (owner, #282): the undo or redo
  * follows it, its calls moved by the same frames (`rebaseCalls`), so the clip stays where it was
  * moved; a call that can't follow (it takes the clip out, a whole document) still asks. Undos and
@@ -171,6 +173,8 @@ export interface Entry {
   labelText?: string;
   /** An agent's own words for its change (a `kinetic apply` batch's label), shown as written. */
   title?: string;
+  /** The agent's request it belongs to (`kinetic apply --request`): `requestGroups`. */
+  request?: string;
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
       document from before back whole. */
   saved?: true;
@@ -912,6 +916,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
       inverse: c.inverse,
       by: c.by ?? "outside",
       ...(c.label ? { title: c.label } : {}),
+      ...(c.request ? { request: c.request } : {}),
       saved: true,
       track: "others",
       target: "project",
@@ -3082,9 +3087,54 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (target && target.entry === undefined && !target.kept) return;
     if (!(await saveUnsaved(mine, { say: true, ask: true })) || mine !== era) return;
-    const top = undoStack(track).at(-1);
-    if (top && (!target || top.id === target.entry)) await undoChosen(track, [top], mine);
+    const chosen = undoTop(track);
+    const top = chosen.at(-1);
+    if (top && (!target || top.id === target.entry)) await undoChosen(track, chosen, mine);
   });
+}
+
+/** What Undo of `track` takes back: its newest done entry; Undo Agent Change, the newest
+    request's done steps on the top of the stack, as `undoTo` its first step would (#289). */
+function undoTop(track: Track): Entry[] {
+  const stack = undoStack(track);
+  const top = stack.at(-1);
+  if (track !== "others" || !top) return stack.slice(-1);
+  const steps = requestGroups(entries).find((g) => g.steps.includes(top))?.steps ?? [top];
+  let from = stack.length - 1;
+  while (from > 0 && steps.includes(stack[from - 1] as Entry)) from--;
+  return stack.slice(from);
+}
+
+/** One agent request's entries on the History (#289): `steps` in write order. */
+export interface RequestGroup {
+  by: ChangeBy;
+  /** Absent: an entry without a request, a group of one. */
+  request?: string;
+  steps: Entry[];
+}
+
+/**
+ * The others track's entries of `entries` (in write order) as request groups: a maximal run of
+ * one agent's entries with the same request. Your own entries may sit between its steps; another
+ * agent's or another program's entry ends the run, done, undone or stale. The one rule the
+ * History, Undo and Redo read, each over the whole History list (`historyEntries()`), so they
+ * group alike.
+ */
+export function requestGroups(entries: readonly Entry[]): RequestGroup[] {
+  const groups: RequestGroup[] = [];
+  for (const e of entries) {
+    if (e.track !== "others") continue;
+    const last = groups.at(-1);
+    if (e.request !== undefined && last?.request === e.request && last.by === e.by)
+      last.steps.push(e);
+    else
+      groups.push({
+        by: e.by,
+        ...(e.request !== undefined ? { request: e.request } : {}),
+        steps: [e],
+      });
+  }
+  return groups;
 }
 
 /** The entries `undoTo(entryId)` would take back of its own track (it and the track's later done
@@ -3375,8 +3425,71 @@ export function redo(track: Track = "you"): Promise<void> {
     if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
     const e = redoStack(track).at(-1);
     if (!e || mine !== era) return;
-    await redoOne(e, mine);
+    // Redo Agent Change puts the request Undo Agent Change took back again whole
+    const group =
+      track === "others" ? requestGroups(entries).find((g) => g.steps.includes(e)) : undefined;
+    if (group && group.steps.length > 1) await redoGroup(group, mine);
+    else await redoOne(e, mine);
   });
+}
+
+/**
+ * Redoes the undone steps of `group` (its track's next Redo and the ones undone with it), oldest
+ * first, as one write: each on `redoOne`'s checks, meeting the steps redone before it in this
+ * write (`laterOf`'s extra). One step refused refuses the whole redo, with Redo's toast; nothing
+ * is written. Resolves whether it was written.
+ */
+async function redoGroup(group: RequestGroup, mine: number): Promise<boolean> {
+  // the group's steps on the top of the redo stack, the next Redo (its oldest undone) first
+  const stack = redoStack("others");
+  const order: Entry[] = [];
+  for (let i = stack.length - 1; i >= 0 && group.steps.includes(stack[i] as Entry); i--)
+    order.push(stack[i] as Entry);
+  if (order.length < 2) return order[0] ? redoOne(order[0], mine) : false;
+  if (order.some((e) => documentOf.get(e) !== activeDocument)) {
+    askedIn(() => useStore.getState().toast(t("history.snapshot.different"), "bad"));
+    return false;
+  }
+  const calls: OperationCall[][] = [];
+  const planned: Step[] = [];
+  let doc = top();
+  for (const [i, e] of order.entries()) {
+    const view = laterOf(e, planned);
+    const since = view.find((l) => clashes(prep(e), l));
+    if (since) {
+      redoRefused(e, since);
+      return false;
+    }
+    const own = followCalls(e, view) ?? e.inverse;
+    const after = tryOn(doc, own);
+    if (!after && !sameCalls(own, e.inverse)) {
+      const by = followed(e, view)[0];
+      if (by) {
+        redoRefused(e, by);
+        return false;
+      }
+    }
+    planned.push({ ...plannedStep(e, i, doc, after), kind: "redo" });
+    calls.push(own);
+    doc = after;
+  }
+  const w = await write(calls.flat(), { by: group.by, step: "redo" }, mine);
+  if (!w || "kept" in w || mine !== era) return false;
+  // the answer's undo calls are in reverse: the first step's come last
+  let at = w.inverse.length;
+  const first = nextPlace();
+  order.forEach((e, i) => {
+    const n = calls[i]?.length ?? 0;
+    e.inverse = w.inverse.slice(at - n, at);
+    at -= n;
+    delete e.exact;
+    delete e.undoneSeq;
+    e.seq = clock;
+    e.pos = [clock, first + i];
+    addStep({ ...(planned[i] as Step), at: e.pos, state: stateOf(e) });
+  });
+  changed();
+  return true;
 }
 
 /** Makes `e` (its track's newest undone entry) again; resolves whether it was written. */

@@ -9,6 +9,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  baseUnknownRefusal,
+  changedSince,
+  conflictRefusal,
+  exampleProject,
   getOperation,
   type Operation,
   publicOperationTypes,
@@ -57,6 +61,35 @@ describe("refusalLint: a field", () => {
     expect(refusalLint({ ...r, field: "from" }, ["clip", "edge", "frame"]).hard).toEqual([
       'its field "from" is not a member of the payload',
     ]);
+  });
+});
+
+describe("the conflict refusal passes the lint", () => {
+  it("conflict.baseUnknown", () => {
+    const r = baseUnknownRefusal("fedcba9876543210", "0123456789abcdef");
+    expect(r).toMatchObject({ code: "conflict.baseUnknown", revision: "0123456789abcdef" });
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("conflict.baseUnknown for a request, its id cut", () => {
+    const r = baseUnknownRefusal("", "0123456789abcdef", "r".repeat(64));
+    expect(r).toMatchObject({ code: "conflict.baseUnknown", revision: "0123456789abcdef" });
+    expect(r.message).not.toContain("r".repeat(21));
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("conflict.changedSince, one value and several, a gone clip", () => {
+    const base = exampleProject();
+    const now = structuredClone(base) as { tracks: { clips: { props: object }[] }[] };
+    const title = now.tracks[1]?.clips[0] as { props: Record<string, unknown> };
+    title.props.text = "x".repeat(300);
+    const gone = { ...base, tracks: [] };
+    const planned = [{ clip: "title", path: [] }];
+    for (const doc of [now, gone]) {
+      const r = conflictRefusal(changedSince(base, doc), planned, doc, "0123456789abcdef");
+      expect(r?.code).toBe("conflict.changedSince");
+      if (r) expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+    }
   });
 });
 

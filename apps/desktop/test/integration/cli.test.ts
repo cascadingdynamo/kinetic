@@ -18,14 +18,15 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
+import { revisionOf } from "../../src/main/revisions.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
-/** Read-only commands (validate, inspect, export) read the example as it ships; a write gets a
-    copy (`copyExample`). */
+/** Read-only commands (validate, export) read the example as it ships; a write, and inspect
+    (it keeps the revision it read in `.kinetic`), gets a copy (`copyExample`). */
 const example = EXAMPLE_SOURCE;
 const fixtures = join(here, "..", "fixtures");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
@@ -251,7 +252,8 @@ describe("validate", () => {
 
 describe("inspect", () => {
   it("summarizes clips and every component's props", async () => {
-    const r = await cli("inspect", example, "--json");
+    const copy = copyExample(join(tmpRoot, "inspect-example"));
+    const r = await cli("inspect", copy, "--json");
     expect(r.code, r.stderr).toBe(0);
     const out = json(r) as {
       ok: boolean;
@@ -286,6 +288,13 @@ describe("inspect", () => {
       expect(slam[k]?.kind, k).toBe("select");
     expect(out.components.BarChart?.props.growEasing?.kind).toBe("select");
     expect(out.components.Text?.source).toBe("builtin");
+    // the revision it read, kept for a later write to be checked against (#248)
+    const bytes = readFileSync(join(copy, "project.json"));
+    const revision = (out as unknown as { revision: string }).revision;
+    expect(revision).toBe(revisionOf(bytes));
+    expect(readFileSync(join(copy, ".kinetic", "revisions", `${revision}.json`))).toEqual(bytes);
+    const text = await cli("inspect", copy);
+    expect(text.stdout).toContain(`Revision: ${revision}`);
   });
 });
 
@@ -394,6 +403,7 @@ describe("apply", () => {
       ok: true,
       applied: 2,
       written: true,
+      revision: null, // no --base: nothing says what the agent has seen
       changed: [{ id: "chart", name: expect.any(String) }],
       created: [],
       verify: { kind: "frames", ranges: [expect.objectContaining({ from: expect.any(Number) })] },
@@ -484,6 +494,53 @@ describe("apply", () => {
     );
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("--as must be");
+  });
+
+  it("--request refuses an id that is not a name, as a usage error", async () => {
+    const dir = copy("apply-request");
+    for (const id of ["../x", "x".repeat(65)]) {
+      const r = await cli(
+        "apply",
+        dir,
+        batch("apply-request", [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+        "--request",
+        id,
+      );
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("--request must be");
+    }
+  });
+
+  it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
+    const dir = copy("apply-base");
+    const read = json(await cli("inspect", dir, "--json")) as { revision: string };
+    const name = (n: string) => [{ type: "setClipMeta", payload: { clip: "chart", name: n } }];
+    const ok = await cli("apply", dir, batch("apply-base-1", name("A")), "--base", read.revision);
+    expect(ok.code, ok.stderr).toBe(0);
+    expect(ok.stdout).toMatch(/^Revision: [0-9a-f]{16}$/m);
+    // the user renames it meanwhile
+    const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    for (const t of doc.tracks) for (const c of t.clips) if (c.id === "chart") c.name = "User";
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
+    const before = readFileSync(join(dir, "project.json"));
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-base-2", name("B")),
+      "--base",
+      read.revision,
+      "--json",
+    );
+    expect(r.code).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "chart", path: ["name"], now: "User" }],
+        revision: revisionOf(before),
+      },
+    });
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
   });
 
   it("refuses an internal operation", async () => {
@@ -676,7 +733,12 @@ describe("the documented commands", () => {
 
   it("the kinetic bin prints nothing but the JSON on stdout", async () => {
     const bin = join(desktopDir, "bin", "kinetic.mjs");
-    const r = await sh(process.execPath, [bin, "inspect", example, "--json"]);
+    const r = await sh(process.execPath, [
+      bin,
+      "inspect",
+      copyExample(join(tmpRoot, "inspect-bin")),
+      "--json",
+    ]);
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true });
   });

@@ -480,6 +480,25 @@ describe("main hands out the undo calls (#205)", () => {
     expect(await write([undo], { by: "outside", step: "undo" })).toMatchObject({ write: 2 });
   });
 
+  it("an agent's save is told to the page with its name, label and request", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const touched = [{ path: ["prefs", "a.b.c"] }];
+    tellOutside({
+      before: Buffer.from("a"),
+      after: Buffer.from("b"),
+      inverse: [],
+      touched,
+      by: "agent:Claude",
+      label: "Step 1",
+      request: "req-1",
+    });
+    expect(sent.filter((m) => m.channel === "project:outside").at(-1)?.data).toMatchObject({
+      by: "agent:Claude",
+      label: "Step 1",
+      request: "req-1",
+    });
+  });
+
   it("an unknown operation, a malformed batch or meta is refused", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     await expect(

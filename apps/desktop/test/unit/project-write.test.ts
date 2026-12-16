@@ -1038,6 +1038,41 @@ describe("a project from a newer version is read-only", () => {
   });
 });
 
+describe("the guard on the bytes a write read (#248)", () => {
+  const batch = (o: Parameters<typeof applyProjectBatch>[7]) =>
+    applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      o,
+    );
+
+  it("is given the bytes read and their document upgraded; its refusal writes nothing", async () => {
+    writeFileSync(file(), V1);
+    const seen: { bytes: string; version: unknown }[] = [];
+    const refusal = { code: "conflict.changedSince", message: "Changed since your read." };
+    const r = await batch({
+      guard: async (w) => {
+        seen.push({ bytes: w.bytes.toString("utf8"), version: w.doc.schemaVersion });
+        return { refusal };
+      },
+    });
+    expect(seen).toEqual([{ bytes: V1, version: CURRENT_SCHEMA_VERSION }]);
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" }, refusal });
+    expect(read()).toBe(V1);
+  });
+
+  it("its calls replace the batch", async () => {
+    writeFileSync(file(), SAMPLE);
+    await batch({ guard: async () => ({ calls: [set("test.prefs.flag", false)], warnings: [] }) });
+    expect(JSON.parse(read()).prefs["test.prefs.flag"]).toBe(false);
+  });
+});
+
 describe("the snapshot before a write (plan Task 21)", () => {
   type Seen = { bytes: string; upgrade: boolean; onDisk: string };
   /** A `beforeWrite` that records what it was given and what project.json held then. */

@@ -389,7 +389,8 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     });
     expect(failures).toHaveLength(1);
     expect(await listSnapshots(dir)).toEqual([]);
-  });
+    // thousands of files: 0.2 s alone, over the default 5 s when every test file uses the disk
+  }, 30_000);
 
   it("the cap is counted while reading: past it, no more files are read", async () => {
     const dir = project();

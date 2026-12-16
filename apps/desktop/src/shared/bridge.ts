@@ -92,6 +92,8 @@ export interface ProjectOutsideChange {
   by?: `agent:${string}`;
   /** The agent's own words for the change (a batch's `label`). */
   label?: string;
+  /** The agent's request the write belongs to (`kinetic apply --request`), from its note. */
+  request?: string;
 }
 
 export interface SnapshotInfo {

@@ -654,6 +654,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       exact,
       ...(c.by ? { by: c.by } : {}),
       ...(c.label ? { label: c.label } : {}),
+      ...(c.request ? { request: c.request } : {}),
     };
     wc.send("project:outside", change);
   }

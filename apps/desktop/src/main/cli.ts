@@ -23,7 +23,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import {
   type ApplyRefusal,
@@ -43,6 +43,7 @@ import {
 } from "./cli-commands.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
+import { keepRevision, revisionOf } from "./revisions.js";
 
 type Options = Record<string, string | true>;
 
@@ -199,6 +200,12 @@ class Cli {
     const code = exitFor(problems);
     // the length as everything else reads it (#273): "fit" follows the clips
     const length = project ? projectLength(project) : null;
+    // the revision read, kept for a later write to be checked against (#248); one that can't be
+    // kept is still printed: a write based on it is then refused, never let through unchecked
+    const bytes = loaded.bytes;
+    const revision = bytes
+      ? await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes))
+      : null;
     if (o.json) {
       await out(
         JSON.stringify({
@@ -207,6 +214,7 @@ class Cli {
           clipErrors: [],
           settings: project?.settings ?? null,
           length,
+          revision,
           tracks,
           components,
         }),
@@ -214,6 +222,7 @@ class Cli {
       return code;
     }
     const lines: string[] = [];
+    if (revision) lines.push(`Revision: ${revision}`);
     if (project) {
       const s = project.settings;
       lines.push(
@@ -380,11 +389,12 @@ class Cli {
 
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
     const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
-    if (agentBy(agent) === null)
-      throw new UsageError(
-        "--as must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
-      );
+    if (agentBy(agent) === null) throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
     const dryRun = o["dry-run"] === true;
+    const revision = typeof o.base === "string" ? o.base : undefined;
+    const request = typeof o.request === "string" ? o.request : undefined;
+    if (request !== undefined && !AGENT_NAME.test(request))
+      throw new UsageError(`--request must be ${AGENT_NAME_RULE}`);
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -428,7 +438,13 @@ class Cli {
           createOperationContext(table),
           {},
           stop.signal,
-          { agent, dryRun, ...(read.label ? { label: read.label } : {}) },
+          {
+            agent,
+            dryRun,
+            ...(read.label ? { label: read.label } : {}),
+            ...(revision === undefined ? {} : { base: revision }),
+            ...(request === undefined ? {} : { request }),
+          },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
           throw e;
@@ -474,6 +490,8 @@ class Cli {
           ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
+          // the --base of a next write that builds on this one; null when it can't be one
+          revision: r.revision,
         }),
       );
     else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));
