@@ -390,7 +390,7 @@ describe("Timeline edits", () => {
 
   /**
    * Twenty nudges and a Delete are 21 project writes: in the slow-disk mode each takes
-   * PROJECT_WRITE_STEPS slowed steps, so the test's bound and the wait for the twenty queued
+   * the slowed steps slowWritesMs counts, so the test's bound and the wait for the twenty queued
    * nudges grow with them (0 extra on a normal disk).
    */
   it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", {
