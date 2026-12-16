@@ -5,6 +5,7 @@
  * run `npm run docs:gen`.
  */
 import type { Problem } from "@kinetic/project";
+import type { AgentAccessCategory } from "../shared/agent-access.js";
 
 export const EXIT = {
   ok: 0,
@@ -41,6 +42,11 @@ export interface CliCommand {
   notes: string[];
   positionals: CliPositional[];
   options: CliOption[];
+  /** What the user must let agents do for an agent to run it (Settings > Agents); none for a
+      command that only reads. `runCli` enforces it before the command starts. `onlyWith`: the
+      option that says an agent runs it (without: always one). A test holds its notes to name the
+      setting and the refusals. */
+  access?: { category: AgentAccessCategory; onlyWith?: "as" };
   exitCodes: [number, string][];
 }
 
@@ -106,21 +112,31 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "export",
-    usage: "export <dir> --out <file.mp4> [--json]",
+    usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
+      'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',
     ],
+    access: { category: "exporting", onlyWith: "as" },
     positionals: [DIR],
     options: [
       { name: "out", value: "file.mp4", required: true, description: "Where to write the MP4." },
+      {
+        name: "as",
+        value: "name",
+        description: "The agent exporting: an agent always gives it, a person leaves it out.",
+      },
       JSON_OPTION,
     ],
     exitCodes: [
       [EXIT.ok, "written, no errors"],
-      [EXIT.problems, "the project has errors, a clip failed, or the file cannot be written"],
+      [
+        EXIT.problems,
+        "the project has errors, a clip failed, the file cannot be written, or the user doesn't let agents export",
+      ],
       [EXIT.usage, "usage error"],
       [EXIT.crash, "unexpected crash (a crash report was written)"],
       [EXIT.interrupted, "stopped by Ctrl+C (SIGINT); no file was written"],
@@ -139,9 +155,11 @@ export const CLI_COMMANDS: CliCommand[] = [
       "`--base <revision>`: the revision you read (`kinetic inspect`; only a read gives a base, or an apply's own `revision` when it gives one). The batch is checked against what changed since, on the bytes the write itself reads under its lock: where it would write a value someone else changed since your read, it is refused `conflict.changedSince` and nothing is written; the refusal's `conflicts` name each value (`clip`, `path`) with what it is `now`, one per line in the text output, and `revision` is the current one: read the project again and decide again. A clip moved whole since your read is followed (your keys and frames in it move with it; a warning says so: keep using the frames you read, or read again), but a move in time, trim or split of it is refused. Once the frame rate changed since your read, every edit that carries frames is refused. A revision Kinetic no longer keeps (the newest 32 are kept) is refused `conflict.baseUnknown`, never written unchecked. `--dry-run` checks the same. When the batch passes but others changed something else since your read, the result has no `revision` and a warning names what they changed: read the project again before your next `--base`. Without `--base` (or `--request`) only the time this command runs is checked, from its own first read of the project: a value someone saves meanwhile is never written over (the same refusal), but one changed before the command started is, since nothing says what you had read.",
       "`--request <id>`: the request this write is one step of (an id you choose, the same characters as `--as`; one per request, per agent). The first step gives `--base`, and so does each step after a new read until one has been written; the others leave it out. Steps run one after another, not at once. Kinetic keeps what others changed since the request's read: a step that would write one of those values is refused, also when the user put it back, while values only the request wrote may be changed again. A first step that changes nothing, or is refused, keeps nothing. After a refusal read the project again and give that `--base`: it starts the request over from that read, as any `--base` new to the request does. One the request was already given, or gave back as `revision`, goes on with it. A step without one when Kinetic keeps no base for the request (a first step, or a lost ledger) is refused `conflict.baseUnknown` with the current `revision`, never written unchecked. A project open in the app is told each step's request with the change.",
       "`--dry-run` works the change out as the write would (the same checks and refusals) and never changes project.json or takes a snapshot. In a request under way, the read you give it and its refusal are kept as a real write's are (in the request's record in `.kinetic`, under the write lock). The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.",
-      'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, the one read when nothing was written, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refusal is `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
+      'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, the one read when nothing was written, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
+      "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
     ],
+    access: { category: "editing" },
     positionals: [
       DIR,
       {
@@ -185,6 +203,44 @@ export const CLI_COMMANDS: CliCommand[] = [
         EXIT.hangup,
         "stopped by SIGHUP (terminal or console window closed); a write already started ends whole",
       ],
+    ],
+  },
+  {
+    name: "settings",
+    usage:
+      "settings list | get <id> | set <id> <value> | reset <id> [--project <dir>] [--as <name>] [--json]",
+    summary: "Read and change Kinetic's settings, by the rules for agents.",
+    notes: [
+      "Every setting, its scope, its values and its agent access are in the [settings reference](settings.md). The command can't tell a person from an agent, so the setting's agent access always decides and no option turns it off: `allowed` is read and written; `ask` is read, and a write is refused (`setting.askFirst`) so that the user is asked, who changes it in Settings; `blocked` is neither read nor written (`setting.blocked`), `list` only names it.",
+      "`set` takes text and choices as they are and everything else as JSON (`true`, `1.25`, `null`). `reset` removes the stored value, so the default applies. `--project <dir>` gives the project folder for `project` and `project-local` settings; `list` shows their values only with it. A `project` setting is written as the `setProjectPref` operation, as [apply](#apply) writes: a snapshot first, and one entry in the app's History named for `--as`, which Undo takes back. The other scopes keep no history.",
+      'A `project` setting is kept in project.json, so `set` and `reset` of one also follow "Agent Edits" in Settings > Agents, as apply does: both it and the setting must allow the write (`agentAccess.ask`, `agentAccess.blocked`, `agentAccess.unreadable`). Reading, and the other scopes, do not.',
+      "It is safe while Kinetic is open: a change to a `user` or `machine` setting shows there at once, and neither ever writes over the other's values. A `project-local` one shows once the project is opened again. A setting that needs a restart says so (`restart`).",
+      "JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal has the shape of [apply](#apply)'s, always with a `fix`: `refused` is `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.",
+    ],
+    positionals: [
+      { name: "action", choices: ["list", "get", "set", "reset"], description: "What to do." },
+      { name: "id", optional: true, description: "The setting's id (for get, set and reset)." },
+      { name: "value", optional: true, description: "The new value (for set)." },
+    ],
+    options: [
+      {
+        name: "project",
+        value: "dir",
+        description: "The project folder, for project and project-local settings.",
+      },
+      {
+        name: "as",
+        value: "name",
+        description:
+          "The agent making the change, shown in the app's History for a project setting (default: kinetic apply).",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "done"],
+      [EXIT.problems, "refused: nothing was written"],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
     ],
   },
   {
@@ -302,6 +358,13 @@ export function parseArgs(argv: string[]): ParseResult {
     if (positionals.action !== "show" && positionals.id !== undefined) {
       return fail(`unexpected argument ${positionals.id}`);
     }
+  }
+  if (cmd.name === "settings") {
+    const { action, id, value } = positionals;
+    if (action !== "list" && id === undefined) return fail(`${action} needs a setting <id>`);
+    if (action === "set" && value === undefined) return fail("set needs a <value>");
+    const extra = action === "list" ? id : action === "set" ? undefined : value;
+    if (extra !== undefined) return fail(`unexpected argument ${extra}`);
   }
   return { ok: true, command: cmd.name, positionals, options };
 }

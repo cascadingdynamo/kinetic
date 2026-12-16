@@ -6,6 +6,8 @@ import {
   slowIoMs,
   testHooksEnabled,
   userArgs,
+  userDataFromEnv,
+  userPath,
 } from "../../src/main/launch-args.js";
 
 const here = resolve(import.meta.dirname);
@@ -87,5 +89,23 @@ describe("slowIoMs", () => {
   });
   it("caps at 5000", () => {
     expect(slowIoMs({ KINETIC_SLOW_IO: "99999" }, false)).toBe(5000);
+  });
+});
+
+describe("the profile folder (KINETIC_USER_DATA)", () => {
+  it("is absolute, as a path the user gives a command: against where npm was run under `npm run cli`", () => {
+    const npm = { npm_lifecycle_event: "cli", INIT_CWD: resolve("/from") };
+    expect(userPath("a", {}, resolve("/here"))).toBe(resolve("/here/a"));
+    expect(userPath("a", npm, resolve("/here"))).toBe(resolve("/from/a"));
+    expect(userPath(resolve("/abs"), npm, resolve("/here"))).toBe(resolve("/abs"));
+    expect(userDataFromEnv({ KINETIC_USER_DATA: "p", ...npm }, resolve("/here"))).toBe(
+      resolve("/from/p"),
+    );
+    // the shell expands ~, not Kinetic: unexpanded it is a folder of that name
+    expect(userDataFromEnv({ KINETIC_USER_DATA: "~/p" }, resolve("/here"))).toBe(
+      resolve("/here/~/p"),
+    );
+    expect(userDataFromEnv({})).toBeUndefined();
+    expect(userDataFromEnv({ KINETIC_USER_DATA: "" })).toBeUndefined();
   });
 });

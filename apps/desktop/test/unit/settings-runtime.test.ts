@@ -180,6 +180,11 @@ describe("the settings runtime", () => {
     expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);
     expect(rt.isBad("kinetic.appearance.uiScale")).toBe(true);
     expect(rt.isChanged("kinetic.appearance.uiScale")).toBe(false);
+    // not a change, but there is something to reset
+    expect(rt.canReset("kinetic.appearance.uiScale")).toBe(true);
+    await rt.resetValue("kinetic.appearance.uiScale");
+    expect(rt.isBad("kinetic.appearance.uiScale")).toBe(false);
+    expect(rt.canReset("kinetic.appearance.uiScale")).toBe(false);
   });
 
   it("an extension setting keeps its stored value across unregister and register", async () => {
@@ -232,6 +237,7 @@ describe("the settings runtime", () => {
       "codeEditor",
       "layout",
       "preview",
+      "agents",
       "output",
     ]);
     expect(() =>

@@ -57,6 +57,24 @@ export function buildOnce(): void {
   built = true;
 }
 
+/**
+ * `base` with `over` in place of its own values (`undefined` removes one). On Windows a name counts
+ * whatever its case: vitest gives its workers an upper-case copy of every variable, and Node would
+ * pass only that copy on, not the test's value under the name's own spelling.
+ */
+export function envWith(
+  base: Readonly<Record<string, string | undefined>>,
+  over: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const key = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+  const replaced = new Set(Object.keys(over).map(key));
+  const kept = Object.entries(base).filter(([name]) => !replaced.has(key(name)));
+  return Object.fromEntries(
+    [...kept, ...Object.entries(over)].filter((e): e is [string, string] => e[1] !== undefined),
+  );
+}
+
 /** One run of the CLI (`electron dist/main.cjs <command> ...`, as the `kinetic` command runs it). */
 export interface CliRun {
   code: number | null;
@@ -67,7 +85,8 @@ export interface CliRun {
 
 /**
  * Runs the real CLI in `cwd` with extra environment variables (`undefined` removes one); resolves
- * when it exits, with its output.
+ * when it exits, with its output. Without a KINETIC_USER_DATA of the test's own it gets an empty
+ * profile: never this computer's, whose Agents settings decide what `apply` may do.
  */
 export function runCli(
   args: string[],
@@ -75,13 +94,12 @@ export function runCli(
 ): Promise<CliRun> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const profile = mkdtempSync(join(tmpdir(), "kinetic-cli-profile-"));
   const started = Date.now();
   const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
     cwd: o.cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    env: Object.fromEntries(
-      Object.entries({ ...process.env, ...o.env }).filter(([, v]) => v !== undefined),
-    ),
+    env: envWith(process.env, { KINETIC_USER_DATA: profile, ...o.env }),
   });
   let stdout = "";
   let stderr = "";
@@ -92,7 +110,11 @@ export function runCli(
     stderr += d.toString();
   });
   return new Promise((resolve) => {
-    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    child.on("close", (code) => {
+      const ms = Date.now() - started;
+      removeTestDir(profile);
+      resolve({ code, stdout, stderr, ms });
+    });
   });
 }
 
@@ -341,12 +363,11 @@ export async function startDriver(
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   // this test file's own display (own-display.ts): no other file's app takes the focus from it
-  const env = {
-    ...process.env,
+  const env = envWith(process.env, {
     ...(await ownDisplay()),
     ...o.env,
     KINETIC_DIAGNOSTICS_DIR: diagDir,
-  };
+  });
   // A diagnostics folder the driver made goes with the app (`tearDown`), however it ended.
   const owned = [
     ...(o.ownedDirs ?? []),
