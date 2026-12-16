@@ -60,6 +60,8 @@ export interface Chain extends Unseen {
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
 export interface Reads {
+  /** Is in every id and cursor this server gives, and in no other's. */
+  readonly mark: string;
   /**
    * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
    * of that very read. `chain` is null when project.json can't be read as a project; `known` is

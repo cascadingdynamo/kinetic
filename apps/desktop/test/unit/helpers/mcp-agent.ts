@@ -33,6 +33,7 @@ export class McpAgent {
 
   /** The first page of a find, or its refusal. */
   ask(input: FindInput = {}) {
+    this.seen.hear(input, [this.dir]);
     return findPage(input, {
       project: async (dir) => dir ?? this.dir,
       reads: (dir) => this.seen.of(dir),
@@ -70,6 +71,7 @@ export class McpAgent {
     const all = Array.isArray(calls) ? calls : [calls];
     const ctx = createOperationContext();
     this.wrote = undefined;
+    this.seen.hear({ read_id: readId }, [this.dir]);
     return this.seen.of(this.dir).edit(readId, all, ctx, (seen) => {
       const writing = (w: { bytes: Buffer; next: Buffer }) => {
         this.wrote = w;

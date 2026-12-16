@@ -243,7 +243,7 @@ async function nextPage(
       code: "find.cursorGone",
       message: `Kinetic no longer has "${cut(cursor ?? "", 60)}": it keeps the ${KEPT_FINDS} finds used last. Use find without it first.`,
       field: "cursor",
-      fix: "Call find again without `cursor`, then go on from the cursor it gives.",
+      fix: "Call find again without `cursor`, with your newest `read_id`, then go on from the cursor it gives.",
     };
   const other = Object.keys(again).find(
     (key) =>
@@ -359,7 +359,8 @@ export function shownBy(
   const items = itemsFor(given, doc as Project, {}, unseen);
   return isRefusal(items)
     ? null
-    : answersOf(given, project, doc as Obj, undefined, items).flatMap((p) => p.shown);
+    : // its cursors go nowhere
+      answersOf(given, project, doc as Obj, undefined, items, "").flatMap((p) => p.shown);
 }
 
 const CLIP_FILTERS = ["track", "from_frame", "to_frame"] as const;
@@ -427,7 +428,7 @@ export async function findPage(
   if (isRefusal(items)) return items;
 
   const { bytes } = loaded;
-  const pages = answersOf(given, project, doc, components, items);
+  const pages = answersOf(given, project, doc, components, items, reads.mark);
   const ids = await reads.found(
     chain,
     bytes,
@@ -457,7 +458,8 @@ function currentForm(json: unknown): Obj | null {
   return "problem" in m ? null : (m.json as Obj);
 }
 
-const newCursor = () => `cur_${crypto.randomUUID().replaceAll("-", "")}`;
+const newCursor = (mark: string) =>
+  `cur_${mark}${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
 
 /** Every page of one find, still without its read id, and what each showed beside those before it. */
 function answersOf(
@@ -466,6 +468,7 @@ function answersOf(
   doc: Obj,
   components: Awaited<ReturnType<typeof componentsOf>> | undefined,
   items: readonly Item[],
+  mark: string,
 ): Pick<FoundPage, "answer" | "shown">[] {
   const { settings, tracks, assets } = project;
   const { width, height, fps, background, durationFrames } = settings;
@@ -527,14 +530,14 @@ function answersOf(
   const none: Page = { items: [], rest: [], left: items.length };
   // with the longest `more` a page can have
   const around = JSON.stringify({
-    ...answer({ ...none, goesOn: true }, { cursor: newCursor(), pages: 1_000_000 }),
+    ...answer({ ...none, goesOn: true }, { cursor: newCursor(mark), pages: 1_000_000 }),
     rest: [],
   }).length;
   const pages = pagesOf(items, MAX_ANSWER[detailed ? "detailed" : "concise"] - around, detailed);
   const read = readerOf(doc, detailed);
   return pages.map((page, n) => {
     const left = pages.length - n - 1;
-    const next = left > 0 ? { cursor: newCursor(), pages: left } : null;
+    const next = left > 0 ? { cursor: newCursor(mark), pages: left } : null;
     // as the agent gets it: the schema may drop what it doesn't know
     const sent = output.parse(answer(page, next));
     return { answer: sent, shown: read(JSON.parse(JSON.stringify(sent)) as Told) };

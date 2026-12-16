@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,6 +62,19 @@ describe("revisions", () => {
     expect(readdirSync(join(dir, ".kinetic", "revisions")).length).toBe(32);
     expect(await readRevision(dir, revs[0] as string)).toBeNull();
     for (const rev of revs.slice(1)) expect(await readRevision(dir, rev), rev).not.toBeNull();
+  });
+
+  it("after the clock was set back, what was kept before goes first", async () => {
+    const dir = project();
+    const folder = join(dir, ".kinetic", "revisions");
+    const keep = (n: number) => keepRevision(dir, bytes(`{"n":${n}}\n`));
+    for (let i = 0; i < 32; i++) {
+      const later = new Date(Date.now() + 3_600_000 + i * 1000);
+      utimesSync(join(folder, `${await keep(i)}.json`), later, later);
+    }
+    const now = [await keep(100), await keep(101), await keep(102)];
+    for (const rev of now) expect(await readRevision(dir, rev), rev).not.toBeNull();
+    expect(readdirSync(folder).length).toBe(32);
   });
 
   it("an unknown or malformed revision reads as none", async () => {

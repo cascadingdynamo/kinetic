@@ -62,11 +62,13 @@ export async function keepRevision(
   // the one just kept always stays, however the file times of the others compare
   const others = (await io.readdir(folder)).filter((n) => FILE.test(n) && n !== `${rev}.json`);
   if (others.length < KEPT_REVISIONS) return rev;
+  // one from clearly later than now was kept before the clock was set back: the oldest
+  const latest = Date.now() + 60_000;
   const timed = await Promise.all(
     others.map(async (name) => ({
       name,
       at: await io.lstat(join(folder, name)).then(
-        (s) => s.mtimeMs ?? 0,
+        ({ mtimeMs = 0 }) => (mtimeMs > latest ? 0 : mtimeMs),
         () => 0,
       ),
     })),
@@ -77,13 +79,15 @@ export async function keepRevision(
   return rev;
 }
 
-/** The bytes of every revision kept, in no order (one's file time can be newer than the state). */
-export async function keptRevisions(dir: string): Promise<Buffer[]> {
+/** The bytes of every revision kept, in no order (one's file time can be newer than the state);
+    null for each that can't be read. */
+export async function keptRevisions(dir: string): Promise<(Buffer | null)[]> {
   const names = await ioOf({})
     .readdir(join(dir, LOCAL_DIR, REVISIONS_DIR))
-    .catch(() => []);
+    .catch(() => null);
+  if (names === null) return [null];
   const all = names.flatMap((n) => FILE.exec(n)?.[1] ?? []).map((rev) => readRevision(dir, rev));
-  return (await Promise.all(all)).filter((b) => b !== null);
+  return Promise.all(all);
 }
 
 /** The bytes kept as revision `rev`, or null when there are none (or `rev` isn't one). */
@@ -102,6 +106,6 @@ export async function readRevision(
     if ((await kindOf(ioPart, file)) !== "file") return null;
     return await ioOf(ioPart).readFile(file);
   } catch {
-    return null; // gone meanwhile, or unreadable: unknown, which only refuses
+    return null; // gone meanwhile, or unreadable: the caller must take it as unknown, never as absent
   }
 }

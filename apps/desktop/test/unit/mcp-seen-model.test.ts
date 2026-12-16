@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyBatchToText, createOperationContext } from "@kinetic/project";
+import { applyBatchToText, createOperationContext, isRefusal } from "@kinetic/project";
 import { expect, it, vi } from "vitest";
 import type { FindInput, FoundPage } from "../../src/main/mcp/tools/find.js";
 import { type Call, McpAgent, nextCall } from "./helpers/mcp-agent.js";
@@ -358,6 +358,10 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
   };
   const dir = mkdtempSync(join(tmpdir(), "kinetic-model-"));
   const a = new McpAgent(dir);
+  const otherDir = mkdtempSync(join(tmpdir(), "kinetic-model-other-"));
+  const other = new McpAgent(otherDir);
+  other.seen = a.seen;
+  writeFileSync(join(otherDir, "project.json"), json(start()));
   const put = (text: string) => writeFileSync(join(dir, "project.json"), text);
   const many = r.chance(0.3);
   put(json(many ? start(40, () => (r.chance(0.1) ? r.of(LONG) : "one")) : start()));
@@ -368,8 +372,8 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
   let base = new Knows();
   let doubted = false;
   let outside = false;
-  /** Where kept ids of older servers started: rootless chains don't know what changed since. */
-  let older: Leaves[] = [];
+  /** Cursors of finds, whoever's. */
+  const cursors: { cursor: string; server: number }[] = [];
   let held: Held[] = [];
   const states = new Map<string, Leaves>();
   const log: string[] = [];
@@ -398,13 +402,8 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
     first = a.json();
     base = new Knows(flat(first));
   };
-  const given = (h: Held | undefined, invented?: string) => {
-    if (invented !== undefined) doubted = true;
-    else if (h && h.server !== server) {
-      const names = states.get(h.id.slice(3, 19));
-      if (names) older.push(names);
-      else doubted = true;
-    }
+  const given = (from: { server: number } | undefined) => {
+    if (from && from.server !== server) doubted = true;
   };
   /** A find, read to a random page or to the end; `alone`: the user saves nothing meanwhile. */
   const find = async (
@@ -439,6 +438,7 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
       states.set(page.answer.read_id.slice(3, 19), flat(JSON.parse(page.bytes.toString())));
       held.push(h);
       const { more } = page.answer;
+      if (more) cursors.push({ cursor: more.cursor, server });
       if (!more || (!all && r.chance(0.5))) break;
       if (!alone && r.chance(0.05)) user();
       count("pages");
@@ -463,7 +463,7 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
     if (!done.ok) {
       if (!READS.test(code)) return;
       if (mustPass) fail(`the advice didn't help: ${json(done.refusal).slice(0, 900)}`);
-      if (room.is === 0 && h.server === server && !outside && !doubted && older.length === 0)
+      if (room.is === 0 && h.server === server && !outside && !doubted)
         fail(`refused in a session nobody else touched: ${json(done.refusal)}`);
       const next = await find(nextCall(done.refusal), h, true, true);
       return edit(next, calls, true);
@@ -475,17 +475,6 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
     const strict = h.strict || (h.rootless && doubted);
     const bad = unknown(h.knows, was, is, false);
     if (strict) bad.push(...unknown(h.told, was, is, true));
-    if (h.rootless && !strict)
-      // what changed between an older agent's state and this server's first look was seen by nobody
-      for (const then of older) {
-        const k = h.told.copy();
-        const at = flat(first);
-        for (const [x, v] of h.knows.leaves)
-          if (!k.leaves.has(x) && then.get(x) === at.get(x)) k.leaves.set(x, v);
-        for (const x of was.keys())
-          if (is.get(x) !== was.get(x) && !k.leaves.has(x) && then.get(x) !== at.get(x))
-            bad.push(`${x} changed since an older session`);
-      }
     if (bad.length > 0) fail(`replaced unseen: ${[...new Set(bad)].join("; ")}`);
     base.wrote(was, is);
     for (const x of held) {
@@ -506,8 +495,9 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
         const hard = r.chance(0.5);
         log.push(hard ? "restart, its revisions gone" : "restart");
         a.restart();
+        other.seen = a.seen;
         server++;
-        [first, doubted, outside, older] = [null, false, false, []];
+        [first, doubted, outside] = [null, false, false];
         if (hard) {
           rmSync(join(dir, ".kinetic", "revisions"), { recursive: true, force: true });
           states.clear();
@@ -515,10 +505,32 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
         }
       } else if (roll < 60) {
         look();
-        given(undefined, "nonsense");
+        doubted = true;
         await a.refused("nonsense", [anyCall(r, a.json())]);
         log.push("an edit with nonsense");
-      } else if (roll < 68 && mine.length > 0) {
+      } else if (roll < 64) {
+        // a call refused for something else: what it gives counts all the same
+        const from = r.chance(0.5) && held.length ? r.of(held) : undefined;
+        const old = r.chance(0.7) && cursors.length ? r.of(cursors) : undefined;
+        given(from);
+        given(old);
+        const cursor = old?.cursor.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
+        const read = from ? { read_id: from.id } : {};
+        const refusal = await a.ask({
+          ...(cursor ? { cursor } : { from_frame: 5, to_frame: 1 }),
+          ...read,
+        });
+        if (!isRefusal(refusal)) fail("a find that can't be done was answered");
+        log.push(`refused find with ${from?.id}, ${cursor}`);
+      } else if (roll < 66) {
+        // an id of another project of this server: refused, and it says nothing of this one
+        const id = await other.find();
+        expect(await a.ask({ read_id: id })).toMatchObject({ code: "read.otherProject" });
+        expect(await a.refused(id, [anyCall(r, a.json())])).toMatchObject({
+          code: "read.otherProject",
+        });
+        log.push("another project's id");
+      } else if (roll < 72 && mine.length > 0) {
         // an edit that arrives together with the next pages
         const h = r.of(mine.slice(-6));
         const calls = [anyCall(r, a.json())];
@@ -557,23 +569,27 @@ async function session(seed: number, stats: Record<string, number>): Promise<voi
     }
   } finally {
     held = [];
-    rmSync(dir, { recursive: true, force: true });
+    for (const d of [dir, otherDir]) rmSync(d, { recursive: true, force: true });
   }
 }
 
-it(`replaces nothing its agent hasn't seen, and every refusal leads on (${RUNS} random sessions)`, async () => {
-  const stats: Record<string, number> = {};
-  const failed: string[] = [];
-  for (let seed = FIRST; seed < FIRST + RUNS; seed++)
-    await session(seed, stats).catch((e: Error) => failed.push(e.message));
-  if (process.env.KINETIC_SEEN_STATS) writeFileSync(process.env.KINETIC_SEEN_STATS, json(stats));
-  expect(failed.slice(0, 3).join("\n\n")).toBe("");
-  for (const k of [
-    "passed",
-    "passed strict",
-    "read.refresh",
-    "read.expired",
-    "conflict.changedSince",
-  ])
-    expect(stats[k] ?? 0, k).toBeGreaterThan(RUNS / 10);
-}, 600_000);
+it(
+  `replaces nothing its agent hasn't seen, and every refusal leads on (${RUNS} random sessions)`,
+  async () => {
+    const stats: Record<string, number> = {};
+    const failed: string[] = [];
+    for (let seed = FIRST; seed < FIRST + RUNS; seed++)
+      await session(seed, stats).catch((e: Error) => failed.push(e.message));
+    if (process.env.KINETIC_SEEN_STATS) writeFileSync(process.env.KINETIC_SEEN_STATS, json(stats));
+    expect(failed.slice(0, 3).join("\n\n")).toBe("");
+    for (const k of [
+      "passed",
+      "passed strict",
+      "read.refresh",
+      "read.expired",
+      "conflict.changedSince",
+    ])
+      expect(stats[k] ?? 0, k).toBeGreaterThan(RUNS / 10);
+  },
+  60_000 + RUNS * 5_000,
+);

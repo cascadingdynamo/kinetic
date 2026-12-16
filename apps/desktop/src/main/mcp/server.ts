@@ -157,6 +157,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 .catch(() => {});
             },
           };
+          seen.hear(input, projects);
           const call = runTool(tool, input, context);
           running.add(call);
           return call.finally(() => running.delete(call));
