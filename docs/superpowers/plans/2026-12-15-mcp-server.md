@@ -77,18 +77,18 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, `cli.ts`, `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`. Builds on #405.
 
-**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<6 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
+**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<15 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - the exact sequence in #399, with read ids, is refused on its last step; with bare revisions it behaves as today (the known gap, named in the test)
   - the sequence in #402 lands at 60, or is refused: a new id whose step was refused still starts the request over
-  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again
+  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again; it never follows a clip others moved (one more read, as with a bare revision)
   - `refusedAt` still makes a bare revision a new read
   - a write without a base is still checked from the command's own first read
   - a ledger written before this change still reads; a malformed id is `conflict.baseUnknown`
-- [ ] **Step 2:** Run them; expected: fail.
-- [ ] **Step 3:** Implement. Keep the revision file named by its revision, so two reads share one file.
-- [ ] **Step 4:** Run them, then regenerate the docs. Say in `docs/guide/ax.md` that the gap stays for bare revisions. Commit `fix(desktop): give each agent read its own id`.
+- [x] **Step 2:** Run them; expected: fail.
+- [x] **Step 3:** Implement. Keep the revision file named by its revision, so two reads share one file.
+- [x] **Step 4:** Run them, then regenerate the docs. Say in `docs/guide/ax.md` that the gap stays for bare revisions. Commit `fix(desktop): give each agent read its own id`.
 
 ### Task 4: Several agent writes in a row (#398)
 

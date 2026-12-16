@@ -24,7 +24,6 @@ import {
 } from "../src/index.js";
 import { testContext } from "./operation-kit.js";
 
-const REV = "0123456789abcdef";
 type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
 const titleOf = (d: ProjectDoc) =>
   (d as unknown as Doc).tracks[1]?.clips.find((c) => c.id === "title") as {
@@ -48,11 +47,11 @@ describe("changedSince and conflictRefusal", () => {
 
   it("user change to the same value refuses", () => {
     const now = withOpacity(base, 0.4);
-    const r = conflictRefusal(changedSince(base, now), [opacity], now, REV);
+    const r = conflictRefusal(changedSince(base, now), [opacity], now);
     expect(r?.code).toBe("conflict.changedSince");
     expect(r?.conflicts?.[0]?.now).toBe(0.4);
     expect(r?.conflicts?.[0]).toMatchObject({ clip: "title", path: ["props", "opacity"] });
-    expect(r?.revision).toBe(REV);
+    expect(r).not.toHaveProperty("revision");
     expect(r?.accepted).toBeUndefined();
     expect(r?.message).toContain("0.4");
     expect(r?.message.length).toBeLessThanOrEqual(200);
@@ -61,13 +60,13 @@ describe("changedSince and conflictRefusal", () => {
 
   it("change to another value goes through", () => {
     const now = withOpacity(base, 0.4);
-    expect(conflictRefusal(changedSince(base, now), [text], now, REV)).toBeNull();
+    expect(conflictRefusal(changedSince(base, now), [text], now)).toBeNull();
   });
 
   it("a user change after the request's write conflicts", () => {
     const last = withOpacity(base, 0.7);
     const now = withOpacity(base, 0.4);
-    const r = conflictRefusal(changedSince(last, now), [opacity], now, REV);
+    const r = conflictRefusal(changedSince(last, now), [opacity], now);
     expect(r?.conflicts?.[0]?.now).toBe(0.4);
     // its own write is in no part of what others changed
     expect(changedSince(last, last)).toEqual([]);
@@ -78,8 +77,8 @@ describe("changedSince and conflictRefusal", () => {
     for (const now of [withOpacity(base, 0.4), base]) {
       const changed = changedSince(now, now, theirs);
       expect(changed).toEqual([opacity]);
-      expect(conflictRefusal(changed, [opacity], now, REV)?.code).toBe("conflict.changedSince");
-      expect(conflictRefusal(changed, [text], now, REV)).toBeNull();
+      expect(conflictRefusal(changed, [opacity], now)?.code).toBe("conflict.changedSince");
+      expect(conflictRefusal(changed, [text], now)).toBeNull();
     }
     // named once, however often it changed
     expect(changedSince(base, withOpacity(base, 0.2), theirs)).toEqual([opacity]);
@@ -87,7 +86,7 @@ describe("changedSince and conflictRefusal", () => {
 
   it("removed clip conflicts", () => {
     const now = run(base, [{ type: "removeClip", payload: { clip: "title" } }]);
-    const r = conflictRefusal(changedSince(base, now), [opacity], now, REV);
+    const r = conflictRefusal(changedSince(base, now), [opacity], now);
     expect(r?.code).toBe("conflict.changedSince");
     if (r) expect(refusalLint(r, []).hard).toEqual([]);
   });
@@ -95,7 +94,7 @@ describe("changedSince and conflictRefusal", () => {
   it("names how many values changed when there are several", () => {
     const now = withOpacity(base, 0.4);
     titleOf(now).props.text = "Bye";
-    const r = conflictRefusal(changedSince(base, now), [opacity, text], now, REV);
+    const r = conflictRefusal(changedSince(base, now), [opacity, text], now);
     expect(r?.conflicts).toHaveLength(2);
     expect(r?.message.length).toBeLessThanOrEqual(200);
   });
@@ -135,7 +134,7 @@ describe("what others changed (review fixes)", () => {
   it("a whole-project conflict carries no copy of the project", () => {
     const now = structuredClone(base);
     for (let i = 0; i <= MAX_TOUCHED; i++) titleOf(now).props[`k${i}`] = i;
-    const r = conflictRefusal(changedSince(base, now), [opacity], now, REV);
+    const r = conflictRefusal(changedSince(base, now), [opacity], now);
     expect(r?.conflicts).toEqual([{ path: [] }]);
     expect(r?.message.length).toBeLessThanOrEqual(200);
   });
@@ -144,7 +143,7 @@ describe("what others changed (review fixes)", () => {
     const now = structuredClone(base) as unknown as Doc;
     now.tracks[1]?.clips.reverse();
     const changed: Touched[] = [{ path: ["tracks", "t", "clips", "#order"] }];
-    const r = conflictRefusal(changed, [{ path: ["tracks"] }], now as unknown as ProjectDoc, REV);
+    const r = conflictRefusal(changed, [{ path: ["tracks"] }], now as unknown as ProjectDoc);
     expect(r?.conflicts?.[0] && "now" in r.conflicts[0]).toBe(false);
   });
 
@@ -158,9 +157,9 @@ describe("what others changed (review fixes)", () => {
     const f = followMoves([call], changed);
     if (!f) throw new Error("not followed");
     const planned = touchedValues(now, run(now, f.calls));
-    expect(conflictRefusal(changed, planned, now, REV)).toBeNull();
+    expect(conflictRefusal(changed, planned, now)).toBeNull();
     // the clip's whole, written, still conflicts (its start passes: the move is followed)
-    expect(conflictRefusal(changed, [{ clip: "title", path: [] }], now, REV)).not.toBeNull();
+    expect(conflictRefusal(changed, [{ clip: "title", path: [] }], now)).not.toBeNull();
   });
 
   it("several conflicts with long ids stay under 200 characters and pass the lint", () => {
@@ -174,12 +173,7 @@ describe("what others changed (review fixes)", () => {
     const clip = doc.tracks[1]?.clips[0] as { id: string; props: Record<string, unknown> };
     clip.id = long;
     clip.props[`${key}0`] = "v".repeat(100);
-    const r = conflictRefusal(
-      changed,
-      [{ clip: long, path: [] }],
-      doc as unknown as ProjectDoc,
-      REV,
-    );
+    const r = conflictRefusal(changed, [{ clip: long, path: [] }], doc as unknown as ProjectDoc);
     expect(r?.conflicts).toHaveLength(120);
     expect(r?.message.length).toBeLessThanOrEqual(200);
     if (r) expect(refusalLint(r, [])).toEqual({ hard: [], defaults: [] });
@@ -202,7 +196,7 @@ describe("followMoves", () => {
     expect(f.calls[0]?.payload).toMatchObject({ frame: 50 });
     // the rebased call does not touch what the move changed
     const planned = touchedValues(now, run(now, f.calls));
-    expect(conflictRefusal(changed, planned, now, REV)).toBeNull();
+    expect(conflictRefusal(changed, planned, now)).toBeNull();
   });
 
   const move = (from: number): OperationCall => ({
@@ -259,11 +253,11 @@ describe("followMoves", () => {
       [k1, run(k1, [move(30)])],
     ] as const) {
       const changed = changedSince(a, b, changedSince(base, a));
-      expect(conflictRefusal(changed, planned, b, REV)?.code).toBe("conflict.changedSince");
+      expect(conflictRefusal(changed, planned, b)?.code).toBe("conflict.changedSince");
       // nor is another key put at a frame that did not follow the move
       const calls = followMoves([key20], changed)?.calls ?? [];
       const touched = touchedValues(b, run(b, calls));
-      expect(conflictRefusal(changed, touched, b, REV)?.code).toBe("conflict.changedSince");
+      expect(conflictRefusal(changed, touched, b)?.code).toBe("conflict.changedSince");
     }
   });
 
@@ -315,7 +309,7 @@ describe("followMoves", () => {
     const base = exampleProject();
     const now = run(base, [move(30)]);
     const changed = [...changedSince(base, now), { clip: "title", path: ["duration"] }];
-    const r = conflictRefusal(changed, [{ clip: "title", path: ["duration"] }], now, REV);
+    const r = conflictRefusal(changed, [{ clip: "title", path: ["duration"] }], now);
     expect(r?.conflicts).toEqual([{ clip: "title", path: ["duration"], now: 90 }]);
   });
 
@@ -399,9 +393,9 @@ describe("a frame rate changed since the read", () => {
     const now = keyed(2);
     const changed = changedSince(keyed(1), now);
     expect(changed).toEqual([FPS]);
-    expect(conflictRefusal(changed, [text], now, REV)).toBeNull();
+    expect(conflictRefusal(changed, [text], now)).toBeNull();
     const planned = withFrameRate([{ clip: "title", path: ["from"] }], [now], testContext());
-    const r = conflictRefusal(changed, planned, now, REV);
+    const r = conflictRefusal(changed, planned, now);
     expect(r?.message).toMatch(/settings\.fps" changed since your read \(now 60\)/);
     if (r) expect(refusalLint(r, [])).toEqual({ hard: [], defaults: [] });
   });
@@ -410,7 +404,7 @@ describe("a frame rate changed since the read", () => {
     const now = run(base, [{ type: "updateSettings", payload: { fps: 60 } }]);
     const changed = changedSince(base, now);
     const stale = staleCalls([{ type: "moveClip", payload: { clip: "box", from: 130 } }], changed);
-    expect(conflictRefusal(changed, stale, now, REV)?.conflicts).toEqual([
+    expect(conflictRefusal(changed, stale, now)?.conflicts).toEqual([
       { path: ["settings", "fps"], now: 60 },
       { clip: "box", path: ["from"], now: 240 },
     ]);

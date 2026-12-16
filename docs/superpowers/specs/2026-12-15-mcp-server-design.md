@@ -445,12 +445,21 @@ the server; the request id only groups History. So there are never two answers.
 ### On the command line (#399, #402)
 
 - `kinetic inspect`, and `kinetic apply` where it gives a revision to go on from, print
-  `<revision>-<6 hex>`. `--base` takes it.
-- An id the request doesn't know is a new read and starts it over, **even if that step is refused**,
-  which fixes #402. One it knows goes on with the request.
+  `<revision>-<15 hex>`: the first 11 digits are the time the read began, the last 4 are random.
+  `--base` takes it.
+- An id the request doesn't know, and that is newer than the request's last step, is a new read and
+  starts it over, **even if that step is refused**, which fixes #402. One it knows goes on with the
+  request. **An older one it doesn't know is refused** (`conflict.baseUnknown`): two reads before the
+  first step, then the unused one after the user undid the step, would else write over that undo.
+- The same refusal comes once after the computer's clock was set back, and for a ledger from before
+  read ids; the next read goes through. Known limit: a read from before the clock was set back passes
+  for new once the clock has caught up with it.
+- A refusal gives no revision: used as a base without a read, it would pass over changes the refusal
+  doesn't name.
 - `refusedAt` is used only for a bare revision, where it guesses that the project was read again. With
   a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
-  equals `refusedAt`, so it goes on and is refused again.
+  equals `refusedAt`, so it goes on and is refused again. It may come after a newer read the request
+  wasn't given, so frames of a clip others moved are refused, not moved along.
 - A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
   one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart with the id left out, as above.
 

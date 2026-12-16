@@ -14,6 +14,7 @@ export {
   literalHintMessage,
 } from "./component-hints.js";
 export {
+  baseOlderRefusal,
   baseUnknownRefusal,
   changedSince,
   conflictRefusal,
