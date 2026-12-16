@@ -212,12 +212,17 @@ export function followMoves(
 
 /**
  * The refusal for a write based on a revision (`base`) whose copy Kinetic no longer has (pruned,
- * or never handed out): never checked, never written; `revision` is the current one.
+ * or never handed out): never checked, never written; `revision` is the current one. With
+ * `request`, a step of that request with no base or last write Kinetic still has (`base` unused).
  */
-export function baseUnknownRefusal(base: string, revision: string): Refusal {
+export function baseUnknownRefusal(base: string, revision: string, request?: string): Refusal {
+  const what =
+    request === undefined
+      ? `Revision "${cut(base, 20)}" is not one Kinetic kept`
+      : `Kinetic keeps no base for request "${cut(request, 20)}"`;
   return {
     code: "conflict.baseUnknown",
-    message: `Revision "${cut(base, 20)}" is not one Kinetic kept, so your write can't be checked. Read the project again; use its revision as your base.`,
+    message: `${what}, so your write can't be checked. Read the project again; use its revision as your base.`,
     revision,
   };
 }

@@ -19,7 +19,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readRequest } from "../../src/main/agent-requests.js";
 import { readAgentNote } from "../../src/main/agent-write.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
-import { keepRevision, readRevision, revisionOf } from "../../src/main/revisions.js";
+import {
+  KEPT_REVISIONS,
+  keepRevision,
+  readRevision,
+  revisionOf,
+} from "../../src/main/revisions.js";
 import { projectPrefProblem } from "../../src/main/settings.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -732,6 +737,50 @@ describe("applyCalls with a base (#248)", () => {
       const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
       expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
       expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    });
+
+    it("after the user takes back a step, a read again given as --base goes through", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      writeFileSync(file(), TEXT);
+      // the read again is the base's own revision: the agent's read is the file now
+      const again = await inspect();
+      expect(again).toBe(base);
+      const r = await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base: again });
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("One");
+    });
+
+    it("a step tried again after a save at its rename records the revision it wrote", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      let saved = false;
+      const io = {
+        writeFile: async (p: string, data: string | Uint8Array) => {
+          // another program saves while the write's temp file is made: the write tries again
+          if (!saved && /[/\\]project\.json\..*\.tmp$/.test(p)) {
+            saved = true;
+            userEdit((d) => {
+              titleOf(d).props.color = "#00ff00";
+            });
+          }
+          writeFileSync(p, data);
+        },
+      };
+      const r = await applyCalls(dir, textTo("Two"), ctx(), io, undefined, as);
+      if (!r.ok) throw new Error(r.refusal.message);
+      expect(saved).toBe(true);
+      expect([textOf(), colorOf()]).toEqual(["Two", "#00ff00"]);
+      expect((await readRequest(dir, "Claude", "r-1"))?.last).toBe(r.revision);
+    });
+
+    it("a request longer than the revisions kept keeps its base", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("s0"), ctx(), {}, undefined, { ...as, base });
+      for (let i = 1; i <= KEPT_REVISIONS + 2; i++) {
+        const r = await applyCalls(dir, textTo(`s${i}`), ctx(), {}, undefined, as);
+        if (!r.ok) throw new Error(`step ${i}: ${r.refusal.message}`);
+      }
     });
 
     it("a step without --base and no ledger is refused, never written unchecked", async () => {

@@ -71,6 +71,13 @@ describe("the conflict refusal passes the lint", () => {
     expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
   });
 
+  it("conflict.baseUnknown for a request, its id cut", () => {
+    const r = baseUnknownRefusal("", "0123456789abcdef", "r".repeat(64));
+    expect(r).toMatchObject({ code: "conflict.baseUnknown", revision: "0123456789abcdef" });
+    expect(r.message).not.toContain("r".repeat(21));
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
   it("conflict.changedSince, one value and several, a gone clip", () => {
     const base = exampleProject();
     const now = structuredClone(base) as { tracks: { clips: { props: object }[] }[] };

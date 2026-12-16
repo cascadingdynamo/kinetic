@@ -317,8 +317,11 @@ export async function applyCalls(
     wrote = undefined; // a retry that fails to record has recorded nothing
     const after = writeDocumentOf(w.next);
     if (o.request === undefined || step === undefined || after === null) return;
-    // the revisions it names are kept under the lock too, for the next step to find
-    if (step.base === revisionOf(w.bytes)) await keepRevision(dir, w.bytes, io);
+    // the revisions it names are kept under the lock too, for the next step to find; the base
+    // kept again each step, so the newest revisions of a long request never prune it
+    const base =
+      step.base === revisionOf(w.bytes) ? w.bytes : await readRevision(dir, step.base, io);
+    if (base !== null) await keepRevision(dir, base, io);
     const last = await keepRevision(dir, w.next, io);
     const planned = touchedValues(step.now, after, Number.POSITIVE_INFINITY);
     const own = nextOwn(step.own, step.last, step.now, planned);
@@ -412,9 +415,12 @@ interface Step {
 
 /**
  * The check of one step of a request (`--request`), from its ledger (`ledger`, null: none yet):
- * a `--base` other than the ledger's starts the request over from it; without one the ledger's
- * base is used, its own values left out; with neither it is refused `conflict.baseUnknown` (a
- * lost ledger never lets a later step through unchecked).
+ * a `--base` other than the ledger's, or one that is the file now (a read again), starts the
+ * request over from it; without one the ledger's base is used, its own values left out; with
+ * neither it is refused `conflict.baseUnknown` (a lost ledger never lets a later step through
+ * unchecked). shortcut: an agent that repeats its first `--base` on every step may write over the
+ * user taking its steps back exactly (the file is that base again): a read again and a repeat
+ * can't be told apart.
  */
 async function checkStep(
   dir: string,
@@ -427,22 +433,20 @@ async function checkStep(
   io: Partial<FileIo>,
 ): Promise<{ step: Step; check: Awaited<ReturnType<WriteGuard>> }> {
   const fresh = { own: [], last: now.doc, now: now.doc };
-  if (ledger === null || (base !== undefined && base !== ledger.base)) {
+  const revision = revisionOf(now.bytes);
+  // a --base that is the file now is a read again (after the user took a step back, the base's
+  // own bytes): start over from it, as a --base other than the ledger's does
+  if (ledger === null || (base !== undefined && (base !== ledger.base || base === revision))) {
     if (base === undefined) {
-      const refusal: Refusal = {
-        code: "conflict.baseUnknown",
-        message: `Kinetic keeps no base for request "${id}", so your write can't be checked. Read the project again; give its revision as --base.`,
-        revision: revisionOf(now.bytes),
-      };
-      return { step: { base: refusal.revision as string, ...fresh }, check: { refusal } };
+      const refusal = baseUnknownRefusal("", revision, id);
+      return { step: { base: revision, ...fresh }, check: { refusal } };
     }
     return { step: { base, ...fresh }, check: await checkBase(dir, base, calls, ctx, now, io) };
   }
   const kept = await readRevision(dir, ledger.last, io);
   const last = kept === null ? null : writeDocumentOf(kept);
   const step = { base: ledger.base, own: ledger.own, last: last ?? now.doc, now: now.doc };
-  if (last === null)
-    return { step, check: { refusal: baseUnknownRefusal(ledger.last, revisionOf(now.bytes)) } };
+  if (last === null) return { step, check: { refusal: baseUnknownRefusal("", revision, id) } };
   const own = { touched: ledger.own, last };
   return { step, check: await checkBase(dir, ledger.base, calls, ctx, now, io, own) };
 }
