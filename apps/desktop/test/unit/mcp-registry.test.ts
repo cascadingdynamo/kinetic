@@ -88,6 +88,12 @@ describe("guard 1: coverage", () => {
     expect(problems({ evals: [] })).toContain("no eval task");
     expect(problems({ evals: undefined })).toContain("no eval task");
     expect(problems({ evals: ["markers", " "] })).toContain("an eval task without a name");
+    for (const name of ["../../x", "tasks/markers", "markers.ts"])
+      expect(problems({ evals: [name] }), name).toContain("not a file name");
+  });
+
+  it("refuses a tool without a handler", () => {
+    expect(problems({ run: undefined })).toContain("run is missing");
   });
 });
 
@@ -118,6 +124,7 @@ describe("guard 2: the input", () => {
     expect(input({ start_frame })).toMatch(/"start_frame" counts seconds.*name it "start_frame"/);
     const length = z.number().describe("In seconds, not pixels.");
     expect(input({ length })).toContain('"length_frame"');
+    expect(input({ seconds: z.number().describe("When.") })).toContain('"at_frame"');
   });
 
   it("refuses an input that says no type, at any depth", () => {
@@ -152,6 +159,7 @@ describe("guard 2: the input", () => {
     expect(input({ max_items: z.int().describe("How many at most, a count.") })).toBe("");
     expect(input({ fps: z.int().describe("The rate, in frames per second.") })).toBe("");
     expect(input({ start: z.int().describe("The first frame.") })).toContain('"start_frame"');
+    expect(input({ length: z.int().describe("The frame count.") })).toContain('"length_frame"');
   });
 
   it.each(["id", "user", "from"])("refuses a bare %s, at any depth", (key) => {

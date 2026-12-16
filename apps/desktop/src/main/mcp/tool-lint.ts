@@ -15,6 +15,8 @@ const BARE_NAME = /^[a-z][a-z0-9_]*$/;
 const TOO_BARE = ["id", "user", "from"];
 /** Ids of a read or a request: nothing in the project has them, so they have no name. */
 const NAMELESS_IDS = ["read_id", "request_id", "cursor_id"];
+/** An eval task's name: its file in evals/mcp/tasks/, without ".ts". */
+const EVAL_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 const SET_SETTING = "set_setting";
 
@@ -105,12 +107,15 @@ const looseProblem = (what: string) =>
     agent sees in every call; any other unit in the name or the description. */
 function unitProblem(key: string, description: string): string | null {
   const name = key.replaceAll("_", " ");
-  if (measuresTimeInSeconds(name) || measuresTimeInSeconds(description))
-    return `counts seconds, and time is whole frames: name it "${key.replace(/_?(sec(ond)?s?|frames?)$/i, "")}_frame" and say it takes frames`;
+  if (measuresTimeInSeconds(name) || measuresTimeInSeconds(description)) {
+    const stem = key.replace(/_?(sec(ond)?s?|frames?)$/i, "") || "at";
+    return `counts seconds, and time is whole frames: name it "${stem}_frame" and say it takes frames`;
+  }
   if (namesUnit(name)) return null;
-  // a rate, or a unit that isn't frames
+  // a rate, or a unit that isn't frames (a count of frames is)
   if (/\bframes per second\b/i.test(description)) return null;
-  if (namesUnit(description.replace(/\bframes?\b/gi, ""))) return null;
+  const other = /\bframes?\b/i.test(description) ? /\b(frames?|counts?)\b/gi : "";
+  if (namesUnit(description.replace(other, ""))) return null;
   return namesUnit(description)
     ? `counts frames, which its name must say: name it "${key}_frame"`
     : `has no unit: for a time, name it "${key}_frame" and take whole frames; else say its unit in the description (${UNIT_WORDS.join(", ")})`;
@@ -235,6 +240,11 @@ export function lintTool(tool: Tool): string[] {
   if (!Array.isArray(tool.evals) || tool.evals.length === 0)
     out.push("it has no eval task: write one (evals/mcp/load-task.ts) and name it in evals");
   else if (tool.evals.some(blank)) out.push("evals has an eval task without a name");
+  else
+    for (const name of tool.evals)
+      if (!EVAL_NAME.test(name))
+        out.push(`eval task "${name}" is not a file name in evals/mcp/tasks/, without ".ts"`);
+  if (typeof tool.run !== "function") out.push("run is missing: give the function that does it");
   // the payloads of edit's calls: every operation's `about` is checked when it registers
   const unchecked = (path: string) => tool.name === "edit" && path === "calls[].payload";
   // the setting says which type and unit its value has

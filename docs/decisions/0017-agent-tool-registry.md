@@ -32,7 +32,7 @@ The guards. The first six run in `npm run check:fast`:
 - A new tool that skips a rule fails when it is registered, not in review.
 - Guard 1 can only compare what an entry declares. Whether two tools really overlap is still a reviewer's question.
 - The payload of an `edit` call is exempt from guard 2: operations have their own check. So are the type and unit of `set_setting`'s `value`: the setting decides them.
-- Descriptions and units apply to inputs. Outputs name frames too, with two exceptions: `ChangeResult`'s `ranges: { from, to }` and `export`'s `seconds`.
+- Descriptions and units are checked on inputs only. Outputs should name frames too, which review checks: `ChangeResult`'s `ranges: { from, to }` and the seconds that `find`, `look` and `export` show are the exceptions.
 - There is no door for outside tools until the plugin format exists (ADR 0007). Entries carry an owner now so that door needs no redesign.
 
 ## Alternatives
