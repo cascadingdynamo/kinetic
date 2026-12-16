@@ -26,14 +26,21 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
     target: string[];
     category: string;
     executableName: string;
+    extraFiles?: { from: string; to: string }[];
     artifactName?: string;
     maintainer: string;
     vendor?: string;
   };
   appImage: { artifactName: string };
   deb: { depends?: string[]; afterInstall?: string; artifactName: string };
-  win: { target: string[] };
+  win: { target: string[]; extraFiles?: { from: string; to: string }[] };
   nsis: { oneClick: boolean; perMachine: boolean; artifactName: string };
+  mac: {
+    target: string[];
+    identity: string | null;
+    extraResources?: { from: string; to: string }[];
+  };
+  dmg: { artifactName: string };
   directories: { app: string; output: string };
   publish?: { provider: string; owner: string; repo: string; releaseType?: string };
   extraFiles?: { from: string; to: string }[];
@@ -77,6 +84,12 @@ describe("electron-builder config", () => {
     expect(config.deb.artifactName).toBe("kinetic_${version}_amd64.deb");
   });
 
+  it("builds a Mac disk image for the Mac's own chip, signed only ad hoc (no Apple account yet)", () => {
+    expect(config.mac.target).toEqual(["dmg"]);
+    expect(config.mac.identity).toBe("-");
+    expect(config.dmg.artifactName).toBe("Kinetic-${version}-mac-${arch}.dmg");
+  });
+
   it("leaves the staging marker out of the package", () => {
     expect(config.files).toEqual(["**/*", "!.kinetic-stage"]);
   });
@@ -97,11 +110,16 @@ describe("electron-builder config", () => {
   });
 
   it("ships Kinetic's licence and third-party notices next to the executable", () => {
-    // extraFiles land beside Electron's own LICENSE.electron.txt and LICENSES.chromium.html.
-    expect(config.extraFiles).toEqual([
+    // extraFiles land beside Electron's own LICENSE.electron.txt and LICENSES.chromium.html;
+    // on a Mac in Contents/Resources, as a file loose in Contents breaks the code signature.
+    const licences = [
       { from: "LICENSE", to: "LICENSE" },
       { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
-    ]);
+    ];
+    expect(config.extraFiles).toBeUndefined();
+    expect(config.linux.extraFiles).toEqual(licences);
+    expect(config.win.extraFiles).toEqual(licences);
+    expect(config.mac.extraResources).toEqual(licences);
   });
 });
 

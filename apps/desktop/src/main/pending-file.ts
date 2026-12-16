@@ -40,6 +40,9 @@ export interface FileStamp {
 /** A pending file: its id, the locked file's stamp when the lock began, and the changes. */
 export interface PendingRecord {
   id: string;
+  /** An earlier pending file was damaged: changes it held are lost, so the values under these may
+      not be the user's last (`StandIn`, keyed-file.ts). */
+  lost?: true;
   base?: FileStamp;
   changes: PendingChanges;
 }
@@ -72,13 +75,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isStamp = (v: unknown): v is FileStamp =>
   isRecord(v) && typeof v.mtimeMs === "number" && typeof v.size === "number";
 
-function parsePending(json: unknown): PendingRecord | undefined {
+/** A pending file's JSON, or undefined when it is none. */
+export function parsePending(json: unknown): PendingRecord | undefined {
   if (!isRecord(json) || typeof json.id !== "string") return undefined;
   if (!isRecord(json.set) || !Array.isArray(json.removed)) return undefined;
   if (!json.removed.every((k) => typeof k === "string")) return undefined;
   if (json.base !== undefined && !isStamp(json.base)) return undefined;
   return {
     id: json.id,
+    ...(json.lost === true ? { lost: true } : {}),
     ...(json.base ? { base: { mtimeMs: json.base.mtimeMs, size: json.base.size } } : {}),
     changes: { set: { ...json.set }, removed: [...(json.removed as string[])] },
   };
@@ -103,7 +108,8 @@ export const newRecord = (base: FileStamp | undefined): PendingRecord => ({
 
 /**
  * The pending changes left beside `file`, or undefined when there are none. One that can't be
- * read as pending changes is moved to `<file>.pending.corrupt` (never applied).
+ * read as pending changes is kept as `<file>.pending.corrupt` (never applied), and a record in its
+ * place says that changes were lost, until it is applied.
  */
 export async function readPending(file: string, io: FileIo): Promise<PendingRecord | undefined> {
   const path = `${file}${PENDING_SUFFIX}`;
@@ -120,13 +126,48 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
     // not JSON: below
   }
   if (pending) return pending;
+  const record: PendingRecord = { ...newRecord(undefined), lost: true };
   try {
     await writeNewFile(numberedName(path, ".corrupt", 2), bytes, io);
-    await io.rm(path);
+    await writePending(file, record, io);
   } catch {
-    // left where it is; still never applied
+    return undefined; // left where it is, for the next start; still never applied
   }
-  return undefined;
+  return record;
+}
+
+/**
+ * Before Kinetic moves `file` away to put a stand-in there: `.pending` says that what it held is
+ * lost, so a stop before the stand-in is written never reads as "no settings yet". Changes already
+ * there stay, without their base (the repair itself changes the file). Returns how to take the
+ * mark back. Throws when it can't be made (a damaged pending file that couldn't be kept, too).
+ */
+export async function markLost(file: string, io: FileIo): Promise<() => Promise<void>> {
+  const before = await readPending(file, io);
+  if (before) {
+    const { id, changes } = before;
+    await writePending(file, { id, lost: true, changes }, io);
+    return () => writePending(file, before, io);
+  }
+  const record: PendingRecord = { ...newRecord(undefined), lost: true };
+  await io.writeNew(`${file}${PENDING_SUFFIX}`, jsonFileText(pendingJson(record)));
+  return () => removePending(file, io);
+}
+
+/**
+ * `values` of a file changed elsewhere since `r`, whose changes are not applied: each value they
+ * changed as `standIn` has it, since one of the two was the user's last.
+ */
+export function besideStale(
+  values: Readonly<Record<string, unknown>>,
+  r: PendingRecord,
+  standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...values };
+  const marked = standIn(values);
+  for (const k of [...Object.keys(r.changes.set), ...r.changes.removed])
+    if (Object.hasOwn(marked, k)) next[k] = marked[k];
+  return next;
 }
 
 /** `record` with the pending changes on top (pending wins per key). */
@@ -162,6 +203,7 @@ export function addToPending(
 const pendingJson = (r: PendingRecord) => ({
   version: 1,
   id: r.id,
+  ...(r.lost ? { lost: true } : {}),
   ...(r.base ? { base: r.base } : {}),
   set: r.changes.set,
   removed: r.changes.removed,
@@ -243,12 +285,13 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
 /** What a pending file found at start means. */
 export type StartPending =
   | { kind: "none" }
-  | { kind: "stale"; notice: Notice }
+  /** Changed elsewhere since: the caller sets it aside (`setAsideStale`). */
+  | { kind: "stale"; record: PendingRecord }
   | { kind: "apply"; record: PendingRecord };
 
 /**
  * The pending file beside `file` at start. Already applied (its id is `appliedId`): deleted,
- * nothing to do. Made for a file changed elsewhere since: set aside ("stale"), unless the file
+ * nothing to do. Made for a file changed elsewhere since: "stale", unless the file
  * is still locked (then that is decided when the lock clears) or Kinetic repaired it at this
  * start. Otherwise its changes apply.
  */
@@ -269,7 +312,7 @@ export async function startPending(
     return { kind: "none" };
   }
   if (!at.locked && !at.repaired && at.found && (await isStale(record, file, io, at.found))) {
-    return { kind: "stale", notice: await setAsideStale(file, io, log) };
+    return { kind: "stale", record };
   }
   return { kind: "apply", record };
 }
@@ -288,7 +331,7 @@ export class PendingLock {
     public record: PendingRecord,
     /** True once the pending file holds this episode's changes. */
     public written: boolean,
-    onFree: (bytes: Buffer) => Promise<boolean>,
+    onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     onLong: () => void,
   ) {
     this.watch = new LockWatch(file, io, onFree, onLong);
@@ -317,6 +360,29 @@ export class PendingLock {
     return true;
   }
 
+  /**
+   * Runs `save`, which puts this record's changes in the file and names its id there. A change
+   * the ending session adds meanwhile (`addSync`) goes under a new id, or the next start would
+   * take it for applied; with no base, since the save itself changes the file. False when the save
+   * failed or a change was added: to be joined again.
+   */
+  async join(save: () => Promise<void>): Promise<boolean> {
+    const joined = this.record;
+    const later: PendingRecord = {
+      id: randomUUID(),
+      ...(joined.lost ? { lost: true } : {}),
+      changes: joined.changes,
+    };
+    this.record = later;
+    const saved = await save().then(
+      () => true,
+      () => false,
+    );
+    if (this.record !== later) return false;
+    this.record = joined;
+    return saved;
+  }
+
   /** The broken bytes found when the lock cleared, copied to `.corrupt` once per episode. */
   async keepCorrupt(bytes: Buffer): Promise<void> {
     const hash = createHash("sha256").update(bytes).digest("hex");
@@ -341,7 +407,7 @@ export async function whenLockChecksDone(): Promise<void> {
 
 /**
  * Tries to read a locked file now and then (`LOCK_RETRY_MS`) until it reads; then `onFree` gets
- * its bytes. `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
+ * its bytes (undefined: there is no file). `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
  * watch began. Timers never keep the process alive; `stop` ends the watch (the app quits).
  */
 export class LockWatch {
@@ -353,7 +419,7 @@ export class LockWatch {
   constructor(
     private readonly file: string,
     private readonly io: FileIo,
-    private readonly onFree: (bytes: Buffer) => Promise<boolean>,
+    private readonly onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     private readonly onLong: () => void,
   ) {
     this.longTimer = setTimeout(() => {
@@ -387,12 +453,14 @@ export class LockWatch {
 
   private async tryOnce(): Promise<void> {
     if (this.stopped) return;
-    let bytes: Buffer;
+    let bytes: Buffer | undefined;
     try {
       bytes = await this.io.readFile(this.file);
-    } catch {
-      this.schedule();
-      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.schedule();
+        return;
+      }
     }
     if (this.stopped) return;
     let done = false;

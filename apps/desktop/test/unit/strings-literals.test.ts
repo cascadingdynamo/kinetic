@@ -137,7 +137,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/Dialog.tsx: .join(" ")}': CLASS_LIST,
   'look/icons.tsx: const cls = ["k-icon", size !== "md" && `k-icon--${size}`].filter(Boolean).join(" ");':
     CLASS_LIST,
-  'look/kit/RowButton.tsx: className={["k-rowbtn", className].filter(Boolean).join(" ")}':
+  'look/kit/RowButton.tsx: const cls = ["k-rowbtn", className].filter(Boolean).join(" ");':
     CLASS_LIST,
   'look/kit/Kbd.tsx: <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>':
     CLASS_LIST,
@@ -162,7 +162,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     { reason: "tests whether a key has case (a letter), not words", count: 2 },
   "commands/keys.ts: const alias = KEY_ALIASES[key.toLowerCase()];": KEY_MATCH,
   "commands/keys.ts: const m = MODIFIER_ALIASES[p.toLowerCase()];": KEY_MATCH,
-  'palette/keys.ts: return e.ctrlKey && e.key.toLowerCase() === "k";': KEY_MATCH,
+  'palette/keys.ts: return (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";': KEY_MATCH,
   'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
   'new-project/new-project-state.ts: return s.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase().trim();':

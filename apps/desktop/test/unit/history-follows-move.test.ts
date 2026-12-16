@@ -500,7 +500,10 @@ describe("byte-exact undo (#282)", () => {
 describe("an agent's save from another process (kinetic apply, #282)", () => {
   /** The agent saves `edit` of the file from another process; main tells it as `outsideChangeOf`
       does for a save its note proves (`byAgent`), and the page records it. */
-  function agentSave(edit: (doc: { tracks: { clips: Record<string, unknown>[] }[] }) => void) {
+  function agentSave(
+    edit: (doc: { tracks: { clips: Record<string, unknown>[] }[] }) => void,
+    request?: string,
+  ) {
     const before = Buffer.from(file);
     const doc = JSON.parse(file);
     edit(doc);
@@ -514,6 +517,7 @@ describe("an agent's save from another process (kinetic apply, #282)", () => {
       touched: c.touched,
       exact: { before: `h${writes - 1}`, after: `h${writes}` },
       by: "agent:Claude",
+      ...(request ? { request } : {}),
     });
   }
   const animate = (doc: { tracks: { clips: Record<string, unknown>[] }[] }) => {
@@ -575,6 +579,24 @@ describe("an agent's save from another process (kinetic apply, #282)", () => {
     expect(asked).not.toHaveBeenCalled();
     expect(w()).toBe(1);
     expect(title()?.props.h).toBe(7);
+  });
+
+  it("a whole request's undo (#289) follows your move made between its steps, in one write", async () => {
+    await you(addTitle());
+    agentSave(animate, "r1");
+    await you(move(100));
+    agentSave((doc) => {
+      const c = doc.tracks[0]?.clips[0] as { props: Record<string, unknown> };
+      c.props.h = 4;
+    }, "r1");
+    const asked = chooser(false);
+    const undos = metas.length;
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(metas.length - undos).toBe(1);
+    expect(title()?.from).toBe(100);
+    expect(w()).toBe(1);
+    expect(title()?.props.h).toBe(1);
   });
 
   it("you change a key the agent's save set: still asks", async () => {

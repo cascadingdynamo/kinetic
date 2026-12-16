@@ -96,6 +96,31 @@ describe("Settings' undo", () => {
     expect(canRedoSetting()).toBe(false);
   });
 
+  it("a choice made over a value that can't be used isn't undone: the default was never chosen", async () => {
+    off = setSettingStore({
+      snap: (id): SettingSnap =>
+        held.get(id) === "nonsense"
+          ? { value: "allowed", bad: true }
+          : held.has(id)
+            ? { value: held.get(id) }
+            : undefined,
+      set: async (id, v) => void held.set(id, v),
+      reset: async (id) => void held.delete(id),
+    });
+    held.set("a", "nonsense");
+    held.set("b", 1);
+    await recordAction(["a"], async () => held.set("a", "blocked"));
+    expect(canUndoSetting()).toBe(false);
+    // beside another setting only that one goes back
+    held.set("a", "nonsense");
+    await recordAction(["a", "b"], async () => {
+      held.delete("a");
+      held.delete("b");
+    });
+    await undoSetting();
+    expect([...held]).toEqual([["b", 1]]);
+  });
+
   it("an action of many settings (Reset All) is one entry: one Ctrl+Z puts them all back", async () => {
     fake();
     held.set("a", 2);

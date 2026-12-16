@@ -21,7 +21,8 @@ export interface SelectProps<T extends string> {
       (`labelledBy`, a settings row) or it stands in for a control named so (a cut segmented
       control). */
   label: Text<"label" | "aria">;
-  value: T;
+  /** The chosen one; undefined: none (an empty entry that can't be chosen). */
+  value: T | undefined;
   options: SelectOption<T>[];
   onChange: (value: T) => void;
   hint?: Text<"description">;
@@ -63,7 +64,7 @@ export function Select<T extends string>({
         <select
           id={id}
           className="k-input k-select"
-          value={mixed ? "" : value}
+          value={mixed ? "" : (value ?? "")}
           disabled={disabled}
           aria-labelledby={labelledBy}
           aria-describedby={idList(
@@ -73,9 +74,9 @@ export function Select<T extends string>({
           )}
           onChange={(e) => onChange(e.target.value as T)}
         >
-          {mixed && (
+          {(mixed || value === undefined) && (
             <option value="" disabled>
-              {MIXED_MARK}
+              {mixed && MIXED_MARK}
             </option>
           )}
           {options.map((o) => (

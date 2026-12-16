@@ -14,8 +14,7 @@
  * Every rejection's message is a strings key (`ProjectWriteProblem`, shared/project-write.ts); the
  * cause goes to the caller's log.
  */
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import {
@@ -27,9 +26,23 @@ import {
   type PlannedWrite,
   WriteQueue,
 } from "./keyed-file.js";
+import {
+  ensureFolderSync,
+  ensureLocalFolder,
+  kindOf,
+  LOCAL_DIR,
+  LOCAL_FILE,
+  NotAFolderError,
+} from "./local-folder.js";
 
-export const LOCAL_DIR = ".kinetic";
-export const LOCAL_FILE = "prefs.json";
+export {
+  ensureLocalFolder,
+  ensurePlainFolder,
+  kindOf,
+  LOCAL_DIR,
+  LOCAL_FILE,
+  NotAFolderError,
+} from "./local-folder.js";
 
 /** A refused project-local write: its message is the strings key; `cause` is for the log. */
 export class LocalPrefsError extends Error {
@@ -39,33 +52,6 @@ export class LocalPrefsError extends Error {
   ) {
     super(key);
     this.name = "LocalPrefsError";
-  }
-}
-
-/** What is at `path` without following a link: "missing", "dir", "file" or "link". */
-export async function kindOf(
-  io: Partial<FileIo>,
-  path: string,
-): Promise<"missing" | "dir" | "file" | "link"> {
-  try {
-    const s = await ioOf(io).lstat(path);
-    if (s.isSymbolicLink()) return "link";
-    return s.isDirectory() ? "dir" : "file";
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "missing";
-    throw e;
-  }
-}
-
-/** `kindOf`, synchronously (for `flushSync`). */
-function kindOfSync(path: string): "missing" | "dir" | "file" | "link" {
-  try {
-    const s = lstatSync(path);
-    if (s.isSymbolicLink()) return "link";
-    return s.isDirectory() ? "dir" : "file";
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "missing";
-    throw e;
   }
 }
 
@@ -112,26 +98,6 @@ export function whenPrefsWritten(): Promise<void> {
   return Promise.all([...lastWrite.values()]).then(() => {});
 }
 
-/** `ensureFolder`, synchronously (for `flushSync`): false when `.kinetic` or its file is a link
-    or a file in the way, or a step fails (nothing more to do while the session ends). */
-function ensureFolderSync(folder: string): boolean {
-  try {
-    const kind = kindOfSync(folder);
-    if (kind === "link" || kind === "file") return false;
-    if (kind === "missing") mkdirSync(folder);
-    if (kindOfSync(folder) !== "dir") return false;
-    if (kindOfSync(join(folder, LOCAL_FILE)) === "link") return false;
-    try {
-      writeFileSync(join(folder, ".gitignore"), "*\n", { flag: "wx" });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** The project folder's real path (its `.kinetic` may not exist yet); its resolved path if the
     folder can't be resolved. */
 async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string> {
@@ -139,49 +105,6 @@ async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string
     return join(await ioOf(io).realpath(projectDir), LOCAL_DIR);
   } catch {
     return resolve(projectDir, LOCAL_DIR);
-  }
-}
-
-/** What is in the way of a folder Kinetic writes in (`.kinetic`, `.kinetic/snapshots`): its
-    message names it ("`.kinetic` is a link"). */
-export class NotAFolderError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "NotAFolderError";
-  }
-}
-
-/**
- * Makes `folder` (a plain folder, one level) if needed: rejects with `NotAFolderError` when a link or a
- * file is in its place, so nothing is ever written through a link a shared project brings. One
- * made meanwhile (another window) is fine.
- */
-export async function ensurePlainFolder(io: Partial<FileIo>, folder: string): Promise<void> {
-  const kind = await kindOf(io, folder);
-  if (kind === "link" || kind === "file")
-    throw new NotAFolderError(`${basename(folder)} is a ${kind}, not a folder`);
-  if (kind === "dir") return;
-  try {
-    await ioOf(io).mkdir(folder, false);
-  } catch (e) {
-    // made meanwhile (another window, another instance): look at what is there now
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-  }
-  const now = await kindOf(io, folder);
-  if (now !== "dir") throw new NotAFolderError(`${basename(folder)} is a ${now}, not a folder`);
-}
-
-/**
- * Makes `<project>/.kinetic` (`folder`) and its `.gitignore` (`*`: never shared, whatever the
- * project's own ignore file says) if needed; rejects with `NotAFolderError` when a link or a file is
- * in its place. Shared by the project-local prefs and the snapshots (`snapshots.ts`).
- */
-export async function ensureLocalFolder(io: Partial<FileIo>, folder: string): Promise<void> {
-  await ensurePlainFolder(io, folder);
-  try {
-    await ioOf(io).writeNew(join(folder, ".gitignore"), "*\n");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
 }
 

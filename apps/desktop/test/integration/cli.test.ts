@@ -1,16 +1,21 @@
 /** Runs the real CLI: `electron dist/main.cjs <command> ...`, as the `kinetic` command does. */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   watch,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,14 +23,15 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
+import { parseBase, revisionOf } from "../../src/main/revisions.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
-/** Read-only commands (validate, inspect, export) read the example as it ships; a write gets a
-    copy (`copyExample`). */
+/** Read-only commands (validate, export) read the example as it ships; a write, and inspect
+    (it keeps the revision it read in `.kinetic`), gets a copy (`copyExample`). */
 const example = EXAMPLE_SOURCE;
 const fixtures = join(here, "..", "fixtures");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
@@ -251,7 +257,8 @@ describe("validate", () => {
 
 describe("inspect", () => {
   it("summarizes clips and every component's props", async () => {
-    const r = await cli("inspect", example, "--json");
+    const copy = copyExample(join(tmpRoot, "inspect-example"));
+    const r = await cli("inspect", copy, "--json");
     expect(r.code, r.stderr).toBe(0);
     const out = json(r) as {
       ok: boolean;
@@ -286,6 +293,18 @@ describe("inspect", () => {
       expect(slam[k]?.kind, k).toBe("select");
     expect(out.components.BarChart?.props.growEasing?.kind).toBe("select");
     expect(out.components.Text?.source).toBe("builtin");
+    // the revision it read, kept for a later write to be checked against (#248)
+    const bytes = readFileSync(join(copy, "project.json"));
+    const revision = (out as unknown as { revision: string }).revision;
+    expect(revision).toMatch(new RegExp(`^${revisionOf(bytes)}-[0-9a-f]{15}$`));
+    const kept = join(copy, ".kinetic", "revisions", `${revisionOf(bytes)}.json`);
+    expect(readFileSync(kept)).toEqual(bytes);
+    // dated when the read began, not once it was done: a write may land in between
+    expect(parseBase(revision)?.read).toBeLessThan(statSync(kept).mtimeMs);
+    // another read of the same bytes has an id of its own (#399)
+    const text = (await cli("inspect", copy)).stdout;
+    expect(text).toContain(`Revision: ${revisionOf(bytes)}-`);
+    expect(text).not.toContain(revision);
   });
 });
 
@@ -394,6 +413,7 @@ describe("apply", () => {
       ok: true,
       applied: 2,
       written: true,
+      revision: null, // no --base: nothing says what the agent has seen
       changed: [{ id: "chart", name: expect.any(String) }],
       created: [],
       verify: { kind: "frames", ranges: [expect.objectContaining({ from: expect.any(Number) })] },
@@ -484,6 +504,137 @@ describe("apply", () => {
     );
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("--as must be");
+  });
+
+  it("--request refuses an id that is not a name, as a usage error", async () => {
+    const dir = copy("apply-request");
+    for (const id of ["../x", "x".repeat(65)]) {
+      const r = await cli(
+        "apply",
+        dir,
+        batch("apply-request", [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+        "--request",
+        id,
+      );
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("--request must be");
+    }
+  });
+
+  it("without --base, a value saved while it waits for the write lock is refused, not written over", async () => {
+    buildOnce();
+    const dir = copy("apply-race");
+    const project = join(dir, "project.json");
+    // this test holds the write lock as another Kinetic would: apply waits for it
+    const local = join(dir, ".kinetic");
+    mkdirSync(local, { recursive: true });
+    rmSync(join(local, ".gitignore"), { force: true });
+    const lock = join(local, "write.lock");
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "test" }));
+    const doc = JSON.parse(readFileSync(project, "utf8"));
+    for (const t of doc.tracks)
+      for (const c of t.clips) if (c.id === "chart") c.props.delayFrames = 20;
+    const theirs = JSON.stringify(doc, null, 2);
+    // apply makes .kinetic's .gitignore once it has read the project: the user saves then
+    const saved = new Promise<void>((resolve) => {
+      const w = watch(local, (_event, name) => {
+        if (name !== ".gitignore") return;
+        w.close();
+        writeFileSync(project, theirs);
+        rmSync(lock);
+        resolve();
+      });
+    });
+    const calls = [
+      { type: "setProp", payload: { clip: "chart", path: ["props", "delayFrames"], value: 10 } },
+    ];
+    const r = await cli("apply", dir, batch("apply-race", calls), "--json");
+    await saved;
+    expect(r.code, r.stderr).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "chart", path: ["props", "delayFrames"], now: 20 }],
+      },
+    });
+    expect(readFileSync(project, "utf8")).toBe(theirs);
+  }, 90_000);
+
+  // Windows has no named pipes in the file system
+  it.skipIf(process.platform === "win32")(
+    "without --base, a value saved while the components build is refused, not written over",
+    async () => {
+      const dir = copy("apply-build-race");
+      const project = join(dir, "project.json");
+      // a component imports a pipe, so the build waits on it: opening it to write succeeds only
+      // once the build reads it, after the project was read and before the batch runs
+      const gate = join(dir, "components", "lib", "gate.ts");
+      execFileSync("mkfifo", [gate]);
+      const chart = join(dir, "components", "BarChart.ts");
+      writeFileSync(chart, `import "./lib/gate";\n${readFileSync(chart, "utf8")}`);
+      const doc = JSON.parse(readFileSync(project, "utf8"));
+      for (const t of doc.tracks)
+        for (const c of t.clips) if (c.id === "chart") c.props.delayFrames = 20;
+      const theirs = JSON.stringify(doc, null, 2);
+      const saved = open(gate, "w").then(async (pipe) => {
+        writeFileSync(project, theirs);
+        // a plain file from now on: the snapshot copies the components
+        rmSync(gate);
+        writeFileSync(gate, "export {};\n");
+        await pipe.writeFile("export {};\n");
+        await pipe.close();
+      });
+      const calls = [
+        { type: "setProp", payload: { clip: "chart", path: ["props", "delayFrames"], value: 10 } },
+      ];
+      const r = await cli("apply", dir, batch("apply-build-race", calls), "--json");
+      // a build that never read the pipe must fail the test, not leave its open waiting
+      closeSync(openSync(gate, constants.O_RDONLY | constants.O_NONBLOCK));
+      await saved;
+      expect(r.code, r.stdout + r.stderr).toBe(1);
+      expect(json(r)).toMatchObject({
+        ok: false,
+        refused: {
+          code: "conflict.changedSince",
+          conflicts: [{ clip: "chart", path: ["props", "delayFrames"], now: 20 }],
+        },
+      });
+      expect(readFileSync(project, "utf8")).toBe(theirs);
+    },
+    90_000,
+  );
+
+  it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
+    const dir = copy("apply-base");
+    const read = json(await cli("inspect", dir, "--json")) as { revision: string };
+    const name = (n: string) => [{ type: "setClipMeta", payload: { clip: "chart", name: n } }];
+    const ok = await cli("apply", dir, batch("apply-base-1", name("A")), "--base", read.revision);
+    expect(ok.code, ok.stderr).toBe(0);
+    expect(ok.stdout).toMatch(/^Revision: [0-9a-f]{16}-[0-9a-f]{15}$/m);
+    // the user renames it meanwhile
+    const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    for (const t of doc.tracks) for (const c of t.clips) if (c.id === "chart") c.name = "User";
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
+    const before = readFileSync(join(dir, "project.json"));
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-base-2", name("B")),
+      "--base",
+      read.revision,
+      "--json",
+    );
+    expect(r.code).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "chart", path: ["name"], now: "User" }],
+      },
+    });
+    expect((json(r) as unknown as { refused: object }).refused).not.toHaveProperty("revision");
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
   });
 
   it("refuses an internal operation", async () => {
@@ -633,6 +784,154 @@ function descendants(pid: number): number[] {
   return out;
 }
 
+describe("what the user lets agents do (Settings > Agents, #103)", () => {
+  /** A profile whose settings.json holds `settings`: text as it is, else the values. */
+  function profile(name: string, settings: string | Record<string, string>): string {
+    const dir = join(tmpRoot, `profile-${name}`);
+    mkdirSync(dir, { recursive: true });
+    const text =
+      typeof settings === "string" ? settings : JSON.stringify({ version: 2, values: settings });
+    writeFileSync(join(dir, "settings.json"), text);
+    return dir;
+  }
+  const as = (userData: string, ...args: string[]) =>
+    cliWith({ KINETIC_DIAGNOSTICS_DIR: diagDir, KINETIC_USER_DATA: userData }, ...args);
+
+  it("apply is refused, dry runs too, and writes nothing; reading still works", async () => {
+    const dir = join(tmpRoot, "access-apply");
+    copyExample(dir);
+    const before = readFileSync(join(dir, "project.json"));
+    const file = join(tmpRoot, "access-batch.json");
+    writeFileSync(
+      file,
+      JSON.stringify([{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+    );
+    const cases = [
+      ["ask", profile("ask", { "kinetic.agents.editing": "ask" })],
+      ["blocked", profile("blocked", { "kinetic.agents.editing": "blocked" })],
+      ["unreadable", profile("value", { "kinetic.agents.editing": "nonsense" })],
+      ["unreadable", profile("damaged", "{")],
+    ] as const;
+    for (const [code, userData] of cases)
+      for (const more of [[], ["--dry-run"], ["--as", "Claude"]]) {
+        const r = await as(userData, "apply", dir, file, ...more, "--json");
+        expect(r.code, r.stderr).toBe(1);
+        expect(json(r)).toEqual({
+          type: "error",
+          ok: false,
+          problems: [],
+          clipErrors: [],
+          error: expect.stringContaining("Settings > Agents"),
+          refused: {
+            code: `agentAccess.${code}`,
+            message: expect.stringContaining('"Agent Edits"'),
+            fix: expect.any(String),
+            index: null,
+            type: null,
+            at: "",
+          },
+        });
+      }
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+    expect(existsSync(join(dir, ".kinetic"))).toBe(false);
+    const blocked = cases[1][1];
+    const text = await as(blocked, "apply", dir, file);
+    expect(text.code).toBe(1);
+    expect(text.stderr).toContain("Settings > Agents");
+    expect(text.stderr).toContain("Nothing was written.");
+    expect((await as(blocked, "inspect", dir, "--json")).code).toBe(0);
+    // the other category's value has no say
+    const other = profile("other", { "kinetic.agents.exporting": "blocked" });
+    expect((await as(other, "apply", dir, file)).code).toBe(0);
+    // the gate only reads the settings
+    expect(readFileSync(join(cases[3][1], "settings.json"), "utf8")).toBe("{");
+  }, 120_000);
+
+  it("export is refused only with --as, before anything is rendered; its name has apply's rules", async () => {
+    const dir = join(fixtures, "ok");
+    const out = join(tmpRoot, "access.mp4");
+    const blocked = profile("no-export", { "kinetic.agents.exporting": "blocked" });
+    const ask = profile("ask-export", { "kinetic.agents.exporting": "ask" });
+    for (const [code, userData] of [
+      ["blocked", blocked],
+      ["ask", ask],
+    ] as const) {
+      const r = await as(userData, "export", dir, "--out", out, "--as", "Claude", "--json");
+      expect(r.code, r.stderr).toBe(1);
+      // one line, as any export that wrote no file ends
+      expect(json(r)).toEqual({
+        type: "error",
+        ok: false,
+        problems: [],
+        clipErrors: [],
+        refused: {
+          code: `agentAccess.${code}`,
+          message: expect.stringContaining('"Agent Exports"'),
+          fix: expect.any(String),
+          index: null,
+          type: null,
+          at: "",
+        },
+        error: expect.stringContaining("Settings > Agents"),
+      });
+    }
+    const text = await as(blocked, "export", dir, "--out", out, "--as", "Claude");
+    expect(text.code).toBe(1);
+    expect(text.stderr).toContain('"Agent Exports"');
+    expect(text.stderr).toContain("Nothing was written.");
+    const bad = await as(profile("any", {}), "export", dir, "--out", out, "--as", " ");
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toContain("--as must be");
+    expect(existsSync(out)).toBe(false);
+    // the user's own export, and an allowed agent's
+    expect((await as(blocked, "export", dir, "--out", out)).code).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    const allowed = profile("export", { "kinetic.agents.editing": "blocked" });
+    expect((await as(allowed, "export", dir, "--out", out, "--as", "Claude")).code).toBe(0);
+    expect(existsSync(out)).toBe(true);
+  }, 120_000);
+});
+
+describe("KINETIC_USER_DATA, the profile a command reads", () => {
+  it("a relative folder is read, and one that can't be used is a usage error, never a hang", async () => {
+    const profile = join(tmpRoot, "relative-profile");
+    mkdirSync(profile, { recursive: true });
+    const values = { "kinetic.agents.exporting": "blocked" };
+    writeFileSync(join(profile, "settings.json"), JSON.stringify({ version: 2, values }));
+    const at = (dir: string, env = {}) => ({
+      KINETIC_DIAGNOSTICS_DIR: diagDir,
+      KINETIC_USER_DATA: dir,
+      ...env,
+    });
+    const args = ["export", join(fixtures, "ok"), "--out", "x.mp4", "--as", "Claude", "--json"];
+    const npm = { npm_lifecycle_event: "cli", INIT_CWD: profile };
+    for (const [from, env] of [
+      ["the current folder", at("relative-profile")],
+      ["the folder npm run cli was typed in", at(".", npm)],
+    ] as const) {
+      const run = await cliWith(env, ...args);
+      expect(run.code, `relative to ${from}: ${run.stdout}${run.stderr}`).toBe(1);
+      expect(json(run).refused, `relative to ${from}`).toMatchObject({
+        code: "agentAccess.blocked",
+      });
+    }
+    // a file where the folder should be
+    const file = at(join("relative-profile", "settings.json"));
+    const r = await cliWith(file, ...args);
+    expect(r.code).toBe(2);
+    expect(json(r)).toEqual({
+      ok: false,
+      problems: [],
+      clipErrors: [],
+      error: expect.stringContaining("KINETIC_USER_DATA"),
+    });
+    const text = await cliWith(file, "help");
+    expect(text.code).toBe(2);
+    expect(text.stderr).toContain("KINETIC_USER_DATA");
+  }, 60_000);
+});
+
 describe("the documented commands", () => {
   /** Runs a command from the repository root and returns its exit code and output. */
   function sh(cmd: string, args: string[]): Promise<Run> {
@@ -676,7 +975,12 @@ describe("the documented commands", () => {
 
   it("the kinetic bin prints nothing but the JSON on stdout", async () => {
     const bin = join(desktopDir, "bin", "kinetic.mjs");
-    const r = await sh(process.execPath, [bin, "inspect", example, "--json"]);
+    const r = await sh(process.execPath, [
+      bin,
+      "inspect",
+      copyExample(join(tmpRoot, "inspect-bin")),
+      "--json",
+    ]);
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true });
   });
@@ -814,7 +1118,11 @@ describe.skipIf(process.platform === "win32")("apply interrupted", () => {
       const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), "apply", dir, file], {
         cwd: tmpRoot,
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+        env: {
+          ...process.env,
+          KINETIC_DIAGNOSTICS_DIR: diagDir,
+          KINETIC_USER_DATA: join(tmpRoot, "stop-profile"),
+        },
       });
       let stderr = "";
       child.stderr.on("data", (d: Buffer) => {
@@ -849,7 +1157,12 @@ describe("usage and diagnostics", () => {
     async () => {
       const config = join(tmpRoot, "xdg-config");
       const r = await cliWith(
-        { KINETIC_DIAGNOSTICS_DIR: undefined, XDG_CONFIG_HOME: config },
+        // the default folder, kept off the real profile by XDG_CONFIG_HOME
+        {
+          KINETIC_DIAGNOSTICS_DIR: undefined,
+          KINETIC_USER_DATA: undefined,
+          XDG_CONFIG_HOME: config,
+        },
         "diagnostics",
         "path",
         "--json",

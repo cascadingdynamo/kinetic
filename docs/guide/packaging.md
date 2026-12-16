@@ -17,7 +17,11 @@ Every package carries Kinetic's licence (`LICENSE`, GPL-3.0-or-later) and `THIRD
 | `.deb` | /opt/Kinetic |
 | AppImage | its top level, next to `AppRun` (`./Kinetic-<version>-linux-x64.AppImage --appimage-extract LICENSE` copies one out into `squashfs-root`) |
 
-Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux), so they stay when you update or reinstall.
+Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux, `~/Library/Application Support/Kinetic` on macOS), so they stay when you update or reinstall.
+
+## macOS
+<!-- docs-check: ignore-next-line -->
+No release carries a Mac app yet: build it on your Mac. `npm ci`, then `npm run package` builds `Kinetic.app` for the Mac's own chip (Apple silicon or Intel) into the mac-arm64 folder of `apps/desktop/release/out/` (mac on Intel), and a disk image beside it, `Kinetic-<version>-mac-arm64.dmg`. Drag `Kinetic.app` into Applications. It is signed only ad hoc (no Apple Developer ID), so it opens on the Mac that built it; copied to another Mac, macOS refuses it until it is signed and notarized. Its licence files are in Kinetic.app/Contents/Resources: a file loose in `Contents` would break the signature.
 
 ## Windows
 1. Double-click `Kinetic-<version>-windows-x64-setup.exe`. If Edge or Chrome first says the file "isn't commonly downloaded", open the download's **...** menu and choose **Keep** (Edge may hide it under **Show more**).
@@ -78,7 +82,7 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 
 ## Build the packages yourself
 <!-- docs-check: ignore-next-line -->
-`npm run package` builds all three files into `apps/desktop/release/out/`. It first deletes the previous build's packages, `latest*.yml` files and unpacked folders there (nothing else), so an old version never sits next to the new one. It clears only the platforms it builds: `-- --linux` (or a run without wine, which skips Windows) keeps an earlier Windows installer, and `-- --win` keeps the Linux packages. It also clears electron-builder's `builder-debug.yml` log. A kept file may be an older version, which `verify.mjs` then reports. Add `-- --linux` or `-- --win` to build only one platform.
+`npm run package` builds all three files into `apps/desktop/release/out/`. It first deletes the previous build's packages, `latest*.yml` files and unpacked folders there (nothing else), so an old version never sits next to the new one. It clears only the platforms it builds: `-- --linux` (or a run without wine, which skips Windows) keeps an earlier Windows installer, and `-- --win` keeps the Linux packages. It also clears electron-builder's `builder-debug.yml` log. A kept file may be an older version, which `verify.mjs` then reports. Add `-- --linux` or `-- --win` to build only one platform. On a Mac it builds the Mac app only ([macOS](#macos)); `-- --mac` anywhere else stops with an error, as the app is signed and packed with macOS's own tools. The Mac app is not version-checked by `verify.mjs`, which knows only the release packages.
 
 **Versions** follow [the build-version rule](../VERSIONING.md#build-versions): a package you build is `<next>-<N>`, where `<next>` is what `npm run version:next` prints and `N` a plain number. Locally `N` is 0, so with v0.5.0 the latest tag and a `feat` commit since, `npm run package` makes `Kinetic-0.6.0-0-linux-x64.AppImage`. `-- --run 7` picks another number; `-- --version 0.6.0-7` is checked against the rule, never just taken. Give one of the two, not both (they would both choose the number). Only the release workflow passes `--release` for the plain `0.6.0`; anywhere else (outside its `package` job, which runs after CI passes on `main`) `--release` stops with an error. After building, `npm run package` checks the new files' versions and fails if one doesn't fit.
 

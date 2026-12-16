@@ -16,6 +16,7 @@ import {
   launchApp,
   newProfileDir,
   press,
+  stepSelect,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
@@ -118,7 +119,7 @@ describe.skipIf(!realExtraWindows())("English (UK)", () => {
       ),
     ).toEqual(["en:English (US)", "en-GB:English (UK)"]);
     await s.ui(`document.querySelector('${select}').focus()`);
-    press(s, "Down");
+    await stepSelect(s, `document.querySelector('${select}')`, "Down");
     await first.waitFor(
       `window.kinetic.settings.all().then(s => s.user[${JSON.stringify(LANGUAGE)}] === "en-GB")`,
     );

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
-import { type AppHarness, clickOn, launchApp, press } from "./app-harness.js";
+import { type AppHarness, clickOn, editKey, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { openSettingsOn } from "./settings-window.js";
@@ -146,7 +146,7 @@ describe("project prefs, Undo and Redo", () => {
       await s.waitFor(`document.querySelector(${JSON.stringify(field)}).value === 'abc'`, {
         label: "typed into the field",
       });
-      press(s, "Z", ["control"]);
+      await editKey(s, "undo");
       await s.waitFor(`document.querySelector(${JSON.stringify(field)}).value !== 'abc'`, {
         label: "the typing was undone",
       });

@@ -1,6 +1,6 @@
 // Stages the minimal app folder electron-builder packs: package.json, the esbuild output
 // (without test-only files) and production node_modules for ONE target platform.
-// Usage: node scripts/package/stage.mjs [--target linux|win] [--out <dir>]
+// Usage: node scripts/package/stage.mjs [--target linux|win|mac] [--out <dir>]
 //        [--release | --run <N> | --version <v>]  (the version rule of npm run package)
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -15,7 +15,7 @@ import { buildVersion, gitVersions, packageArgs } from "./version.mjs";
 const run = promisify(execFile);
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const OS = { linux: "linux", win: "win32" };
+const OS = { linux: "linux", win: "win32", mac: "darwin" };
 
 async function esbuildVersion() {
   const lock = JSON.parse(await readFile(join(repo, "package-lock.json"), "utf8"));
@@ -163,7 +163,7 @@ export function stageBuildEnv(env = process.env) {
 
 /** `build` replaces the app build (tests only); it gets the build's environment. */
 export async function stage({ target, out, version, build = buildApp }) {
-  if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+  if (!OS[target]) throw new Error(`unknown target "${target}" (linux, win or mac)`);
   assertSafeStageDir(out);
   const desktop = join(repo, "apps/desktop");
   await build(stageBuildEnv());
@@ -180,7 +180,14 @@ export async function stage({ target, out, version, build = buildApp }) {
   await writeFile(join(out, STAGE_MARKER), "Kinetic staging folder, recreated by stage.mjs\n");
   await run(
     npm,
-    ["install", "--omit=dev", "--no-audit", "--no-fund", `--os=${OS[target]}`, "--cpu=x64"],
+    [
+      "install",
+      "--omit=dev",
+      "--no-audit",
+      "--no-fund",
+      `--os=${OS[target]}`,
+      `--cpu=${target === "mac" ? process.arch : "x64"}`,
+    ],
     { cwd: out, shell: process.platform === "win32" },
   );
 }
@@ -209,8 +216,8 @@ export function stageArgs(args, versions, env = process.env) {
     if (v === undefined || v.startsWith("--")) throw new Error(`--${name} needs a value`);
     return v;
   };
-  const target = value("target", process.platform === "win32" ? "win" : "linux");
-  if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+  const target = value("target", { win32: "win", darwin: "mac" }[process.platform] ?? "linux");
+  if (!OS[target]) throw new Error(`unknown target "${target}" (linux, win or mac)`);
   const out = resolve(value("out", join(repo, "apps/desktop/release/app")));
   const { kind, run, given } = packageArgs(args, env);
   const version = buildVersion({ kind, ...versions(), run, given });

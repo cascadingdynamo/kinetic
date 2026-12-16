@@ -12,6 +12,8 @@
  *   those refusals tell the agent to ask the user instead.
  * - `track`: the id of the track the refusal is about, when the track itself refused (a locked
  *   track, `track.locked`); the app reads it to show that track's lock as the cause.
+ * - `conflicts`: an agent write refused for values changed since its read
+ *   (`conflict.changedSince`, `conflicts.ts`): each value with what it is now.
  *
  * `validate` and `check` may still answer a plain string: `asRefusal` wraps it as
  * `<type>.refused`. The shared helpers below give the full shape, so every operation that uses
@@ -27,6 +29,16 @@ export interface Refusal {
   track?: string;
   /** The two clip ids and track name for a localized overlap message. */
   overlap?: { moved: string; other: string; track: string };
+  /** Each value changed since the agent's read that its write touches, with its value now. */
+  conflicts?: Conflict[];
+}
+
+/** A value changed since an agent's read: where it is and what it is now (absent: gone, or no
+    value to show: an order "#order", a place "#place", the whole project). */
+export interface Conflict {
+  clip?: string;
+  path: string[];
+  now?: unknown;
 }
 
 /** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */

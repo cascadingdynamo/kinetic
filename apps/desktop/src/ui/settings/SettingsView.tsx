@@ -65,7 +65,14 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import { requestCloseWindow } from "../windows/index.js";
 import { type Feedback, resetSayLater, resetWithUndo, routeFeedback } from "./feedback.js";
-import { getValue, isChanged, listSections, listSettings, subscribeSettings } from "./registry.js";
+import {
+  canReset,
+  getValue,
+  isChanged,
+  listSections,
+  listSettings,
+  subscribeSettings,
+} from "./registry.js";
 import { restartAfterwards } from "./restart.js";
 import { FOCUSABLE, SettingRow } from "./SettingRow.js";
 import { isEmptyQuery, searchSettings } from "./search.js";
@@ -438,8 +445,8 @@ function MoreMenu({
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   // Reset All is for Kinetic's own settings; each extension has its own Reset {section}
   const own = rows.filter((d) => !fromExtension(d));
-  const anyChanged = own.some((d) => isChanged(d.id));
-  const sectionChanged = section?.rows.some((d) => isChanged(d.id)) ?? false;
+  const anyChanged = own.some((d) => canReset(d.id));
+  const sectionChanged = section?.rows.some((d) => canReset(d.id)) ?? false;
   const name = section?.title ?? "";
   return (
     <>

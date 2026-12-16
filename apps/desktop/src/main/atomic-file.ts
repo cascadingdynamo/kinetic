@@ -6,7 +6,15 @@
  * what the files hold.
  */
 import { randomBytes } from "node:crypto";
-import { constants, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  constants,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
@@ -512,19 +520,16 @@ export async function replaceIfUnchanged<R>(
   failed: (step: ReplaceStep, e: unknown) => R,
   first?: () => Promise<R | null>,
 ): Promise<"written" | "changed" | R> {
-  let mode: number;
-  try {
-    mode = (await io.stat(file)).mode & 0o777;
-    await io.access(file, constants.W_OK);
-  } catch (e) {
-    return failed("check", e);
-  }
-  try {
-    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
-    await io.access(dirname(file), constants.W_OK);
-  } catch (e) {
-    return failed("checkFolder", e);
-  }
+  // Independent checks, reported in the same order even if the folder check finishes first.
+  const [info, writable, parent] = await Promise.allSettled([
+    io.stat(file),
+    io.access(file, constants.W_OK),
+    io.access(dirname(file), constants.W_OK),
+  ]);
+  if (info.status === "rejected") return failed("check", info.reason);
+  if (writable.status === "rejected") return failed("check", writable.reason);
+  if (parent.status === "rejected") return failed("checkFolder", parent.reason);
+  const mode = info.value.mode & 0o777;
   const stop = await first?.();
   if (stop) return stop;
   // unique per write, so two writes never share a temp file
@@ -650,6 +655,16 @@ const REAL_SYNC_IO: SyncIo = {
   // blocks this thread only: nothing else may run while the session ends
   sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 };
+
+/** The bytes of `path` now, for a synchronous write onto them (`writeJsonSync`); undefined when
+    there are none or they can't be read. */
+export function readSync(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Shorter than `RENAME_RETRY_MS`: Windows gives a session-end listener only so long. */
 const SYNC_RETRY_MS = [20, 50, 100];

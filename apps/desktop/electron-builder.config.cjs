@@ -12,6 +12,14 @@
 // (a build number would become the .deb's revision), so electron-builder uses the version as is.
 const windowsFileVersion = process.env.KINETIC_WINDOWS_FILE_VERSION || "";
 
+// Kinetic's licence and the third-party notices, next to the executable: the same folder as
+// Electron's own LICENSE.electron.txt and LICENSES.chromium.html (verify.mjs checks all four).
+// Paths are relative to the repo root, where `npm run package` runs electron-builder.
+const LICENCES = [
+  { from: "LICENSE", to: "LICENSE" },
+  { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+];
+
 module.exports = {
   ...(windowsFileVersion && {
     buildVersion: windowsFileVersion,
@@ -34,13 +42,6 @@ module.exports = {
   // esbuild runs as a child process, so its binary cannot stay inside the asar.
   asarUnpack: ["node_modules/esbuild/**", "node_modules/@esbuild/**"],
   icon: "apps/desktop/assets/icon.png",
-  // Kinetic's licence and the third-party notices, next to the executable: the same folder as
-  // Electron's own LICENSE.electron.txt and LICENSES.chromium.html (verify.mjs checks all four).
-  // Paths are relative to the repo root, where `npm run package` runs electron-builder.
-  extraFiles: [
-    { from: "LICENSE", to: "LICENSE" },
-    { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
-  ],
   // Folders the app copies from (resource templates, ADR 0013): `to` is the template's `path`
   // under `resources/`, `from` its DEV_RESOURCE_PATHS entry (apps/desktop/src/main/templates/
   // resource-dir.ts; a unit test keeps them equal). The filter leaves out what creating a project
@@ -56,6 +57,7 @@ module.exports = {
   toolsets: { appimage: "1.0.3" },
   linux: {
     target: ["AppImage", "deb"],
+    extraFiles: LICENCES,
     category: "AudioVideo",
     // The deb's AppArmor profile and launcher are named after this.
     executableName: "kinetic",
@@ -84,7 +86,19 @@ module.exports = {
     repo: "kinetic",
     releaseType: "release",
   },
-  win: { target: ["nsis"] },
+  // Built only on a Mac (npm run package there), for its own chip. Not released yet (ADR 0008).
+  mac: {
+    target: ["dmg"],
+    category: "public.app-category.video",
+    // in Contents/Resources: a file loose in Contents breaks the app's code signature
+    extraResources: LICENCES,
+    // shortcut: an ad-hoc signature runs only on the Mac that built it; a release needs a
+    // Developer ID identity, hardened runtime and notarization
+    identity: "-",
+    hardenedRuntime: false,
+  },
+  dmg: { artifactName: "Kinetic-${version}-mac-${arch}.dmg" },
+  win: { target: ["nsis"], extraFiles: LICENCES },
   nsis: {
     oneClick: false,
     perMachine: false,

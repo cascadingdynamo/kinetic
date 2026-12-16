@@ -5,12 +5,14 @@
  * only what that program changed, and nothing is lost. Run under load by
  * `test:integration:stress` (the reloads then land anywhere among the writes).
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { migrateText } from "@kinetic/project";
+import { createOperationContext, migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
+import { applyCalls } from "../../src/main/cli-apply.js";
+import { keepRevision } from "../../src/main/revisions.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
@@ -68,7 +70,15 @@ async function saveOutside(file: string, doc: object): Promise<void> {
   await renameWithRetry(REAL_IO, `${file}.tmp`, file);
 }
 
-type Seen = { by: string; track: string; title?: string; touched: { path: string[] }[] };
+type Seen = {
+  by: string;
+  track: string;
+  title?: string;
+  request?: string;
+  touched: { path: string[] }[];
+  done: boolean;
+  seq: number;
+};
 const ENTRIES = "window.__kineticTest.history.entries()";
 const ROUNDS = 12;
 /**
@@ -157,6 +167,138 @@ describe("outside edits", () => {
     expect(theirs[0]?.touched.map((t) => t.path.join(".")).sort()).toEqual(
       ["name", "prefs.test.cli.applied"].sort(),
     );
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+
+  it("Redo Agent Change after Undo puts a three-step request back byte for byte in one write", async () => {
+    const { file, a } = await openCopy();
+    await a.whenSettled();
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const env = { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") };
+    const project = join(file, "..");
+    /** The agent's workflow: one read, then each step of the request (`docs/guide/ax.md`). */
+    const step = async (value: number, ...base: string[]) => {
+      const batch = join(dir, `batch-${value}.json`);
+      const calls = [1, 2, 3]
+        .filter((n) => n === value || value > 3)
+        .map((n) => ({ type: "setProjectPref", payload: { id: `test.req.step${n}`, value } }));
+      writeFileSync(batch, JSON.stringify({ label: `Step ${value}`, calls }));
+      const as = ["--as", "Claude", "--request", "req-1", "--json"];
+      return runCli(["apply", project, batch, ...base, ...as], { cwd: dir, env });
+    };
+    const read = await runCli(["inspect", project, "--json"], { cwd: dir, env });
+    expect(read.code, read.stderr).toBe(0);
+    const { revision } = JSON.parse(read.stdout) as { revision: string };
+    for (let i = 1; i <= 3; i++) {
+      const r = await step(i, ...(i === 1 ? ["--base", revision] : []));
+      expect(r.code, r.stderr).toBe(0);
+      await a.waitFor(`${ENTRIES}.filter((e) => e.by === "agent:Claude").length === ${i}`, {
+        label: `the agent's step ${i}`,
+        timeoutMs: 30_000,
+      });
+    }
+    await a.whenSettled();
+    const applied = readFileSync(file);
+    const agent = async () =>
+      ((await a.ui(ENTRIES)) as Seen[]).filter((e) => e.by === "agent:Claude");
+    expect(new Set((await agent()).map((e) => e.seq)).size).toBe(3);
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect((await agent()).every((e) => !e.done)).toBe(true);
+    await a.ui("window.__kineticTest.history.redo('others')");
+    await a.whenSettled();
+    const redone = await agent();
+    expect(redone.every((e) => e.done)).toBe(true);
+    // one write: every step redone by the same one
+    expect(new Set(redone.map((e) => e.seq)).size).toBe(1);
+    expect(readFileSync(file).equals(applied)).toBe(true);
+    // a value changed since by someone else is kept: the request's next step is refused whole
+    const doc = JSON.parse(applied.toString("utf8"));
+    await saveOutside(file, { ...doc, prefs: { ...doc.prefs, "test.req.step2": 99 } });
+    await a.whenSettled();
+    const kept = readFileSync(file);
+    const refused = await step(4);
+    await a.whenSettled();
+    expect(refused.code).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain("conflict.changedSince");
+    expect(readFileSync(file).equals(kept)).toBe(true);
+  });
+
+  it("agents' writes the app sees at one look are theirs, and Undo Agent Change takes back the last request only (#398)", async () => {
+    const { file, original, a } = await openCopy();
+    await a.whenSettled();
+    const project = join(file, "..");
+    // made in a copy, then put in place by one rename: the app looks once, after all of them
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-run-"));
+    temps.push(dir);
+    const copy = join(dir, "copy");
+    cpSync(project, copy, { recursive: true });
+    const at = join(copy, "project.json");
+    const step = async (agent: string, request: string, n: number, base: string) => {
+      const r = await applyCalls(
+        copy,
+        [{ type: "setProjectPref", payload: { id: `test.run.step${n}`, value: n } }],
+        createOperationContext(),
+        {},
+        undefined,
+        { agent, request, base },
+      );
+      if (!r.ok || r.revision === null) throw new Error(`step ${n} was not written`);
+      return r.revision;
+    };
+    let base = await step("Other", "r-1", 1, await keepRevision(copy, original));
+    const other = join(dir, "other.json");
+    copyFileSync(at, other);
+    base = await step("Claude", "r-2", 2, base);
+    await step("Claude", "r-2", 3, base);
+    for (const name of ["revisions", "agent-write.json"])
+      cpSync(join(copy, ".kinetic", name), join(project, ".kinetic", name), { recursive: true });
+    copyFileSync(at, `${file}.tmp`);
+    await renameWithRetry(REAL_IO, `${file}.tmp`, file);
+    await a.waitFor(`${ENTRIES}.length === 3`, { label: "the three writes" });
+    await a.whenSettled();
+    const seen = async () =>
+      ((await a.ui(ENTRIES)) as Seen[]).map((e) => [e.by, e.request, e.done]);
+    expect(await seen()).toEqual([
+      ["agent:Other", "r-1", true],
+      ["agent:Claude", "r-2", true],
+      ["agent:Claude", "r-2", true],
+    ]);
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect((await seen()).map(([, , done]) => done)).toEqual([true, false, false]);
+    expect(readFileSync(file).equals(readFileSync(other))).toBe(true);
+  });
+
+  it("two steps of one request at once both land, as the agent's request (#398)", async () => {
+    const { file, original, a } = await openCopy();
+    await a.whenSettled();
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const env = { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") };
+    const project = join(file, "..");
+    const { revision } = JSON.parse(
+      (await runCli(["inspect", project, "--json"], { cwd: dir, env })).stdout,
+    ) as { revision: string };
+    const done = await Promise.all(
+      [1, 2].map((n) => {
+        const batch = join(dir, `batch-${n}.json`);
+        const call = { type: "setProjectPref", payload: { id: `test.req.step${n}`, value: n } };
+        writeFileSync(batch, JSON.stringify([call]));
+        const as = ["--as", "Claude", "--request", "req-1", "--base", revision, "--json"];
+        return runCli(["apply", project, batch, ...as], { cwd: dir, env });
+      }),
+    );
+    for (const r of done) expect(r.code, r.stderr).toBe(0);
+    await a.waitFor(`${ENTRIES}.length === 2`, { label: "both steps" });
+    await a.whenSettled();
+    expect(((await a.ui(ENTRIES)) as Seen[]).map((e) => [e.by, e.request])).toEqual([
+      ["agent:Claude", "req-1"],
+      ["agent:Claude", "req-1"],
+    ]);
     await a.ui("window.__kineticTest.history.undo('others')");
     await a.whenSettled();
     expect(readFileSync(file).equals(original)).toBe(true);

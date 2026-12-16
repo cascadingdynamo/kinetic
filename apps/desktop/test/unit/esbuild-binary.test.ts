@@ -27,6 +27,16 @@ describe("esbuildBinaryPath", () => {
   });
 });
 
+describe("esbuildBinaryPath on macOS", () => {
+  it("points at the binary for the Mac's own chip", () => {
+    const r = "/Applications/Kinetic.app/Contents/Resources";
+    expect(esbuildBinaryPath(r, "darwin", "arm64")).toBe(
+      posix.join(r, "app.asar.unpacked/node_modules/@esbuild/darwin-arm64/bin/esbuild"),
+    );
+    expect(esbuildBinaryPath(r, "darwin", "x64")).toContain("@esbuild/darwin-x64/bin/esbuild");
+  });
+});
+
 describe("pointEsbuildAtBundledBinary", () => {
   const base = { resourcesPath: "/r", platform: "linux" as const };
 

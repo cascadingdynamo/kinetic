@@ -17,6 +17,7 @@ import {
   tabInto,
   typeText,
 } from "./app-harness.js";
+import { hitAreas } from "./hit-areas.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -585,7 +586,7 @@ describe("go to frame: a narrow Preview", () => {
       },
     );
     await a.waitFor(
-      `getComputedStyle(document.querySelector('[data-frame-readout]')).display === "none"`,
+      `getComputedStyle(document.querySelector('[data-frame-readout]')).visibility === "hidden"`,
       {
         label: "the frame number is hidden",
       },
@@ -602,15 +603,182 @@ describe("go to frame: a narrow Preview", () => {
     expect(input[2]).toBeGreaterThan(0);
     expect(await rect(a, TIMECODE)).toEqual(timecode);
     expect(await rect(a, ".k-transport-controls")).toEqual(controls);
-    typeText(a, "33");
+    typeText(a, "00:00:01:03");
+    await a.waitFor("document.activeElement?.value === '00:00:01:03'", { label: "long timecode" });
+    await a.ui("document.querySelector('[data-transport-bar]').style.width = '120px'");
+    await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
+      label: "tiny while editing",
+    });
+    expect((await rect(a, INPUT))[0]).toBeGreaterThanOrEqual(
+      (await rect(a, ".k-transport-row"))[0],
+    );
     press(a, "Enter");
     await vi.waitFor(async () => expect(await frame(a)).toBe(33), { timeout: INPUT_WAIT_MS });
     await vi.waitFor(
       async () =>
         expect(
-          await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).display`),
-        ).toBe("none"),
+          await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).visibility`),
+        ).toBe("hidden"),
       { timeout: INPUT_WAIT_MS },
     );
+  });
+});
+
+/** Even a desktop that constrains the launch size must actually fit our widest probe. */
+async function openForResize() {
+  const a = await open([1024, 720]);
+  // Reproduce the Windows desktop and dismiss just the Compact suggestion before hit testing.
+  const hint = `[...document.querySelectorAll('.k-toast')].find(t => t.textContent.includes("Use Compact"))`;
+  await a.waitFor(`!!${hint}`, { label: "Compact suggestion" });
+  await clickOn(a, { js: `${hint}.querySelector('[aria-label="Close"]')` });
+  await a.waitFor(`!${hint}`, { label: "Compact suggestion dismissed" });
+  await a.ui('window.__kineticLayout.maximize("preview")');
+  await a.waitFor("document.querySelector('.k-preview').getBoundingClientRect().width >= 720", {
+    label: "Preview fits 720 px",
+  });
+  return a;
+}
+
+it("keeps Preview hit targets clear in both resize directions (#375)", async () => {
+  const a = await openForResize();
+  const widths = [60, 120, 220, 330, 460, 461, 520, 600, 640, 720];
+  const sweep = () =>
+    a.ui(`(async () => {
+    const row = document.querySelector('.k-transport-row');
+    const hit = ${hitAreas};
+    const frame = () => new Promise(requestAnimationFrame);
+    const seen = new Map();
+    for (const w of ${JSON.stringify([...widths].reverse().concat(widths))}) {
+      row.parentElement.style.width = w + "px";
+      await frame(); await frame();
+      const errors = hit(row, 'button, input, [data-timecode], .k-timecode-total');
+      if (errors.length) return [w, errors];
+      const visible = [...row.querySelectorAll('button, [data-timecode]')].filter(e=>e.checkVisibility({visibilityProperty:true})).map(e=>e.getAttribute("aria-label")).join();
+      if (seen.has(w) && seen.get(w)!==visible) return [w, seen.get(w), visible];
+      seen.set(w, visible);
+    }
+    return [];
+  })()`);
+  expect(await sweep()).toEqual([]);
+  await a.ui(
+    `${STORE}.setZoom(2); window.__kineticTest.settings.setValue("kinetic.editing.timeFormat", "frames").then(() => 0)`,
+  );
+  expect(await sweep()).toEqual([]);
+  const play = "[data-transport=toggle]";
+  const before = await rect(a, play);
+  await a.ui(
+    `const s = ${STORE}; s.setFrame(449); s.setLoop(true); s.shuttle(-1); s.shuttle(-1); s.shuttle(-1); 0`,
+  );
+  await a.waitFor("document.querySelector('.k-transport-speed').textContent === '-4×'", {
+    label: "fast reverse playback",
+  });
+  expect(await rect(a, play)).toEqual(before);
+  expect(
+    await a.ui(
+      "(() => { const s=document.querySelector('.k-transport-speed');return s.scrollWidth<=s.clientWidth })()",
+    ),
+  ).toBe(true);
+  await a.ui(`${STORE}.pause(); 0`);
+});
+
+it("keeps folded controls reachable and follows keyboard focus through resize (#375)", async () => {
+  const a = await openForResize();
+  const more = ".k-transport-tools .k-morebtn";
+  const focused = (selector: string) =>
+    `document.activeElement?.matches(${JSON.stringify(selector)})`;
+  const setWidth = (n: number) =>
+    a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
+  const menu = ".k-transport-tools [role=menu]";
+  const asking = "document.activeElement?.matches('[data-palette-ask] input')";
+  await a.ui(`${STORE}.setLoop(true); 0`);
+  await setWidth(720);
+  await tabInto(a, "[data-transport=loop]");
+  // With four tools still on the bar, folded jumps have their own menu entries.
+  await a.ui(`(() => {const bar=document.querySelector('[data-transport-bar]');
+    bar.style.setProperty('--k-text-lg','17px');
+    bar.style.setProperty('--k-text-sm','14px');})()`);
+  await setWidth(520);
+  await a.waitFor(`document.querySelector('${more}')?.checkVisibility({visibilityProperty:true})`, {
+    label: "the jumps moved to More",
+  });
+  expect(await a.ui(focused("[data-transport=loop]"))).toBe(true);
+  await tabInto(a, more);
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "jump menu" });
+  expect(await a.ui(`document.querySelector('${menu}').textContent`)).toContain("Go to End");
+  expect(await a.ui(`document.querySelector('${menu}').textContent`)).not.toContain(
+    "Loop Playback",
+  );
+  press(a, "Escape");
+  await a.waitFor(focused(more), { label: "back to More" });
+  await a.ui("document.querySelector('[data-transport=loop]').focus()");
+  await setWidth(60);
+  await a.waitFor(focused(more), { label: "Loop folded into More" });
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More is open" });
+  expect(
+    await a.ui(`[...document.querySelectorAll('${menu} .k-menu-label')].map(e=>e.textContent)`),
+  ).toEqual([
+    "Go to Frame…",
+    "Back 1 Frame",
+    "Forward 1 Frame",
+    "Go to Start",
+    "Go to End",
+    "Loop Playback",
+    "Safe Zones",
+    "Zoom",
+    "Full Screen Preview",
+  ]);
+  expect(
+    await a.ui(
+      `document.querySelector('${menu} [role=menuitemcheckbox]')?.getAttribute('aria-checked')`,
+    ),
+  ).toBe("true");
+  press(a, "Escape");
+  await a.waitFor(focused(more), { label: "Escape returns to More" });
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "chooser entries" });
+  await clickOn(a, {
+    js: `[...document.querySelectorAll('${menu} .k-menu-label')].find(e=>e.textContent==="Zoom")`,
+  });
+  await a.waitFor(`!!document.querySelector('${menu}[aria-label="Zoom"]')`, {
+    label: "Zoom via More",
+  });
+  await setWidth(520);
+  await a.waitFor(
+    `document.querySelector('[data-transport=loop]').checkVisibility({visibilityProperty:true}) && !document.querySelector('${menu}')`,
+    { label: "More no longer owns Zoom" },
+  );
+  await setWidth(60);
+  await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
+    label: "folded again",
+  });
+  await tabInto(a, more);
+  press(a, "Enter");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened from keyboard" });
+  await setWidth(460);
+  await a.waitFor(`!document.querySelector('${menu}') && ${focused(more)}`, {
+    label: "More still fits, menu contents changed",
+  });
+  await setWidth(60);
+  await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
+    label: "tiny again",
+  });
+  await clickOn(a, more);
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More opens on click" });
+  await clickOn(a, `${menu} .k-menu-item`);
+  await a.waitFor(asking, { label: "Go to Frame remains available" });
+  typeText(a, "42");
+  press(a, "Enter");
+  await a.waitFor(`${STORE}.playback.frame === 42`, { label: "seek" });
+  press(a, "G");
+  await a.waitFor(asking, { label: "G uses the same field" });
+  press(a, "Escape");
+  await a.waitFor(`!document.querySelector('[data-palette-ask]')`, { label: "ask closed" });
+  await clickOn(a, more);
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened" });
+  await setWidth(720);
+  await a.waitFor(`!document.querySelector('${menu}')`, {
+    label: "no duplicate menu after widening",
   });
 });

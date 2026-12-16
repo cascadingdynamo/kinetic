@@ -28,6 +28,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with what the Preview panel's safe-zone overlay shows.",
   },
+  "settings.section.agents": {
+    text: "Agents",
+    slot: "title",
+    note: "Settings window, App tab: section with what AI agents may do (programs that change or export projects with the kinetic command).",
+  },
   "settings.section.output": {
     text: "Output",
     slot: "title",
@@ -114,6 +119,41 @@ export const appSettings = {
     slot: "label",
     note: "Tab Position choice: a vertical strip of file tabs to the left of the code.",
   },
+  "settings.agents.editing.title": {
+    text: "Agent Edits",
+    slot: "label",
+    note: "Settings row label, Agents: whether an AI agent may change a project through Kinetic's commands (Kinetic can't control what it does to files itself). Its choices are Allowed, Ask First and Blocked.",
+  },
+  "settings.agents.editing.description": {
+    text: "Whether agents can change projects through Kinetic. Ask First stops the agent until you choose Allowed here.",
+    slot: "description",
+    note: "Tooltip of Agent Edits in Settings. With Ask First the agent's change is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
+  },
+  "settings.agents.exporting.title": {
+    text: "Agent Exports",
+    slot: "label",
+    note: "Settings row label, Agents: whether an AI agent may export a project as a video file through Kinetic's commands. Its choices are Allowed, Ask First and Blocked.",
+  },
+  "settings.agents.exporting.description": {
+    text: "Whether agents can export videos through Kinetic. Ask First stops the agent until you choose Allowed here.",
+    slot: "description",
+    note: "Tooltip of Agent Exports in Settings. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
+  },
+  "settings.agents.access.allowed": {
+    text: "Allowed",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: agents may do it without asking.",
+  },
+  "settings.agents.access.ask": {
+    text: "Ask First",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: the agent is stopped and told to ask the user first.",
+  },
+  "settings.agents.access.blocked": {
+    text: "Blocked",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: agents may not do it.",
+  },
   "settings.layout.presets.title": {
     text: "Layout Presets",
     slot: "label",
@@ -169,6 +209,11 @@ export const appSettings = {
     text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",
     note: "Warning toast at start: stored settings were invalid; each uses its default and the stored value is kept. {count}: how many settings.",
+  },
+  "settings.notice.agentsChoose": {
+    text: "Choose again what agents can do in Settings > Agents",
+    slot: "toast",
+    note: "Warning toast: at least one row of Settings, Agents has no usable choice, because Kinetic repaired or couldn't read the settings file and can't tell what the user chose, or the file holds a value it doesn't know. AI agents can't do what those rows cover until the user chooses again. Settings and Agents are the names of the window and its section.",
   },
   "settings.notice.saveFailed": {
     text: "Couldn't save settings; unsaved changes revert on restart",

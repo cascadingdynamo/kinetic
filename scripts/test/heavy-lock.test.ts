@@ -101,6 +101,11 @@ describe("lockPlan", () => {
     expect(p.notice).toMatch(/Windows/);
     expect(lockPlan({ env: {}, platform: "linux", flock: null }).notice).toMatch(/flock/);
   });
+  it("runs unlocked with a notice on macOS, even with flock installed (no /proc)", () => {
+    const p = lockPlan({ env: {}, platform: "darwin", flock: "/opt/homebrew/bin/flock" });
+    expect(p.mode).toBe("unlocked");
+    expect(p.notice).toMatch(/macOS/);
+  });
 });
 
 describe("waitingLine", () => {
@@ -457,6 +462,7 @@ describe("the memory a job needs (#217)", () => {
     expect(memoryGate("commit", "linux")).toBe("warn");
     expect(memoryGate("other", "linux")).toBe("warn");
     expect(memoryGate("suite", "win32")).toBe("warn");
+    expect(memoryGate("suite", "darwin")).toBe("warn"); // os.freemem() reads low on macOS
     expect(
       memoryShortLine({
         haveMb: 900,
@@ -954,7 +960,7 @@ const ISOLATED = {
 };
 const end = (c: ChildProcess) => c.stdin?.end();
 describe("heavy-lock CLI (flock)", () => {
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "a second contender waits, prints the holder, then runs",
     async () => {
       const a = contender("a");
@@ -975,7 +981,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "a later waiter listed higher in the priority list goes before an earlier one",
     async () => {
       // two checkouts with their own copy of the script: folders "co-low" and "co-high"
@@ -1025,7 +1031,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "does not deadlock when run inside itself",
     async () => {
       const base: Record<string, string | undefined> = { ...process.env };
@@ -1045,7 +1051,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "in CI it never waits",
     async () => {
       const a = contender("ci-a");
@@ -1063,7 +1069,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "repeats the waiting line, and gives up after the maximum wait without running",
     async () => {
       const a = contender("max-a");
@@ -1086,7 +1092,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "removes its holder record on release",
     async () => {
       const a = contender("rel-a");
@@ -1099,7 +1105,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "removes its holder record when a process that took the lock exits without releasing",
     async () => {
       const base: Record<string, string | undefined> = { ...process.env };
@@ -1118,7 +1124,7 @@ describe("heavy-lock CLI (flock)", () => {
     30_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "when the lock owner is SIGKILLed, its command dies too and the lock is free",
     async () => {
       // not ended by its stdin closing with the owner: only the lock's guard can end it
@@ -1346,7 +1352,7 @@ describe("heavy-lock CLI (flock)", () => {
     40_000,
   );
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "refuses a lock path that is a symlink",
     async () => {
       const target = join(dir, "elsewhere");

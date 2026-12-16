@@ -939,6 +939,8 @@ describe("the action line", () => {
       await moved;
     }
     await until(app, `${WORDS} === "Turns Loop Playback on"`);
+    // measured at rest: mid-animation a height reads a hair off (32.00001 on a Retina screen)
+    await app.waitFor(ANIMATIONS_DONE, { label: "the palette at rest" });
     const height = (await app.ui(HEIGHT)) as number;
     expect(height).toBeGreaterThan(0);
     // under the list, and the key shown for the row that runs
@@ -952,11 +954,13 @@ describe("the action line", () => {
     const next = app.expectChange(`${WORDS} !== "Turns Loop Playback on"`);
     press(app, "Down");
     await next;
+    await app.waitFor(ANIMATIONS_DONE, { label: "the palette at rest" });
     expect(await app.ui(HEIGHT)).toBe(height);
     // no results: an empty line, the same height
     const none = app.expectChange("!!document.querySelector('[data-palette] .k-palette-empty')");
     typeText(app, "zzqqxx");
     await none;
+    await app.waitFor(ANIMATIONS_DONE, { label: "the palette at rest" });
     expect(await app.ui(WORDS)).toBe("");
     expect(await app.ui(HEIGHT)).toBe(height);
     expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("hidden");

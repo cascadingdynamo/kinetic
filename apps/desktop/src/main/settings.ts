@@ -6,6 +6,7 @@
 
 import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
+import { accessUnset, chooseAgain, isAccessSetting } from "../shared/agent-access.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { MAX_RECENT } from "../shared/recent-projects.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
@@ -44,6 +45,8 @@ export interface LoadedStores {
   core: readonly AnySettingDef[];
 }
 
+const AGENTS_CHOOSE: Notice = { key: "settings.notice.agentsChoose" };
+
 /** The keyed file a core setting of user or machine scope lives in. */
 function fileOf(stores: { user: KeyedFile; machine: KeyedFile }, def: AnySettingDef) {
   if (def.scope === "user") return stores.user;
@@ -77,7 +80,11 @@ export const SettingsStores = {
       })
       .map((def) => def.id)
       .sort();
-    if (badIds.length > 0) notices.push({ key: "settings.notice.badValues", count: badIds.length });
+    // an access setting's bad value doesn't count as its default: agents are refused
+    const access = badIds.filter(isAccessSetting).length;
+    const count = badIds.length - access;
+    if (count > 0) notices.push({ key: "settings.notice.badValues", count });
+    if (access > 0) notices.push(AGENTS_CHOOSE);
     return { ...stores, notices, badIds, core };
   },
 };
@@ -112,7 +119,7 @@ async function loadFiles(
   const onBackupError = (file: string, e: unknown) =>
     log("Could not write a settings backup", { file, error: reasonOf(e) });
   const options = { backup: true, onBackupError, log };
-  const user = await KeyedFile.load(dir, "settings.json", io, options);
+  const user = await KeyedFile.load(dir, "settings.json", io, { ...options, standIn: chooseAgain });
   const machine = await KeyedFile.load(dir, "machine.json", io, options);
   const state = await StateStore.load(dir, io, onBackupError, log);
   const notices: Notice[] = [];
@@ -260,7 +267,12 @@ export class SettingsService {
     // a file locked at the start: said once if it lasts, announced once it reads again
     for (const store of [stores.user, stores.machine, stores.state])
       store.onLateNotice = (n) => this.lateNotice(n);
-    stores.user.onReloaded = () => this.announce("user");
+    // the load said it when the file was like that at the start
+    if (accessUnset(stores.user.values())) this.noticesSaid.add(AGENTS_CHOOSE.key);
+    stores.user.onReloaded = () => {
+      this.announce("user");
+      if (accessUnset(stores.user.values())) this.lateNotice(AGENTS_CHOOSE);
+    };
     stores.machine.onReloaded = () => this.announce("machine");
   }
 
@@ -283,6 +295,12 @@ export class SettingsService {
     this.noticeListeners.add(cb);
     for (const n of this.noticesWaiting.splice(0)) cb(n);
     return () => this.noticeListeners.delete(cb);
+  }
+
+  /** Takes what another process (`kinetic settings`) wrote to the user and machine files: the
+      listeners hear of each file that changed. */
+  refresh(): Promise<void> {
+    return Promise.all([this.stores.user.refresh(), this.stores.machine.refresh()]).then(() => {});
   }
 
   /** Resolves once every write asked for so far, in all three files, has ended (written or failed). */

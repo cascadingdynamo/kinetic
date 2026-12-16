@@ -7,6 +7,12 @@
 /** A modifier held through a key press. */
 export type KeyModifier = "control" | "shift" | "alt" | "meta";
 
+/** The system's shortcut key, for keys a text field or the code editor handles itself (select
+    all, undo, Ctrl+End): Cmd on macOS, where Ctrl+A and Ctrl+K are line keys. The app's own
+    commands take Ctrl on every system, so they keep "control", except from inside the code
+    editor on macOS, which keeps Ctrl+letter keys as line keys (Ctrl+P is line up). */
+export const MOD: KeyModifier = process.platform === "darwin" ? "meta" : "control";
+
 /** What Shift makes of each key that is not a letter (a US layout): Shift+1 types "!". */
 const SHIFTED: Record<string, string> = {
   "1": "!",

@@ -5,7 +5,7 @@
  * opens fewer apps at once instead of losing one to the out-of-memory killer. Fake memory
  * readings and a scripted clock; nothing here waits on time.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -282,6 +282,24 @@ describe("serveGate: where the gate is served", () => {
     async () => {
       expect(await served("flock")).toEqual(expect.stringMatching(/kinetic-gate-\d+\.sock$/));
       expect(await served("held")).toEqual(expect.stringMatching(/kinetic-gate-\d+\.sock$/));
+    },
+  );
+  it.skipIf(process.platform === "win32")(
+    "in a short folder when the given one would make too long a socket path (macOS: 104 bytes)",
+    async () => {
+      const deep = mkdtempSync(join(tmpdir(), "g-"));
+      const dir = join(deep, "x".repeat(110));
+      mkdirSync(dir);
+      try {
+        const path = await serveGate(
+          { mode: "flock", decide: async () => ({ action: "go" }) },
+          { dir, memory: null, log: () => {}, platform: process.platform },
+        );
+        expect(Buffer.byteLength(path)).toBeLessThan(104);
+        expect(path).toMatch(/kinetic-gate-\d+\.sock$/);
+      } finally {
+        rmSync(deep, { recursive: true, force: true });
+      }
     },
   );
   it("not in CI (no lock, no out-of-memory killer to dodge) and not on Windows", async () => {
