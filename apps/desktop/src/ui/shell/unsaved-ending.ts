@@ -13,10 +13,11 @@
  * question can (`files`), and lets go of them when the user chose to go on without (`discard`).
  */
 import { t, userText } from "../../shared/strings/index.js";
-import { discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
+import { changesAnswered, discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { mainWindow } from "../look/kit/host-window.js";
+import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
@@ -119,8 +120,25 @@ function body(count: number, files: readonly string[]) {
   return t("project.unsaved.bothBody", { count, files: files.length, file });
 }
 
+/** How long a close waits for changes still on their way: longer than a write waits for another
+    Kinetic's (10 s). Past it the project stays open: closing then would lose them. */
+export const ANSWER_WAIT_MS = 15_000;
+
 /** True when the project may close (nothing unsaved, or the user chose to drop them). */
 export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolean> {
+  // closing forgets the changes still queued, and one the disk is about to refuse: wait for them
+  if (kind === "close") {
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((r) => {
+      bound = setTimeout(() => r("late"), ANSWER_WAIT_MS);
+    });
+    const first = await Promise.race([changesAnswered(), late]);
+    clearTimeout(bound);
+    if (first === "late") {
+      useStore.getState().toast(t("project.unsaved.stillSaving"), "bad");
+      return false;
+    }
+  }
   const count = unsavedCount();
   const files = sourceFiles();
   if (count === 0 && files.length === 0) return true;

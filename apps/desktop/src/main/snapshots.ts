@@ -362,6 +362,12 @@ export class ProjectSnapshots {
     } while (tail !== this.queue);
   }
 
+  /** Another program changed the project: the opening copy may be the only one of what was there,
+      so leaving waits for it. */
+  keepOpening(): void {
+    this.opening = undefined;
+  }
+
   private async takeNow(
     why: SnapshotWhy,
     bytes: Buffer | undefined,

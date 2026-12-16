@@ -667,6 +667,49 @@ describe("several agent writes before the app looks (#398)", () => {
     expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
   });
 
+  it("a close ends the wait for that lock, and is done once the reload is (#283)", async () => {
+    const o = await openCopy();
+    const two = Buffer.from(withSize(o.original.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: o.original, next: two }, "agent:B", {}, io);
+    heldElsewhere(o.dir);
+    fw.emit(o.dir, "project.json");
+    await ft.advance(500);
+    o.s.close();
+    let done = false;
+    void o.s.whenRead().then(() => (done = true));
+    await ft.advance(100); // a poll of the lock, never its ten seconds
+    expect(done).toBe(true);
+    expect(reloads(o.got)).toEqual([]);
+  });
+
+  it("a close waits for a reload that holds the lock, so none is left in a moved folder (#283)", async () => {
+    const inLock = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const locked = (dir: string) => readdirSync(join(dir, ".kinetic")).includes("write.lock");
+    const { readFile } = io;
+    io.readFile = async (path) => {
+      if (path === join(o.dir, "project.json") && locked(o.dir)) {
+        inLock.resolve();
+        await release.promise;
+      }
+      return readFile(path);
+    };
+    const o = await openCopy();
+    const two = Buffer.from(withSize(o.original.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: o.original, next: two }, "agent:B", {}, io);
+    fw.emit(o.dir, "project.json");
+    await ft.advance(500);
+    await inLock.promise;
+    o.s.close();
+    let done = false;
+    const read = o.s.whenRead().then(() => (done = true));
+    await ft.advance(500);
+    expect(done).toBe(false);
+    release.resolve();
+    await read;
+    expect(locked(o.dir)).toBe(false);
+  });
+
   it("a component's reload doesn't wait for that lock, and the write is named after", async () => {
     const o = await openCopy();
     const two = Buffer.from(withSize(o.original.toString("utf8"), 444));

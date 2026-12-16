@@ -35,6 +35,7 @@ vi.mock("../../src/main/project-session.js", () => {
     }
     readonly openedBytes = null;
     close() {}
+    async whenRead() {}
   }
   return { ProjectSession: FakeSession };
 });

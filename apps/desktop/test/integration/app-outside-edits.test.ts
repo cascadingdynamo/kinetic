@@ -5,7 +5,14 @@
  * only what that program changed, and nothing is lost. Run under load by
  * `test:integration:stress` (the reloads then land anywhere among the writes).
  */
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOperationContext, migrateText } from "@kinetic/project";
@@ -318,6 +325,65 @@ describe("outside edits", () => {
       await a.ui("window.__kineticTest.history.undo('others')");
       await a.whenSettled();
       expect(readFileSync(file).equals(original)).toBe(true);
+    },
+  );
+});
+
+describe("the project ends while writes are under way (#283)", () => {
+  const steps = (agent: string, n: number) => ({
+    ids: Array.from({ length: n }, (_, i) => `test.${agent}.step${i}`),
+    async run(dir: string) {
+      for (const [i, id] of this.ids.entries()) {
+        const call = { type: "setProjectPref", payload: { id, value: i } };
+        const r = await applyCalls(dir, [call], createOperationContext(), {}, undefined, { agent });
+        if (!r.ok) throw new Error(`${id} was not written: ${JSON.stringify(r.refusal)}`);
+      }
+    },
+  });
+  const leftovers = (dir: string) => [
+    ...readdirSync(join(dir, ".kinetic")).filter((n) => n === "write.lock"),
+    ...readdirSync(join(dir, ".kinetic", "snapshots")).filter((n) => n.startsWith(".")),
+  ];
+
+  it("a quit right after the open leaves no half copy", async () => {
+    const { file, a } = await openCopy();
+    app = undefined;
+    await a.quit();
+    expect(leftovers(join(file, ".."))).toEqual([]);
+  });
+
+  it.each(["close", "quit"])(
+    "%s keeps your last edits and an agent's, and leaves no lock or half copy",
+    async (how) => {
+      const { file, a } = await openCopy();
+      const dir = join(file, "..");
+      // one write each for a quit: the page sends a second edit only after the first is answered,
+      // and more than that outlasts the ending's shown bound on the slow disk
+      const agent = steps("agent", how === "close" ? 8 : 1);
+      const agentDone = agent.run(dir);
+      // unanswered as the project ends
+      const mine = how === "close" ? [1, 2] : [1];
+      await a.ui(`(() => {
+        for (const n of ${JSON.stringify(mine)})
+          void window.__kineticTest.history.applyBatch([{ type: "setProjectPref",
+            payload: { id: "test.mine.n" + n, value: n } }], { by: "you" });
+        return 0;
+      })()`);
+      if (how === "close") {
+        const open = () => a.ui("!!window.__kineticPreview.store.getState().project");
+        // on the slow disk a close may answer that it is still saving: asked again, as a user would
+        for (let i = 0; i < 4 && (await open()); i++)
+          await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+        expect(await open()).toBe(false);
+      } else {
+        app = undefined;
+        await a.quit();
+      }
+      await agentDone;
+      const { prefs } = JSON.parse(readFileSync(file, "utf8"));
+      for (const n of mine) expect(prefs[`test.mine.n${n}`]).toBe(n);
+      for (const [i, id] of agent.ids.entries()) expect(prefs[id]).toBe(i);
+      expect(leftovers(dir)).toEqual([]);
     },
   );
 });

@@ -638,24 +638,31 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   function finishSnapshots() {
     return writesDone(snapshots ?? browser?.store);
   }
-  let leaving = 0;
-  // Closing and switching must not claim the old folder is free while a write is held.
-  // A hung disk keeps that project open for retry. The shared ending has its own bound.
-  const busySnapshot = "The project snapshot is still finishing. Try again.";
-  async function releaseSnapshots(mode: "leave" | "restart" = "leave"): Promise<boolean> {
-    if (mode === "leave" && !snapshots && !browser) return true;
-    if (mode === "leave") leaving++;
+  /** True once `work` has ended, false at the bound. */
+  async function inTime(work: Promise<unknown>): Promise<boolean> {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        finishSnapshots().then(() => true),
+        work.then(() => true),
         new Promise<false>((resolve) => {
           timeout = setTimeout(() => resolve(false), services.snapshotWaitMs ?? flushBoundMs(0));
         }),
       ]);
     } finally {
-      if (mode === "leave") leaving--;
       clearTimeout(timeout);
+    }
+  }
+  let leaving = 0;
+  // Closing and switching must not claim the old folder is free while a write is held.
+  // A hung disk keeps that project open for retry. The shared ending has its own bound.
+  const stillSaving = "The last save or snapshot is still finishing. Try again.";
+  async function releaseSnapshots(mode: "leave" | "restart" = "leave"): Promise<boolean> {
+    if (mode === "leave" && !snapshots && !browser) return true;
+    if (mode === "leave") leaving++;
+    try {
+      return await inTime(finishSnapshots());
+    } finally {
+      if (mode === "leave") leaving--;
     }
   }
   let browser: SnapshotSession | undefined;
@@ -685,6 +692,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // kept by number, so an undo the page asked before it heard of this save never writes over it
     outsideSaves.push({ write: c.write, touched: c.touched });
     if (outsideSaves.length > MAX_OUTSIDE_KEPT) outsideSaves.shift();
+    snapshots?.keepOpening();
     const exact = outsideExact(c);
     issued.remember(c.inverse, exact);
     services.diagnostics?.recordOperation(outsideRecord(c.touched, c.by));
@@ -723,6 +731,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
           // Later payloads are the watcher's (reload, gone): straight to the page.
           if (session !== next || wc.isDestroyed()) return;
+          if (p.changed.length > 0) snapshots?.keepOpening();
           // A page reload gets the last good project again, as an open.
           if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
           wc.send("project:payload", p);
@@ -770,7 +779,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine === latest && !wc.isDestroyed() && !(await releaseSnapshots())) {
       next.close();
-      return { ok: false, project: true, dir, message: busySnapshot };
+      return { ok: false, project: true, dir, message: stillSaving };
     }
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
@@ -1064,10 +1073,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("project:close", async () => {
     const mine = ++latest;
-    if (!(await releaseSnapshots())) throw new ProjectError(busySnapshot);
+    if (!(await releaseSnapshots())) throw new ProjectError(stillSaving);
     if (mine !== latest) return null;
     const closed = lastPayload?.sessionId ?? null;
-    session?.close();
+    const old = session;
+    old?.close();
     forgetProjectBytes(); // no Undo can reach them now
     issued.clear();
     outsideSaves.length = 0;
@@ -1079,6 +1089,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     browser = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
+    // a reload under way may hold the folder's files, or its write lock (a move would keep it)
+    if (old) await inTime(old.whenRead());
     return closed;
   });
   ipcMain.handle("project:revealFolder", async () => {
@@ -1276,7 +1288,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         project: session?.dir,
         writesDone: async (phase) => {
           if (phase === "prepare") return writesDone();
-          if (!(await releaseSnapshots("restart"))) throw new ProjectError(busySnapshot);
+          if (!(await releaseSnapshots("restart"))) throw new ProjectError(stillSaving);
         },
       });
     } finally {

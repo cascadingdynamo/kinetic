@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { SnapshotSession } from "../../src/main/snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
@@ -36,6 +37,8 @@ vi.mock("electron", () => ({
 /** Where the open session tells of another program's save (`tellOutside` in a test). */
 let watcher: (data: unknown) => void = () => {};
 let tellOutside: (c: unknown) => void = () => {};
+/** The open session's reload under way (`whenRead`). */
+let reload: Promise<void> | undefined;
 
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
 vi.mock("../../src/main/project-session.js", () => {
@@ -68,6 +71,9 @@ vi.mock("../../src/main/project-session.js", () => {
       return id === "tone" ? Uint8Array.of(7) : null;
     }
     close() {}
+    async whenRead() {
+      await reload;
+    }
   }
   return { ProjectSession: FakeSession };
 });
@@ -135,6 +141,7 @@ let snapshotsTaken: () => Promise<void>;
 let finishSnapshots: () => Promise<void>;
 let creates: CreatesInFlight;
 let stalled = false;
+let closeWaitMs: number | undefined;
 let holdCopy: (() => Promise<void>) | undefined;
 /** Main's own open request (launch folder, second launch, last project). */
 let openFolder: (dir: string, o?: { restore?: boolean }) => void;
@@ -189,7 +196,7 @@ beforeEach(async () => {
     creates,
     settings: service,
     get snapshotWaitMs() {
-      return stalled ? 0 : FLUSH_WAIT_MS;
+      return stalled ? 0 : (closeWaitMs ?? FLUSH_WAIT_MS);
     },
     io: ioOf({
       async writeNew(path, data) {
@@ -867,6 +874,69 @@ describe("snapshots of the open project (plan Task 21)", () => {
       expect(await listSnapshots(project)).toHaveLength(2);
     },
   );
+
+  it.each(["project.json", "components/Title.ts"])(
+    "another program's change to %s keeps the opening copy, its only preimage (#283)",
+    async (file) => {
+      writeFileSync(join(project, "project.json"), "{}");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      holdCopy = () => {
+        started.resolve();
+        return release.promise;
+      };
+      await call("project:open", project);
+      await started.promise;
+      if (file === "project.json") tellOutside({ inverse: [PREF_UNDO], touched: [] });
+      else watcher({ dir: project, reason: "reload", changed: [file], load: {}, problems: [] });
+      const closing = call("project:close");
+      await turn();
+      holdCopy = undefined;
+      release.resolve();
+      await closing;
+      expect(await listSnapshots(project)).toHaveLength(1);
+    },
+  );
+
+  it("a close a newer open overtook never closes the project that open brought (#283)", async () => {
+    await call("project:open", project);
+    const write = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const closing = call("project:close");
+    const restore = vi.spyOn(SnapshotSession.prototype, "restore");
+    const restoring = call("project:restoreSnapshot", { token: "t" });
+    const opening = call("project:open", home);
+    await turn();
+    writes[0]?.finish();
+    expect(await closing).toBeNull();
+    expect(await opening).toEqual({ ok: true });
+    await Promise.all([write, restoring]);
+    expect(restore).not.toHaveBeenCalled(); // asked while the project was leaving
+    restore.mockRestore();
+    const opened = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    const { sessionId } = opened as { sessionId: number };
+    expect(await call("project:waveformKey", "tone", sessionId)).toEqual({ hash: "abc" });
+  });
+
+  it("close answers once a reload under way has let the folder go, bounded (#283)", async () => {
+    await call("project:open", project);
+    const reading = Promise.withResolvers<void>();
+    reload = reading.promise;
+    let closed = false;
+    const closing = call("project:close").then(() => (closed = true));
+    await snapshotsTaken();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(closed).toBe(false);
+    reading.resolve();
+    await closing;
+
+    await call("project:open", project);
+    reload = new Promise(() => {}); // a read that never ends
+    await snapshotsTaken();
+    const opened = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    closeWaitMs = 30;
+    expect(await call("project:close")).toBe((opened as { sessionId: number }).sessionId);
+  });
 
   it("on a stalled snapshot keeps the active project available for retry (#283)", async () => {
     const started = Promise.withResolvers<void>();
