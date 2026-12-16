@@ -11,8 +11,8 @@ import {
   screensOf,
   shownSet,
   tiers,
-  VIDEO,
   worstCase,
+  ZONE_VIDEO,
   type ZoneSet,
 } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -161,7 +161,7 @@ describe("user apps", () => {
 describe("the drawing (zoneDrawing)", () => {
   const apps = zoneApps(BUILTIN_SETS, () => undefined);
   const reels = must(apps, "reels");
-  const draw = (opt: boolean, crop: boolean, video = VIDEO) =>
+  const draw = (opt: boolean, crop: boolean, video = ZONE_VIDEO) =>
     zoneDrawing(appViewers(reels, null), reels.omit, opt, crop, video);
   const subpaths = (d: string) => (d.match(/M/g) ?? []).length;
 
@@ -170,7 +170,7 @@ describe("the drawing (zoneDrawing)", () => {
     const shown = (opt: boolean) =>
       shownSet({ ...s, regions: s.regions.filter((r) => r.id !== "buttons-up") }, opt);
     const on = draw(true, true);
-    const w = worstCase(shown(true), phones(s), VIDEO);
+    const w = worstCase(shown(true), phones(s), ZONE_VIDEO);
     const always = shown(true)
       .regions.filter((r) => !r.sometimes)
       .map((r) => r.id);
@@ -189,8 +189,8 @@ describe("the drawing (zoneDrawing)", () => {
   it("Reels: Safe and Safest are core's shapes; Safest only when it differs", () => {
     const s = set("reels");
     const shown = shownSet({ ...s, regions: s.regions.filter((r) => r.id !== "buttons-up") }, true);
-    const w = worstCase(shown, phones(s), VIDEO);
-    const t = tiers(shown, w, phones(s), VIDEO, true);
+    const w = worstCase(shown, phones(s), ZONE_VIDEO);
+    const t = tiers(shown, w, phones(s), ZONE_VIDEO, true);
     const on = draw(true, true);
     expect(on.safe).toBe(t.safe.d);
     expect(on.safest).toBe(t.safest.d);
@@ -249,7 +249,7 @@ describe("the drawing (zoneDrawing)", () => {
 
   it("TikTok draws its Android and iPhone viewers as one shape", () => {
     const tiktok = must(apps, "tiktok");
-    const d = zoneDrawing(appViewers(tiktok, null), tiktok.omit, true, true, VIDEO);
+    const d = zoneDrawing(appViewers(tiktok, null), tiktok.omit, true, true, ZONE_VIDEO);
     expect(subpaths(d.veil)).toBe(7);
     expect(subpaths(d.hatch)).toBe(2);
     expect(d.crop?.x[0]).toBeCloseTo(56.2, 1);

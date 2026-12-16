@@ -214,11 +214,11 @@ export {
   BUILTIN_SETS,
   DEVICES,
   PLATFORMS,
-  VIDEO,
+  VIDEO as ZONE_VIDEO,
 } from "./safe-zones/builtins.js";
 export {
   drawScale,
-  PAD,
+  PAD as ZONE_PAD,
   readZoneSetFile,
   screensOf,
   shownSet,
@@ -232,8 +232,8 @@ export {
 } from "./safe-zones/core.js";
 export {
   type Device,
-  LIMITS,
-  oneLine,
+  LIMITS as ZONE_LIMITS,
+  oneLine as zoneText,
   type VideoSize,
   type ZoneSet,
 } from "./safe-zones/schema.js";

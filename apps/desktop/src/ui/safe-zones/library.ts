@@ -12,11 +12,11 @@ import {
   BUILTIN_SETS,
   DEVICES,
   type Device,
-  LIMITS,
-  oneLine,
   readZoneSetFile,
   screensOf,
+  ZONE_LIMITS,
   type ZoneSet,
+  zoneText,
 } from "@kinetic/project";
 import type { SafeZoneFile } from "../../shared/bridge.js";
 import { ipcMessage } from "../../shared/project-error.js";
@@ -69,7 +69,7 @@ function cleanId(file: string): { clean: string; already: boolean } {
         .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
         .replace(/-{2,}/g, "-")
         .replace(/^[-._]+|[-._]+$/g, ""),
-      LIMITS.id,
+      ZONE_LIMITS.id,
     ) || "set";
   return { clean, already: clean === stem };
 }
@@ -111,7 +111,7 @@ export function userSetIds(files: readonly string[]): string[] {
     let id = `user.${p.clean}`;
     if (owned.has(p.clean) || (wanted.get(p.clean) ?? 0) > 1) {
       const suffix = `-${nameHash(p.file)}`;
-      id = `user.${cutBmp(p.clean, LIMITS.id - suffix.length)}${suffix}`;
+      id = `user.${cutBmp(p.clean, ZONE_LIMITS.id - suffix.length)}${suffix}`;
     }
     // Only a hash clash or a file literally named like another's suffixed id gets here.
     const base = id;
@@ -149,7 +149,7 @@ export function subscribeZoneSets(l: () => void): () => void {
 function report(key: string, text: string): void {
   if (reported.has(key)) return;
   reported.add(key);
-  appendOutput({ level: "error", source: SOURCE, text: oneLine(text) });
+  appendOutput({ level: "error", source: SOURCE, text: zoneText(text) });
 }
 
 /**

@@ -15,11 +15,11 @@
  */
 import {
   drawScale,
-  PAD,
   type VideoSize,
   type ViewerRegion,
   viewersTiers,
   worstOverViewers,
+  ZONE_PAD,
   type ZoneRect,
 } from "@kinetic/project";
 import { type AppViewer, viewersToDraw } from "../../safe-zones/apps.js";
@@ -162,7 +162,7 @@ export function zoneDrawing(
     }
   }
 
-  const t = viewersTiers(view, video, crop, PAD * k);
+  const t = viewersTiers(view, video, crop, ZONE_PAD * k);
   let cropMarks: ZoneDrawing["crop"] = null;
   if (crop && cx > 0.5) {
     const xs = [cx, W - cx];
