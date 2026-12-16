@@ -1,23 +1,29 @@
 /**
  * A project as agents see it: its tracks, clips, assets and components as one list of items, each
- * with a short form and its values. `resolveItem` finds the one an argument names. An item also says
- * which of the project's values each part shows, named as the conflict rule names them (`Touched`).
+ * with a short form and its values. `resolveItem` finds the one an argument names. Kinetic's words and
+ * the project's own never share a name: what Kinetic doesn't know is in `other`, at every level.
+ * Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
-import { closest, type Project, type Refusal, type Touched } from "@kinetic/project";
+import {
+  type AudioClip,
+  closest,
+  type Project,
+  type Refusal,
+  type VisualClip,
+} from "@kinetic/project";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export type Obj = Record<string, unknown>;
+export const isObj = (v: unknown): v is Obj =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const ITEM_KINDS = ["track", "clip", "asset", "component"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
-/** One value of an item, at its place in it: `["props", "size"]`, as `edit`'s calls name it. */
+/** One value of an item, at its place in the answer: `["props", "size"]`, `["other", "label"]`. */
 export interface ItemValue {
   path: string[];
   value: unknown;
-  /** Kinetic's own words on the item: nothing in project.json. */
-  own?: true;
 }
 
 export interface Item {
@@ -26,16 +32,8 @@ export interface Item {
   name: string;
   /** The item in a list: names and ids cut short where they are very long. */
   short: Obj & { id: string; name: string };
-  /** The project's values `short` shows whole. */
-  shown: Touched[];
   /** Everything else it has. */
   values: ItemValue[];
-  /** How the conflict rule names the value at `path`; null for a component, which is code. */
-  at: ((path: string[]) => Touched) | null;
-  /** What has been shown once `short` and every value have; null where that has no name. */
-  whole: Touched | null;
-  /** The ordered list in the project it is one of, and how many that has. */
-  list: { path: string[]; length: number } | null;
   /** The text a search looks in. */
   text: string[];
   /** A clip's own: its track's id, and its first and last frame. */
@@ -62,23 +60,19 @@ function clock(frame: number, fps: number): string {
   return `${Math.floor(tenths / 600)}:${seconds}${tenths % 10 ? `.${tenths % 10}` : ""}`;
 }
 
-/** A value as agents see it: keys with the frame each is at and how it moves to the next one. */
+/** The members of `o` that Kinetic has no word for, apart from its own. */
+const unknownOf = (o: Obj) => (Object.keys(o).length > 0 ? { other: o } : {});
+
+/** A value as agents see it: each key with the frame it is at. `stored` in shown.ts turns it round. */
 function readable(value: unknown): unknown {
   if (!isObj(value) || !Array.isArray(value.keyframes)) return value;
   const { keyframes, ...more } = value;
-  const keys = keyframes.map((key: unknown, i) => {
+  const keys = keyframes.map((key: unknown) => {
     if (!isObj(key)) return key;
     const { id, frame, value: v, easing, ...rest } = key;
-    const goesOn = easing ?? (i < keyframes.length - 1 ? "linear" : undefined);
-    return {
-      ...(id === undefined ? {} : { id }),
-      at_frame: frame,
-      value: v,
-      ...(goesOn === undefined ? {} : { easing: goesOn }),
-      ...rest,
-    };
+    return { id, at_frame: frame, value: v, easing, ...unknownOf(rest) };
   });
-  return { ...more, keys };
+  return { keys, ...unknownOf(more) };
 }
 
 /** Every text in a prop's value; of keys only what they hold, not their ids and easings. */
@@ -98,14 +92,16 @@ function textsIn(value: unknown): string[] {
 
 const valuesOf = (group: string, o: unknown): ItemValue[] =>
   Object.entries(isObj(o) ? o : {}).map(([k, v]) => ({ path: [group, k], value: readable(v) }));
+const member = (path: string[], value: unknown): ItemValue => ({ path, value });
 /** The members of `o` that aren't in `known`. */
 const othersOf = (o: object, known: readonly string[]): ItemValue[] =>
   Object.entries(o)
     .filter(([k]) => !known.includes(k))
-    .map(([k, value]) => ({ path: [k], value }));
-const member = (path: string[], value: unknown): ItemValue => ({ path, value });
+    .map(([k, value]) => member(["other", k], value));
 
-const CLIP = "id name component asset from duration enabled props transform modifiers".split(" ");
+/** What an item's short form and groups show of it; everything else is in `other`. */
+const CLIP = "id name from duration enabled".split(" ");
+const DRAWN = "component props transform modifiers".split(" ");
 const TRACK = "id name kind clips locked hidden muted".split(" ");
 const TOGGLES = ["locked", "hidden", "muted"] as const;
 
@@ -122,7 +118,6 @@ export function itemsOf(
   const tracks: Item[] = [];
   const clips: Item[] = [];
   for (const track of project.tracks) {
-    const at = (path: string[]): Touched => ({ path: ["tracks", track.id, ...path] });
     const name = track.name || track.id;
     const trackName = cut(name);
     const trackId = cut(track.id);
@@ -139,27 +134,23 @@ export function itemsOf(
         clips: track.clips.length,
         ...Object.fromEntries(TOGGLES.filter((k) => toggles[k]).map((k) => [k, true])),
       },
-      shown: [
-        ...(trackName === name ? [at(["name"])] : []),
-        ...["kind", ...TOGGLES].map((k) => at([k])),
+      values: [
+        ...(trackName === name ? [] : [member(["other", "name"], name)]),
+        ...othersOf(track, TRACK),
       ],
-      values: [...(trackName === name ? [] : [member(["name"], name)]), ...othersOf(track, TRACK)],
-      at,
-      whole: null, // its path holds its clips too
-      list: { path: ["tracks"], length: project.tracks.length },
       text: [track.id, name],
     });
     for (const clip of track.clips) {
       const name = clip.name || clip.id;
       const [id, short] = [cut(clip.id), cut(name)];
-      const source = "component" in clip ? clip.component : clip.asset;
-      const asset = "component" in clip ? undefined : (assets.get(clip.asset) ?? clip.asset);
+      // by its track: a clip may have members that mean nothing for its kind
+      const drawn = track.kind === "visual" ? (clip as VisualClip) : undefined;
+      const source = drawn?.component ?? (clip as AudioClip).asset;
+      const asset = drawn ? undefined : (assets.get(source) ?? source);
       const key = asset === undefined ? "component" : "asset";
-      const info = components[source];
+      const info = drawn && components[source];
       const end = clip.from + clip.duration;
-      const inside = (path: string[]): Touched => ({ clip: clip.id, path });
-      const props = "props" in clip ? clip.props : undefined;
-      const modifiers = "modifiers" in clip ? (clip.modifiers ?? []) : [];
+      const modifiers = drawn?.modifiers ?? [];
       const isCut = [...(short === name ? [] : ["name"]), ...(cut(source) === source ? [] : [key])];
       clips.push({
         kind: "clip",
@@ -179,39 +170,33 @@ export function itemsOf(
             : { asset_id: cut(source), asset_name: cut(asset) }),
           ...(clip.enabled === false ? { enabled: false } : {}),
         },
-        shown: [["#place"], ["from"], ["duration"], ["enabled"], ["name"], [key]]
-          .filter(([k]) => !isCut.includes(k as string))
-          .map(inside),
         values: [
-          ...isCut.map((k) => member([k], k === "name" ? name : source)),
-          ...othersOf(clip, CLIP),
-          ...(key === "component" && info
+          ...isCut.map((k) => member(["other", k], k === "name" ? name : source)),
+          ...othersOf(clip, [...CLIP, ...(drawn ? DRAWN : ["asset"])]),
+          ...(info
             ? [
-                { path: ["source"], value: sourceOf(info), own: true as const },
-                { path: ["editable_props"], value: Object.keys(info.props), own: true as const },
+                member(["source"], sourceOf(info)),
+                member(["editable_props"], Object.keys(info.props)),
               ]
             : []),
-          ...valuesOf("props", props),
-          ...valuesOf("transform", "transform" in clip ? clip.transform : undefined),
+          ...valuesOf("props", drawn?.props),
+          ...valuesOf("transform", drawn?.transform),
           ...modifiers.map(({ id, type, enabled, props, ...rest }) =>
             member(["modifiers", id], {
               id,
               name: type,
               enabled: enabled !== false,
               props: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, readable(v)])),
-              ...rest,
+              ...unknownOf(rest),
             }),
           ),
         ],
-        at: inside,
-        whole: inside([]),
-        list: { path: ["tracks", track.id, "clips"], length: track.clips.length },
         text: [
           clip.id,
           name,
           source,
           ...(asset === undefined ? [] : [asset]),
-          ...textsIn(props),
+          ...textsIn(drawn?.props),
           ...modifiers.flatMap((m) => [m.type, ...textsIn(m.props)]),
         ],
         clip: { track: track.id, first: clip.from, last: end - 1 },
@@ -222,21 +207,16 @@ export function itemsOf(
     ...tracks,
     ...clips,
     ...project.assets.map((asset): Item => {
-      const at = (path: string[]): Touched => ({ path: ["assets", asset.id, ...path] });
       const name = cut(asset.path);
       return {
         kind: "asset",
         id: asset.id,
         name: asset.path,
         short: { kind: "asset", id: cut(asset.id), name, type: asset.type },
-        shown: [at(["type"]), ...(name === asset.path ? [at(["path"])] : [])],
         values: [
-          ...(name === asset.path ? [] : [member(["path"], asset.path)]),
+          ...(name === asset.path ? [] : [member(["other", "path"], asset.path)]),
           ...othersOf(asset, ["id", "type", "path"]),
         ],
-        at,
-        whole: at([]),
-        list: { path: ["assets"], length: project.assets.length },
         text: [asset.id, asset.path],
       };
     }),
@@ -246,15 +226,10 @@ export function itemsOf(
         id: name,
         name,
         short: { kind: "component", id: cut(name), name: cut(name), source: sourceOf(info) },
-        shown: [],
         values: Object.entries(info.props).map(([prop, value]) => ({
           path: ["props", prop],
           value,
-          own: true,
         })),
-        at: null,
-        whole: null,
-        list: null,
         text: [name, info.file ?? ""],
       }),
     ),
