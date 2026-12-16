@@ -17,7 +17,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { keepRevision, readRevision, revisionOf } from "../../src/main/revisions.js";
+import {
+  keepRevision,
+  newReadId,
+  parseBase,
+  readRevision,
+  revisionOf,
+} from "../../src/main/revisions.js";
 
 const dirs: string[] = [];
 const project = () => {
@@ -95,5 +101,44 @@ describe("revisions", () => {
     expect(readFileSync(join(outside, "secret"), "utf8")).toBe("secret");
     expect(existsSync(join(b, ".kinetic", "revisions", `${rev}.json`))).toBe(true);
     expect(new TextDecoder().decode((await readRevision(b, rev)) ?? undefined)).toBe("secret");
+  });
+
+  it("two reads of the same bytes have their own ids, and share one file (#399)", async () => {
+    const dir = project();
+    const rev = await keepRevision(dir, bytes("{}\n"));
+    expect(await keepRevision(dir, bytes("{}\n"))).toBe(rev);
+    const ids = [newReadId(rev), newReadId(rev)];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const id of ids) {
+      expect(id).toMatch(/^[0-9a-f]{16}-[0-9a-f]{15}$/);
+      expect(parseBase(id)).toEqual({ revision: rev, read: expect.any(Number) });
+    }
+    expect(readdirSync(join(dir, ".kinetic", "revisions"))).toEqual([`${rev}.json`]);
+  });
+
+  it("an id says when its read was made; two in one millisecond still differ", () => {
+    const rev = "0123456789abcdef";
+    const at = Date.now();
+    const ids = [newReadId(rev, at), newReadId(rev, at)];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const id of ids) expect(parseBase(id)).toEqual({ revision: rev, read: at });
+  });
+
+  it("a base is a bare revision or a read id, nothing else", () => {
+    const rev = "0123456789abcdef";
+    expect(parseBase(rev)).toEqual({ revision: rev });
+    for (const bad of [
+      "",
+      "../x",
+      `${rev}-`,
+      `${rev}-abc`,
+      `${rev}-${"A".repeat(15)}`,
+      `${rev}-${"a".repeat(14)}`,
+      `${rev}-${"a".repeat(16)}`,
+      `${rev}-${"a".repeat(15)}\n`,
+      `${rev}abcdef`,
+      `-abcdef`,
+    ])
+      expect(parseBase(bad), JSON.stringify(bad)).toBeNull();
   });
 });

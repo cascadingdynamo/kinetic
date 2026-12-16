@@ -3,7 +3,7 @@
  * several phones, and the Safe and Safest clear shapes. Ported from the prototype's <safe-core>
  * (spikes/dock-option-a/index.html:627-689) and clearShape/computeTiers (1475-1503), made pure: the
  * video size and the crop-marks toggle are parameters, not globals. Also reads a user's file.
- * Imports only zod (through ./schema.js), so it can move to `packages/project` unchanged.
+ * Imports only zod (through ./schema.js).
  */
 import {
   type Axis,
