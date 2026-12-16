@@ -1,6 +1,6 @@
 /**
  * `edit`: changes the project by a list of operations, all or none. The rules are elsewhere: what the
- * agent must have seen in seen.ts, the order in project-queue.ts, the calls' own in the operations,
+ * agent must have seen in seen.ts, the order in edit-queue.ts, the calls' own in the operations,
  * all reached through `context.can.editing`.
  */
 import {
@@ -46,7 +46,9 @@ const input = z.strictObject({
       }),
     )
     .min(1)
-    .max(MAX_CALLS)
+    .max(MAX_CALLS, {
+      error: `at most ${MAX_CALLS} in one edit: send the rest as more edits with the same request_id`,
+    })
     .describe(`The operations, run in order: all of them or none. At most ${MAX_CALLS}.`),
   dry_run: z
     .boolean()
@@ -82,7 +84,7 @@ const operations = () =>
     .map((type) => `${type} { ${Object.keys(getOperation(type)?.about?.fields ?? {}).join(", ")} }`)
     .join("\n");
 
-/** `r` within the budget: what doesn't fit is counted, the ids of new things last of all. */
+/** `r` within the budget: what doesn't fit is counted, warnings cut first and the ids of new things last. */
 function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
   const ranges = verify.kind === "frames" ? verify.ranges : [];
   const out: z.output<typeof output> = {
@@ -101,7 +103,7 @@ function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
           }
         : verify,
   };
-  for (const key of ["changed", "warnings", "created"] as const) {
+  for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
     for (let n = all.length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
       n = Math.floor(n * 0.9);
@@ -112,8 +114,17 @@ function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
   return out;
 }
 
-/** The components' props, for the operations that need them; null when they don't build. */
-async function componentTable(dir: string, context: ToolContext) {
+/** The components' props, for the operations that need them; null when they don't build. Rejects at
+    once when the call is stopped: a component that hangs would hold up the edits behind it. */
+function componentTable(dir: string, context: ToolContext) {
+  const { signal } = context;
+  signal.throwIfAborted();
+  const { promise: stopped, reject } = Promise.withResolvers<never>();
+  signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  return Promise.race([loadTable(dir, context), stopped]);
+}
+
+async function loadTable(dir: string, context: ToolContext) {
   const loaded = await loadProjectFolder(dir);
   try {
     const renderer = await context.renderer();
@@ -137,7 +148,8 @@ export const edit = defineTool({
     "- Frames are whole numbers counted from the start of the project, also a key's `frame`.",
     '- Payloads name clips, tracks and assets by id, as find gives them. A prop\'s `path` starts with `props`, such as ["props", "size"]. setKeyframe adds or changes one key; setProp sets a value that doesn\'t move.',
     "- A refusal says which call is wrong and shows one that works.",
-    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. `left_out` counts what was too long to list. After more than 256 changed values `changed` is empty and `verify` is the whole project.",
+    "- `request_id` only groups edits for Undo: an edit sent twice runs twice. If you don't know whether one was made, call find.",
+    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
     "",
     "The operations, each with the members its payload can have:",
@@ -173,8 +185,8 @@ export const edit = defineTool({
     const { index, at, field, ...refusal } = r.refusal;
     if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
     // where in this tool's own input
-    const inPayload = field !== undefined && !at.endsWith(".type") && field !== "payload";
-    const where = at.endsWith(".type") ? ".type" : `.payload${inPayload ? `.${field}` : ""}`;
+    const inPayload = field === undefined ? "" : `.${field}`;
+    const where = at.endsWith(".type") ? ".type" : `.payload${inPayload}`;
     return { ...refusal, field: `calls.${index}${where}` };
   },
 });

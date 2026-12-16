@@ -122,7 +122,11 @@ describe("withoutShown", () => {
   it("leaves the rest of a whole item once a part was shown, and that there may be more", () => {
     const part = [clip("a", "#place"), clip("a", "from"), clip("a", "duration")];
     expect(meets([{ type: "moveClip", payload: { clip: "a", from: 20 } }], part)).toEqual([]);
-    expect(meets([set(5, "props", "size")], part)).toHaveLength(1);
+    // its component is unseen too, which says what the prop is
+    expect(meets([set(5, "props", "size")], part)).toEqual([
+      expect.objectContaining({ path: ["component"] }),
+      expect.objectContaining({ path: ["props", "size"] }),
+    ]);
     expect(meets([{ type: "removeClip", payload: { clip: "a" } }], part).length).toBeGreaterThan(0);
     expect(meets([{ type: "removeClip", payload: { clip: "a" } }], [clip("a")])).toEqual([]);
   });

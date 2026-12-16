@@ -3,22 +3,22 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
-import { createOperationContext, type OperationCall } from "@kinetic/project";
+import { createOperationContext, migrateText, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
-import { applyCalls } from "../../src/main/cli-apply.js";
+import { applyCalls, readBatch } from "../../src/main/cli-apply.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { powersOf } from "../../src/main/mcp/powers.js";
-import { ProjectQueue } from "../../src/main/mcp/project-queue.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
-import { tableAfterLoad } from "../../src/shared/component-table.js";
+import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -68,21 +68,26 @@ beforeEach(() => {
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 /** A server of its own, as far as a call goes through it (server.ts). */
-function serve(gate: CallContext["gate"] = async () => ({ access: "allowed" })) {
+function serve(
+  gate: CallContext["gate"] = async () => ({ access: "allowed" }),
+  inspect = async () => ({ problems: [], components: COMPONENTS }) as never,
+  componentTable = () => TABLE as ComponentTable | null,
+) {
   const seen = new SeenProjects();
-  const queue = new ProjectQueue();
+  const queue = new EditQueue();
   const powers = powersOf([dir], () => Promise.reject(new Error("no export here")), seen);
   return async (tool: Tool, input: object, signal = new AbortController().signal) => {
-    const turn = tool.access === "editing" ? queue.enter("") : undefined;
+    const turn = tool.access === "editing" ? queue.enter() : undefined;
+    seen.hear(input, [dir]);
     const answer = await runTool(tool, input, {
       project: async () => dir,
       reads: (of) => seen.of(of),
       agent: "agent:Test",
       signal,
       renderer: async () => ({
-        inspect: async () => ({ problems: [], components: COMPONENTS }),
+        inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
-        componentTable: () => TABLE,
+        componentTable,
       }),
       gate,
       powers: (asked) => powers("agent:Test", asked, turn),
@@ -178,6 +183,171 @@ describe("an edit", () => {
   });
 });
 
+describe("the answer is true and complete", () => {
+  type Result = {
+    changed: { id: string }[];
+    warnings: string[];
+    left_out?: Record<string, number>;
+    verify: { kind: string; ranges?: object[] };
+  };
+  const clip = (type: string, payload: object): OperationCall => ({ type, payload });
+  /** `n` clips of 10 frames, one after another, in the current format. */
+  const many = (n: number, gap = 0) => {
+    const text = migrateText(readFileSync(join(dir, "project.json"), "utf8"));
+    if ("problem" in text) throw new Error("no upgrade");
+    const doc = JSON.parse(text.text);
+    const [first] = doc.tracks[0].clips;
+    doc.tracks[0].clips = Array.from({ length: n }, (_, i) => ({
+      ...structuredClone(first),
+      id: `c${i + 1}`,
+      from: i * (10 + gap),
+      duration: 10,
+    }));
+    doc.settings.durationFrames = n * (10 + gap) + 100;
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+  };
+  const run = async (calls: OperationCall[]) => {
+    const r = await server(edit, ask(await look(), calls));
+    expect(r.ok, r.text).toBe(true);
+    expect(r.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    return r.data as Result;
+  };
+  const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `c${i + from}`);
+
+  it("counts every item changed, however many values that were", async () => {
+    many(320);
+    const moved = clip("moveClips", { clips: ids(319, 2), by: 5 });
+    const { changed, left_out } = await run([clip("removeClip", { clip: "c1" }), moved]);
+    expect(changed[0]?.id).toBe("c1");
+    expect(changed.length + (left_out?.changed ?? 0)).toBe(320);
+  });
+
+  it("warns of a component nobody knows, once", async () => {
+    many(1);
+    const add = (from: number) =>
+      clip("addClip", { track: "t1", clip: { component: "Titel", from, duration: 5, props: {} } });
+    expect((await run([add(20)])).warnings).toEqual([expect.stringContaining('"Titel"')]);
+    expect((await run([add(40)])).warnings).toHaveLength(1);
+    expect((await run([width(300)])).warnings).toEqual([]);
+    // not known to be unknown while the components don't build
+    server = serve(undefined, undefined, () => null);
+    expect((await run([add(60)])).warnings).toEqual([]);
+  });
+
+  it("cuts warnings before what was changed, and counts both", async () => {
+    many(200);
+    const { changed, warnings, left_out } = await run([
+      clip("updateSettings", { durationFrames: 1 }),
+      clip("setClipMeta", { clip: "c1", name: "One" }),
+    ]);
+    expect(changed).toEqual([{ id: "c1", name: "One" }]);
+    expect(left_out?.warnings).toBeGreaterThan(0);
+    expect(warnings.length).toBeGreaterThan(10);
+    expect(left_out).not.toHaveProperty("changed");
+  });
+
+  it("keeps the count of one list once another is cut too", async () => {
+    many(250);
+    save((d) => {
+      for (const c of d.tracks[0].clips) c.name = `${c.id} ${"long name ".repeat(20)}`;
+    });
+    const { changed, warnings, left_out } = await run([
+      clip("updateSettings", { durationFrames: 1 }),
+      clip("moveClips", { clips: ids(250), by: 5 }),
+    ]);
+    expect(warnings).toEqual([]);
+    expect(left_out?.warnings).toBeGreaterThan(100);
+    expect(changed.length + (left_out?.changed ?? 0)).toBe(250);
+  });
+
+  it("names one range of frames in place of more than 50", async () => {
+    many(60, 10);
+    const sizes = (n: number) =>
+      ids(n).map((id) => clip("setProp", { clip: id, path: ["props", "size"], value: 30 + n }));
+    expect((await run(sizes(50))).verify.ranges).toHaveLength(50);
+    many(60, 10);
+    expect((await run(sizes(51))).verify).toEqual({
+      kind: "frames",
+      ranges: [{ from: 0, to: expect.any(Number) }],
+    });
+  });
+});
+
+describe("a component that was swapped", () => {
+  const swap = (to: string) =>
+    save((d) => {
+      d.tracks[0].clips[0].component = to;
+    });
+  it("stops an edit of a prop until it was seen (#432)", async () => {
+    const id = await look();
+    swap("Text");
+    const key: OperationCall = {
+      type: "setAnimated",
+      payload: { clip: "c1", path: ["props", "size"], animated: true, frame: 0 },
+    };
+    for (const call of [size(71), key]) {
+      const { text } = await server(edit, ask(id, [call]));
+      expect(text).toContain("Refused (conflict.changedSince)");
+      expect(text).toContain("component");
+      expect(text).toContain('Fix: Call find with {"kind":"clip","item":"c1"');
+    }
+    const others: OperationCall[] = [
+      { type: "moveClip", payload: { clip: "c1", from: 3 } },
+      { type: "setClipMeta", payload: { clip: "c1", name: "Mine" } },
+      { type: "setProp", payload: { clip: "c1", path: ["transform", "x"], value: 9 } },
+    ];
+    for (const call of others) {
+      const r = await server(edit, ask(id, [call]));
+      expect(r.ok, r.text).toBe(true);
+    }
+    const shown = idOf(await server(find, { kind: "clip", item: "c1", read_id: id }));
+    expect((await server(edit, ask(shown, [size(71)]))).text).not.toContain("conflict.");
+  });
+});
+
+describe("a component check that hangs", () => {
+  it("holds no edit behind it once its own was cancelled", async () => {
+    let hang = false;
+    const { promise: hangs, resolve: reached } = Promise.withResolvers<void>();
+    server = serve(undefined, () => {
+      if (!hang) return Promise.resolve({ problems: [], components: COMPONENTS } as never);
+      reached();
+      return new Promise(() => {});
+    });
+    const id = await look();
+    const stop = new AbortController();
+    hang = true;
+    const first = server(edit, ask(id, [width(300)]), stop.signal);
+    await hangs;
+    hang = false;
+    const second = server(edit, ask(id, [width(302)]));
+    stop.abort();
+    expect((await first).text).toContain("call.stopped");
+    expect((await second).ok).toBe(true);
+    expect(project().settings.width).toBe(302);
+  });
+
+  it("that fails leaves the built-in components' edits", async () => {
+    server = serve(
+      undefined,
+      () => Promise.reject(new Error("doesn't build")),
+      () => null,
+    );
+    const r = await server(edit, ask(await look(), [width(300)]));
+    expect(r.ok, r.text).toBe(true);
+    expect((await server(edit, ask(await look(), [size(3)]))).text).toContain("didn't compile");
+  });
+
+  it("is made for each edit, so a component changed since is known", async () => {
+    const inspect = vi.fn(async () => ({ problems: [], components: COMPONENTS }) as never);
+    server = serve(undefined, inspect);
+    const id = await look();
+    const before = inspect.mock.calls.length;
+    await server(edit, ask(id, [size(3)]));
+    expect(inspect.mock.calls.length).toBe(before + 1);
+  });
+});
+
 describe("a request", () => {
   const requests = async () => (await readAgentNotes(dir)).map((n) => [n.by, n.label, n.request]);
   it("is one for all its edits, and another server's of the same name is not", async () => {
@@ -267,8 +437,8 @@ describe("the queue", () => {
   };
 
   it("lets a stopped one go at once, and the next only after all before it", async () => {
-    const queue = new ProjectQueue();
-    const [first, second, third] = [queue.enter("a"), queue.enter("a"), queue.enter("a")];
+    const queue = new EditQueue();
+    const [first, second, third] = [queue.enter(), queue.enter(), queue.enter()];
     const stop = new AbortController();
     const waiting = second.wait(stop.signal);
     stop.abort();
@@ -280,11 +450,10 @@ describe("the queue", () => {
     expect(await state(last)).toBe("its turn");
   });
 
-  it("keeps projects apart", async () => {
-    const queue = new ProjectQueue();
-    queue.enter("a");
-    expect(await state(queue.enter("b").wait(never))).toBe("its turn");
-    expect(await state(queue.enter("a").wait(never))).toBe("waiting");
+  it("gives no turn to one that was stopped before it waits", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    expect(await state(new EditQueue().enter().wait(stop.signal))).toBe("stopped");
   });
 });
 
@@ -341,6 +510,7 @@ describe("a refusal", () => {
     ["a wrong payload", "moveClip.badPayload", call("moveClip", { clip: "c1", from: "soon" })],
     ["a clip that isn't there", undefined, call("removeClip", { clip: "none" })],
     ["no calls", "arguments.badValue", []],
+    ["too many calls", "arguments.badValue", Array.from({ length: 101 }, () => size(1))],
     ["a broken project", "project.write.hasErrors", "broken"],
     [
       "a setting to ask for",
@@ -364,6 +534,61 @@ describe("a refusal", () => {
     expect(text).not.toMatch(COMMAND_LINE);
     expect(text).toMatch(/^Fix: \S/m);
     expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+  });
+
+  it.each([
+    ["setProp", { clip: "c1", path: ["props", "size"], value: 5, frame: 2 }, "frame"],
+    ["updateSettings", { width: 640, duration: 900 }, "duration"],
+    [
+      "addClip",
+      { track: "t1", clip: { component: "Text", from: 40, duration: 5, props: {}, start: 9 } },
+      "clip.start",
+    ],
+  ])("a member %s doesn't have is refused, with those it has", async (type, payload, at) => {
+    const before = readFileSync(join(dir, "project.json"));
+    const { text } = await server(edit, ask(await look(), call(type, payload)));
+    expect(text).toContain(`Refused (${type}.badPayload)`);
+    expect(text).toContain(`Argument: calls.0.payload.${at}`);
+    expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+  });
+
+  it("says where it is, also for a call's type or its whole payload", async () => {
+    const id = await look();
+    const argument = async (calls: object[]) =>
+      /^Argument: (.*)$/m.exec((await server(edit, ask(id, calls as never))).text)?.[1];
+    expect(await argument([size(1), ...call("enlarge")])).toBe("calls.1.type");
+    expect(await argument([{ type: "removeClip", payload: {} }])).toBe("calls.0.payload.clip");
+    // what no call is to blame for names an argument of the tool, or none
+    save((d) => {
+      d.tracks[0].clips[0].props.size = 5;
+    });
+    expect(await argument([size(1)])).toBeUndefined();
+  });
+
+  it("lists the props there are for a name that isn't one", async () => {
+    const payload = { clip: "c1", path: ["props", "sise"], value: 3 };
+    const { text } = await server(edit, ask(await look(), call("setProp", payload)));
+    expect(text).toMatch(/has no prop "sise".*\bsize\b/);
+  });
+
+  it("shows a whole clip for one without props", async () => {
+    const clip = { component: "Text", from: 60, duration: 5 };
+    const payload = { track: "t1", clip };
+    const { text } = await server(edit, ask(await look(), call("addClip", payload)));
+    expect(text).toContain("Refused");
+    expect(text).toContain('"type":"addClip"');
+  });
+
+  it("of more calls than one edit takes says how to go on", async () => {
+    const calls = Array.from({ length: 101 }, () => size(1));
+    const { text } = await server(edit, ask(await look(), calls));
+    expect(text).toMatch(/at most 100.*same `?request_id/is);
+  });
+
+  it("for a setting agents may not set says that first, whatever the value", async () => {
+    const payload = { id: "kinetic.test.blocked", value: "nonsense" };
+    const { text } = await server(edit, ask(await look(), call("setProjectPref", payload)));
+    expect(text).toContain("Refused (setting.blocked)");
   });
 
   it("says which call is wrong, and shows one that works", async () => {
@@ -392,13 +617,11 @@ describe("a project setting (#406)", () => {
     for (const value of [1, undefined])
       for (const dryRun of [false, true]) {
         const calls = [width(200), pref(level, value)];
-        const r = await applyCalls(dir, calls, createOperationContext(null), {}, undefined, {
-          dryRun,
+        expect(readBatch(JSON.stringify(calls))).toMatchObject({
+          refusal: { code, index: 1, type: "setProjectPref", at: "[1].payload" },
         });
-        expect(r).toMatchObject({
-          ok: false,
-          refusal: { code, index: 1, type: "setProjectPref", at: "[1]" },
-        });
+        const r = await server(edit, ask(await look(), calls, { dry_run: dryRun }));
+        expect(r.text).toContain(`Refused (${code})`);
       }
     expect(readFileSync(join(dir, "project.json"))).toEqual(before);
   });

@@ -6,11 +6,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Refusal } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
-import { MAX_LABEL } from "../agent-write.js";
 import { type ApplyResult, applyCalls, readCalls } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
 import type { RenderHost } from "../render-host.js";
-import type { Turn } from "./project-queue.js";
+import type { Turn } from "./edit-queue.js";
 import { confine, resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Asked, Powers } from "./tool.js";
@@ -46,7 +45,7 @@ export function powersOf(
         applyCalls(project, calls, operations, {}, signal, {
           agent: agentOf(agent) as string,
           seen: check,
-          ...(label?.trim() ? { label: label.trim().slice(0, MAX_LABEL) } : {}),
+          ...(label?.trim() ? { label: label.trim() } : {}),
           ...(dryRun === undefined ? {} : { dryRun }),
           ...(request === undefined ? {} : { request: requestOf(request) }),
           // it may have waited for another write since

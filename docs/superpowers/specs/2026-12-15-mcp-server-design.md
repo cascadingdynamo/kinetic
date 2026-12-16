@@ -267,6 +267,11 @@ Out: the shared `ChangeResult`.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
+  It only groups: an edit sent twice runs twice.
+- A member that an operation doesn't have is refused, never dropped.
+- Edits run in the order their calls came in, one queue for the whole server.
+- When the answer is too long, warnings are cut first; `left_out` counts what is missing of each list.
+  The project's own settings are never in `changed`.
 
 ```json
 { "read_id": "rd_4c1d0e7fa2b39586_91c2", "request_id": "bigger-title", "label": "Make the title bigger",
@@ -447,6 +452,8 @@ the server; the request id only groups History. So there are never two answers.
   whole track; a clip's place when the clip is listed.
 - **A clip someone moved:** edits inside it follow the move, as today, until a `find` shows its new
   timing. Moving, trimming or splitting it is refused.
+- **A clip whose component was swapped,** or a modifier whose type was: an edit of its props is refused
+  until a `find` shows it (#432). Its place, name and transform can still be edited.
 - **More than 256 changed values:** today that counts as the whole project. The server's record has no
   such limit, so each clip can still be cleared by seeing it; only the list in the refusal is cut.
 - **A project replaced by something Kinetic can't compare:** every id given before it counts as

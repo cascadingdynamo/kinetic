@@ -1,7 +1,8 @@
 /**
  * `kinetic apply` (plan Task 22): the first writer agents use. A batch file is a JSON list of
  * operation calls; `readBatch` checks each call before anything is read from the project (a known
- * type, a public one, a payload of the right shape, a project setting's value), and `applyCalls`
+ * type, a public one, a payload of the right shape with no member the operation doesn't have, a
+ * project setting an agent may set and its value), and `applyCalls`
  * writes the batch through the app's own write path (`applyProjectBatch`: the per-file lock, the
  * upgrade of an older format and its backup, the disk-error mapping), all or nothing.
  *
@@ -45,6 +46,7 @@ import {
   type Touched,
   touchedValues,
   unfollowed,
+  unknownMember,
   unseenConflicts,
   unseenWarning,
   type Verify,
@@ -301,8 +303,18 @@ export function readCalls(
       return refuse(`.payload${pathText(parsed.error.issues[0]?.path ?? [])}`, { ...r, message });
     }
     const call = { type, payload: item.payload };
-    const pref = projectPrefProblem(call);
-    if (pref !== null) return refuse(".payload", { code: `${type}.refused`, message: pref });
+    const unknown = unknownMember(call);
+    if (unknown) return refuse(`.payload.${unknown.field}`, unknown);
+    const pref = prefCallOf(call);
+    const no = pref && prefRefusal(pref.id);
+    // no example: none would be taken
+    if (no)
+      return {
+        refusal: { index, type, at: `${base}[${index}].payload`, ...no },
+        total: list.length,
+      };
+    const bad = projectPrefProblem(call);
+    if (bad !== null) return refuse(".payload", { code: `${type}.refused`, message: bad });
     calls.push(call);
   }
   return { calls };
@@ -344,11 +356,6 @@ export async function applyCalls(
     seen?: SeenCheck;
   } = {},
 ): Promise<ApplyResult> {
-  for (const [index, call] of calls.entries()) {
-    const pref = prefCallOf(call);
-    const no = pref && prefRefusal(pref.id);
-    if (no) return { ok: false, refusal: { index, type: call.type, at: `[${index}]`, ...no } };
-  }
   // the time in every id this run gives: no later than the bytes it names were read
   const began = Date.now();
   const agent = o.agent ?? DEFAULT_AGENT;

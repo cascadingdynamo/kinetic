@@ -189,6 +189,51 @@ describe("what others changed (review fixes)", () => {
   });
 });
 
+describe("a component or a modifier's type changed since the read (#432)", () => {
+  const was = run(exampleProject(), [
+    { type: "addModifier", payload: { clip: "title", modifier: { id: "m1", type: "Blur" } } },
+    { type: "addModifier", payload: { clip: "title", modifier: { id: "m2", type: "Blur" } } },
+  ]);
+  type Clip = { component: string; modifiers: { id: string; type: string }[] };
+  const changed = (change: (c: Clip) => void) => {
+    const now = structuredClone(was);
+    change(titleOf(now) as unknown as Clip);
+    return (...path: string[]) =>
+      conflictRefusal(changedSince(was, now), [{ clip: "title", path }], now)?.conflicts;
+  };
+
+  it("stops every write of its props, and nothing else of the clip", () => {
+    const hits = changed((c) => {
+      c.component = "Rect";
+    });
+    const conflict = [{ clip: "title", path: ["component"], now: "Rect" }];
+    expect(hits("props", "size")).toEqual(conflict);
+    expect(hits("props", "size", "keyframes", "k1")).toEqual(conflict);
+    for (const path of [
+      ["from"],
+      ["name"],
+      ["transform", "x"],
+      ["modifiers", "m1", "props", "radius"],
+    ])
+      expect(hits(...path), path.join(".")).toBeUndefined();
+  });
+
+  it("stops the props of that modifier only", () => {
+    const hits = changed((c) => {
+      for (const m of c.modifiers) if (m.id === "m1") m.type = "Shadow";
+    });
+    expect(hits("modifiers", "m1", "props", "radius")).toEqual([
+      { clip: "title", path: ["modifiers", "m1", "type"], now: "Shadow" },
+    ]);
+    for (const path of [
+      ["modifiers", "m2", "props", "radius"],
+      ["modifiers", "m1", "enabled"],
+      ["props", "size"],
+    ])
+      expect(hits(...path), path.join(".")).toBeUndefined();
+  });
+});
+
 describe("followMoves", () => {
   it("whole-clip move is followed", () => {
     const base = exampleProject();

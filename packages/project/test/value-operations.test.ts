@@ -152,7 +152,8 @@ describeOperation(setProp, {
       name: "a prop the component doesn't declare",
       doc,
       payload: { clip: "c1", path: ["props", "glow"], value: 1 },
-      problem: /Component "Box" has no prop "glow"\. Add the prop to the component first/,
+      problem:
+        /Component "Box" has no prop "glow"\. Props: .+\. Add the prop to the component first/,
     },
     {
       name: "a prop of a project component, without a component table",
@@ -553,7 +554,9 @@ describe("the firm half of the AI-uses-props rule (§13)", () => {
       testContext(),
     );
     expect(r).toMatchObject({
-      problem: 'Component "Box" has no prop "title". Add the prop to the component first.',
+      problem: expect.stringMatching(
+        /^Component "Box" has no prop "title"\. Props: .+\. Add the prop to the component first\.$/,
+      ),
     });
   });
 

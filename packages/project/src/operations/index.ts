@@ -95,6 +95,7 @@ export {
   VERIFY_KINDS,
   type VerifyKind,
 } from "./types.js";
+export { unknownMember } from "./unknown-member.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { FPS_RANGE, type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
 

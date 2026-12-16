@@ -191,6 +191,7 @@ export {
   UNIT_WORDS,
   type UnmuteCheckPayload,
   type UpdateSettingsPayload,
+  unknownMember,
   unmuteCheck,
   updateSettings,
   VERIFY_KINDS,

@@ -258,8 +258,9 @@ export function changedWords(conflicts: readonly Conflict[], what = "changed"): 
     : `${conflicts.length} values you write ${what} since your read; first ${place(first)}${nowText(first)}.`;
 }
 
-/** The values of `changed` that a planned write (`planned`) would replace, the frame rate first:
-    it is why the frames beside it changed. The one rule, whoever words the refusal. */
+/** The values of `changed` that a planned write (`planned`) would replace, or that say what the
+    props it writes belong to, the frame rate first: it is why the frames beside it changed. The one
+    rule, whoever words the refusal. */
 export function clashOf(changed: readonly Touched[], planned: readonly Touched[]): Value[] {
   // a value a followed whole-clip move made passes for a value of that clip (`clashing`), but
   // the clip's start and length don't: a planned move or trim would add to the user's move
@@ -272,8 +273,23 @@ export function clashOf(changed: readonly Touched[], planned: readonly Touched[]
       t.path.length === 1 &&
       TIMING.has(t.path[0] as string),
   );
+  // props are another thing once the component or the modifier's type they belong to changed (#432)
+  const swapped = changed.filter(
+    (t) =>
+      isValue(t) &&
+      t.clip !== undefined &&
+      ((t.path.length === 1 && t.path[0] === "component") ||
+        (t.path.length === 3 && t.path[0] === "modifiers" && t.path[2] === "type")) &&
+      planned.some(
+        (w) =>
+          isValue(w) &&
+          w.clip === t.clip &&
+          w.path[t.path.length - 1] === "props" &&
+          t.path.slice(0, -1).every((k, i) => k === w.path[i]),
+      ),
+  );
   // by clip and path: a start or length that also changed on its own is in both lists
-  const all = [...timing, ...clashing(planned, changed)].filter(isValue);
+  const all = [...timing, ...swapped, ...clashing(planned, changed)].filter(isValue);
   const clash = [...all.filter(isRate), ...all.filter((t) => !isRate(t))];
   return [...new Map(clash.map((t) => [JSON.stringify([t.clip, t.path]), t])).values()].filter(
     (t) => !isShiftMarker(t),

@@ -15,8 +15,8 @@ import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
 import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
+import { EditQueue } from "./edit-queue.js";
 import { powersOf } from "./powers.js";
-import { ProjectQueue } from "./project-queue.js";
 import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool } from "./run-tool.js";
@@ -93,7 +93,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
     diagnostics.log(level, "mcp", { message: String(message) });
 
   const seen = new SeenProjects(projects.length > 1);
-  const edits = new ProjectQueue();
+  const edits = new EditQueue();
   const powers = powersOf(projects, o.renderHost, seen);
 
   const create = () => {
@@ -124,11 +124,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           },
         },
         (input: unknown, ctx) => {
-          // first of all, so that edits keep the order they came in. With several projects an edit
-          // must name its own; one it names in another way only waits for the write lock instead
-          const { project } = (input ?? {}) as { project?: unknown };
-          const key = projects.length > 1 ? String(project) : "";
-          const turn = tool.access === "editing" ? edits.enter(key) : undefined;
+          // first of all, so that edits keep the order they came in
+          const turn = tool.access === "editing" ? edits.enter() : undefined;
           const { envelope } = ctx.mcpReq;
           // the SDK aborts a call by its id: it loses one whose id a later request took
           const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
