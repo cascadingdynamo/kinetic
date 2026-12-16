@@ -345,4 +345,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.draft.outputs.version }}
-        run: gh workflow run release-mac.yml --ref main --raw-field "tag=v$VERSION"
+        run: |
+          set -euo pipefail
+          gh workflow run release-mac.yml --ref main --raw-field "tag=v$VERSION" || {
+            echo "::warning::v$VERSION has no Mac file: its build could not be started. Start it by hand: gh workflow run release-mac.yml -f tag=v$VERSION"
+            exit 1
+          }

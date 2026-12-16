@@ -53,7 +53,7 @@ Until now a release was only a tag and a changelog; using Kinetic meant cloning 
 - The `build` job checks out the tag, so it builds the released commit, and `build-mac.sh` leaves out the release's own tag and any newer one, so the version rule works out the same version again. `--release` is now also accepted in this workflow, only on `main`.
 - "Nobody can download a file that hasn't been installed and started" still holds: the same job copies the app out of the disk image, starts it and renders a project, and only then can the `upload` job run. The build job's token is read-only; only `upload`, which runs nothing it built, can write.
 - "Nothing is attached after publishing" now has this one exception. `upload-mac.sh` sends one file under the Mac file's own name, so it can replace only an earlier Mac file. `release.yml` still never uploads to a published release.
-- If the Mac job is dropped, the workflow is started again by hand with the tag. Without a tag it is a dry run.
+- If the Mac file doesn't make it onto the release, the last job opens an issue, with a token that can only write issues. The workflow is then started again by hand with the tag. Without a tag it is a dry run.
 
 **Rejected.** *Triggering on `workflow_run` of Release:* it carries no version, and a Release run can end without releasing, so the workflow would have to guess which release it belongs to. *Triggering on `release: published`:* GitHub starts no workflow for a release published with the workflow's own token. `workflow_dispatch` is GitHub's stated exception to that rule.
 

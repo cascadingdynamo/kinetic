@@ -137,6 +137,20 @@ describe.runIf(enabled)("smoke.sh", () => {
     expect(r.stderr).toContain("Settings' window did not open: not drawn");
   });
 
+  it.runIf(process.platform === "darwin")("ends an app that hangs on a Mac, and says so", () => {
+    // smoke.sh's own alarm, with its 120 s shortened to 1 by a perl in front of the real one
+    const bin = mkdtempSync(join(dir, "perl-"));
+    writeFileSync(
+      join(bin, "perl"),
+      '#!/bin/bash\n[ "$3" = 120 ] || exit 9\nexec /usr/bin/perl "$1" "$2" 1 "${@:4}"\n',
+      { mode: 0o755 },
+    );
+    const hang = script("fake-kinetic-hang", "exec sleep 30\n");
+    const r = runSmoke("true", { PATH: `${bin}:${process.env.PATH}` }, hang);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("the app did not exit within 120 s");
+  });
+
   it("prints no hint when none is given", () => {
     const r = runSmoke("false");
     expect(r.status).toBe(1);

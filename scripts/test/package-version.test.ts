@@ -216,7 +216,9 @@ describe("npm run package arguments", () => {
     expect(packageArgs(["--release"], macJob)).toEqual({ kind: "release" });
     for (const wrong of [{ GITHUB_EVENT_NAME: "workflow_run" }, { GITHUB_REF: "refs/heads/x" }]) {
       expect(() => packageArgs(["--release"], { ...macJob, ...wrong })).toThrow(
-        new RegExp(Object.keys(wrong)[0] ?? ""),
+        new RegExp(
+          `only the Mac workflow's build job.*release-mac\\.yml.*${Object.keys(wrong)[0]}`,
+        ),
       );
     }
   });

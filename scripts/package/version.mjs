@@ -101,15 +101,21 @@ export function releaseJobProblem(env) {
     env.GITHUB_WORKFLOW_REF ?? "",
   )?.[1];
   // The release workflow runs when CI completes on main (workflow_run), never on the push itself.
-  const event = workflow === "release-mac" ? "workflow_dispatch" : "workflow_run";
+  const mac = workflow === "release-mac";
+  const event = mac ? "workflow_dispatch" : "workflow_run";
   if (env.GITHUB_EVENT_NAME !== event) missing.push(`GITHUB_EVENT_NAME is not ${event}`);
   if (env.GITHUB_REF !== "refs/heads/main") missing.push("GITHUB_REF is not refs/heads/main");
   if (!workflow) {
-    missing.push("GITHUB_WORKFLOW_REF does not name .github/workflows/release.yml");
+    missing.push(
+      "GITHUB_WORKFLOW_REF does not name .github/workflows/release.yml or release-mac.yml",
+    );
   }
   if (missing.length === 0) return null;
+  const job = mac
+    ? "the Mac workflow's build job (release-mac.yml, started on main for a release)"
+    : "the release workflow's package job (after CI passed on main)";
   return (
-    "--release is for only the release workflow's package job (after CI passed on main), and here " +
+    `--release is for only ${job}, and here ` +
     `${missing.join(", ")}. A local build gets X.Y.Z-0: run npm run package without --release.`
   );
 }

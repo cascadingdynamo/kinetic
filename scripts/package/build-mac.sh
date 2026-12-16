@@ -4,7 +4,8 @@
 # Usage: scripts/package/build-mac.sh <tag> <run>
 #   <tag> vX.Y.Z: that release's own version; HEAD must be the release's commit.
 #   <tag> empty: a numbered build (<next>-<run>), the dry run.
-# For a release it deletes tags from this checkout only, so run it in a throwaway one (CI).
+# For a release it deletes tags from this checkout, so it refuses to outside GitHub Actions: the
+# worktrees of one clone share their tags.
 set -euo pipefail
 
 tag="${1:-}"
@@ -13,6 +14,7 @@ if [ -z "$tag" ]; then
   exit 0
 fi
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $tag" >&2; exit 1; }
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub Actions: it deletes tags here" >&2; exit 1; }
 commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
 head="$(git rev-parse HEAD)"
 [ "$commit" = "$head" ] || { echo "$tag is $commit, but HEAD is $head" >&2; exit 1; }

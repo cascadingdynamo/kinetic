@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests the Mac disk image on a Mac, before release-mac.yml adds it to a release: copies
-# Kinetic.app out of it as a user does, checks its version, signature and licence files, then
-# starts it and exports with it (smoke.sh). Never touches /Applications or the user's profile.
+# Kinetic.app out of it as a user does, checks its version, signature, licence files and
+# Example template, then starts it and exports with it (smoke.sh). Never touches /Applications or the user's profile.
 #
 # Usage: scripts/package/smoke-mac.sh <folder with one Kinetic-<version>-mac-arm64.dmg>
 set -euo pipefail
@@ -30,14 +30,15 @@ hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/image" "${images[0]
 mounted=1
 app="$work/Kinetic.app"
 ditto "$work/image/Kinetic.app" "$app"
-hdiutil detach -quiet "$work/image"
+hdiutil detach -quiet -force "$work/image" # nothing writes to it; Spotlight can hold it busy
 mounted=""
 
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
 [ "$version" = "$want" ] || fail "the app's version is \"$version\", expected \"$want\""
 # A broken signature makes macOS call a downloaded app damaged, with no way to open it.
 codesign --verify --deep --strict "$app" || fail "the app's signature is broken"
-for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.html; do
+for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.html \
+  templates/example/project.json; do
   [ -s "$app/Contents/Resources/$f" ] || fail "no $f in the app"
 done
 
