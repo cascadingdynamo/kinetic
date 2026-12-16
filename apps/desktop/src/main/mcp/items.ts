@@ -1,23 +1,31 @@
 /**
  * A project as agents see it: its tracks, clips, assets and components as one list of items, each
- * with a short form and its values. `resolveItem` finds the one an argument names. An item also says
- * which of the project's values each part shows, named as the conflict rule names them (`Touched`).
+ * with a short form and its values. `resolveItem` finds the one an argument names. Kinetic's words and
+ * the project's own never share a name: what Kinetic doesn't know is in `other`, at every level.
+ * Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
-import { closest, type Project, type Refusal, type Touched } from "@kinetic/project";
+
+import { projectLength } from "@kinetic/engine";
+import {
+  type AudioClip,
+  closest,
+  type Project,
+  type Refusal,
+  type VisualClip,
+} from "@kinetic/project";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export type Obj = Record<string, unknown>;
+export const isObj = (v: unknown): v is Obj =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const ITEM_KINDS = ["track", "clip", "asset", "component"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
-/** One value of an item, at its place in it: `["props", "size"]`, as `edit`'s calls name it. */
+/** One value of an item, at its place in the answer: `["props", "size"]`, `["other", "label"]`. */
 export interface ItemValue {
   path: string[];
   value: unknown;
-  /** Kinetic's own words on the item: nothing in project.json. */
-  own?: true;
 }
 
 export interface Item {
@@ -26,16 +34,8 @@ export interface Item {
   name: string;
   /** The item in a list: names and ids cut short where they are very long. */
   short: Obj & { id: string; name: string };
-  /** The project's values `short` shows whole. */
-  shown: Touched[];
   /** Everything else it has. */
   values: ItemValue[];
-  /** How the conflict rule names the value at `path`; null for a component, which is code. */
-  at: ((path: string[]) => Touched) | null;
-  /** What has been shown once `short` and every value have; null where that has no name. */
-  whole: Touched | null;
-  /** The ordered list in the project it is one of, and how many that has. */
-  list: { path: string[]; length: number } | null;
   /** The text a search looks in. */
   text: string[];
   /** A clip's own: its track's id, and its first and last frame. */
@@ -62,23 +62,19 @@ function clock(frame: number, fps: number): string {
   return `${Math.floor(tenths / 600)}:${seconds}${tenths % 10 ? `.${tenths % 10}` : ""}`;
 }
 
-/** A value as agents see it: keys with the frame each is at and how it moves to the next one. */
+/** The members of `o` that Kinetic has no word for, apart from its own. */
+const unknownOf = (o: Obj) => (Object.keys(o).length > 0 ? { other: o } : {});
+
+/** A value as agents see it: each key with the frame it is at. `stored` in shown.ts turns it round. */
 function readable(value: unknown): unknown {
   if (!isObj(value) || !Array.isArray(value.keyframes)) return value;
   const { keyframes, ...more } = value;
-  const keys = keyframes.map((key: unknown, i) => {
+  const keys = keyframes.map((key: unknown) => {
     if (!isObj(key)) return key;
     const { id, frame, value: v, easing, ...rest } = key;
-    const goesOn = easing ?? (i < keyframes.length - 1 ? "linear" : undefined);
-    return {
-      ...(id === undefined ? {} : { id }),
-      at_frame: frame,
-      value: v,
-      ...(goesOn === undefined ? {} : { easing: goesOn }),
-      ...rest,
-    };
+    return { id, at_frame: frame, value: v, easing, ...unknownOf(rest) };
   });
-  return { ...more, keys };
+  return { keys, ...unknownOf(more) };
 }
 
 /** Every text in a prop's value; of keys only what they hold, not their ids and easings. */
@@ -98,16 +94,27 @@ function textsIn(value: unknown): string[] {
 
 const valuesOf = (group: string, o: unknown): ItemValue[] =>
   Object.entries(isObj(o) ? o : {}).map(([k, v]) => ({ path: [group, k], value: readable(v) }));
+const member = (path: string[], value: unknown): ItemValue => ({ path, value });
 /** The members of `o` that aren't in `known`. */
 const othersOf = (o: object, known: readonly string[]): ItemValue[] =>
   Object.entries(o)
     .filter(([k]) => !known.includes(k))
-    .map(([k, value]) => ({ path: [k], value }));
-const member = (path: string[], value: unknown): ItemValue => ({ path, value });
+    .map(([k, value]) => member(["other", k], value));
 
-const CLIP = "id name component asset from duration enabled props transform modifiers".split(" ");
+/** What an item's short form and groups show of it; everything else is in `other`. */
+const CLIP = "id name from duration enabled".split(" ");
+const DRAWN = "component props transform modifiers".split(" ");
 const TRACK = "id name kind clips locked hidden muted".split(" ");
 const TOGGLES = ["locked", "hidden", "muted"] as const;
+
+/** Why a clip isn't seen at its frames, or not heard. */
+export const NOT_ON_SCREEN = [
+  "disabled",
+  "track_hidden",
+  "sound_only",
+  "track_muted",
+  "after_the_end",
+] as const;
 
 const sourceOf = (c: ComponentInfo) =>
   c.source === "builtin" ? "built-in" : cut(c.file ?? "project");
@@ -119,10 +126,10 @@ export function itemsOf(
 ): Item[] {
   const { fps } = project.settings;
   const assets = new Map(project.assets.map((a) => [a.id, a.path]));
+  const length = projectLength(project);
   const tracks: Item[] = [];
   const clips: Item[] = [];
   for (const track of project.tracks) {
-    const at = (path: string[]): Touched => ({ path: ["tracks", track.id, ...path] });
     const name = track.name || track.id;
     const trackName = cut(name);
     const trackId = cut(track.id);
@@ -139,27 +146,31 @@ export function itemsOf(
         clips: track.clips.length,
         ...Object.fromEntries(TOGGLES.filter((k) => toggles[k]).map((k) => [k, true])),
       },
-      shown: [
-        ...(trackName === name ? [at(["name"])] : []),
-        ...["kind", ...TOGGLES].map((k) => at([k])),
+      values: [
+        ...(trackName === name ? [] : [member(["other", "name"], name)]),
+        ...othersOf(track, TRACK),
       ],
-      values: [...(trackName === name ? [] : [member(["name"], name)]), ...othersOf(track, TRACK)],
-      at,
-      whole: null, // its path holds its clips too
-      list: { path: ["tracks"], length: project.tracks.length },
       text: [track.id, name],
     });
     for (const clip of track.clips) {
       const name = clip.name || clip.id;
       const [id, short] = [cut(clip.id), cut(name)];
-      const source = "component" in clip ? clip.component : clip.asset;
-      const asset = "component" in clip ? undefined : (assets.get(clip.asset) ?? clip.asset);
+      // by its track: a clip may have members that mean nothing for its kind
+      const drawn = track.kind === "visual" ? (clip as VisualClip) : undefined;
+      const source = drawn?.component ?? (clip as AudioClip).asset;
+      const asset = drawn ? undefined : (assets.get(source) ?? source);
       const key = asset === undefined ? "component" : "asset";
-      const info = components[source];
+      const info = drawn && components[source];
       const end = clip.from + clip.duration;
-      const inside = (path: string[]): Touched => ({ clip: clip.id, path });
-      const props = "props" in clip ? clip.props : undefined;
-      const modifiers = "modifiers" in clip ? (clip.modifiers ?? []) : [];
+      const modifiers = drawn?.modifiers ?? [];
+      const unseen = {
+        disabled: clip.enabled === false,
+        track_hidden: toggles.hidden === true,
+        sound_only: !drawn,
+        track_muted: toggles.muted === true,
+        after_the_end: clip.from >= length,
+      };
+      const why = NOT_ON_SCREEN.filter((k) => unseen[k]);
       const isCut = [...(short === name ? [] : ["name"]), ...(cut(source) === source ? [] : [key])];
       clips.push({
         kind: "clip",
@@ -178,40 +189,35 @@ export function itemsOf(
             ? { component: cut(source) }
             : { asset_id: cut(source), asset_name: cut(asset) }),
           ...(clip.enabled === false ? { enabled: false } : {}),
+          ...(why.length > 0 ? { not_on_screen: why } : {}),
         },
-        shown: [["#place"], ["from"], ["duration"], ["enabled"], ["name"], [key]]
-          .filter(([k]) => !isCut.includes(k as string))
-          .map(inside),
         values: [
-          ...isCut.map((k) => member([k], k === "name" ? name : source)),
-          ...othersOf(clip, CLIP),
-          ...(key === "component" && info
+          ...isCut.map((k) => member(["other", k], k === "name" ? name : source)),
+          ...othersOf(clip, [...CLIP, ...(drawn ? DRAWN : ["asset"])]),
+          ...(info
             ? [
-                { path: ["source"], value: sourceOf(info), own: true as const },
-                { path: ["editable_props"], value: Object.keys(info.props), own: true as const },
+                member(["source"], sourceOf(info)),
+                member(["editable_props"], Object.keys(info.props)),
               ]
             : []),
-          ...valuesOf("props", props),
-          ...valuesOf("transform", "transform" in clip ? clip.transform : undefined),
+          ...valuesOf("props", drawn?.props),
+          ...valuesOf("transform", drawn?.transform),
           ...modifiers.map(({ id, type, enabled, props, ...rest }) =>
             member(["modifiers", id], {
               id,
               name: type,
               enabled: enabled !== false,
               props: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, readable(v)])),
-              ...rest,
+              ...unknownOf(rest),
             }),
           ),
         ],
-        at: inside,
-        whole: inside([]),
-        list: { path: ["tracks", track.id, "clips"], length: track.clips.length },
         text: [
           clip.id,
           name,
           source,
           ...(asset === undefined ? [] : [asset]),
-          ...textsIn(props),
+          ...textsIn(drawn?.props),
           ...modifiers.flatMap((m) => [m.type, ...textsIn(m.props)]),
         ],
         clip: { track: track.id, first: clip.from, last: end - 1 },
@@ -222,21 +228,16 @@ export function itemsOf(
     ...tracks,
     ...clips,
     ...project.assets.map((asset): Item => {
-      const at = (path: string[]): Touched => ({ path: ["assets", asset.id, ...path] });
       const name = cut(asset.path);
       return {
         kind: "asset",
         id: asset.id,
         name: asset.path,
         short: { kind: "asset", id: cut(asset.id), name, type: asset.type },
-        shown: [at(["type"]), ...(name === asset.path ? [at(["path"])] : [])],
         values: [
-          ...(name === asset.path ? [] : [member(["path"], asset.path)]),
+          ...(name === asset.path ? [] : [member(["other", "path"], asset.path)]),
           ...othersOf(asset, ["id", "type", "path"]),
         ],
-        at,
-        whole: at([]),
-        list: { path: ["assets"], length: project.assets.length },
         text: [asset.id, asset.path],
       };
     }),
@@ -246,15 +247,10 @@ export function itemsOf(
         id: name,
         name,
         short: { kind: "component", id: cut(name), name: cut(name), source: sourceOf(info) },
-        shown: [],
         values: Object.entries(info.props).map(([prop, value]) => ({
           path: ["props", prop],
           value,
-          own: true,
         })),
-        at: null,
-        whole: null,
-        list: null,
         text: [name, info.file ?? ""],
       }),
     ),
@@ -264,7 +260,40 @@ export function itemsOf(
 /** Where an item is, for telling two of one name apart. */
 const whereOf = ({ kind, short }: Item) =>
   typeof short.where === "string" ? short.where : `${cut(short.name, 60)}, ${kind}`;
-const named = (item: Item) => ({ id: item.short.id, where: whereOf(item) });
+export const named = (item: Item) => ({
+  kind: item.kind,
+  id: item.short.id,
+  where: whereOf(item),
+});
+
+/** The items `text` names: by id, else by exact name. A component's name is all it has, so it never
+    wins over another item of that name. */
+export function matching(items: readonly Item[], text: string): Item[] {
+  const byId = items.filter((i) => i.id === text);
+  if (byId.some((i) => i.kind !== "component")) return byId;
+  return items.filter((i) => i.id === text || i.name === text);
+}
+
+/** How to say which of `found` is meant. `narrow`: the tool's arguments that leave items out. */
+function apart(found: readonly Item[], text: string, field: string, narrow: readonly string[]) {
+  // only clips have a track and frames
+  const differ = (of: (i: Item) => unknown) =>
+    new Set(found.map(of).filter((v) => v !== undefined)).size > 1;
+  const ways = [
+    ...(differ((i) => i.kind) ? ["kind"] : []),
+    ...(differ((i) => i.clip?.track) ? ["track"] : []),
+    ...(differ((i) => i.clip?.first) ? ["from_frame", "to_frame"] : []),
+  ]
+    .filter((way) => narrow.includes(way))
+    .map((way) => `\`${way}\``)
+    .join(", ");
+  const ids = new Set(found.map((i) => i.id));
+  const byId = ids.size === found.length && !ids.has(text);
+  if (byId)
+    return `Call again with one of these ids in \`${field}\`${ways ? `, or narrow with ${ways}` : ""}.`;
+  if (ways) return `An id alone doesn't say which: call again with ${ways} too.`;
+  return "In project.json, give each of these its own id: nothing else tells them apart.";
+}
 
 /**
  * The one of `items` that `text` names, given in the argument `field`: by its id, else by its exact
@@ -274,29 +303,27 @@ export function resolveItem(
   items: readonly Item[],
   text: string,
   field: string,
+  narrow: readonly string[] = [],
 ): Item | (Refusal & { fix: string }) {
-  const byId = items.filter((i) => i.id === text);
-  const found = byId.length > 0 ? byId : items.filter((i) => i.name === text);
+  const found = matching(items, text);
   const [only] = found;
   if (only !== undefined && found.length === 1) return only;
   if (only !== undefined)
     return {
       code: "item.ambiguous",
-      message: `"${cut(text, 60)}" is ${found.length} items: give the id of the one you mean.`,
+      message: `"${cut(text, 60)}" is ${found.length} items: give the one you mean.`,
       field,
       accepted: found.map(named),
-      fix: `Call again with one of these ids in \`${field}\`.`,
+      fix: apart(found, text, field, narrow),
     };
   const near = (s: string) => cut(s, 60);
   const keep = closest([...new Set(items.flatMap((i) => [near(i.id), near(i.name)]))], near(text));
+  const close = items.filter((i) => keep.has(near(i.id)) || keep.has(near(i.name))).slice(0, 8);
   return {
     code: "item.notFound",
-    message: `Nothing here has the id or exact name "${cut(text, 60)}".`,
+    message: `Nothing here has the id or exact name "${cut(text, 60)}". Use one that find lists.`,
     field,
-    accepted: items
-      .filter((i) => keep.has(near(i.id)) || keep.has(near(i.name)))
-      .slice(0, 8)
-      .map(named),
-    fix: "Give one of the ids listed, which are the closest, or search with find's `query`.",
+    ...(close.length > 0 ? { accepted: close.map(named) } : {}),
+    fix: `${close.length > 0 ? "Give one of the ids listed, which are the closest, or search" : "Search"} with find's \`query\`.`,
   };
 }

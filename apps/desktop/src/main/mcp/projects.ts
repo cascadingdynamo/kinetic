@@ -125,13 +125,21 @@ export async function confine(
       real = await o.realpath(there);
     } catch (e) {
       const up = o.path.dirname(there);
-      // something is there all the same: a link to nothing or to itself
-      if (up === there || (await lstat(there).catch(() => null))) return refusal;
-      const { code } = e as NodeJS.ErrnoException;
-      if (code === "ENAMETOOLONG") why = "a name in it is too long";
-      else if (code !== "ENOENT" && code !== "ENOTDIR") why = `the system says ${code}`;
-      there = up;
-      continue;
+      if (up === there) return refusal;
+      const found = await lstat(there).catch(() => null);
+      if (found) {
+        // a link to nothing or to itself; anything else was made just now (the first edit makes
+        // `.kinetic`), so it is looked up once more
+        const now = found.isSymbolicLink() ? undefined : await leadsTo(there, o);
+        if (now === undefined) return refusal;
+        real = now;
+      } else {
+        const { code } = e as NodeJS.ErrnoException;
+        if (code === "ENAMETOOLONG") why = "a name in it is too long";
+        else if (code !== "ENOENT" && code !== "ENOTDIR") why = `the system says ${code}`;
+        there = up;
+        continue;
+      }
     }
     const whole = o.path.join(real, o.path.relative(there, full));
     // first of all: nothing is told about what is outside

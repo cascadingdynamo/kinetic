@@ -1,6 +1,7 @@
 /**
  * What an allowed tool changes or exports a project with. Each power looks at the paths again, then
  * asks again, and only then acts: a handler may hold on to it, and the user may have said no since.
+ * An edit does both once more under the write lock.
  */
 import type { Refusal } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
@@ -24,8 +25,15 @@ export const powersOf =
       if (typeof project !== "string") return refused(project);
       const no = await allowed();
       if (no) return refused(no);
-      const by = agentOf(agent) as string;
-      return applyCalls(project, calls, operations, {}, signal, { ...options, agent: by });
+      return applyCalls(project, calls, operations, {}, signal, {
+        ...options,
+        agent: agentOf(agent) as string,
+        // it may have waited for another write since
+        allowed: async () => {
+          const still = await resolveProject(projects, project);
+          return typeof still === "string" ? allowed() : still;
+        },
+      });
     },
     async exporting(dir, outFile, onProgress) {
       const project = await resolveProject(projects, dir);
