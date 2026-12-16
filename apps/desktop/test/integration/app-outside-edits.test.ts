@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
+import { noteAgentWrite } from "../../src/main/agent-write.js";
 import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
@@ -68,7 +70,14 @@ async function saveOutside(file: string, doc: object): Promise<void> {
   await renameWithRetry(REAL_IO, `${file}.tmp`, file);
 }
 
-type Seen = { by: string; track: string; title?: string; touched: { path: string[] }[] };
+type Seen = {
+  by: string;
+  track: string;
+  title?: string;
+  touched: { path: string[] }[];
+  done: boolean;
+  seq: number;
+};
 const ENTRIES = "window.__kineticTest.history.entries()";
 const ROUNDS = 12;
 /**
@@ -160,6 +169,52 @@ describe("outside edits", () => {
     await a.ui("window.__kineticTest.history.undo('others')");
     await a.whenSettled();
     expect(readFileSync(file).equals(original)).toBe(true);
+  });
+
+  it("Redo Agent Change after Undo puts a three-step request back byte for byte in one write", async () => {
+    const { file, a } = await openCopy();
+    await a.whenSettled();
+    const dir = join(file, "..");
+    // kinetic apply's write path and note, three times for one request (its --request flag is
+    // the CLI's own work): main's writer gives the bytes the agent leaves
+    for (let i = 1; i <= 3; i++) {
+      const r = await applyProjectBatch(
+        dir,
+        [{ type: "setProjectPref", payload: { id: `test.req.step${i}`, value: i } }],
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          beforeWrite: (w) =>
+            noteAgentWrite(dir, { before: w.bytes, next: w.next }, "agent:Claude", {
+              label: `Step ${i}`,
+              request: "req-1",
+            }),
+        },
+      );
+      expect("problem" in r ? r.problem : undefined).toBeUndefined();
+      await a.waitFor(`${ENTRIES}.filter((e) => e.by === "agent:Claude").length === ${i}`, {
+        label: `the agent's step ${i}`,
+        timeoutMs: 30_000,
+      });
+    }
+    await a.whenSettled();
+    const applied = readFileSync(file);
+    const agent = async () =>
+      ((await a.ui(ENTRIES)) as Seen[]).filter((e) => e.by === "agent:Claude");
+    expect(new Set((await agent()).map((e) => e.seq)).size).toBe(3);
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect((await agent()).every((e) => !e.done)).toBe(true);
+    await a.ui("window.__kineticTest.history.redo('others')");
+    await a.whenSettled();
+    const redone = await agent();
+    expect(redone.every((e) => e.done)).toBe(true);
+    // one write: every step redone by the same one
+    expect(new Set(redone.map((e) => e.seq)).size).toBe(1);
+    expect(readFileSync(file).equals(applied)).toBe(true);
   });
 
   it.each(editingSizes)(
