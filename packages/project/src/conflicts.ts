@@ -172,8 +172,12 @@ export function conflictRefusal(
       t.path.length === 1 &&
       TIMING.has(t.path[0] as string),
   );
-  const conflicts: Conflict[] = [...timing, ...clashing(planned, changed)]
-    .filter((t): t is Value => isValue(t) && !isShiftMarker(t))
+  // by clip and path: a start or length that also changed on its own is in both lists
+  const all = [...timing, ...clashing(planned, changed)].filter(isValue);
+  const conflicts: Conflict[] = [
+    ...new Map(all.map((t) => [JSON.stringify([t.clip, t.path]), t])).values(),
+  ]
+    .filter((t) => !isShiftMarker(t))
     .map((t) => ({
       ...(t.clip === undefined ? {} : { clip: t.clip }),
       path: t.path,

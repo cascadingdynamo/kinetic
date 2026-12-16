@@ -312,6 +312,14 @@ describe("followMoves", () => {
     expect(stale("moveClip", { clip: "title", from: 5 }, two)).toEqual(from);
   });
 
+  it("names a value once, though both the clip's move and the value's own change stop it", () => {
+    const base = exampleProject();
+    const now = run(base, [move(30)]);
+    const changed = [...changedSince(base, now), { clip: "title", path: ["duration"] }];
+    const r = conflictRefusal(changed, [{ clip: "title", path: ["duration"] }], now, REV);
+    expect(r?.conflicts).toEqual([{ clip: "title", path: ["duration"], now: 90 }]);
+  });
+
   it("a call that can't follow is null; moves of clips the calls don't name aren't listed", () => {
     const base = exampleProject();
     const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);
