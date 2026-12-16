@@ -71,6 +71,37 @@ The message checks, the render window, `sh -c`, Python and the open app window p
 
 **One failure, on all four:** with only the variables the MCP SDK's client (2.5.0) passes on by default, Kinetic ends at once with `Missing X server or $DISPLAY`. That list has no `DISPLAY`. This has nothing to do with standard input, but such a client can't start the server on Linux without more set-up.
 
+## Later: the real server, packaged
+
+The same day, `kinetic mcp` itself was run from the installed packages: `feat/mcp-server` at `df3aca91`, plus three test tools, as no real tool existed yet (throwaway branch `spike/mcp-packaged`, commit `7d540c72`). Windows Server 2025 and Ubuntu 24.04, [one run](https://github.com/cascadingdynamo/kinetic/actions/runs/49774188592).
+
+Each start used the MCP SDK's own client (`@modelcontextprotocol/client` 2.5.0) and nothing but the block that `--config` prints: its command, arguments and variables, beside the ones the SDK passes on by default. It connected, listed the tools, drew a frame and closed the input. The project folder was `Ünï cödé 日本 proj`.
+
+| Package | Starts | Connect (ms) | First frame (ms) | All gone (ms) |
+|---|---|---|---|---|
+| Windows, usual folder | 20 of 20 | 224 to 272 | 202 to 570 | 63 to 292 |
+| Windows, in `Prögrams 日本\Kinetic app` | 3 of 3 | 231 to 247 | 205 to 682 | 51 to 77 |
+| `.deb` | 20 of 20 | 333 to 414 | 237 to 375 | 30 to 44 |
+| AppImage, in `Äpps 日本` | 20 of 20 | 720 to 750 | 439 to 476 | 55 to 94 |
+
+- **Also passed:** only protocol on standard output, read as raw bytes, also when a tool prints; 1 MB each way (38 to 107 ms); a client killed during a call (all gone after 71 to 171 ms); the app open on the same project (not repeated in the second Windows folder).
+- **The missing `DISPLAY` is solved:** the block carries it. Without the block's variables both Linux packages still fail with `Missing X server or $DISPLAY`.
+- **The run's Windows job is red because of the test, not Kinetic.** It compared the block's project path with another spelling of the same folder, almost certainly Windows' short 8.3 name. The server started from that path and drew its frames.
+- **Size,** `a74d4daa` to `df3aca91`: the installed app grew by 3.4 MB (about 1%), the Windows installer by 0.6 MB, the AppImage by 0.8 MB and the `.deb` by 0.7 MB.
+
+**Getting the block on Windows.** There is no `kinetic` command, but the full path to `Kinetic.exe` works: typed in Windows PowerShell 5.1 or cmd, `--config` prints the right block in the window, after the prompt has come back. Passing it on is less safe when a folder name has non-ASCII letters:
+
+| Way | Block |
+|---|---|
+| cmd, `> file` | right |
+| PowerShell 5.1, `\| Set-Clipboard` | wrong path: the letters are garbled |
+| cmd on code page 437, `\| clip` | wrong path, the same way |
+| PowerShell 5.1, `$x = (...)` and `> file` | not usable JSON, cause not known |
+
+Writing those letters as `\uXXXX` in the JSON should cure the garbled paths. That is not tested in a package yet.
+
+**Not tested here:** Ubuntu 22.04, PowerShell 7, Windows Terminal, the Claude and Codex apps, a real desktop Windows, and edits or exports through the server.
+
 ## The code that worked
 
 The client runs this, with `ELECTRON_RUN_AS_NODE=1` in its environment:
