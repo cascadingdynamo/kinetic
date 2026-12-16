@@ -77,19 +77,29 @@ describe("IconButton size", () => {
   });
 });
 
-describe("RowButton expanded", () => {
-  const row = (expanded?: boolean) =>
+describe("RowButton treeItem", () => {
+  const row = (treeItem?: {
+    level: number;
+    setSize: number;
+    posInSet: number;
+    expanded?: boolean;
+  }) =>
     renderToStaticMarkup(
-      h(RowButton, {
-        onClick: () => {},
-        children: "x",
-        ...(expanded === undefined ? {} : { expanded }),
-      }),
+      h(RowButton, { onClick: () => {}, children: "x", ...(treeItem ? { treeItem } : {}) }),
     );
-  it("a row that opens rows under it says whether they show; any other row says nothing", () => {
-    expect(row(false)).toContain('aria-expanded="false"');
-    expect(row(true)).toContain('aria-expanded="true"');
-    expect(row()).not.toContain("aria-expanded");
+  it("a tree's row says its level and place, and whether its rows show only when it has some", () => {
+    const step = row({ level: 2, setSize: 3, posInSet: 1 });
+    expect(step).toContain('role="treeitem"');
+    expect(step).toContain('aria-level="2"');
+    expect(step).toContain('aria-setsize="3"');
+    expect(step).toContain('aria-posinset="1"');
+    expect(step).not.toContain("aria-expanded");
+    expect(row({ level: 1, setSize: 2, posInSet: 1, expanded: false })).toContain(
+      'aria-expanded="false"',
+    );
+  });
+  it("any other row is a plain button that says nothing of a tree", () => {
+    expect(row()).not.toMatch(/role=|aria-level|aria-expanded/);
   });
 });
 

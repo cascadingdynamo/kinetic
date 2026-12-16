@@ -7,7 +7,8 @@
  * tab stop (arrow keys between its rows) passes `tabIndex` and `onKeyDown`; `disabled` while
  * choosing a row can do nothing: it says so (`aria-disabled`) and ignores a click, but stays
  * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
- * `expanded`: a row that shows rows under it (a tree's group) says whether they show.
+ * `treeItem`: a row of a tree (`role="treeitem"`, its list `role="tree"`): its level, its place
+ * among the rows beside it, and, only on a row with rows under it, whether they show.
  */
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
@@ -22,6 +23,13 @@ export interface RowButtonProps {
   tabIndex?: 0 | -1;
   onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
+  treeItem?: TreeItem;
+}
+
+export interface TreeItem {
+  level: number;
+  setSize: number;
+  posInSet: number;
   expanded?: boolean;
 }
 
@@ -35,7 +43,7 @@ export function RowButton({
   tabIndex,
   onKeyDown,
   disabled,
-  expanded,
+  treeItem,
 }: RowButtonProps) {
   return (
     <button
@@ -46,7 +54,13 @@ export function RowButton({
       title={title}
       tabIndex={tabIndex}
       aria-disabled={disabled ? true : undefined}
-      aria-expanded={expanded}
+      {...(treeItem && {
+        role: "treeitem",
+        "aria-level": treeItem.level,
+        "aria-setsize": treeItem.setSize,
+        "aria-posinset": treeItem.posInSet,
+        "aria-expanded": treeItem.expanded,
+      })}
       onKeyDown={onKeyDown}
       onClick={disabled ? undefined : onClick}
     >

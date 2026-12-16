@@ -15,7 +15,9 @@
  * place, and while the pointer or the keyboard is in the list a change that arrives, or a row a new
  * change drops, waits until it leaves (`heldRows`). A pointer's click on a row other than the one
  * the pointer entered (it moved under a resting pointer) is ignored; the keyboard's never is.
- * The list is one tab stop: the arrow keys, Home and End move between its rows.
+ * The list is one tab stop: the arrow keys, Home and End move between its rows. It is a tree
+ * (`role="tree"`): each row a treeitem with its level and place, a request's steps a group under
+ * it; Enter or a click on any row chooses it (undoes back to it), never opens it.
  *
  * An agent's request of several steps is one row (#289) with a count badge, choosing it undoes
  * the whole request; its arrow button, or Right and Left as in a tree, shows and hides its steps
@@ -65,7 +67,7 @@ import { Badge } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { focusedByKeyboard, giveFocusBack } from "../../look/kit/focus-modality.js";
 import { IconButton } from "../../look/kit/IconButton.js";
-import { RowButton } from "../../look/kit/RowButton.js";
+import { RowButton, type TreeItem } from "../../look/kit/RowButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
@@ -241,6 +243,103 @@ export function HistoryPanel() {
     else giveFocusBack(null);
   });
 
+  // A row of the tree: Enter and a click choose it (undo back to it), as on every row; Right and
+  // Left open and close a group (`historyKey`).
+  const item = (row: HistoryRow, tree: TreeItem) => {
+    const key = rowKey(row);
+    const opened = row.group?.open === true;
+    return (
+      <li
+        key={key}
+        role="none"
+        className="k-history-row"
+        data-history-key={key}
+        {...(row.parent === undefined
+          ? { "data-history-id": row.id }
+          : { "data-history-step": row.id })}
+        data-group={row.group ? (opened ? "open" : "closed") : undefined}
+        data-track={row.track}
+        data-done={row.done ? "true" : "false"}
+        data-struck={reach ? rowStruck(row, reach) : undefined}
+        onPointerEnter={() => {
+          entered.current = key;
+          if (row.done && usable) setAim(row.id);
+        }}
+        onPointerLeave={row.done ? () => leave(row.id) : undefined}
+        onFocus={
+          row.done
+            ? (e) => {
+                setCurrent(key);
+                // a preview only where the keyboard is: after a click nothing points here
+                if (usable && focusedByKeyboard(e.target)) setAim(row.id);
+              }
+            : undefined
+        }
+        onBlur={row.done ? () => leave(row.id) : undefined}
+      >
+        {row.done ? (
+          <RowButton
+            className="k-history-cells"
+            label={rowLabel(row)}
+            describedBy={hintId}
+            tabIndex={row === stop ? 0 : -1}
+            disabled={!usable}
+            treeItem={tree}
+            onKeyDown={(e) => onRowKey(e, row)}
+            onClick={(e) => {
+              // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
+              if (e.detail > 0 && entered.current !== key) return;
+              setAim(null);
+              chosen.current = row.id;
+              // refused or declined (a conflict's Keep Both): nothing to follow
+              void undoTo(row.id).finally(() => {
+                if (chosen.current === row.id) chosen.current = null;
+              });
+            }}
+          >
+            <RowBody row={row} />
+          </RowButton>
+        ) : (
+          // biome-ignore lint/a11y/useFocusableInteractive: an undone row is not a control (Redo makes it again); the keys skip it as a tree skips a disabled row
+          <div
+            className="k-history-cells"
+            role="treeitem"
+            aria-disabled="true"
+            aria-level={tree.level}
+            aria-setsize={tree.setSize}
+            aria-posinset={tree.posInSet}
+            aria-expanded={tree.expanded}
+          >
+            <RowBody row={row} />
+            <VisuallyHidden>{rowUndoneLabel(row)}</VisuallyHidden>
+          </div>
+        )}
+        {row.group && (
+          // over the room at the row's end (its tooltip's anchor with it: out of the flow)
+          <span className="k-history-fold">
+            <IconButton
+              size="row"
+              icon={opened ? <ChevronDownIcon /> : <ChevronRightIcon />}
+              label={opened ? t("history.group.hide") : t("history.group.show")}
+              aria-expanded={opened}
+              // the list is one tab stop: Right and Left open and close from the row
+              tabIndex={-1}
+              // over the arrow, nothing is aimed at: a click here undoes nothing
+              onPointerEnter={() => setAim(null)}
+              onPointerLeave={() => {
+                if (row.done && usable) setAim(row.id);
+              }}
+              onClick={(e) => {
+                if (e.detail > 0 && entered.current !== key) return;
+                fold(row.id, !opened);
+              }}
+            />
+          </span>
+        )}
+      </li>
+    );
+  };
+
   const toolbar = (
     <div className="k-history-bar" role="toolbar" aria-label={t("history.toolbar")}>
       <UndoButton id="app.undo" track="you" icon={<HistoryIcon />} />
@@ -280,91 +379,29 @@ export function HistoryPanel() {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeysIn(false);
         }}
       >
-        <ul className="k-history-list" aria-label={t("history.list")}>
-          {list.map((row) => {
-            const key = rowKey(row);
-            const opened = row.group?.open === true;
-            return (
-              <li
-                key={key}
-                className="k-history-row"
-                data-history-key={key}
-                {...(row.parent === undefined
-                  ? { "data-history-id": row.id }
-                  : { "data-history-step": row.id })}
-                data-group={row.group ? (opened ? "open" : "closed") : undefined}
-                data-track={row.track}
-                data-done={row.done ? "true" : "false"}
-                data-struck={reach ? rowStruck(row, reach) : undefined}
-                onPointerEnter={() => {
-                  entered.current = key;
-                  if (row.done && usable) setAim(row.id);
-                }}
-                onPointerLeave={row.done ? () => leave(row.id) : undefined}
-                onFocus={
-                  row.done
-                    ? (e) => {
-                        setCurrent(key);
-                        // a preview only where the keyboard is: after a click nothing points here
-                        if (usable && focusedByKeyboard(e.target)) setAim(row.id);
-                      }
-                    : undefined
-                }
-                onBlur={row.done ? () => leave(row.id) : undefined}
-              >
-                {row.done ? (
-                  <RowButton
-                    className="k-history-cells"
-                    label={rowLabel(row)}
-                    describedBy={hintId}
-                    tabIndex={row === stop ? 0 : -1}
-                    disabled={!usable}
-                    // the row the keyboard is on says it opens (Right and Left), not only the arrow
-                    {...(row.group ? { expanded: opened } : {})}
-                    onKeyDown={(e) => onRowKey(e, row)}
-                    onClick={(e) => {
-                      // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
-                      if (e.detail > 0 && entered.current !== key) return;
-                      setAim(null);
-                      chosen.current = row.id;
-                      // refused or declined (a conflict's Keep Both): nothing to follow
-                      void undoTo(row.id).finally(() => {
-                        if (chosen.current === row.id) chosen.current = null;
-                      });
-                    }}
-                  >
-                    <RowBody row={row} />
-                  </RowButton>
-                ) : (
-                  <div className="k-history-cells">
-                    <RowBody row={row} />
-                    <VisuallyHidden>{rowUndoneLabel(row)}</VisuallyHidden>
-                  </div>
-                )}
-                {row.group && (
-                  // over the room at the row's end (its tooltip's anchor with it: out of the flow)
-                  <span className="k-history-fold">
-                    <IconButton
-                      size="row"
-                      icon={opened ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                      label={opened ? t("history.group.hide") : t("history.group.show")}
-                      aria-expanded={opened}
-                      // the list is one tab stop: Right and Left open and close from the row
-                      tabIndex={-1}
-                      // over the arrow, nothing is aimed at: a click here undoes nothing
-                      onPointerEnter={() => setAim(null)}
-                      onPointerLeave={() => {
-                        if (row.done && usable) setAim(row.id);
-                      }}
-                      onClick={(e) => {
-                        if (e.detail > 0 && entered.current !== key) return;
-                        fold(row.id, !opened);
-                      }}
-                    />
-                  </span>
-                )}
-              </li>
-            );
+        {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a tree of rows (Right and Left open a request's steps), its rows still a list's items */}
+        <ul className="k-history-list" role="tree" aria-label={t("history.list")}>
+          {rows.flatMap((row, i) => {
+            const top = item(row, {
+              level: 1,
+              setSize: rows.length,
+              posInSet: i + 1,
+              ...(row.group ? { expanded: row.group.open } : {}),
+            });
+            const steps = row.group?.open ? row.group.steps : [];
+            // one flat array, so opening a group never remounts its row (the keyboard is on it)
+            if (steps.length === 0) return [top];
+            return [
+              top,
+              <li key={`${rowKey(row)}/steps`} role="none">
+                {/* biome-ignore lint/a11y/useSemanticElements: a tree's group of rows, not a form's */}
+                <ul className="k-history-list" role="group">
+                  {steps.map((s, j) =>
+                    item(s, { level: 2, setSize: steps.length, posInSet: j + 1 }),
+                  )}
+                </ul>
+              </li>,
+            ];
           })}
         </ul>
       </div>
