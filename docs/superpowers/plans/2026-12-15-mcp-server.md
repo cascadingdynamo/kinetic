@@ -245,6 +245,33 @@ Depends on no other branch: it may start as soon as the owner approves.
   4. **The other client:** the same three with the block of `$TRY/mcp.json` in a client whose documentation lists elicitation, such as VS Code (`.vscode/mcp.json`, where `mcpServers` is called `servers`).
 
   Write down for each: the client's version, a picture of the form, how long it waited, and what the agent was told.
+
+  **Result, 2026-12-16, at eb977f05, Claude Code 2.1.348 and 2.1.349 on macOS, driven through a terminal by an agent.** No other client was tried, so this step stays open for one.
+
+  The form, as Claude Code drew it (the two choices are folded until → is pressed; Accept sends the choice):
+
+  ```
+  MCP server “kinetic” requests your input
+  "claude-code" wants to change 1 clip in "Moon Mail".
+  ❯ Your answer*:  ▾
+                   ❯ ◯ Allow Once
+                     ◯ Don't Allow
+    Accept    Decline
+  ```
+
+  | Case | What happened |
+  |---|---|
+  | Allow Once | Written |
+  | Don't Allow, Decline, Esc | Nothing written; `approval.declined`; the agent stopped and asked the user |
+  | Accept with nothing chosen | Claude Code doesn't send it: "This field is required" |
+  | Asked again after a no | A new form |
+  | "Don't ask again" chosen for the tool in Claude Code's own question | Kinetic's form still came |
+  | Project changed while the form was open, then Allow Once | Not written; a new form |
+  | Agent Edits set to Blocked while the form was open, then Allow Once | `agentAccess.blocked`, nothing written |
+  | Two edits in one message | Two forms, one after the other, with the same words |
+  | Left alone | Still there after 13 minutes, the call still open; a late Allow Once wrote nothing and a new form came |
+  | `claude -p` | Claude Code says no by itself; `approval.declined`; also when told to approve everything itself |
+  | Project named `_Moon_ [Mail](http:x)` | Shown as plain text |
 - [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
 - [ ] **Step 7: When `feat/mcp-edit` and `feat/mcp-seen` are merged in:**
   - keep the `bytes` argument of `allowed` (`applyCalls`): the other side compiles without it, and `approval.outdated` is silently lost. Keep the test "writes nothing to a project that changed while the edit waited" too
