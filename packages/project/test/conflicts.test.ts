@@ -15,6 +15,7 @@ import {
   type OperationCall,
   type ProjectDoc,
   refusalLint,
+  staleCalls,
   type Touched,
   touchedValues,
 } from "../src/index.js";
@@ -278,18 +279,37 @@ describe("followMoves", () => {
     expect(follow("moveClip", { clip: "title", from: 0 })).toBeNull();
     expect(follow("moveClips", { clips: ["title"], by: 10 })).toBeNull();
     expect(follow("trimClip", { clip: "title", edge: "end", frame: 50 })).toBeNull();
+    expect(follow("splitClip", { clip: "title", at: 45 })).toBeNull();
     expect(follow("moveClips", { clips: ["title"], by: 0, tracks: 1 })).not.toBeNull();
+    expect(follow("moveClips", { clips: ["title"], tracks: 1 })).not.toBeNull();
+    expect(follow("moveClip", { clip: "title", track: "free" })).not.toBeNull();
     // another clip's move has nothing to do with it
     expect(follow("moveClip", { clip: "box", from: 130 })).not.toBeNull();
   });
 
-  it("any other planned change of a moved clip's start or length is refused", () => {
+  it("names the start or length that changed, of the clips the calls place only", () => {
     const base = exampleProject();
-    const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);
-    const changed = changedSince(base, now);
-    const r = conflictRefusal(changed, [{ clip: "title", path: ["duration"] }], now, REV);
-    expect(r?.code).toBe("conflict.changedSince");
-    expect(r?.conflicts?.[0]).toMatchObject({ clip: "title", path: ["duration"] });
+    const trimEnd: OperationCall = {
+      type: "trimClip",
+      payload: { clip: "title", edge: "end", frame: 60 },
+    };
+    const after = (...calls: OperationCall[]) => changedSince(base, run(base, calls));
+    const stale = (type: string, payload: OperationCall["payload"], changed: Touched[]) =>
+      staleCalls([{ type, payload }], changed);
+    const from = [{ clip: "title", path: ["from"] }];
+    const duration = [{ clip: "title", path: ["duration"] }];
+    const split = { clip: "title", at: 45 };
+    expect(stale("splitClip", split, after(move(30)))).toEqual(from);
+    // a trim beside the move: no longer one whole-clip move, the start changed all the same
+    const both = after(trimEnd, move(50));
+    expect(stale("moveClips", { clips: ["title"], by: 40 }, both)).toEqual(from);
+    expect(stale("trimClip", { clip: "title", edge: "start", frame: 70 }, after(trimEnd))).toEqual(
+      duration,
+    );
+    // an end the user trimmed doesn't say where the clip starts
+    expect(stale("moveClip", { clip: "title", from: 10 }, after(trimEnd))).toEqual([]);
+    const two = after(move(10), { type: "moveClip", payload: { clip: "box", from: 130 } });
+    expect(stale("moveClip", { clip: "title", from: 5 }, two)).toEqual(from);
   });
 
   it("a call that can't follow is null; moves of clips the calls don't name aren't listed", () => {

@@ -178,7 +178,7 @@ strings wording within the copy lint.
 3. **A whole-clip move since the agent's read.** Recommended: follow it, as #282 does for Undo,
    and warn in the `ChangeResult`. Alternative: refuse with `conflict.changedSince`.
    **Refined by the owner, 2026-12-15 (#393):** follow only for edits compatible with the move
-   (keys, values, a change of track). A stale move or trim of that clip is refused, because it
+   (keys, values, a change of track). A stale move, trim or split of that clip is refused, because it
    was decided from where the clip was: you move it to 30, the agent asks for 50, and following
    would put it at 80, where neither asked.
 4. **Whose changes count as a conflict.** Recommended: any change since the base that is not the

@@ -19,6 +19,7 @@ export {
   conflictRefusal,
   followMoves,
   nextOwn,
+  staleCalls,
 } from "./conflicts.js";
 export {
   aspectLabel,

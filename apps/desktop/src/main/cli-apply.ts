@@ -38,7 +38,7 @@ import {
   publicOperationTypes,
   type Refusal,
   schemaRefusal,
-  shiftsOf,
+  staleCalls,
   type Touched,
   touchedValues,
   type Verify,
@@ -508,14 +508,8 @@ async function checkBase(
   const changed = changedSince(was, now.doc, own);
   const followed = followMoves(calls, changed);
   if (followed === null) {
-    // a call that can't follow a move of a clip it names writes over that move: name those clips
-    const moved = [...shiftsOf(changed).keys()]
-      .filter((clip) => {
-        const ofClip = changed.filter((t) => "clip" in t && t.clip === clip);
-        return followMoves(calls, ofClip) === null;
-      })
-      .map((clip) => ({ clip, path: ["from"] }));
-    const refusal = conflictRefusal(changed, moved, now.doc, revision);
+    // a call decided from a start or length that changed, or that can't follow a clip's move
+    const refusal = conflictRefusal(changed, staleCalls(calls, changed), now.doc, revision);
     if (refusal) return { refusal };
   }
   const run = followed?.calls ?? [...calls];

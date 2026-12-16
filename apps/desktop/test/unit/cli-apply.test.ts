@@ -702,6 +702,34 @@ describe("applyCalls with a base (#248)", () => {
     expect(textOf()).toBe("Agent");
   });
 
+  it("a stale move of a clip the user trimmed and moved is a conflict, not an overlap", async () => {
+    const base = await inspect();
+    const edited = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [
+        { type: "trimClip", payload: { clip: "title", edge: "end", frame: 60 } },
+        { type: "moveClip", payload: { clip: "title", from: 50 } },
+      ],
+      ctx(),
+    );
+    if ("problem" in edited) throw new Error(edited.problem);
+    const text = `${JSON.stringify(edited.doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const by = (n: number) => ({ type: "moveClips", payload: { clips: ["title"], by: n } });
+    // the second cancels itself out: still refused, never "nothing to change"
+    for (const batch of [[by(40)], [by(10), by(-10)]]) {
+      const r = await applyCalls(dir, batch, ctx(), {}, undefined, { base });
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          code: "conflict.changedSince",
+          conflicts: [{ clip: "title", path: ["from"], now: 50 }],
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+  });
+
   it("a save landing before the write's locked read is seen by the check", async () => {
     const base = await inspect();
     let reads = 0;
@@ -835,7 +863,8 @@ describe("applyCalls with a base (#248)", () => {
         const r = await applyCalls(dir, textTo(`s${i}`), ctx(), {}, undefined, as);
         if (!r.ok) throw new Error(`step ${i}: ${r.refusal.message}`);
       }
-    });
+      // 35 real writes, about 2 s alone: more than the default 5 s on a busy machine
+    }, 30_000);
 
     it("a step without --base and no ledger is refused, never written unchecked", async () => {
       const base = await inspect();

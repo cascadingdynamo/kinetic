@@ -194,30 +194,68 @@ export function conflictRefusal(
   };
 }
 
-/** Whether `c` says where `clip` starts or ends: a move in time or a trim (a moveClips `by` 0
-    only changes tracks). */
-function placesClip(c: OperationCall, clip: string): boolean {
+/** Which of `clip`'s start and length the call was decided from, when it places the clip: a move
+    in time from its start, a trim or a split from both. A move that only changes tracks, none. */
+function placedFrom(c: OperationCall, clip: string): readonly string[] {
   const p = c.payload;
-  if (!isObj(p)) return false;
-  if (c.type === "moveClip" || c.type === "trimClip") return p.clip === clip;
-  return c.type === "moveClips" && Array.isArray(p.clips) && p.clips.includes(clip) && p.by !== 0;
+  if (!isObj(p)) return [];
+  if (c.type === "moveClips")
+    return Array.isArray(p.clips) && p.clips.includes(clip) && (p.by ?? 0) !== 0 ? ["from"] : [];
+  if (p.clip !== clip) return [];
+  if (c.type === "moveClip") return p.from === undefined ? [] : ["from"];
+  return c.type === "trimClip" || c.type === "splitClip" ? ["from", "duration"] : [];
+}
+
+/**
+ * The starts and lengths among `changed` that `calls` were decided from and can't follow, for
+ * `conflictRefusal`; empty when every call can go on (`followMoves`). A move, trim or split of a
+ * clip whose start (or, for the last two, length) changed is stale: following would add the two
+ * changes together (owner, 2026-12-15). So is a call that can't be rebased over a move of a clip
+ * it names. Read from the calls, before planning, so a stale call never meets an overlap at a
+ * place nobody asked for.
+ */
+export function staleCalls(
+  calls: readonly OperationCall[],
+  changed: readonly Touched[],
+): { clip: string; path: string[] }[] {
+  const moves = shiftsOf(changed);
+  const timing = changed.filter(
+    (t): t is Value => isValue(t) && t.path.length === 1 && TIMING.has(t.path[0] as string),
+  );
+  const clips = new Set(moves.keys());
+  for (const t of timing) if (t.clip !== undefined) clips.add(t.clip);
+  const out: { clip: string; path: string[] }[] = [];
+  for (const clip of clips) {
+    const placed = new Set(calls.flatMap((c) => placedFrom(c, clip)));
+    const d = moves.get(clip);
+    const stuck =
+      d !== undefined &&
+      calls.some((c) => mentions(c.payload, clip)) &&
+      rebaseCalls(calls, new Map([[clip, d]])) === null;
+    for (const name of TIMING) {
+      const moved =
+        (name === "from" && d !== undefined) ||
+        timing.some((t) => t.clip === clip && t.path[0] === name);
+      if (moved && (placed.has(name) || (stuck && name === "from")))
+        out.push({ clip, path: [name] });
+    }
+  }
+  return out;
 }
 
 /**
  * `calls` following each whole-clip move among `changed` of a clip they name (`rebaseCalls`),
  * with those moves (`moved`: clip → frames, for the result's warning); null when a call can't
- * follow one, which counts as a conflict. A move or trim of a moved clip never follows: it was
- * decided from where the clip was, and following would add the two moves together (owner,
- * 2026-12-15). Checked before rebasing, so it never meets an overlap at a place nobody asked for.
+ * follow one (`staleCalls`), which counts as a conflict.
  */
 export function followMoves(
   calls: readonly OperationCall[],
   changed: readonly Touched[],
 ): { calls: OperationCall[]; moved: Map<string, number> } | null {
+  if (staleCalls(calls, changed).length > 0) return null;
   const moved = new Map(
     [...shiftsOf(changed)].filter(([clip]) => calls.some((c) => mentions(c.payload, clip))),
   );
-  if (calls.some((c) => [...moved.keys()].some((clip) => placesClip(c, clip)))) return null;
   const out = rebaseCalls(calls, moved);
   return out === null ? null : { calls: out, moved };
 }
