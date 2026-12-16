@@ -23,6 +23,7 @@ import {
   applyBatch,
   historyEntries,
   onCodeApplied,
+  redo,
   saveUnsavedForEnding,
   undo,
   unsavedCount,
@@ -113,6 +114,7 @@ exposeForTests("__kineticTest", {
   history: {
     applyBatch,
     undo,
+    redo,
     unsavedCount,
     /** Every code change written (the Code Editor's saves too): a test counts the writes. */
     onCodeApplied,
@@ -125,6 +127,8 @@ exposeForTests("__kineticTest", {
         // project.json, or a code file's change (Task 48)
         target: e.target,
         done: e.undoneSeq === undefined,
+        // which write made it (or redid it): steps redone in one write share it
+        seq: e.seq,
       })),
   },
   /** The selection, for a test that selects clips without the Timeline. */
