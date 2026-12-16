@@ -238,7 +238,9 @@ describe("a file held by another program at the start", () => {
   });
 });
 
-describe("a stop in the middle of a repair", () => {
+// Each test starts the stores again after every possible stop: seconds of work, more on a busy
+// machine. One that times out goes on in the folder the next test uses.
+describe("a stop in the middle of a repair", { timeout: 60_000 }, () => {
   /** An io that does nothing more after `steps` steps, as a killed process; says if it got there. */
   const dying = (steps: number) => {
     let left = steps;
