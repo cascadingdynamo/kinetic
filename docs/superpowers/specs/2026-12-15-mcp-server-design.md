@@ -64,8 +64,8 @@ export, and list or change settings. They use the code the app and the `kinetic`
     Undo doesn't bring those back. Any other video is refused and the agent picks a new name, so old
     drafts can pile up. The alternative: it may replace any `.mp4` in the project folder that the
     project doesn't use, without asking, as `kinetic export` can today.
-11. **An agent changes settings marked Allowed without asking.** Changes to app settings aren't in
-    History, so Undo doesn't reach them. The agent is told the old value.
+11. **An agent changes settings marked Allowed without asking.** Changes to app settings, and
+    to settings a project keeps only on this computer, aren't in History, so Undo doesn't reach them. The agent is told the old value.
 12. **Kinetic gets one new dependency:** the official MCP package, with what it needs.
 
 ## Goals
