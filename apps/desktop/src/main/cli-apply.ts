@@ -293,7 +293,8 @@ export async function applyCalls(
       the agent read (`--base`): refused where it would overwrite a value changed since.
       `request`: the agent's request this write is one step of (`--request`): checked against what
       others changed since the request's read (`agent-requests.ts`). `read`: project.json's bytes as
-      the caller first read them for this write, when it did (default: as read here). Without a
+      the caller first read them for this write, null when that read failed (then any change is
+      refused if there is a project.json to write; default: as read here). Without a
       `base` or `request` the write is checked from them: what the agent read before is unknown,
       but it can't have seen a value saved since. */
   o: {
@@ -353,7 +354,7 @@ export async function applyCalls(
   const read = await ioOf(io)
     .readFile(join(dir, "project.json"))
     .catch(() => undefined);
-  const first = o.read ?? read;
+  const first = o.read === undefined ? read : (o.read ?? undefined);
   const guard: WriteGuard = async (w) => {
     let c: Partial<Checked>;
     if (request === undefined && o.base === undefined) {

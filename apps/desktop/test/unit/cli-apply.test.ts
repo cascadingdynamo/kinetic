@@ -615,8 +615,10 @@ describe("applyCalls without a base, project.json saved while it runs (#248)", (
     },
   );
 
-  it("a first read that caught half a save checks nothing, so the batch is refused", async () => {
-    const read = Buffer.from(USER.slice(0, 100));
+  it.each([
+    ["caught half a save", Buffer.from(USER.slice(0, 100))],
+    ["failed", null],
+  ])("a first read that %s checks nothing, so the batch is refused", async (_, read) => {
     writeFileSync(file(), USER);
     const r = await applyCalls(dir, length, ctx(), QUICK, undefined, { read });
     expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
