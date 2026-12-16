@@ -2,7 +2,7 @@
 
 What is done, what is being built, and what comes next. This file is the current plan; the foundation spec's original M0–M7 list is history.
 
-**Milestones are the big, general stages of the app.** The finished ones are M0–M3 and M5 (see Done); the remaining ones are Media and export, AI, Plugins and Performance. Each milestone ends with something the owner can see and react to. Their old numbers stay as labels ("M3 Editing") because commits, issues and handoffs use them; the numbers no longer give the order. Tooling, tests, releases, single features and follow-ups are not milestones: they are listed as smaller work, with their issues.
+**Milestones are the big, general stages of the app.** Each milestone ends with something the owner can see and react to. The ones to come are numbered in the order they are built (owner, 2026-12-16): the MCP server, M4 Media and export, M5 Plugins and themes, M6 Performance, M7 AI inside the app. Older commits, issues and handoffs use the numbers before that: there M5 is Packaging (done in v0.6.0), M7 is all of the AI work with the MCP server as its part 1, and plugins and themes have no number. Tooling, tests, releases, single features and follow-ups are not milestones: they are listed as smaller work, with their issues.
 
 **Keeping it current:** a PR that finishes, adds or reorders work updates this file in the same PR. Handoffs point here instead of repeating the list.
 
@@ -17,7 +17,7 @@ Milestones in bold; the other releases are smaller work.
 | v0.3.0 | Named video formats and sizes (#7). |
 | v0.4.0 | Extension API 0.1, the Output panel and Live Checks (#19). |
 | v0.5.0 | UI drift guard: the kit and design tokens enforced in the build (#25). |
-| v0.6.0 | **M5 Packaging**: Windows installer, AppImage and `.deb` with every release (#32, #33). |
+| v0.6.0 | **Packaging** (M5 then): Windows installer, AppImage and `.deb` with every release (#32, #33). |
 | v0.6.1 | Test reliability and the release gate (#34, #36). |
 | v0.6.2 | Parallel-work tooling: the heavy-job lock and the git-config guard (#38). |
 | v0.6.3 | Packaging follow-ups: the package runs React's production build, checked by verify.mjs; a render-host start retry keeps the cold-GPU grace (#40, #37). |
@@ -63,7 +63,7 @@ The [pop-out plan](docs/superpowers/plans/2026-12-06-popout.md) remains open for
 
 Built before MCP, for the next release: an agent's write is refused where it would overwrite a value changed since its read (#248), and an agent's request is undone and redone whole (#289); each read has its own id, so a read again is not taken for a repeat when the agent gives that id (#399, #402), and several agent writes in a row each keep their agent and request in History (#398): [spec](docs/superpowers/specs/2026-12-15-overlapping-edits-design.md), [plan](docs/superpowers/plans/2026-12-15-overlapping-edits.md). Agent drafts (#401) come after the MCP server, driven by its evals. The MCP design (#400) is accepted and being built: [spec](docs/superpowers/specs/2026-12-15-mcp-server-design.md), [plan](docs/superpowers/plans/2026-12-15-mcp-server.md). `kinetic settings` (#104) is built; its MCP tools come with the server (#414). Agent access (#103) is built: Settings > Agents decides what Kinetic's own commands do for an agent, and the server will use the same gate.
 
-1. **M7 AI, part 1: the MCP server.** An agent can read, edit, check and render a project through the same operations the UI uses, with the app open or not. The AI milestone is split and this half is pulled forward, because it is also the best way for an agent to test the app. Agent permissions are decided in its design (#22 comments; approvals as inline cards, [#23](https://github.com/cascadingdynamo/kinetic/issues/23)).
+1. **The MCP server** (a milestone of its own). An agent can read, edit, check and render a project through the same operations the UI uses, with the app open or not. The AI milestone is split and this half is pulled forward, because it is also the best way for an agent to test the app. Agent permissions are decided in its design (#22 comments; approvals as inline cards, [#23](https://github.com/cascadingdynamo/kinetic/issues/23)).
    - Designed with it: agent feedback built into the server ([#74](https://github.com/cascadingdynamo/kinetic/issues/74): passive friction signals, a `report_friction` tool, a local friction report). The safe-zone core is already in `packages/project`, so the server can check against the built-in safe zones without the app ([#88](https://github.com/cascadingdynamo/kinetic/issues/88)).
    - Right after it: an app-wide "try to break it" review ([#78](https://github.com/cascadingdynamo/kinetic/issues/78)), MCP prompting and tool use included; any fuzz it finds stays as a seeded test.
 2. **Finish half-done work and small follow-ups** (smaller work):
@@ -74,26 +74,26 @@ Built before MCP, for the next release: an agent's write is refused where it wou
      - [#24](https://github.com/cascadingdynamo/kinetic/issues/24) Remaining look guard hardening. The Linux CI kit references are in place.
      - [#72](https://github.com/cascadingdynamo/kinetic/issues/72) Accessible names: one app-wide rule and a guard.
      - [#81](https://github.com/cascadingdynamo/kinetic/issues/81) Menus: should toggling a checkbox item keep the menu open?
-3. **Themes and the theme store** (a feature, after the half-done work and before M4, because themes are a visible change). Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install.
-   - **Built in:** three themes ship with the app, Light and two dark ones, Dark and Black (working names). They are bundled, not downloaded.
-   - **Store:** the app ships with no source set up. Users add GitHub or GitLab sources (any git host with HTTPS release downloads; no git install needed). More themes live in a separate repo, Kinetic-Official-Themes, which users add like any other source; it is also the real test that installing from a repo works. Themes run no code, so the store needs no isolation; it proves the source, index, install and update parts.
-   - Issue: [#42](https://github.com/cascadingdynamo/kinetic/issues/42); background in the [#18](https://github.com/cascadingdynamo/kinetic/issues/18) comments. This reverses the M2 spec's "Not wanted: … a light theme" (owner, 2026-12-02).
-4. **A proper update process** ([#27](https://github.com/cascadingdynamo/kinetic/issues/27), owner: "sometime after M3"; #44 was its duplicate). Update metadata already ships with releases; the updater needs a design talk, then a build. Right after themes, before M4.
+3. **A proper update process** ([#27](https://github.com/cascadingdynamo/kinetic/issues/27), owner: "sometime after M3"; #44 was its duplicate). Update metadata already ships with releases; the updater needs a design talk, then a build. Before M4.
 
 ## After that
 
-5. **M4 Media and export.** You can bring in images, audio and fonts, mix audio, and export from a dialog with progress and cancel. Includes the Assets panel (find, sort and reuse across projects; [#4](https://github.com/cascadingdynamo/kinetic/issues/4) comments) and a minimal hardware probe in the export dialog.
-6. **Plugins** (owner: after M4, "depending on how it works out"). Features can be built and installed as plugins, so parallel work can focus on one piece, such as the puppet system ([#2](https://github.com/cascadingdynamo/kinetic/issues/2)) in its own branch. In order: a plugin format and loading, isolation so a plugin can't take the app down ([#16](https://github.com/cascadingdynamo/kinetic/issues/16)), a stable kineticApi 1.0, then code plugins in the store ([#18](https://github.com/cascadingdynamo/kinetic/issues/18)); whether it has a default source is to be decided with the plugin store. It comes after M4 because plugins need the operations from M3 and the media and assets from M4.
-   - The chain: **theme store** (before M4, data only) → **isolation** (#16) and API 1.0 → **plugin store** (the same sources, index and install, now carrying code).
-   - Prerequisite (owner, 2026-12-05): [#218](https://github.com/cascadingdynamo/kinetic/issues/218) frames render the same in any order; it must land before plugins.
-   - Prerequisite (owner, 2026-12-05): [#226](https://github.com/cascadingdynamo/kinetic/issues/226) what a component draws stays inside its bounds; it must land before plugins.
-   - Ties in: [#70](https://github.com/cascadingdynamo/kinetic/issues/70), pop out any panel into its own window (owner OK, 2026-12-02; reverses the M2 spec's "no popouts").
+4. **M4 Media and export.** You can bring in images, audio and fonts, mix audio, and export from a dialog with progress and cancel. Includes the Assets panel (find, sort and reuse across projects; [#4](https://github.com/cascadingdynamo/kinetic/issues/4) comments) and a minimal hardware probe in the export dialog.
+5. **M5 Plugins and themes.** The look of the app and its features can be extended and shared. Themes come first: they are data and run no code, so their store proves the sources, index, install and updates that plugins then use.
+   - **Themes and the theme store, first.** Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install.
+     - **Built in:** three themes ship with the app, Light and two dark ones, Dark and Black (working names). They are bundled, not downloaded.
+     - **Store:** the app ships with no source set up. Users add GitHub or GitLab sources (any git host with HTTPS release downloads; no git install needed). More themes live in a separate repo, Kinetic-Official-Themes, which users add like any other source; it is also the real test that installing from a repo works. Themes run no code, so the store needs no isolation; it proves the source, index, install and update parts.
+     - Issue: [#42](https://github.com/cascadingdynamo/kinetic/issues/42); background in the [#18](https://github.com/cascadingdynamo/kinetic/issues/18) comments. This reverses the M2 spec's "Not wanted: … a light theme" (owner, 2026-12-02).
+   - **Plugins.** Features can be built and installed as plugins, so parallel work can focus on one piece, such as the puppet system ([#2](https://github.com/cascadingdynamo/kinetic/issues/2)) in its own branch. In order: a plugin format and loading, isolation so a plugin can't take the app down ([#16](https://github.com/cascadingdynamo/kinetic/issues/16)), a stable kineticApi 1.0, then code plugins in the store ([#18](https://github.com/cascadingdynamo/kinetic/issues/18)); whether it has a default source is to be decided with the plugin store. It comes after M4 because plugins need the operations from M3 and the media and assets from M4.
+     - The chain: **theme store** (data only) → **isolation** (#16) and API 1.0 → **plugin store** (the same sources, index and install, now carrying code).
+     - Prerequisite (owner, 2026-12-05): [#218](https://github.com/cascadingdynamo/kinetic/issues/218) frames render the same in any order; it must land before plugins.
+     - Prerequisite (owner, 2026-12-05): [#226](https://github.com/cascadingdynamo/kinetic/issues/226) what a component draws stays inside its bounds; it must land before plugins.
+     - Ties in: [#70](https://github.com/cascadingdynamo/kinetic/issues/70), pop out any panel into its own window (owner OK, 2026-12-02; reverses the M2 spec's "no popouts").
+6. **M6 Performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17).
+7. **M7 AI inside the app.** Kinetic works with ChatGPT or Claude from inside the app: generated agent docs in each project, example projects, then the in-app AI panel with choice cards and clickable references ([#23](https://github.com/cascadingdynamo/kinetic/issues/23)). The `inspect` command shipped in v0.1.0.
 
 ## Later: not yet scheduled (owner to order)
 
-In the spec's old order:
-- **M6 Hardware-adaptive performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17).
-- **M7 AI, part 2.** Kinetic works with Claude from inside the app: generated agent docs in each project, example projects, then the in-app AI panel with choice cards and clickable references ([#23](https://github.com/cascadingdynamo/kinetic/issues/23)). The `inspect` command shipped in v0.1.0.
 - **Smaller work, not ordered:** code signing ([#30](https://github.com/cascadingdynamo/kinetic/issues/30), once others download releases), an example under Recent on fresh installs ([#31](https://github.com/cascadingdynamo/kinetic/issues/31), once M3 makes it worth showing), click-to-type frame number ([#29](https://github.com/cascadingdynamo/kinetic/issues/29): the in-place editor ships; related: with value homes, #126, G works with the Preview closed), custom keyboard shortcuts ([#45](https://github.com/cascadingdynamo/kinetic/issues/45): rebind any command; needs the settings registry #22 and the strings file #21).
 
 ## Ideas inbox
@@ -108,9 +108,9 @@ The remaining `idea` issues, under the milestone they belong to. "Needs" is the 
   - [#4](https://github.com/cascadingdynamo/kinetic/issues/4) Series with shared assets. Needs the M4 asset browser.
   - [#10](https://github.com/cascadingdynamo/kinetic/issues/10) Caption extras. Needs word-timed captions, which need a transcriber and M4 audio.
   - [#9](https://github.com/cascadingdynamo/kinetic/issues/9) Video footage as a clip source. Undecided: decide on purpose first.
-- **Plugins:**
+- **M5 Plugins and themes:**
   - [#2](https://github.com/cascadingdynamo/kinetic/issues/2) Puppet and rig animation. Needs M3 keyframes, then the plugin format.
   - [#12](https://github.com/cascadingdynamo/kinetic/issues/12) Colour, LUTs and shader effects: likely component packs. Needs a shader extension point. (Placed here by judgement from the issue text.)
   - [#108](https://github.com/cascadingdynamo/kinetic/issues/108) Translate in-tree extension module titles. Needs a `kineticApi` change; fold it into the next one, before API 1.0.
 - **M6 Performance:** [#13](https://github.com/cascadingdynamo/kinetic/issues/13) more export formats. Needs the encoder probe. (Placed here rather than M4 by judgement.) [#17](https://github.com/cascadingdynamo/kinetic/issues/17) storage errors start in M3 (atomic save) and M4 (export).
-- **M7 AI:** Choice cards and references (#23) belong with the AI panel after the server. The design also covers templates, a style guide, edit linting, variants and providers.
+- **M7 AI inside the app:** Choice cards and references (#23) belong with the AI panel after the server. The design also covers templates, a style guide, edit linting, variants and providers.
