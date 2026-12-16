@@ -1,0 +1,97 @@
+/**
+ * Keeps a picture or a video from replacing a file the project is made of (#446), by whatever name
+ * it is given: another spelling, a link to it or a hard link. Asked before anything is drawn, and
+ * again right before the output is written.
+ */
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseProjectText } from "@kinetic/project";
+import { CODE_FOLDER } from "../shared/code-files.js";
+import { LOCAL_DIR } from "./local-folder.js";
+import { assetEntries, type LoadedProject } from "./project-folder.js";
+
+const PROJECT_FILE = /^project\.json(\.backup(\.\d+)?)?$/i;
+/** Never a picture or a video: a component may import one from anywhere in the project. */
+const CODE = /\.([cm]?[jt]sx?|json)$/i;
+
+type Project = Pick<LoadedProject, "dir" | "json">;
+
+interface Place {
+  dev: bigint;
+  ino: bigint;
+  real: string;
+}
+/** What is at `path`, links followed; null when nothing is. */
+async function placeOf(path: string): Promise<Place | null> {
+  const found = await stat(path, { bigint: true }).catch(() => null);
+  if (!found) return null;
+  const real = await realpath(path).catch(() => resolve(path));
+  return { dev: found.dev, ino: found.ino, real };
+}
+/** By id, which also knows a hard link. Some drives on Windows give no id (0) or change it, so by
+    real path too: there it has the disk's own spelling. */
+const same = (a: Place, b: Place | null) =>
+  b !== null && ((a.ino !== 0n && a.dev === b.dev && a.ino === b.ino) || a.real === b.real);
+
+/** Whether `folder`, or a folder it is in, is the one at `outer`. */
+async function within(folder: string, outer: string): Promise<boolean> {
+  const wanted = await placeOf(outer);
+  if (!wanted) return false;
+  for (let at = folder; ; at = dirname(at)) {
+    if (same(wanted, await placeOf(at))) return true;
+    if (at === dirname(at)) return false;
+  }
+}
+
+/** One spelling for names a disk may hold to be one: without case, accents in one form. */
+const folded = (name: string) => name.normalize("NFC").toLowerCase();
+
+/** Where the project's assets are, or belong when they are missing. */
+async function assetPaths({ dir, json }: Project): Promise<string[]> {
+  // as it is now too: an asset may have been added since `json` was read
+  const text = await readFile(join(dir, "project.json"), "utf8").catch(() => "");
+  const now = parseProjectText(text);
+  return [...assetEntries(json), ...assetEntries("json" in now ? now.json : null)].map((a) =>
+    resolve(dir, a.path),
+  );
+}
+
+/** The files of the project that are there under a fixed name, and its assets. */
+async function ownFiles(project: Project): Promise<string[]> {
+  const { dir } = project;
+  const top = await readdir(dir).catch(() => []);
+  const folders = [CODE_FOLDER, "techniques", LOCAL_DIR].map(async (folder) => {
+    const names = await readdir(join(dir, folder), { recursive: true }).catch(() => []);
+    return names.map((name) => join(dir, folder, name));
+  });
+  return [
+    ...["project.json", ...top.filter((name) => PROJECT_FILE.test(name))].map((f) => join(dir, f)),
+    ...(await assetPaths(project)),
+    ...(await Promise.all(folders)).flat(),
+  ];
+}
+
+/** Why an output may not be written to `file`, as the message for the user; null when it may. */
+export async function whyNotWrite(file: string, project: Project): Promise<string | null> {
+  const no = (why: string) => `cannot write ${file}: ${why}. Choose another name for the output.`;
+  const there = await placeOf(file);
+  const folder = there ? dirname(there.real) : (await placeOf(dirname(file)))?.real;
+  // without its folder it can't be written anyway
+  if (folder === undefined) return null;
+  if (await within(folder, join(project.dir, LOCAL_DIR)))
+    return no(`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
+  if (!there) {
+    // a missing file has no id, so by path: it would silently become the asset
+    const name = folded(join(folder, basename(file)));
+    for (const path of await assetPaths(project)) {
+      const real = (await placeOf(dirname(path)))?.real;
+      if (real && folded(join(real, basename(path))) === name)
+        return no("the project has an asset of that name, whose file is missing");
+    }
+    return null;
+  }
+  const own = no("the project needs the file that is there");
+  if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
+  for (const path of await ownFiles(project)) if (same(there, await placeOf(path))) return own;
+  return null;
+}

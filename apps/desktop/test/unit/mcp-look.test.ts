@@ -212,6 +212,16 @@ it("says which text is too small to read, and nothing where the frame is as larg
   expect((await told({ frames: [0], crop })).note).not.toContain("too small");
 });
 
+it("says how large the frames are shown", async () => {
+  write(100, [{ id: "c1" }]);
+  const said = async (input?: object) => /shown at (.*?)\./.exec((await told(input)).note)?.[1];
+  // 190 × 337 pixels of 1080 × 1920
+  expect(await said()).toBe("18% of full size");
+  expect(await said({ frames: [0] })).toBe("73% of full size");
+  const crop = { x: 0, y: 0, width: 300, height: 300 };
+  expect(await said({ frames: [0], crop })).toBe("100% of full size");
+});
+
 it("shows the same part of each frame with a crop, and says so", async () => {
   const crop = { x: 400, y: 200, width: 640, height: 640 };
   expect((await told({ frames: [0, 1], crop })).note).toContain("cropped");

@@ -57,6 +57,7 @@ import { resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
+import { whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, revisionOf } from "./revisions.js";
@@ -136,6 +137,22 @@ function lessonText({ title, summary, note, body, files, topics, skipped }: Less
 async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
   if (problems.length > 0) await out(plain(`${formatProblems(problems)}\n${summary(problems)}`));
   if (clipErrors.length > 0) await out(plain(formatClipErrors(clipErrors)));
+}
+
+/** Stops when `outFile` would replace a file of the project. */
+async function spareProject(loaded: LoadedProject, outFile: string): Promise<void> {
+  const why = await whyNotWrite(outFile, loaded);
+  if (why) throw new CommandError(why);
+}
+
+async function writePicture(loaded: LoadedProject, outFile: string, png: Uint8Array) {
+  // again: drawing it took a while
+  await spareProject(loaded, outFile);
+  try {
+    await writeFile(outFile, png);
+  } catch (e) {
+    throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
+  }
 }
 
 /** Where a refusal that isn't one call's fault is. */
@@ -342,6 +359,7 @@ class Cli {
     if (last !== undefined && frame > last) {
       throw new UsageError(`frame must be between 0 and ${last}`);
     }
+    await spareProject(loaded, outFile);
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
     try {
       r = await (await this.renderHost()).renderFrame(loaded, frame);
@@ -349,11 +367,7 @@ class Cli {
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o);
       throw e;
     }
-    try {
-      await writeFile(outFile, r.png);
-    } catch (e) {
-      throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
-    }
+    await writePicture(loaded, outFile, r.png);
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(
@@ -405,6 +419,7 @@ class Cli {
     if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
       throw new CommandError(`cannot write ${outFile}: its folder doesn't exist`);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    await spareProject(loaded, outFile);
     const seen = await lookAt(loaded, given.data, {
       renderer: () => this.renderHost(),
       signal: new AbortController().signal,
@@ -422,11 +437,7 @@ class Cli {
         : err(`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
       return EXIT.problems;
     }
-    try {
-      await writeFile(outFile, seen.png);
-    } catch (e) {
-      throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
-    }
+    await writePicture(loaded, outFile, seen.png);
     const { problems, clipErrors, told } = seen;
     const note = sheetText(told.note);
     const code = told.not_drawn_frames ? EXIT.problems : exitFor(problems, clipErrors);

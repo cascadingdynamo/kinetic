@@ -179,6 +179,31 @@ describe("look and contact-sheet", () => {
       expect(compareFrame(part(actual, cell), part(expected, cell), CROSS_MACHINE).ok).toBe(true);
   });
 
+  it("blend fine lines when frames are made much smaller, as low smoothing doesn't", async () => {
+    const badge = join(place.project, "components", "Badge.ts");
+    const lines =
+      'ctx.fillStyle = "#ffffff"; for (let x = 0; x < time.width; x += 6) ctx.fillRect(x, 0, 3, time.height); return;';
+    writeFileSync(
+      badge,
+      readFileSync(badge, "utf8").replace("ctx.fillStyle", `${lines}\n    ctx.fillStyle`),
+    );
+    const out = join(place.base, "sheet.png");
+    const r = await cli("contact-sheet", place.project, "--out", out);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    const { cells } = layoutOf(16, { width: 1080, height: 1920 });
+    const { x, y, width } = cells[0] as (typeof cells)[number];
+    const row = part(PNG.sync.read(readFileSync(out)), {
+      x: x + 4,
+      y: y + 9,
+      width: width - 8,
+      height: 1,
+    });
+    const reds = [...row.data].filter((_, i) => i % 4 === 0);
+    // 116 with "medium" or "high", 242 with "low"
+    expect(Math.max(...reds) - Math.min(...reds), reds.join()).toBeLessThan(180);
+    expect(Math.max(...reds), "the lines are there").toBeGreaterThan(150);
+  });
+
   it("name a clip that fails on one of the frames, and still show them", async () => {
     writeFailingClip(place.project);
     const out = join(place.base, "sheet.png");

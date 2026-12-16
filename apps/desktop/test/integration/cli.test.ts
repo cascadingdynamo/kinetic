@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -796,6 +797,124 @@ describe("export", () => {
     expect(readdirSync(folder)).toEqual([]);
   }, 120_000);
 });
+
+describe("--out and the project's own files (#446)", () => {
+  const COMMANDS = [
+    ["render-frame", "--frame", "0"],
+    ["contact-sheet", "--frames", "0"],
+    ["export"],
+  ] as const;
+  const run = ([name, ...more]: (typeof COMMANDS)[number], dir: string, out: string) =>
+    cli(name, dir, ...more, "--out", out);
+  /** A small project with an asset. */
+  const own = () => {
+    const dir = join(mkdtempSync(join(tmpRoot, "own-")), "project");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    writeFileSync(join(dir, "logo.png"), PNG.sync.write(new PNG({ width: 4, height: 4 })));
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.settings = { ...doc.settings, width: 64, height: 64 };
+    doc.assets = [{ id: "logo", type: "image", path: "logo.png" }];
+    writeFileSync(file, JSON.stringify(doc));
+    return { dir, file, doc };
+  };
+  const ignoresCase = process.platform === "darwin" || process.platform === "win32";
+
+  for (const command of COMMANDS) {
+    const [name] = command;
+    const targets: [given: string, kept: string][] = [
+      ["project.json", "project.json"],
+      ["components/Badge.ts", "components/Badge.ts"],
+      ["logo.png", "logo.png"],
+    ];
+    if (ignoresCase) targets.push(["Project.JSON", "project.json"]);
+    // Windows lets only some users make links
+    if (process.platform !== "win32") targets.push(["../link-to-it", "project.json"]);
+    it.each(targets)(
+      `${name} refuses to replace %s, and leaves it as it is`,
+      async (given, kept) => {
+        const { dir, file } = own();
+        if (given.startsWith("..")) symlinkSync(file, join(dir, given));
+        const before = readFileSync(join(dir, kept));
+        const r = await run(command, dir, join(dir, given));
+        expect(readFileSync(join(dir, kept)).equals(before)).toBe(true);
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(`cannot write ${join(dir, given)}: `);
+        expect(r.stderr).toContain("Choose another name");
+      },
+      60_000,
+    );
+
+    it(`${name} writes a new file in the project folder, and replaces it the next time`, async () => {
+      const { dir } = own();
+      const out = join(dir, name === "export" ? "out.mp4" : "out.png");
+      for (const time of ["new", "again"]) {
+        const r = await run(command, dir, out);
+        expect(r.code, time + r.stderr).toBe(0);
+        expect(readFileSync(out).length).toBeGreaterThan(100);
+        writeFileSync(out, "old");
+      }
+    }, 120_000);
+  }
+
+  it("export looks again once the video is made: the file may have become an asset since", async () => {
+    const { dir, file, doc } = own();
+    const out = join(dir, "clip.mp4");
+    writeFileSync(out, "mine now");
+    doc.assets.push({ id: "clip", type: "video", path: "clip.mp4" });
+    // the export makes its .partial after its first look, before it draws
+    const saved = new Promise<void>((resolve) => {
+      const w = watch(dir, (_event, name) => {
+        if (name !== "clip.mp4.partial") return;
+        w.close();
+        writeFileSync(file, JSON.stringify(doc));
+        resolve();
+      });
+    });
+    const r = await cli("export", dir, "--out", out);
+    await saved;
+    expect(r.code, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`cannot write ${out}: `);
+    expect(readFileSync(out, "utf8")).toBe("mine now");
+    expect(existsSync(`${out}.partial`)).toBe(false);
+  }, 90_000);
+});
+
+it("prints someone else's messages without their control characters", async () => {
+  const dir = project("steering", {
+    "project.json": JSON.stringify({
+      schemaVersion: 3,
+      settings: { width: 64, height: 64, fps: 30, durationFrames: 1, background: "#000000" },
+      assets: [{ id: "a", type: "image", path: "gone\u001b[31m.png" }],
+      tracks: [
+        {
+          id: "t",
+          name: "Main",
+          kind: "visual",
+          clips: [{ id: "c", component: "Loud", from: 0, duration: 1, props: {} }],
+        },
+      ],
+    }),
+    "components/Loud.ts": `import { defineComponent } from "kinetic";
+export default defineComponent({
+  name: "Loud",
+  props: {},
+  draw() {
+    throw new Error("loud\\u001b[2J");
+  },
+});
+`,
+  });
+  const out = join(tmpRoot, "steering.png");
+  const frame = await cli("render-frame", dir, "--frame", "0", "--out", out);
+  expect(frame.stdout).toContain("file not found: gone[31m.png");
+  expect(frame.stdout).toContain("at frame 0: loud[2J");
+  expect(frame.stdout).not.toContain("\u001b");
+  // its note is one line, and shows where a character was
+  const sheet = await cli("contact-sheet", dir, "--out", out);
+  expect(sheet.stdout).toMatch(/shown at .* first: .*file not found: gone\?\[31m\.png/);
+  expect(sheet.stdout).not.toContain("\u001b");
+}, 60_000);
 
 /** PIDs of every process below `pid` (Linux /proc). */
 function descendants(pid: number): number[] {
