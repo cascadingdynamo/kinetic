@@ -166,16 +166,20 @@ export class Place {
   }
 
   /** What `kinetic mcp --config` prints. */
-  async setup(): Promise<Setup> {
-    const printed = new Peer(electron, [DRIVER, "mcp", this.project, "--config"], this.env());
+  async setup(...others: string[]): Promise<Setup> {
+    const printed = new Peer(
+      electron,
+      [DRIVER, "mcp", this.project, ...others, "--config"],
+      this.env(),
+    );
     const code = await printed.end();
     if (code !== 0) throw new Error(`--config ended with ${code}:\n${printed.stderr}`);
     return JSON.parse(printed.out.toString("utf8")).mcpServers.kinetic as Setup;
   }
 
-  /** The server, as a client starts it from that. */
-  async serve(): Promise<Peer> {
-    const { command, args, env } = await this.setup();
+  /** The server, as a client starts it from that: on Windows Electron may print a blank line first, which only its bridge drops. */
+  async serve(...others: string[]): Promise<Peer> {
+    const { command, args, env } = await this.setup(...others);
     return new Peer(command, args, {
       ...clientEnv(),
       ...env,
