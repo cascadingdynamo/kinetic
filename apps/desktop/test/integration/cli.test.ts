@@ -511,6 +511,46 @@ describe("apply", () => {
     }
   });
 
+  it("without --base, a value saved while it waits for the write lock is refused, not written over", async () => {
+    buildOnce();
+    const dir = copy("apply-race");
+    const project = join(dir, "project.json");
+    // this test holds the write lock as another Kinetic would: apply waits for it
+    const local = join(dir, ".kinetic");
+    mkdirSync(local, { recursive: true });
+    rmSync(join(local, ".gitignore"), { force: true });
+    const lock = join(local, "write.lock");
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "test" }));
+    const doc = JSON.parse(readFileSync(project, "utf8"));
+    for (const t of doc.tracks)
+      for (const c of t.clips) if (c.id === "chart") c.props.delayFrames = 20;
+    const theirs = JSON.stringify(doc, null, 2);
+    // apply makes .kinetic's .gitignore once it has read the project: the user saves then
+    const saved = new Promise<void>((resolve) => {
+      const w = watch(local, (_event, name) => {
+        if (name !== ".gitignore") return;
+        w.close();
+        writeFileSync(project, theirs);
+        rmSync(lock);
+        resolve();
+      });
+    });
+    const calls = [
+      { type: "setProp", payload: { clip: "chart", path: ["props", "delayFrames"], value: 10 } },
+    ];
+    const r = await cli("apply", dir, batch("apply-race", calls), "--json");
+    await saved;
+    expect(r.code, r.stderr).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "chart", path: ["props", "delayFrames"], now: 20 }],
+      },
+    });
+    expect(readFileSync(project, "utf8")).toBe(theirs);
+  }, 90_000);
+
   it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
     const dir = copy("apply-base");
     const read = json(await cli("inspect", dir, "--json")) as { revision: string };

@@ -292,8 +292,18 @@ export async function applyCalls(
       `dryRun`: work the change out as the write would, and write nothing. `base`: the revision
       the agent read (`--base`): refused where it would overwrite a value changed since.
       `request`: the agent's request this write is one step of (`--request`): checked against what
-      others changed since the request's read (`agent-requests.ts`). */
-  o: { agent?: string; label?: string; dryRun?: boolean; base?: string; request?: string } = {},
+      others changed since the request's read (`agent-requests.ts`). `read`: project.json's bytes as
+      the caller first read them for this write, when it did (default: as read here). Without a
+      `base` or `request` the write is checked from them: what the agent read before is unknown,
+      but it can't have seen a value saved since. */
+  o: {
+    agent?: string;
+    label?: string;
+    dryRun?: boolean;
+    base?: string;
+    request?: string;
+    read?: Buffer | null;
+  } = {},
 ): Promise<ApplyResult> {
   const agent = o.agent ?? DEFAULT_AGENT;
   const by = agentBy(agent) ?? `agent:${DEFAULT_AGENT}`;
@@ -340,24 +350,33 @@ export async function applyCalls(
     if (at.last === revisionOf(bytes)) await keepRevision(dir, bytes, io);
     return at;
   };
+  const read = await ioOf(io)
+    .readFile(join(dir, "project.json"))
+    .catch(() => undefined);
+  const first = o.read ?? read;
   const guard: WriteGuard = async (w) => {
-    let c: Checked | null = null;
-    if (request === undefined) {
-      if (o.base !== undefined) c = await checkBase(dir, o.base, [], calls, ctx, w, io);
+    let c: Partial<Checked>;
+    if (request === undefined && o.base === undefined) {
+      // no `changed`: this run's own read is no base the agent gave, so the result gives none
+      const { changed: _, ...checked } = checkRead(first, calls, ctx, w);
+      c = checked;
+    } else if (request === undefined) {
+      c = await checkBase(dir, o.base as string, [], calls, ctx, w, io);
     } else {
       if (!kept) from = await readRequest(dir, agent, request, io);
       at = startedOver(from, o.base);
-      c = await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
+      const step = await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
+      c = step;
       try {
-        const l = await checkedLedger(c, w.bytes);
+        const l = await checkedLedger(step, w.bytes);
         if (l !== null) await keepLedger(request, l);
       } catch {
         // lost: later steps are checked from the older ledger, and a read again may be refused once
       }
     }
     seen = { bytes: w.bytes, ...c };
-    if (c?.refusal) return { refusal: c.refusal };
-    return c?.calls ? { calls: c.calls, warnings: c.warnings ?? [] } : null;
+    if (c.refusal) return { refusal: c.refusal };
+    return c.calls ? { calls: c.calls, warnings: c.warnings ?? [] } : null;
   };
   // after a write's checks, before its rename: the request's ledger now. A rename that then fails
   // leaves a ledger naming a write that never landed: its values count as changed since, so later
@@ -377,8 +396,6 @@ export async function applyCalls(
   // while, and the lock holds other Kinetic windows' writes): only when the batch would write
   let taken: SnapshotResult | undefined;
   let snapped: Buffer | undefined;
-  const ioAll = ioOf(io);
-  const read = await ioAll.readFile(join(dir, "project.json")).catch(() => undefined);
   const plan = read === undefined ? null : plannedWrite(read, calls, ctx, projectPrefProblem);
   if (read !== undefined && plan !== null) {
     taken = await snapshots.take(plan.upgrade ? "upgrade" : "edit", read);
@@ -538,7 +555,34 @@ async function checkBase(
   const kept = await readRevision(dir, base, io);
   const was = kept === null ? null : writeDocumentOf(kept);
   if (was === null) return { changed: [], refusal: baseUnknownRefusal(base, revision, o.id) };
-  const since = changedSince(was, now.doc, theirs);
+  return checkSince(changedSince(was, now.doc, theirs), calls, ctx, now, o);
+}
+
+/**
+ * The check of a write without a base, from this run's own first read of project.json (`first`),
+ * with the same rule. A first read that gave no document (a save half done) has seen nothing, so
+ * the whole project counts as changed.
+ */
+function checkRead(
+  first: Buffer | undefined,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  now: { bytes: Buffer; doc: ProjectDoc },
+): Checked {
+  if (first?.equals(now.bytes)) return { changed: [] };
+  const was = first === undefined ? null : writeDocumentOf(first);
+  return checkSince(was === null ? [{ path: [] }] : changedSince(was, now.doc), calls, ctx, now);
+}
+
+/** The check of `calls` against what others changed (`since`, of `changedSince`). */
+function checkSince(
+  since: Touched[],
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  now: { bytes: Buffer; doc: ProjectDoc },
+  o: { unsure?: boolean } = {},
+): Checked {
+  const revision = revisionOf(now.bytes);
   const unsure = o.unsure === true;
   const changed = unsure ? unfollowed(since) : since;
   const followed = followMoves(calls, since);
