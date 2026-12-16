@@ -6,6 +6,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
@@ -42,12 +43,15 @@ describe("kinetic mcp", () => {
     const listed = (await old.request("tools/list")).result?.tools ?? [];
     expect(listed.map((t) => t.name)).toEqual([
       "boom",
+      "check",
       "draw",
       "echo",
       "edit",
       "end_late",
       "export",
       "find",
+      "learn",
+      "look",
       "windows",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({
@@ -101,6 +105,60 @@ describe("kinetic mcp", () => {
       note: expect.stringContaining("components don't load"),
       items: [{ kind: "track" }, { kind: "clip", id: "c1" }],
     });
+  });
+
+  it("names the clip and the frame that fail only while they are drawn", async () => {
+    writeFailingClip(place.project);
+    // the suggestions about the code come too, after the errors
+    const errorsOf = (r: Awaited<ReturnType<typeof server.call>>) =>
+      (
+        r.result?.structuredContent as { problems: { severity: string }[] } | undefined
+      )?.problems.filter((p) => p.severity === "error");
+    const server = await place.serve();
+    await server.hello();
+    const still = await server.call("check");
+    expect(still.result?.structuredContent, textOf(still)).toMatchObject({
+      ok: true,
+      drawn_frames: 0,
+      note: expect.stringMatching(/^No frame was drawn/),
+    });
+    const drawn = await server.call("check", { from_frame: 0 });
+    expect(drawn.result?.structuredContent, textOf(drawn)).toMatchObject({
+      ok: false,
+      drawn_frames: 90,
+    });
+    expect(errorsOf(drawn)).toMatchObject([
+      {
+        code: "draw-threw",
+        message: "values is empty",
+        clip: { id: "sales", name: "Sales by Month" },
+        at_frame: 42,
+        failed_frames: 48,
+        file: "components/Bars.ts",
+      },
+    ]);
+    // a project that can't be built isn't an error inside Kinetic
+    writeFileSync(join(place.project, "components", "Bars.ts"), "export default {");
+    const broken = await server.call("check", { from_frame: 0 });
+    expect(broken.result?.structuredContent, textOf(broken)).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+    });
+    expect(errorsOf(broken)).toMatchObject([{ code: "component-build" }]);
+    // nor is one whose own code never ends
+    writeFileSync(join(place.project, "components", "Bars.ts"), "for (;;) {}\nexport default {};");
+    const frozen = await server.call("check", { from_frame: 0 });
+    expect(frozen.result?.structuredContent, textOf(frozen)).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+    });
+    expect(errorsOf(frozen)).toMatchObject([
+      {
+        code: "component-build",
+        file: "components/Bars.ts",
+        message: expect.stringMatching(/^components\/Bars\.ts didn't finish loading in 10 s:/),
+      },
+    ]);
   });
 
   it("refuses bad arguments in Kinetic's words, and hides an error's text", async () => {
@@ -199,8 +257,7 @@ describe("kinetic mcp", () => {
   it("keeps that order whichever way each names the project", async () => {
     const other = join(place.base, "other");
     cpSync(place.project, other, { recursive: true });
-    const env = { ...clientEnv(), ...place.env() };
-    const server = new Peer(electron, [DRIVER, "mcp", place.project, other], env);
+    const server = await place.serve(other);
     await server.hello();
     const found = await server.call("find", {
       project: place.project,
@@ -348,13 +405,20 @@ describe("kinetic mcp", () => {
     const server = await place.serve();
     await server.hello();
     const text = "x".repeat(4_000_000);
-    server.child.stdout?.pause();
+    const before = server.out.length;
     server.send({ id: 98, method: "tools/call", params: { name: "echo", arguments: { text } } });
-    const late = { name: "end_late", arguments: { never: false } };
-    server.send({ id: 99, method: "tools/call", params: late });
-    await server.until(() => server.stderr.includes("call under way"));
+    await server.until(() => server.out.length > before);
+    server.child.stdout?.pause();
+    // on Windows Node waits inside a write until the client reads, so nothing more is heard there
+    const hears = process.platform !== "win32";
+    if (hears) {
+      const late = { name: "end_late", arguments: { never: false } };
+      server.send({ id: 99, method: "tools/call", params: late });
+      await server.until(() => server.stderr.includes("call under way"));
+    }
     server.child.stdin?.end();
-    await server.until(() => server.stderr.includes("call stopped"));
+    if (hears) await server.until(() => server.stderr.includes("call stopped"));
+    expect(server.out.length).toBeLessThan(text.length);
     // in the time another one starts and ends, a server that didn't wait for its client is gone
     const other = await place.serve();
     await other.hello();
@@ -533,7 +597,8 @@ describe("the go-between", () => {
     const pidOf = (p: Peer) => p.until(() => p.out.includes("\n") && Number(p.out.toString()));
     const first = between(script);
     process.kill(await pidOf(first), "SIGKILL");
-    expect((await first.closed)[0]).toBe(70);
+    // Windows gives a killed program the exit code 1, elsewhere it has none
+    expect((await first.closed)[0]).toBe(process.platform === "win32" ? 1 : 70);
     const second = between(script);
     const pid = await pidOf(second);
     second.child.kill("SIGKILL");

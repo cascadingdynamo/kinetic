@@ -31,6 +31,7 @@ const COMPONENTS = {
 const renderer = vi.fn(async () => ({
   inspect: async () => ({ problems: [] as Problem[], components: COMPONENTS }),
   renderFrame: () => Promise.reject(new Error("find draws nothing")),
+  strip: () => Promise.reject(new Error("find draws nothing")),
   componentTable: () => null,
 }));
 beforeEach(() => renderer.mockClear());

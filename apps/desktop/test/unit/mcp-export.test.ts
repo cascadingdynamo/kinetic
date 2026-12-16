@@ -49,7 +49,8 @@ async function call(
     },
     ...o,
   });
-  return { text: answer.content[0]?.text ?? "", data: answer.structuredContent };
+  const [first] = answer.content;
+  return { text: first && "text" in first ? first.text : "", data: answer.structuredContent };
 }
 const EXPORTS = "kinetic.agents.exporting";
 const OUTSIDE = "kinetic.agents.outsideFiles";
@@ -68,6 +69,10 @@ it("asks for a file outside the project beside the export itself, in one refusal
   expect(exportMp4).toHaveBeenCalledTimes(1);
   const allowed = await call({ out_file: "../a.mp4" }, { [OUTSIDE]: "allowed" });
   expect(allowed.data).toMatchObject({ file: "../a.mp4" });
+});
+
+it("refuses a name with a NUL for what it is, and asks for nothing outside", async () => {
+  expect((await call({ out_file: "a\0.mp4" })).text).toContain("export.badName");
 });
 
 it("passes on how far it is to a client that asked", async () => {

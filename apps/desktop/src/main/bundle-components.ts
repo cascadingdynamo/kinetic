@@ -22,6 +22,10 @@ const VIRTUAL_NS = "kinetic-virtual";
 const VIRTUAL_SOURCE =
   "export const { defineComponent, p, ease, EASING_NAMES } = globalThis.__KINETIC__;";
 
+/** Before each component's import: says which file loads next, so one whose own code never ends can
+    be named (`host/host.ts`). */
+const LOADING = "kinetic:loading/";
+
 function inside(root: string, file: string): boolean {
   const rel = relative(root, file);
   return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
@@ -36,6 +40,7 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         if (args.kind === "entry-point") return undefined;
         const spec = args.path;
         if (spec === KINETIC) return { path: KINETIC, namespace: VIRTUAL_NS };
+        if (spec.startsWith(LOADING)) return { path: spec, namespace: VIRTUAL_NS };
         if (isBlocked(spec))
           return { errors: [{ text: `'${spec}' is not available to components` }] };
         const bare =
@@ -61,10 +66,12 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         }
         return { path: r.path };
       });
-      b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, () => ({
-        contents: VIRTUAL_SOURCE,
-        loader: "js",
-      }));
+      b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
+        if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };
+        const file = path.slice(LOADING.length);
+        const said = JSON.stringify(`components/${file}`);
+        return { contents: `globalThis.__KINETIC__?.loading?.(${said});`, loader: "js" };
+      });
     },
   };
 }
@@ -114,7 +121,10 @@ export async function bundleComponents(
     files = [];
   }
   const imports = files
-    .map((f, i) => `import d${i} from ${JSON.stringify(join(dir, "components", f))};`)
+    .map(
+      (f, i) =>
+        `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(join(dir, "components", f))};`,
+    )
     .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
   const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;

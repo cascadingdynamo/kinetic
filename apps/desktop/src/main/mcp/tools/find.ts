@@ -480,7 +480,9 @@ function answersOf(
         ]
       : []),
     ...(components?.built === false
-      ? ["Some of this project's components don't build, so they can be missing here."]
+      ? [
+          "Some of this project's components don't build, so they can be missing here: check says why.",
+        ]
       : []),
     ...(items.length > 0
       ? []
@@ -551,7 +553,7 @@ export const find = defineTool({
   resource: "the project",
   access: "reads",
   description: [
-    "Shows what is in a Kinetic project: the video's size, frame rate and length, and its tracks, clips, assets and components. Start here, and look again before you change something.",
+    "Shows what is in a Kinetic project: the video's size, frame rate and length, and its tracks, clips, assets and components. Start here, and call it again before you change something.",
     "",
     "- Without arguments: an overview, then every item, page by page.",
     '- To search, give `query`: {"query":"black friday"} finds clips by the words they show, and any item by name.',

@@ -22,6 +22,23 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
 const REFUSALS: Record<string, Record<string, object>> = {
+  check: { "check.badRange": { from_frame: 9, to_frame: 3 } },
+  learn: {
+    "learn.unknownTopic": { topic: "operation:movClip" },
+    "learn.unreadable": { topic: "technique:empty" },
+    "learn.topicOrQuery": { topic: "moveClip", query: "clip" },
+    "learn.cursorGone": { cursor: "cur_nope" },
+  },
+  look: {
+    "look.oneWay": { frames: [1], every_frames: 2 },
+    "look.badFrame": { frames: [900_000] },
+    "look.badRange": { from_frame: 9, to_frame: 3 },
+    "look.noChanges": { at: "changes", from_frame: 1, to_frame: 2 },
+    "look.badCrop": { crop: { x: 0, y: 0, width: 5000, height: 5 } },
+    "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
+    "look.cantDraw": { project: "broken" },
+    "look.stalled": { project: "stalls" },
+  },
   find: {
     "item.ambiguous": { item: "Panel" },
     "item.notFound": { item: "Title 13x" },
@@ -64,6 +81,7 @@ beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
   writeFileSync(join(base, "there.mp4"), "the user's");
+  mkdirSync(join(base, "techniques", "empty"), { recursive: true });
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -91,7 +109,12 @@ const context = (dir = base): CallContext => ({
   signal: new AbortController().signal,
   renderer: async () => ({
     inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
-    renderFrame: () => Promise.reject(new Error("not here")),
+    renderFrame: async () => {
+      if (dir.endsWith("stalls"))
+        throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    },
+    strip: async () => new Uint8Array(),
     componentTable: () => null,
   }),
   gate: async () => ({ access: "allowed" }),
@@ -101,7 +124,8 @@ const context = (dir = base): CallContext => ({
     throw e;
   },
 });
-const textOf = (a: Awaited<ReturnType<typeof runTool>>) => a.content.map((c) => c.text).join("\n");
+const textOf = (a: Awaited<ReturnType<typeof runTool>>) =>
+  a.content.map((c) => ("text" in c ? c.text : "")).join("\n");
 
 /** Checks a refusal as the agent reads it. */
 function lint(tool: Tool, text: string, code: string) {
@@ -152,14 +176,24 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     mkdirSync(uses, { recursive: true });
     const assets = [{ id: "v", type: "video", path: "used.mp4" }];
     writeFileSync(join(uses, "project.json"), JSON.stringify({ ...manyClips(), assets }));
-    const folders: Record<string, string> = { broken, uses };
+    for (const [name, width] of [
+      ["stalls", 1080],
+      ["wide", 3840],
+    ] as const) {
+      mkdirSync(join(base, name), { recursive: true });
+      const doc = manyClips();
+      writeFileSync(
+        join(base, name, "project.json"),
+        JSON.stringify({ ...doc, settings: { ...doc.settings, width } }),
+      );
+    }
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
           .replace("<other>", String(other)),
       );
-      const dir = folders[input.project] ?? base;
+      const dir = input.project ? join(base, input.project) : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
     }
   });
@@ -169,6 +203,15 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     expect(text).toContain('There is no argument "nonsense"');
     expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
   });
+});
+
+it("no description sends an agent to a tool that isn't there", () => {
+  const names = listTools().map((t) => t.name);
+  for (const { name, description } of listTools())
+    for (const [, named] of description.matchAll(
+      /\b(?:call|use|with) (find|learn|edit|check|look|export|list_settings|set_setting)\b/gi,
+    ))
+      expect(names, name).toContain(named);
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
@@ -203,6 +246,30 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
     `${c.id} on ${c.track_name}, frames ${c.from_frame} to ${c.to_frame}`;
   expect(await check({ projectDir: base, answer: say(items[0]) })).toEqual([]);
   expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
+});
+
+it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {
+  const learn = listTools().find((t) => t.name === "learn") as Tool;
+  const { check: called } = await loadEvalTask("learn-an-operation");
+  const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
+    .structuredContent as { example: { type: string; payload: object } };
+  const say = (payload: object) =>
+    called({ projectDir: base, answer: JSON.stringify({ ...example, payload }) });
+  const payload = { check: "offscreen", clip: "c1", reason: "It slides in" };
+  // the names an agent has to learn are the operation's own
+  expect(Object.keys(example.payload).sort()).toEqual(Object.keys(payload).sort());
+  expect(await say(payload)).toEqual([]);
+  expect(await say({ ...payload, clip: "c2", reason: "" })).toHaveLength(2);
+
+  const { check: failing } = await loadEvalTask("check-a-failing-clip");
+  const answer = (text: string) => failing({ projectDir: base, answer: text });
+  expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
+  expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
+
+  const { check: jumps } = await loadEvalTask("look-at-a-jump");
+  const seen = (text: string) => jumps({ projectDir: base, answer: text });
+  expect(await seen("On frames 37 to 39 it is back at the left edge.")).toEqual([]);
+  expect(await seen("It jumps at frame 12.")).toHaveLength(3);
 });
 
 it("the 500 clips are a project without problems", () => {

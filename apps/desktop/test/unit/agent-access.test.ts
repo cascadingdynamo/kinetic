@@ -201,7 +201,7 @@ describe("the gate", () => {
     it("settings that can't be read are one refusal too", () => {
       const r = refusalOf(agentAccess(both, { problem: "settings.json is damaged" }));
       expect(r.code).toBe("agentAccess.unreadable");
-      expect(r.message).toContain("settings.json is damaged");
+      expect(r.message).toContain("settings.json is damaged. Only Kinetic itself repairs it.");
     });
 
     it("a file from before Files Outside the Project existed reads as Ask First", () => {

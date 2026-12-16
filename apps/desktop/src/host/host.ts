@@ -2,7 +2,8 @@
  * Render host page (hidden window). Owns one render worker per job, relays messages to main and
  * runs the watchdog: a clip whose draw() does not finish in time gets its worker terminated, a
  * fresh worker reloads the project, and the clip is skipped (drawn as a placeholder) from then on
- * (main remembers it across jobs until the component code changes). Any other phase that makes no
+ * (main remembers it across jobs until the component code or project.json changes). A component
+ * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
 import type { ClipError } from "@kinetic/engine";
@@ -13,6 +14,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   type HostJob,
   type HostReply,
+  type StripPicture,
   watchdogMessage,
 } from "../worker/protocol.js";
 import type { HostApi } from "./host-api.js";
@@ -65,7 +67,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" }>;
 
 class Run {
   private worker: Worker | undefined;
@@ -132,9 +134,31 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false): void {
-    this.reply({ type: "fatal", jobId: this.job.jobId, message, ...(blocked ? { blocked } : {}) });
+  private fatal(message: string, blocked = false, problem?: Problem): void {
+    this.reply({
+      type: "fatal",
+      jobId: this.job.jobId,
+      message,
+      ...(blocked ? { blocked } : {}),
+      ...(problem ? { problem } : {}),
+    });
     this.end();
+  }
+
+  /** Names the component file whose own code doesn't end. */
+  private loadGuard(file: string): void {
+    const ms = this.job.loadTimeoutMs;
+    this.arm(ms, () => {
+      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
+      log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
+      this.fatal(message, true, {
+        severity: "error",
+        code: "component-build",
+        message,
+        path: [],
+        file,
+      });
+    });
   }
 
   private handle(m: FromWorker): void {
@@ -142,6 +166,10 @@ class Run {
     switch (m.type) {
       case "diag":
         api.diagnostics({ ...m.msg, jobId });
+        return;
+      case "loading":
+        if (m.file === undefined) this.stallGuard("loading the project");
+        else this.loadGuard(m.file);
         return;
       case "loaded":
         this.stallGuard(this.job.type === "render" ? "starting the frame" : "starting the encoder");
@@ -231,9 +259,50 @@ class Run {
   }
 }
 
+/** Draws the labels here and not in the worker, where component code could change them. */
+async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+  ctx.fillStyle = "#303030";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 17px sans-serif";
+  ctx.imageSmoothingQuality = "high";
+  // one by one: 16 decoded 4K frames would take half a gigabyte
+  for (const [i, cell] of cells.entries()) {
+    const right = cells[i + 1];
+    const room = (right && right.y === cell.y ? right.x : width) - cell.x - 8;
+    ctx.save();
+    ctx.translate(cell.x, cell.y - 8);
+    // not fillText's own limit: Chromium then puts some labels beside their place
+    ctx.scale(Math.min(1, room / ctx.measureText(cell.label).width), 1);
+    ctx.fillText(cell.label, 0, 0);
+    ctx.restore();
+    const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
+    const { x, y } = crop;
+    ctx.drawImage(
+      frame,
+      ...([x, y, crop.width, crop.height] as const),
+      ...([cell.x, cell.y, cell.width, cell.height] as const),
+    );
+    frame.close();
+  }
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 api.onJob((job) => {
   if (job.type === "cancel") {
     runs.get(job.jobId)?.cancel();
+    return;
+  }
+  if (job.type === "strip") {
+    const { jobId } = job;
+    drawStrip(job.strip).then(
+      (png) => api.reply({ type: "strip", jobId, png }),
+      (e) => api.reply({ type: "fatal", jobId, message: describe(e).message }),
+    );
     return;
   }
   const run = new Run(job, () => runs.delete(job.jobId));

@@ -8,10 +8,10 @@ import { projectLength } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
 import { type ApplyResult, applyCalls, readCalls } from "../cli-apply.js";
-import { loadProjectFolder } from "../project-folder.js";
+import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { RenderHost } from "../render-host.js";
 import type { Turn } from "./edit-queue.js";
-import { exportFile, failureOf, type Made, noteMade } from "./export-file.js";
+import { dropOwnSecondName, exportFile, failureOf, type Made, noteMade } from "./export-file.js";
 import { resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Asked, Powers } from "./tool.js";
@@ -73,39 +73,55 @@ export function powersOf(
     },
     async exporting(dir, outFile, { overwrite = false, onProgress }) {
       /** The project and the file as they are now, and whether the user still allows it. */
-      const look = async () => {
+      const look = async (): Promise<
+        | (Refusal & { fix?: string })
+        | { loaded: LoadedProject; file: string; as: "new" | "replace" }
+      > => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
         const loaded = await loadProjectFolder(project);
         const outside = categories.includes("outsideFiles");
         const { json } = loaded;
-        const file = await exportFile(project, outFile, {
+        // which files the project uses can't be told
+        if (json === null)
+          return {
+            code: "export.blocked",
+            message: "project.json can't be read, so nothing can be exported.",
+            fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
+          };
+        const target = await exportFile(project, outFile, {
           outside,
           overwrite,
           made,
           json,
           platform,
         });
-        if (typeof file !== "string") return file;
-        return (await allowed()) ?? { loaded, file };
+        if (isRefusal(target)) return target;
+        return (await allowed()) ?? { loaded, ...target };
       };
       const first = await look();
       if (isRefusal(first)) return first;
       const host = await renderHost();
       const { loaded, file } = first;
       try {
+        if (first.as === "replace") await dropOwnSecondName(made, file);
         const r = await host.exportMp4(loaded, file, onProgress, signal, async () => {
           const last = await look();
           if (isRefusal(last)) throw new NotAllowed(last);
-          // shortcut: a file made between this and the rename is replaced; Node has no rename that
-          // refuses to
           if (last.file !== file) throw new Error(`cannot write ${file}: its folder was moved`);
+          // shortcut: a change to this server's own video between this and the rename is lost
+          return last.as;
         });
         await noteMade(made, file);
         const { json } = loaded;
-        const { fps = 30 } = (json as { settings?: { fps?: number } } | null)?.settings ?? {};
-        return { seconds: json === null ? 0 : projectLength(json) / fps, ...r };
+        const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
+        return { seconds: projectLength(json) / fps, ...r };
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          // a file was made there after the last look: refused as any other
+          const now = await look();
+          if (isRefusal(now)) return now;
+        }
         const refusal = error instanceof NotAllowed ? error.refusal : failureOf(error);
         if (refusal === null) throw error;
         return refusal;

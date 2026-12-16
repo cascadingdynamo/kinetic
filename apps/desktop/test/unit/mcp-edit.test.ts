@@ -1,7 +1,8 @@
 /** `edit`, called as the server calls it: its place in the queue, the gate, the record of what the
     agent has seen, the write. The whole process: mcp-server.test.ts; beside the app: app-mcp.test.ts. */
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { rename } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { createOperationContext, migrateText, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,19 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 // every edit writes to disk, which is slow while the whole suite runs
 vi.setConfig({ testTimeout: 30_000 });
+
+/** What the disk does in place of the real one in the server's edits, and how long an edit takes to
+    end once it gave the write lock back. */
+const disk = vi.hoisted(() => ({ io: {}, endMs: 0 }));
+vi.mock(import("../../src/main/cli-apply.js"), async (original) => {
+  const all = await original();
+  const applyCalls: typeof all.applyCalls = async (dir, calls, ctx, io, ...rest) => {
+    const r = await all.applyCalls(dir, calls, ctx, { ...io, ...disk.io }, ...rest);
+    if (disk.endMs > 0) await new Promise((resolve) => setTimeout(resolve, disk.endMs));
+    return r;
+  };
+  return { ...all, applyCalls };
+});
 
 // Kinetic has no setting kept in project.json yet
 vi.mock(import("../../src/shared/settings/core.js"), async (original) => {
@@ -65,7 +79,10 @@ beforeEach(() => {
   cpSync(join(import.meta.dirname, "..", "fixtures", "ok"), dir, { recursive: true });
   server = serve();
 });
-afterEach(() => rmSync(base, { recursive: true, force: true }));
+afterEach(() => {
+  Object.assign(disk, { io: {}, endMs: 0 });
+  rmSync(base, { recursive: true, force: true });
+});
 
 /** A server of its own, as far as a call goes through it (server.ts). */
 function serve(
@@ -87,6 +104,7 @@ function serve(
       renderer: async () => ({
         inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
+        strip: () => Promise.reject(new Error("not here")),
         componentTable,
       }),
       gate,
@@ -95,7 +113,8 @@ function serve(
         throw e;
       },
     }).finally(() => turn?.end());
-    const text = answer.content[0]?.text ?? "";
+    const [first] = answer.content;
+    const text = first?.type === "text" ? first.text : "";
     return { ok: answer.isError !== true, text, data: answer.structuredContent as never };
   };
 }
@@ -408,6 +427,29 @@ describe("edits sent together", () => {
     ]);
     expect([bad.ok, wrong.ok, good.ok]).toEqual([false, false, true]);
     expect(project().settings.width).toBe(202);
+  });
+
+  it("wait until one whose write failed has forgotten it, and don't repeat the user's same move", async () => {
+    const from = () => project().tracks[0].clips[0].from;
+    const start = from();
+    const move = { type: "moveClips", payload: { clips: ["c1"], by: 10 } };
+    const id = await look();
+    let next: ReturnType<typeof server> | undefined;
+    disk.endMs = 300;
+    disk.io = {
+      rename: async (file: string, to: string) => {
+        if (next || basename(to) !== "project.json") return rename(file, to);
+        next = server(edit, ask(id, [move]));
+        // time to get as far as the write lock, if it doesn't wait for its turn
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        // the user's own move, the same to the byte
+        writeFileSync(to, readFileSync(file));
+        throw Object.assign(new Error("no"), { code: "EIO" });
+      },
+    };
+    expect((await server(edit, ask(id, [move]))).ok).toBe(false);
+    expect((await next)?.text).toContain("conflict.changedSince");
+    expect(from()).toBe(start + 10);
   });
 
   it("one that is stopped while it waits writes nothing, and the next still waits its turn", async () => {

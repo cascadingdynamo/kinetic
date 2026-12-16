@@ -3,12 +3,14 @@ import {
   cpSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createOperationContext, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
+import { exportFile } from "../../src/main/mcp/export-file.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Asked } from "../../src/main/mcp/tool.js";
@@ -320,6 +323,26 @@ describe("the file an export may write", () => {
     expect(host.exportMp4).not.toHaveBeenCalled();
   });
 
+  it("is never in Kinetic's own folder, nor one that a component uses, under no name", async () => {
+    put(".kinetic/old.mp4");
+    put("components/intro.mp4");
+    linkSync(join(project, "components/intro.mp4"), join(project, "second.mp4"));
+    for (const name of [
+      ".kinetic/new.mp4",
+      ".kinetic/old.mp4",
+      "components/intro.mp4",
+      "second.mp4",
+    ]) {
+      const r = await save(name, { overwrite: true });
+      expect(r, name).toMatchObject({ code: "export.inUse", accepted: [expect.any(String)] });
+      // the guard's own words are for a person, with the path
+      expect((r as Refusal).message, name).not.toContain(project);
+    }
+    const [free] = ((await save(".kinetic/new.mp4")) as { accepted: string[] }).accepted;
+    expect(await save(free as string)).toEqual(SAVED);
+    expect(read("components/intro.mp4")).toBe("the user's");
+  });
+
   it("is no file that is there, without overwrite; a free name is given", async () => {
     put("out/a.mp4");
     put("out/a-2.mp4");
@@ -351,6 +374,119 @@ describe("the file an export may write", () => {
     expect(await save("c.mp4", { overwrite: true }, {}, server())).toMatchObject({
       code: "export.notYours",
     });
+  });
+
+  it.each(["dev", "ino", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const)(
+    "compares the %s of its own",
+    async (key) => {
+      put("a.mp4");
+      const file = join(project, "a.mp4");
+      const now = lstatSync(file, { bigint: true });
+      const look = (as: typeof now) =>
+        exportFile(project, "a.mp4", {
+          outside: false,
+          overwrite: true,
+          made: new Map([[file, as]]),
+          json: {},
+          platform: process.platform,
+        });
+      expect(await look(now)).toEqual({ file, as: "replace" });
+      expect(await look({ ...now, [key]: now[key] + 1n } as typeof now)).toMatchObject({
+        code: "export.notYours",
+      });
+    },
+  );
+
+  describe("with its second name left behind", () => {
+    const EDIT = "AN EDIT, as".padEnd(VIDEO.length).slice(0, VIDEO.length);
+    let file: string;
+    /** Runs while the render window starts. */
+    let starting = () => {};
+    beforeEach(async () => {
+      file = join(project, "a.mp4");
+      starting = () => {};
+      its = powersOf(
+        [project],
+        async () => {
+          starting();
+          return host;
+        },
+        seen,
+      );
+      host.exportMp4.mockImplementationOnce(async (_project, out) => {
+        writeFileSync(out, VIDEO);
+        // whole seconds, so it can be put back to the nanosecond
+        utimesSync(out, 1_700_000_000, 1_700_000_000);
+        linkSync(out, `${out}.partial`);
+        return { problems: [], clipErrors: [] };
+      });
+      await save("a.mp4");
+    });
+
+    it("is known as its own again", async () => {
+      expect(await save("a.mp4", { overwrite: true })).toEqual(SAVED);
+      expect(partials()).toEqual([]);
+    });
+
+    const edits: [string, () => void][] = [
+      ["an edit", () => writeFileSync(file, EDIT)],
+      [
+        "an edit with its time put back",
+        () => {
+          writeFileSync(file, EDIT);
+          utimesSync(file, 1_700_000_000, 1_700_000_000);
+        },
+      ],
+      [
+        "another file under both names",
+        () => {
+          rmSync(file);
+          rmSync(`${file}.partial`);
+          writeFileSync(file, EDIT);
+          linkSync(file, `${file}.partial`);
+        },
+      ],
+    ];
+    it.each(edits)("keeps %s made while the render window starts", async (_, edit) => {
+      starting = edit;
+      expect(await save("a.mp4", { overwrite: true })).toMatchObject({ code: "export.notYours" });
+      expect(read("a.mp4")).toBe(EDIT);
+    });
+
+    it.each(edits)("keeps %s made while the setting is read", async (_, edit) => {
+      let reads = 0;
+      const allowed = async () => {
+        if (++reads === 1) edit();
+        return null;
+      };
+      expect(await save("a.mp4", { overwrite: true }, { allowed })).toMatchObject({
+        code: "export.notYours",
+      });
+      expect(read("a.mp4")).toBe(EDIT);
+    });
+  });
+
+  it("never replaces a file made after the last look", async () => {
+    let looks = 0;
+    const allowed = async () => {
+      // the last look's last step
+      if (++looks === 2) put("a.mp4");
+      return null;
+    };
+    expect(await save("a.mp4", { overwrite: true }, { allowed })).toMatchObject({
+      code: "export.notYours",
+    });
+    expect(read("a.mp4")).toBe("the user's");
+    expect(partials()).toEqual([]);
+  });
+
+  it("isn't put there while project.json can't be read: it may have become an asset", async () => {
+    await save("a.mp4");
+    meanwhile = async () => writeFileSync(join(project, "project.json"), "{");
+    const before = lstatSync(join(project, "a.mp4"));
+    expect(await save("a.mp4", { overwrite: true })).toMatchObject({ code: "export.blocked" });
+    expect(lstatSync(join(project, "a.mp4")).ino).toBe(before.ino);
+    expect(partials()).toEqual([]);
   });
 
   it("needs its folder, also outside", async () => {
@@ -439,7 +575,13 @@ describe("the file an export may write", () => {
       [full, "export.cannotWrite"],
     ] as const) {
       host.exportMp4.mockRejectedValueOnce(error);
-      expect(await save("a.mp4")).toMatchObject({ code });
+      const r = (await save("a.mp4")) as Refusal & { fix: string };
+      expect(r).toMatchObject({ code });
+      if (code === "export.cannotWrite") {
+        expect(r.message).not.toContain("/");
+        expect(r.message).toMatch(/name not too long.*no other export or file in the way/);
+        expect(r.fix).not.toMatch(/delete|move|rename/i);
+      }
     }
     host.exportMp4.mockRejectedValueOnce(new Error("a fault of Kinetic's"));
     await expect(save("a.mp4")).rejects.toThrow("a fault of Kinetic's");
@@ -458,5 +600,14 @@ describe("the file an export may write", () => {
     ])
       expect(await save(name, {}, {}, windows), name).toMatchObject({ code: "export.badName" });
     expect(host.exportMp4).not.toHaveBeenCalled();
+    if (process.platform !== "win32")
+      expect(await save("NUL.mp4", {}, {}, server("linux"))).toEqual(SAVED);
+  });
+
+  it.each(["win32", "linux", "darwin"] as const)("on %s is no name with a NUL", async (system) => {
+    expect(await save("a\0.mp4", {}, {}, server(system))).toMatchObject({
+      code: "export.badName",
+      message: expect.not.stringContaining("\0"),
+    });
   });
 });
