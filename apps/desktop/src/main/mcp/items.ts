@@ -11,6 +11,7 @@ import {
   closest,
   type Project,
   type Refusal,
+  type Touched,
   type VisualClip,
 } from "@kinetic/project";
 import type { ComponentInfo } from "../../worker/describe-components.js";
@@ -20,7 +21,8 @@ export const isObj = (v: unknown): v is Obj =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const ITEM_KINDS = ["track", "clip", "asset", "component"] as const;
-export type ItemKind = (typeof ITEM_KINDS)[number];
+/** `project`: what belongs to no item, like its settings. `removed`: what isn't there any more. */
+export type ItemKind = (typeof ITEM_KINDS)[number] | "project" | "removed";
 
 /** One value of an item, at its place in the answer: `["props", "size"]`, `["other", "label"]`. */
 export interface ItemValue {
@@ -65,9 +67,14 @@ function clock(frame: number, fps: number): string {
 /** The members of `o` that Kinetic has no word for, apart from its own. */
 const unknownOf = (o: Obj) => (Object.keys(o).length > 0 ? { other: o } : {});
 
-/** A value as agents see it: each key with the frame it is at. `stored` in shown.ts turns it round. */
+/** A value as agents see it: each key with the frame it is at. An object of the project's own that
+    would look like that, or like this wrapping, is in `other`. `stored` in shown.ts turns it round. */
 function readable(value: unknown): unknown {
-  if (!isObj(value) || !Array.isArray(value.keyframes)) return value;
+  if (!isObj(value)) return value;
+  if (!Array.isArray(value.keyframes)) {
+    const alone = Object.keys(value).length === 1 && Object.hasOwn(value, "other");
+    return Array.isArray(value.keys) || alone ? { other: value } : value;
+  }
   const { keyframes, ...more } = value;
   const keys = keyframes.map((key: unknown) => {
     if (!isObj(key)) return key;
@@ -253,6 +260,81 @@ export function itemsOf(
         })),
         text: [name, info.file ?? ""],
       }),
+    ),
+  ];
+}
+
+/** The project's settings every find shows beside the items. */
+export const HEAD = ["width", "height", "fps", "background", "durationFrames"];
+const idsOf = (list: readonly { id: string }[]) => list.map((x) => x.id);
+
+/** What `project` has beside its items and the settings every find shows. */
+export function projectItem(project: Project): Item {
+  const { schemaVersion: _, settings, tracks, assets, prefs = {}, ...more } = project;
+  const own = { prefs, track_order: idsOf(tracks), asset_order: idsOf(assets) };
+  return {
+    kind: "project",
+    id: "project",
+    name: "project",
+    short: { kind: "project", id: "project", name: "project" },
+    values: [
+      ...Object.entries(own).map(([k, v]) => member([k], v)),
+      ...othersOf(settings, HEAD).map((v) => ({ ...v, path: ["settings", ...v.path.slice(1)] })),
+      ...othersOf(more, []),
+    ],
+    text: ["project", ...Object.keys(isObj(prefs) ? prefs : {})],
+  };
+}
+
+/** The items among `all` that have something in `unseen`, with the project's own and what was
+    removed: in full, they show all of it. */
+export function unseenItems(
+  all: readonly Item[],
+  project: Project,
+  unseen: readonly Touched[],
+): Item[] {
+  const ids = { clip: new Set<string>(), track: new Set<string>(), asset: new Set<string>() };
+  const orders = new Set<string>();
+  let own = false;
+  for (const t of unseen) {
+    if ("file" in t) continue;
+    const [top, id = "", list, clip] = t.path;
+    if (t.clip !== undefined) ids.clip.add(t.clip);
+    else if (top === "settings" && HEAD.includes(id)) continue;
+    else if ((top !== "tracks" && top !== "assets") || id === "#order" || id === "") own = true;
+    else if (top === "assets") ids.asset.add(id);
+    else if (list !== "clips") {
+      ids.track.add(id);
+      // all of a new track: its order too
+      if (list === undefined) orders.add(id);
+    } else if (clip === undefined || clip === "#order") orders.add(id);
+    else ids.clip.add(clip);
+  }
+  const gone = { clip: new Set(ids.clip), track: new Set(ids.track), asset: new Set(ids.asset) };
+  const items = all.filter((i) => {
+    if (i.kind !== "clip" && i.kind !== "track" && i.kind !== "asset") return false;
+    gone[i.kind].delete(i.id);
+    return ids[i.kind].has(i.id) || (i.kind === "track" && orders.has(i.id));
+  });
+  const clipsOf = new Map(project.tracks.map((t) => [t.id, idsOf(t.clips)]));
+  return [
+    ...(own ? [projectItem(project)] : []),
+    ...items.map((i) =>
+      i.kind === "track" && orders.has(i.id)
+        ? { ...i, values: [...i.values, member(["clip_order"], clipsOf.get(i.id))] }
+        : i,
+    ),
+    ...(["clip", "track", "asset"] as const).flatMap((was) =>
+      [...gone[was]].map(
+        (id): Item => ({
+          kind: "removed",
+          id,
+          name: id,
+          short: { kind: "removed", id: cut(id), name: cut(id), was },
+          values: [],
+          text: [id],
+        }),
+      ),
     ),
   ];
 }

@@ -371,9 +371,14 @@ parallel, because each continues from the same id and neither covers the other.
 - **After a restart,** the server has forgotten the chain. The id therefore names the last project
   state in which nothing was unseen for it, which the server keeps as a revision. A `find` with the old
   id starts from that state: everything changed since is unseen, the agent's own edits included, until
-  shown. If that revision is gone, the id has expired (below). **If the id is left out** and nothing
+  shown. So is every value that differs in any other revision kept: the agent may have seen that one
+  before the user put the value back. It costs a look at what changed shortly before, too. A state that
+  is no longer among the 32 kept can't tell. If that revision is gone, the id has expired (below). **If the id is left out** and nothing
   else shows that the session is an old one, it looks like a new session, and the agent can replace a
   change it last saw the old value of.
+- **An id given without one, before an expired id came,** names a project state. After yet another
+  restart it starts from that state, so what its agent had missed before it isn't unseen any more.
+  Closing this would mean storing chains.
 - **An id passed from one agent to another** counts as if the second had seen it all.
 - **Subagents of one server can replace each other's work,** because the server's own edits count as
   known. The instructions say to give each its own clips and its own chain.
@@ -396,7 +401,9 @@ the revision it names (the newest 32 are kept). So is one it can't read.
 - **The way out always ends.** Both refusals give one complete `find` call that shows the values in
   full: a `detailed` one for a single item, else `changed_by_others`, narrowed to the track or frames the
   edit touches where that covers it. Once its last page is read, the same edit passes, unless someone
-  changed one of its values meanwhile. An edit of the whole project needs the whole project's pages.
+  changed one of its values meanwhile. An edit of the whole project needs the whole project's pages. Only an id
+  over 200 characters, or a very long name, is never shown whole: an edit that needs it is refused with
+  that reason, and the agent is told to leave it and tell the user.
 - **Leaving the id out afterwards doesn't help.** Once the server has been given an expired id for a
   project, every chain started without an id there, **earlier ones included**, counts only what its own
   finds showed, for as long as the server runs. The same goes for an id whose revision is kept: what changed since that revision is
@@ -424,7 +431,7 @@ the server; the request id only groups History. So there are never two answers.
 | Pages of one `find` | One snapshot of the project. Each page has its own id, continuing the last page's, so an edit sent with page 2 doesn't count page 2 |
 | Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short or paged counts once its last part is shown |
 | Edits by this server | Known to every chain |
-| A change put back, or an Undo by the user | Unseen until shown |
+| A change put back, or an Undo by the user | Unseen until shown, also after a restart while the state between is kept |
 | `look`, `check`, `learn`, a dry run, a refusal | Never count as reading. Sending a refused edit again is refused again |
 | A save between the check and the write | Compared again under the write lock, from the last state the server knew, with what was already unseen |
 

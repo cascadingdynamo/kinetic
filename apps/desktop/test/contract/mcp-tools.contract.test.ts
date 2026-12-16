@@ -15,6 +15,7 @@ import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 
@@ -29,6 +30,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "find.cursorGone": { cursor: "cur_nope" },
     "find.cursorElse": { cursor: "<cursor>", kind: "track" },
     "project.unreadable": { project: "broken" },
+    "read.otherProject": { read_id: "<other>" },
   },
 };
 
@@ -39,8 +41,10 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
+const seen = new SeenProjects();
 const context = (dir = base): CallContext => ({
   project: async () => dir,
+  reads: (of) => seen.of(of),
   agent: "agent:test",
   signal: new AbortController().signal,
   renderer: async () => ({
@@ -88,11 +92,19 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     const { cursor } = ((await runTool(tool, {}, context())).structuredContent?.more ?? {}) as {
       cursor?: string;
     };
+    const elsewhere = join(base, "other");
+    mkdirSync(elsewhere, { recursive: true });
+    writeManyClips(elsewhere);
+    const other = (await runTool(tool, {}, context(elsewhere))).structuredContent?.read_id;
     const broken = join(base, "broken");
     mkdirSync(broken, { recursive: true });
     writeFileSync(join(broken, "project.json"), "{");
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
-      const input = JSON.parse(JSON.stringify(call).replace("<cursor>", cursor ?? ""));
+      const input = JSON.parse(
+        JSON.stringify(call)
+          .replace("<cursor>", cursor ?? "")
+          .replace("<other>", String(other)),
+      );
       const dir = input.project === "broken" ? broken : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
     }
@@ -105,10 +117,10 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
   });
 });
 
-/** Refusals of the server itself, which no tool can bring about: mcp-run-tool.test.ts and
-    mcp-projects.test.ts have them. */
+/** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
+    mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
 const OF_THE_SERVER =
-  /^(arguments|call|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$/;
+  /^(arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));

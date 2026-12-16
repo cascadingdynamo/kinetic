@@ -26,10 +26,11 @@ import {
   touchesOverlap,
 } from "./touched.js";
 
-type Value = Exclude<Touched, { file: string }>;
-type Obj = Record<string, unknown>;
+export type Value = Exclude<Touched, { file: string }>;
+export type Obj = Record<string, unknown>;
 
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Obj =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 const isValue = (t: Touched): t is Value => !("file" in t);
 
 /**
@@ -37,7 +38,7 @@ const isValue = (t: Touched): t is Value => !("file" in t);
  * be upgraded. shortcut: a v1 base gets fresh key ids, so its keys all count as changed (the
  * safe direction); match ids by place if a v1 base between read and write is ever seen.
  */
-function upgraded(doc: ProjectDoc): ProjectDoc | null {
+export function upgraded(doc: ProjectDoc): ProjectDoc | null {
   const v = doc.schemaVersion;
   if (typeof v !== "number" || v >= CURRENT_SCHEMA_VERSION) return doc;
   const m = migrate(doc);
@@ -65,21 +66,27 @@ export function changedSince(
   const from = upgraded(seen);
   if (from === null || theirs.some(isWhole)) return WHOLE;
   // uncapped: the cap applies to all of it, below
-  const since = touchedValues(from, now, Number.POSITIVE_INFINITY);
-  const merged = mergeTouched(theirs, since);
-  // a clip moved whole in one part and in pieces in the other can't be followed
-  const pieces = unfollowed([...theirs, ...since].filter((t) => !merged.includes(t)));
-  const named = new Map(
-    [...merged, ...pieces].filter((t) => !isShiftMarker(t)).map((t) => [JSON.stringify(t), t]),
-  );
-  let values = [...named.values()];
+  const all = addChanged(theirs, touchedValues(from, now, Number.POSITIVE_INFINITY));
+  let values = all.filter((t) => !isShiftMarker(t));
   // a frame rate change rewrites frames everywhere, and the rate alone stops every edit that
   // carries some (`withFrameRate`): past the cap it stands for them, so other edits still pass
   if (values.length > MAX_TOUCHED && touchesOverlap(values, [FPS]))
     values = values.filter((t) => !isValue(t) || !isFrame(t));
   if (values.length > MAX_TOUCHED) return WHOLE;
-  // every marker stays: the moves of one clip add up (`shiftsOf`)
-  return [...values, ...merged.filter(isShiftMarker)];
+  return [...values, ...all.filter(isShiftMarker)];
+}
+
+/** What others changed in two parts, the first `theirs`, as one list with no limit: each value
+    once, but every marker of a whole-clip move, as the moves of one clip add up (`shiftsOf`). */
+export function addChanged(theirs: readonly Touched[], since: readonly Touched[]): Touched[] {
+  const merged = mergeTouched(theirs, since);
+  // a clip moved whole in one part and in pieces in the other can't be followed
+  const kept = new Set(merged);
+  const pieces = unfollowed([...theirs, ...since].filter((t) => !kept.has(t)));
+  const named = new Map(
+    [...merged, ...pieces].filter((t) => !isShiftMarker(t)).map((t) => [JSON.stringify(t), t]),
+  );
+  return [...named.values(), ...merged.filter(isShiftMarker)];
 }
 
 /** `changed` with each clip moved whole counted as changed whole: no edit of it follows. */
@@ -160,7 +167,7 @@ export function withFrameRate(
 }
 
 /** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
-function valueAt(doc: ProjectDoc, t: Value): unknown {
+export function valueAt(doc: ProjectDoc, t: Value): unknown {
   let at: unknown = doc;
   if (t.clip !== undefined) {
     at = undefined;
@@ -188,7 +195,7 @@ function place(c: Value): string {
 }
 
 /** No value to show: an order or a place ("#order", "#place"), or the whole project. */
-const noValue = (t: Value) =>
+export const noValue = (t: Value) =>
   (t.clip === undefined && t.path.length === 0) || t.path.some((p) => p.startsWith("#"));
 
 /** What a value is now, in words; nothing where it has none (`noValue`). */
@@ -203,12 +210,15 @@ function nowText(c: Conflict): string {
  * of `changedSince`), or null when they changed nothing: what it left is not all the agent has
  * seen, so it is no base for a next write. Names a few of the values.
  */
-export function unseenWarning(changed: readonly Touched[]): string | null {
+export function unseenWarning(
+  changed: readonly Touched[],
+  advice = "Read the project again before you give another base.",
+): string | null {
   const places = changed.filter((t): t is Value => isValue(t) && !isShiftMarker(t)).map(place);
   if (places.length === 0) return null;
   const more = places.length - NAMED;
   const names = `${places.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-  return `Others changed ${names} since your read. Read the project again before you give another base.`;
+  return `Others changed ${names} since your read. ${advice}`;
 }
 
 /**
@@ -235,18 +245,19 @@ const TIMING = new Set(["from", "duration"]);
 
 const READ_AGAIN = "Read the project again; use that read as your base.";
 
-/**
- * The refusal for a planned write (`planned`: what it touches on `now`) that overlaps a value
- * changed since the read (`changedSince`), or null when it overlaps none. It names every such
- * value with what it is now (`conflicts`). Never an `accepted` call: that would undo whoever
- * changed the value. Nor the current revision: given as a base without a read, it would pass over
- * the changes this refusal doesn't name.
- */
-export function conflictRefusal(
-  changed: readonly Touched[],
-  planned: readonly Touched[],
-  now: ProjectDoc,
-): Refusal | null {
+/** What a refusal says of `conflicts`: the first, what it is now, and how many there are. */
+export function changedWords(conflicts: readonly Conflict[], what = "changed"): string {
+  const [first] = conflicts;
+  if (first === undefined) return "";
+  const lead = `${place(first)} ${what} since your read${nowText(first)}`;
+  return conflicts.length === 1
+    ? `${lead.charAt(0).toUpperCase()}${lead.slice(1)}.`
+    : `${conflicts.length} values you write ${what} since your read; first ${place(first)}${nowText(first)}.`;
+}
+
+/** The values of `changed` that a planned write (`planned`) would replace, the frame rate first:
+    it is why the frames beside it changed. The one rule, whoever words the refusal. */
+export function clashOf(changed: readonly Touched[], planned: readonly Touched[]): Value[] {
   // a value a followed whole-clip move made passes for a value of that clip (`clashing`), but
   // the clip's start and length don't: a planned move or trim would add to the user's move
   const moves = shiftsOf(changed);
@@ -259,28 +270,34 @@ export function conflictRefusal(
       TIMING.has(t.path[0] as string),
   );
   // by clip and path: a start or length that also changed on its own is in both lists
-  const clash = [...timing, ...clashing(planned, changed)].filter(isValue);
-  // the frame rate first: it is why the frames beside it changed
-  const all = [...clash.filter(isRate), ...clash.filter((t) => !isRate(t))];
-  const conflicts: Conflict[] = [
-    ...new Map(all.map((t) => [JSON.stringify([t.clip, t.path]), t])).values(),
-  ]
-    .filter((t) => !isShiftMarker(t))
-    .map((t) => ({
-      ...(t.clip === undefined ? {} : { clip: t.clip }),
-      path: t.path,
-      ...(noValue(t) ? {} : { now: valueAt(now, t) }),
-    }));
-  const first = conflicts[0];
-  if (first === undefined) return null;
-  const what = `${place(first)} changed since your read${nowText(first)}`;
-  const lead =
-    conflicts.length === 1
-      ? `${what.charAt(0).toUpperCase()}${what.slice(1)}.`
-      : `${conflicts.length} values you write changed since your read; first ${place(first)}${nowText(first)}.`;
+  const all = [...timing, ...clashing(planned, changed)].filter(isValue);
+  const clash = [...all.filter(isRate), ...all.filter((t) => !isRate(t))];
+  return [...new Map(clash.map((t) => [JSON.stringify([t.clip, t.path]), t])).values()].filter(
+    (t) => !isShiftMarker(t),
+  );
+}
+
+/**
+ * The refusal for a planned write (`planned`: what it touches on `now`) that overlaps a value
+ * changed since the read (`changedSince`), or null when it overlaps none. It names every such
+ * value with what it is now (`conflicts`). Never an `accepted` call: that would undo whoever
+ * changed the value. Nor the current revision: given as a base without a read, it would pass over
+ * the changes this refusal doesn't name.
+ */
+export function conflictRefusal(
+  changed: readonly Touched[],
+  planned: readonly Touched[],
+  now: ProjectDoc,
+): Refusal | null {
+  const conflicts: Conflict[] = clashOf(changed, planned).map((t) => ({
+    ...(t.clip === undefined ? {} : { clip: t.clip }),
+    path: t.path,
+    ...(noValue(t) ? {} : { now: valueAt(now, t) }),
+  }));
+  if (conflicts.length === 0) return null;
   return {
     code: "conflict.changedSince",
-    message: `${lead} ${READ_AGAIN}`,
+    message: `${changedWords(conflicts)} ${READ_AGAIN}`,
     conflicts,
   };
 }

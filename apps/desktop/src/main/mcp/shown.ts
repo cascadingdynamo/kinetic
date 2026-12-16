@@ -3,8 +3,8 @@
  * agent reads it, and a value was shown when what is read is what project.json holds. So nothing
  * that was cut, dropped by the output's schema or still to come is ever counted.
  */
-import type { Touched } from "@kinetic/project";
-import { isObj, type Obj } from "./items.js";
+import { OWN, type Touched } from "@kinetic/project";
+import { HEAD, isObj, type Obj } from "./items.js";
 
 /** The parts of an answer that are read back. */
 export interface Told {
@@ -52,9 +52,11 @@ const has = (o: Obj, entries: [string, unknown][]) => ({
   ...Object.fromEntries(entries.filter(([, v]) => v !== undefined)),
 });
 
-/** An animated value as project.json has it (`readable` in items.ts turned round). */
+/** A value as project.json has it (`readable` in items.ts turned round). */
 function stored(value: unknown): unknown {
-  if (!isObj(value) || !Array.isArray(value.keys)) return value;
+  if (!isObj(value)) return value;
+  if (!Array.isArray(value.keys))
+    return Object.keys(value).length === 1 && Object.hasOwn(value, "other") ? value.other : value;
   const keyframes = value.keys.map((key: unknown) => {
     if (!isObj(key)) return key;
     const { at_frame, other, ...rest } = key;
@@ -72,13 +74,15 @@ const without = (o: Obj, usual: Obj): Obj =>
   );
 const USUAL: Record<string, Obj> = {
   track: { locked: false, hidden: false, muted: false },
+  project: { prefs: {}, settings: {} },
   clip: { enabled: true, props: {}, transform: {}, modifiers: [] },
   asset: {},
 };
 /** An item of project.json, with one form for each meaning; a name that isn't there is its id. */
 const plain = (kind: string, o: Obj): Obj => {
-  const item = without(o, { ...USUAL[kind], ...(kind === "asset" ? {} : { name: o.id }) });
-  if (kind !== "asset" && item.name === "") delete item.name;
+  const named = kind === "track" || kind === "clip";
+  const item = without(o, { ...USUAL[kind], ...(named ? { name: o.id } : {}) });
+  if (named && item.name === "") delete item.name;
   if (kind === "clip" && Array.isArray(item.modifiers))
     item.modifiers = item.modifiers.map((m) => (isObj(m) ? without(m, { enabled: true }) : m));
   return item;
@@ -105,7 +109,7 @@ function begin(item: Obj): Read {
     kind: String(item.kind),
     item,
     groups: new Map([
-      ...["props", "transform", "other"].map((name) => group(name, item[name])),
+      ...["props", "transform", "settings", "other"].map((name) => group(name, item[name])),
       ["modifiers", new Map(modifiers.map((m) => [String(m.id), m]))],
     ]),
     order: item.rest_follows ? null : modifiers.map((m) => String(m.id)),
@@ -121,6 +125,8 @@ function itemOf({ kind, item, groups, order }: Read): Obj {
   if (kind === "track") {
     const { locked, hidden, muted, type } = item;
     out = { ...named, kind: type, locked, hidden, muted };
+  } else if (kind === "project") {
+    out = { prefs: item.prefs, settings: of("settings") };
   } else if (kind === "asset") out = { id: item.id, type: item.type, path: item.name };
   else {
     const byId = groups.get("modifiers") as Map<string, unknown>;
@@ -156,12 +162,13 @@ const ALWAYS: Record<string, readonly string[]> = {
  */
 export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[] {
   const tracks = list(doc.tracks);
+  const assets = list(doc.assets);
   const clips = tracks.flatMap((t) => list(t.clips).map((clip) => ({ clip, track: t.id })));
   const ids = (of: readonly Obj[]) => of.map((x) => x.id);
   // the ids of each ordered list in project.json, and those read so far
   const orders = [
     { path: ["tracks"], wanted: ids(tracks) },
-    { path: ["assets"], wanted: ids(list(doc.assets)) },
+    { path: ["assets"], wanted: ids(assets) },
     ...tracks.map((t) => ({ path: ["tracks", String(t.id), "clips"], wanted: ids(list(t.clips)) })),
   ].map((o) => ({ ...o, key: JSON.stringify(o.path), read: [] as unknown[] }));
   const told = new Set<string>();
@@ -171,6 +178,14 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
   function* shown(r: Read, done: boolean): Generator<Touched> {
     const { kind, item } = r;
     const { id } = item;
+    if (kind === "project") return yield* shownOfProject(r, done);
+    if (kind === "removed" && typeof id === "string") {
+      const was = `${String(item.was)}s`;
+      const left = was === "clips" ? clips.map((c) => c.clip) : list(doc[was]);
+      if (!left.some((x) => x.id === id))
+        yield was === "clips" ? { clip: id, path: [] } : { path: [was, id] };
+      return;
+    }
     const found =
       kind === "clip"
         ? clips.filter((c) => c.clip.id === id)
@@ -197,9 +212,34 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
     for (const m of list(read.modifiers))
       if (list(was.modifiers).some((x) => x.id === m.id && same(x, m)))
         yield at(["modifiers", String(m.id)]);
-    // a track's path holds its clips too
-    const { clips: _, ...own } = was;
-    if (detailed && done && kind !== "track" && same(read, own)) yield at([]);
+    // a track's clips are items of their own
+    const own = { ...was };
+    if (kind === "track") delete own.clips;
+    if (detailed && done && same(read, own)) yield at(kind === "track" ? [OWN] : []);
+    if (kind === "track" && same(item.clip_order, ids(list(one.clip.clips))))
+      yield at(["clips", "#order"]);
+  }
+
+  /** What is read by now of what belongs to the project itself. */
+  function* shownOfProject(r: Read, done: boolean): Generator<Touched> {
+    for (const [k, list] of [
+      ["track_order", tracks],
+      ["asset_order", assets],
+    ] as const)
+      if (same(r.item[k], ids(list)))
+        yield { path: [k === "track_order" ? "tracks" : "assets", "#order"] };
+    const { schemaVersion: _, tracks: _t, assets: _a, settings, ...more } = doc;
+    const others = Object.entries(isObj(settings) ? settings : {}).filter(
+      ([k]) => !HEAD.includes(k),
+    );
+    const was = plain(
+      "project",
+      has(has({}, Object.entries(more)), [["settings", Object.fromEntries(others)]]),
+    );
+    const read = itemOf(r);
+    for (const k of new Set(["prefs", ...Object.keys(read)]))
+      if (k !== "settings" && same(read[k], was[k])) yield { path: [k] };
+    if (detailed && done && same(read, was)) yield { path: [OWN] };
   }
 
   return (page) => {
@@ -227,6 +267,7 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
         r.text = "";
         const [group = "", name = ""] = path;
         if (group === "modifiers" && name === "#order") r.order = whole as string[];
+        else if (path.length === 1) r.item = { ...r.item, [group]: whole };
         else r.groups.get(group)?.set(name, whole);
       }
       const done = page.more?.rest_follows === undefined;

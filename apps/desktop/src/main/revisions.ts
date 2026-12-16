@@ -77,6 +77,15 @@ export async function keepRevision(
   return rev;
 }
 
+/** The bytes of every revision kept, in no order (one's file time can be newer than the state). */
+export async function keptRevisions(dir: string): Promise<Buffer[]> {
+  const names = await ioOf({})
+    .readdir(join(dir, LOCAL_DIR, REVISIONS_DIR))
+    .catch(() => []);
+  const all = names.flatMap((n) => FILE.exec(n)?.[1] ?? []).map((rev) => readRevision(dir, rev));
+  return (await Promise.all(all)).filter((b) => b !== null);
+}
+
 /** The bytes kept as revision `rev`, or null when there are none (or `rev` isn't one). */
 export async function readRevision(
   dir: string,

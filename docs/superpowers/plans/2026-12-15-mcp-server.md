@@ -168,9 +168,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/seen.ts`, with its pure part beside the conflict rule in `packages/project/src/`. Modify `conflicts.ts` (the fix text is given by the caller; the limit of 256 is the caller's), `cli-apply.ts` (takes what others changed, in place of a base). Test: `packages/project/test/seen.test.ts`, `mcp-seen.test.ts`, `conflicts.test.ts`.
 
-**Interfaces:** Produces a record per project with `found(from: readId | null, shown): readId`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): { last: Buffer; unseen: Touched[] } | Refusal`. `applyCalls` takes both members and compares again under the lock. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
+**Interfaces (as built):** `context.reads(dir)` gives the record of a project (`ProjectReads`): `snapshot(readId, load)` reads the project and opens the chain, `found(chain, bytes, pages)` gives the pages' ids, `edit(readId, calls, context, apply)` runs an edit with its check. A tool edits only through `context.can.editing(dir, calls, operations, { readId, label?, dryRun?, request? })`. Without a `readId` the record itself refuses, with a `find` to call, so Task 10's schema leaves `read_id` optional. `applyCalls` takes the check as `seen` and runs it under the write lock, after `allowed`. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
 
-- [ ] **Step 1: Failing tests, how reads add up:**
+- [x] **Step 1: Failing tests, how reads add up:**
   - finds clip B; the user changes B; finds only clip A, continuing; edits B: refused with B's current value
   - a value never shown and never changed since the first find is written
   - two chained finds that each show one of two changed values together clear both, also across two requests; the same two finds without chaining clear only what each showed
@@ -193,7 +193,7 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a value changed and put back is unseen; so is what Undo took back
   - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
   - **one check:** an edit through the server never reads or writes a request ledger, so the two can't disagree
-- [ ] **Step 2: Failing tests, values that aren't simple:**
+- [x] **Step 2: Failing tests, values that aren't simple:**
   - an order is cleared by a find that lists the whole track, or by chained pages that together do, and by nothing less; a place by one that lists the clip
   - `changed_by_others` shows removed clips, tracks, project settings and assets too, and each is cleared once shown
   - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
@@ -201,8 +201,8 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a project that can't be compared refuses every edit until a find; after a find of A only, with the old id or without one, an edit of B is refused with `read.refresh`
   - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
   - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass once `changed_by_others` has shown them, all pages included
-- [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
-- [ ] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
+- [x] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
+- [x] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
 
 ### Task 10: `edit`
 

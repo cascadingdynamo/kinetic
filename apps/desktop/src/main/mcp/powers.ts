@@ -9,14 +9,15 @@ import { type ApplyResult, applyCalls } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
 import type { RenderHost } from "../render-host.js";
 import { confine, resolveProject } from "./projects.js";
+import type { SeenProjects } from "./seen.js";
 import type { Asked, Powers } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
 
 export const powersOf =
-  (projects: readonly string[], renderHost: () => Promise<PowerHost>) =>
+  (projects: readonly string[], renderHost: () => Promise<PowerHost>, seen: SeenProjects) =>
   (agent: `agent:${string}`, { allowed, signal }: Asked): Powers => ({
-    async editing(dir, calls, operations, options) {
+    async editing(dir, calls, operations, { readId, label, dryRun, request }) {
       const refused = (r: Refusal): ApplyResult => ({
         ok: false,
         refusal: { index: null, type: null, at: "", ...r },
@@ -25,15 +26,20 @@ export const powersOf =
       if (typeof project !== "string") return refused(project);
       const no = await allowed();
       if (no) return refused(no);
-      return applyCalls(project, calls, operations, {}, signal, {
-        ...options,
-        agent: agentOf(agent) as string,
-        // it may have waited for another write since
-        allowed: async () => {
-          const still = await resolveProject(projects, project);
-          return typeof still === "string" ? allowed() : still;
-        },
-      });
+      return seen.of(project).edit(readId, calls, operations, (check) =>
+        applyCalls(project, calls, operations, {}, signal, {
+          agent: agentOf(agent) as string,
+          seen: check,
+          ...(label === undefined ? {} : { label }),
+          ...(dryRun === undefined ? {} : { dryRun }),
+          ...(request === undefined ? {} : { request }),
+          // it may have waited for another write since
+          allowed: async () => {
+            const still = await resolveProject(projects, project);
+            return typeof still === "string" ? allowed() : still;
+          },
+        }),
+      );
     },
     async exporting(dir, outFile, onProgress) {
       const project = await resolveProject(projects, dir);

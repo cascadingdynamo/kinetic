@@ -19,6 +19,7 @@ import { powersOf } from "./powers.js";
 import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool } from "./run-tool.js";
+import { SeenProjects } from "./seen.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -89,7 +90,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const log = (level: "info" | "warn") => (message: unknown) =>
     diagnostics.log(level, "mcp", { message: String(message) });
 
-  const powers = powersOf(projects, o.renderHost);
+  const seen = new SeenProjects(projects.length > 1);
+  const powers = powersOf(projects, o.renderHost, seen);
 
   const create = () => {
     const tools = listTools();
@@ -128,6 +130,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const agent = agentOfClient(client?.name);
           const context: CallContext = {
             project: (given) => resolveProject(projects, given),
+            reads: (dir) => seen.of(dir),
             agent,
             signal,
             renderer: async () => {

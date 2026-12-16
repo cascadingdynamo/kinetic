@@ -14,9 +14,11 @@ export {
   literalHintMessage,
 } from "./component-hints.js";
 export {
+  addChanged,
   baseOlderRefusal,
   baseUnknownRefusal,
   changedSince,
+  changedWords,
   conflictRefusal,
   followMoves,
   movedWarning,
@@ -90,6 +92,7 @@ export {
   applyOperation,
   applyOperationToText,
   asRefusal,
+  type Conflict,
   closest,
   createOperationContext,
   exampleProject,
@@ -255,6 +258,14 @@ export {
   type VisualClip,
   type VisualTrack,
 } from "./schema.js";
+export {
+  bothOf,
+  changedBetween,
+  everyValue,
+  OWN,
+  unseenConflicts,
+  withoutShown,
+} from "./seen.js";
 export { serializeProject } from "./serialize.js";
 export {
   moveStartsBy,

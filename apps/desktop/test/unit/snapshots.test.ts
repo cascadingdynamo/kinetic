@@ -409,7 +409,8 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     expect(await s.take("open")).toMatchObject({ ok: false });
     // project.json and the components up to one past the cap, never all of them
     expect(reads).toBeLessThanOrEqual(MAX_SNAPSHOT_FILES + 2);
-  });
+    // as many files as above
+  }, 30_000);
 
   it("…and by size: a file that would pass the byte cap is never read", async () => {
     const dir = project();

@@ -44,8 +44,6 @@ const SEE_PROBLEMS =
   "Find what is wrong in project.json and fix it, or ask the user. Then try again.";
 const TRY_LATER = "Nothing was written. Try again in a moment.";
 const DISK = "Tell the user: the project folder and its files must be writable. Then try again.";
-const READ_AGAIN =
-  "Read what changed (the values listed) with find, decide again, then edit with the new read_id.";
 
 /**
  * This server's own advice for every refusal it shares with the command line, whose `fix` names
@@ -95,8 +93,6 @@ const FIXES: Readonly<Record<string, string>> = {
   "project.write.relock": "The user locked this track: ask them before anything else.",
   "project.readOnly.newer":
     "Ask the user to update Kinetic: this project was made with a newer one.",
-  "conflict.changedSince": READ_AGAIN,
-  "conflict.baseUnknown": READ_AGAIN,
 };
 
 /** The server's advice for the shared refusal `code`, as it fits `tool`; none for a code of the
@@ -122,17 +118,14 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
 export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): string {
   const { code } = refusal;
-  const message = refusal.message
-    // a stack, should one have got in
-    .replace(/\n\s+at [\s\S]*/, "")
-    // the conflict rule's advice for the command line
-    .replace(" Read the project again; use that read as your base.", "");
+  // without a stack, should one have got in
+  const message = refusal.message.replace(/\n\s+at [\s\S]*/, "");
   const own = refusal.fix !== undefined && !COMMAND_LINE.test(refusal.fix) ? refusal.fix : ANY_FIX;
   const field = fieldIn(tool, refusal);
   let text = [
     `Refused (${cut(code, 100)}): ${cut(message, 2000)}`,
     ...(field === undefined ? [] : [`Argument: ${cut(field, 200)}`]),
-    `Fix: ${cut(fixFor(code, tool) ?? own, 500)}`,
+    `Fix: ${cut(fixFor(code, tool) ?? own, 700)}`,
     ...(code.startsWith("arguments.") ? [`Example: ${JSON.stringify(tool.example)}`] : []),
   ].join("\n");
   const list = (title: string, values: readonly unknown[]) => {
@@ -149,7 +142,11 @@ export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): st
     text += n < values.length ? added + more(values.length - n) : added;
   };
   const { accepted, conflicts } = refusal;
-  if (conflicts?.length) list("Changed since you read it", conflicts);
+  if (conflicts?.length)
+    list(
+      code === "read.refresh" ? "Not shown to you as it is now" : "Changed since you read it",
+      conflicts,
+    );
   if (accepted !== undefined) list("Accepted", Array.isArray(accepted) ? accepted : [accepted]);
   return text;
 }

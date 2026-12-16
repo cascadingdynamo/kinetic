@@ -72,14 +72,21 @@ registerTool(
     output: z.strictObject({ applied: z.int() }),
     example: { size: 100 },
     run: async ({ size }, context) => {
-      const { dir, loaded } = await project(context);
+      const dir = await context.project();
+      if (typeof dir !== "string") return dir;
+      const reads = context.reads(dir);
+      const read = await reads.snapshot(undefined, () => loadProjectFolder(dir));
+      if ("code" in read) return read;
+      const { loaded, chain } = read;
+      if (chain === null || loaded.bytes === null) throw new Error("no project");
+      const [readId] = await reads.found(chain, loaded.bytes, [[]]);
       const renderer = await context.renderer();
       await renderer.inspect(loaded);
       const calls = [
         { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: size } },
       ];
       const operations = createOperationContext(renderer.componentTable(dir));
-      const r = await context.can.editing?.(dir, calls, operations);
+      const r = await context.can.editing?.(dir, calls, operations, { readId });
       if (!r) throw new Error("no power to edit");
       return r.ok ? { applied: r.result.applied } : r.refusal;
     },

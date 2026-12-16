@@ -26,6 +26,7 @@ import {
   baseOlderRefusal,
   baseUnknownRefusal,
   type ChangeResult,
+  type Conflict,
   changedSince,
   changeResult,
   conflictRefusal,
@@ -41,7 +42,9 @@ import {
   schemaRefusal,
   staleCalls,
   type Touched,
+  touchedValues,
   unfollowed,
+  unseenConflicts,
   unseenWarning,
   type Verify,
   withFrameRate,
@@ -147,6 +150,24 @@ export type ApplyResult =
       revision: string | null;
     }
   | { ok: false; refusal: ApplyRefusal };
+
+/** What an agent hasn't been shown: what others changed since, and what it never was. */
+export interface Unseen {
+  changed: Touched[];
+  unshown: Touched[];
+}
+
+/** The check of a write by a record of what its agent was shown (the MCP server's, mcp/seen.ts), in
+    place of a base and a request's ledger. */
+export interface SeenCheck {
+  /** What is unseen for the agent in the project the write read. */
+  unseen(now: { bytes: Buffer; doc: ProjectDoc }): Unseen | Refusal;
+  /** The refusal for the unseen values the write would replace; `refresh`: some of them may be as
+      the agent last saw them. */
+  refusal(conflicts: Conflict[], refresh: boolean): Refusal;
+  /** Under the write lock, right before the rename. */
+  writing(w: { bytes: Buffer; next: Buffer }): void;
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -308,6 +329,8 @@ export async function applyCalls(
     request?: string;
     read?: Buffer | null;
     allowed?: () => Promise<Refusal | null>;
+    /** Then `base` and `read` count for nothing, and `request` only names the change. */
+    seen?: SeenCheck;
   } = {},
 ): Promise<ApplyResult> {
   // the time in every id this run gives: no later than the bytes it names were read
@@ -323,7 +346,7 @@ export async function applyCalls(
   let at: RequestLedger | null = null;
   let kept = false;
   let wrote: string | undefined;
-  const { request } = o;
+  const request = o.seen ? undefined : o.request;
   /** The request's ledger once a step left `bytes`; `theirs`: what others changed. */
   const leaving = async (bytes: Buffer, theirs: Touched[]): Promise<RequestLedger> => {
     const last = await keepRevision(dir, bytes, io);
@@ -391,7 +414,9 @@ export async function applyCalls(
       return { refusal: no };
     }
     let c: Partial<Checked>;
-    if (request === undefined && o.base === undefined) {
+    if (o.seen) {
+      c = checkSeen(o.seen, calls, ctx, w);
+    } else if (request === undefined && o.base === undefined) {
       // no `changed`: this run's own read is no base the agent gave, so the result gives none
       const { changed: _, ...checked } = checkRead(first, calls, ctx, w);
       c = checked;
@@ -451,6 +476,7 @@ export async function applyCalls(
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
       next = w.next;
+      o.seen?.writing(w);
       // the note first: it must be there before the rename, and a failure only loses the name
       await noteAgentWrite(
         dir,
@@ -665,6 +691,69 @@ function checkRead(
   if (first?.equals(now.bytes)) return { changed: [] };
   const was = first === undefined ? null : writeDocumentOf(first);
   return checkSince(was === null ? [{ path: [] }] : changedSince(was, now.doc), calls, ctx, now);
+}
+
+/** A write worked out against what its agent hasn't been shown. */
+export interface SeenPlan {
+  /** The unseen values it would replace: every one, so that one read clears them all. */
+  conflicts: Conflict[];
+  /** Whether some of those are values never shown. */
+  refresh: boolean;
+  /** What it touches, with no limit. */
+  planned: Touched[];
+  /** The calls to run, following whole-clip moves, and those moves. */
+  calls: OperationCall[];
+  moved: ReadonlyMap<string, number>;
+}
+
+/** `calls` against `unseen`, by the conflict rule. */
+export function planSeen(
+  { changed, unshown }: Unseen,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  now: { bytes: Buffer; doc: ProjectDoc },
+): SeenPlan {
+  const unseen = [...changed, ...unshown];
+  const followed = followMoves(calls, unseen);
+  const run = followed?.calls ?? [...calls];
+  const own = { ...ctx, newId: createOperationContext().newId };
+  const plan = planWrite(now.bytes, run, own, projectPrefProblem);
+  const docs = "problem" in plan ? undefined : plan.docs;
+  const planned: Touched[] = followed ? [] : staleCalls(calls, unseen);
+  // the plan's own list stops at 256 values
+  if (docs)
+    planned.push(
+      ...withFrameRate(
+        touchedValues(docs.before, docs.after, Number.POSITIVE_INFINITY),
+        [docs.before, docs.after],
+        ctx,
+      ),
+    );
+  return {
+    conflicts: unseenConflicts(unseen, planned, now.doc),
+    refresh: unseenConflicts(unshown, planned, now.doc).length > 0,
+    planned,
+    calls: run,
+    moved: followed?.moved ?? new Map(),
+  };
+}
+
+/** The check of a write by the record of what its agent was shown. */
+function checkSeen(
+  seen: SeenCheck,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  now: { bytes: Buffer; doc: ProjectDoc },
+): Partial<Checked> {
+  const unseen = seen.unseen(now);
+  if ("code" in unseen) return { refusal: unseen };
+  const plan = planSeen(unseen, calls, ctx, now);
+  if (plan.conflicts.length > 0) return { refusal: seen.refusal(plan.conflicts, plan.refresh) };
+  const warnings = [
+    movedWarning(plan.moved),
+    unseenWarning(unseen.changed, "find with `changed_by_others` shows it."),
+  ].filter((w) => w !== null);
+  return { calls: plan.calls, warnings };
 }
 
 /** The check of `calls` against what others changed (`since`, of `changedSince`). */
