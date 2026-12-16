@@ -288,7 +288,7 @@ export class PendingLock {
     public record: PendingRecord,
     /** True once the pending file holds this episode's changes. */
     public written: boolean,
-    onFree: (bytes: Buffer) => Promise<boolean>,
+    onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     onLong: () => void,
   ) {
     this.watch = new LockWatch(file, io, onFree, onLong);
@@ -317,6 +317,25 @@ export class PendingLock {
     return true;
   }
 
+  /**
+   * Runs `save`, which puts this record's changes in the file and names its id there. A change
+   * the ending session adds meanwhile (`addSync`) goes under a new id, or the next start would
+   * take it for applied; with no base, since the save itself changes the file. False when the save
+   * failed or a change was added: to be joined again.
+   */
+  async join(save: () => Promise<void>): Promise<boolean> {
+    const joined = this.record;
+    const later: PendingRecord = { id: randomUUID(), changes: joined.changes };
+    this.record = later;
+    const saved = await save().then(
+      () => true,
+      () => false,
+    );
+    if (this.record !== later) return false;
+    this.record = joined;
+    return saved;
+  }
+
   /** The broken bytes found when the lock cleared, copied to `.corrupt` once per episode. */
   async keepCorrupt(bytes: Buffer): Promise<void> {
     const hash = createHash("sha256").update(bytes).digest("hex");
@@ -341,7 +360,7 @@ export async function whenLockChecksDone(): Promise<void> {
 
 /**
  * Tries to read a locked file now and then (`LOCK_RETRY_MS`) until it reads; then `onFree` gets
- * its bytes. `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
+ * its bytes (undefined: there is no file). `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
  * watch began. Timers never keep the process alive; `stop` ends the watch (the app quits).
  */
 export class LockWatch {
@@ -353,7 +372,7 @@ export class LockWatch {
   constructor(
     private readonly file: string,
     private readonly io: FileIo,
-    private readonly onFree: (bytes: Buffer) => Promise<boolean>,
+    private readonly onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     private readonly onLong: () => void,
   ) {
     this.longTimer = setTimeout(() => {
@@ -387,12 +406,14 @@ export class LockWatch {
 
   private async tryOnce(): Promise<void> {
     if (this.stopped) return;
-    let bytes: Buffer;
+    let bytes: Buffer | undefined;
     try {
       bytes = await this.io.readFile(this.file);
-    } catch {
-      this.schedule();
-      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.schedule();
+        return;
+      }
     }
     if (this.stopped) return;
     let done = false;

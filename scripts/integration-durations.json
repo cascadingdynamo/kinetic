@@ -38,6 +38,7 @@
     "app-safe-zones.test.ts": 406,
     "app-sandbox.test.ts": 43,
     "app-scrub-setting.test.ts": 50,
+    "app-settings-cli.test.ts": 90,
     "app-settings-window.test.ts": 265,
     "app-settings.test.ts": 620,
     "app-shell.test.ts": 256,

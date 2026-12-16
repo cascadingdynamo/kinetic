@@ -6,7 +6,9 @@
  */
 import {
   chmodSync,
+  cpSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -435,5 +437,70 @@ describe("a pending file at a start that repairs the file (P3)", () => {
       "settings.notice.pendingStale",
     ]);
     expect(readdirSync(dir)).toContain("settings.json.pending.stale");
+  });
+});
+
+// The session ends (`flushSync`, then the process is gone: the folder as it was then is copied)
+// while the freed file is being joined with its pending changes.
+describe("the last save while the pending changes are being joined", () => {
+  it.each([
+    ["settings.json", "the file is renamed"],
+    ["settings.json", "the pending file is about to go"],
+    ["state.json", "the file is renamed"],
+    ["state.json", "the pending file is about to go"],
+  ])("%s, once %s: the next start has every change", async (name, moment) => {
+    const after = join(dir, "after");
+    let end: (() => boolean) | undefined;
+    const ended: boolean[] = [];
+    const die = () => {
+      if (!end) return;
+      ended.push(end());
+      end = undefined;
+      const names = readdirSync(dir).filter((n) => n.startsWith(name));
+      mkdirSync(after);
+      for (const n of names) cpSync(join(dir, n), join(after, n), { preserveTimestamps: true });
+    };
+    const ending = {
+      ...io,
+      rename: async (from: string, to: string) => {
+        await io.rename(from, to);
+        if (to === join(dir, name) && moment.startsWith("the file")) die();
+      },
+      rm: async (path: string) => {
+        if (path === join(dir, `${name}.pending`) && moment.startsWith("the pending")) die();
+        await io.rm(path);
+      },
+    };
+    locked.add(name);
+    if (name === "settings.json") {
+      writeFileSync(join(dir, name), keyed({ "a.b.old": 0 }));
+      const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+      await run(file.set("a.b.one", 1));
+      end = () => {
+        void file.set("a.b.two", 2);
+        return file.flushSync();
+      };
+      locked.clear();
+      expect(await advanceUntil(() => ended.length > 0, 20_000)).toBe(true);
+      const all = { "a.b.old": 0, "a.b.one": 1, "a.b.two": 2 };
+      const next = await run(KeyedFile.load(after, name, {}, { backup: true }));
+      expect(next.file.values()).toEqual(all);
+      expect(next.notices).toEqual([]);
+      // and if the session goes on after all, the next try joins the rest
+      const joined = () => !existsSync(join(dir, `${name}.pending`));
+      expect(await advanceUntil(joined, 20_000)).toBe(true);
+      await run(file.whenWritten());
+      expect(json(name).values).toEqual(all);
+    } else {
+      writeFileSync(join(dir, name), JSON.stringify({ recent: ["/a"] }));
+      const { store } = await run(StateStore.load(dir, ending));
+      await run(store.update({ lastProject: "/one" }));
+      end = () => store.flushSync({ recent: ["/two"] });
+      locked.clear();
+      expect(await advanceUntil(() => ended.length > 0, 20_000)).toBe(true);
+      const next = await run(StateStore.load(after));
+      expect(next.store.get()).toMatchObject({ lastProject: "/one", recent: ["/two"] });
+    }
+    expect(ended).toEqual([true]);
   });
 });
