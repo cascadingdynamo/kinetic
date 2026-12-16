@@ -6,7 +6,7 @@
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
@@ -45,6 +45,7 @@ import {
   parseArgs,
   usageText,
 } from "./cli-commands.js";
+import { userPath } from "./launch-args.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, revisionOf } from "./revisions.js";
@@ -62,15 +63,6 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
 }
 const out = (text: string) => write(process.stdout, `${text}\n`);
 const err = (text: string) => write(process.stderr, `${text}\n`);
-
-/** `npm run cli` runs in the repository root; resolve paths against where the user ran npm. */
-function userPath(p: string): string {
-  const base =
-    process.env.npm_lifecycle_event === "cli" && process.env.INIT_CWD
-      ? process.env.INIT_CWD
-      : process.cwd();
-  return isAbsolute(p) ? p : resolve(base, p);
-}
 
 /** The project as far as it can be read without its components (for settings and clip lists). */
 function structure(p: LoadedProject): Project | null {
@@ -116,11 +108,12 @@ async function report(problems: Problem[], clipErrors: ClipError[] = []): Promis
   if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
 }
 
-/** Why the user's settings don't let an agent run `command`, or null when they do. */
-async function accessRefusal(command: "apply" | "export"): Promise<Refusal | null> {
-  const category = findCommand(command)?.access;
-  if (category === undefined) throw new Error(`${command} names no agent access category`);
-  const answer = agentAccess(category, await storedUserSettings(app.getPath("userData")));
+/** Why the user's settings don't let an agent run `command` with these options, or null when they
+    do, or when no agent runs it. */
+async function accessRefusal(command: string, o: Options): Promise<Refusal | null> {
+  const access = findCommand(command)?.access;
+  if (!access || (access.onlyWith && o[access.onlyWith] === undefined)) return null;
+  const answer = agentAccess(access.category, await storedUserSettings(app.getPath("userData")));
   return answer.access === "allowed" ? null : answer.refusal;
 }
 
@@ -321,16 +314,8 @@ class Cli {
   }
 
   async export(pos: Record<string, string>, o: Options): Promise<number> {
-    if (typeof o.as === "string") {
-      if (agentBy(o.as) === null) throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
-      const refused = await accessRefusal("export");
-      if (refused) {
-        const base = { type: "error", ok: false, problems: [], clipErrors: [] };
-        if (o.json) await out(JSON.stringify({ ...base, refused, error: refused.message }));
-        else await err(`${refused.message}\nNo file was written.`);
-        return EXIT.problems;
-      }
-    }
+    if (typeof o.as === "string" && agentBy(o.as) === null)
+      throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     const settings = structure(loaded)?.settings;
@@ -418,13 +403,6 @@ class Cli {
     if (request !== undefined && !AGENT_NAME.test(request))
       throw new UsageError(`--request must be ${AGENT_NAME_RULE}`);
     const base = { problems: [], clipErrors: [] };
-    const refuse = async (refusal: ApplyRefusal, total: number) => {
-      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
-      else await err(formatRefusal(refusal, total));
-      return EXIT.problems;
-    };
-    const noAccess = await accessRefusal("apply");
-    if (noAccess) return refuse({ ...noAccess, index: null, type: null, at: "" }, 0);
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -434,7 +412,11 @@ class Cli {
     }
     const read = readBatch(text);
     const total = "calls" in read ? read.calls.length : read.total;
-    const refused = (refusal: ApplyRefusal) => refuse(refusal, total);
+    const refused = async (refusal: ApplyRefusal) => {
+      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
+      else await err(formatRefusal(refusal, total));
+      return EXIT.problems;
+    };
     if ("refusal" in read) return refused(read.refusal);
     // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
     // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic
@@ -574,28 +556,46 @@ class Cli {
   }
 }
 
+/** Says why a command could not run (JSON on stdout, or text on stderr) and returns `code`. */
+async function fail(json: boolean, message: string, code: number, usage?: string): Promise<number> {
+  if (json) {
+    await out(JSON.stringify({ ok: false, problems: [], clipErrors: [], error: message }));
+  } else {
+    await err(`error: ${message}`);
+    if (usage) await err(`\n${usage}`);
+  }
+  return code;
+}
+
+const wantsJson = (parsed: ReturnType<typeof parseArgs>) =>
+  parsed.ok ? parsed.options.json === true : parsed.json;
+
+/** A command that can't start at all (its profile folder can't be used): a usage error. */
+export const usageFailure = (argv: string[], message: string): Promise<number> =>
+  fail(wantsJson(parseArgs(argv)), message, EXIT.usage);
+
 /** Runs one CLI invocation and returns its exit code. */
 export async function runCli(argv: string[], diag: Diagnostics): Promise<number> {
   const parsed = parseArgs(argv);
-  const json = parsed.ok ? parsed.options.json === true : parsed.json;
-  const fail = async (message: string, code: number, usage?: string) => {
-    if (json) {
-      await out(JSON.stringify({ ok: false, problems: [], clipErrors: [], error: message }));
-    } else {
-      await err(`error: ${message}`);
-      if (usage) await err(`\n${usage}`);
-    }
-    return code;
-  };
+  const json = wantsJson(parsed);
   if (!parsed.ok) {
     const cmd = parsed.command ? findCommand(parsed.command) : undefined;
-    return fail(parsed.message, EXIT.usage, cmd ? commandHelp(cmd) : usageText());
+    return fail(json, parsed.message, EXIT.usage, cmd ? commandHelp(cmd) : usageText());
   }
 
   const cli = new Cli(diag);
   const { positionals: pos, options: o } = parsed;
   diag.log("info", "cli command", { command: parsed.command });
   try {
+    // the one place access is enforced: a command only declares it (cli-commands.ts)
+    const refusal = await accessRefusal(parsed.command, o);
+    if (refusal) {
+      const refused = { ...refusal, index: null, type: null, at: "" };
+      const line = { type: "error", ok: false, problems: [], clipErrors: [], refused };
+      if (json) await out(JSON.stringify({ ...line, error: refusal.message }));
+      else await err(formatRefusal(refused, 0));
+      return EXIT.problems;
+    }
     switch (parsed.command) {
       case "validate":
         return await cli.validate(pos, o);
@@ -616,14 +616,15 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
           return EXIT.ok;
         }
         const cmd = findCommand(pos.command);
-        if (!cmd) return await fail(`unknown command: ${pos.command}`, EXIT.usage, usageText());
+        if (!cmd)
+          return await fail(json, `unknown command: ${pos.command}`, EXIT.usage, usageText());
         await out(commandHelp(cmd));
         return EXIT.ok;
       }
     }
   } catch (e) {
-    if (e instanceof UsageError) return fail(e.message, EXIT.usage);
-    if (e instanceof CommandError) return fail(e.message, EXIT.problems);
+    if (e instanceof UsageError) return fail(json, e.message, EXIT.usage);
+    if (e instanceof CommandError) return fail(json, e.message, EXIT.problems);
     const error = e instanceof Error ? e : new Error(String(e));
     const dir = await diag
       .reportCrash({
@@ -635,6 +636,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
       })
       .catch(() => undefined);
     return fail(
+      json,
       `unexpected error: ${error.message}${dir ? ` (crash report: ${dir})` : ""}`,
       EXIT.crash,
     );

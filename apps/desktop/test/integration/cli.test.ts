@@ -723,12 +723,14 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
         const r = await as(userData, "apply", dir, file, ...more, "--json");
         expect(r.code, r.stderr).toBe(1);
         expect(json(r)).toEqual({
+          type: "error",
           ok: false,
           problems: [],
           clipErrors: [],
+          error: expect.stringContaining("Settings > Agents"),
           refused: {
             code: `agentAccess.${code}`,
-            message: expect.stringContaining('"Edit Projects"'),
+            message: expect.stringContaining('"Agent Edits"'),
             index: null,
             type: null,
             at: "",
@@ -769,16 +771,19 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
         clipErrors: [],
         refused: {
           code: `agentAccess.${code}`,
-          message: expect.stringContaining('"Export Videos"'),
+          message: expect.stringContaining('"Agent Exports"'),
+          index: null,
+          type: null,
+          at: "",
         },
         error: expect.stringContaining("Settings > Agents"),
       });
     }
     const text = await as(blocked, "export", dir, "--out", out, "--as", "Claude");
     expect(text.code).toBe(1);
-    expect(text.stderr).toContain('"Export Videos"');
-    expect(text.stderr).toContain("No file was written.");
-    const bad = await as(blocked, "export", dir, "--out", out, "--as", " ");
+    expect(text.stderr).toContain('"Agent Exports"');
+    expect(text.stderr).toContain("Nothing was written.");
+    const bad = await as(profile("any", {}), "export", dir, "--out", out, "--as", " ");
     expect(bad.code).toBe(2);
     expect(bad.stderr).toContain("--as must be");
     expect(existsSync(out)).toBe(false);
@@ -790,6 +795,39 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
     expect((await as(allowed, "export", dir, "--out", out, "--as", "Claude")).code).toBe(0);
     expect(existsSync(out)).toBe(true);
   }, 120_000);
+});
+
+describe("KINETIC_USER_DATA, the profile a command reads", () => {
+  it("a relative folder is read, and one that can't be used is a usage error, never a hang", async () => {
+    const profile = join(tmpRoot, "relative-profile");
+    mkdirSync(profile, { recursive: true });
+    const values = { "kinetic.agents.exporting": "blocked" };
+    writeFileSync(join(profile, "settings.json"), JSON.stringify({ version: 2, values }));
+    const at = (dir: string, env = {}) => ({
+      KINETIC_DIAGNOSTICS_DIR: diagDir,
+      KINETIC_USER_DATA: dir,
+      ...env,
+    });
+    const args = ["export", join(fixtures, "ok"), "--out", "x.mp4", "--as", "Claude", "--json"];
+    const npm = { npm_lifecycle_event: "cli", INIT_CWD: profile };
+    for (const env of [at("relative-profile"), at(".", npm)])
+      expect(json(await cliWith(env, ...args)).refused).toMatchObject({
+        code: "agentAccess.blocked",
+      });
+    // a file where the folder should be
+    const file = at(join("relative-profile", "settings.json"));
+    const r = await cliWith(file, ...args);
+    expect(r.code).toBe(2);
+    expect(json(r)).toEqual({
+      ok: false,
+      problems: [],
+      clipErrors: [],
+      error: expect.stringContaining("KINETIC_USER_DATA"),
+    });
+    const text = await cliWith(file, "help");
+    expect(text.code).toBe(2);
+    expect(text.stderr).toContain("KINETIC_USER_DATA");
+  }, 60_000);
 });
 
 describe("the documented commands", () => {

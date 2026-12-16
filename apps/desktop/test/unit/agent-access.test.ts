@@ -67,7 +67,7 @@ describe("the categories", () => {
   });
 
   it.each(AGENT_ACCESS_CATEGORIES)("%s has a command it controls, whose help names it", (c) => {
-    const commands = CLI_COMMANDS.filter((cmd) => cmd.access === c);
+    const commands = CLI_COMMANDS.filter((cmd) => cmd.access?.category === c);
     expect(commands.length).toBeGreaterThan(0);
     for (const cmd of commands) {
       const notes = cmd.notes.join("\n");
@@ -83,8 +83,8 @@ describe("the categories", () => {
 
   it("gate the commands that write for an agent, never one that reads", () => {
     expect(CLI_COMMANDS.flatMap((c) => (c.access ? [[c.name, c.access]] : []))).toEqual([
-      ["export", "exporting"],
-      ["apply", "editing"],
+      ["export", { category: "exporting", onlyWith: "as" }],
+      ["apply", { category: "editing" }],
     ]);
   });
 

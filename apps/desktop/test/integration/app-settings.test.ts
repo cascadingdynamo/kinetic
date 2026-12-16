@@ -1829,6 +1829,54 @@ describe("what agents may do (Settings > Agents, #103)", () => {
   }, 120_000);
 });
 
+describe("a choice whose stored value can't be used", () => {
+  it("shows none chosen, with a reset; the first choice of any kind counts, the default too", async () => {
+    const dir = newProfileDir();
+    const ID = "kinetic.agents.editing";
+    const file = join(dir, "settings.json");
+    const chosen = `(() => {
+      const r = document.querySelector('${row("kinetic.agents.editing")}');
+      const select = r.querySelector('select');
+      return select ? select.value : r.querySelector('[role=radio][aria-checked=true]')?.dataset.value ?? "";
+    })()`;
+    const reset = `!!document.querySelector('${row("kinetic.agents.editing")} [data-reset]')`;
+    const values = () => JSON.parse(readFileSync(file, "utf8")).values as Record<string, unknown>;
+    try {
+      for (const how of ["pick", "reset"]) {
+        writeFileSync(file, JSON.stringify({ version: 2, values: { [ID]: "nonsense" } }));
+        app = await launchApp({ size: [1280, 800], userDataDir: dir });
+        await app.ui(`(window.__kineticTest.openSettings({ settingId: "${ID}" }), 0)`);
+        await until(app, SETTINGS_OPEN);
+        const s = app.win("settings");
+        await until(s, `!!document.querySelector('${row(ID)}')`);
+        expect(await s.ui(chosen)).toBe("");
+        expect(await s.ui(reset)).toBe(true);
+        if (how === "reset")
+          await s.ui(`(document.querySelector('${row(ID)} [data-reset]').click(), 0)`);
+        else
+          await s.ui(`(() => {
+            const r = document.querySelector('${row(ID)}');
+            const select = r.querySelector('select');
+            if (select) {
+              select.value = "allowed";
+              select.dispatchEvent(new Event("change", { bubbles: true }));
+            } else r.querySelector('[data-value=allowed]').click();
+            return 0;
+          })()`);
+        await until(s, `${chosen} === "allowed" && !${reset}`);
+        await app.whenSettled();
+        expect(values()).toEqual({});
+        await app.quit();
+        app = undefined;
+      }
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
+  }, 60_000);
+});
+
 inWindow("the Agents section", () => {
   it.each(SIZES)("fits the window at %i×%i, its choices as segments", async (w, h) => {
     app = await launchApp({ size: [1280, 800] });

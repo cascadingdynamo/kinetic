@@ -1,6 +1,6 @@
 /** Reads the project folder from the app's command line (kept free of Electron for unit tests). */
 import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { findCommand } from "./cli-commands.js";
 
 function isDir(p: string): boolean {
@@ -9,6 +9,26 @@ function isDir(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A path the user gave, absolute. `npm run cli` runs in the repository root, so under it a relative
+    one is taken from where the user ran npm. */
+export function userPath(
+  p: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string {
+  if (isAbsolute(p)) return p;
+  return resolve((env.npm_lifecycle_event === "cli" && env.INIT_CWD) || cwd, p);
+}
+
+/** The profile folder KINETIC_USER_DATA names, absolute (Electron throws on a relative one);
+    undefined when it names none. */
+export function userDataFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd?: string,
+): string | undefined {
+  return env.KINETIC_USER_DATA ? userPath(env.KINETIC_USER_DATA, env, cwd) : undefined;
 }
 
 /**

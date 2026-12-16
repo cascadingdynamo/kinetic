@@ -27,7 +27,7 @@ import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { recorded } from "./undo.js";
-import { useSetting } from "./use-setting.js";
+import { useBad, useSetting } from "./use-setting.js";
 import { inSettings } from "./window-key.js";
 
 export interface ControlProps {
@@ -86,7 +86,9 @@ function ToggleControl({ def, labelId, describedBy }: ControlProps) {
 }
 
 function EnumControl({ def, labelId, describedBy }: ControlProps) {
-  const value = useSetting<string>(def.id);
+  const stored = useSetting<string>(def.id);
+  // a stored value it can't use: none is chosen, so every choice is a change, the default too
+  const value = useBad(def.id) ? undefined : stored;
   const options = (def as EnumSetting).kind.options.map((o) => ({
     value: o.value,
     // a language's own name is shown as is; any other option is a strings key

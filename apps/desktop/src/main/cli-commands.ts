@@ -43,8 +43,10 @@ export interface CliCommand {
   positionals: CliPositional[];
   options: CliOption[];
   /** What the user must let agents do for an agent to run it (Settings > Agents); none for a
-      command that only reads. A test holds its notes to name the setting and the refusals. */
-  access?: AgentAccessCategory;
+      command that only reads. `runCli` enforces it before the command starts. `onlyWith`: the
+      option that says an agent runs it (without: always one). A test holds its notes to name the
+      setting and the refusals. */
+  access?: { category: AgentAccessCategory; onlyWith?: "as" };
   exitCodes: [number, string][];
 }
 
@@ -116,9 +118,9 @@ export const CLI_COMMANDS: CliCommand[] = [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
-      'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Export Videos" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line is `{"type":"error","ok":false,"refused":{"code","message"},"error",...}`.',
+      'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line is `{"type":"error","ok":false,"refused":{"code","message",...},"error",...}`.',
     ],
-    access: "exporting",
+    access: { category: "exporting", onlyWith: "as" },
     positionals: [DIR],
     options: [
       { name: "out", value: "file.mp4", required: true, description: "Where to write the MP4." },
@@ -155,9 +157,9 @@ export const CLI_COMMANDS: CliCommand[] = [
       "`--dry-run` works the change out as the write would (the same checks and refusals) and never changes project.json or takes a snapshot. In a request under way, the read you give it and its refusal are kept as a real write's are (in the request's record in `.kinetic`, under the write lock). The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.",
       'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, the one read when nothing was written, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refusal is `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
-      "Every apply is an agent's, so it follows \"Edit Projects\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
+      "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written; with `--json` that line also has `type` (`error`) and `error` (the message).",
     ],
-    access: "editing",
+    access: { category: "editing" },
     positionals: [
       DIR,
       {

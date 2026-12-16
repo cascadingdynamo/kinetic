@@ -94,7 +94,7 @@ The file is written as `<out>.partial` and renamed when complete. As with render
 
 An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).
 
-An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Export Videos" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line is `{"type":"error","ok":false,"refused":{"code","message"},"error",...}`.
+An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line is `{"type":"error","ok":false,"refused":{"code","message",...},"error",...}`.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -135,7 +135,7 @@ JSON fields, the change (the same shape every agent-facing surface gives): `appl
 
 Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
 
-Every apply is an agent's, so it follows "Edit Projects" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.
+Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written; with `--json` that line also has `type` (`error`) and `error` (the message).
 
 | Argument | Required | Meaning |
 |---|---|---|

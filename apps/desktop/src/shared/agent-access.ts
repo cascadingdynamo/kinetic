@@ -40,6 +40,8 @@ export const AGENT_ACCESS_SETTINGS = Object.fromEntries(
   AGENT_ACCESS_CATEGORIES.map((category) => [
     category,
     defineSetting({
+      // never rename a category: what the user stored is under the old id, so a renamed one would
+      // read as not set, which is Allowed
       id: `kinetic.agents.${category}`,
       section: AGENTS_SECTION,
       scope: "user",
@@ -87,7 +89,7 @@ export function agentAccess(category: AgentAccessCategory, stored: StoredSetting
     return refuse(
       "blocked",
       "unreadable",
-      `${setting} holds a value Kinetic doesn't know. Ask the user to set it again: another choice, then the one they want.`,
+      `${setting} holds a value Kinetic doesn't know. Ask the user to set it again.`,
     );
   switch (value as AgentAccess) {
     case "allowed":

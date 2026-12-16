@@ -42,7 +42,8 @@ export interface SegmentOption<V extends string> {
 export interface SegmentedControlProps<V extends string> {
   label: Text<"aria">;
   options: readonly SegmentOption<V>[];
-  value: V;
+  /** The chosen one; undefined: none (a stored value that can't be used). */
+  value: V | undefined;
   onChange: (value: V) => void;
   className?: string;
   /** The id of the element that names the group (then `label` is not used as its name). */

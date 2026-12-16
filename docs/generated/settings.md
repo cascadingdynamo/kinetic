@@ -47,8 +47,8 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
 |---|---|---|---|---|---|---|---|
-| Edit Projects | `kinetic.agents.editing` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
-| Export Videos | `kinetic.agents.exporting` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
+| Agent Edits | `kinetic.agents.editing` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
+| Agent Exports | `kinetic.agents.exporting` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
 
 ## Output (App tab)
 

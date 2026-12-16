@@ -15,10 +15,10 @@ The shapes below are shared by every agent-facing surface: `kinetic apply` now, 
 
 ## What the user lets agents do
 
-The user sets what agents may do in Settings > Agents, by category: "Edit Projects" (`kinetic apply`) and "Export Videos" (`kinetic export`), each Allowed (the default), Ask First or Blocked. Reading is never refused. Every agent path asks one gate, `agentAccess` in `apps/desktop/src/shared/agent-access.ts`, before it acts; the app's own UI never does ([settings](settings.md#what-agents-may-do-the-agents-section)).
+The user sets what agents may do in Settings > Agents, by category: "Agent Edits" (`kinetic apply`) and "Agent Exports" (`kinetic export`), each Allowed (the default), Ask First or Blocked. Reading is never refused. Every agent path asks one gate, `agentAccess` in `apps/desktop/src/shared/agent-access.ts`, before it acts; the app's own UI never does ([settings](settings.md#what-agents-may-do-the-agents-section)).
 
 - **Say who you are:** give `--as <name>` to `kinetic export` as to `kinetic apply`. `apply` is always an agent's write; `export` is checked only with a name, so one without it counts as the user's own.
-- **Refused, nothing is read or written**, with one of three codes: `agentAccess.ask` (ask the user: they do it themselves or set it to Allowed), `agentAccess.blocked` (tell the user, don't work around it) and `agentAccess.unreadable` (Kinetic can't tell what the user chose: the message says why). There is no option that skips it.
+- **Refused, nothing is read or written**, with one of three codes: `agentAccess.ask` (ask the user: they do it themselves or set it to Allowed; a yes in the chat is not enough), `agentAccess.blocked` (tell the user, don't work around it) and `agentAccess.unreadable` (Kinetic can't tell what the user chose: the message says why). There is no option that skips it.
 - **A dry run is refused too.** Its result is only good for a write that would be refused, and within a request it keeps a record in the project's `.kinetic`. Read the project (`kinetic inspect`) to tell the user what you would change.
 - **A guard rail, not a security boundary.** An agent with a shell can edit the files directly. The refusal says what the user wants; respect it.
 
