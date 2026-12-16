@@ -96,11 +96,40 @@ Each start used the MCP SDK's own client (`@modelcontextprotocol/client` 2.5.0) 
 | cmd, `> file` | right |
 | PowerShell 5.1, `\| Set-Clipboard` | wrong path: the letters are garbled |
 | cmd on code page 437, `\| clip` | wrong path, the same way |
-| PowerShell 5.1, `$x = (...)` and `> file` | not usable JSON, cause not known |
+| PowerShell 5.1, `$x = (...)` and `> file` | not usable JSON (empty, see the next run) |
 
-Writing those letters as `\uXXXX` in the JSON should cure the garbled paths. That is not tested in a package yet.
+The next run settled both the garbled paths and the two unclear rows.
 
-**Not tested here:** Ubuntu 22.04, PowerShell 7, Windows Terminal, the Claude and Codex apps, a real desktop Windows, and edits or exports through the server.
+### Second packaged run, with `find`
+
+`feat/mcp-find` at `ae1ac835`: the newer go-between, `find` as the first real tool, and a block that writes every non-ASCII letter as `\uXXXX`. Plus the three test tools; throwaway commit `721d07c5`. [All jobs passed](https://github.com/cascadingdynamo/kinetic/actions/runs/49797824300), on the same systems and in the same folders. The project was a copy of `examples/hello-short`, so frame times can't be compared with the run above.
+
+| Package | Starts | Connect (ms) | First frame (ms) | First `find` (ms) | All gone (ms) |
+|---|---|---|---|---|---|
+| Windows, usual folder | 20 of 20 | 321 to 412 | 380 to 567 | 163 to 221 | 60 to 680 |
+| Windows, in `Prögrams 日本\Kinetic app` | 3 of 3 | 327 to 392 | 407 to 705 | 165 to 195 | 68 to 70 |
+| `.deb` | 20 of 20 | 241 to 264 | 237 to 6288 | 129 to 136 | 23 to 31 |
+| AppImage, in `Äpps 日本` | 20 of 20 | 539 to 580 | 395 to 432 | 131 to 140 | 42 to 51 |
+
+The 6288 ms was one start; the median was 248 ms.
+
+- **`find`** gave every clip in project.json, the right counts, the project's components and the values of one clip, at every start. The answer fitted on one page, so paging was not tried.
+- **A client that reads 3 s late** got its 3 MB answer whole. **One that stops reading** left nothing behind, and the exit code was 0. That the go-between passes on another code is tested only on the branch, not in a package.
+- **The folder check** passes on Windows with the test corrected. The checks of the first run passed again.
+
+The block in Windows PowerShell 5.1, PowerShell 7.6 and cmd, for a project in `Ünï 日本 proj`:
+
+| Way | Block |
+|---|---|
+| Typed, in all three | right |
+| PowerShell 5.1 and 7, `\| Set-Clipboard`, `\| Set-Content file`, `\| Out-String` | right |
+| cmd, `> file`, and `\| clip` on code page 437 | right |
+| PowerShell 5.1 and 7, `$x = ...` and `$x = (...)` | **empty** |
+| PowerShell 5.1 and 7, `> file` | **empty** (in 5.1 still so 5 s later; in 7 only looked at once) |
+
+So the garbling is gone. The empty rows are not about letters: nothing arrives at all. The likely reason is that PowerShell doesn't wait for a GUI program unless its output goes into a pipe. A guide should give the form with `| Set-Clipboard`.
+
+**Not tested in either run:** Ubuntu 22.04, Windows Terminal, the Claude and Codex apps, a real desktop Windows, and edits or exports through the server.
 
 ## The code that worked
 
