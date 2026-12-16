@@ -46,7 +46,7 @@ Every recommendation here and every item in the list below it is accepted.
    Edits** and **Agent Exports**, both Allowed by default. **Files Outside the Project** comes with
    this server, Ask First by default. The other two come with the first feature that publishes or
    spends, and finer choices when a row covers more than one action.
-2. **An agent can never change these rows.** If Kinetic can't read your choice, it refuses the agent.
+2. **An agent can't change these rows through Kinetic's commands or tools.** If Kinetic can't read your choice, it refuses the agent.
 3. **Reading is never asked about.** An agent can read everything in the folders you name, and your AI
    app sends what it reads to its AI provider.
 4. **In the command line, Ask First always refuses,** trial runs included. There is no one to ask.
@@ -227,8 +227,10 @@ overview: size, frame rate, length, tracks, counts and the first clips. Out: `re
 ```
 
 `detailed` gives every key with its value and **how it moves to the next one**, the component's source
-file, and the props that can be edited. `changed_by_others: true` gives exactly what someone else
-changed and this agent hasn't seen, removed items, tracks, project settings and assets included. It is
+file, and the props that can be edited. `changed_by_others: true` gives, in full, everything that is unseen for this
+chain: what someone else changed, or, on a chain that starts from "nothing seen", every value not shown
+yet. Removed items, tracks, project settings and assets are included. `query`, `track` and the frame
+range narrow it. It is
 the call to make after a conflict, and takes several pages when much changed. A value too long for one
 answer is paged on its own, so every value can be seen.
 
@@ -343,7 +345,8 @@ do on a conflict.
 ### The rule (D4)
 
 **An edit is refused only where it would replace a value that someone else changed since this agent last
-saw it.** A value the agent never saw, and that nobody changed since its first `find`, may be written.
+saw it, or, after an expired id, one it hasn't been shown.** In a session with no expired id, a value the
+agent never saw, and that nobody changed since the server's first `find`, may be written.
 The cost: an agent can replace an older value it never looked at. Undo takes it back. This is the rule
 `kinetic apply` has, with "last saw" made exact for reads that show only part of a project.
 
@@ -380,14 +383,23 @@ the revision it names (the newest 32 are kept). So is one it can't read.
   same id.
 - **A `find` with an expired id works, but its chain starts from "nothing seen":** every value the project
   has counts as unseen until a `find` on that chain shows it. An edit that would replace one is refused
-  with `read.refresh`, which names the values and the `find` that shows them. An edit that only adds
-  something replaces nothing, so it passes.
+  with `read.refresh`, which names the values and the `find` that shows them. An edit that only adds a
+  new clip, track or asset replaces nothing, so it passes. A new key or modifier changes a clip that
+  exists, so that value or clip must have been shown.
+- **Until everything has been shown, an id on such a chain names no state.** After another restart it is
+  expired again, never taken for a good one.
+- **The way out always ends.** Both refusals give one complete `find` call that shows the values in
+  full: a `detailed` one for a single item, else `changed_by_others`, narrowed to the track or frames the
+  edit touches where that covers it. Once its last page is read, the same edit passes, unless someone
+  changed one of its values meanwhile. An edit of the whole project needs the whole project's pages.
 - **Leaving the id out afterwards doesn't help.** Once the server has been given an expired id for a
-  project, every chain started without an id there starts from "nothing seen" too, for as long as the
-  server runs. The same goes for an id whose revision is kept: what changed since that revision is
+  project, every chain started without an id there, **earlier ones included**, counts only what its own
+  finds showed, for as long as the server runs. The same goes for an id whose revision is kept: what changed since that revision is
   unseen for chains started without an id as well.
 - **A new session** is a server that was never given an id it doesn't know. Its first `find` starts
-  fresh, with no extra refusals.
+  fresh, with no extra refusals. An empty id counts as left out. An id this server gave for another of
+  its projects is refused, names that project, and marks nothing as expired. An id from another server
+  can't be told from an old one, so it is treated as one: that costs extra looks, never a change.
 
 **The cost:** after a long break or a restart an agent may have to look again at a value nobody changed,
 because Kinetic can't tell. Nothing about a chain is stored, only the revisions kept today.
@@ -419,8 +431,9 @@ the server; the request id only groups History. So there are never two answers.
   timing. Moving, trimming or splitting it is refused.
 - **More than 256 changed values:** today that counts as the whole project. The server's record has no
   such limit, so each clip can still be cleared by seeing it; only the list in the refusal is cut.
-- **A project replaced by something Kinetic can't compare:** every edit is refused until the next
-  `find`, which starts the record again and says that everything read before is out of date.
+- **A project replaced by something Kinetic can't compare:** every id given before it counts as
+  expired, so the rules above apply: edits are refused until a `find`, and every chain then starts from
+  "nothing seen".
 - **A changed frame rate:** refuses every edit that holds frames until a `find` shows the new rate.
   Every `find` shows it. Clip timings it rewrote stay unseen until shown, which on a big project takes
   several pages of `changed_by_others`.
@@ -488,7 +501,7 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
   changed project or a used id asks again.
 - **Passing an approval on.** For `edit` and `export` the wrapper runs the tool once the answer is Allow
   Once. `setSetting` is different: it refuses Ask First by itself, both for Agent Edits and for a
-  setting whose own level is `ask`, and today nothing can tell it that the user said yes. It gets an
+  setting whose own level is `ask`, and today nothing can tell it that the AI app sent Allow Once. It gets an
   optional approval that only the server's approval code can make, good for one call, one setting and
   one value. It turns Ask First into yes and nothing else: Blocked and unreadable still refuse, and both
   levels are read again at the write. **The command line can't pass one:** it has no option for it, and
@@ -506,7 +519,7 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
 ## 5. Settings (#104)
 
 The server calls the functions `kinetic settings` runs on, so both give the same answers. Each setting
-has its own level: `allowed` is read and written, `ask` is read and only written after you say yes,
+has its own level: `allowed` is read and written, `ask` is read and only written after your AI app sends Allow Once,
 `blocked` is only named.
 
 - `list_settings`: in `query?`, `setting_id?`, `cursor?`. Without `setting_id`, each setting's id, name,
@@ -636,7 +649,7 @@ From the owner's comment on #210. The first six run in `npm run check:fast`.
 
 ## 14. Delivery
 
-After #103 and #104: **Windows input** (T4); **safer writes** that help without MCP; **a reading server**
+**Windows input** (T4) at once; after #103 and #104, **safer writes** that help without MCP; **a reading server**
 with its registry and guards; **writing**, with the rule, `edit`, approval and settings; **seeing and
 exporting**; **measuring and shipping**. The release after brings what D12 names and T3. `edit` never
 ships without the rule and the gate.

@@ -176,14 +176,15 @@ Depends on no other branch: it may start as soon as the owner approves.
   - **a restart:** the agent finds B; the user changes B; the server restarts; the agent finds only A with its old id and edits B: refused. Also when the old id was itself made while B's change was unseen
   - the same restart with the id left out and no old id ever seen: the edit passes (the known gap, named in the test)
   - **an expired id** (its revision gone, or not readable): the agent finds only A with it and edits B: refused with `read.refresh`, whether B changed or not, naming B and the `find` that shows it; after that `find` the same edit passes
-  - **leaving the id out doesn't help:** an edit or a find with an expired id, then a find of A without an id, then an edit of B: refused. The same with a kept revision, for what changed since it, also when the find without an id came first
-  - after an expired id, an edit that only adds a clip passes; one that touches many clips is refused until all of them are shown
-  - **a new session isn't slowed down:** a server never given an unknown id gives no `read.refresh`, and one project's expired id doesn't affect another project
-  - the refusal's own next call works as written: following it once leads to an edit that passes
+  - **leaving the id out doesn't help:** an edit or a find with an expired id, then a find of A without an id, then an edit of B: refused. The same with a kept revision, for what changed since it, also when the find without an id came before the expired or kept one
+  - **a second restart:** an expired id, a find of A, another restart, a find of A with the newest id, an edit of B: refused
+  - after an expired id, an edit that only adds a clip passes, and a new key on a value that wasn't shown is refused; one that touches many clips is refused until all of them are shown
+  - **a new session isn't slowed down:** a server never given an unknown id gives no `read.refresh`, nor does an empty id, or one this server gave for another project; one project's expired id doesn't affect another project
+  - the refusal's own next call works as written: following it once, all its pages included, leads to an edit that passes; for one prop, for 30 clips, for a frame rate change on 500 clips, and for a project setting or an asset nobody changed
   - a change between pages is still unseen
   - a `concise` answer clears timing but not a changed prop; a value cut short isn't cleared, and one paged whole is, with its last part
   - `look`, `check`, `learn`, a dry run and the refusal itself clear nothing: the same edit sent again is refused again
-  - an edit with no id, an unknown one, or one from before a restart is refused with `read.expired` and the `find` to call
+  - an edit with an unknown id, or one from before a restart, is refused with `read.expired` and the `find` to call; one with no id is refused as a missing argument, with a `find` to call, and marks nothing as expired
   - this server's own edits are known, also to another request; another process's with the same agent name aren't
   - a value changed and put back is unseen; so is what Undo took back
   - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
@@ -193,7 +194,7 @@ Depends on no other branch: it may start as soon as the owner approves.
   - `changed_by_others` shows removed clips, tracks, project settings and assets too, and each is cleared once shown
   - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
   - 300 changed values: an edit of an untouched clip passes, and seeing one changed clip clears that clip
-  - a project that can't be compared refuses every edit until a find, whose answer says so
+  - a project that can't be compared refuses every edit until a find; after a find of A only, with the old id or without one, an edit of B is refused with `read.refresh`
   - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
   - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass once `changed_by_others` has shown them, all pages included
 - [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
@@ -212,7 +213,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 ### Task 11: The approval form
 
-**Risk:** High. It is the user's only say over an Ask First action.
+**Risk:** High. It is the only check on an Ask First action made through the server.
 
 **Files:** Create `apps/desktop/src/main/mcp/approval.ts`. Modify `run-tool.ts`, the Settings descriptions in `app-settings.ts`, `docs/guide/settings.md`, `docs/guide/ax.md`. Test: `mcp-approval.test.ts` (unit and integration).
 
@@ -222,7 +223,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [ ] **Step 2: Failing tests, one use** ("approved" here means the AI app sent Allow Once): Allow Once runs once; **the same approved export sent again asks again and writes nothing**, also when both copies arrive together, and after the first one failed; other arguments, a changed project, a changed signature, an expired state and one from before a restart ask again, as a refusal or a new form, never a protocol error.
 - [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form if the SDK shows it one, and else `agentAccess.ask`; no text, log or History entry says that a person approved.
 - [ ] **Step 4:** Implement. Check the signed state in our own code, not through the SDK's hook. The key is made at start and never stored.
-- [ ] **Step 5:** Try it by hand in Claude Code: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
+- [ ] **Step 5:** Try it by hand in Claude Code and in one other client that says it can show a form: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
 - [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
 
 ### Task 12: Files Outside the Project, and `export`
@@ -239,7 +240,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 ### Task 13: `list_settings` and `set_setting`
 
-**Risk:** High. It lets a write through a gate that refuses it today, once, on the user's yes.
+**Risk:** High. It lets a write through a gate that refuses it today, once, on an Allow Once from the AI app.
 
 **Files:** Modify `apps/desktop/src/main/agent-settings.ts`, `cli-settings.ts` (prints the old value), `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/settings.ts`. Test: `agent-settings.test.ts`, `mcp-settings.test.ts`.
 
@@ -330,4 +331,4 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 - [ ] **Step 1:** Write one technique as a `SKILL.md` folder and as a plain index with files.
 - [ ] **Step 2:** Run the same brief without a folder and with each, then one human revision and one agent revision after it (#351). Ask the owner before paid runs.
-- [ ] **Step 3:** Report with the rendered results side by side. The owner chooses the format. If it isn't `SKILL.md`, change `techniques.ts` and the guide.
+- [ ] **Step 3:** Report with the rendered results side by side. The owner chooses the format. If it isn't `SKILL.md`, change `techniques.ts` and the guide. If no folder helped, say so and propose removing the folder reading; nothing more is built on it.
