@@ -26,6 +26,9 @@ export interface RequestLedger {
   last: string;
   /** The values it changed that no one changed since. */
   own: Touched[];
+  /** The revision a step of it was last refused at, since its last write: a `--base` equal to it
+      is a read again, which starts the request over (`cli-apply.ts`). */
+  refusedAt?: string;
 }
 
 const REVISION = /^[0-9a-f]{16}$/;
@@ -63,11 +66,13 @@ export async function readRequest(
     if ((await kindOf(io, p.file)) !== "file") return null;
     const l = parseJsonText(await ioOf(io).readFile(p.file));
     if (!isObj(l) || l.agent !== agent || l.id !== id) return null;
-    const { base, last, own } = l;
+    const { base, last, own, refusedAt } = l;
     if (typeof base !== "string" || !REVISION.test(base)) return null;
     if (typeof last !== "string" || !REVISION.test(last)) return null;
     if (!Array.isArray(own) || !own.every(isTouched)) return null;
-    return { base, last, own };
+    if (refusedAt !== undefined && (typeof refusedAt !== "string" || !REVISION.test(refusedAt)))
+      return null;
+    return { base, last, own, ...(refusedAt === undefined ? {} : { refusedAt }) };
   } catch {
     return null; // a bad name, gone meanwhile or unreadable: none, which only starts over
   }
@@ -86,7 +91,7 @@ export async function recordRequest(
   await ensureLocalFolder(io, p.local);
   await ensurePlainFolder(io, p.requests);
   await ensurePlainFolder(io, p.folder);
-  const body = { agent, id, base: l.base, last: l.last, own: l.own };
+  const body = { agent, id, base: l.base, last: l.last, own: l.own, refusedAt: l.refusedAt };
   await writeTextAtomic(p.file, `${JSON.stringify(body)}\n`, io, { follow: false });
   await prune(p.requests, io).catch(() => {}); // a prune that fails only keeps stale ledgers
 }

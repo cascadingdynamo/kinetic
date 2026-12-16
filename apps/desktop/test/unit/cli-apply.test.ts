@@ -739,16 +739,32 @@ describe("applyCalls with a base (#248)", () => {
       expect(readFileSync(file(), "utf8")).toBe(TEXT);
     });
 
-    it("after the user takes back a step, a read again given as --base goes through", async () => {
+    it("the user taking back a step exactly refuses a step that repeats its --base", async () => {
       const base = await inspect();
       await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
       writeFileSync(file(), TEXT);
+      // an agent that sends its first read on every step: the same --base as the read again
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base });
+      expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+      expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    });
+
+    it("after a refusal, a read again given as --base goes through", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      writeFileSync(file(), TEXT);
+      const refused = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(refused).toMatchObject({ ok: false });
       // the read again is the base's own revision: the agent's read is the file now
       const again = await inspect();
       expect(again).toBe(base);
-      const r = await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base: again });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base: again });
       expect(r).toMatchObject({ ok: true, written: true });
-      expect(textOf()).toBe("One");
+      expect(textOf()).toBe("Two");
+      // the step that passed clears the refusal: a repeat of that base is the ledger's again
+      writeFileSync(file(), TEXT);
+      const repeat = await applyCalls(dir, textTo("Three"), ctx(), {}, undefined, { ...as, base });
+      expect(repeat).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
     });
 
     it("a step tried again after a save at its rename records the revision it wrote", async () => {
@@ -831,16 +847,19 @@ describe("applyCalls with a base (#248)", () => {
       expect(textOf()).toBe("User");
     });
 
-    it("a refused step leaves the ledger as it was", async () => {
+    it("a refused step leaves the ledger as it was, but for the refusal's revision", async () => {
       const base = await inspect();
       await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
       const before = await readRequest(dir, "Claude", "r-1");
-      userEdit((d) => {
+      const text = userEdit((d) => {
         titleOf(d).props.text = "User";
       });
       const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
       expect(r).toMatchObject({ ok: false });
-      expect(await readRequest(dir, "Claude", "r-1")).toEqual(before);
+      expect(await readRequest(dir, "Claude", "r-1")).toEqual({
+        ...before,
+        refusedAt: revisionOf(Buffer.from(text)),
+      });
     });
 
     it("--dry-run in a request refuses as the write would, writing no ledger", async () => {

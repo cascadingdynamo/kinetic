@@ -308,11 +308,22 @@ export async function applyCalls(
       const read = await readRequest(dir, agent, o.request, io);
       from = wrote !== undefined && read?.last === wrote ? from : read;
       ({ step, check: g } = await checkStep(dir, o.request, from, o.base, calls, ctx, w, io));
+      // a refusal is kept in the ledger: a --base equal to its revision then is a read again
+      if (read !== null && g !== null && "refusal" in g && !o.dryRun)
+        await recordRequest(
+          dir,
+          agent,
+          o.request,
+          { ...read, refusedAt: revisionOf(w.bytes) },
+          io,
+        ).catch(() => {}); // lost, a read again is refused once more: the safe direction
     }
     seen = { bytes: w.bytes, ...g };
     return g;
   };
-  // after a write's checks, before its rename: the request's ledger now
+  // after a write's checks, before its rename: the request's ledger now. A rename that then fails
+  // leaves a ledger naming a write that never landed: its values count as changed since, so later
+  // steps are only refused more (the safe direction)
   const recordStep = async (w: { bytes: Buffer; next: Buffer }) => {
     wrote = undefined; // a retry that fails to record has recorded nothing
     const after = writeDocumentOf(w.next);
@@ -415,12 +426,11 @@ interface Step {
 
 /**
  * The check of one step of a request (`--request`), from its ledger (`ledger`, null: none yet):
- * a `--base` other than the ledger's, or one that is the file now (a read again), starts the
- * request over from it; without one the ledger's base is used, its own values left out; with
- * neither it is refused `conflict.baseUnknown` (a lost ledger never lets a later step through
- * unchecked). shortcut: an agent that repeats its first `--base` on every step may write over the
- * user taking its steps back exactly (the file is that base again): a read again and a repeat
- * can't be told apart.
+ * a `--base` other than the ledger's, or the revision its last refusal was at (a read again),
+ * starts the request over from it; otherwise the ledger's base is used, its own values left out,
+ * so a step repeating its first `--base` after the user took its steps back exactly is refused;
+ * with neither a `--base` nor a ledger it is refused `conflict.baseUnknown` (a lost ledger never
+ * lets a later step through unchecked).
  */
 async function checkStep(
   dir: string,
@@ -434,9 +444,10 @@ async function checkStep(
 ): Promise<{ step: Step; check: Awaited<ReturnType<WriteGuard>> }> {
   const fresh = { own: [], last: now.doc, now: now.doc };
   const revision = revisionOf(now.bytes);
-  // a --base that is the file now is a read again (after the user took a step back, the base's
-  // own bytes): start over from it, as a --base other than the ledger's does
-  if (ledger === null || (base !== undefined && (base !== ledger.base || base === revision))) {
+  // a read again after a refusal may be the base's own bytes (the user took the steps back): the
+  // refusal's revision tells it from a repeat of the first --base
+  const again = base !== undefined && (base !== ledger?.base || base === ledger.refusedAt);
+  if (ledger === null || again) {
     if (base === undefined) {
       const refusal = baseUnknownRefusal("", revision, id);
       return { step: { base: revision, ...fresh }, check: { refusal } };
