@@ -1063,7 +1063,12 @@ describe("usage and diagnostics", () => {
     async () => {
       const config = join(tmpRoot, "xdg-config");
       const r = await cliWith(
-        { KINETIC_DIAGNOSTICS_DIR: undefined, XDG_CONFIG_HOME: config },
+        // the default folder, kept off the real profile by XDG_CONFIG_HOME
+        {
+          KINETIC_DIAGNOSTICS_DIR: undefined,
+          KINETIC_USER_DATA: undefined,
+          XDG_CONFIG_HOME: config,
+        },
         "diagnostics",
         "path",
         "--json",
