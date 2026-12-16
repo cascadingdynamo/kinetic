@@ -27,6 +27,10 @@
  * another Kinetic is writing. An abort (`signal`: Ctrl+C in `kinetic apply`) ends the wait,
  * writing nothing.
  *
+ * The settings files have the same lock (`KeyedFile`, #104): a project's `.kinetic/prefs.json` the
+ * project's own, settings.json and machine.json one in the user data folder's `.kinetic`. A save
+ * as the session ends can't wait on the event loop: `withWriteLockSync`.
+ *
  * The lock is between the processes of one computer: two computers writing one project in a
  * shared network folder are not kept apart (pids, boots and clocks are each computer's own).
  *
@@ -39,17 +43,26 @@
  * write: another process may be able to take the lock even if this one cannot.
  */
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { utimes } from "node:fs/promises";
 import { uptime as osUptime } from "node:os";
 import { join } from "node:path";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
-import { ensureLocalFolder, kindOf, LOCAL_DIR } from "./project-local.js";
+import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 
 export const WRITE_LOCK = "write.lock";
 /** How long a write waits for another Kinetic's write before it is refused. */
 export const WAIT_MS = 10_000;
+/** How long a synchronous write waits: Windows gives a session's end only so long. */
+export const SYNC_WAIT_MS = 300;
 /** How often a waiting write looks again. */
 export const POLL_MS = 25;
 /** How old an empty or unreadable lock must be before it counts as left over (as an export's
@@ -378,5 +391,69 @@ export async function withWriteLock<T>(
     stop();
     await beating;
     await release();
+  }
+}
+
+/** True when this process holds the lock at `path` (a write of its own is under way). */
+function heldHere(path: string): boolean {
+  try {
+    return readdirSync(path).some((name) => held.has(name.replace(/\.json$/, "")));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `withWriteLock` for the moment the process is about to end, when nothing async would run: waits
+ * at most `waitMs`, then answers undefined, having run nothing. It never judges another process's
+ * lock left over (the next async write does). While this process's own write holds the lock `fn`
+ * runs at once: that write can't go on until it returns. (Caught between making the lock and
+ * naming itself in it, it looks like another process's: undefined, after the wait.)
+ */
+export function withWriteLockSync<T>(
+  projectDir: string,
+  fn: () => T,
+  waitMs = SYNC_WAIT_MS,
+): { value: T } | undefined {
+  const folder = join(projectDir, LOCAL_DIR);
+  const path = join(folder, WRITE_LOCK);
+  if (!ensureFolderSync(folder)) return undefined;
+  const deadline = performance.now() + waitMs;
+  for (;;) {
+    try {
+      mkdirSync(path);
+      break;
+    } catch {
+      if (heldHere(path)) return { value: fn() };
+      if (performance.now() >= deadline) return undefined;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
+    }
+  }
+  const token = randomBytes(8).toString("hex");
+  const owner = join(path, `${token}.json`);
+  const { pid } = process;
+  try {
+    const body: LockBody = { pid, token };
+    const boot = linuxBootId();
+    const ticks = linuxStartOf(pid);
+    if (boot !== undefined) body.boot = boot;
+    if (ticks !== undefined) body.ticks = ticks;
+    writeFileSync(owner, JSON.stringify(body), { flag: "wx" });
+    // a late rmdir of the holder before can take the empty folder, and another process it after
+    if (readdirSync(path).length !== 1) return undefined;
+    return { value: fn() };
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      unlinkSync(owner);
+    } catch {
+      // never written
+    }
+    try {
+      rmdirSync(path);
+    } catch {
+      // another process's now, or left for the next write to judge
+    }
   }
 }

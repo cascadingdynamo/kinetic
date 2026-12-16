@@ -5,9 +5,14 @@
  * costs only itself and stays in the file until that setting changes. Unknown ids, unknown top-level
  * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
  * and run one at a time. Loading never throws (ADR 0009).
+ *
+ * Another Kinetic process may write the same file (`kinetic settings` beside the app, #104), so a
+ * write holds the write lock (`write-lock.ts`) from a fresh read of the file through its rename,
+ * and puts only its own changes on what it read: neither process ever writes back an old copy.
  */
 import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -18,12 +23,14 @@ import {
   placeAtFree,
   REAL_IO,
   RENAME_RETRY_MS,
+  readSync,
   renameWithRetry,
   writeJsonAtomic,
   writeJsonSync,
   writeNewFile,
   writeTextAtomic,
 } from "./atomic-file.js";
+import { LOCAL_FILE } from "./local-folder.js";
 import {
   APPLIED_FIELD,
   applyPending,
@@ -39,6 +46,7 @@ import {
   stampOf,
   startPending,
 } from "./pending-file.js";
+import { WriteLockFailed, withWriteLock, withWriteLockSync } from "./write-lock.js";
 
 export {
   type FileIo,
@@ -139,6 +147,8 @@ export interface ReadOptions {
   onBackupError?: (path: string, error: unknown) => void;
   /** For the log: what happened to a pending file (`pending-file.ts`). */
   log?: PendingLog;
+  /** Runs before each write, under the write lock: a throw refuses the write (`KeyedFile`). */
+  beforeWrite?: () => Promise<void>;
 }
 
 /** Backup writes still in flight: a load never waits for them (the bytes are in memory). */
@@ -523,9 +533,11 @@ export class KeyedFile {
       that reads the file again (`pending-file.ts`). */
   private lock: PendingLock | undefined;
   private log: PendingLog | undefined;
+  private beforeWrite: (() => Promise<void>) | undefined;
   /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
-  /** Called once the locked file read and the values became its, with the changes on top. */
+  /** Called once values from outside this process are in use: the locked file read (with the
+      changes on top), or another process wrote the file. */
   onReloaded: (() => void) | undefined;
 
   private constructor(
@@ -557,6 +569,7 @@ export class KeyedFile {
     const found = options.backup ? await stampOf(join(dir, name), ioOf(ioPart)) : undefined;
     const r = await KeyedFile.open(dir, name, ioPart, options);
     r.file.log = options.log;
+    r.file.beforeWrite = options.beforeWrite;
     const notices = r.notice ? [r.notice] : [];
     // the app's own files: changes left from a session that ended while the file was locked
     if (!options.backup) return { ...r, notices };
@@ -618,6 +631,72 @@ export class KeyedFile {
     return join(this.dir, this.name);
   }
 
+  /** A project's prefs.json, not one of the app's own files. */
+  private get inProject(): boolean {
+    return LOCAL_FILE === this.name;
+  }
+
+  /** The folder whose `.kinetic` has this file's write lock: the project's for its prefs.json. */
+  private get lockDir(): string {
+    return this.inProject ? dirname(this.dir) : this.dir;
+  }
+
+  /** Runs `job` holding the write lock, so no other Kinetic process writes the file meanwhile.
+      The lock's own dozen small steps don't go through `io`: the slow-disk mode, which is there to
+      slow the read and the write, would make each save of one setting take three times as long. */
+  private async exclusive<T>(job: () => Promise<T>): Promise<T> {
+    try {
+      return await withWriteLock(this.lockDir, job);
+    } catch (e) {
+      // the disk's own error: what the caller reports
+      throw e instanceof WriteLockFailed ? e.cause : e;
+    }
+  }
+
+  /** Takes `bytes` as the content when they hold another: true then. Broken bytes are left to
+      the next write, which puts what this process holds in their place. */
+  private adopt(bytes: Buffer): boolean {
+    let read: KeyedContent | undefined;
+    try {
+      read = parseKeyed(parseJsonText(bytes));
+    } catch {
+      // not JSON
+    }
+    if (read === undefined || isDeepStrictEqual(read, this.content)) return false;
+    this.content = read;
+    return true;
+  }
+
+  /** Takes what another process wrote to the file since it was read; true when it changed. A
+      file that isn't there changes nothing; one that can't be read rejects. */
+  private async takeOutside(): Promise<boolean> {
+    if (this.memoryOnly || this.lock) return false;
+    let bytes: Buffer;
+    try {
+      bytes = await readWithRetry(this.io, this.path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw e;
+    }
+    return this.adopt(bytes);
+  }
+
+  private reloaded(): void {
+    try {
+      this.onReloaded?.();
+    } catch {
+      // listeners must not undo the save
+    }
+  }
+
+  /** Takes another process's changes now, if there are any (`onReloaded` hears of them). Never
+      rejects: a file that can't be read is read again by the next write. */
+  refresh(): Promise<void> {
+    return this.writes.run(async () => {
+      if (await this.takeOutside().catch(() => false)) this.reloaded();
+    });
+  }
+
   /** The content with `record`'s changes on top and its id recorded (applied once only). */
   private withPending(c: KeyedContent, record: PendingRecord): KeyedContent {
     return {
@@ -651,14 +730,7 @@ export class KeyedFile {
           ...this.content,
           values: applyPending(this.content.values, record.changes),
         };
-      this.lock = new PendingLock(
-        this.path,
-        this.io,
-        record,
-        pending.kind === "apply",
-        (bytes) => this.writes.run(() => this.lockFreed(bytes)),
-        () => this.onLateNotice?.(lockedNotice(this.path)),
-      );
+      this.holdBeside(record, pending.kind === "apply");
       return undefined;
     }
     if (pending.kind === "stale") return pending.notice;
@@ -668,8 +740,10 @@ export class KeyedFile {
       try {
         await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
       } catch {
-        // the pending file stays, and the next start tries again
+        // the pending file stays, and takes this session's changes too until a save works: a write
+        // reads the file again first, so the changes must not be in memory alone
         this.content = next;
+        this.holdBeside(pending.record, true);
         return undefined;
       }
       await removePending(this.path, this.io, this.log);
@@ -678,20 +752,33 @@ export class KeyedFile {
     return undefined;
   }
 
+  /** From now on changes go to the pending file, until the watch finds the file free. */
+  private holdBeside(record: PendingRecord, written: boolean): void {
+    this.lock = new PendingLock(
+      this.path,
+      this.io,
+      record,
+      written,
+      () => this.writes.run(() => this.exclusive(() => this.lockFreed()).catch(() => false)),
+      () => this.onLateNotice?.(lockedNotice(this.path)),
+    );
+  }
+
   /** Ends the background reads of a locked file (the app quits); the pending file stays. */
   stop(): void {
     this.lock?.stop();
   }
 
   /**
-   * The locked file read again (in the write queue). Its values with this session's changes on
-   * top are saved, the pending file deleted, and saving goes back to normal; if it was changed
+   * The locked file reads again (in the write queue, under the write lock). Its values with this
+   * session's changes on top are saved, the pending file deleted, and saving goes back to normal; if it was changed
    * elsewhere meanwhile, the changes are set aside instead and its values taken as they are.
    * False to try later.
    */
-  private async lockFreed(bytes: Buffer): Promise<boolean> {
+  private async lockFreed(): Promise<boolean> {
     const lock = this.lock;
     if (!lock) return true;
+    const bytes = await this.io.readFile(this.path);
     let read: KeyedContent | undefined;
     try {
       read = parseKeyed(parseJsonText(bytes));
@@ -722,11 +809,7 @@ export class KeyedFile {
     this.lock = undefined;
     this.content = next;
     if (stale) this.onLateNotice?.(stale);
-    try {
-      this.onReloaded?.();
-    } catch {
-      // listeners must not undo the save
-    }
+    this.reloaded();
     return true;
   }
 
@@ -768,7 +851,10 @@ export class KeyedFile {
 
   /**
    * Writes the file now, synchronously: the values as they are plus every write still waiting
-   * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
+   * (see `writeJsonSync`), on top of what another process wrote meanwhile. While another process
+   * holds the write lock the changes go to the pending file, which the next start puts on top (a
+   * project's prefs have none: false). Nothing is written when no write is waiting or the file is
+   * memory-only.
    * A waiting `update` whose function throws is left out. `later`: writes the caller has queued
    * but not yet given to this file (project-local prefs), applied after the file's own. Never
    * throws. True when everything it holds is on disk (or beside it in the pending file); false
@@ -778,6 +864,19 @@ export class KeyedFile {
     const plans = [...this.pending, ...later];
     if (this.memoryOnly) return !this.unsaved && plans.length === 0;
     if (plans.length === 0) return true;
+    if (this.lock) return this.flushPlans(plans);
+    const done = withWriteLockSync(this.lockDir, () => {
+      const bytes = readSync(this.path);
+      if (bytes) this.adopt(bytes);
+      return this.flushPlans(plans);
+    });
+    if (done) return done.value;
+    if (this.inProject) return false;
+    this.holdBeside(newRecord(undefined), false);
+    return this.flushPlans(plans);
+  }
+
+  private flushPlans(plans: readonly PlannedWrite[]): boolean {
     let values: Record<string, unknown> = { ...this.content.values };
     const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
     for (const plan of plans) {
@@ -818,6 +917,22 @@ export class KeyedFile {
    * one write of what they set and remove together (see `FoldedWrites`).
    */
   private async writePlans(
+    plans: readonly PlannedWrite[],
+    outcomes: FoldOutcome<unknown>[],
+  ): Promise<void> {
+    if (this.memoryOnly) return this.runPlans(plans, outcomes);
+    return this.exclusive(async () => {
+      await this.beforeWrite?.();
+      const outside = await this.takeOutside();
+      try {
+        await this.runPlans(plans, outcomes);
+      } finally {
+        if (outside) this.reloaded();
+      }
+    });
+  }
+
+  private async runPlans(
     plans: readonly PlannedWrite[],
     outcomes: FoldOutcome<unknown>[],
   ): Promise<void> {

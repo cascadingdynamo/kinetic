@@ -188,6 +188,43 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "settings",
+    usage:
+      "settings list | get <id> | set <id> <value> | reset <id> [--project <dir>] [--as <name>] [--json]",
+    summary: "Read and change Kinetic's settings, by the rules for agents.",
+    notes: [
+      "Every setting, its scope, its values and its agent access are in the [settings reference](settings.md). The command can't tell a person from an agent, so the setting's agent access always decides and no option turns it off: `allowed` is read and written; `ask` is read, and a write is refused (`setting.askFirst`) so that the user is asked, who changes it in Settings; `blocked` is neither read nor written (`setting.blocked`), `list` only names it.",
+      "`set` takes text and choices as they are and everything else as JSON (`true`, `1.25`, `null`). `reset` removes the stored value, so the default applies. `--project <dir>` gives the project folder for `project` and `project-local` settings; `list` shows their values only with it. A `project` setting is written as the `setProjectPref` operation, as [apply](#apply) writes: a snapshot first, and one entry in the app's History named for `--as`, which Undo takes back. The other scopes keep no history.",
+      "It is safe while Kinetic is open: a change to a `user` or `machine` setting shows there at once, and neither ever writes over the other's values. A `project-local` one shows once the project is opened again. A setting that needs a restart says so (`restart`).",
+      "JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal is `refused`: `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.",
+    ],
+    positionals: [
+      { name: "action", choices: ["list", "get", "set", "reset"], description: "What to do." },
+      { name: "id", optional: true, description: "The setting's id (for get, set and reset)." },
+      { name: "value", optional: true, description: "The new value (for set)." },
+    ],
+    options: [
+      {
+        name: "project",
+        value: "dir",
+        description: "The project folder, for project and project-local settings.",
+      },
+      {
+        name: "as",
+        value: "name",
+        description:
+          "The agent making the change, shown in the app's History for a project setting (default: kinetic apply).",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "done"],
+      [EXIT.problems, "refused: nothing was written"],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
     name: "diagnostics",
     usage: "diagnostics list | show <id> | path [--json]",
     summary: "Read the local crash reports.",
@@ -302,6 +339,13 @@ export function parseArgs(argv: string[]): ParseResult {
     if (positionals.action !== "show" && positionals.id !== undefined) {
       return fail(`unexpected argument ${positionals.id}`);
     }
+  }
+  if (cmd.name === "settings") {
+    const { action, id, value } = positionals;
+    if (action !== "list" && id === undefined) return fail(`${action} needs a setting <id>`);
+    if (action === "set" && value === undefined) return fail("set needs a <value>");
+    const extra = action === "list" ? id : action === "set" ? undefined : value;
+    if (extra !== undefined) return fail(`unexpected argument ${extra}`);
   }
   return { ok: true, command: cmd.name, positionals, options };
 }

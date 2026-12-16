@@ -8,7 +8,11 @@ import type { z } from "zod";
  */
 export type Scope = "user" | "machine" | "project" | "project-local";
 
-/** How far an agent may change a setting. Declared only: nothing enforces it yet. */
+/**
+ * How far an agent may go with a setting, enforced by `main/agent-settings.ts` (`kinetic settings`,
+ * later the MCP tools): `allowed` is read and written, `ask` is read but only the user changes it,
+ * `blocked` is neither read nor written.
+ */
 export type AgentAccess = "allowed" | "ask" | "blocked";
 
 /** The Settings dialog's tabs. */

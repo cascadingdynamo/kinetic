@@ -25,7 +25,9 @@ if (launch.mode === "window") {
     app.exit(1);
   });
 } else {
-  const diagnostics = startApp();
+  // the same profile as the window app's: `settings` writes the files the app reads
+  const userDataDir = process.env.KINETIC_USER_DATA;
+  const diagnostics = startApp(userDataDir ? { userDataDir } : {});
   // The render host's hidden window closing must not quit the app mid-command.
   app.on("window-all-closed", () => {});
   app.whenReady().then(async () => {

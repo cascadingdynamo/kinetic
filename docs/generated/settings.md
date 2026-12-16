@@ -4,7 +4,7 @@
 
 Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.
 
-Applies: `live` takes effect at once, `restart` from the next launch. Row reset: `none` means its row has no reset button (the language is individual, so the row never offers the default); Reset All and Reset Section still reset it. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.
+Applies: `live` takes effect at once, `restart` from the next launch. Row reset: `none` means its row has no reset button (the language is individual, so the row never offers the default); Reset All and Reset Section still reset it. Agent: an agent may change it and read it (`allowed`), may read it but must ask you to change it (`ask`), or may do neither (`blocked`); `kinetic settings` ([CLI](cli.md#settings)) keeps to it.
 
 ## Appearance (App tab)
 

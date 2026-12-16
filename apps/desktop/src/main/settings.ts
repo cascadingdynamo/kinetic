@@ -285,6 +285,12 @@ export class SettingsService {
     return () => this.noticeListeners.delete(cb);
   }
 
+  /** Takes what another process (`kinetic settings`) wrote to the user and machine files: the
+      listeners hear of each file that changed. */
+  refresh(): Promise<void> {
+    return Promise.all([this.stores.user.refresh(), this.stores.machine.refresh()]).then(() => {});
+  }
+
   /** Resolves once every write asked for so far, in all three files, has ended (written or failed). */
   whenWritten(): Promise<void> {
     return Promise.all([
