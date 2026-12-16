@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -376,15 +377,73 @@ describe("the file an export may write", () => {
     },
   );
 
-  it("knows its own again when its second name was left behind", async () => {
-    host.exportMp4.mockImplementationOnce(async (_project, out) => {
-      writeFileSync(out, VIDEO);
-      linkSync(out, `${out}.partial`);
-      return { problems: [], clipErrors: [] };
+  describe("with its second name left behind", () => {
+    const EDIT = "AN EDIT, as".padEnd(VIDEO.length).slice(0, VIDEO.length);
+    let file: string;
+    /** Runs while the render window starts. */
+    let starting = () => {};
+    beforeEach(async () => {
+      file = join(project, "a.mp4");
+      starting = () => {};
+      its = powersOf(
+        [project],
+        async () => {
+          starting();
+          return host;
+        },
+        seen,
+      );
+      host.exportMp4.mockImplementationOnce(async (_project, out) => {
+        writeFileSync(out, VIDEO);
+        // whole seconds, so it can be put back to the nanosecond
+        utimesSync(out, 1_700_000_000, 1_700_000_000);
+        linkSync(out, `${out}.partial`);
+        return { problems: [], clipErrors: [] };
+      });
+      await save("a.mp4");
     });
-    await save("a.mp4");
-    expect(await save("a.mp4", { overwrite: true })).toEqual(SAVED);
-    expect(partials()).toEqual([]);
+
+    it("is known as its own again", async () => {
+      expect(await save("a.mp4", { overwrite: true })).toEqual(SAVED);
+      expect(partials()).toEqual([]);
+    });
+
+    const edits: [string, () => void][] = [
+      ["an edit", () => writeFileSync(file, EDIT)],
+      [
+        "an edit with its time put back",
+        () => {
+          writeFileSync(file, EDIT);
+          utimesSync(file, 1_700_000_000, 1_700_000_000);
+        },
+      ],
+      [
+        "another file under both names",
+        () => {
+          rmSync(file);
+          rmSync(`${file}.partial`);
+          writeFileSync(file, EDIT);
+          linkSync(file, `${file}.partial`);
+        },
+      ],
+    ];
+    it.each(edits)("keeps %s made while the render window starts", async (_, edit) => {
+      starting = edit;
+      expect(await save("a.mp4", { overwrite: true })).toMatchObject({ code: "export.notYours" });
+      expect(read("a.mp4")).toBe(EDIT);
+    });
+
+    it.each(edits)("keeps %s made while the setting is read", async (_, edit) => {
+      let reads = 0;
+      const allowed = async () => {
+        if (++reads === 1) edit();
+        return null;
+      };
+      expect(await save("a.mp4", { overwrite: true }, { allowed })).toMatchObject({
+        code: "export.notYours",
+      });
+      expect(read("a.mp4")).toBe(EDIT);
+    });
   });
 
   it("never replaces a file made after the last look", async () => {

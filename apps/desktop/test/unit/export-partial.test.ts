@@ -613,6 +613,21 @@ describe("finish with a look right before the video gets its name", () => {
     expect(files()).toEqual(["video.mp4"]);
   });
 
+  it("a rename that reports failure but gave the video its name leaves it unmarked", async () => {
+    const c = await claimWith({
+      rename: async (from, to) => {
+        if (to !== out) return rename(from, to);
+        linkSync(from, to);
+        throw Object.assign(new Error("lost"), { code: "EIO" });
+      },
+      beforeRename: async () => "replace",
+    });
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
+    await c.discard();
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
   it("what a kill between the two names leaves goes with the next export, the video stays", async () => {
     writeFileSync(out, video);
     linkSync(out, partial);

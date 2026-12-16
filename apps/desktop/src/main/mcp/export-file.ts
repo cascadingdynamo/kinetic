@@ -7,6 +7,7 @@ import type { BigIntStats } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { isRefusal, type Refusal } from "@kinetic/project";
+import { dropSecondName } from "../export-partial.js";
 import { cut } from "./items.js";
 import { confine } from "./projects.js";
 
@@ -26,6 +27,15 @@ const unchanged = (a: BigIntStats, b: BigIntStats) =>
 export async function noteMade(made: Made, file: string): Promise<void> {
   const now = await statsOf(file);
   if (now) made.set(file, now);
+}
+
+/** Drops a second name left beside this server's own video, and notes the video's new changed time.
+    Only while nothing else about it changed: an edit made meanwhile stays the user's. */
+export async function dropOwnSecondName(made: Made, file: string): Promise<void> {
+  const [was, before] = [made.get(file), await statsOf(file)];
+  if (!was || !before || !unchanged(was, before) || !(await dropSecondName(file))) return;
+  const now = await statsOf(file);
+  if (now && unchanged({ ...was, ctimeNs: now.ctimeNs } as BigIntStats, now)) made.set(file, now);
 }
 
 /** Names that are a device in every folder of Windows, whatever follows the first dot. */

@@ -8,11 +8,10 @@ import { projectLength } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
 import { type ApplyResult, applyCalls, readCalls } from "../cli-apply.js";
-import { dropSecondName } from "../export-partial.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { RenderHost } from "../render-host.js";
 import type { Turn } from "./edit-queue.js";
-import { exportFile, failureOf, type Made, noteMade } from "./export-file.js";
+import { dropOwnSecondName, exportFile, failureOf, type Made, noteMade } from "./export-file.js";
 import { resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Asked, Powers } from "./tool.js";
@@ -105,8 +104,7 @@ export function powersOf(
       const host = await renderHost();
       const { loaded, file } = first;
       try {
-        // dropping it changes the video's times: without a new note it would be nobody's own
-        if (first.as === "replace" && (await dropSecondName(file))) await noteMade(made, file);
+        if (first.as === "replace") await dropOwnSecondName(made, file);
         const r = await host.exportMp4(loaded, file, onProgress, signal, async () => {
           const last = await look();
           if (isRefusal(last)) throw new NotAllowed(last);
