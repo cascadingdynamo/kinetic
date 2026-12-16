@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_ACCESS_SETTINGS, AGENTS_SECTION } from "../agent-access.js";
 import { languageOptions } from "../strings/languages.js";
 import { TIME_FORMAT_ID, type TIME_FORMATS } from "../time-format.js";
 import { defineSetting, isKind, type SettingOfKind } from "./define.js";
@@ -11,6 +12,7 @@ export const CORE_SECTIONS: SectionDef[] = [
   { id: "codeEditor", title: "settings.section.codeEditor", tab: "app", order: 25 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
   { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
+  { id: AGENTS_SECTION, title: "settings.section.agents", tab: "app", order: 37 },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },
   { id: "snapshots", title: "settings.section.snapshots", tab: "project", order: 20 },
@@ -310,6 +312,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     agent: "allowed",
     since: SINCE,
   }),
+  ...Object.values(AGENT_ACCESS_SETTINGS),
 ];
 
 /** A core setting by id, narrowed to its kind; throws if there is none of that kind. */

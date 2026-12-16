@@ -27,7 +27,7 @@
 import { type EntryStep, historyClock, type LaterOwn } from "../history.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
-import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
+import { getValue, isBad, listSettings, resetValue, setValue, storedValue } from "./registry.js";
 
 /** The name of the value Settings' undo reads at `path` (a Video value's row name), if any. */
 export function undoFactNameAt(path: readonly string[]): string | undefined {
@@ -59,8 +59,9 @@ export function registerUndoFact(id: string, fact: UndoFact): () => void {
 /** Value `id`'s fact, when it is one (not a registry setting). */
 export const undoFactOf = (id: string): UndoFact | undefined => facts.get(id);
 
-/** What a setting held: its stored value, or undefined for nothing stored (the default). */
-export type SettingSnap = { value: unknown } | undefined;
+/** What a setting held: its stored value, or undefined for nothing stored (the default). `bad`: it
+    couldn't use what was stored, and `value` is the default in use. */
+export type SettingSnap = { value: unknown; bad?: true } | undefined;
 
 export interface SettingChange {
   id: string;
@@ -110,7 +111,10 @@ export interface SettingStore {
 }
 
 const REGISTRY: SettingStore = {
-  snap: (id) => (storedValue(id) === undefined ? undefined : { value: getValue(id) }),
+  snap: (id) =>
+    storedValue(id) === undefined
+      ? undefined
+      : { value: getValue(id), ...(isBad(id) ? { bad: true } : {}) },
   set: (id, v) => setValue(id, v),
   reset: (id) => resetValue(id),
 };
@@ -158,6 +162,11 @@ export function snapOf(id: string): SettingSnap {
 }
 
 const same = (a: SettingSnap, b: SettingSnap): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether writing `before` back takes `c` back: not when nothing changed, nor when the setting
+    held a value it can't use (no write stores that, and the default in its place would be a choice
+    nobody made). */
+const undoable = (c: SettingChange): boolean => !same(c.before, c.after) && !c.before?.bad;
 
 /** Uses `s` to read and write; returns the way back to the registry. */
 export function setSettingStore(s: SettingStore): () => void {
@@ -237,7 +246,7 @@ export async function recordAction<T>(
       const now = put.get(id);
       return { id, before: b, after: same(b, now) ? snapOf(id) : now };
     })
-    .filter((c) => !same(c.before, c.after));
+    .filter((c) => (o.undo ? !same(c.before, c.after) : undoable(c)));
   if (changes.length > 0) {
     const entry = record(changes, order, {
       ...(o.undo ? { undo: o.undo } : {}),
@@ -290,7 +299,10 @@ function handOn(
   }
   // a landed entry whose change now ends where it starts changes nothing
   const kept = done
-    .map((e) => ({ e, changes: e.changes.filter((c) => !same(c.before, c.after)) }))
+    .map((e) => ({
+      e,
+      changes: e.changes.filter(e.undo ? (c) => !same(c.before, c.after) : undoable),
+    }))
     .filter(({ e, changes }) => changes.length > 0 || e.undo !== undefined);
   if (
     kept.length !== done.length ||

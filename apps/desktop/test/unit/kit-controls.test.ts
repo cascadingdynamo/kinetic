@@ -452,7 +452,7 @@ describe("SegmentedControl", () => {
     },
     { value: "seconds" as const, title: u("Seconds") },
   ];
-  const segmented = (value: Unit) =>
+  const segmented = (value: Unit | undefined) =>
     renderToStaticMarkup(
       h(SegmentedControl<Unit>, { label: u("Show time as"), options, value, onChange: () => {} }),
     );
@@ -463,6 +463,18 @@ describe("SegmentedControl", () => {
     expect(html.match(/role="radio"/g)).toHaveLength(3);
     expect(html).toMatch(/role="radio" aria-checked="true" tabindex="0"[^>]*>Seconds/);
     expect(html).toMatch(/role="radio" aria-checked="false" tabindex="-1"[^>]*>Frames/);
+  });
+
+  it("with no value (a stored one that can't be used) none is chosen, and Tab still reaches it", () => {
+    const html = segmented(undefined);
+    expect(html).not.toContain('aria-checked="true"');
+    expect(html).toMatch(/aria-checked="false" tabindex="0"[^>]*>Frames/);
+    // the narrow form: an empty entry that can't be chosen, so any choice is a change
+    const select = renderToStaticMarkup(
+      h(SegmentSelect<Unit>, { label: u("Unit"), options, value: undefined, onChange: () => {} }),
+    );
+    expect(select).toContain('<option value="" disabled="" selected=""></option>');
+    expect(select.match(/selected=""/g)).toHaveLength(1);
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {

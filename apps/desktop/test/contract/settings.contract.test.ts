@@ -161,6 +161,12 @@ describe("api.registerSetting", () => {
     off();
   });
 
+  it("throws for the Agents section: its rows are what Kinetic checks, and nothing else", () => {
+    const { api, off } = extApi();
+    expect(() => api.registerSetting(size({ section: "agents" }))).toThrow(/section/);
+    off();
+  });
+
   it("throws when its section is neither its own nor one of Kinetic's", () => {
     const { api, off } = extApi();
     expect(() => api.registerSetting(size({ section: "other.look" }))).toThrow();

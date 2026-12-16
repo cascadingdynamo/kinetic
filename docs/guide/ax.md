@@ -13,6 +13,15 @@ The shapes below are shared by every agent-facing surface: `kinetic apply` and `
 - **ChangeResult** (`packages/project/src/change-result.ts`): `{ applied, changed, created, verify, warnings }` for every successful edit. `changed` and `created` are `{ id, name }` (so an agent learns the ids Kinetic made up), `warnings` are the validation warnings the change added.
 - **ChangeBy** (`apps/desktop/src/shared/change-by.ts`): who made a change. An agent is `agent:<name>`, never one "ai": the History names it. Agents' changes are on the others track; `kinetic apply --as <name>` writes as that agent (default `kinetic apply`), and a batch's `label` names the change. A command an agent runs in the app (the MCP tools, later) goes through `runCommand(id, { by: "agent:<name>" })` in `apps/desktop/src/ui/commands/registry.ts`, so its synchronous part never counts as the user's: an extension's command it runs edits on the others track there. After the run's first `await` the agent is no longer visible, and an edit is judged by the owner's open runs and the last press (ADR 0007, Task 30C). A write is named only when it went from exactly the bytes the app knew: two `kinetic apply` writes that land before the app's watcher reports either both show as outside edits (the safe direction).
 
+## What the user lets agents do
+
+The user sets what agents may do in Settings > Agents, by category: "Agent Edits" (`kinetic apply`, and `kinetic settings set` or `reset` of a project setting) and "Agent Exports" (`kinetic export`), each Allowed (the default), Ask First or Blocked. Reading is never refused. A refused command prints one JSON shape, whatever refuses it ([apply](../generated/cli.md#apply)). Every agent path asks one gate, `agentAccess` in `apps/desktop/src/shared/agent-access.ts`, before it acts; the app's own UI never does ([settings](settings.md#what-agents-may-do-the-agents-section)).
+
+- **Say who you are:** give `--as <name>` to `kinetic export` as to `kinetic apply`. `apply` is always an agent's write; `export` is checked only with a name, so one without it counts as the user's own.
+- **Refused, nothing is read or written**, with one of three codes: `agentAccess.ask` (ask the user: they do it themselves or set it to Allowed; a yes in the chat is not enough), `agentAccess.blocked` (tell the user, don't work around it) and `agentAccess.unreadable` (Kinetic can't tell what the user chose: the message says why; when another program only holds the file for now, the fix is to try again). There is no option that skips it.
+- **A dry run is refused too.** Its result is only good for a write that would be refused, and within a request it keeps a record in the project's `.kinetic`. Read the project (`kinetic inspect`) to tell the user what you would change.
+- **A guard rail, not a security boundary.** An agent with a shell can edit the files directly. The refusal says what the user wants; respect it.
+
 ## Writing while others edit
 
 You, the user and other agents can change one project at the same time. For each request:

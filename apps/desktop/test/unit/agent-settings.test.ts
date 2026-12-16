@@ -397,19 +397,23 @@ describe("the command's text and JSON (cli-settings.ts)", () => {
 
   it("list, get, set, reset and a refusal, in both forms", async () => {
     const list = await runSettings({ action: "list" }, o);
-    expect(list.json.settings).toHaveLength(o.settings.length);
+    expect(list.ok && list.json.settings).toHaveLength(o.settings.length);
     expect(list.text).toContain(`${EDITOR} = (closed to agents)`);
     const set = await runSettings({ action: "set", id: UI_SCALE, value: "1.25" }, o);
-    expect(set.json).toMatchObject({ setting: { value: 1.25 }, written: true, restart: false });
+    expect(set).toMatchObject({
+      json: { setting: { value: 1.25 }, written: true, restart: false },
+    });
     expect(set.text).toContain(`${UI_SCALE} = 1.25`);
     const get = await runSettings({ action: "get", id: UI_SCALE }, o);
-    expect(get.json).toMatchObject({ setting: { value: 1.25, stored: true } });
+    expect(get).toMatchObject({ json: { setting: { value: 1.25, stored: true } } });
     const pref = await runSettings({ action: "set", id: PROJECT.id, value: "4" }, o);
-    expect(pref.json).toMatchObject({ snapshot: { path: expect.stringContaining(".kinetic/") } });
+    expect(pref).toMatchObject({
+      json: { snapshot: { path: expect.stringContaining(".kinetic/") } },
+    });
     const reset = await runSettings({ action: "reset", id: UI_SCALE }, o);
     expect(reset.text).toContain("(default)");
     const no = await runSettings({ action: "set", id: UI_SCALE, value: "big" }, o);
-    expect(no).toMatchObject({ ok: false, json: { refused: { code: "setting.badValue" } } });
+    expect(no).toMatchObject({ ok: false, refusal: { code: "setting.badValue" } });
     expect(no.text).toMatch(/Refused \(setting\.badValue\).*Accepted: .*Fix: /s);
   });
 });

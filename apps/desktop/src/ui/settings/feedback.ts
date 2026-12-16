@@ -22,7 +22,7 @@ import { useStore } from "../store.js";
 import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { SettingDeclined } from "./guards.js";
 import {
-  isChanged,
+  canReset,
   lastWriterOf,
   listSettings,
   resetValue,
@@ -199,7 +199,7 @@ export async function resetSayLater(
   name?: string,
 ): Promise<{ count: number; say: () => void }> {
   const back = carryWindow();
-  const changed = defs.filter((d) => isChanged(d.id));
+  const changed = defs.filter((d) => canReset(d.id));
   const failed: [AnySettingDef, unknown][] = [];
   let count = 0;
   let entry: SettingsUndoEntry | undefined;
@@ -217,8 +217,11 @@ export async function resetSayLater(
     back(() => {
       for (const [def, e] of failed) reportSaveFailed(def, e);
       const mine = entry;
-      if (count > 0 && mine)
+      if (count === 0) return;
+      // no entry: only values that couldn't be used were reset, and there is nothing to go back to
+      if (mine)
         footer()?.({ kind: "reset", text, undo: () => undoAndSay(() => undoSettingEntry(mine)) });
+      else footer()?.({ kind: "done", tone: "info", text });
     });
   return { count, say };
 }

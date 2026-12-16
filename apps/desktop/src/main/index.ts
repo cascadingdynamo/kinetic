@@ -6,7 +6,7 @@
  * ready; startApp() sets the app identity and starts diagnostics, also before ready.
  */
 import { app } from "electron";
-import { runCli } from "./cli.js";
+import { runCli, usageFailure } from "./cli.js";
 import { parseLaunch, testHooksEnabled, userArgs } from "./launch-args.js";
 import "./render-host.js";
 import { startApp } from "./start.js";
@@ -25,9 +25,17 @@ if (launch.mode === "window") {
     app.exit(1);
   });
 } else {
-  // the same profile as the window app's: `settings` writes the files the app reads
-  const userDataDir = process.env.KINETIC_USER_DATA;
-  const diagnostics = startApp(userDataDir ? { userDataDir } : {});
+  let diagnostics: ReturnType<typeof startApp> | undefined;
+  try {
+    diagnostics = startApp();
+  } catch (e) {
+    // nothing handles a throw this early: Electron would show a box and never exit
+    void usageFailure(args, (e as Error).message).then((code) => app.exit(code));
+  }
+  if (diagnostics) runCommand(diagnostics);
+}
+
+function runCommand(diagnostics: ReturnType<typeof startApp>): void {
   // The render host's hidden window closing must not quit the app mid-command.
   app.on("window-all-closed", () => {});
   app.whenReady().then(async () => {

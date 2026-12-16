@@ -5,7 +5,8 @@
  *
  * Who calls can't be told from an agent, so each setting's own level (`agentAccessOf`) always
  * decides and nothing turns it off: `allowed` is read and written; `ask` is read, and a write is
- * refused so that the user is asked; `blocked` is neither read nor written, only named.
+ * refused so that the user is asked; `blocked` is neither read nor written, only named. A write of a
+ * project setting changes project.json, so Agent Edits (shared/agent-access.ts) must allow it too.
  *
  * A value is checked by the setting's own schema and scope (`checkScopedWrite`) and stored where
  * the app stores it, safe beside a running app: settings.json and machine.json through `KeyedFile`,
@@ -17,10 +18,12 @@
 import { join } from "node:path";
 import { closest, createOperationContext, parseProjectText, type Refusal } from "@kinetic/project";
 import { z } from "zod";
+import { agentAccess } from "../shared/agent-access.js";
 import { CORE_SECTIONS } from "../shared/settings/core.js";
 import { agentAccessOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../shared/settings/types.js";
 import { en } from "../shared/strings/index.js";
+import { storedUserSettings } from "./agent-access.js";
 import { type ApplyResult, applyCalls } from "./cli-apply.js";
 import { type FileIo, ioOf, KeyedFile, reasonOf } from "./keyed-file.js";
 import { PENDING_SUFFIX } from "./pending-file.js";
@@ -438,6 +441,11 @@ async function write(
   const access = agentAccessOf(def);
   if (access === "blocked") return blocked(def);
   if (access !== "allowed") return askFirst(def);
+  // a project setting is kept in project.json: writing it is an edit of the project
+  if (def.scope === "project") {
+    const editing = agentAccess("editing", await storedUserSettings(o.userDataDir, ioOf(o.io)));
+    if (editing.access !== "allowed") return refuse(editing.refusal);
+  }
   const bad = change && badValue(def, change.value, o);
   if (bad) return bad;
   const store = await open(def, o);
