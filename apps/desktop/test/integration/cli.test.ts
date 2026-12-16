@@ -812,10 +812,16 @@ describe("KINETIC_USER_DATA, the profile a command reads", () => {
     });
     const args = ["export", join(fixtures, "ok"), "--out", "x.mp4", "--as", "Claude", "--json"];
     const npm = { npm_lifecycle_event: "cli", INIT_CWD: profile };
-    for (const env of [at("relative-profile"), at(".", npm)])
-      expect(json(await cliWith(env, ...args)).refused).toMatchObject({
+    for (const [from, env] of [
+      ["the current folder", at("relative-profile")],
+      ["the folder npm run cli was typed in", at(".", npm)],
+    ] as const) {
+      const run = await cliWith(env, ...args);
+      expect(run.code, `relative to ${from}: ${run.stdout}${run.stderr}`).toBe(1);
+      expect(json(run).refused, `relative to ${from}`).toMatchObject({
         code: "agentAccess.blocked",
       });
+    }
     // a file where the folder should be
     const file = at(join("relative-profile", "settings.json"));
     const r = await cliWith(file, ...args);
