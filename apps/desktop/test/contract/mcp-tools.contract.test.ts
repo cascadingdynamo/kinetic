@@ -3,9 +3,10 @@
  * budget (guard 3), and each of its refusals has a code, a cause and what to do (guard 5). Both run
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,6 +24,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "item.ambiguous": { item: "Panel" },
     "item.notFound": { item: "Title 13x" },
     "find.badRange": { from_frame: 9, to_frame: 3 },
+    "find.leftOut": { item: "titles-1", track: "captions" },
     "find.clipsOnly": { kind: "track", from_frame: 3 },
     "find.cursorGone": { cursor: "cur_nope" },
     "find.cursorElse": { cursor: "<cursor>", kind: "track" },
@@ -101,6 +103,28 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     expect(text).toContain('There is no argument "nonsense"');
     expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
   });
+});
+
+/** Refusals of the server itself, which no tool can bring about: mcp-run-tool.test.ts and
+    mcp-projects.test.ts have them. */
+const OF_THE_SERVER =
+  /^(arguments|call|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$/;
+
+it("every refusal in the code is listed above", () => {
+  const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
+    f.endsWith(".ts"),
+  );
+  const codes = files.flatMap((file) =>
+    [...readFileSync(join(dir, file), "utf8").matchAll(/\bcode: "([\w-]+\.[\w-]+)"/g)].map(
+      (m) => m[1] as string,
+    ),
+  );
+  expect(codes.length).toBeGreaterThan(10);
+  const listed = Object.values(REFUSALS).flatMap((r) => Object.keys(r));
+  const own = [...new Set(codes)].filter((c) => !OF_THE_SERVER.test(c));
+  expect(own.filter((c) => !listed.includes(c))).toEqual([]);
+  expect(listed.filter((c) => !own.includes(c))).toEqual([]);
 });
 
 it("the clip the eval task asks for can be found, and the check knows a wrong answer", async () => {
