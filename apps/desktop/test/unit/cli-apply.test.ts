@@ -814,6 +814,23 @@ describe("applyCalls with a base (#248)", () => {
       expect(textOf()).toBe("One");
     });
 
+    it("a value the user changed stays not the request's own after a step elsewhere", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      // a step on another value passes; the ledger keeps text out of its own (`nextOwn`)
+      const color = await applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, as);
+      expect(color).toMatchObject({ ok: true, written: true });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.changedSince", conflicts: [{ path: ["props", "text"] }] },
+      });
+      expect(textOf()).toBe("User");
+    });
+
     it("a refused step leaves the ledger as it was", async () => {
       const base = await inspect();
       await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
