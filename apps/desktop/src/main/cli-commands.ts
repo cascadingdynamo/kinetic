@@ -144,6 +144,46 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "contact-sheet",
+    usage:
+      "contact-sheet <dir> --out <file.png> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>] [--changes] [--crop <x,y,width,height>] [--safe-zone <app>] [--json]",
+    summary: "Put several frames into one PNG, each under its frame number and time.",
+    notes: [
+      "The same picture as the MCP server's `look` tool gives an agent: at most 16 frames, drawn as render-frame draws them. Without `--frames`, `--every` or `--changes` they are spread evenly over the range, which is the whole video without `--from` and `--to`. `--changes` shows, for each cut and key in the range, the frame before it, its own and the one after. Choose the frames in one way. A range can have more than fit: the output says where to go on.",
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project, a crop outside the frame or a project that can't be drawn is refused (exit 1), and nothing is written. What `--safe-zone` finds is advice and never changes the exit code.",
+      "JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).",
+    ],
+    positionals: [DIR],
+    options: [
+      { name: "out", value: "file.png", required: true, description: "Where to write the PNG." },
+      { name: "frames", value: "n,n,...", description: "These frames, at most 16." },
+      { name: "from", value: "n", description: "The range's first frame." },
+      { name: "to", value: "n", description: "The range's last frame, included." },
+      { name: "every", value: "n", description: "Every n-th frame of the range." },
+      { name: "changes", description: "The frames around each cut and key of the range." },
+      {
+        name: "crop",
+        value: "x,y,width,height",
+        description: "Show only this part of each frame, in pixels of the frame.",
+      },
+      {
+        name: "safe-zone",
+        value: "app",
+        description: "Also say which clips this app would cover: tiktok, shorts or reels.",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "written, no errors"],
+      [
+        EXIT.problems,
+        "the project has errors or a clip failed (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't)",
+      ],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
     name: "export",
     usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
     summary: "Export the whole project as an MP4 (H.264).",

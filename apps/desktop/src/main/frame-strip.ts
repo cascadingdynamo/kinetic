@@ -1,0 +1,190 @@
+/**
+ * The picture that `look` and `kinetic contact-sheet` give: frames side by side, each under its
+ * number and time. Which frames a change shows on, where each cell goes, and where a clip is in the
+ * frame. Pure: the render window draws it (`RenderHost.strip`).
+ */
+import {
+  type Bounds,
+  isKeyframed,
+  resolveFrame,
+  type Transform,
+  transformMatrix,
+  transformPoint,
+} from "@kinetic/engine";
+import {
+  aspectLabel,
+  BUILTIN_APPS,
+  BUILTIN_SETS,
+  DEVICES,
+  type Project,
+  screensOf,
+  shownSet,
+  worstOverViewers,
+} from "@kinetic/project";
+import type { StripPicture } from "../worker/protocol.js";
+
+/** How large a picture may be and how its cells are placed. */
+export interface StripLook {
+  /** The longest side, in pixels. */
+  edge: number;
+  /** The most squares of 28 × 28 pixels: how Claude counts a picture, each about a token. */
+  patches: number;
+  /** `grid`: as many columns as give the largest cells. `line`: all in one row (a column for frames
+      that aren't taller than wide). */
+  layout: "grid" | "line";
+}
+/** The one place for both. Every Claude model takes this size as it is; a larger one is made smaller
+    for some, labels too. shortcut: chosen from the documentation, until trial T2 has been run
+    (evals/mcp/picture-trial.ts). */
+export const STRIP: StripLook = { edge: 1568, patches: 1568, layout: "grid" };
+/** The most frames in one picture. */
+export const MAX_CELLS = 16;
+
+const PATCH = 28;
+/** The room above a cell for its label, and around it. */
+const LABEL = 28;
+const GAP = 8;
+/** What a label needs: a narrower cell gets this much room. */
+const LABEL_WIDTH = 150;
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Where `count` cells showing `shown` (a frame, or the part of it) go. Never larger than life. */
+export function layoutOf(
+  count: number,
+  shown: { width: number; height: number },
+  { edge, patches, layout }: StripLook = STRIP,
+): { width: number; height: number; scale: number; cells: Box[] } {
+  const at = (columns: number, scale: number) => {
+    const width = Math.max(1, Math.round(shown.width * scale));
+    const height = Math.max(1, Math.round(shown.height * scale));
+    const slot = Math.max(width, Math.min(LABEL_WIDTH, Math.floor(edge / columns) - 2 * GAP));
+    return {
+      width: columns * (slot + GAP) + GAP,
+      height: Math.ceil(count / columns) * (LABEL + height + GAP) + GAP,
+      scale,
+      cells: Array.from({ length: count }, (_, i) => ({
+        x: GAP + (i % columns) * (slot + GAP),
+        y: GAP + LABEL + Math.floor(i / columns) * (LABEL + height + GAP),
+        width,
+        height,
+      })),
+    };
+  };
+  const fits = (p: { width: number; height: number }) =>
+    Math.max(p.width, p.height) <= edge &&
+    Math.ceil(p.width / PATCH) * Math.ceil(p.height / PATCH) <= patches;
+  const line = shown.height > shown.width ? count : 1;
+  // the widest first: of two with cells as large, the one with fewer rows
+  const columns = layout === "line" ? [line] : Array.from({ length: count }, (_, i) => count - i);
+  const all = columns.map((n) => {
+    let placed = at(n, 1);
+    while (!fits(placed) && placed.scale > 0.001) placed = at(n, placed.scale * 0.99);
+    return placed;
+  });
+  return all.reduce((best, p) => (p.scale > best.scale ? p : best));
+}
+
+/** The picture of `frames`, for `RenderHost.strip`. */
+export function stripOf(
+  frames: readonly { png: Uint8Array; label: string }[],
+  crop: Box,
+  look: StripLook = STRIP,
+): StripPicture & { scale: number } {
+  const { cells, ...size } = layoutOf(frames.length, crop, look);
+  return { ...size, crop, cells: frames.map((f, i) => ({ ...f, ...(cells[i] as Box) })) };
+}
+
+/** Every frame from `first` to `last` at which a clip starts or has just ended, or a value has a key.
+    Not frame 0: nothing comes before it. */
+export function changesIn(project: Project, first: number, last: number): number[] {
+  const found = new Set<number>();
+  for (const track of project.tracks) {
+    if (track.kind !== "visual" || track.hidden) continue;
+    for (const clip of track.clips) {
+      if (clip.enabled === false) continue;
+      const end = clip.from + clip.duration;
+      found.add(clip.from).add(end);
+      for (const values of [
+        clip.transform,
+        clip.props,
+        ...(clip.modifiers ?? []).map((m) => m.props),
+      ])
+        for (const value of Object.values(values ?? {}))
+          if (isKeyframed(value))
+            for (const { frame } of value.keyframes)
+              if (frame >= clip.from && frame < end) found.add(frame);
+    }
+  }
+  return [...found].filter((f) => f > 0 && f >= first && f <= last).sort((a, b) => a - b);
+}
+
+/** The clips on screen at `frame` in drawing order, each with the box its content has in the frame:
+    none where its component doesn't say. Modifiers aren't counted (a shadow reaches further). */
+export function clipsAt(
+  project: Project,
+  frame: number,
+  bounds: Readonly<Record<string, Bounds | null>>,
+): { id: string; box: Box | null }[] {
+  // the components decide nothing here: the transforms are the clips' own
+  return resolveFrame(project, new Map(), frame).items.map(({ clipId, transform }) => {
+    const b = Object.hasOwn(bounds, clipId) ? bounds[clipId] : null;
+    return { id: clipId, box: b ? boxIn(b, transform) : null };
+  });
+}
+
+function boxIn({ x, y, width, height }: Bounds, transform: Transform): Box {
+  const matrix = transformMatrix(transform);
+  const corners = [x, x + width].flatMap((cx) =>
+    [y, y + height].map((cy) => transformPoint(matrix, { x: cx, y: cy })),
+  );
+  const xs = corners.map((c) => c.x);
+  const ys = corners.map((c) => c.y);
+  const [left, top] = [Math.round(Math.min(...xs)), Math.round(Math.min(...ys))];
+  return {
+    x: left,
+    y: top,
+    width: Math.round(Math.max(...xs)) - left,
+    height: Math.round(Math.max(...ys)) - top,
+  };
+}
+
+/** What of the app `id` covers a box in a video of this size, on any of its phones: the names of its
+    parts. Null when its zones aren't made for this shape of video. */
+export function coveredBy(
+  id: string,
+  { width, height }: { width: number; height: number },
+): ((box: Box) => string[]) | null {
+  const app = BUILTIN_APPS.find((a) => a.id === id);
+  // as in the app's Preview: the built-in zones are of 9:16 video
+  if (!app || aspectLabel(width, height) !== "9:16") return null;
+  const sets = BUILTIN_SETS.filter((s) => app.viewers.includes(s.id)).map((s) =>
+    shownSet({ ...s, regions: s.regions.filter((r) => !app.omit?.includes(r.id)) }, false),
+  );
+  const { rects, crop } = worstOverViewers(
+    sets.map((set) => ({ set, screens: screensOf(set, DEVICES) })),
+    { w: width, h: height },
+  );
+  const labels = new Map(sets.flatMap((s) => s.regions.map((r) => [r.id, r.label])));
+  return (box) => {
+    const [right, bottom] = [box.x + box.width, box.y + box.height];
+    // a background is meant to lie under everything
+    if (box.x <= 0 && box.y <= 0 && right >= width && bottom >= height) return [];
+    const cutOff =
+      box.x < Math.floor(crop.x) ||
+      box.y < Math.floor(crop.y) ||
+      right > Math.ceil(width - crop.x) ||
+      bottom > Math.ceil(height - crop.y);
+    return [
+      ...rects
+        .filter((r) => box.x < r.x1 && right > r.x0 && box.y < r.y1 && bottom > r.y0)
+        .map((r) => labels.get(r.id) ?? r.id),
+      ...(cutOff ? ["Edge that some phones cut off"] : []),
+    ];
+  };
+}

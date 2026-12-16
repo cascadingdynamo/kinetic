@@ -55,6 +55,7 @@ import { listLocales, localesDirFor } from "./locales.js";
 import { resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
+import { lookAt, input as lookInput } from "./mcp/tools/look.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, revisionOf } from "./revisions.js";
@@ -350,6 +351,69 @@ class Cli {
       await out(`Wrote ${outFile} (frame ${frame})`);
       await report(r.problems, r.clipErrors);
     }
+    return code;
+  }
+
+  async contactSheet(pos: Record<string, string>, o: Options): Promise<number> {
+    /** An option's whole numbers: one, or `count` of them (0: any number) with commas between. */
+    const numbers = (name: string, count: number) => {
+      const given = o[name];
+      if (given === undefined) return undefined;
+      const all = String(given).split(",");
+      if (all.some((n) => !/^\d{1,15}$/.test(n)) || (count > 0 && all.length !== count))
+        throw new UsageError(
+          `--${name} must be ${count === 1 ? "a whole number" : `${count > 0 ? `${count} ` : ""}whole numbers with commas between them`}`,
+        );
+      return all.map(Number);
+    };
+    const [x, y, width, height] = numbers("crop", 4) ?? [];
+    const given = lookInput.safeParse({
+      frames: numbers("frames", 0),
+      from_frame: numbers("from", 1)?.[0],
+      to_frame: numbers("to", 1)?.[0],
+      every_frames: numbers("every", 1)?.[0],
+      at: o.changes ? "changes" : undefined,
+      crop: x === undefined ? undefined : { x, y, width, height },
+      safe_zone: o["safe-zone"],
+    });
+    if (!given.success) {
+      const [issue] = given.error.issues;
+      const option = String(issue?.path[0])
+        .replace(/_(frame|frames)$/, "")
+        .replace("_", "-");
+      throw new UsageError(`--${option}: ${issue?.message}`);
+    }
+    const outFile = userPath(o.out as string);
+    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const seen = await lookAt(loaded, given.data, {
+      renderer: () => this.renderHost(),
+      signal: new AbortController().signal,
+    });
+    if (isRefusal(seen)) {
+      await (o.json ? out(refusedLine(seen)) : err(`error: ${seen.message}`));
+      return EXIT.problems;
+    }
+    try {
+      await writeFile(outFile, seen.png);
+    } catch (e) {
+      throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
+    }
+    const { problems, clipErrors, told } = seen;
+    const code = exitFor(problems, clipErrors);
+    if (o.json) {
+      const { clip_errors: _, ...rest } = told;
+      await out(
+        JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest }),
+      );
+      return code;
+    }
+    await out(`Wrote ${outFile} (frames ${told.frames.map((f) => f.at_frame).join(", ")})`);
+    await out(told.note);
+    for (const c of told.outside_safe_zone ?? [])
+      await out(
+        `note: ${c.clip.name} is outside the safe zone at frames ${c.at_frames.join(", ")}: ${c.covered_by.join(", ")}`,
+      );
+    await report(problems, clipErrors);
     return code;
   }
 
@@ -709,6 +773,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.inspect(pos, o);
       case "render-frame":
         return await cli.renderFrame(pos, o);
+      case "contact-sheet":
+        return await cli.contactSheet(pos, o);
       case "export":
         return await cli.export(pos, o);
       case "apply":

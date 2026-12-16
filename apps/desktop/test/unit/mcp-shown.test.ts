@@ -23,6 +23,7 @@ const context = {
   renderer: async () => ({
     inspect: async () => ({ problems: [], components: {} }),
     renderFrame: () => Promise.reject(new Error("find draws nothing")),
+    strip: () => Promise.reject(new Error("find draws nothing")),
     componentTable: () => null,
   }),
 };

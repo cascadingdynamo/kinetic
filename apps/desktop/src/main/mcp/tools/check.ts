@@ -9,7 +9,13 @@ import {
   type ClipError,
   projectLength,
 } from "@kinetic/engine";
-import { hasErrors, type Problem, type Refusal, validateProject } from "@kinetic/project";
+import {
+  hasErrors,
+  type Problem,
+  type Project,
+  type Refusal,
+  validateProject,
+} from "@kinetic/project";
 import { z } from "zod";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
@@ -31,7 +37,7 @@ const input = z.strictObject({
   to_frame: frame.describe("The last frame to draw, included. Alone: from the start."),
 });
 
-const problem = z.strictObject({
+export const problem = z.strictObject({
   severity: z.enum(["error", "warning", "suggestion"]),
   code: z.string(),
   message: z.string(),
@@ -72,8 +78,8 @@ interface Range {
 }
 
 /** The frames to draw, none without a range, or why it isn't one. */
-function rangeOf(
-  { from_frame, to_frame }: z.output<typeof input>,
+export function rangeOf(
+  { from_frame, to_frame }: { from_frame?: number | undefined; to_frame?: number | undefined },
   json: unknown,
 ): Range | null | Refusal {
   if (from_frame === undefined && to_frame === undefined) return null;
@@ -121,6 +127,40 @@ async function draw(
   return { errors, next };
 }
 
+const place = (p: { file?: string; line?: number; column?: number }) => ({
+  ...(p.file === undefined ? {} : { file: cut(p.file) }),
+  ...(p.line === undefined ? {} : { line: p.line }),
+  ...(p.column === undefined ? {} : { column: p.column }),
+});
+
+/** Names a clip of `project` beside its id. */
+export function clipOf(project: Project | null) {
+  const names = new Map(project?.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.name])));
+  return (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
+}
+
+/** Each clip that failed, once per fault: the first frame and how many. */
+export function failuresOf(errors: readonly ClipError[], clip: ReturnType<typeof clipOf>): Found[] {
+  const failed = new Map<string, Found>();
+  for (const e of errors) {
+    const key = JSON.stringify([e.clipId, e.kind, e.message]);
+    const before = failed.get(key);
+    if (before) before.failed_frames = (before.failed_frames ?? 0) + 1;
+    else
+      failed.set(key, {
+        severity: "error",
+        code: e.kind,
+        message: cut(e.message, 500),
+        clip: clip(e.clipId),
+        at_frame: e.frame,
+        failed_frames: 1,
+        ...place(e.location ?? {}),
+        fix: FIXES[e.kind],
+      });
+  }
+  return [...failed.values()];
+}
+
 const ORDER = ["error", "warning", "suggestion"] as const;
 
 export const check = defineTool({
@@ -141,7 +181,7 @@ export const check = defineTool({
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
     "",
-    "It says whether Kinetic can play the project, not whether it looks right.",
+    "It says whether Kinetic can play the project, not whether it looks right: for that, use look.",
   ].join("\n"),
   input,
   output,
@@ -158,32 +198,10 @@ export const check = defineTool({
     const drawn = range ? await draw(loaded, range, context) : null;
 
     const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
-    const names = new Map(project?.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.name])));
-    const clip = (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
-    const place = (p: { file?: string; line?: number; column?: number }) => ({
-      ...(p.file === undefined ? {} : { file: cut(p.file) }),
-      ...(p.line === undefined ? {} : { line: p.line }),
-      ...(p.column === undefined ? {} : { column: p.column }),
-    });
-    const failed = new Map<string, Found>();
-    for (const e of drawn?.errors ?? []) {
-      const key = JSON.stringify([e.clipId, e.kind, e.message]);
-      const before = failed.get(key);
-      if (before) before.failed_frames = (before.failed_frames ?? 0) + 1;
-      else
-        failed.set(key, {
-          severity: "error",
-          code: e.kind,
-          message: cut(e.message, 500),
-          clip: clip(e.clipId),
-          at_frame: e.frame,
-          failed_frames: 1,
-          ...place(e.location ?? {}),
-          fix: FIXES[e.kind],
-        });
-    }
+    const clip = clipOf(project);
+    const failed = failuresOf(drawn?.errors ?? [], clip);
     const all: Found[] = [
-      ...failed.values(),
+      ...failed,
       ...problems
         .map((p) => ({
           severity: p.severity,
@@ -206,7 +224,7 @@ export const check = defineTool({
           : "No frame was drawn: this checked project.json, the components' code, the props and the assets. Give from_frame and to_frame to draw as well."
         : `Frames ${range.first} to ${range.first + frames - 1} were drawn${left === undefined ? "" : `, not frame ${left} to ${range.last}: go on with from_frame ${left}`}.`;
     const answer: z.output<typeof output> = {
-      ok: !hasErrors(problems) && failed.size === 0,
+      ok: !hasErrors(problems) && failed.length === 0,
       drawn_frames: frames,
       note,
       ...(left === undefined ? {} : { next_from_frame: left }),

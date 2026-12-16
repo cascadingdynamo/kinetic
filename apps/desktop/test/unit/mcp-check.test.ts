@@ -34,6 +34,7 @@ const host = {
     clipErrors: [10, 11, 12].includes(frame) ? [failure(frame)] : [],
     bounds: {},
   })),
+  strip: vi.fn(),
   componentTable: () => null,
 };
 beforeEach(() => {

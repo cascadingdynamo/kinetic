@@ -13,6 +13,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   type HostJob,
   type HostReply,
+  type StripPicture,
   watchdogMessage,
 } from "../worker/protocol.js";
 import type { HostApi } from "./host-api.js";
@@ -65,7 +66,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" }>;
 
 class Run {
   private worker: Worker | undefined;
@@ -231,9 +232,45 @@ class Run {
   }
 }
 
+/** Draws the labels here and not in the worker, where component code could change them. */
+async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+  ctx.fillStyle = "#303030";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 17px sans-serif";
+  ctx.imageSmoothingQuality = "high";
+  // one by one: 16 decoded 4K frames would take half a gigabyte
+  for (const [i, cell] of cells.entries()) {
+    const right = cells[i + 1];
+    const room = (right && right.y === cell.y ? right.x : width) - cell.x - 8;
+    ctx.fillText(cell.label, cell.x, cell.y - 8, room);
+    const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
+    const { x, y } = crop;
+    ctx.drawImage(
+      frame,
+      ...([x, y, crop.width, crop.height] as const),
+      ...([cell.x, cell.y, cell.width, cell.height] as const),
+    );
+    frame.close();
+  }
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 api.onJob((job) => {
   if (job.type === "cancel") {
     runs.get(job.jobId)?.cancel();
+    return;
+  }
+  if (job.type === "strip") {
+    const { jobId } = job;
+    drawStrip(job.strip).then(
+      (png) => api.reply({ type: "strip", jobId, png }),
+      (e) => api.reply({ type: "fatal", jobId, message: describe(e).message }),
+    );
     return;
   }
   const run = new Run(job, () => runs.delete(job.jobId));

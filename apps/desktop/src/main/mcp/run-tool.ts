@@ -15,7 +15,7 @@ import { MAX_REFUSAL } from "./budgets.js";
 import { type Asked, type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
 
 /** What the server gives each call. */
-export interface CallContext extends Omit<ToolContext, "can"> {
+export interface CallContext extends Omit<ToolContext, "can" | "show"> {
   /** Asks the user's settings (`agentAccess`), read again for each call. */
   gate(category: AgentAccessCategory): Promise<AccessAnswer>;
   /** The powers of one call, which ask `allowed` again before they act. */
@@ -26,7 +26,10 @@ export interface CallContext extends Omit<ToolContext, "can"> {
 
 /** A tool's answer as MCP carries it. */
 export interface ToolAnswer {
-  content: { type: "text"; text: string }[];
+  content: (
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mimeType: "image/png" }
+  )[];
   structuredContent?: Record<string, unknown>;
   isError?: true;
   [key: string]: unknown;
@@ -295,17 +298,23 @@ export async function runTool(
     }
     signal.throwIfAborted();
     started = true;
+    const pictures: ToolAnswer["content"] = [];
     const result = await tool.run(input.data as never, {
       ...rest,
       signal,
       can: Object.freeze(can),
+      show: (png) => {
+        if (!tool.picture) throw new Error(`${tool.name}: shows a picture but doesn't declare it`);
+        const data = Buffer.from(png).toString("base64");
+        pictures.push({ type: "image", data, mimeType: "image/png" });
+      },
     });
     if (isRefusal(result)) return result.code === STOPPED.code ? stopped() : refused(result);
     const output = tool.output.safeParse(result);
     if (!output.success) throw output.error;
     return {
-      content: [{ type: "text", text: JSON.stringify(output.data) }],
-      structuredContent: output.data,
+      content: [...pictures, { type: "text", text: JSON.stringify(output.data) }],
+      ...(tool.picture === "alone" ? {} : { structuredContent: output.data }),
     };
   } catch (error) {
     if (context.signal.aborted) return stopped();

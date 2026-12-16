@@ -61,7 +61,7 @@ async function refusedText(tool: Tool, input: unknown, o?: Partial<CallContext>)
   const answer = await runTool(tool, input, context(o));
   expect(answer.isError).toBe(true);
   expect(answer.structuredContent).toBeUndefined();
-  return answer.content.map((c) => c.text).join("\n");
+  return answer.content.map((c) => ("text" in c ? c.text : "")).join("\n");
 }
 
 describe("a call that works", () => {
@@ -120,6 +120,36 @@ describe("bad arguments", () => {
   });
 });
 
+describe("a picture", () => {
+  const image = { type: "image", data: "AQI=", mimeType: "image/png" };
+  const showing = (picture?: Tool["picture"]) =>
+    ({
+      ...find,
+      ...(picture ? { picture } : {}),
+      run: async (_: unknown, c: ToolContext) => {
+        c.show(new Uint8Array([1, 2]));
+        return { applied: 1 };
+      },
+    }) as Tool;
+  const text = { type: "text", text: '{"applied":1}' };
+
+  it("comes first, beside structured data only where the tool says so", async () => {
+    expect(await runTool(showing("alone"), OK, context())).toEqual({ content: [image, text] });
+    expect(await runTool(showing("with_data"), OK, context())).toEqual({
+      content: [image, text],
+      structuredContent: { applied: 1 },
+    });
+  });
+
+  it("is for a tool that declares it", async () => {
+    const report = vi.fn();
+    expect(await refusedText(showing(), OK, { report })).toContain("tool.failed");
+    expect(report.mock.calls[0]?.[0]).toMatchObject({
+      message: expect.stringContaining("doesn't declare"),
+    });
+  });
+});
+
 describe("access", () => {
   const stored = (editing: unknown) => ({ values: { "kinetic.agents.editing": editing } });
   const gate = (editing: unknown) => async () => agentAccess("editing", stored(editing));
@@ -140,7 +170,7 @@ describe("access", () => {
     };
     await runTool({ ...tool, run } as Tool, OK, context(o));
     // out here: runTool would turn a failed check inside the handler into a refusal
-    const own = ["agent", "can", "project", "renderer", "signal"];
+    const own = ["agent", "can", "project", "renderer", "show", "signal"];
     expect(Object.keys(given ?? {}).sort()).toEqual(own);
     expect(given?.signal.aborted, "ends with the call").toBe(true);
     return given && Object.keys(given.can);
@@ -184,7 +214,9 @@ describe("access", () => {
       return asked.allowed();
     });
     expect(before).toEqual([null]);
-    expect(answer.content[0]?.text).toContain("agentAccess.blocked");
+    expect(answer.content[0]).toMatchObject({
+      text: expect.stringContaining("agentAccess.blocked"),
+    });
   });
 
   it("gives no power past the call's end, or once it is stopped", async () => {
@@ -201,7 +233,9 @@ describe("access", () => {
       return during.allowed();
     });
     expect(aborted).toEqual([false, true]);
-    expect(answer.content[0]?.text).toMatch(/call\.stopped[\s\S]*may have been changed/);
+    expect(answer.content[0]).toMatchObject({
+      text: expect.stringMatching(/call\.stopped[\s\S]*may have been changed/),
+    });
   });
 
   it("isn't allowed by an answer that comes after the call's end", async () => {

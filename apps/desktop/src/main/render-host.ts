@@ -37,6 +37,7 @@ import type {
   HostReply,
   JobLimits,
   LoadPayload,
+  StripPicture,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { claimPartial, writeVideo } from "./export-partial.js";
@@ -111,7 +112,7 @@ export interface RenderHostOptions {
   diagnostics?: Diagnostics;
 }
 
-type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
+type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" | "strip" }>;
 
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -410,6 +411,7 @@ export class RenderHost {
         p.resolve(msg);
         return;
       case "inspected":
+      case "strip":
         this.finish(msg.jobId);
         p.resolve(msg);
         return;
@@ -436,7 +438,7 @@ export class RenderHost {
 
   private async run(
     p: LoadedProject,
-    load: LoadPayload,
+    load: Pick<LoadPayload, "componentCode">,
     job: (jobId: number, limits: JobLimits) => HostJob,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{ jobId: number; result: Promise<Result>; problems: Problem[] }> {
@@ -529,6 +531,15 @@ export class RenderHost {
       clipErrors: r.clipErrors,
       bounds: r.bounds,
     };
+  }
+
+  /** Puts frames that are drawn already into one labelled picture (frame-strip.ts). */
+  async strip(p: LoadedProject, strip: StripPicture): Promise<Uint8Array> {
+    const code = { componentCode: p.componentCode ?? "" };
+    const { result } = await this.run(p, code, (jobId) => ({ type: "strip", jobId, strip }));
+    const r = await result;
+    if (r.type !== "strip") throw new Error("render host sent an unexpected reply");
+    return new Uint8Array(r.png);
   }
 
   async exportMp4(

@@ -107,6 +107,40 @@ The PNG is written even when the project has problems or a clip fails to draw (f
 | 2 | usage error, including a frame out of range |
 | 70 | unexpected crash (a crash report was written) |
 
+## contact-sheet
+
+```
+kinetic contact-sheet <dir> --out <file.png> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>] [--changes] [--crop <x,y,width,height>] [--safe-zone <app>] [--json]
+```
+
+Put several frames into one PNG, each under its frame number and time.
+
+The same picture as the MCP server's `look` tool gives an agent: at most 16 frames, drawn as render-frame draws them. Without `--frames`, `--every` or `--changes` they are spread evenly over the range, which is the whole video without `--from` and `--to`. `--changes` shows, for each cut and key in the range, the frame before it, its own and the one after. Choose the frames in one way. A range can have more than fit: the output says where to go on.
+
+The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project, a crop outside the frame or a project that can't be drawn is refused (exit 1), and nothing is written. What `--safe-zone` finds is advice and never changes the exit code.
+
+JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `<dir>` | yes | The project folder (holds project.json). |
+| `--out <file.png>` | yes | Where to write the PNG. |
+| `--frames <n,n,...>` | no | These frames, at most 16. |
+| `--from <n>` | no | The range's first frame. |
+| `--to <n>` | no | The range's last frame, included. |
+| `--every <n>` | no | Every n-th frame of the range. |
+| `--changes` | no | The frames around each cut and key of the range. |
+| `--crop <x,y,width,height>` | no | Show only this part of each frame, in pixels of the frame. |
+| `--safe-zone <app>` | no | Also say which clips this app would cover: tiktok, shorts or reels. |
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | written, no errors |
+| 1 | the project has errors or a clip failed (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't) |
+| 2 | usage error |
+| 70 | unexpected crash (a crash report was written) |
+
 ## export
 
 ```

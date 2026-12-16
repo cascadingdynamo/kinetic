@@ -71,7 +71,7 @@ Every public operation's `about` is checked by `aboutProblems` when it registers
 
 ## Agent tools
 
-The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find`, `learn` and `check` so far (`apps/desktop/src/main/mcp/tools/`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find`, `learn`, `check` and `look` so far (`apps/desktop/src/main/mcp/tools/`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
 
 - **Coverage:** a purpose, a resource, a description of at most 4,000 characters, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
 - **Input:** `z.strictObject` at every depth, every parameter described and of a type (`z.any()` is refused). Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its name or description, and seconds are refused. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check, and the type and unit of `set_setting`'s `value` to the setting.
@@ -101,6 +101,10 @@ The MCP server (being built, #414) lists only what the tool registry holds (`app
 **Technique folders are provisional** (#350): they may change or go once a trial has shown whether they help. Everything about their format is in `apps/desktop/src/main/techniques.ts`; build nothing else on it. A project's `techniques` folder can hold folders with a SKILL.md. None come with Kinetic. They are other people's files: no link is followed, nothing is run, sizes are limited, and `learn` marks every page of them as the project's.
 
 **`check`** gives the problems `kinetic validate` gives. Only with a range does it draw, for at most 30 s a call, and its `note` always says what was drawn.
+
+**`look`** gives up to 16 frames as one labelled picture, and as text the exact frames, the clips that failed, where each clip is, and with `safe_zone` the clips an app would cover. `kinetic contact-sheet` gives the same picture, both from `lookAt` (`apps/desktop/src/main/mcp/tools/look.ts`). Each cell is the frame `kinetic render-frame` writes, made smaller where it must be. The picture's size and layout are in one place, `STRIP` in `apps/desktop/src/main/frame-strip.ts`. They are chosen from the documentation until trial T2 is run: `evals/mcp/picture-trial.ts` says how, and what it costs.
+
+A tool that answers with a picture declares `picture` and gives it with `context.show`. With `"alone"` its answer has no structured data, because a client may then drop the picture.
 
 An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from (a folder, or a function that writes one), what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
 

@@ -638,6 +638,11 @@ questions asked. A fifth is held out and never used for tuning.
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets | Result format |
 
+**T2 is ready but not run** (2026-12-16): it uses a paid model, so the owner decides. `evals/mcp/picture-trial.ts`
+has the steps and the estimated cost. Until then `look` takes the careful choice: a grid of at most 1,568
+pixels a side and about 1,568 tokens, which every Claude model takes without making it smaller, and no
+structured data beside it.
+
 ## 13. Guards
 
 From the owner's comment on #210. The first six run in `npm run check:fast`.
