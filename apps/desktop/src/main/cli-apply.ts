@@ -49,7 +49,7 @@ import {
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { refusesChange } from "../shared/project-write.js";
 import { type RequestLedger, readRequest, recordRequest } from "./agent-requests.js";
-import { MAX_LABEL, noteAgentWrite } from "./agent-write.js";
+import { dropAgentNotes, MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
@@ -336,14 +336,22 @@ export async function applyCalls(
       ...(at?.time === undefined ? {} : { time: at.time }),
     };
   };
-  /** Writes the ledger. `was`, for a run that doesn't hold the write lock: it takes
-      it for this, and leaves a ledger another step wrote since `was`. */
-  const keepLedger = async (id: string, l: RequestLedger, was = o.dryRun ? from : undefined) => {
+  /** Writes the ledger. `was`, for a run that doesn't hold the write lock: it takes it for this,
+      and leaves a ledger another step wrote since `was`. So does a dry run when project.json is no
+      longer `checked` (#398). */
+  const keepLedger = async (
+    id: string,
+    l: RequestLedger,
+    checked?: Buffer,
+    was = o.dryRun ? from : undefined,
+  ) => {
     kept = true;
     if (was === undefined) return recordRequest(dir, agent, id, l, io);
     const write = async () => {
       const now = await readRequest(dir, agent, id, io);
-      if (JSON.stringify(now) === JSON.stringify(was)) await recordRequest(dir, agent, id, l, io);
+      if (JSON.stringify(now) !== JSON.stringify(was)) return;
+      if (checked && !(await ioOf(io).readFile(join(dir, "project.json"))).equals(checked)) return;
+      await recordRequest(dir, agent, id, l, io);
     };
     await withWriteLock(dir, write, { io, ...(signal ? { signal } : {}) });
   };
@@ -399,7 +407,7 @@ export async function applyCalls(
       c = step;
       try {
         const l = await checkedLedger(step, w.bytes);
-        if (l !== null) await keepLedger(request, l);
+        if (l !== null) await keepLedger(request, l, w.bytes);
       } catch {
         // lost: later steps are checked from the older ledger, and a read again may be refused once
       }
@@ -436,6 +444,7 @@ export async function applyCalls(
     snapped = read;
   }
   let next: Buffer | undefined;
+  const noted: string[] = []; // a note for each try
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
     // the write's own read, under the lock: another program saved in between, so the snapshot
@@ -449,7 +458,10 @@ export async function applyCalls(
         by,
         { label: o.label, request: o.request },
         io,
-      ).catch(() => {});
+      ).then(
+        (id) => noted.push(id),
+        () => {},
+      );
       // a ledger that can't be kept only loses the request: its next step without --base is refused
       await recordStep(w.next).catch(() => {});
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
@@ -460,7 +472,11 @@ export async function applyCalls(
   // the real time, now the file is in place (or the write failed): a read begun before may not have
   // seen this step
   if (request !== undefined && left)
-    await keepLedger(request, { ...left, time: Date.now() }, left).catch(() => {});
+    await keepLedger(request, { ...left, time: Date.now() }, undefined, left).catch(() => {});
+  const landed = !("problem" in r) && r.exact !== undefined;
+  const lost = landed ? noted.slice(0, -1) : noted;
+  if (lost.length > 0)
+    await withWriteLock(dir, () => dropAgentNotes(dir, lost, io), { io }).catch(() => {});
   // a conflict is not one call's fault: the guard's refusal as it gave it
   const conflict = seen?.refusal;
   if ("problem" in r)

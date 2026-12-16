@@ -112,11 +112,12 @@ async function agentStep(i: number, request: string): Promise<void> {
     undefined,
     undefined,
     {
-      beforeWrite: (w) =>
-        noteAgentWrite(opened, { before: w.bytes, next: w.next }, "agent:Claude", {
+      beforeWrite: async (w) => {
+        await noteAgentWrite(opened, { before: w.bytes, next: w.next }, "agent:Claude", {
           label: `Step ${i}`,
           request,
-        }),
+        });
+      },
     },
   );
   expect("problem" in r ? r.problem : undefined).toBeUndefined();

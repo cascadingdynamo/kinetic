@@ -42,3 +42,15 @@ export const INTEGRATION_HOOK_TIMEOUT_MS = 60_000;
 /** Serial file steps allowed for one project edit, including lock and release.
     write-lock.test.ts checks this on the real write path with a simulated slow disk. */
 export const PROJECT_WRITE_STEPS = 20;
+
+/** File steps the app's look at project.json and the agent notes adds to each of several edits in
+    a row: measured on a 400 ms disk, where twenty took 22 steps each. */
+const LOOK_STEPS = 4;
+
+/**
+ * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,
+ * `app.slowIoMs()`): what a bound that waits them out adds. 0 on a normal disk.
+ */
+export function slowWritesMs(writes: number, slowMs: number): number {
+  return writes * (PROJECT_WRITE_STEPS + LOOK_STEPS) * slowMs;
+}

@@ -98,16 +98,16 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Interfaces:** Produces a note file holding up to 32 links `{ id, by, label, request, before, after }`, and a function giving the links from a known state to the current one, or null.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - **every agent write keeps the revision before and after it:** with and without a base, with a request, and when others changed something (today that case keeps none)
   - two writes before the app looks become two changes with their agent and request
   - a missing link or a pruned revision gives one outside edit, as today
   - a person's save in the middle isn't credited to the agent
   - an old single note still reads, and no link is told twice
   - a dry run racing a real step leaves the ledger as the real step wrote it
-- [ ] **Step 2:** Run them; expected: fail.
-- [ ] **Step 3:** Implement. The dry run compares project.json under the lock before writing the ledger.
-- [ ] **Step 4:** Run them and the full check. Commit `fix(desktop): keep every agent write in a run of writes`.
+- [x] **Step 2:** Run them; expected: fail.
+- [x] **Step 3:** Implement. The dry run compares project.json under the lock before writing the ledger.
+- [x] **Step 4:** Run them and the full check. Commit `fix(desktop): keep every agent write in a run of writes`.
 
 ## Step 3: The registry and a reading server
 
