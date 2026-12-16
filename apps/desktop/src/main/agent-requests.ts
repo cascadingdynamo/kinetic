@@ -31,6 +31,9 @@ export interface RequestLedger {
   /** The revision a step of it was last refused at, since `last`: a bare revision equal to it, as
       `--base`, is a read again, which starts the request over (`cli-apply.ts`). */
   refusedAt?: string;
+  /** When the request last wrote the project, or began the newest read it started from (ms): a read
+      from before is no new read. Absent in one from before read ids. */
+  time?: number;
 }
 
 const hex = (s: string) => Buffer.from(s, "utf8").toString("hex");
@@ -67,13 +70,20 @@ export async function readRequest(
     if ((await kindOf(io, p.file)) !== "file") return null;
     const l = parseJsonText(await ioOf(io).readFile(p.file));
     if (!isObj(l) || l.agent !== agent || l.id !== id) return null;
-    const { last, theirs, known, refusedAt } = l;
+    const { last, theirs, known, refusedAt, time } = l;
     if (typeof last !== "string" || !REVISION.test(last)) return null;
     if (!Array.isArray(theirs) || !theirs.every(isTouched)) return null;
     if (!isStrings(known) || !known.every((r) => parseBase(r) !== null)) return null;
     if (refusedAt !== undefined && (typeof refusedAt !== "string" || !REVISION.test(refusedAt)))
       return null;
-    return { last, theirs, known, ...(refusedAt === undefined ? {} : { refusedAt }) };
+    if (time !== undefined && typeof time !== "number") return null;
+    return {
+      last,
+      theirs,
+      known,
+      ...(refusedAt === undefined ? {} : { refusedAt }),
+      ...(time === undefined ? {} : { time }),
+    };
   } catch {
     return null; // a bad name, gone meanwhile or unreadable: none, which only starts over
   }

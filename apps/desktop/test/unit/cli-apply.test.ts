@@ -4,7 +4,15 @@
  * the call's index, its type, where in the batch file, and what would be accepted; nothing is
  * written then. Each test works in its own temp folder.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
@@ -15,7 +23,7 @@ import {
   exampleProject,
   migrateText,
 } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readRequest, recordRequest } from "../../src/main/agent-requests.js";
 import { readAgentNote } from "../../src/main/agent-write.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
@@ -587,7 +595,6 @@ describe("applyCalls without a base, project.json saved while it runs (#248)", (
           index: null,
           code: "conflict.changedSince",
           conflicts: [{ path: ["settings", "durationFrames"], now: 299 }],
-          revision: revisionOf(Buffer.from(USER)),
         },
       });
       expect(readFileSync(file(), "utf8")).toBe(USER);
@@ -637,8 +644,12 @@ describe("applyCalls with a base (#248)", () => {
     };
   /** The revision read, kept, as an agent that gives bare revisions passes it. */
   const inspect = () => keepRevision(dir, readFileSync(file()), QUICK);
-  /** What `kinetic inspect` gives: the revision read, kept, with this read's own id. */
-  const inspectId = async () => newReadId(await inspect());
+  /** What `kinetic inspect` gives: the revision read, kept, with this read's own id. A command of
+      its own, so never in the millisecond of the step before. */
+  const inspectId = async () => {
+    await new Promise((r) => setTimeout(r, 2));
+    return newReadId(await inspect());
+  };
   /** The user saves project.json with `edit` made to it. */
   const userEdit = (edit: (doc: Doc) => void) => {
     const doc = JSON.parse(readFileSync(file(), "utf8"));
@@ -660,7 +671,7 @@ describe("applyCalls with a base (#248)", () => {
     const given = parseBase(r.revision);
     expect(given).toEqual({
       revision: revisionOf(readFileSync(file())),
-      read: expect.any(String),
+      read: expect.any(Number),
     });
     expect(await readRevision(dir, given?.revision ?? "")).not.toBeNull();
     // the next write of the agent, based on it, goes through
@@ -681,9 +692,10 @@ describe("applyCalls with a base (#248)", () => {
       refusal: {
         code: "conflict.changedSince",
         conflicts: [{ clip: "title", path: ["props", "text"], now: "User" }],
-        revision: revisionOf(Buffer.from(text)),
       },
     });
+    // the current revision would pass as a base without a read, over what the refusal didn't name
+    if (!r.ok) expect(r.refusal).not.toHaveProperty("revision");
     expect(readFileSync(file(), "utf8")).toBe(text);
     if (!r.ok) expect(formatRefusal(r.refusal, 1)).toMatch(/"props\.text" of clip "title"/);
   });
@@ -698,20 +710,25 @@ describe("applyCalls with a base (#248)", () => {
     expect(textOf()).toBe("Hi");
   });
 
-  it("an unknown base refuses conflict.baseUnknown with the current revision", async () => {
+  it("an unknown base refuses conflict.baseUnknown", async () => {
     const r = await applyCalls(dir, textTo("Hi"), ctx(), QUICK, undefined, {
       base: "0123456789abcdef",
     });
     expect(r).toMatchObject({
       ok: false,
-      refusal: { code: "conflict.baseUnknown", revision: revisionOf(Buffer.from(TEXT)) },
+      refusal: { code: "conflict.baseUnknown" },
     });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
   });
 
   it("a malformed read id, or one of a revision not kept, refuses conflict.baseUnknown", async () => {
     const rev = await inspect();
-    for (const base of [`${rev}-`, `${rev}-nope`, `${rev}-ABCDEF`, "0123456789abcdef-a1b2c3"])
+    for (const base of [
+      `${rev}-`,
+      `${rev}-nope`,
+      `${rev}-${"A".repeat(15)}`,
+      newReadId("0123456789abcdef"),
+    ])
       for (const request of [undefined, "r-1"])
         expect(
           await applyCalls(dir, textTo("Hi"), ctx(), QUICK, undefined, {
@@ -719,7 +736,7 @@ describe("applyCalls with a base (#248)", () => {
             ...(request === undefined ? {} : { request }),
           }),
           base,
-        ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown", revision: rev } });
+        ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
   });
 
@@ -803,7 +820,6 @@ describe("applyCalls with a base (#248)", () => {
           refusal: {
             code: "conflict.changedSince",
             conflicts: [{ clip: "title", path: ["from"], now: 30 }],
-            revision: revisionOf(Buffer.from(text)),
           },
         });
         expect(readFileSync(file(), "utf8")).toBe(text);
@@ -1090,7 +1106,7 @@ describe("applyCalls with a base (#248)", () => {
       const r = await applyCalls(dir, textTo("Two"), ctx(), QUICK, undefined, as);
       expect(r).toMatchObject({
         ok: false,
-        refusal: { code: "conflict.baseUnknown", revision: revisionOf(Buffer.from(text)) },
+        refusal: { code: "conflict.baseUnknown" },
       });
       expect(readFileSync(file(), "utf8")).toBe(text);
       // a first step without --base is the same
@@ -1722,7 +1738,7 @@ describe("applyCalls with a base (#248)", () => {
         for (let i = 0; i < 2; i++)
           expect(await step(textTo("Two"), { base })).toMatchObject({
             ok: false,
-            refusal: { code: "conflict.changedSince", revision: base.slice(0, 16) },
+            refusal: { code: "conflict.changedSince" },
           });
         expect(await readRequest(dir, "Claude", "r-1")).toMatchObject({
           refusedAt: base.slice(0, 16),
@@ -1771,15 +1787,208 @@ describe("applyCalls with a base (#248)", () => {
         });
       });
 
+      /** An older read is refused, writing nothing, and a read after it goes through. */
+      const refusedAsOlder = async (
+        base: string,
+        calls: Parameters<typeof applyCalls>[1] = textTo("Older"),
+      ) => {
+        const was = readFileSync(file());
+        expect(await step(calls, { base })).toMatchObject({
+          ok: false,
+          refusal: { code: "conflict.baseUnknown", message: expect.stringContaining("older") },
+        });
+        expect(readFileSync(file()).equals(was)).toBe(true);
+        expect(await step(calls, { base: await inspectId() })).toMatchObject({
+          ok: true,
+          written: true,
+        });
+      };
+
+      it("an unused read from before the request's last step is refused, after an undo too", async () => {
+        const [one, two] = [await inspectId(), await inspectId()];
+        await step(textTo("One"), { base: two });
+        writeFileSync(file(), TEXT); // the user takes it back
+        await refusedAsOlder(one);
+      });
+
+      it("so is one of another state, whose frames came from there", async () => {
+        const one = await inspectId();
+        userRuns(moveTo(20));
+        await step(textTo("One"), { base: await inspectId() });
+        await refusedAsOlder(one, keyAt(40));
+      });
+
+      it("so is the id a dry run gave before the first write", async () => {
+        const rev = await inspect();
+        const dry = await step(textTo("One"), { base: rev, dryRun: true });
+        if (!dry.ok || dry.revision === null) throw new Error("no revision");
+        await step(textTo("One"), { base: rev });
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(dry.revision);
+      });
+
+      it("so is one read in the same millisecond as the request's last step", async () => {
+        const rev = await inspect();
+        const one = await inspectId();
+        await step(textTo("One"), { base: one });
+        const { time } = (await readRequest(dir, "Claude", "r-1")) ?? {};
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(newReadId(rev, time));
+      });
+
+      it("so is one given before a step that passed beside others' changes", async () => {
+        const [one, two] = [await inspectId(), await inspectId()];
+        userEdit((d) => {
+          titleOf(d).props.size = 72;
+        });
+        expect(await step(textTo("One"), { base: one })).toMatchObject({
+          ok: true,
+          revision: null,
+        });
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(two);
+      });
+
+      it("so is one given while the step was written, before its file was in place", async () => {
+        const base = await inspectId();
+        let during = "";
+        const io = {
+          ...QUICK,
+          rename: async (a: string, b: string) => {
+            if (b === file()) during = await inspectId();
+            renameSync(a, b);
+          },
+        };
+        const o = { request: "r-1", agent: "Claude", base };
+        expect(await applyCalls(dir, textTo("One"), ctx(), io, undefined, o)).toMatchObject({
+          ok: true,
+        });
+        expect(during).not.toBe("");
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(during);
+      });
+
+      it("so is the id of a dry run another step wrote during", async () => {
+        const base = await inspectId();
+        let reads = 0;
+        const io = {
+          ...QUICK,
+          readFile: async (path: string) => {
+            const bytes = readFileSync(path);
+            // the dry run has its bytes; then the step lands
+            if (path === file() && ++reads === 2) await step(textTo("One"), { base });
+            return bytes;
+          },
+        };
+        const o = { agent: "Claude", base: base.slice(0, 16), dryRun: true };
+        const dry = await applyCalls(dir, textTo("One"), ctx(), io, undefined, o);
+        expect(textOf()).toBe("One");
+        if (!dry.ok || dry.revision === null) throw new Error("no revision");
+        writeFileSync(file(), TEXT);
+        await refusedAsOlder(dry.revision);
+      });
+
+      it("two steps at once from two reads: the second is refused, neither is lost or written over", async () => {
+        const [one, two] = [await inspectId(), await inspectId()];
+        const done = await Promise.all([
+          step(textTo("One"), { base: one }),
+          step(colorTo("#ff0000"), { base: two }),
+        ]);
+        // whichever came second
+        expect(done.filter((r) => r.ok)).toHaveLength(1);
+        const again = done[0].ok ? colorTo("#ff0000") : textTo("One");
+        expect(await step(again, { base: await inspectId() })).toMatchObject({ ok: true });
+        expect([textOf(), colorOf()]).toEqual(["One", "#ff0000"]);
+        // both are the request's own, so it may change them again
+        expect(await step([...textTo("Two"), ...colorTo("#00ff00")])).toMatchObject({ ok: true });
+      });
+
+      it("after a mistyped base the right one still goes through", async () => {
+        await step(textTo("One"), { base: await inspectId() });
+        const base = await inspectId();
+        const typo = `${base[0] === "a" ? "b" : "a"}${base.slice(1)}`;
+        const unknown = { ok: false, refusal: { code: "conflict.baseUnknown" } };
+        expect(await step(textTo("Two"), { base: typo })).toMatchObject(unknown);
+        expect(await step(textTo("Two"))).toMatchObject(unknown);
+        expect(await step(textTo("Two"), { base })).toMatchObject({ ok: true, written: true });
+      });
+
+      it("a refused step doesn't make the read given next an older one", async () => {
+        await step(textTo("One"), { base: await inspectId() });
+        userEdit((d) => {
+          titleOf(d).props.text = "User";
+        });
+        const base = await inspectId();
+        expect(await step(textTo("Two"))).toMatchObject({ ok: false });
+        expect(await step(textTo("Two"), { base })).toMatchObject({ ok: true, written: true });
+      });
+
+      it("a read again after an undo is a read, of a state the request knew too", async () => {
+        await step(textTo("One"), { base: await inspectId() });
+        writeFileSync(file(), TEXT);
+        expect(await step(textTo("Two"), { base: await inspectId() })).toMatchObject({
+          ok: true,
+          written: true,
+        });
+      });
+
+      it("the clock set back: one refusal, then a read again goes through", async () => {
+        const real = Date.now;
+        const unused = await inspectId();
+        await step(textTo("One"), { base: await inspectId() });
+        writeFileSync(file(), TEXT);
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => real() - 3_600_000);
+        try {
+          // a read made now looks older than the request's last step
+          await refusedAsOlder(await inspectId());
+          // from then on the request goes by the clock as it is
+          writeFileSync(file(), TEXT);
+          expect(await step(textTo("Two"), { base: await inspectId() })).toMatchObject({
+            ok: true,
+          });
+          // a read from before, unused, is still no new one, though its time is later
+          writeFileSync(file(), TEXT);
+          await refusedAsOlder(unused);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it("a written step gives an id of its own, which the ledger knows", async () => {
+        const one = await step(textTo("One"), { base: await inspectId() });
+        if (!one.ok || one.revision === null) throw new Error("no revision");
+        expect(parseBase(one.revision)).toEqual({
+          revision: revisionOf(readFileSync(file())),
+          read: expect.any(Number),
+        });
+        expect((await readRequest(dir, "Claude", "r-1"))?.known).toContain(one.revision);
+      });
+
+      it("a bare revision whose step was refused doesn't start the request over, as before", async () => {
+        await step(textTo("One"), { base: await inspect() });
+        const was = await readRequest(dir, "Claude", "r-1");
+        userRuns(moveTo(20));
+        const base = await inspect();
+        userEdit((d) => {
+          titleOf(d).props.color = "#00ff00";
+        });
+        expect(await step(colorTo("#ff0000"), { base })).toMatchObject({ ok: false });
+        expect(await readRequest(dir, "Claude", "r-1")).toEqual({
+          ...was,
+          refusedAt: revisionOf(readFileSync(file())),
+        });
+      });
+
       it("goes on with a ledger written before read ids", async () => {
         const rev = await inspect();
         await recordRequest(dir, "Claude", "r-1", { last: rev, theirs: [], known: [rev] });
         userEdit((d) => {
           titleOf(d).props.text = "User";
         });
-        expect(await step(textTo("One"))).toMatchObject({
+        // it doesn't say when it was written, so whether this read came after: once, to be safe
+        expect(await step(textTo("One"), { base: await inspectId() })).toMatchObject({
           ok: false,
-          refusal: { code: "conflict.changedSince" },
+          refusal: { code: "conflict.baseUnknown" },
         });
         // a read with an id is new to it, also of a revision it knows
         expect(await step(textTo("One"), { base: await inspectId() })).toMatchObject({ ok: true });
@@ -1915,7 +2124,7 @@ describe("the text output", () => {
     ).toBe("Applied 1 change to p/project.json.\nRevision: 0123456789abcdef");
   });
 
-  it("a conflict lists each value on its own line, with the current revision", () => {
+  it("a conflict lists each value on its own line", () => {
     const text = formatRefusal(
       {
         index: null,
@@ -1927,7 +2136,6 @@ describe("the text output", () => {
           { clip: "title", path: ["props", "text"], now: "User" },
           { path: ["settings", "fps"], now: 25 },
         ],
-        revision: "0123456789abcdef",
       },
       1,
     );
@@ -1935,7 +2143,6 @@ describe("the text output", () => {
       "2 values you write changed since your read.",
       '  clip "title" props.text, now "User"',
       "  settings.fps, now 25",
-      "Revision now: 0123456789abcdef",
       "Nothing was written.",
     ]);
   });

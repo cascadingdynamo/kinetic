@@ -110,10 +110,18 @@ describe("revisions", () => {
     const ids = [newReadId(rev), newReadId(rev)];
     expect(ids[0]).not.toBe(ids[1]);
     for (const id of ids) {
-      expect(id).toMatch(/^[0-9a-f]{16}-[0-9a-f]{6}$/);
-      expect(parseBase(id)).toEqual({ revision: rev, read: id.slice(17) });
+      expect(id).toMatch(/^[0-9a-f]{16}-[0-9a-f]{15}$/);
+      expect(parseBase(id)).toEqual({ revision: rev, read: expect.any(Number) });
     }
     expect(readdirSync(join(dir, ".kinetic", "revisions"))).toEqual([`${rev}.json`]);
+  });
+
+  it("an id says when its read was made; two in one millisecond still differ", () => {
+    const rev = "0123456789abcdef";
+    const at = Date.now();
+    const ids = [newReadId(rev, at), newReadId(rev, at)];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const id of ids) expect(parseBase(id)).toEqual({ revision: rev, read: at });
   });
 
   it("a base is a bare revision or a read id, nothing else", () => {
@@ -124,9 +132,10 @@ describe("revisions", () => {
       "../x",
       `${rev}-`,
       `${rev}-abc`,
-      `${rev}-ABCDEF`,
-      `${rev}-abcdef0`,
-      `${rev}-abcdef\n`,
+      `${rev}-${"A".repeat(15)}`,
+      `${rev}-${"a".repeat(14)}`,
+      `${rev}-${"a".repeat(16)}`,
+      `${rev}-${"a".repeat(15)}\n`,
       `${rev}abcdef`,
       `-abcdef`,
     ])
