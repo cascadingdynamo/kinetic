@@ -37,6 +37,7 @@ Every id an extension registers must start with `<owner>.`, or the call throws. 
 - `applyOperations`, arriving with the M3 operations. Then the M3 Inspector is built through the API.
 - `api.log(...)`, so extensions can write to Output.
 - An MCP `get_output` tool that reads the run log (after M3).
+- Agent-facing contributions are data or headless code; page code only shows and starts ([ADR 0017](0017-agent-tool-registry.md)).
 
 **No plugin format yet.** No manifest, install flow, sandbox or version ranges until both hold: (a) the API is 1.0; (b) there are two real outside candidates (for example puppet #2 plus a component pack).
 
