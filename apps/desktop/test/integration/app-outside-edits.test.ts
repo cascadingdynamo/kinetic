@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +39,10 @@ const OWN = "test.own.n";
 
 /** A copy of hello-short (upgraded to the current format, with the app's pref), opened in a fresh window;
     its project.json path, document and bytes as opened. */
-async function openCopy(size?: [number, number]): Promise<{
+async function openCopy(
+  size?: [number, number],
+  beforeOpen?: (proj: string) => void,
+): Promise<{
   file: string;
   doc: { prefs: Record<string, number> };
   original: Buffer;
@@ -58,6 +62,7 @@ async function openCopy(size?: [number, number]): Promise<{
   const original = readFileSync(file);
   app = await launchApp({ size: size ?? [1280, 800] });
   if (size) await verifyEditingSize(app, size);
+  beforeOpen?.(proj);
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -346,7 +351,15 @@ describe("the project ends while writes are under way (#283)", () => {
   ];
 
   it("a quit right after the open leaves no half copy", async () => {
-    const { file, a } = await openCopy();
+    const copying = Promise.withResolvers<void>();
+    const { file, a } = await openCopy(undefined, (proj) => {
+      const w = watch(proj, { recursive: true }, (_, name) => {
+        if (!name?.includes(".partial-")) return;
+        w.close();
+        copying.resolve();
+      });
+    });
+    await copying.promise;
     app = undefined;
     await a.quit();
     expect(leftovers(join(file, ".."))).toEqual([]);
