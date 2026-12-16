@@ -39,7 +39,7 @@ import type {
   LoadPayload,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
-import { claimPartial, writeVideo } from "./export-partial.js";
+import { type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -536,8 +536,8 @@ export class RenderHost {
     outPath: string,
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
-    /** Runs once the video is written, right before it gets its name; what it throws stops that. */
-    beforeRename?: () => Promise<void>,
+    /** Runs once the video is written, right before it gets its name (`ClaimOptions`). */
+    beforeRename?: ClaimOptions["beforeRename"],
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
     if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);

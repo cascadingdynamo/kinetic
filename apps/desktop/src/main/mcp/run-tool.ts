@@ -285,8 +285,10 @@ export async function runTool(
     let can = {};
     if (category !== null) {
       const { also } = tool;
-      const second = also && (await also.when(input.data as never, rest));
-      const categories = second ? [category, also.category] : [category];
+      const second = also ? await also.when(input.data as never, rest) : false;
+      // a guess could leave out what the user must allow
+      if (typeof second !== "boolean") throw new Error(`${tool.name}: also.when gave no yes or no`);
+      const categories = also && second ? [category, also.category] : [category];
       const allowed = async () => {
         const answer = await gate(categories);
         // last: it may have ended while the settings were read

@@ -6,8 +6,8 @@
  *
  * The mark is a line naming the export's process, `kinetic export in progress, pid N`. It is the
  * whole file while the export renders, and stays at the end of the file after the video is
- * written (see `writeVideo`) until `finish` cuts it off just before the rename, so at every
- * moment a killed or running export can be told apart from a user's file, and a running one
+ * written (see `writeVideo`) until `finish` cuts it off just before the rename, so until then
+ * a killed or running export can be told apart from a user's file, and a running one
  * from a dead one.
  */
 import { randomBytes } from "node:crypto";
@@ -167,9 +167,10 @@ export interface ClaimOptions {
   platform?: NodeJS.Platform;
   /** Test seam: runs after a leftover is judged and before it is moved aside. */
   beforeTakeAside?: () => Promise<void>;
-  /** Runs in `finish` after the mark is cut off and before the rename to `<out>`;
-      what it throws stops the rename. */
-  beforeRename?: () => Promise<void>;
+  /** Runs first in `finish`, while the mark is still on: whether `<out>` is to be a new file, which
+      then never replaces one made since (an error with code EEXIST), or may replace what is there
+      (as without this). What it throws stops the export. */
+  beforeRename?: () => Promise<"new" | "replace">;
   /** Test seams: the file calls used to move a file aside, put it back and delete it. */
   rename?: (from: string, to: string) => Promise<void>;
   link?: (existing: string, made: string) => Promise<void>;
@@ -339,6 +340,12 @@ async function createPartial(
   running: () => Error,
 ): Promise<FileHandle> {
   await dropOldAside(partial, alive, fs);
+  // a kill between the two names of a new video (`publishNew`): the video stays at `<out>`
+  const isVideo = async (path: string) => {
+    const [a, b] = await Promise.all([path, out].map((p) => stats(p).catch(() => null)));
+    return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
+  };
+  if (await isVideo(partial)) await removeIfIt(partial, isVideo, fs, platform);
   const now = opts.now ?? Date.now;
   const found = await inspect(partial, alive, now);
   if (found.state === "foreign") {
@@ -375,7 +382,7 @@ function ownFile(
   handle: FileHandle,
   fs: Fs,
   platform: NodeJS.Platform,
-  beforeRename?: () => Promise<void>,
+  beforeRename: ClaimOptions["beforeRename"],
 ): ClaimedPartial {
   let open_ = true;
   /** Our file's identity when it was closed; while open, the handle's is read fresh. */
@@ -399,10 +406,34 @@ function ownFile(
     // a drive where a rename changes the id: our file ends with our own mark
     return st.dev === mine.dev && st.size === mine.size && (await pidOfFile(path)) === process.pid;
   };
+  /** Gives our file the name `out`, only if nothing has it. */
+  const publishNew = async (out: string, mine: Identity) => {
+    const at = async (path: string) => {
+      const st = await stats(path).catch(() => null);
+      return st && { ours: sameIdIgnoringSize(identityOf(st), mine) };
+    };
+    try {
+      await fs.link(partial, out);
+    } catch (e) {
+      const there = await at(out);
+      if (!there?.ours && (there || codeOf(e) === "EEXIST"))
+        throw Object.assign(new Error(`cannot write ${out}: a file of that name was made since`), {
+          code: "EEXIST",
+        });
+      // shortcut: no hard links on this drive (FAT, exFAT), and Node has no rename that refuses to
+      // replace: a file made at the name between this look and the rename is replaced
+      if (!there) return fs.rename(partial, out);
+    }
+    // the video is saved: should its second name stay, the next export to it removes that
+    const isSecond = async (aside: string) => (await at(aside))?.ours === true;
+    await removeIfIt(partial, isSecond, fs, platform).catch(() => {});
+  };
   return {
     path: partial,
     handle,
     async finish(out) {
+      // before the mark comes off: it can take long, and a kill must leave a file known as ours
+      const as = await beforeRename?.();
       const mine = await ours();
       const there = await stats(partial).catch(() => null);
       if (!mine || !there || !sameId(identityOf(there), mine)) {
@@ -423,8 +454,8 @@ function ownFile(
       try {
         await handle.truncate(size - tail.length);
         await handle.sync();
-        await beforeRename?.();
-        await fs.rename(partial, out);
+        if (as === "new") await publishNew(out, mine);
+        else await fs.rename(partial, out);
       } catch (e) {
         // only while the name still holds our file: a rename that reported failure but happened
         // (a network drive) would otherwise get the mark appended to the published video

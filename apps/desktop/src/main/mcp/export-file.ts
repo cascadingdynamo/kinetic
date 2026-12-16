@@ -16,8 +16,11 @@ type Refused = Refusal & { fix: string };
 export type Made = Map<string, BigIntStats>;
 
 const statsOf = (file: string) => lstat(file, { bigint: true }).catch(() => null);
+/** The changed time too: a program can put the size and the modified time back. */
 const unchanged = (a: BigIntStats, b: BigIntStats) =>
-  (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
+  (["dev", "ino", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const).every(
+    (k) => a[k] === b[k],
+  );
 
 /** Notes the video now at `file` as this server's. */
 export async function noteMade(made: Made, file: string): Promise<void> {
@@ -66,7 +69,8 @@ async function freeName(given: string, file: string): Promise<string> {
   }
 }
 
-/** The real path of the file `given` (from `project`, or in full) when an export may write it. */
+/** The real path of the file `given` (from `project`, or in full) when an export may write it, and
+    whether as a new file. */
 export async function exportFile(
   project: string,
   given: string,
@@ -78,8 +82,16 @@ export async function exportFile(
     json: unknown;
     platform: NodeJS.Platform;
   },
-): Promise<string | Refused> {
+): Promise<{ file: string; as: "new" | "replace" } | Refused> {
   const field = "out_file";
+  if (given.includes("\0"))
+    return {
+      code: "export.badName",
+      message: `"${given.replaceAll("\0", "\\0").slice(0, 200)}" holds a NUL character, which no file name can.`,
+      field,
+      accepted: ["draft.mp4"],
+      fix: `Give \`${field}\` without that character.`,
+    };
   if (o.platform === "win32" && oddOnWindows(given))
     return {
       code: "export.badName",
@@ -121,11 +133,11 @@ export async function exportFile(
       fix: `Give \`${field}\` another name.`,
     };
   const there = await statsOf(file);
-  if (there === null) return file;
+  if (there === null) return { file, as: "new" };
   const accepted = [await freeName(given, file)];
   const made = o.made.get(file);
   const own = made !== undefined && unchanged(made, there);
-  if (own && o.overwrite) return file;
+  if (own && o.overwrite) return { file, as: "replace" };
   if (!own && o.overwrite)
     return {
       code: "export.notYours",
@@ -159,11 +171,14 @@ export function failureOf(error: unknown): Refused | null {
       message: `${cut(message, 300)} Fix that first.`,
       fix: "Fix what is wrong in the project, or tell the user. Then export again.",
     };
-  if (message.startsWith("cannot write") || "syscall" in error)
+  if (message.startsWith("cannot write") || "syscall" in error) {
+    // not the message itself: it is for a person at a command line, with paths and what to delete
+    const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];
     return {
       code: "export.cannotWrite",
-      message: `The video couldn't be saved. The system must allow \`out_file\`: ${cut(message, 300)}`,
-      fix: "Wait for another export to the same file, give `out_file` another name, or tell the user what the system says.",
+      message: `The video couldn't be saved as \`out_file\`${why ? ` (${why})` : ""}: its folder must be writable and the disk must have room.`,
+      fix: "Give `out_file` another name. If that is refused too, tell the user.",
     };
+  }
   return null;
 }

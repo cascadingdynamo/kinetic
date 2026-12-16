@@ -70,6 +70,10 @@ it("asks for a file outside the project beside the export itself, in one refusal
   expect(allowed.data).toMatchObject({ file: "../a.mp4" });
 });
 
+it("refuses a name with a NUL for what it is, and asks for nothing outside", async () => {
+  expect((await call({ out_file: "a\0.mp4" })).text).toContain("export.badName");
+});
+
 it("passes on how far it is to a client that asked", async () => {
   exportMp4.mockImplementation(async (_project, _file, onProgress) => {
     onProgress?.(3, 30);

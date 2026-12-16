@@ -57,6 +57,8 @@ export const exportTool = defineTool({
   also: {
     category: "outsideFiles",
     when: async ({ project, out_file }, context) => {
+      // no path at all: refused as such (exportFile)
+      if (out_file.includes("\0")) return false;
       const dir = await context.project(project);
       return typeof dir === "string" && (await context.isOutside(dir, out_file));
     },

@@ -1,4 +1,5 @@
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -523,6 +524,90 @@ describe("finishing or discarding the claimed file", () => {
     await expect(c.finish(out)).rejects.toThrow("was removed or replaced by another file");
     await c.discard();
     expect(files()).toEqual([]);
+  });
+});
+
+describe("finish with a look right before the video gets its name", () => {
+  const claimWith = async (o: Parameters<typeof claimPartial>[1]) => {
+    const c = await claimPartial(out, { alive: dead, ...o });
+    claims.push(c);
+    await writeVideo(c.handle, video);
+    return c;
+  };
+  const noLinks = () => Promise.reject(Object.assign(new Error("no links"), { code: "ENOTSUP" }));
+
+  it("the file stays marked meanwhile, so a kill then blocks no later export", async () => {
+    let state = "";
+    const c = await claimWith({
+      beforeRename: async () => {
+        state = await partialState(partial, dead);
+        return "new";
+      },
+    });
+    await c.finish(out);
+    expect(state).toBe("stale");
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("notices our file replaced meanwhile", async () => {
+    const c = await claimWith({
+      beforeRename: async () => {
+        rmSync(partial);
+        writeFileSync(partial, mark(4242));
+        return "new";
+      },
+    });
+    await expect(c.finish(out)).rejects.toThrow("was removed or replaced by another file");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it.each([
+    ["with hard links", {}],
+    ["without", { link: noLinks }],
+  ])("a new video never replaces a file made since, %s", async (_, o) => {
+    const c = await claimWith({ ...o, beforeRename: async () => "new" });
+    writeFileSync(out, "the user's");
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EEXIST" });
+    await c.discard();
+    expect(readFileSync(out, "utf8")).toBe("the user's");
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("a new video is saved where the drive has no hard links", async () => {
+    const c = await claimWith({ link: noLinks, beforeRename: async () => "new" });
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("a link that reports failure but happened (a network drive) is the video, unmarked", async () => {
+    const c = await claimWith({
+      link: async (from, to) => {
+        linkSync(from, to);
+        if (to === out) throw Object.assign(new Error("lost"), { code: "EIO" });
+      },
+      beforeRename: async () => "new",
+    });
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("what a kill between the two names leaves goes with the next export, the video stays", async () => {
+    writeFileSync(out, video);
+    linkSync(out, partial);
+    const c = await claim();
+    expect(readFileSync(out)).toEqual(video);
+    await c.discard();
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("replaces the video when the look says so", async () => {
+    writeFileSync(out, "the one before");
+    const c = await claimWith({ beforeRename: async () => "replace" });
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
   });
 });
 

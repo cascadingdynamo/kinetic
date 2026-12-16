@@ -138,7 +138,7 @@ export function agentAccess(
     return refuse(
       "blocked",
       "unreadable",
-      `Can't read ${named(asked)}: ${stored.problem}. Only Kinetic itself repairs ${it(asked)}.`,
+      `Can't read ${named(asked)}: ${stored.problem}. Only Kinetic itself repairs it.`,
       `Ask the user to open Kinetic, then to set ${it(asked)} again in Settings > Agents.`,
     );
   const levels = asked.map((category) => {

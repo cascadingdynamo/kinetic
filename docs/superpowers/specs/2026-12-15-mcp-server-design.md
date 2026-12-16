@@ -340,7 +340,8 @@ In: `project?`, `out_file` (relative to the project folder), `overwrite?`. Out: 
 - **It writes only names that end in `.mp4`,** and **never a file the project uses**, even with
   `overwrite`. A video in the project can be an asset, so this is checked against the resolved files.
 - **Another existing file** is replaced only with `overwrite`, and only if this server made it and nobody
-  changed it since. Otherwise the refusal suggests a free name. After a restart the server has made
+  changed it since. A new video never replaces a file made meanwhile (but on a drive without hard
+  links, in the moment of the rename). Otherwise the refusal suggests a free name. After a restart the server has made
   nothing yet.
 - Outside the project folder it also needs Files Outside the Project.
 - **Its folder must be there:** `export` makes none. On Windows a name that stands for a stream or a

@@ -1897,7 +1897,7 @@ inWindow("the Agents section", () => {
     const s = await openSettingsOn(app, "kinetic.agents.editing");
     await sizeSettings(s, w, h);
     expect(await s.ui(NO_OVERFLOW)).toBe("ok");
-    expect(await s.ui(`document.querySelectorAll('[data-settings] [role=radio]').length`)).toBe(6);
+    expect(await s.ui(`document.querySelectorAll('[data-settings] [role=radio]').length`)).toBe(9);
     await shot(s, `agents-${w}`, "103");
   });
 });

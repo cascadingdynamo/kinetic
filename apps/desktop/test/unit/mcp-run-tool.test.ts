@@ -304,11 +304,20 @@ describe("access", () => {
       expect(asked?.categories).toEqual(["exporting", "outsideFiles"]);
     });
 
-    it("runs nothing when the condition fails", async () => {
-      const broken = { ...also, when: () => Promise.reject(new Error("no idea")) };
+    it.each([
+      ["fails", () => Promise.reject(new Error("no idea"))],
+      ["says neither yes nor no", async () => undefined],
+    ])("runs nothing when the condition %s", async (_, when) => {
       const run = vi.fn();
-      const text = await refusedText({ ...two, also: broken, run } as unknown as Tool, OUT);
-      expect(text).toContain("tool.failed");
+      const broken = { ...two, also: { ...also, when }, run };
+      expect(await refusedText(broken as unknown as Tool, OUT)).toContain("tool.failed");
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("runs nothing with the second as the tool's own category", async () => {
+      const run = vi.fn();
+      const wrong = { ...edit, access: "outsideFiles", run } as unknown as Tool;
+      expect(await refusedText(wrong, OK)).toContain("tool.failed");
       expect(run).not.toHaveBeenCalled();
     });
   });
