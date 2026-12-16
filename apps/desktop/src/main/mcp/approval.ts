@@ -54,8 +54,7 @@ const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(va
     from before a restart is nobody's. */
 export class Approvals {
   readonly #key = randomBytes(32);
-  /** The ids that had their answer. Kept while the server runs: a clock that jumps ahead and back
-      would bring a forgotten one to life. */
+  /** The ids that had their answer, kept while the server runs. */
   readonly #used = new Set<string>();
 
   /** `call`: the tool, the client and the arguments. `exact`: the action and the project's
@@ -63,7 +62,8 @@ export class Approvals {
   ask(text: string, call: unknown, exact: unknown): { question: Question; state: string } {
     const question = { text, action: hashOf([call, exact]), expires: Date.now() + LIFE_MS };
     const { action, expires } = question;
-    const body = Buffer.from(JSON.stringify({ id: randomUUID(), action, expires }));
+    const until = performance.now() + LIFE_MS;
+    const body = Buffer.from(JSON.stringify({ id: randomUUID(), action, expires, until }));
     const signed = body.toString("base64url");
     return { question, state: `${signed}.${this.#sign(signed)}` };
   }
@@ -75,15 +75,17 @@ export class Approvals {
     const right = Buffer.from(this.#sign(signed));
     if (more.length > 0 || given.length !== right.length || !timingSafeEqual(given, right))
       return null;
-    const { id, action, expires } = JSON.parse(Buffer.from(signed, "base64url").toString()) as {
+    const { id, action, expires, until } = JSON.parse(
+      Buffer.from(signed, "base64url").toString(),
+    ) as {
       id: string;
       action: string;
       expires: number;
+      until: number;
     };
     const take = (exact: unknown) => {
-      const left = expires - Date.now();
-      // more than there ever was: the clock went back
-      if (left <= 0 || left > LIFE_MS) return false;
+      // both: the computer's clock can be set back, and the other one may stand still in its sleep
+      if (Date.now() >= expires || performance.now() >= until) return false;
       if (this.#used.has(id) || action !== hashOf([call, exact])) return false;
       this.#used.add(id);
       return true;
@@ -114,12 +116,16 @@ export function refusedAnswer(answer: unknown): (Refusal & { fix: string }) | nu
   };
 }
 
+/** Every character that looks like a double quote: marks, primes, letters and ornaments. */
+const DOUBLE_QUOTES =
+  /["\u00AB\u00BB\u02BA\u02EE\u05F4\u201C-\u201F\u2033\u2034\u2036\u2037\u2057\u275D\u275E\u2E42\u3003\u301D-\u301F\uFF02\u{1F676}-\u{1F678}]/gu;
+
 /** On one line, in reading order, with no double quote of any kind and no gap wider than a space:
     the letters U+115F, U+1160, U+3164 and U+FFA0 and the braille U+2800 look like one. */
 const plain = (text: string): string =>
   text
     .replace(/(?:[\s\p{Cc}\p{Cf}]|\u115F|\u1160|\u2800|\u3164|\uFFA0)+/gu, " ")
-    .replace(/["\u201C-\u201F\u2033\u2036\uFF02]/g, "'");
+    .replace(DOUBLE_QUOTES, "'");
 
 const MAX_QUOTED = 80;
 

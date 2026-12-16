@@ -52,6 +52,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   rmSync(join(project, ".."), { recursive: true, force: true });
 });
 
@@ -328,6 +329,39 @@ describe("what is asked", () => {
     );
   });
 
+  const ASSET = {
+    type: "addAsset",
+    payload: { asset: { id: "a1", type: "image", path: "a.png" } },
+  };
+  it.each<[string, unknown[], string]>([
+    ["an asset", [ASSET], "change other things"],
+    [
+      "an asset beside settings",
+      [ASSET, ...wide().calls],
+      "change video settings and change other things",
+    ],
+    [
+      "the order of a track's clips",
+      [{ type: "moveClip", payload: { clip: "c1", from: 0, index: 1 } }],
+      "change 1 track",
+    ],
+    [
+      "a clip whose id is there twice",
+      [{ type: "removeClip", payload: { clip: "c2" } }],
+      "change 1 track and change other things",
+    ],
+  ])("leaves nothing out about %s", async (what, calls, wants) => {
+    await save((doc) => {
+      const [c1] = doc.tracks[0].clips;
+      doc.settings.durationFrames = 300;
+      doc.tracks[0].clips.push({ ...c1, id: "c2", from: 100 });
+      if (what.includes("twice")) doc.tracks[0].clips.push({ ...c1, id: "c2", from: 200 });
+    });
+    expect(form(await call(edit, { calls })).question.text).toBe(
+      `"Test Client" wants to ${wants} in "Moon Mail".`,
+    );
+  });
+
   it("asks nothing about an edit that changes nothing, and writes nothing", async () => {
     const before = readFileSync(join(project, "project.json"));
     const answer = await call(edit, wide(1080));
@@ -426,6 +460,7 @@ describe("what is asked", () => {
     ['a" wants nothing.\nAllow‮ it', "a' wants nothing. Allow it"],
     ["a” wants “b‟ ＂c", "a' wants 'b' 'c"],
     ["a b c", "a b c"],
+    ["«a» 〝b〞 〟cʺ ˮd❝ ❞e״ 🙶f🙷", "'a' 'b' 'c' 'd' 'e' 'f'"],
     ["aㅤㅤb⠀⠀c", "a b c"],
     ["a  \t 　  b", "a b"],
   ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
@@ -575,10 +610,16 @@ describe("one use", () => {
     expect(exportMp4).toHaveBeenCalledTimes(2);
   });
 
-  it("doesn't live longer when the clock goes back", async () => {
+  it.each([
+    ["went back", 600_000, 180_000],
+    // the Mac slept: its other clock stood still
+    ["went on alone", 0, 600_000],
+  ])("doesn't live longer when the clock %s", async (_, passed, shown) => {
     vi.useFakeTimers({ toFake: ["Date"] });
+    const { now } = performance;
     const reply = yes(await call(exporting, A));
-    vi.setSystemTime(Date.now() - 1000);
+    vi.spyOn(performance, "now").mockImplementation(() => now.call(performance) + passed);
+    vi.setSystemTime(Date.now() + shown);
     expect((await call(exporting, A, reply)).asks).toBeDefined();
     expect(exportMp4).not.toHaveBeenCalled();
   });
@@ -633,6 +674,10 @@ describe("one use", () => {
     [
       "no signature",
       ({ state = "", ...r }) => call(exporting, A, { ...r, state: state.split(".")[0] }),
+    ],
+    [
+      "a state with something after it",
+      ({ state = "", ...r }) => call(exporting, A, { ...r, state: `${state}.x` }),
     ],
     ["nonsense", (r) => call(exporting, A, { ...r, state: "é.é.é" })],
     ["no state", ({ answer }) => call(exporting, A, { state: undefined, answer })],

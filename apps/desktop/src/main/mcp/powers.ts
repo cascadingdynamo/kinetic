@@ -36,14 +36,19 @@ const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 /** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
     many values that are. */
 function changesOf({ before, after }: ChangeDocs): string {
+  let settings = false;
+  let others = false;
   const [was, now] = [before, after].map((doc) => {
     const tracks = listOf(doc.tracks);
-    const ids = (list: Obj[]) => new Set(list.map((x) => x.id));
+    const ids = (list: Obj[]) => {
+      const each = new Set(list.map((x) => x.id));
+      // an id that is there twice: one of the two may go and no count shows it
+      if (each.size < list.length) others = true;
+      return each;
+    };
     return { track: ids(tracks), clip: ids(tracks.flatMap((t) => listOf(t.clips))) };
   }) as [Record<"clip" | "track", Set<unknown>>, Record<"clip" | "track", Set<unknown>>];
   const touched = { clip: new Set<unknown>(), track: new Set<unknown>() };
-  let settings = false;
-  let others = false;
   for (const t of touchedValues(before, after, Number.POSITIVE_INFINITY)) {
     if ("file" in t) continue;
     const [list, id, member, ...rest] = t.path;
@@ -64,8 +69,8 @@ function changesOf({ before, after }: ChangeDocs): string {
     say("remove", was[kind], (id) => !now[kind].has(id));
   }
   if (settings) parts.push("change video settings");
-  if (others) parts.push("change other things");
-  const last = parts.pop() ?? "change other things";
+  if (others || parts.length === 0) parts.push("change other things");
+  const last = parts.pop() as string;
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
