@@ -23,6 +23,7 @@
 
 import { join } from "node:path";
 import {
+  baseOlderRefusal,
   baseUnknownRefusal,
   type ChangeResult,
   changedSince,
@@ -48,7 +49,7 @@ import {
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { refusesChange } from "../shared/project-write.js";
 import { type RequestLedger, readRequest, recordRequest } from "./agent-requests.js";
-import { MAX_LABEL, noteAgentWrite } from "./agent-write.js";
+import { dropAgentNotes, MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
@@ -61,7 +62,7 @@ import {
   type WriteGuard,
   writeDocumentOf,
 } from "./project-write.js";
-import { keepRevision, readRevision, revisionOf } from "./revisions.js";
+import { keepRevision, newReadId, parseBase, readRevision, revisionOf } from "./revisions.js";
 import { projectPrefProblem } from "./settings.js";
 import {
   ProjectSnapshots,
@@ -140,9 +141,9 @@ export type ApplyResult =
           project.json. */
       dryRun?: true;
       wouldWrite?: boolean;
-      /** The revision of project.json after it (the one read when nothing was written), when the
-          agent has seen all of it: a base was checked and nobody else changed anything since. The
-          `--base` of a next write that builds on this one; null otherwise. */
+      /** A read id (`newReadId`) of project.json after it (as read when nothing was written), when
+          the agent has seen all of it: a base was checked and nobody else changed anything since.
+          The `--base` of a next write that builds on this one; null otherwise. */
       revision: string | null;
     }
   | { ok: false; refusal: ApplyRefusal };
@@ -289,8 +290,9 @@ export async function applyCalls(
   signal?: AbortSignal,
   /** Who writes (`--as`, default `DEFAULT_AGENT`) and the batch's label: noted beside the write
       (agent-write.ts), so a project open in the app records it as that agent's change.
-      `dryRun`: work the change out as the write would, and write nothing. `base`: the revision
-      the agent read (`--base`): refused where it would overwrite a value changed since.
+      `dryRun`: work the change out as the write would, and write nothing. `base`: the read id or
+      bare revision of the agent's read (`--base`): refused where it would overwrite a value
+      changed since.
       `request`: the agent's request this write is one step of (`--request`): checked against what
       others changed since the request's read (`agent-requests.ts`). `read`: project.json's bytes as
       the caller first read them for this write, null when that read failed (then any change is
@@ -306,6 +308,8 @@ export async function applyCalls(
     read?: Buffer | null;
   } = {},
 ): Promise<ApplyResult> {
+  // the time in every id this run gives: no later than the bytes it names were read
+  const began = Date.now();
   const agent = o.agent ?? DEFAULT_AGENT;
   const by = agentBy(agent) ?? `agent:${DEFAULT_AGENT}`;
   // what the guard saw on the bytes the write read: the calls run (a followed move) and why
@@ -322,18 +326,30 @@ export async function applyCalls(
   const leaving = async (bytes: Buffer, theirs: Touched[]): Promise<RequestLedger> => {
     const last = await keepRevision(dir, bytes, io);
     const known = new Set(at?.known);
-    if (theirs.length === 0) known.add(last); // the result gives it
-    return { last, theirs, known: [...known] };
+    if (theirs.length === 0) known.add(newReadId(last, began)); // the result gives it
+    return {
+      last,
+      theirs,
+      known: [...known],
+      ...(at?.time === undefined ? {} : { time: at.time }),
+    };
   };
-  /** Writes the ledger. A dry run holds no write lock, so it takes it for this, and leaves a
-      ledger another step wrote meanwhile. */
-  const keepLedger = async (id: string, l: RequestLedger) => {
+  /** Writes the ledger. `was`, for a run that doesn't hold the write lock: it takes it for this,
+      and leaves a ledger another step wrote since `was`. So does a dry run when project.json is no
+      longer `checked` (#398). */
+  const keepLedger = async (
+    id: string,
+    l: RequestLedger,
+    checked?: Buffer,
+    was = o.dryRun ? from : undefined,
+  ) => {
     kept = true;
-    if (!o.dryRun) return recordRequest(dir, agent, id, l, io);
-    const unchanged = async () =>
-      JSON.stringify(await readRequest(dir, agent, id, io)) === JSON.stringify(from);
+    if (was === undefined) return recordRequest(dir, agent, id, l, io);
     const write = async () => {
-      if (await unchanged()) await recordRequest(dir, agent, id, l, io);
+      const now = await readRequest(dir, agent, id, io);
+      if (JSON.stringify(now) !== JSON.stringify(was)) return;
+      if (checked && !(await ioOf(io).readFile(join(dir, "project.json"))).equals(checked)) return;
+      await recordRequest(dir, agent, id, l, io);
     };
     await withWriteLock(dir, write, { io, ...(signal ? { signal } : {}) });
   };
@@ -343,9 +359,20 @@ export async function applyCalls(
   const checkedLedger = async (c: Checked, bytes: Buffer): Promise<RequestLedger | null> => {
     const found = from ?? (kept && request ? await readRequest(dir, agent, request, io) : null);
     if (found === null) return null;
-    if (c.refusal) return { ...found, refusedAt: revisionOf(bytes) };
+    // a new read id is a new read, though its step is refused (#402); a bare revision only may be
+    if (c.refusal) {
+      const isRead = o.base !== undefined && parseBase(o.base)?.read !== undefined;
+      const l = { ...(isRead && at ? at : found), refusedAt: revisionOf(bytes) };
+      // no time, or a later one (the clock was set back): from now on, so the next read is new
+      return (l.time ?? Number.POSITIVE_INFINITY) > Date.now() ? { ...l, time: Date.now() } : l;
+    }
     // a step with nothing to write, or whose read is in doubt, has seen them all the same
     if (c.changed.length > 0 && (c.nothing || c.unsure)) return leaving(bytes, c.changed);
+    // the id the result gives when nothing is written: known from now on, so never a new read
+    if (at && c.changed.length === 0) {
+      const id = readIdOf(revisionOf(bytes), at.known, began);
+      if (!at.known.includes(id)) at = { ...at, known: [...at.known, id] };
+    }
     // (a try whose rename failed is put right)
     if (at === null || at === from) return kept ? from : null;
     if (at.last === revisionOf(bytes)) await keepRevision(dir, bytes, io);
@@ -362,15 +389,18 @@ export async function applyCalls(
       const { changed: _, ...checked } = checkRead(first, calls, ctx, w);
       c = checked;
     } else if (request === undefined) {
-      c = await checkBase(dir, o.base as string, [], calls, ctx, w, io);
+      c = await checkBase(dir, baseOf(o.base as string).revision, [], calls, ctx, w, io);
     } else {
       if (!kept) from = await readRequest(dir, agent, request, io);
-      at = startedOver(from, o.base);
-      const step = await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
+      const older = isOlderRead(from, o.base);
+      at = older ? from : startedOver(from, o.base);
+      const step = older
+        ? { changed: [], refusal: baseOlderRefusal(request) }
+        : await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
       c = step;
       try {
         const l = await checkedLedger(step, w.bytes);
-        if (l !== null) await keepLedger(request, l);
+        if (l !== null) await keepLedger(request, l, w.bytes);
       } catch {
         // lost: later steps are checked from the older ledger, and a read again may be refused once
       }
@@ -382,14 +412,18 @@ export async function applyCalls(
   // after a write's checks, before its rename: the request's ledger now. A rename that then fails
   // leaves a ledger naming a write that never landed: its values count as changed since, so later
   // steps are only refused more (the safe direction)
+  let left: RequestLedger | undefined;
   const recordStep = async (next: Buffer) => {
-    wrote = undefined; // a retry that fails to record has recorded nothing
+    left = wrote = undefined; // a retry that fails to record has recorded nothing
     if (request === undefined || seen?.changed === undefined) return;
-    const l = await leaving(next, seen.changed);
+    // later than any read until the file is in place, so a lost second stamp only refuses one read
+    const l = { ...(await leaving(next, seen.changed)), time: Number.MAX_SAFE_INTEGER };
     await keepLedger(request, l);
-    wrote = l.last;
+    left = l;
+    wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
   };
-  if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen);
+  const given = () => at?.known ?? (o.base === undefined ? [] : [o.base]);
+  if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen, given, began);
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -403,6 +437,7 @@ export async function applyCalls(
     snapped = read;
   }
   let next: Buffer | undefined;
+  const noted: string[] = []; // a note for each try
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
     // the write's own read, under the lock: another program saved in between, so the snapshot
@@ -416,7 +451,10 @@ export async function applyCalls(
         by,
         { label: o.label, request: o.request },
         io,
-      ).catch(() => {});
+      ).then(
+        (id) => noted.push(id),
+        () => {},
+      );
       // a ledger that can't be kept only loses the request: its next step without --base is refused
       await recordStep(w.next).catch(() => {});
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
@@ -424,6 +462,14 @@ export async function applyCalls(
     },
     ...(signal ? { lock: { signal } } : {}),
   });
+  // the real time, now the file is in place (or the write failed): a read begun before may not have
+  // seen this step
+  if (request !== undefined && left)
+    await keepLedger(request, { ...left, time: Date.now() }, undefined, left).catch(() => {});
+  const landed = !("problem" in r) && r.exact !== undefined;
+  const lost = landed ? noted.slice(0, -1) : noted;
+  if (lost.length > 0)
+    await withWriteLock(dir, () => dropAgentNotes(dir, lost, io), { io }).catch(() => {});
   // a conflict is not one call's fault: the guard's refusal as it gave it
   const conflict = seen?.refusal;
   if ("problem" in r)
@@ -438,7 +484,7 @@ export async function applyCalls(
   const revision =
     written && wrote !== undefined && seen?.changed?.length === 0
       ? wrote
-      : await revisionKept(dir, written ? next : seen?.bytes, seen, io);
+      : await revisionKept(dir, written ? next : seen?.bytes, seen, given(), began, io);
   const snapshot: ApplySnapshot | undefined =
     !written || taken === undefined
       ? undefined
@@ -471,17 +517,53 @@ interface Checked {
 /** What the guard saw on the bytes a write read; no `changed`: no base was given. */
 type Seen = { bytes: Buffer } & Partial<Checked>;
 
+/** `base` in its parts; a malformed one as a revision Kinetic never kept, so it is refused. */
+const baseOf = (base: string): { revision: string; read?: number } =>
+  parseBase(base) ?? { revision: base };
+
+/** An id for the state `revision` that is no new read to who knows `known`: theirs, or a new one. */
+const readIdOf = (revision: string, known: readonly string[], at: number) =>
+  known.find((k) => k.startsWith(`${revision}-`)) ?? newReadId(revision, at);
+
 /**
- * The ledger a step given `base` goes on from. A `--base` the request doesn't know, or the
- * revision its last refusal was at, is a read again: the request starts over from it, however the
- * step ends. Else it is `ledger` itself: without a `--base`, or with one the request was given or
- * gave before (repeating one says nothing of a read, so it never writes over the user taking
- * steps back).
+ * Whether `base` is a read id the request doesn't know that is no newer than its last write or the
+ * newest read it started from (`time`): starting over from it would take the request's own writes,
+ * and the user taking them back, for what that read saw. Refused, whatever it would write. A ledger
+ * without a time, or with a later one (the clock was set back), refuses every such read once: that
+ * refusal sets its time, so the next read is new. A read "later" than now is from before that too.
+ * shortcut: once a clock that was set back catches up with a read from before, that one passes for
+ * new (two Macs whose clocks differ, the same); keep a count in the project folder if it matters
+ */
+function isOlderRead(ledger: RequestLedger | null, base: string | undefined): boolean {
+  const read = base === undefined ? undefined : baseOf(base).read;
+  if (ledger === null || read === undefined || ledger.known.includes(base as string)) return false;
+  return ledger.time === undefined || read <= ledger.time || read > Date.now();
+}
+
+/**
+ * The ledger a step given `base` goes on from. A `--base` the request doesn't know is a read again
+ * (`isOlderRead` refused a read id from before): the request starts over from it, however the step
+ * ends. So is a bare revision its last refusal was at. Else it is `ledger` itself: without a
+ * `--base`, or with one the request was given or gave before (repeating one says nothing of a read,
+ * so it never writes over the user taking steps back).
  */
 function startedOver(ledger: RequestLedger | null, base: string | undefined): RequestLedger | null {
   if (base === undefined) return ledger;
-  if (ledger !== null && base !== ledger.refusedAt && ledger.known.includes(base)) return ledger;
-  return { last: base, theirs: [], known: [...new Set([...(ledger?.known ?? []), base])] };
+  const { revision, read } = baseOf(base);
+  const goesOn =
+    read !== undefined
+      ? ledger?.known.includes(base)
+      : revision !== ledger?.refusedAt &&
+        ledger?.known.some((k) => baseOf(k).revision === revision);
+  if (goesOn) return ledger;
+  // just under its own, so the right id still counts after a mistyped one
+  const time = read === undefined ? ledger?.time : read - 1;
+  return {
+    last: revision,
+    theirs: [],
+    known: [...new Set([...(ledger?.known ?? []), base])],
+    ...(time === undefined ? {} : { time }),
+  };
 }
 
 /**
@@ -500,14 +582,15 @@ async function checkStep(
   now: { bytes: Buffer; doc: ProjectDoc },
   io: Partial<FileIo>,
 ): Promise<Checked> {
-  if (ledger === null)
-    return { changed: [], refusal: baseUnknownRefusal("", revisionOf(now.bytes), id) };
-  // shortcut: a read again of a state the request knew looks like a repeat. What others changed
-  // since the last step still counts, but not a value they put back, after that read and before the
-  // step, to what the last step left: the step may then write over that value, the request's own or
-  // one the user typed and the agent read earlier, or place frames by a clip's older start. Telling
-  // the two apart needs an id for each read, not a hash of the bytes (#399)
-  const unsure = base !== undefined && (base !== ledger.last || ledger.theirs.length > 0);
+  if (ledger === null) return { changed: [], refusal: baseUnknownRefusal("", id) };
+  // a base given again may come after a newer read the request wasn't given, so a move is refused,
+  // not followed. shortcut: a bare revision of a state the request knew, read again, looks like a
+  // repeat too. What others changed since the last step still counts, but not a value they put back,
+  // after that read and before the step, to what the last step left: the step may then write over
+  // that value, the request's own or one the user typed and the agent read earlier, or place frames
+  // by a clip's older start. A read id tells the two apart (#399): drop bare revisions to close it.
+  const unsure =
+    base !== undefined && (baseOf(base).revision !== ledger.last || ledger.theirs.length > 0);
   return checkBase(dir, ledger.last, ledger.theirs, calls, ctx, now, io, {
     ...(goesOn ? { id } : {}),
     unsure,
@@ -515,8 +598,9 @@ async function checkStep(
 }
 
 /**
- * The revision of `bytes` (what a write wrote, or read when it wrote nothing), kept for a next
- * write to give as its base; null when the agent hasn't seen all of it (`ApplyResult.revision`).
+ * A read id of `bytes` (what a write wrote, or read when it wrote nothing), kept for a next write
+ * to give as its base (one of `known` when there is one, so a state already read is no new read);
+ * null when the agent hasn't seen all of it (`ApplyResult.revision`).
  * Keeping it never fails the write (a later `--base` with it is refused `conflict.baseUnknown`,
  * never let through).
  */
@@ -524,10 +608,12 @@ async function revisionKept(
   dir: string,
   bytes: Buffer | undefined,
   seen: Seen | undefined,
+  known: readonly string[],
+  at: number,
   io: Partial<FileIo>,
 ): Promise<string | null> {
   if (bytes === undefined || seen?.changed?.length !== 0) return null;
-  return keepRevision(dir, bytes, io).catch(() => revisionOf(bytes));
+  return readIdOf(await keepRevision(dir, bytes, io).catch(() => revisionOf(bytes)), known, at);
 }
 
 const withWarnings = (r: ChangeResult, warnings: readonly string[] = []): ChangeResult =>
@@ -551,11 +637,10 @@ async function checkBase(
   /** `unsure`: a move is refused, not followed, as the frames may be read after it. */
   o: { id?: string; unsure?: boolean } = {},
 ): Promise<Checked> {
-  const revision = revisionOf(now.bytes);
-  if (revision === base && theirs.length === 0) return { changed: [] };
+  if (revisionOf(now.bytes) === base && theirs.length === 0) return { changed: [] };
   const kept = await readRevision(dir, base, io);
   const was = kept === null ? null : writeDocumentOf(kept);
-  if (was === null) return { changed: [], refusal: baseUnknownRefusal(base, revision, o.id) };
+  if (was === null) return { changed: [], refusal: baseUnknownRefusal(base, o.id) };
   return checkSince(changedSince(was, now.doc, theirs), calls, ctx, now, o);
 }
 
@@ -583,7 +668,6 @@ function checkSince(
   now: { bytes: Buffer; doc: ProjectDoc },
   o: { unsure?: boolean } = {},
 ): Checked {
-  const revision = revisionOf(now.bytes);
   const unsure = o.unsure === true;
   const changed = unsure ? unfollowed(since) : since;
   const followed = followMoves(calls, since);
@@ -594,7 +678,7 @@ function checkSince(
       : unsure
         ? [...followed.moved.keys()].map((clip) => ({ clip, path: ["from"] }))
         : [];
-  const late = conflictRefusal(since, stale, now.doc, revision);
+  const late = conflictRefusal(since, stale, now.doc);
   if (late) return { changed, refusal: late };
   const run = followed?.calls ?? [...calls];
   // with ids of its own, as `plannedWrite`: the write's are left for the write
@@ -608,7 +692,7 @@ function checkSince(
   if ("problem" in plan) return { changed, calls: run, unsure };
   const docs = plan.docs ? [plan.docs.before, plan.docs.after] : [];
   const planned = withFrameRate(plan.touched, docs, ctx);
-  const refusal = conflictRefusal(changed, planned, now.doc, revision);
+  const refusal = conflictRefusal(changed, planned, now.doc);
   if (refusal) return { changed, refusal };
   const warnings = [movedWarning(followed?.moved), unseenWarning(changed)].filter(
     (w) => w !== null,
@@ -641,6 +725,8 @@ async function dryRun(
   io: Partial<FileIo>,
   guard: WriteGuard,
   seen: () => Seen | undefined,
+  known: () => readonly string[],
+  began: number,
 ): Promise<ApplyResult> {
   let bytes: Buffer;
   try {
@@ -674,7 +760,7 @@ async function dryRun(
     dryRun: true,
     wouldWrite: plan.touched.length > 0,
     result: withWarnings(resultOf(run, ctx, plan.touched, plan.docs), g?.warnings),
-    revision: await revisionKept(dir, bytes, g, io),
+    revision: await revisionKept(dir, bytes, g, known(), began, io),
   };
 }
 
@@ -712,9 +798,8 @@ export function formatRefusal(r: ApplyRefusal, total: number): string {
   const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
   const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
   const lines = [`${where}${r.message}${r.errno ? ` (${r.errno})` : ""}`];
-  // each value changed since the agent's read, and the revision to read again from
+  // each value changed since the agent's read
   for (const c of r.conflicts ?? []) lines.push(`  ${conflictText(c)}`);
-  if (r.revision) lines.push(`Revision now: ${r.revision}`);
   // an example call or batch; candidates are already named in the message
   if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
     lines.push(`Accepted, for example: ${JSON.stringify(r.accepted)}`);

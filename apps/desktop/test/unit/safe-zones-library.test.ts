@@ -2,9 +2,9 @@
  * The zone registry: the built-in sets plus the user's library files, validated. Bad files are
  * named once each in Output.
  */
+import { BUILTIN_SETS, DEVICES } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SafeZoneFile } from "../../src/shared/bridge.js";
-import { BUILTIN_SETS, DEVICES } from "../../src/shared/safe-zones/builtins.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import {
   loadZoneLibrary,

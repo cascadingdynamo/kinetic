@@ -12,9 +12,8 @@
  *   those refusals tell the agent to ask the user instead.
  * - `track`: the id of the track the refusal is about, when the track itself refused (a locked
  *   track, `track.locked`); the app reads it to show that track's lock as the cause.
- * - `conflicts`, `revision`: an agent write refused for values changed since its read
- *   (`conflict.changedSince`, `conflicts.ts`), or from a read Kinetic doesn't know
- *   (`conflict.baseUnknown`): each value with what it is now, and the revision to read again from.
+ * - `conflicts`: an agent write refused for values changed since its read
+ *   (`conflict.changedSince`, `conflicts.ts`): each value with what it is now.
  *
  * `validate` and `check` may still answer a plain string: `asRefusal` wraps it as
  * `<type>.refused`. The shared helpers below give the full shape, so every operation that uses
@@ -32,8 +31,6 @@ export interface Refusal {
   overlap?: { moved: string; other: string; track: string };
   /** Each value changed since the agent's read that its write touches, with its value now. */
   conflicts?: Conflict[];
-  /** The project's current revision, to pass as the base after reading again. */
-  revision?: string;
 }
 
 /** A value changed since an agent's read: where it is and what it is now (absent: gone, or no

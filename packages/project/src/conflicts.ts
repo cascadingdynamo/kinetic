@@ -233,17 +233,19 @@ const NAMED = 3;
 /** A clip's start and length: a whole-clip move since the read is not followed into these. */
 const TIMING = new Set(["from", "duration"]);
 
+const READ_AGAIN = "Read the project again; use that read as your base.";
+
 /**
  * The refusal for a planned write (`planned`: what it touches on `now`) that overlaps a value
  * changed since the read (`changedSince`), or null when it overlaps none. It names every such
- * value with what it is now (`conflicts`) and the current `revision`, to read again from. Never
- * an `accepted` call: that would undo whoever changed the value.
+ * value with what it is now (`conflicts`). Never an `accepted` call: that would undo whoever
+ * changed the value. Nor the current revision: given as a base without a read, it would pass over
+ * the changes this refusal doesn't name.
  */
 export function conflictRefusal(
   changed: readonly Touched[],
   planned: readonly Touched[],
   now: ProjectDoc,
-  revision: string,
 ): Refusal | null {
   // a value a followed whole-clip move made passes for a value of that clip (`clashing`), but
   // the clip's start and length don't: a planned move or trim would add to the user's move
@@ -278,9 +280,8 @@ export function conflictRefusal(
       : `${conflicts.length} values you write changed since your read; first ${place(first)}${nowText(first)}.`;
   return {
     code: "conflict.changedSince",
-    message: `${lead} Read the project again; use its revision as your base.`,
+    message: `${lead} ${READ_AGAIN}`,
     conflicts,
-    revision,
   };
 }
 
@@ -353,17 +354,25 @@ export function followMoves(
 
 /**
  * The refusal for a write based on a revision (`base`) whose copy Kinetic no longer has (pruned,
- * or never handed out): never checked, never written; `revision` is the current one. With
- * `request`, a step of that request with no base or last write Kinetic still has (`base` unused).
+ * or never handed out): never checked, never written. With `request`, a step of that request with
+ * no base or last write Kinetic still has (`base` unused).
  */
-export function baseUnknownRefusal(base: string, revision: string, request?: string): Refusal {
+export function baseUnknownRefusal(base: string, request?: string): Refusal {
   const what =
     request === undefined
       ? `Revision "${cut(base, 20)}" is not one Kinetic kept`
       : `Kinetic keeps no base for request "${cut(request, 20)}"`;
   return {
     code: "conflict.baseUnknown",
-    message: `${what}, so your write can't be checked. Read the project again; use its revision as your base.`,
-    revision,
+    message: `${what}, so your write can't be checked. ${READ_AGAIN}`,
+  };
+}
+
+/** The refusal for a step of `request` based on a read it was never given and that is older than
+    its last step: the request has moved on since, so it is no new read. Never written. */
+export function baseOlderRefusal(request: string): Refusal {
+  return {
+    code: "conflict.baseUnknown",
+    message: `This read may be from before the last step of request "${cut(request, 20)}", so your write can't be checked. ${READ_AGAIN}`,
   };
 }

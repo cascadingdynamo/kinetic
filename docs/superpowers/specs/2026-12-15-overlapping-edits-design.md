@@ -21,8 +21,8 @@ where it would overwrite something changed since that read, and it is undone and
 - **The agent** reads the project (`kinetic inspect`) and gets a `revision`. It passes it back
   with its edits (`kinetic apply --base <revision> --request <id>`). If anything it is about to
   write changed since that read, and the change was not its own, nothing is written and it gets
-  one refusal, `conflict.changedSince`, naming each value (clip, path) and what it is now, plus
-  the current revision. It reads again and decides again. Edits to values nobody else touched
+  one refusal, `conflict.changedSince`, naming each value (clip, path) and what it is now. It
+  reads again and decides again. Edits to values nobody else touched
   go through as today.
 - **The user** keeps their value: a conflicting agent write never lands. Nothing new appears in
   the app for a refused write (open question 5).
@@ -106,9 +106,9 @@ New `packages/project/src/conflicts.ts`:
   the agent reads again, also when it was put back; the request's own writes are in no part of it.
 - `conflictRefusal(changed, planned, now)`: null when `planned` (the batch's touched values, from
   the planned write on `now`) does not overlap `changed`; else a `Refusal` with code
-  `conflict.changedSince` (no `field`: a changed value is not a payload member), and two new optional members of the
-  shared shape: `conflicts: { clip?, path, now }[]` (every overlapping value with its current
-  value) and `revision` (the current revision, to pass as the next base after reading).
+  `conflict.changedSince` (no `field`: a changed value is not a payload member), and one new
+  optional member of the shared shape: `conflicts: { clip?, path, now }[]` (every overlapping value
+  with its current value). It gives no revision: only a read gives the next base.
 - A whole-clip move since the base is followed by edits that don't place the clip (owner
   decision 3): the batch's calls are rebased by `rebaseCalls` with the moves found in `changed`,
   and the `ChangeResult` gets a warning naming the clip and the frames it moved. A call that
@@ -134,7 +134,7 @@ a warning names what others changed: only a read gives the next base.
 The check runs under the write lock on the bytes the write itself read (a new `guard` hook on
 `applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
 revision as now: no check. Unknown revision (pruned, never handed out): refused,
-`conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
+`conflict.baseUnknown`. `--dry-run` runs the same check. Without
 `--base`, the batch is checked only from the command's own first read (open question 2; from
 #386): a value saved while it runs is refused the same way, one changed before it started is not. A dry run of a step whose ledger exists
 keeps the read it was given and its refusal there as a real step does, under the write lock; it
@@ -160,6 +160,32 @@ value back to what the last step left, the step may write over that value (the r
 one the user typed and the agent read earlier), or place frames by a clip's older start. This
 holds value by value, whatever else the user changes. Other such reads cost one more refusal at
 most (#399).
+
+Since then (MCP server design, section 3): each read has its own id, `<revision>-<15 hex>` (the
+first 11 are the time it began), which `inspect` and `apply` print and `--base` takes. An id the
+request doesn't know starts it over only when it is newer than the ledger (`time`), also when its
+step is refused as a conflict (#402); an older one is refused `conflict.baseUnknown`. So with ids the
+limit above is gone, but for a read from before the computer's clock was set back, given once the
+clock has caught up with it. The limit stays for a bare revision. A base given again may come after
+a newer read, so frames of a clip others moved are refused, not moved along.
+
+Accepted limit: once a newer read was given, the request goes on from it, also when that step was
+refused (#402). An agent that then gives an older id again is checked from the newer read, so it can
+write over a value that read showed it.
+
+More accepted limits (#398):
+
+- A run of agent writes that passes through its starting state again shows only what came after it.
+- A base expires after 32 writes by others, or after 16 when someone else saves between each two:
+  every write keeps the project before and after it, and the newest 32 are kept. The agent is then
+  refused and reads again.
+- When another process is writing project.json, the app can wait up to 10 seconds for it before it
+  shows a change to the project. A change to a component's code doesn't wait.
+- A write that fails takes its note away again. A crash, or a lock held by another process, can leave
+  the note: whoever then saves exactly the same bytes is shown as that agent.
+
+A refusal no longer gives the current revision: as a base without a read it would pass over changes
+the refusal doesn't name.
 
 ### 5. History
 

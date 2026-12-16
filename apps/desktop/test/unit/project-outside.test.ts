@@ -5,7 +5,16 @@
  * none. Ours are told from others' by their bytes, under the writes' own lock: never by timing.
  * Runs on the session's seam (issue #129): fake time, a fake watch, a bundler of the test's own.
  */
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +26,7 @@ import {
   shiftsOf,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteAgentWrite } from "../../src/main/agent-write.js";
+import { KEPT_NOTES, noteAgentWrite, readAgentNotes } from "../../src/main/agent-write.js";
 import type { FileIo } from "../../src/main/atomic-file.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import type { BundleComponents } from "../../src/main/project-folder.js";
@@ -28,7 +37,8 @@ import {
   type OutsideChange,
   outsideExact,
 } from "../../src/main/project-write.js";
-import { keepRevision } from "../../src/main/revisions.js";
+import { hashOf, keepRevision, revisionOf } from "../../src/main/revisions.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
 import { type FakeWatch, fakeWatch } from "./helpers/fake-watch.js";
@@ -325,15 +335,6 @@ describe("an agent's note names only the change it made (Task 47 fix round 1)", 
     expect(changes[0]?.by).toBeUndefined();
   });
 
-  it("two agents back to back before the watch hears: outside, not the second agent's", async () => {
-    const { dir, got, changes } = await openCopy();
-    await applyCalls(dir, [pref(7)], createOperationContext(), io, undefined, { agent: "A" });
-    await applyCalls(dir, [pref(8)], createOperationContext(), io, undefined, { agent: "B" });
-    fw.emit(dir, "project.json");
-    await until("the reload", () => reloads(got).length === 1);
-    expect(changes.map((c) => c.by)).toEqual([undefined]);
-  });
-
   it("a note written before the app opened names nothing: the state restored later is another program's", async () => {
     let w = Buffer.alloc(0);
     let x = Buffer.alloc(0);
@@ -370,6 +371,348 @@ describe("an agent's note names only the change it made (Task 47 fix round 1)", 
     saveOutside(dir, agentBytes);
     await until("the third reload", () => reloads(got).length === 3);
     expect(changes.map((c) => c.by)).toEqual(["agent:A", undefined, undefined]);
+  });
+});
+
+describe("several agent writes before the app looks (#398)", () => {
+  type Opened = Awaited<ReturnType<typeof openCopy>>;
+  const agent = async (dir: string, n: number, name: string, request?: string) => {
+    const at = join(dir, "project.json");
+    const r = await applyCalls(dir, [pref(n)], createOperationContext(), io, undefined, {
+      agent: name,
+      ...(request ? { request, base: await keepRevision(dir, readFileSync(at), io) } : {}),
+    });
+    expect(r).toMatchObject({ ok: true, written: true });
+    return readFileSync(at);
+  };
+  const look = async ({ dir, got }: Opened) => {
+    const n = reloads(got).length;
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length > n);
+  };
+  const whose = (o: Opened) => o.changes.map((c) => [c.by, c.request]);
+  const prefOf = (bytes: Buffer) => JSON.parse(bytes.toString("utf8")).prefs?.["test.own.n"];
+
+  it("each is its own change, with its agent and request, chained from the state known", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A", "r-1");
+    const two = await agent(o.dir, 2, "A", "r-1");
+    const three = await agent(o.dir, 3, "B", "r-2");
+    await look(o);
+    expect(whose(o)).toEqual([
+      ["agent:A", "r-1"],
+      ["agent:A", "r-1"],
+      ["agent:B", "r-2"],
+    ]);
+    expect(o.changes.map((c) => c.write)).toEqual([1, 2, 3]);
+    expect(reloads(o.got)[0]?.writes).toBe(3);
+    expect(o.changes.map((c) => c.before)).toEqual([o.original, one, two]);
+    expect(o.changes.map((c) => c.after)).toEqual([one, two, three]);
+    // B's undone alone is A's last
+    const last = o.changes[2] as OutsideChange;
+    await write(o.s, last.inverse, outsideExact(last));
+    expect(readFileSync(o.file)).toEqual(two);
+  });
+
+  it("found by a write of the app's own: told first, and an undo over any of them is refused", async () => {
+    const o = await openCopy();
+    const own = await write(o.s, [pref(1)]);
+    if ("problem" in own) throw new Error(own.reason);
+    await agent(o.dir, 2, "A", "r-1");
+    const other = { type: "setProjectPref", payload: { id: "test.own.other", value: 1 } };
+    expect(
+      await applyCalls(o.dir, [other], createOperationContext(), io, undefined, { agent: "B" }),
+    ).toMatchObject({ ok: true, written: true });
+    // the last of them touched something else: the first one's value still counts
+    expect(await flip(o.s, own.inverse)).toMatchObject({
+      problem: { key: "project.write.changedOutside" },
+    });
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A", "agent:B"]);
+    expect(prefOf(readFileSync(o.file))).toBe(2);
+  });
+
+  it("a person's save in the middle is not the agent's: one outside edit", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    writeFileSync(o.file, withSize(one.toString("utf8"), 333));
+    await agent(o.dir, 2, "A");
+    await look(o);
+    expect(whose(o)).toEqual([[undefined, undefined]]);
+    // and the run starts again from there
+    await agent(o.dir, 3, "A");
+    await agent(o.dir, 4, "B");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual([undefined, "agent:A", "agent:B"]);
+  });
+
+  it("a person's save after the last write is not the agent's: one outside edit", async () => {
+    const o = await openCopy();
+    await agent(o.dir, 1, "A");
+    const two = await agent(o.dir, 2, "A");
+    writeFileSync(o.file, withSize(two.toString("utf8"), 333));
+    await look(o);
+    expect(whose(o)).toEqual([[undefined, undefined]]);
+  });
+
+  it.each(["a missing link", "a pruned revision", "a revision with other bytes"])(
+    "%s: one outside edit",
+    async (what) => {
+      const o = await openCopy();
+      const one = await agent(o.dir, 1, "A");
+      await agent(o.dir, 2, "A");
+      await agent(o.dir, 3, "A");
+      const notes = join(o.dir, ".kinetic", "agent-write.json");
+      const rev = join(o.dir, ".kinetic", "revisions", `${revisionOf(one)}.json`);
+      if (what === "a missing link")
+        writeFileSync(
+          notes,
+          JSON.stringify(
+            JSON.parse(readFileSync(notes, "utf8")).filter((_: unknown, i: number) => i !== 1),
+          ),
+        );
+      else if (what === "a pruned revision") rmSync(rev);
+      else writeFileSync(rev, withSize(one.toString("utf8"), 999));
+      await look(o);
+      expect(whose(o)).toEqual([[undefined, undefined]]);
+      expect(o.changes[0]?.before).toEqual(o.original);
+    },
+  );
+
+  it("a link whose write never landed is passed over", async () => {
+    const o = await openCopy();
+    const never = Buffer.from(withSize(o.original.toString("utf8"), 5));
+    await noteAgentWrite(o.dir, { before: o.original, next: never }, "agent:X", {}, io);
+    await agent(o.dir, 1, "A");
+    await agent(o.dir, 2, "B");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A", "agent:B"]);
+  });
+
+  it("an old single note still reads, and the next write goes on from it", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    const notes = join(o.dir, ".kinetic", "agent-write.json");
+    writeFileSync(notes, JSON.stringify(JSON.parse(readFileSync(notes, "utf8"))[0]));
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+    expect(o.changes[0]?.after).toEqual(one);
+    await agent(o.dir, 2, "B");
+    expect(await readAgentNotes(o.dir)).toHaveLength(2);
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A", "agent:B"]);
+  });
+
+  it("keeps the newest notes only, and tells a whole run of them", async () => {
+    const o = await openCopy();
+    // a run of `count` writes: the last as agents write, the ones before it put there as files
+    const run = async (from: number, count: number) => {
+      const first = readFileSync(o.file);
+      const state = (i: number) =>
+        i === 0 ? first : Buffer.from(withSize(first.toString("utf8"), from + i));
+      await keepRevision(o.dir, first, io);
+      const notes = Array.from({ length: count - 1 }, (_, i) => {
+        const after = state(i + 1);
+        const rev = `${revisionOf(after)}.json`;
+        writeFileSync(join(o.dir, ".kinetic", "revisions", rev), after);
+        return {
+          id: `${from}-${i}`,
+          before: hashOf(state(i)),
+          after: hashOf(after),
+          by: "agent:A",
+        };
+      });
+      writeFileSync(join(o.dir, ".kinetic", "agent-write.json"), JSON.stringify(notes));
+      const w = { before: state(count - 1), next: state(count) };
+      await noteAgentWrite(o.dir, w, "agent:A", {}, io);
+      writeFileSync(o.file, w.next);
+    };
+    await run(1000, KEPT_NOTES + 1);
+    expect(await readAgentNotes(o.dir)).toHaveLength(KEPT_NOTES);
+    await look(o); // one more than is kept: its first note is gone
+    expect(o.changes.map((c) => c.by)).toEqual([undefined]);
+    await run(2000, KEPT_NOTES);
+    await look(o);
+    expect(o.changes.slice(1).map((c) => c.by)).toEqual(Array(KEPT_NOTES).fill("agent:A"));
+  });
+
+  it("no link is told twice: a state of the run restored later is another program's", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    const two = await agent(o.dir, 2, "B");
+    await look(o);
+    for (const bytes of [o.original, one, two]) {
+      saveOutside(o.dir, bytes);
+      await until("the save told", () => o.changes.at(-1)?.after.equals(bytes) === true);
+    }
+    expect(o.changes.map((c) => c.by)).toEqual([
+      "agent:A",
+      "agent:B",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("a write taken back before the app looked is told by no later look", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    writeFileSync(o.file, o.original);
+    await look(o);
+    expect(o.changes).toEqual([]);
+    saveOutside(o.dir, one);
+    await until("the save told", () => o.changes.length === 1);
+    expect(o.changes[0]?.by).toBeUndefined();
+  });
+
+  it("nor after the app opens the project again", async () => {
+    const o = await openCopy();
+    await agent(o.dir, 1, "A");
+    const two = await agent(o.dir, 2, "B");
+    await look(o);
+    o.s.close();
+    writeFileSync(o.file, o.original);
+    const changes: OutsideChange[] = [];
+    const got: ProjectPayload[] = [];
+    const s = await ProjectSession.open(o.dir, (p) => got.push(p), {
+      io,
+      watch: fw.watch,
+      bundle,
+      onOutside: (c) => changes.push(c),
+    });
+    sessions.push(s);
+    saveOutside(o.dir, two);
+    await until("the save told", () => changes.length === 1);
+    expect(changes[0]?.by).toBeUndefined();
+  });
+
+  it("a run back through the state known tells only what came after it", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    await noteAgentWrite(o.dir, { before: one, next: o.original }, "agent:B", {}, io);
+    writeFileSync(o.file, o.original);
+    await agent(o.dir, 2, "C");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:C"]);
+  });
+
+  it("a write whose revisions can't be kept still has its name", async () => {
+    const o = await openCopy();
+    before.writeFile = (path) => {
+      if (path.includes("revisions")) throw new Error("full");
+    };
+    await agent(o.dir, 1, "A");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+  });
+
+  it("the note of a write that failed is dropped: a person saving the same is not the agent", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    await look(o);
+    const next = Buffer.from(one.toString("utf8").replace('"test.own.n": 1', '"test.own.n": 2'));
+    expect(prefOf(next)).toBe(2);
+    before.rename = (path) => {
+      if (path.includes("project.json")) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    };
+    expect(
+      await applyCalls(o.dir, [pref(2)], createOperationContext(), io, undefined, { agent: "B" }),
+    ).toMatchObject({ ok: false });
+    before = {};
+    expect((await readAgentNotes(o.dir)).map((n) => n.by)).toEqual(["agent:A"]);
+    saveOutside(o.dir, next);
+    await until("the save told", () => o.changes.length === 2);
+    expect(o.changes[1]?.by).toBeUndefined();
+  });
+
+  it("a write tried again after another save leaves the note of the try that landed only", async () => {
+    const o = await openCopy();
+    const other = withSize(o.original.toString("utf8"), 321);
+    let tries = 0;
+    before.writeFile = (path) => {
+      // another program saves once the first try's note is there
+      if (path.includes("project.json") && !path.includes(".kinetic") && ++tries === 1)
+        writeFileSync(o.file, other);
+    };
+    await agent(o.dir, 1, "A");
+    const notes = await readAgentNotes(o.dir);
+    expect(notes.map((n) => n.before)).toEqual([hashOf(Buffer.from(other))]);
+  });
+
+  /** Another process that holds the write lock and never lets go, its clock run on fast. */
+  const heldElsewhere = (dir: string) => {
+    const lock = join(dir, ".kinetic", "write.lock");
+    const token = "0123456789abcdef";
+    mkdirSync(lock);
+    writeFileSync(join(lock, `${token}.json`), JSON.stringify({ pid: process.ppid, token }));
+    return () => rmSync(lock, { recursive: true });
+  };
+
+  it("a lock another process never lets go: the look goes on with what it read", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    const two = Buffer.from(withSize(one.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: one, next: two }, "agent:B", {}, io);
+    heldElsewhere(o.dir);
+    let t = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      t += 1000;
+      return t;
+    });
+    try {
+      await look(o);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(reloads(o.got)[0]?.load).not.toBeNull();
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+  });
+
+  it("a component's reload doesn't wait for that lock, and the write is named after", async () => {
+    const o = await openCopy();
+    const two = Buffer.from(withSize(o.original.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: o.original, next: two }, "agent:B", {}, io);
+    const letGo = heldElsewhere(o.dir);
+    fw.emit(o.dir, "components/Own.tsx");
+    await ft.advance(500);
+    expect(reloads(o.got).map((p) => p.changed)).toEqual([["components/Own.tsx"]]);
+    letGo();
+    saveOutside(o.dir, two);
+    await until("the write told", () => o.changes.length === 1);
+    expect(o.changes[0]?.by).toBe("agent:B");
+  });
+
+  it("a look between an agent's note and its rename still names that write after", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    const two = Buffer.from(withSize(one.toString("utf8"), 444));
+    // another process, under the write lock: its note is there, its rename not yet
+    let noted = () => {};
+    let land = () => {};
+    const there = new Promise<void>((r) => {
+      noted = r;
+    });
+    const landing = new Promise<void>((r) => {
+      land = r;
+    });
+    const b = withWriteLock(
+      o.dir,
+      async () => {
+        await noteAgentWrite(o.dir, { before: one, next: two }, "agent:B", {}, io);
+        noted();
+        await landing;
+        saveOutside(o.dir, two);
+      },
+      { io },
+    );
+    await there;
+    fw.emit(o.dir, "project.json");
+    await ft.advance(500);
+    expect(o.changes).toEqual([]); // it waits for that write to end
+    land();
+    await b;
+    await until("both told", () => o.changes.length === 2);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A", "agent:B"]);
+    expect(readdirSync(join(o.dir, ".kinetic"))).not.toContain("write.lock");
   });
 });
 
