@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
+  applyBatch,
   type ChangeResult,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -15,7 +16,15 @@ import {
   migrateText,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readRequest } from "../../src/main/agent-requests.js";
+import { readAgentNote } from "../../src/main/agent-write.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
+import {
+  KEPT_REVISIONS,
+  keepRevision,
+  readRevision,
+  revisionOf,
+} from "../../src/main/revisions.js";
 import { projectPrefProblem } from "../../src/main/settings.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -541,6 +550,460 @@ describe("applyCalls", () => {
   });
 });
 
+describe("applyCalls with a base (#248)", () => {
+  type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
+  const titleOf = (d: unknown) =>
+    (d as Doc).tracks[1]?.clips.find((c) => c.id === "title") as unknown as {
+      from: number;
+      props: Record<string, unknown>;
+    };
+  /** What `kinetic inspect` does: the revision read, kept. */
+  const inspect = () => keepRevision(dir, readFileSync(file()));
+  /** The user saves project.json with `edit` made to it. */
+  const userEdit = (edit: (doc: Doc) => void) => {
+    const doc = JSON.parse(readFileSync(file(), "utf8"));
+    edit(doc);
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    return text;
+  };
+  const textTo = (value: string) => [
+    { type: "setProp", payload: { clip: "title", path: ["props", "text"], value } },
+  ];
+  const textOf = () => titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.text;
+
+  it("a base equal to now writes, and the revision written is given and kept", async () => {
+    const base = await inspect();
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, { base });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.written).toBe(true);
+    expect(r.revision).toBe(revisionOf(readFileSync(file())));
+    expect(await readRevision(dir, r.revision)).not.toBeNull();
+    // the next write of the agent, based on it, goes through
+    const next = await applyCalls(dir, textTo("Hey"), ctx(), {}, undefined, { base: r.revision });
+    expect(next).toMatchObject({ ok: true, written: true });
+  });
+
+  it("a user edit to the same value since the read refuses and writes nothing", async () => {
+    const base = await inspect();
+    const text = userEdit((d) => {
+      titleOf(d).props.text = "User";
+    });
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "title", path: ["props", "text"], now: "User" }],
+        revision: revisionOf(Buffer.from(text)),
+      },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    if (!r.ok) expect(formatRefusal(r.refusal, 1)).toMatch(/"props\.text" of clip "title"/);
+  });
+
+  it("a user edit to another value lets the write through", async () => {
+    const base = await inspect();
+    userEdit((d) => {
+      titleOf(d).props.size = 72;
+    });
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({ ok: true, written: true });
+    expect(textOf()).toBe("Hi");
+  });
+
+  it("an unknown base refuses conflict.baseUnknown with the current revision", async () => {
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, {
+      base: "0123456789abcdef",
+    });
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.baseUnknown", revision: revisionOf(Buffer.from(TEXT)) },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+  });
+
+  it("--dry-run with a base refuses the same", async () => {
+    const base = await inspect();
+    userEdit((d) => {
+      titleOf(d).props.text = "User";
+    });
+    const dry = { dryRun: true, base };
+    expect(await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, dry)).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.changedSince" },
+    });
+    const unknown = { dryRun: true, base: "0123456789abcdef" };
+    expect(await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, unknown)).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.baseUnknown" },
+    });
+  });
+
+  it("a key of a clip the user moved follows the move, with a warning", async () => {
+    const base = await inspect();
+    const moved = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [{ type: "moveClip", payload: { clip: "title", from: 30 } }],
+      ctx(),
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    writeFileSync(file(), `${JSON.stringify(moved.doc, null, 2)}\n`);
+    const key = [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame: 20, value: 70 },
+      },
+    ];
+    const r = await applyCalls(dir, key, ctx(), {}, undefined, { base });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.result.warnings).toContainEqual(expect.stringMatching(/clip "title" moved 30/i));
+    const size = titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.size as {
+      keyframes: { frame: number; value: number }[];
+    };
+    expect(size.keyframes).toContainEqual(expect.objectContaining({ frame: 50, value: 70 }));
+  });
+
+  it("a stale move or trim of a clip the user moved is refused, and the batch with it", async () => {
+    const base = await inspect();
+    const moved = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [{ type: "moveClip", payload: { clip: "title", from: 30 } }],
+      ctx(),
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    const text = `${JSON.stringify(moved.doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const stale = [
+      { type: "moveClip", payload: { clip: "title", from: 10 } },
+      { type: "moveClip", payload: { clip: "title", from: 0 } },
+      { type: "trimClip", payload: { clip: "title", edge: "end", frame: 50 } },
+    ];
+    for (const call of stale) {
+      // alone, and beside an edit that would go through by itself
+      for (const batch of [[call], [...textTo("Agent"), call]]) {
+        const r = await applyCalls(dir, batch, ctx(), {}, undefined, { base });
+        expect(r, call.type).toMatchObject({
+          ok: false,
+          refusal: {
+            code: "conflict.changedSince",
+            conflicts: [{ clip: "title", path: ["from"], now: 30 }],
+            revision: revisionOf(Buffer.from(text)),
+          },
+        });
+        expect(readFileSync(file(), "utf8")).toBe(text);
+      }
+    }
+    // an edit that leaves the clip where the user put it goes through
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({ ok: true, written: true });
+    const title = titleOf(JSON.parse(readFileSync(file(), "utf8"))) as unknown as { from: number };
+    expect(title.from).toBe(30);
+    expect(textOf()).toBe("Agent");
+  });
+
+  it("a stale move of a clip the user trimmed and moved is a conflict, not an overlap", async () => {
+    const base = await inspect();
+    const edited = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [
+        { type: "trimClip", payload: { clip: "title", edge: "end", frame: 60 } },
+        { type: "moveClip", payload: { clip: "title", from: 50 } },
+      ],
+      ctx(),
+    );
+    if ("problem" in edited) throw new Error(edited.problem);
+    const text = `${JSON.stringify(edited.doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const by = (n: number) => ({ type: "moveClips", payload: { clips: ["title"], by: n } });
+    // the second cancels itself out: still refused, never "nothing to change"
+    for (const batch of [[by(40)], [by(10), by(-10)]]) {
+      const r = await applyCalls(dir, batch, ctx(), {}, undefined, { base });
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          code: "conflict.changedSince",
+          conflicts: [{ clip: "title", path: ["from"], now: 50 }],
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+  });
+
+  it("a save landing before the write's locked read is seen by the check", async () => {
+    const base = await inspect();
+    let reads = 0;
+    const io = {
+      readFile: async (p: string) => {
+        // the run's own first read is outside the lock; the user saves before the write's read
+        if (p.endsWith("project.json") && ++reads === 2)
+          userEdit((d) => {
+            titleOf(d).props.text = "User";
+          });
+        return readFileSync(p);
+      },
+    };
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), io, undefined, { base });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+    expect(textOf()).toBe("User");
+  });
+
+  it("without a base, ok results carry the revision too", async () => {
+    const r = await applyCalls(dir, textTo("Hi"), ctx());
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.revision).toBe(revisionOf(readFileSync(file())));
+  });
+
+  describe("in a request (--request)", () => {
+    const as = { agent: "Claude", request: "r-1" };
+    const colorTo = (value: string) => [
+      { type: "setProp", payload: { clip: "title", path: ["props", "color"], value } },
+    ];
+    const colorOf = () => titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.color;
+
+    it("a later apply without --base may change again what the request wrote", async () => {
+      const base = await inspect();
+      const first = await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      expect(first).toMatchObject({ ok: true, written: true });
+      // the base is the request's: what changed since is the request's own
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("Two");
+    });
+
+    it("a user change to a value the request wrote refuses its next write there", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      const text = userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          code: "conflict.changedSince",
+          conflicts: [{ clip: "title", path: ["props", "text"], now: "User" }],
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+      // another request of the same agent has its own ledger: its first step needs its own base
+      const other = await applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, {
+        ...as,
+        request: "r-2",
+        base: revisionOf(Buffer.from(text)),
+      });
+      expect(other).toMatchObject({ ok: true, written: true });
+    });
+
+    it("the user taking back a step exactly still counts as a change after it", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      // Undo Agent Change writes the earlier bytes verbatim: project.json is the base again
+      writeFileSync(file(), TEXT);
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+      expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    });
+
+    it("the user taking back a step exactly refuses a step that repeats its --base", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      writeFileSync(file(), TEXT);
+      // an agent that sends its first read on every step: the same --base as the read again
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base });
+      expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+      expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    });
+
+    it("after a refusal, a read again given as --base goes through", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      writeFileSync(file(), TEXT);
+      const refused = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(refused).toMatchObject({ ok: false });
+      // the read again is the base's own revision: the agent's read is the file now
+      const again = await inspect();
+      expect(again).toBe(base);
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base: again });
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("Two");
+      // the step that passed clears the refusal: a repeat of that base is the ledger's again
+      writeFileSync(file(), TEXT);
+      const repeat = await applyCalls(dir, textTo("Three"), ctx(), {}, undefined, { ...as, base });
+      expect(repeat).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+    });
+
+    it("a step tried again after a save at its rename records the revision it wrote", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      let saved = false;
+      const io = {
+        writeFile: async (p: string, data: string | Uint8Array) => {
+          // another program saves while the write's temp file is made: the write tries again
+          if (!saved && /[/\\]project\.json\..*\.tmp$/.test(p)) {
+            saved = true;
+            userEdit((d) => {
+              titleOf(d).props.color = "#00ff00";
+            });
+          }
+          writeFileSync(p, data);
+        },
+      };
+      const r = await applyCalls(dir, textTo("Two"), ctx(), io, undefined, as);
+      if (!r.ok) throw new Error(r.refusal.message);
+      expect(saved).toBe(true);
+      expect([textOf(), colorOf()]).toEqual(["Two", "#00ff00"]);
+      expect((await readRequest(dir, "Claude", "r-1"))?.last).toBe(r.revision);
+    });
+
+    it("a request longer than the revisions kept keeps its base", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("s0"), ctx(), {}, undefined, { ...as, base });
+      for (let i = 1; i <= KEPT_REVISIONS + 2; i++) {
+        const r = await applyCalls(dir, textTo(`s${i}`), ctx(), {}, undefined, as);
+        if (!r.ok) throw new Error(`step ${i}: ${r.refusal.message}`);
+      }
+      // 35 real writes, about 2 s alone: more than the default 5 s on a busy machine
+    }, 30_000);
+
+    it("a step without --base and no ledger is refused, never written unchecked", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      rmSync(join(dir, ".kinetic", "requests"), { recursive: true, force: true });
+      const text = userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.baseUnknown", revision: revisionOf(Buffer.from(text)) },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+      // a first step without --base is the same
+      const first = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, {
+        ...as,
+        request: "r-new",
+      });
+      expect(first).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+    });
+
+    it("a step whose last write Kinetic no longer keeps is refused conflict.baseUnknown", async () => {
+      const base = await inspect();
+      const one = await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      if (!one.ok) throw new Error(one.refusal.message);
+      rmSync(join(dir, ".kinetic", "revisions", `${one.revision}.json`));
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+      expect(textOf()).toBe("One");
+    });
+
+    it("a value the user changed stays not the request's own after a step elsewhere", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      // a step on another value passes; the ledger keeps text out of its own (`nextOwn`)
+      const color = await applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, as);
+      expect(color).toMatchObject({ ok: true, written: true });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.changedSince", conflicts: [{ path: ["props", "text"] }] },
+      });
+      expect(textOf()).toBe("User");
+    });
+
+    it("a refused step leaves the ledger as it was, but for the refusal's revision", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      const before = await readRequest(dir, "Claude", "r-1");
+      const text = userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: false });
+      expect(await readRequest(dir, "Claude", "r-1")).toEqual({
+        ...before,
+        refusedAt: revisionOf(Buffer.from(text)),
+      });
+    });
+
+    it("--dry-run in a request refuses as the write would, writing no ledger", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      const before = await readRequest(dir, "Claude", "r-1");
+      const ok = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, {
+        ...as,
+        dryRun: true,
+      });
+      expect(ok).toMatchObject({ ok: true, dryRun: true, wouldWrite: true });
+      userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      const dry = { ...as, dryRun: true };
+      expect(await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, dry)).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.changedSince" },
+      });
+      expect(await readRequest(dir, "Claude", "r-1")).toEqual(before);
+    });
+
+    it("two applies of one request writing the same value at once both pass", async () => {
+      const base = await inspect();
+      const [a, b] = await Promise.all([
+        applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base }),
+        applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base }),
+      ]);
+      // the second sees the first's write as the request's own
+      expect(a).toMatchObject({ ok: true, written: true });
+      expect(b).toMatchObject({ ok: true, written: true });
+    });
+
+    it("a new --base starts the request over", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      // the agent read again: the user's change is in what it read
+      const again = await inspect();
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base: again });
+      expect(r).toMatchObject({ ok: true, written: true });
+      const next = await applyCalls(dir, textTo("Three"), ctx(), {}, undefined, as);
+      expect(next).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("Three");
+    });
+
+    it("two applies of one request at once: the ledger holds both writes' own values", async () => {
+      const base = await inspect();
+      const [a, b] = await Promise.all([
+        applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base }),
+        applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, { ...as, base }),
+      ]);
+      expect(a).toMatchObject({ ok: true, written: true });
+      expect(b).toMatchObject({ ok: true, written: true });
+      const l = await readRequest(dir, "Claude", "r-1");
+      expect(l?.own).toEqual(
+        expect.arrayContaining([
+          { clip: "title", path: ["props", "text"] },
+          { clip: "title", path: ["props", "color"] },
+        ]),
+      );
+      // so both are the request's own: its next write changes both
+      const both = [...textTo("Two"), ...colorTo("#00ff00")];
+      const r = await applyCalls(dir, both, ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect([textOf(), colorOf()]).toEqual(["Two", "#00ff00"]);
+    });
+
+    it("the note read back holds the request", async () => {
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base: await inspect() });
+      expect(await readAgentNote(dir)).toMatchObject({ by: "agent:Claude", request: "r-1" });
+    });
+  });
+});
+
 describe("the text output", () => {
   it("a refusal: the call, where, why, what is accepted, and that nothing was written", () => {
     expect(
@@ -619,6 +1082,16 @@ describe("the text output", () => {
     expect(
       formatApplied("p/project.json", 1, {
         ok: true,
+        written: false,
+        result: result(),
+        revision: "0123456789abcdef",
+      }),
+    ).toBe(
+      "Nothing to change: p/project.json already is as the batch asks.\nRevision: 0123456789abcdef",
+    );
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
         written: true,
         result: result(),
         snapshot: { path: ".kinetic/snapshots/000003-x" },
@@ -636,6 +1109,42 @@ describe("the text output", () => {
     ).toBe(
       "Applied 1 change to p/project.json.\nSnapshot not taken: .kinetic is a file, not a folder",
     );
+  });
+
+  it("names the revision written, the --base of a next write", () => {
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        result: result(),
+        revision: "0123456789abcdef",
+      }),
+    ).toBe("Applied 1 change to p/project.json.\nRevision: 0123456789abcdef");
+  });
+
+  it("a conflict lists each value on its own line, with the current revision", () => {
+    const text = formatRefusal(
+      {
+        index: null,
+        type: null,
+        at: "",
+        code: "conflict.changedSince",
+        message: "2 values you write changed since your read.",
+        conflicts: [
+          { clip: "title", path: ["props", "text"], now: "User" },
+          { path: ["settings", "fps"], now: 25 },
+        ],
+        revision: "0123456789abcdef",
+      },
+      1,
+    );
+    expect(text.split("\n")).toEqual([
+      "2 values you write changed since your read.",
+      '  clip "title" props.text, now "User"',
+      "  settings.fps, now 25",
+      "Revision now: 0123456789abcdef",
+      "Nothing was written.",
+    ]);
   });
 
   it("says how to check the change, and a dry run says nothing was written", () => {

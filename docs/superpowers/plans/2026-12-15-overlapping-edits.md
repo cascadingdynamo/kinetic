@@ -41,7 +41,7 @@
 - Test: `packages/project/test/conflicts.test.ts`, `packages/project/test/refusal-lint.test.ts` (cover the new codes)
 
 **Interfaces:**
-- Produces: `changedSince(base: ProjectDoc, now: ProjectDoc, own?: { touched: readonly Touched[]; last: ProjectDoc }): Touched[]`; `conflictRefusal(changed: readonly Touched[], planned: readonly Touched[], now: ProjectDoc, revision: string): Refusal | null`; `followMoves(calls: readonly OperationCall[], changed: readonly Touched[]): { calls: OperationCall[]; moved: Map<string, number> } | null` (null: a call can't follow, which then counts as a conflict).
+- Produces: `changedSince(base: ProjectDoc, now: ProjectDoc, own?: { touched: readonly Touched[]; last: ProjectDoc }): Touched[]`; `conflictRefusal(changed: readonly Touched[], planned: readonly Touched[], now: ProjectDoc, revision: string): Refusal | null`; `followMoves(calls: readonly OperationCall[], changed: readonly Touched[]): { calls: OperationCall[]; moved: Map<string, number> } | null` (null: a call can't follow, which then counts as a conflict); `nextOwn(own: readonly Touched[], last: ProjectDoc, now: ProjectDoc, planned: readonly Touched[]): Touched[]` (what the request ledger keeps as `own` after a write: values changed by anyone since `last` drop out; Task 4 must use it, with `planned` from `touchedValues(now, after, Infinity)`).
 
 - [ ] **Step 1: Write the failing tests** in `conflicts.test.ts` on `exampleProject()`:
   - `user change to the same value refuses`: base → now sets the title clip's `props.opacity` 1 → 0.4; planned touches the same path; refusal `code === "conflict.changedSince"`, `conflicts[0].now === 0.4`, `revision` equals the one passed, `accepted === undefined`.

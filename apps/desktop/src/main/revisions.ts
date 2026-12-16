@@ -17,7 +17,8 @@ export const REVISIONS_DIR = "revisions";
 /** How many revisions are kept; older ones are pruned (a write based on one is refused). */
 export const KEPT_REVISIONS = 32;
 
-const REVISION = /^[0-9a-f]{16}$/;
+/** A revision's form: what `revisionOf` gives. */
+export const REVISION = /^[0-9a-f]{16}$/;
 const FILE = /^([0-9a-f]{16})\.json$/;
 
 /** The revision of project.json's bytes. */

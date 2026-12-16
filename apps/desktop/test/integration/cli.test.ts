@@ -495,6 +495,52 @@ describe("apply", () => {
     expect(r.stderr).toContain("--as must be");
   });
 
+  it("--request refuses an id that is not a name, as a usage error", async () => {
+    const dir = copy("apply-request");
+    for (const id of ["../x", "x".repeat(65)]) {
+      const r = await cli(
+        "apply",
+        dir,
+        batch("apply-request", [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+        "--request",
+        id,
+      );
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("--request must be");
+    }
+  });
+
+  it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
+    const dir = copy("apply-base");
+    const read = json(await cli("inspect", dir, "--json")) as { revision: string };
+    const name = (n: string) => [{ type: "setClipMeta", payload: { clip: "chart", name: n } }];
+    const ok = await cli("apply", dir, batch("apply-base-1", name("A")), "--base", read.revision);
+    expect(ok.code, ok.stderr).toBe(0);
+    // the user renames it meanwhile
+    const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    for (const t of doc.tracks) for (const c of t.clips) if (c.id === "chart") c.name = "User";
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
+    const before = readFileSync(join(dir, "project.json"));
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-base-2", name("B")),
+      "--base",
+      read.revision,
+      "--json",
+    );
+    expect(r.code).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "chart", path: ["name"], now: "User" }],
+        revision: revisionOf(before),
+      },
+    });
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+  });
+
   it("refuses an internal operation", async () => {
     const dir = copy("apply-internal");
     const r = await cli(

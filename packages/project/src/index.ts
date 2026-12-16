@@ -14,6 +14,14 @@ export {
   literalHintMessage,
 } from "./component-hints.js";
 export {
+  baseUnknownRefusal,
+  changedSince,
+  conflictRefusal,
+  followMoves,
+  nextOwn,
+  staleCalls,
+} from "./conflicts.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,

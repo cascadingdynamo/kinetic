@@ -28,6 +28,7 @@ import {
   type OutsideChange,
   outsideExact,
 } from "../../src/main/project-write.js";
+import { keepRevision } from "../../src/main/revisions.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
 import { type FakeWatch, fakeWatch } from "./helpers/fake-watch.js";
@@ -176,6 +177,19 @@ describe("an agent's write from another process (Task 47)", () => {
     await until("the reload", () => reloads(got).length === 1);
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({ by: "agent:Claude", label: "Make it pop" });
+  });
+
+  it("kinetic apply's write in a request carries the request to the page", async () => {
+    const { dir, got, changes } = await openCopy();
+    const r = await applyCalls(dir, [pref(3)], createOperationContext(), io, undefined, {
+      agent: "Claude",
+      request: "r-1",
+      base: await keepRevision(dir, readFileSync(join(dir, "project.json")), io),
+    });
+    expect(r).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes[0]).toMatchObject({ by: "agent:Claude", request: "r-1" });
   });
 
   it("without a name it is told as kinetic apply's", async () => {

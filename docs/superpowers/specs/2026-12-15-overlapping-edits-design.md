@@ -106,12 +106,14 @@ New `packages/project/src/conflicts.ts`:
   the agent wrote earlier still counts).
 - `conflictRefusal(changed, planned, now)`: null when `planned` (the batch's touched values, from
   the planned write on `now`) does not overlap `changed`; else a `Refusal` with code
-  `conflict.changedSince`, `field` the first value's path, and two new optional members of the
+  `conflict.changedSince` (no `field`: a changed value is not a payload member), and two new optional members of the
   shared shape: `conflicts: { clip?, path, now }[]` (every overlapping value with its current
   value) and `revision` (the current revision, to pass as the next base after reading).
-- A whole-clip move since the base is followed, not refused (open question 3): the batch's calls
-  are rebased by `rebaseCalls` with the moves found in `changed`, and the `ChangeResult` gets a
-  warning naming the clip and the frames it moved.
+- A whole-clip move since the base is followed by edits that don't place the clip (owner
+  decision 3): the batch's calls are rebased by `rebaseCalls` with the moves found in `changed`,
+  and the `ChangeResult` gets a warning naming the clip and the frames it moved. A call that
+  moves the clip in time, or changes its start or length, is refused `conflict.changedSince`
+  before anything is rebased, and the batch with it: the two moves are never added together.
 - A format upgrade between base and now: the base copy is migrated before diffing. A frame-rate
   change since the base touches every frame value, so frame edits conflict (the safe direction).
 
@@ -175,6 +177,10 @@ strings wording within the copy lint.
    Alternative: required, refusing a batch without it.
 3. **A whole-clip move since the agent's read.** Recommended: follow it, as #282 does for Undo,
    and warn in the `ChangeResult`. Alternative: refuse with `conflict.changedSince`.
+   **Refined by the owner, 2026-12-15 (#393):** follow only for edits compatible with the move
+   (keys, values, a change of track). A stale move, trim or split of that clip is refused, because it
+   was decided from where the clip was: you move it to 30, the agent asks for 50, and following
+   would put it at 80, where neither asked.
 4. **Whose changes count as a conflict.** Recommended: any change since the base that is not the
    request's own (yours, another agent's, another program's): the CLI can't tell who saved.
    Alternative: only yours, which needs the app open and would let two agents overwrite each
