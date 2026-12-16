@@ -33,7 +33,7 @@ import {
   withClips,
 } from "./clips.js";
 import type { OperationContext } from "./context.js";
-import { notFound, type Reason, type Refusal } from "./refusal.js";
+import { closest, notFound, type Reason, type Refusal } from "./refusal.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
 const PATH_SHAPE =
@@ -160,6 +160,10 @@ type DefLookup =
   /** The definition is known and doesn't declare the name. */
   | { undeclared: string };
 
+/** The props there are, those closest to `wanted` when there are many. */
+const propsOf = (defs: Record<string, PropDef>, wanted: string): string =>
+  `Props: ${[...closest(Object.keys(defs), wanted)].join(", ") || "none"}.`;
+
 /** What `lookupDef` reads of a value: where it is, and its clip and modifier. */
 type DefQuery = Pick<ValueAt, "path" | "name" | "modifier"> & { at: { clip: Obj } };
 
@@ -174,7 +178,9 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
     const md = ctx.modifiers.get(type);
     if (!md) return { unknown: `Kinetic doesn't know the modifier "${type}"` };
     if (!Object.hasOwn(md.props, v.name))
-      return { undeclared: `Modifier "${type}" has no prop "${v.name}"` };
+      return {
+        undeclared: `Modifier "${type}" has no prop "${v.name}". ${propsOf(md.props, v.name)}`,
+      };
     const def = md.props[v.name] as PropDef;
     return { def, fallback: def.default };
   }
@@ -189,7 +195,7 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
   if (!known) return { unknown: `Kinetic doesn't know the component "${component}"` };
   if (!Object.hasOwn(known.props, v.name))
     return {
-      undeclared: `Component "${component}" has no prop "${v.name}". Add the prop to the component first.`,
+      undeclared: `Component "${component}" has no prop "${v.name}". ${propsOf(known.props, v.name)} Add the prop to the component first.`,
     };
   const def = known.props[v.name] as PropDef;
   return { def, fallback: def.default };

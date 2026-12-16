@@ -7,12 +7,15 @@ import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/pr
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type FoundPage, find, findPage } from "../../src/main/mcp/tools/find.js";
 import { revisionOf } from "../../src/main/revisions.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 
 let dir: string;
+let seen: SeenProjects;
 beforeEach(() => {
+  seen = new SeenProjects();
   dir = mkdtempSync(join(tmpdir(), "kinetic-find-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -33,7 +36,8 @@ const renderer = vi.fn(async () => ({
 beforeEach(() => renderer.mockClear());
 
 const write = (doc: unknown) => writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
-const ask = (input: object = {}) => findPage(input, { project: async () => dir, renderer });
+const ask = (input: object = {}) =>
+  findPage(input, { project: async () => dir, reads: (of) => seen.of(of), renderer });
 async function page(input: object = {}): Promise<FoundPage> {
   const r = await ask(input);
   if (isRefusal(r)) throw new Error(`${r.code}: ${r.message}`);
@@ -290,6 +294,24 @@ describe("pages", () => {
     expect(names(await page({ kind: "clip" }))).toEqual(["only"]);
   });
 
+  it("are looked up in the project their find named", async () => {
+    writeManyClips(dir);
+    const asked: (string | undefined)[] = [];
+    const context = {
+      project: async (given?: string) => {
+        asked.push(given);
+        return dir;
+      },
+      reads: (of: string) => seen.of(of),
+      renderer,
+    };
+    const first = await findPage({ kind: "clip", project: "/named" }, context);
+    const cursor = isRefusal(first) ? undefined : first.answer.more?.cursor;
+    expect(cursor).toBeDefined();
+    expect(isRefusal(await findPage({ cursor }, context))).toBe(false);
+    expect(asked).toEqual(["/named", "/named"]);
+  });
+
   it("are reached only one after another: no cursor tells another page's", async () => {
     writeManyClips(dir);
     const cursors = (await pages({ kind: "clip" })).flatMap((p) => p.answer.more?.cursor ?? []);
@@ -314,7 +336,12 @@ describe("pages", () => {
     // repeating the arguments is fine
     expect(names(await page({ cursor, kind: "clip" }))).toEqual(names(await page({ cursor })));
     const gone = { code: "project.gone", message: "It is gone." };
-    expect(await findPage({ cursor }, { project: async () => gone, renderer })).toBe(gone);
+    expect(
+      await findPage(
+        { cursor },
+        { project: async () => gone, reads: (of) => seen.of(of), renderer },
+      ),
+    ).toBe(gone);
     // a cursor of another project
     expect(await refused({ cursor, project: "/another" })).toMatchObject({
       code: "find.cursorElse",
@@ -676,7 +703,7 @@ describe("what was shown", () => {
   });
 
   it("a prop whose own name had to be cut isn't, nor its clip", async () => {
-    const props = { ["p".repeat(300)]: "x".repeat(40_000) };
+    const props = { ["p".repeat(3000)]: "x".repeat(40_000) };
     write(doc([visual("t1", "Main", [clip("a", 0, { props })])]));
     const all = await pages({ kind: "clip", response_format: "detailed" });
     const paths = all

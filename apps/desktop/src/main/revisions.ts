@@ -62,19 +62,35 @@ export async function keepRevision(
   // the one just kept always stays, however the file times of the others compare
   const others = (await io.readdir(folder)).filter((n) => FILE.test(n) && n !== `${rev}.json`);
   if (others.length < KEPT_REVISIONS) return rev;
+  const timeOf = (name: string) =>
+    io.lstat(join(folder, name)).then(
+      ({ mtimeMs = 0 }) => mtimeMs,
+      () => 0,
+    );
+  // one from clearly later than the one just kept is from before the clock was set back: the oldest.
+  // By the files' own times, as the drive's clock may not be this computer's
+  const latest = ((await timeOf(`${rev}.json`)) || Number.POSITIVE_INFINITY) + 60_000;
   const timed = await Promise.all(
-    others.map(async (name) => ({
-      name,
-      at: await io.lstat(join(folder, name)).then(
-        (s) => s.mtimeMs ?? 0,
-        () => 0,
-      ),
-    })),
+    others.map(async (name) => {
+      const at = await timeOf(name);
+      return { name, at: at > latest ? 0 : at };
+    }),
   );
   timed.sort((a, b) => b.at - a.at);
   for (const { name } of timed.slice(KEPT_REVISIONS - 1))
     await io.unlink(join(folder, name)).catch(() => {}); // gone meanwhile (another prune)
   return rev;
+}
+
+/** The bytes of every revision kept, in no order (one's file time can be newer than the state);
+    null for each that can't be read. */
+export async function keptRevisions(dir: string): Promise<(Buffer | null)[]> {
+  const names = await ioOf({})
+    .readdir(join(dir, LOCAL_DIR, REVISIONS_DIR))
+    .catch(() => null);
+  if (names === null) return [null];
+  const all = names.flatMap((n) => FILE.exec(n)?.[1] ?? []).map((rev) => readRevision(dir, rev));
+  return Promise.all(all);
 }
 
 /** The bytes kept as revision `rev`, or null when there are none (or `rev` isn't one). */
@@ -93,6 +109,6 @@ export async function readRevision(
     if ((await kindOf(ioPart, file)) !== "file") return null;
     return await ioOf(ioPart).readFile(file);
   } catch {
-    return null; // gone meanwhile, or unreadable: unknown, which only refuses
+    return null; // gone meanwhile, or unreadable: the caller must take it as unknown, never as absent
   }
 }

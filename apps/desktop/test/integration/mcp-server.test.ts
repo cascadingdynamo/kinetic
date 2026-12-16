@@ -3,9 +3,10 @@
  * goes through the go-between; the tests of the go-between itself run it everywhere. With the app
  * open: app-mcp.test.ts.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readAgentNotes } from "../../src/main/agent-write.js";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
 
@@ -135,14 +136,105 @@ describe("kinetic mcp", () => {
   it("follows the user's settings, read again at each call", async () => {
     const server = await place.serve();
     await server.hello();
-    expect((await server.call("edit", { size: 111 })).result?.isError).toBeUndefined();
+    expect((await server.resize(await server.look(), 111)).result?.isError).toBeUndefined();
     expect(place.size()).toBe(111);
     const values = { "kinetic.agents.editing": "blocked", "kinetic.agents.exporting": "ask" };
     writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
-    expect(textOf(await server.call("edit", { size: 222 }))).toContain("agentAccess.blocked");
+    expect(textOf(await server.resize(await server.look(), 222))).toContain("agentAccess.blocked");
     expect(textOf(await server.call("export", { out_file: "a.mp4" }))).toContain("agentAccess.ask");
     expect(place.size()).toBe(111);
     expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
+  });
+
+  it("hears an old read_id or cursor in a refused call, and never edits over the user's change", async () => {
+    const file = join(place.project, "project.json");
+    const refused: [string, string, (read_id: string) => object][] = [
+      ["find.cursorGone", "find", () => ({ cursor: `cur_${"01234567".repeat(4)}` })],
+      ["find.badRange", "find", (read_id) => ({ from_frame: 9, to_frame: 1, read_id })],
+      ["arguments.unknown", "find", (read_id) => ({ read_id, nothing: 1 })],
+      ["arguments.missing", "edit", (read_id) => ({ read_id })],
+    ];
+    for (const [code, tool, input] of refused) {
+      const before = await place.serve();
+      await before.hello();
+      const old = await before.look();
+      await before.end();
+      const doc = JSON.parse(readFileSync(file, "utf8"));
+      doc.tracks[0].clips[0].props.size++;
+      writeFileSync(file, JSON.stringify(doc));
+      const users = place.size();
+
+      const server = await place.serve();
+      await server.hello();
+      expect(textOf(await server.call(tool, input(old)))).toContain(code);
+      const found = await server.call("find", { kind: "track" });
+      const { read_id } = (found.result?.structuredContent ?? {}) as { read_id: string };
+      expect(textOf(await server.resize(read_id, 7))).toContain("read.refresh");
+      expect(place.size()).toBe(users);
+      await server.resize(await server.look(), 7);
+      expect(place.size()).toBe(7);
+      await server.end();
+    }
+  });
+
+  it("runs edits sent together in their order", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const id = await server.look();
+    const sizes = Array.from({ length: 30 }, (_, i) => 100 + i);
+    for (const done of await Promise.all(sizes.map((size) => server.resize(id, size))))
+      expect(done.result?.isError, textOf(done)).toBeUndefined();
+    expect(place.size()).toBe(129);
+    expect((await readAgentNotes(place.project)).length).toBe(30);
+  });
+
+  it("keeps that order whichever way each names the project", async () => {
+    const other = join(place.base, "other");
+    cpSync(place.project, other, { recursive: true });
+    const server = await place.serve(other);
+    await server.hello();
+    const found = await server.call("find", {
+      project: place.project,
+      response_format: "detailed",
+    });
+    const { read_id } = (found.result?.structuredContent ?? {}) as { read_id: string };
+    const resize = (project: unknown, value: number) =>
+      server.call("edit", {
+        project,
+        read_id,
+        request_id: "ways",
+        calls: [{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value } }],
+      });
+    const ways = [`${place.project}/`, place.project, join(place.project, "..", "my project", "/")];
+    // about half of these pairs went wrong with a queue for each name
+    for (let i = 0; i < 12; i++) {
+      const pair = [resize(ways[i % 3], 100 + i), resize(ways[(i + 1) % 3], 200 + i)];
+      for (const done of await Promise.all(pair))
+        expect(done.result?.isError, textOf(done)).toBeUndefined();
+      expect(place.size()).toBe(200 + i);
+    }
+    const odd = textOf(await resize({ toString: 1, valueOf: 1 }, 1));
+    expect(odd).toContain("arguments.wrongType");
+    expect(odd).toContain("project");
+  });
+
+  it("drops the edits that wait when the input closes, and ends the one under way whole", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const id = await server.look();
+    for (let i = 0; i < 100; i++) {
+      const payload = { clip: "c1", path: ["props", "size"], value: 100 + i };
+      const calls = [{ type: "setProp", payload }];
+      const params = { name: "edit", arguments: { read_id: id, request_id: "many", calls } };
+      server.send({ id: 100 + i, method: "tools/call", params });
+    }
+    await server.until(() => server.lines().some((m) => m.id === 102));
+    expect(await server.end()).toBe(0);
+    // the first ones, each with its note, and nothing of the rest
+    const written = place.size() - 99;
+    expect(written).toBeGreaterThanOrEqual(3);
+    expect(written).toBeLessThan(100);
+    expect(await readAgentNotes(place.project)).toHaveLength(written);
   });
 
   it("exports only inside the project", async () => {

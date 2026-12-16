@@ -224,7 +224,7 @@ describe("guard 2: the input", () => {
 
   it("leaves the payload of edit's calls to the operations' own check", () => {
     const edit = { ...WRITES, name: "edit", input: z.strictObject({ calls }) };
-    expect(problems(edit)).toBe("");
+    expect(problems(edit)).not.toContain("payload");
     expect(problems({ ...edit, name: "change" })).toContain('"calls[].payload');
     expect(
       problems({ ...edit, input: z.strictObject({ ...loose, calls }) }),
