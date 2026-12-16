@@ -5,9 +5,16 @@
  * ("Control", "PageUp"), whatever the language.
  */
 import { t } from "../../../shared/strings/index.js";
+import { machineFacts } from "../../machine-facts.js";
+
+/** macOS shows modifiers as the glyphs on its key caps, whatever the language. "Ctrl" is Cmd
+    there: a command's Ctrl shortcut matches either key (commands/keys.ts). */
+const MAC_MODIFIERS: Record<string, string> = { Ctrl: "⌘", Alt: "⌥", Shift: "⇧" };
 
 /** A key's canonical name ("Ctrl", "PageUp", "ArrowLeft", "K") as shown. */
 export function keyName(key: string): string {
+  const mac = machineFacts().os === "mac" ? MAC_MODIFIERS[key] : undefined;
+  if (mac) return mac;
   switch (key) {
     case "Ctrl":
       return t("key.ctrl");
@@ -72,5 +79,6 @@ const NAMED = [
 export function ariaKey(shown: string): string {
   const key = NAMED.find((k) => keyName(k) === shown);
   if (key === undefined) return shown;
-  return key === "Ctrl" ? "Control" : key;
+  if (key !== "Ctrl") return key;
+  return machineFacts().os === "mac" ? "Meta" : "Control";
 }

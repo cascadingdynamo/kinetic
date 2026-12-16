@@ -10,6 +10,10 @@ import type { ProjectChangeBy } from "./bridge.js";
     a space. Shown in the History's tooltip and kept in crash reports' operation records. */
 export const AGENT_NAME = /^[A-Za-z0-9_.:@+-](?:[A-Za-z0-9 _.:@+-]{0,62}[A-Za-z0-9_.:@+-])?$/;
 
+/** `AGENT_NAME` in words, for a refusal of a name that isn't one. */
+export const AGENT_NAME_RULE =
+  "1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space";
+
 /** The name `kinetic apply` writes as when it is given none (`--as`). */
 export const DEFAULT_AGENT = "kinetic apply";
 

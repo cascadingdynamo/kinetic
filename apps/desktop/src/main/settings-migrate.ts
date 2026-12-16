@@ -36,6 +36,7 @@ import {
   writeJsonAtomic,
   writeNewFile,
 } from "./keyed-file.js";
+import { withWriteLock } from "./write-lock.js";
 
 // Maps, not objects: a v1 key named like an Object member ("constructor") must not match.
 const TO_USER = new Map([
@@ -458,16 +459,23 @@ async function moveStateToSettings(dir: string, io: FileIo, log: MigrationLog): 
   const state = await existingState(dir, { write: false, io });
   if (![...STATE_TO_USER.keys()].some((k) => Object.hasOwn(state, k))) return;
   try {
-    const current = await currentUser(dir, io);
-    if (current === undefined) return;
-    const rest = { ...state };
-    const moved = takeStateSettings(rest);
-    // once settings.json holds the setting (an earlier move whose state write failed, then the
-    // user's own change), the state value is stale: it only fills a missing key
-    const values = fillMissing(current.values, moved);
-    if (!sameJson(values, current.values))
-      await writeJsonAtomic(dir, "settings.json", keyedJson({ ...current, values }), io);
-    await writeJsonAtomic(dir, "state.json", rest, io);
+    // under the write lock: `kinetic settings` may write settings.json too (#104)
+    await withWriteLock(
+      dir,
+      async () => {
+        const current = await currentUser(dir, io);
+        if (current === undefined) return;
+        const rest = { ...state };
+        const moved = takeStateSettings(rest);
+        // once settings.json holds the setting (an earlier move whose state write failed, then the
+        // user's own change), the state value is stale: it only fills a missing key
+        const values = fillMissing(current.values, moved);
+        if (!sameJson(values, current.values))
+          await writeJsonAtomic(dir, "settings.json", keyedJson({ ...current, values }), io);
+        await writeJsonAtomic(dir, "state.json", rest, io);
+      },
+      { io },
+    );
   } catch (e) {
     log("Could not move a state field to its setting", { error: String(e) });
   }
@@ -477,6 +485,22 @@ async function moveStateToSettings(dir: string, io: FileIo, log: MigrationLog): 
 export type MigrationLog = (message: string, data?: Record<string, unknown>) => void;
 
 const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
+
+/**
+ * Whether the app's next start has files to bring up to date first (`runMigrationIfNeeded`): a v1
+ * settings.json, or none beside a v2 file an old build set aside. Another process's write before
+ * that would hide the values it brings over, so `kinetic settings` writes nothing then.
+ */
+export async function migrationWaits(dir: string, ioPart: Partial<FileIo> = {}): Promise<boolean> {
+  const io = ioOf(ioPart);
+  if ((await readV1(dir, io)) !== undefined) return true;
+  try {
+    await io.lstat(join(dir, "settings.json"));
+    return false;
+  } catch {
+    return (await setAsideV2(dir, io)) !== undefined;
+  }
+}
 
 /**
  * Migrates `<dir>/settings.json` if it is a v1 file (see `planMigration`), or puts back a v2 file

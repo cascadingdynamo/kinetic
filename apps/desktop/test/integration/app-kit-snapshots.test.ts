@@ -405,7 +405,7 @@ describe("Menu row in the real window", () => {
       await app.ui(
         `[...${rowOf("Refresh Checks", 1)}.querySelectorAll(".k-kbd--cap")].map((c) => c.textContent)`,
       ),
-    ).toEqual(["Ctrl", "Alt", "Shift", "R"]);
+    ).toEqual(process.platform === "darwin" ? ["⌘", "⌥", "⇧", "R"] : ["Ctrl", "Alt", "Shift", "R"]);
   });
 
   it("The fixed modifier slots leave gaps, macOS style.", async () => {

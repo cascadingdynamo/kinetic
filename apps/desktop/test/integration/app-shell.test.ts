@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FRAME_ROOM_PX } from "../../src/main/window-host.js";
 import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import {
   type AppHarness,
@@ -40,9 +41,9 @@ describe.each([
     expect(await app.ui("!!document.querySelector('[data-dock]')")).toBe(true);
   });
 
-  it("has no native menu bar, only the app's own menus", async () => {
+  it("has no native menu bar, only the app's own menus (macOS: the system's, app-menu.ts)", async () => {
     const a = await start();
-    expect(await a.nativeMenu()).toBe(false);
+    expect(await a.nativeMenu()).toBe(process.platform === "darwin");
   });
 
   it("opens one UI window from the custom scheme", async () => {
@@ -95,27 +96,42 @@ describe.each([
 });
 
 describe("window state", () => {
-  it("window bounds survive relaunch", async () => {
+  it("window bounds survive relaunch", async (ctx) => {
     const userDataDir = newProfileDir();
     const first = await launchApp({ size: [1280, 800], userDataDir });
-    let size: unknown;
+    let size: [number, number] = [0, 0];
+    let area: [number, number] = [0, 0];
     try {
       await first.resize(1000, 700);
       await vi.waitFor(async () => expect(await first.ui("innerWidth")).not.toBe(1280), {
         timeout: INPUT_WAIT_MS,
       });
-      size = await first.ui("[innerWidth, innerHeight]");
+      size = (await first.ui("[innerWidth, innerHeight]")) as [number, number];
+      area = (await first.ui(
+        "window.kinetic.windows.displays().then(ds => { const d = ds.find(x => x.hasMain) ?? ds[0]; return [d.workArea.width, d.workArea.height]; })",
+      )) as [number, number];
     } finally {
       await first.quit();
     }
+    let got: unknown;
     try {
       app = await launchApp({ size: [1280, 800], userDataDir });
-      expect(await app.ui("[innerWidth, innerHeight]")).toEqual(size);
+      got = await app.ui("[innerWidth, innerHeight]");
     } finally {
       await app?.quit();
       app = undefined;
       removeTestDir(userDataDir);
     }
+    // a saved place is fitted to its display's work area on the way back (window-place.ts): on a
+    // screen with no room for the window and its frame (the macOS runner's) it comes back smaller
+    if (
+      JSON.stringify(got) !== JSON.stringify(size) &&
+      (area[0] < size[0] + FRAME_ROOM_PX || area[1] < size[1] + FRAME_ROOM_PX)
+    )
+      ctx.skip(
+        `the display's work area is ${area[0]}x${area[1]}, too small for a ${size[0]}x${size[1]} window and its frame`,
+      );
+    expect(got).toEqual(size);
   });
 
   it("settings round-trip through the bridge", async () => {

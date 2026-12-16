@@ -113,10 +113,10 @@ describe("the completeness check (what the guard runs)", () => {
     ).toEqual([
       'Thing: prop "w" has no title',
       'Thing: prop "w" has no description',
-      'Thing: prop "w" has no unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier)',
+      'Thing: prop "w" has no unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count)',
       'Thing: prop "label" has no description',
       'Thing: prop "pair" has no description',
-      'Thing: prop "pair.a" has no unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier)',
+      'Thing: prop "pair.a" has no unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count)',
     ]);
   });
 

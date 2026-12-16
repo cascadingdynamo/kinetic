@@ -125,7 +125,7 @@ describe("stage.mjs run directly (stageArgs)", () => {
   });
 
   it("refuses an unknown target", () => {
-    expect(() => parse("--target", "mac")).toThrow('unknown target "mac"');
+    expect(() => parse("--target", "beos")).toThrow('unknown target "beos"');
   });
 
   it("applies the version rule of npm run package", () => {
@@ -140,7 +140,8 @@ describe("stage.mjs run directly (stageArgs)", () => {
 
   it("defaults to this platform's target and apps/desktop/release/app", () => {
     const o = parse();
-    expect(o.target).toBe(process.platform === "win32" ? "win" : "linux");
+    const own: Partial<Record<NodeJS.Platform, string>> = { win32: "win", darwin: "mac" };
+    expect(o.target).toBe(own[process.platform] ?? "linux");
     expect(o.out).toBe(join(import.meta.dirname, "../../apps/desktop/release/app"));
   });
 });

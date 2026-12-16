@@ -9,7 +9,8 @@
  * ADR 0016: an iframe here).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AppHarness, launchApp, press, typeText } from "./app-harness.js";
+import { type AppHarness, editKey, launchApp, press, typeText } from "./app-harness.js";
+import { MOD } from "./key-chars.js";
 
 let app: AppHarness;
 beforeAll(async () => {
@@ -112,8 +113,8 @@ describe("the shared code view", () => {
     // the keyboard reaches it; typing changes nothing; Ctrl+A and Ctrl+C copy the whole text
     await app.ui(`${content}.focus(); true`);
     typeText(app, "xyz");
-    press(app, "a", ["control"]);
-    press(app, "c", ["control"]);
+    press(app, "a", [MOD]);
+    await editKey(app, "copy");
     await app.settle();
     expect(await text()).toBe(doc);
     expect(await app.clipboardText()).toBe(doc);
@@ -141,14 +142,14 @@ describe("the shared code view", () => {
   it("edit: tells each change, saves after a pause, and its Ctrl+Z is its own", async () => {
     await mount("edit", "abc");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     typeText(app, "de");
     await app.settle();
     expect(await text()).toBe("abcde");
     expect((await told()).changes).toEqual(["abcd", "abcde"]);
     await app.waitFor("window.__cv.told.saves.length === 1", { timeoutMs: 5000 });
     expect((await told()).saves).toEqual(["abcde"]);
-    press(app, "z", ["control"]);
+    press(app, "z", [MOD]);
     await app.settle();
     expect(await text()).toBe("abc");
   });
@@ -156,7 +157,7 @@ describe("the shared code view", () => {
   it("edit: the app's Ctrl+K still opens the palette from inside it", async () => {
     await mount("edit", "abc");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "k", ["control"]);
+    press(app, "k", [MOD]);
     await app.waitFor("!!document.querySelector('[data-palette]')");
     press(app, "Escape");
     await app.waitFor("!document.querySelector('[data-palette]')");
@@ -166,12 +167,12 @@ describe("the shared code view", () => {
   it("edit: Chromium's own undo can't reach it once the keyboard left (empty app history)", async () => {
     await mount("edit", "abc");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     typeText(app, "xy");
     await app.settle();
     await app.ui("document.activeElement.blur(); true");
-    press(app, "z", ["control"]);
-    press(app, "y", ["control"]);
+    press(app, "z", [MOD]);
+    press(app, "y", [MOD]);
     await app.settle();
     expect(await text()).toBe("abcxy");
   });
@@ -179,7 +180,7 @@ describe("the shared code view", () => {
   it("edit: a composition is told only when it ends, and never saved half-way (#249)", async () => {
     await mount("edit", "a");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     await app.settle();
     await app.ime({ compose: "か" });
     await app.ime({ compose: "かん" });
@@ -204,7 +205,7 @@ describe("the shared code view", () => {
   it("edit: an outside text that comes mid-composition never takes the composed text: the user's is told first, then it's handed back (25A review I2)", async () => {
     await mount("edit", "a");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     await app.settle();
     await app.ime({ compose: "か" });
     await app.settle();
@@ -228,7 +229,7 @@ describe("the shared code view", () => {
   it("edit: closing the view mid-composition still hands back the outside text it held (25A re-review R3)", async () => {
     await mount("edit", "a");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     await app.settle();
     await app.ime({ compose: "か" });
     await app.settle();
@@ -242,7 +243,7 @@ describe("the shared code view", () => {
   it("edit: closing the view saves the typing it hadn't saved yet (25A review I5)", async () => {
     await mount("edit", "abc");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     typeText(app, "x");
     await app.settle();
     await app.ui("window.__cv.handle.destroy(); true");
@@ -253,7 +254,7 @@ describe("the shared code view", () => {
     const doc = `${lines(500).split("\n").join("\r\n")}\r\n`;
     await mount("edit", doc);
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     typeText(app, "z");
     await app.settle();
     expect(await text()).toBe(`${doc}z`);
@@ -275,15 +276,15 @@ describe("the shared code view", () => {
   it("an overlapping outside save is one isolated editor Undo, even during rapid typing", async () => {
     await mount("edit", "base");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     typeText(app, "X");
     await app.waitFor("window.__cv.handle.getDoc() === 'baseX'");
     await app.ui("window.__cv.handle.setDoc('outside', true)");
     expect(await text()).toBe("outside");
-    press(app, "z", ["control"]);
+    press(app, "z", [MOD]);
     await app.waitFor("window.__cv.handle.getDoc() === 'baseX'");
     expect((await told()).changes.at(-1)).toBe("baseX");
-    press(app, "z", ["control"]);
+    press(app, "z", [MOD]);
     await app.settle();
     expect(await text()).toBe("base");
   });
@@ -292,7 +293,7 @@ describe("the shared code view", () => {
     const doc = lines(500);
     await mount("edit", doc);
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     await app.settle();
     const scroller = `${HOST}.querySelector(".cm-scroller")`;
     await app.ui(`${scroller}.scrollTop = 4000; true`);
@@ -313,8 +314,8 @@ describe("the shared code view", () => {
     await app.settle();
     expect(await text()).toBe(`${next}Z`);
     // the editor's undo takes back the typing only
-    press(app, "z", ["control"]);
-    press(app, "z", ["control"]);
+    press(app, "z", [MOD]);
+    press(app, "z", [MOD]);
     await app.settle();
     expect(await text()).toBe(next);
   });
@@ -352,7 +353,7 @@ describe("the shared code view", () => {
   it("edit: reports inclusive changed lines, drops stale errors and leaves Undo alone", async () => {
     await mount("edit", "a\nb");
     await app.ui("window.__cv.handle.focus(); true");
-    press(app, "End", ["control"]);
+    press(app, "End", [MOD]);
     await app.settle();
     await app.ui(`(() => {
       const clipboardData = new DataTransfer();
@@ -366,7 +367,7 @@ describe("the shared code view", () => {
     ]);
     await app.ui("window.__cv.handle.setErrors([{ line: 3, message: 'old' }]); true");
     expect(await app.ui(`!!${HOST}.querySelector(".cm-codeError")`)).toBe(true);
-    press(app, "z", ["control"]);
+    press(app, "z", [MOD]);
     await app.settle();
     expect(await text()).toBe("a\nb");
     expect(await app.ui(`!!${HOST}.querySelector(".cm-codeError")`)).toBe(false);

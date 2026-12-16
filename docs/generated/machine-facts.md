@@ -14,7 +14,7 @@ The operating system.
 |---|---|
 | `os:linux` | Linux (Ubuntu-based, Arch-based or any other distribution). |
 | `os:windows` | Windows. |
-| `os:mac` | macOS (no package is built for it yet). |
+| `os:mac` | macOS (built on the Mac itself; no release carries it yet). |
 
 ### `install`
 

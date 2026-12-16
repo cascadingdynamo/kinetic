@@ -18,6 +18,7 @@ import { copyExample } from "../helpers/example.js";
 import {
   type AppHarness,
   clickOn,
+  editKey,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
@@ -142,7 +143,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     const before = await app.ui(value(RUNS));
     const FIELD = `[data-settings] [data-setting="${RUNS}"] input[type=text]`;
     await clickOn(s, FIELD);
-    press(s, "A", ["control"]);
+    await editKey(s, "selectAll");
     typeText(s, "33");
     await s.waitFor(`document.querySelector('${FIELD}').value === '33'`, { label: "33 typed" });
     press(s, "Escape");

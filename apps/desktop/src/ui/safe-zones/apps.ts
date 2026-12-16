@@ -9,9 +9,7 @@
  * taller than wide fits vertical video, all wider than tall fits landscape video, anything else
  * fits every video.
  */
-import { BUILTIN_APPS, BUILTIN_SETS } from "../../shared/safe-zones/builtins.js";
-import type { Viewer } from "../../shared/safe-zones/core.js";
-import type { ZoneSet } from "../../shared/safe-zones/schema.js";
+import { BUILTIN_APPS, BUILTIN_SETS, type Viewer, type ZoneSet } from "@kinetic/project";
 import { t, type UiText } from "../../shared/strings/index.js";
 import { safeAreasApply } from "../video-size.js";
 import { phonesOf } from "./library.js";

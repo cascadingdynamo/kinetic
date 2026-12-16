@@ -9,6 +9,11 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  baseOlderRefusal,
+  baseUnknownRefusal,
+  changedSince,
+  conflictRefusal,
+  exampleProject,
   getOperation,
   type Operation,
   publicOperationTypes,
@@ -57,6 +62,45 @@ describe("refusalLint: a field", () => {
     expect(refusalLint({ ...r, field: "from" }, ["clip", "edge", "frame"]).hard).toEqual([
       'its field "from" is not a member of the payload',
     ]);
+  });
+});
+
+describe("the conflict refusal passes the lint", () => {
+  it("conflict.baseUnknown", () => {
+    const r = baseUnknownRefusal("fedcba9876543210");
+    expect(r.code).toBe("conflict.baseUnknown");
+    // the current one would pass as a base without a read
+    expect(r).not.toHaveProperty("revision");
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("conflict.baseUnknown for a request, its id cut", () => {
+    const r = baseUnknownRefusal("", "r".repeat(64));
+    expect(r.code).toBe("conflict.baseUnknown");
+    expect(r.message).not.toContain("r".repeat(21));
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("conflict.baseUnknown for a read older than the request's last step", () => {
+    const r = baseOlderRefusal("r".repeat(64));
+    expect(r.code).toBe("conflict.baseUnknown");
+    expect(r.message).not.toContain("r".repeat(21));
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("conflict.changedSince, one value and several, a gone clip", () => {
+    const base = exampleProject();
+    const now = structuredClone(base) as { tracks: { clips: { props: object }[] }[] };
+    const title = now.tracks[1]?.clips[0] as { props: Record<string, unknown> };
+    title.props.text = "x".repeat(300);
+    const gone = { ...base, tracks: [] };
+    const planned = [{ clip: "title", path: [] }];
+    for (const doc of [now, gone]) {
+      const r = conflictRefusal(changedSince(base, doc), planned, doc);
+      expect(r?.code).toBe("conflict.changedSince");
+      expect(r).not.toHaveProperty("revision");
+      if (r) expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+    }
   });
 });
 

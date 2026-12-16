@@ -193,6 +193,9 @@ export function isBad(id: string): boolean {
   return resolve(id)?.bad ?? false;
 }
 
+/** True when a reset would do something: a value other than the default, or one it can't use. */
+export const canReset = (id: string): boolean => isChanged(id) || isBad(id);
+
 function settingOf(id: string): AnySettingDef {
   const def = settings.get(id);
   if (!def) throw new Error(`no setting ${id}`);

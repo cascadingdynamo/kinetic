@@ -14,6 +14,18 @@ export {
   literalHintMessage,
 } from "./component-hints.js";
 export {
+  baseOlderRefusal,
+  baseUnknownRefusal,
+  changedSince,
+  conflictRefusal,
+  followMoves,
+  movedWarning,
+  staleCalls,
+  unfollowed,
+  unseenWarning,
+  withFrameRate,
+} from "./conflicts.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,
@@ -78,6 +90,7 @@ export {
   applyOperation,
   applyOperationToText,
   asRefusal,
+  closest,
   createOperationContext,
   exampleProject,
   type FieldSchema,
@@ -198,6 +211,34 @@ export {
 export { isPlainJson, isWritableJson } from "./plain-json.js";
 export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
+export {
+  BUILTIN_APPS,
+  BUILTIN_SETS,
+  DEVICES,
+  PLATFORMS,
+  VIDEO as ZONE_VIDEO,
+} from "./safe-zones/builtins.js";
+export {
+  drawScale,
+  PAD as ZONE_PAD,
+  readZoneSetFile,
+  screensOf,
+  shownSet,
+  tiers,
+  type Viewer,
+  type ViewerRegion,
+  viewersTiers,
+  worstCase,
+  worstOverViewers,
+  type ZoneRect,
+} from "./safe-zones/core.js";
+export {
+  type Device,
+  LIMITS as ZONE_LIMITS,
+  oneLine as zoneText,
+  type VideoSize,
+  type ZoneSet,
+} from "./safe-zones/schema.js";
 export {
   type Asset,
   type AudioClip,

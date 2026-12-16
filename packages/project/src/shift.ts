@@ -83,7 +83,7 @@ export function shiftValueAt(path: readonly string[], value: unknown, d: number)
 
 /** Whether `payload` names `clip` anywhere (as a string value); a loop, never recursion (a
     payload may be as deep as a document). */
-function mentions(payload: unknown, clip: string): boolean {
+export function mentions(payload: unknown, clip: string): boolean {
   const stack: unknown[] = [payload];
   while (stack.length > 0) {
     const x = stack.pop();

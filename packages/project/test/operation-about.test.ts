@@ -154,7 +154,7 @@ describe("registerOperation enforces the about", () => {
       },
     } as Operation<unknown>);
     expect(probs).toEqual([
-      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier)',
+      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count)',
       'Operation "testBadAbout": the example doesn\'t match the payload schema',
       'Operation "testBadAbout": no refusals: show at least one payload it refuses and when',
     ]);

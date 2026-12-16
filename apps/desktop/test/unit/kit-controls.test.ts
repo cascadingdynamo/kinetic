@@ -15,6 +15,7 @@ import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
+import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
 import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
@@ -73,6 +74,51 @@ describe("IconButton size", () => {
     expect(cls("row")).toBe("k-iconbtn k-iconbtn--row");
     expect(cls("sm")).toBe("k-iconbtn k-iconbtn--sm");
     expect(cls()).toBe("k-iconbtn");
+  });
+});
+
+describe("RowButton treeItem", () => {
+  const row = (treeItem?: {
+    level: number;
+    setSize: number;
+    posInSet: number;
+    expanded?: boolean;
+    owns?: string;
+  }) =>
+    renderToStaticMarkup(
+      h(RowButton, { onClick: () => {}, children: "x", ...(treeItem ? { treeItem } : {}) }),
+    );
+  it("a tree's row says its level and place, and whether its rows show only when it has some", () => {
+    const step = row({ level: 2, setSize: 3, posInSet: 1 });
+    expect(step).toContain('role="treeitem"');
+    expect(step).toContain('aria-level="2"');
+    expect(step).toContain('aria-setsize="3"');
+    expect(step).toContain('aria-posinset="1"');
+    expect(step).not.toContain("aria-expanded");
+    expect(row({ level: 1, setSize: 2, posInSet: 1, expanded: false })).toContain(
+      'aria-expanded="false"',
+    );
+  });
+  it("an open row owns its rows' group, so a screen reader ties the steps to it", () => {
+    expect(row({ level: 1, setSize: 1, posInSet: 1, expanded: true, owns: "g1" })).toContain(
+      'aria-owns="g1"',
+    );
+  });
+  it("any other row is a plain button that says nothing of a tree", () => {
+    expect(row()).not.toMatch(/role=|aria-level|aria-expanded/);
+  });
+  it("a disabled tree row is still a button the keyboard can be on", () => {
+    const html = renderToStaticMarkup(
+      h(RowButton, {
+        onClick: () => {},
+        children: "x",
+        disabled: true,
+        tabIndex: 0,
+        treeItem: { level: 1, setSize: 2, posInSet: 2 },
+      }),
+    );
+    expect(html).toMatch(/^<button [^>]*tabindex="0" aria-disabled="true" role="treeitem"/);
+    expect(html).not.toContain(" disabled");
   });
 });
 
@@ -406,7 +452,7 @@ describe("SegmentedControl", () => {
     },
     { value: "seconds" as const, title: u("Seconds") },
   ];
-  const segmented = (value: Unit) =>
+  const segmented = (value: Unit | undefined) =>
     renderToStaticMarkup(
       h(SegmentedControl<Unit>, { label: u("Show time as"), options, value, onChange: () => {} }),
     );
@@ -417,6 +463,18 @@ describe("SegmentedControl", () => {
     expect(html.match(/role="radio"/g)).toHaveLength(3);
     expect(html).toMatch(/role="radio" aria-checked="true" tabindex="0"[^>]*>Seconds/);
     expect(html).toMatch(/role="radio" aria-checked="false" tabindex="-1"[^>]*>Frames/);
+  });
+
+  it("with no value (a stored one that can't be used) none is chosen, and Tab still reaches it", () => {
+    const html = segmented(undefined);
+    expect(html).not.toContain('aria-checked="true"');
+    expect(html).toMatch(/aria-checked="false" tabindex="0"[^>]*>Frames/);
+    // the narrow form: an empty entry that can't be chosen, so any choice is a change
+    const select = renderToStaticMarkup(
+      h(SegmentSelect<Unit>, { label: u("Unit"), options, value: undefined, onChange: () => {} }),
+    );
+    expect(select).toContain('<option value="" disabled="" selected=""></option>');
+    expect(select.match(/selected=""/g)).toHaveLength(1);
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {

@@ -7,6 +7,7 @@
 import type { PropKind, PropMeta } from "@kinetic/engine";
 import type { ChangeResult } from "@kinetic/project";
 import type { FC } from "react";
+import { AGENTS_SECTION } from "../../shared/agent-access.js";
 import type { ComponentTable } from "../../shared/component-table.js";
 import type { MachineFacts } from "../../shared/machine-facts.js";
 import { type ProjectSelection, sameSelection } from "../../shared/selection.js";
@@ -413,7 +414,11 @@ const SLOTS: ReadonlySet<string> = new Set<Slot>(
 const SCOPES: readonly Scope[] = ["user", "machine", "project", "project-local"];
 const TABS: readonly Tab[] = ["app", "project"];
 const AGENT: readonly AgentAccess[] = ["allowed", "ask", "blocked"];
-const CORE_SECTION_IDS: ReadonlySet<string> = new Set(CORE_SECTIONS.map((s) => s.id));
+/** Kinetic's sections an extension's setting may show in: not Agents, whose rows are only what
+    Kinetic itself checks (shared/agent-access.ts). */
+const CORE_SECTION_IDS: ReadonlySet<string> = new Set(
+  CORE_SECTIONS.map((s) => s.id).filter((id) => id !== AGENTS_SECTION),
+);
 /** An extension section's order when it gives none: after Kinetic's own. */
 const DEFAULT_SECTION_ORDER = 1000;
 /** The most options an enum, and the most search words a setting, may have. */

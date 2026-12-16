@@ -134,6 +134,11 @@ export const preview = {
     slot: "aria",
     note: "What a screen reader says for the scrub bar's value when the user's time format is frames (the time would only repeat the number); {frame} is the frame number.",
   },
+  "preview.more": {
+    text: "{count, plural, one {# More Control} other {# More Controls}}",
+    slot: "aria",
+    note: "Name and tooltip for the Preview menu of controls that do not fit under the picture.",
+  },
   "preview.play": {
     text: "Play",
     slot: "button",
@@ -151,7 +156,7 @@ export const preview = {
   },
   "preview.zoom": {
     text: "Zoom",
-    slot: "aria",
+    slot: "menu",
     note: "Name of the zoom button under the Preview; it shows the zoom (Fit or a percentage) and opens a menu of zooms.",
   },
   "preview.zoom.tip": {
@@ -171,7 +176,7 @@ export const preview = {
   },
   "preview.safeZones": {
     text: "Safe Zones",
-    slot: "aria",
+    slot: "menu",
     note: "Name of the Safe Zones button under the Preview and of its menu: overlays that mark where an app's buttons and captions cover the video. Its face shows the chosen set ('Safe Zones: Reels').",
   },
   "preview.safeZones.noneValue": {

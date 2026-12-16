@@ -11,6 +11,7 @@ import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
+import { appMenuTemplate } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
   beginSystemQuit,
@@ -58,6 +59,7 @@ import {
 import { handleSessionEnd } from "./session-end.js";
 import { SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
+import { watchSettings } from "./settings-watch.js";
 import {
   installSmokeHook,
   readyWhenShellMounts,
@@ -148,8 +150,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // so nothing this app starts (an editor, a CLI run) inherits it.
   const launchEnv = { ...process.env };
   delete process.env.KINETIC_RESTART_BY_PARENT;
-  const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
-  const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
+  const diagnostics = startApp({
+    proc: "app",
+    ...(o.userDataDir ? { userDataDir: o.userDataDir } : {}),
+  });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
     // Another instance owns the window; it gets our folder through its second-instance event.
     await diagnostics.flush();
@@ -193,9 +197,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // Tests only: a Documents folder of their own, so New Project never touches the real one.
   const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
   if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
-  // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
-  // would show a second bar above it. Copy and paste keys still work without it on Linux.
-  Menu.setApplicationMenu(null);
+  // The app draws its own menu bar; macOS still needs a native one for its system keys (app-menu.ts).
+  const menu = appMenuTemplate(process.platform);
+  Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu));
   // The languages this build has decide which language settings are valid (main and page alike).
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
   // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
@@ -240,10 +244,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }
   markRunning(userData);
+  const stopWatch = watchSettings(userData, () => void settings.refresh());
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
     // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
+    stopWatch();
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
@@ -441,9 +447,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // under the test harness, as the main window (a child doesn't inherit off-screen)
     ...(o.hidden
       ? { test: { hidden: true } }
-      : o.offscreen && !(o.testHooks === true && o.realExtraWindows === true)
-        ? { test: { offscreen: true } }
-        : {}),
+      : o.testHooks === true && o.realExtraWindows === true
+        ? { test: { largerThanScreen: true } }
+        : o.offscreen
+          ? { test: { offscreen: true } }
+          : {}),
     placement: () => placement,
     displays,
     primaryId: () => screen.getPrimaryDisplay().id,

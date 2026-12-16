@@ -139,6 +139,8 @@ export interface WheelLike {
   deltaY: number;
   deltaMode: number;
   ctrlKey: boolean;
+  /** Cmd on macOS: zooms as Ctrl does, as Cmd matches Ctrl shortcuts (commands/keys.ts). */
+  metaKey?: boolean;
   shiftKey: boolean;
 }
 
@@ -174,7 +176,7 @@ export function wheelIntent(
   const unitY = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? page.h : 1;
   let dx = e.deltaX * unitX;
   let dy = e.deltaY * unitY;
-  if (e.ctrlKey) {
+  if (e.ctrlKey || e.metaKey) {
     if (dy === 0) return null;
     const d = Math.max(-ZOOM_CAP_PX, Math.min(ZOOM_CAP_PX, dy));
     return { zoom: Math.exp(-d * ZOOM_RATE) };

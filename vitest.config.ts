@@ -2,6 +2,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import {
   INTEGRATION_HOOK_TIMEOUT_MS,
   INTEGRATION_TIMEOUT_MS,
+  slowWritesMs,
   UNIT_HOOK_TIMEOUT_MS,
   UNIT_TIMEOUT_MS,
 } from "./apps/desktop/test/helpers/test-timeouts.ts";
@@ -86,7 +87,9 @@ export default defineConfig({
             "apps/desktop/test/integration/global-setup.ts",
           ],
           // these tests launch Electron and render/encode real frames
-          testTimeout: INTEGRATION_TIMEOUT_MS,
+          // in the slow-disk mode (KINETIC_SLOW_IO), room for the six edits a plain test makes
+          testTimeout:
+            INTEGRATION_TIMEOUT_MS + slowWritesMs(6, Number(process.env.KINETIC_SLOW_IO || 0)),
           hookTimeout: INTEGRATION_HOOK_TIMEOUT_MS,
         },
       },

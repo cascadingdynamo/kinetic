@@ -39,7 +39,6 @@
  * call opens a file only if it is still the one checked.)
  */
 
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
@@ -74,7 +73,8 @@ import {
   readOnlyOf,
   upgradeForReading,
 } from "./project-upgrade.js";
-import { WriteLocked, type WriteLockSeam, withWriteLock } from "./write-lock.js";
+import { hashOf } from "./revisions.js";
+import { WriteLocked, WriteLockFailed, type WriteLockSeam, withWriteLock } from "./write-lock.js";
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
@@ -151,6 +151,8 @@ export interface OutsideChange {
   /** The agent that noted it wrote these bytes (`kinetic apply`, agent-write.ts), and its label. */
   by?: `agent:${string}`;
   label?: string;
+  /** The agent's request it belongs to (`kinetic apply --request`), from the same note. */
+  request?: string;
 }
 
 /** The document in `bytes` as the page has it (an older file upgraded in memory), or null when
@@ -386,8 +388,6 @@ function prefIdOf(calls: readonly OperationCall[]): string {
   return "";
 }
 
-const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
     Bounded by count and by total size (oldest dropped first), and forgotten when the project
     closes; an undo whose bytes are gone runs the operation instead. */
@@ -519,6 +519,31 @@ export async function whileNoWrite<T>(
     bytes about to be written (`next`) and whether the write upgrades a file in an older format.
     Rejecting changes nothing. */
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
+
+/**
+ * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
+ * apply --base`, #248): `doc` is them as the change runs on them (an older format upgraded). A
+ * refusal writes nothing; `calls` replace the batch; null runs it as given.
+ */
+export type WriteGuard = (w: {
+  bytes: Buffer;
+  doc: ProjectDoc;
+}) => Promise<{ refusal: Refusal } | { calls: OperationCall[]; warnings: string[] } | null>;
+
+/** The document a write of project.json's `bytes` runs on (an older format upgraded), or null
+    when it would refuse them anyway (not UTF-8 or JSON, an upgrade that can't be made). */
+export function writeDocumentOf(bytes: Buffer): ProjectDoc | null {
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+  const base = baseText(text);
+  if (!("text" in base)) return null;
+  const parsed = parseProjectText(base.text, "project.json");
+  return "problem" in parsed || !isObject(parsed.json) ? null : parsed.json;
+}
 
 export type InverseCheck = (inverse: OperationCall) => string | null;
 
@@ -732,18 +757,21 @@ export async function applyProjectBatch(
     beforeWrite?: BeforeWrite;
     /** The write lock's seam (`write-lock.ts`), for tests. */
     lock?: WriteLockSeam;
+    /** Checks the bytes read before each try of the change (`WriteGuard`). */
+    guard?: WriteGuard;
   } = {},
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
   const named = join(dir, "project.json");
   return whileNoWrite(dir, io, async () => {
-    let file = named;
-    try {
-      file = await io.realpath(file);
-    } catch {
-      // missing (or a dangling link): the read below says so
-    }
+    const [file, local] = await Promise.all([
+      io.realpath(named).catch(() => named), // a missing file is reported by the read below
+      io.lstat(join(dir, LOCAL_DIR)).then(
+        () => true,
+        () => false,
+      ),
+    ]);
     const run = (dry: boolean, runCtx: OperationContext) =>
       applyNow(
         file,
@@ -758,16 +786,12 @@ export async function applyProjectBatch(
         o.beforeWrite,
         o.unheard ?? [],
         dry,
+        o.guard,
       );
     // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
     // refused or changing nothing is answered from a read without the lock (a read is whole: the
     // file is only ever renamed over), with its own ids, the write's left for the write
-    if (
-      !(await io.lstat(join(dir, LOCAL_DIR)).then(
-        () => true,
-        () => false,
-      ))
-    ) {
+    if (!local) {
       const dry = await run(true, { ...ctx, newId: createOperationContext().newId });
       if (dry !== WOULD_WRITE) return dry;
     }
@@ -779,7 +803,12 @@ export async function applyProjectBatch(
         ...o.lock,
       });
     } catch (e) {
-      if (e instanceof WriteLocked) return refuse({ key: "project.write.locked" }, e.message);
+      if (e instanceof WriteLockFailed) return diskRefusal(e.cause, "Couldn't lock project.json");
+      if (e instanceof WriteLocked)
+        return refuse(
+          { key: e.legacy ? "project.write.legacyLock" : "project.write.locked" },
+          e.message,
+        );
       throw e;
     }
   });
@@ -802,6 +831,7 @@ async function applyNow(
   unheard: readonly Touched[],
   /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
   dry = false,
+  guard?: WriteGuard,
 ): Promise<ProjectBatchResult | typeof WOULD_WRITE> {
   /** What other programs' saves touched: the ones the page hadn't heard of, and the ones this
       write's reads found. */
@@ -822,6 +852,14 @@ async function applyNow(
         );
       return diskRefusal(e, "Couldn't read project.json", true);
     }
+    // checked on these very bytes, under the lock: nothing lands between the check and the write.
+    // Bytes with no document are refused by the change itself (`changeOf`)
+    let batch = calls;
+    const doc = guard ? writeDocumentOf(bytes) : null;
+    const g = doc === null ? null : await guard?.({ bytes, doc });
+    if (g && "refusal" in g)
+      return { ...refuse({ key: "project.write.refused" }, g.refusal.message), refusal: g.refusal };
+    if (g) batch = g.calls;
     // the file is still as the change being undone left it: its bytes from before, verbatim
     const kept = exact === undefined ? undefined : byHash.get(exact.before);
     const verbatim = kept !== undefined && hashOf(bytes) === exact?.after ? kept : undefined;
@@ -829,7 +867,7 @@ async function applyNow(
     // once the file moved on, the undo may still add back exactly that document's errors (R-I2)
     const planned = changeOf(
       text,
-      calls,
+      batch,
       ctx,
       checkInverse,
       keptDocument(verbatim),
@@ -839,7 +877,7 @@ async function applyNow(
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
     // page records that save first and its Undo asks again
-    if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, calls), theirs))
+    if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, batch), theirs))
       return refuse(
         { key: "project.write.changedOutside" },
         "another program saved project.json with a change to the same values; nothing was written",

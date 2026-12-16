@@ -166,11 +166,15 @@ function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): v
 
 /**
  * What changed from `before` to `after`: each value touched, as above. Empty when nothing changed,
- * key order included (a no-op).
+ * key order included (a no-op). `cap`: more values than this are the whole project.
  */
-export function touchedValues(before: ProjectDoc, after: ProjectDoc): Touched[] {
+export function touchedValues(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  cap: number = MAX_TOUCHED,
+): Touched[] {
   const out = changedValues(before, after);
-  if (out.length > MAX_TOUCHED) return [{ path: [] }];
+  if (out.length > cap) return [{ path: [] }];
   return out.length === 0 ? out : [...out, ...shiftMarkers(before, after)];
 }
 
@@ -261,7 +265,7 @@ function shiftMarkers(before: ProjectDoc, after: ProjectDoc): Touched[] {
 }
 
 /** A key's frame inside a clip, where a whole-clip move changes it (moveClip's keyed values). */
-function isKeyFrameLeaf(p: readonly string[]): boolean {
+export function isKeyFrameLeaf(p: readonly string[]): boolean {
   const base =
     p[0] === "props" || p[0] === "transform"
       ? 2
@@ -296,6 +300,15 @@ export function clashesWith(
   later: readonly Touched[],
   carried?: ReadonlySet<string>,
 ): boolean {
+  return clashing(reach, later, carried).length > 0;
+}
+
+/** The values of `later` that clash with `reach`, as `clashesWith` decides. */
+export function clashing(
+  reach: readonly Touched[],
+  later: readonly Touched[],
+  carried?: ReadonlySet<string>,
+): Touched[] {
   const shifts = shiftsOf(later);
   const passes = (x: Touched, y: Touched): boolean => {
     if (isFile(x) || isFile(y) || x.clip === undefined || x.clip !== y.clip) return false;
@@ -303,7 +316,7 @@ export function clashesWith(
     if (movedBy(y, shifts)) return true;
     return carried?.has(y.clip) === true && y.path[0] !== "#place" && x.path[0] !== "#place";
   };
-  return reach.some((x) => later.some((y) => overlaps(x, y) && !passes(x, y)));
+  return later.filter((y) => reach.some((x) => overlaps(x, y) && !passes(x, y)));
 }
 
 /**
@@ -402,7 +415,7 @@ function overlaps(x: Touched, y: Touched): boolean {
   return true;
 }
 
-const FPS: Touched = { path: ["settings", "fps"] };
+export const FPS: Exclude<Touched, { file: string }> = { path: ["settings", "fps"] };
 
 /**
  * Every frame value of a project, as a reach: the rate, each member the schema marks

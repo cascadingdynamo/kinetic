@@ -16,6 +16,7 @@ import {
   type AppHarness,
   clickOn,
   EXAMPLE_PROJECT,
+  editKey,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
@@ -126,7 +127,7 @@ async function typeNumber(
     label: `the ${section} section is shown`,
   });
   await clickOn(s, `[data-settings] [data-setting="${id}"] input[type=text]`);
-  press(s, "A", ["control"]);
+  await editKey(s, "selectAll");
   for (const ch of text) press(s, ch);
   press(s, "Enter");
   await a.whenSettled();

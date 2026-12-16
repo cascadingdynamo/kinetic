@@ -201,6 +201,7 @@ module.exports = {
       conditionNames: ["import", "require", "node", "default"],
       extensions: [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"],
     },
-    exclude: { path: "(^|/)dist/|^apps/desktop/test/fixtures/" },
+    // release/: the packaging output (gitignored), whose bundled templates import "kinetic"
+    exclude: { path: "(^|/)dist/|^apps/desktop/test/fixtures/|^apps/desktop/release/" },
   },
 };

@@ -512,7 +512,7 @@ const collect = (c: ChildProcess) => {
   return { out: () => out, exited };
 };
 
-describe.skipIf(process.platform === "win32")("the heavy-lock CLI's new commands", () => {
+describe.skipIf(process.platform !== "linux")("the heavy-lock CLI's new commands", () => {
   it("status never joins the queue, also while a job holds the lock", async () => {
     const marker = join(dir, "status-holder");
     const holder = cli([

@@ -1,0 +1,418 @@
+/**
+ * Settings for agents (#104): what `kinetic settings` and the MCP tools may read and write, by each
+ * setting's scope and access level, over real files in a temp profile and project.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { exampleProject, refusalLint } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type AgentSettingsOptions,
+  getSetting,
+  listSettings,
+  type Refused,
+  resetSetting,
+  setSetting,
+} from "../../src/main/agent-settings.js";
+import { readAgentNotes } from "../../src/main/agent-write.js";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
+import { runSettings, valueFromText } from "../../src/main/cli-settings.js";
+import { KeyedFile } from "../../src/main/keyed-file.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { agentAccessOf, defineSetting } from "../../src/shared/settings/define.js";
+import type { AgentAccess, AnySettingDef, Scope } from "../../src/shared/settings/types.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const UI_SCALE = "kinetic.appearance.uiScale";
+const EDITOR = "kinetic.editing.editorCommand";
+const RANGE = "kinetic.preview.playRange";
+const KEPT = "kinetic.project.snapshotsKept";
+
+/** A setting the registry doesn't have: a new one needs no change in the module under test. */
+const made = (id: string, scope: Scope, agent: AgentAccess): AnySettingDef =>
+  defineSetting({
+    id,
+    section: "video",
+    scope,
+    kind: { type: "number", min: 0, max: 10, step: 1 },
+    default: 3,
+    title: `Title of ${id}`,
+    agent,
+    since: "0.0.0",
+  });
+const PROJECT = made("acme.video.grain", "project", "allowed");
+/** As the agent access categories (#103) will declare theirs. */
+const ACCESS = defineSetting({
+  id: "kinetic.agents.edits",
+  section: "agents",
+  scope: "user",
+  kind: { type: "enum", options: ["allow", "ask"].map((value) => ({ value, name: value })) },
+  default: "ask",
+  title: "Edits by agents",
+  agent: "blocked",
+  since: "0.0.0",
+});
+
+let root: string;
+let o: AgentSettingsOptions & { projectDir: string };
+const TEXT = `${JSON.stringify(exampleProject(), null, 2)}\n`;
+beforeEach(() => {
+  root = realTempDir("kinetic-agent-settings-");
+  o = {
+    userDataDir: join(root, "profile"),
+    projectDir: join(root, "project"),
+    settings: [...CORE_SETTINGS, PROJECT, ACCESS],
+  };
+  mkdirSync(o.projectDir);
+  writeFileSync(join(o.projectDir, "project.json"), TEXT);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const appFile = (name = "settings.json") => join(o.userDataDir, name);
+const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+const keyed = (values: Record<string, unknown>) => JSON.stringify({ version: 2, values });
+function store(text: string, name?: string) {
+  mkdirSync(o.userDataDir, { recursive: true });
+  writeFileSync(appFile(name), text);
+}
+/** The refusal of `r`, which keeps the rules of every refusal (docs/guide/ax.md). */
+function refusal(r: { ok: boolean }): Refused["refusal"] {
+  if (r.ok) throw new Error("not refused");
+  const { refusal } = r as Refused;
+  expect(refusalLint(refusal, ["id", "value", "project"]).hard).toEqual([]);
+  expect(refusal.message.length).toBeLessThanOrEqual(200);
+  expect(refusal.fix).not.toBe("");
+  return refusal;
+}
+
+describe("each scope", () => {
+  it("user: set, get and reset in settings.json, which a set makes", async () => {
+    expect(await getSetting(UI_SCALE, o)).toMatchObject({
+      ok: true,
+      setting: { value: 1, stored: false, default: 1, title: "Interface Size", scope: "user" },
+    });
+    expect(existsSync(o.userDataDir)).toBe(false); // a read makes nothing
+    expect(await setSetting(UI_SCALE, 1.5, o)).toMatchObject({
+      ok: true,
+      written: true,
+      restart: false,
+      setting: { value: 1.5, stored: true },
+    });
+    expect(json(appFile())).toEqual({ version: 2, values: { [UI_SCALE]: 1.5 } });
+    expect(await getSetting(UI_SCALE, o)).toMatchObject({ setting: { value: 1.5 } });
+    expect(await resetSetting(UI_SCALE, o)).toMatchObject({ written: true, setting: { value: 1 } });
+    expect(json(appFile()).values).toEqual({});
+    expect(await resetSetting(UI_SCALE, o)).toMatchObject({ ok: true, written: false });
+  });
+
+  it("machine: in machine.json", async () => {
+    o.settings = [made("kinetic.video.threads", "machine", "allowed")];
+    expect(await setSetting("kinetic.video.threads", 4, o)).toMatchObject({ ok: true });
+    expect(json(appFile("machine.json")).values).toEqual({ "kinetic.video.threads": 4 });
+    expect(existsSync(appFile())).toBe(false);
+  });
+
+  it("project-local: in .kinetic/prefs.json, with when an open project shows it", async () => {
+    const r = await setSetting(RANGE, { in: 3, out: 9 }, o);
+    expect(r).toMatchObject({ ok: true, written: true, note: expect.stringContaining("opened") });
+    expect(json(join(o.projectDir, ".kinetic", "prefs.json")).values).toEqual({
+      [RANGE]: { in: 3, out: 9 },
+    });
+    expect(await getSetting(RANGE, o)).toMatchObject({ setting: { value: { in: 3, out: 9 } } });
+    expect(await resetSetting(RANGE, o)).toMatchObject({ written: true, setting: { value: null } });
+    expect(await resetSetting(RANGE, o)).toMatchObject({ written: false });
+    expect(readFileSync(join(o.projectDir, "project.json"), "utf8")).toBe(TEXT);
+  });
+
+  it("project: a setProjectPref write, with a snapshot and the agent's name for History", async () => {
+    const r = await setSetting(PROJECT.id, 7, { ...o, agent: "claude" });
+    expect(r).toMatchObject({ ok: true, written: true, setting: { value: 7, stored: true } });
+    const file = join(o.projectDir, "project.json");
+    expect(json(file).prefs).toEqual({ [PROJECT.id]: 7 });
+    if (!r.ok || !r.change?.snapshot || !("path" in r.change.snapshot)) throw new Error("none");
+    const before = join(o.projectDir, r.change.snapshot.path, "project.json");
+    expect(readFileSync(before, "utf8")).toBe(TEXT);
+    expect(await readAgentNotes(o.projectDir)).toMatchObject([{ by: "agent:claude" }]);
+    expect(await setSetting(PROJECT.id, 7, o)).toMatchObject({ ok: true, written: false });
+    expect(await resetSetting(PROJECT.id, o)).toMatchObject({ written: true });
+    expect(readFileSync(file, "utf8")).toBe(TEXT);
+  });
+
+  it("says when a change waits for a restart", async () => {
+    expect(await setSetting("kinetic.output.runsKept", 5, o)).toMatchObject({
+      restart: true,
+      note: expect.stringContaining("restart"),
+    });
+  });
+});
+
+describe("each access level", () => {
+  it("every setting of the registry: allowed is written, ask only read, blocked neither", async () => {
+    for (const def of o.settings) {
+      const get = await getSetting(def.id, o);
+      const set = await setSetting(def.id, def.default, o);
+      const reset = await resetSetting(def.id, o);
+      const access = agentAccessOf(def);
+      expect([def.id, get.ok, set.ok, reset.ok]).toEqual([
+        def.id,
+        access !== "blocked",
+        access === "allowed",
+        access === "allowed",
+      ]);
+      if (access === "allowed") continue;
+      const code = access === "ask" ? "setting.askFirst" : "setting.blocked";
+      expect([refusal(set).code, refusal(reset).code]).toEqual([code, code]);
+    }
+  });
+
+  it("a setting without a level is ask", async () => {
+    const { agent: _, ...bare } = made("acme.video.bare", "user", "allowed");
+    o.settings = [bare as AnySettingDef];
+    expect(refusal(await setSetting("acme.video.bare", 1, o)).code).toBe("setting.askFirst");
+  });
+
+  it("ask: the fix names the row by its title and section; nothing is written", async () => {
+    const r = refusal(await setSetting(KEPT, 5, o));
+    expect(r.fix).toContain('"Snapshots Kept" in Settings (Project tab, Snapshots)');
+    expect(existsSync(join(o.projectDir, ".kinetic"))).toBe(false);
+    expect(refusal(await setSetting("kinetic.layout.presets", [], o)).fix).toContain("no row");
+  });
+
+  it("blocked: the value shows nowhere, only title and level", async () => {
+    const secret = "secret-editor {file}";
+    store(keyed({ [EDITOR]: secret }), "machine.json");
+    store(keyed({ [ACCESS.id]: "allow" }));
+    const list = await listSettings(o);
+    expect(JSON.stringify(list)).not.toContain("secret-editor");
+    expect(list.settings.find((s) => s.id === EDITOR)).toEqual({
+      id: EDITOR,
+      title: expect.any(String),
+      section: "Editing",
+      scope: "machine",
+      access: "blocked",
+      noValue: "blocked",
+    });
+    // an access setting (#103): an agent never sees or changes what it is allowed to do
+    expect(list.settings.find((s) => s.id === ACCESS.id)).toMatchObject({ noValue: "blocked" });
+    for (const r of [
+      await getSetting(ACCESS.id, o),
+      await setSetting(ACCESS.id, "allow", o),
+      await setSetting(ACCESS.id, "nonsense", o),
+      await resetSetting(ACCESS.id, o),
+    ])
+      expect(refusal(r).code).toBe("setting.blocked");
+    expect(json(appFile()).values).toEqual({ [ACCESS.id]: "allow" });
+  });
+});
+
+describe("list", () => {
+  it("has every setting; project ones have a value only with a project", async () => {
+    const { projectDir: _, ...without } = o;
+    const bare = await listSettings(without);
+    expect(bare.settings.map((s) => s.id)).toEqual(o.settings.map((d) => d.id));
+    expect(bare.settings.find((s) => s.id === RANGE)).toMatchObject({ noValue: "needsProject" });
+    expect(bare.unreadable).toEqual([]);
+    const full = await listSettings(o);
+    expect(full.settings.find((s) => s.id === RANGE)).toMatchObject({ value: null });
+  });
+
+  it("one file that can't be read costs only its own values, and says why", async () => {
+    store("{ nope");
+    const r = await listSettings(o);
+    expect(r.settings.find((s) => s.id === UI_SCALE)).toMatchObject({ noValue: "unreadable" });
+    expect(r.settings.find((s) => s.id === RANGE)).toMatchObject({ value: null });
+    expect(r.unreadable.map((x) => x.code)).toEqual(["setting.fileUnusable"]);
+  });
+
+  it("a stored value that can't be used: the default, marked bad", async () => {
+    store(keyed({ [UI_SCALE]: 99 }));
+    expect(await getSetting(UI_SCALE, o)).toMatchObject({
+      setting: { value: 1, stored: true, bad: true },
+    });
+  });
+});
+
+describe("refusals", () => {
+  it("an unknown id gives the near ones", async () => {
+    for (const id of ["kinetic.appearance.uiscal", "uiScale", "x".repeat(5000)]) {
+      const r = refusal(await setSetting(id, 1, o));
+      expect(r).toMatchObject({ code: "setting.unknown", field: "id" });
+      if (id.length < 100) expect((r.accepted as string[])[0]).toBe(UI_SCALE);
+    }
+  });
+
+  it("the nearest of them first", async () => {
+    const r = refusal(await setSetting("kinetic.project.snapshotKept", 1, o));
+    expect((r.accepted as string[])[0]).toBe(KEPT);
+  });
+
+  it("a wrong value gives what is accepted, from the setting's schema", async () => {
+    expect(refusal(await setSetting(UI_SCALE, 5, o))).toMatchObject({
+      code: "setting.badValue",
+      field: "value",
+      accepted: { type: "number", min: 0.8, max: 2, step: 0.01 },
+    });
+    expect(refusal(await setSetting("kinetic.editing.timeFormat", "hours", o)).accepted).toEqual({
+      type: "enum",
+      values: ["seconds", "timecode", "frames"],
+    });
+    const range = refusal(await setSetting(RANGE, { in: 9, out: 3 }, o));
+    expect(JSON.stringify(range.accepted)).toContain('"out"');
+    expect(refusal(await setSetting(UI_SCALE, undefined, o)).code).toBe("setting.badValue");
+    expect(existsSync(appFile())).toBe(false);
+  });
+
+  it("a check's message is in words, never a strings key", async () => {
+    const def = defineSetting({
+      ...made("acme.video.word", "user", "allowed"),
+      kind: { type: "string", maxLength: 9 },
+      default: "ok",
+      check: (v: string) => (v === "ok" ? undefined : "settings.editing.editorCommand.fileMissing"),
+    } as AnySettingDef);
+    o.settings = [def];
+    expect(refusal(await setSetting(def.id, "no", o)).message).not.toContain("fileMissing");
+  });
+
+  it("a project setting without a project, or with a folder that is none", async () => {
+    const { projectDir: _, ...without } = o;
+    for (const id of [PROJECT.id, RANGE]) {
+      expect(refusal(await getSetting(id, without)).code).toBe("setting.needsProject");
+      const r = refusal(await getSetting(id, { ...o, projectDir: root }));
+      expect(r.code).toBe("setting.notAProject");
+    }
+    expect(refusal(await setSetting(RANGE, null, { ...o, projectDir: root })).code).toBe(
+      "setting.notAProject",
+    );
+    expect(existsSync(join(root, ".kinetic"))).toBe(false);
+  });
+
+  it("a full disk is a refusal with its code, and the old file stays", async () => {
+    store(keyed({ [UI_SCALE]: 1.5 }));
+    const rename = async () => {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    };
+    const r = refusal(await setSetting(UI_SCALE, 1.2, { ...o, io: { rename } }));
+    expect(r).toMatchObject({ code: "setting.writeFailed", errno: "ENOSPC" });
+    expect(json(appFile()).values).toEqual({ [UI_SCALE]: 1.5 });
+  });
+});
+
+describe("files the app has yet to look after are never written", () => {
+  const unchanged = async (code: string) => {
+    const before = readdirSync(o.userDataDir).map((n) => [n, readFileSync(appFile(n), "utf8")]);
+    expect(refusal(await setSetting(UI_SCALE, 1.2, o)).code).toBe(code);
+    const after = readdirSync(o.userDataDir).filter((n) => n !== ".kinetic");
+    expect(after.map((n) => [n, readFileSync(appFile(n), "utf8")])).toEqual(before);
+  };
+
+  it("a v1 file, which the next start migrates", async () => {
+    store(JSON.stringify({ version: 1, uiScale: 1.5 }));
+    await unchanged("setting.fileNotReady");
+    expect(refusal(await getSetting(UI_SCALE, o)).code).toBe("setting.fileNotReady");
+  });
+
+  it("a v1 file that appears once the write is under way", async () => {
+    store(keyed({}));
+    const v1 = JSON.stringify({ version: 1, uiScale: 1.5 });
+    const mkdir: FileIo["mkdir"] = async (path, recursive) => {
+      store(v1);
+      await REAL_IO.mkdir(path, recursive);
+    };
+    const r = refusal(await setSetting(UI_SCALE, 1.2, { ...o, io: { mkdir } }));
+    expect(r.code).toBe("setting.fileNotReady");
+    expect(readFileSync(appFile(), "utf8")).toBe(v1);
+  });
+
+  it("no file beside one an old build set aside, which the next start puts back", async () => {
+    store(keyed({ [UI_SCALE]: 1.5 }), "settings.json.bad");
+    await unchanged("setting.fileNotReady");
+  });
+
+  it("a damaged file, which the next start repairs from its backup", async () => {
+    store("{ nope");
+    await unchanged("setting.fileUnusable");
+  });
+
+  it("changes the app saved beside a held file, which the next start puts on top", async () => {
+    store(keyed({}));
+    store(
+      JSON.stringify({ version: 1, id: "x", set: { [UI_SCALE]: 2 }, removed: [] }),
+      "settings.json.pending",
+    );
+    await unchanged("setting.busy");
+  });
+
+  it("a damaged prefs.json of a project stays as it is", async () => {
+    const prefs = join(o.projectDir, ".kinetic", "prefs.json");
+    mkdirSync(join(o.projectDir, ".kinetic"));
+    writeFileSync(prefs, "{ nope");
+    expect(refusal(await setSetting(RANGE, null, o)).code).toBe("setting.fileUnusable");
+    expect(readFileSync(prefs, "utf8")).toBe("{ nope");
+  });
+});
+
+describe("beside the open app and other agents", () => {
+  it("a newer version's file keeps its version, its unknown ids and its fields", async () => {
+    store(JSON.stringify({ version: 9, values: { "kinetic.new.thing": [1] }, extra: 1 }));
+    expect(await setSetting(UI_SCALE, 1.2, o)).toMatchObject({ ok: true });
+    expect(json(appFile())).toEqual({
+      version: 9,
+      values: { "kinetic.new.thing": [1], [UI_SCALE]: 1.2 },
+      extra: 1,
+    });
+  });
+
+  it("the app's saves and several agents' at once all land", async () => {
+    store(keyed({}));
+    const app = (await KeyedFile.load(o.userDataDir, "settings.json")).file;
+    await Promise.all([
+      setSetting(UI_SCALE, 1.2, o),
+      app.set("app.a.one", 1),
+      setSetting("kinetic.appearance.paletteRows", 9, o),
+      app.set("app.a.two", 2),
+      setSetting("kinetic.output.runsKept", 5, o),
+    ]);
+    await app.set("app.a.three", 3);
+    expect(json(appFile()).values).toEqual({
+      [UI_SCALE]: 1.2,
+      "kinetic.appearance.paletteRows": 9,
+      "kinetic.output.runsKept": 5,
+      "app.a.one": 1,
+      "app.a.two": 2,
+      "app.a.three": 3,
+    });
+  });
+});
+
+describe("the command's text and JSON (cli-settings.ts)", () => {
+  it("takes choices and text as they are, the rest as JSON", () => {
+    const def = (id: string) => CORE_SETTINGS.find((d) => d.id === id);
+    expect(valueFromText(def(EDITOR), "true")).toBe("true");
+    expect(valueFromText(def("kinetic.appearance.language"), "en")).toBe("en");
+    expect(valueFromText(def(UI_SCALE), "1.25")).toBe(1.25);
+    expect(valueFromText(def(RANGE), "null")).toBe(null);
+    expect(valueFromText(def(UI_SCALE), "big")).toBe("big");
+  });
+
+  it("list, get, set, reset and a refusal, in both forms", async () => {
+    const list = await runSettings({ action: "list" }, o);
+    expect(list.ok && list.json.settings).toHaveLength(o.settings.length);
+    expect(list.text).toContain(`${EDITOR} = (closed to agents)`);
+    const set = await runSettings({ action: "set", id: UI_SCALE, value: "1.25" }, o);
+    expect(set).toMatchObject({
+      json: { setting: { value: 1.25 }, written: true, restart: false },
+    });
+    expect(set.text).toContain(`${UI_SCALE} = 1.25`);
+    const get = await runSettings({ action: "get", id: UI_SCALE }, o);
+    expect(get).toMatchObject({ json: { setting: { value: 1.25, stored: true } } });
+    const pref = await runSettings({ action: "set", id: PROJECT.id, value: "4" }, o);
+    expect(pref).toMatchObject({
+      json: { snapshot: { path: expect.stringContaining(".kinetic/") } },
+    });
+    const reset = await runSettings({ action: "reset", id: UI_SCALE }, o);
+    expect(reset.text).toContain("(default)");
+    const no = await runSettings({ action: "set", id: UI_SCALE, value: "big" }, o);
+    expect(no).toMatchObject({ ok: false, refusal: { code: "setting.badValue" } });
+    expect(no.text).toMatch(/Refused \(setting\.badValue\).*Accepted: .*Fix: /s);
+  });
+});

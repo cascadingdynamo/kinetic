@@ -22,6 +22,7 @@ export const STORE_MODULES = [
   "settings",
   "state",
   "project-local",
+  "local-folder",
   // new projects from templates (ADR 0013)
   "templates/create-project",
   "templates/make-generated",
@@ -39,11 +40,12 @@ export const STORE_FS_ALLOWED: Record<string, string[]> = {
     // a folder flush: best effort, POSIX only
     "syncFolder",
     // the synchronous end-of-session write and its link lookup (it has its own `SyncIo`)
+    "readSync",
     "writeJsonSync",
     "linkTargetSync",
     "REAL_SYNC_IO",
   ],
-  "project-local": [
+  "local-folder": [
     // `flushSync`'s folder steps, synchronous while the session ends (its write is the file's
     // own `flushSync`, through `SyncIo`)
     "kindOfSync",

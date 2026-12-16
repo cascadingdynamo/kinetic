@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENT_ACCESS_CATEGORIES, AGENT_ACCESS_SETTINGS } from "../../src/shared/agent-access.js";
 import { CORE_SECTIONS, CORE_SETTINGS, coreSetting } from "../../src/shared/settings/core.js";
 import { defineSetting, hasRowReset } from "../../src/shared/settings/define.js";
 import type { AnySettingDef } from "../../src/shared/settings/types.js";
@@ -81,6 +82,24 @@ const enumOf = (n: number): AnySettingDef =>
     since: "0.7.0",
   });
 
+it.each(AGENT_ACCESS_CATEGORIES)(
+  "%s access that can't be used shows no choice; a stored or absent one shows its own",
+  async (category) => {
+    const def = AGENT_ACCESS_SETTINGS[category];
+    /** How many of the row's choices are shown as chosen. */
+    const chosen = async (stored: Record<string, unknown>) => {
+      files.user = stored;
+      await loadSettings();
+      const html = renderToStaticMarkup(createElement(SettingRow, { def }));
+      expect(html.match(/role="radio"/g)).toHaveLength(3);
+      return html.match(/aria-checked="true"/g)?.length ?? 0;
+    };
+    expect(await chosen({ [def.id]: "choose again" })).toBe(0);
+    expect(await chosen({ [def.id]: "ask" })).toBe(1);
+    expect(await chosen({})).toBe(1);
+  },
+);
+
 describe("the control of each kind", () => {
   it("boolean is a toggle, number a slider and field, string a text field, json nothing", () => {
     expect(controlKind(INCLUDE)).toBe("toggle");
@@ -115,7 +134,7 @@ describe("sections and rows", () => {
       CORE_SECTIONS.filter((s) => s.tab === "app"),
       CORE_SETTINGS,
     ).map((s) => s.id);
-    expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "output"]);
+    expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output"]);
     expect(app).not.toContain("layout");
   });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {

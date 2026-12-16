@@ -164,6 +164,10 @@ describe("wheelIntent: what a wheel event means", () => {
     expect(zin && "zoom" in zin && zin.zoom).toBeGreaterThan(1);
     expect(zout && "zoom" in zout && zout.zoom).toBeLessThan(1);
   });
+  it("Cmd+wheel zooms as Ctrl+wheel does (macOS: Cmd is the shortcut key)", () => {
+    const z = wheelIntent(ev({ deltaY: -10, metaKey: true }), "xy", port);
+    expect(z && "zoom" in z && z.zoom).toBeGreaterThan(1);
+  });
   it("a mouse notch with Ctrl is one comfortable step, not a jump", () => {
     const notch = wheelIntent(ev({ deltaY: -120, ctrlKey: true }), "xy", port);
     const z = notch && "zoom" in notch ? notch.zoom : 0;

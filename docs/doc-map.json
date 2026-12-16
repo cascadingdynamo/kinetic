@@ -73,6 +73,11 @@
       "docs": ["ROADMAP.md"]
     },
     {
+      "name": "evals",
+      "code": ["evals/**"],
+      "docs": ["docs/guide/ax.md"]
+    },
+    {
       "name": "tooling",
       "code": [
         "package.json",
