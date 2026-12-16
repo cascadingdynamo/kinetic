@@ -18,8 +18,11 @@ export {
   changedSince,
   conflictRefusal,
   followMoves,
+  movedWarning,
   staleCalls,
+  unfollowed,
   unseenWarning,
+  withFrameRate,
 } from "./conflicts.js";
 export {
   aspectLabel,

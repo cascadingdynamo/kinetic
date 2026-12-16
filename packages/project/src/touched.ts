@@ -265,7 +265,7 @@ function shiftMarkers(before: ProjectDoc, after: ProjectDoc): Touched[] {
 }
 
 /** A key's frame inside a clip, where a whole-clip move changes it (moveClip's keyed values). */
-function isKeyFrameLeaf(p: readonly string[]): boolean {
+export function isKeyFrameLeaf(p: readonly string[]): boolean {
   const base =
     p[0] === "props" || p[0] === "transform"
       ? 2
@@ -415,7 +415,7 @@ function overlaps(x: Touched, y: Touched): boolean {
   return true;
 }
 
-const FPS: Touched = { path: ["settings", "fps"] };
+export const FPS: Exclude<Touched, { file: string }> = { path: ["settings", "fps"] };
 
 /**
  * Every frame value of a project, as a reach: the rate, each member the schema marks

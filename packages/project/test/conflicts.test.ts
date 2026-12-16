@@ -3,6 +3,7 @@
  * out the request's own writes, refuses a planned write that overlaps it; a whole-clip move is
  * followed instead.
  */
+import { defineComponent, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
@@ -11,6 +12,7 @@ import {
   exampleProject,
   followMoves,
   MAX_TOUCHED,
+  movedWarning,
   type OperationCall,
   type ProjectDoc,
   refusalLint,
@@ -18,6 +20,7 @@ import {
   type Touched,
   touchedValues,
   unseenWarning,
+  withFrameRate,
 } from "../src/index.js";
 import { testContext } from "./operation-kit.js";
 
@@ -327,4 +330,99 @@ describe("followMoves", () => {
     );
     expect(other?.moved.size).toBe(0);
   });
+});
+
+describe("a frame rate changed since the read", () => {
+  const FPS: Touched = { path: ["settings", "fps"] };
+  const base = exampleProject();
+  const carries = (t: Touched, doc: ProjectDoc = base) =>
+    withFrameRate([t], [doc], testContext()).length === 2;
+
+  it("counts for what carries frames only", () => {
+    const at = (...path: string[]): Touched => ({ clip: "title", path });
+    const key = ["props", "size", "keyframes", "k_in"];
+    for (const t of [at(), at("from"), at("duration"), at("offset"), at("props", "size")])
+      expect(carries(t), JSON.stringify(t)).toBe(true);
+    for (const t of [
+      at(...key),
+      at(...key, "frame"),
+      at("props"),
+      at("transform", "x", "keyframes", "k", "frame"),
+    ])
+      expect(carries(t), JSON.stringify(t)).toBe(true);
+    expect(carries({ path: ["settings", "durationFrames"] })).toBe(true);
+    expect(carries({ path: [] })).toBe(true);
+    for (const t of [at("name"), at("props", "text"), at(...key, "value"), at("#place")])
+      expect(carries(t), JSON.stringify(t)).toBe(false);
+    for (const path of [
+      ["settings", "width"],
+      ["tracks", "main", "name"],
+      ["prefs", "a"],
+    ])
+      expect(carries({ path }), path.join(".")).toBe(false);
+  });
+
+  it("counts for a prop whose unit is frames, also one the change left at 0", () => {
+    const doc = structuredClone(base);
+    const clip = titleOf(doc) as { props: Record<string, unknown>; component?: string };
+    clip.component = "BarChart";
+    clip.props = { barGrowFrames: 0, barGap: 4 };
+    const prop = (name: string): Touched => ({ clip: "title", path: ["props", name] });
+    // a component nobody knows (it failed to compile): any number may count frames
+    expect(carries(prop("barGap"), doc)).toBe(true);
+    const Chart = defineComponent({
+      name: "BarChart",
+      props: {
+        barGrowFrames: p.int({ unit: "frames", default: 10 }),
+        barGap: p.number({ unit: "pixels", default: 4 }),
+      },
+      draw: () => {},
+    });
+    const known = testContext(new Map([["BarChart", Chart]]));
+    expect(withFrameRate([prop("barGrowFrames")], [doc], known)).toContainEqual(FPS);
+    expect(withFrameRate([prop("barGap")], [doc], known)).not.toContainEqual(FPS);
+  });
+
+  it("of a large project still lets an edit without frames through", () => {
+    const keyed = (rate: number) => {
+      const doc = structuredClone(base) as ProjectDoc & { settings: { fps: number } };
+      doc.settings.fps = 30 * rate;
+      titleOf(doc).props.opacity = {
+        keyframes: Array.from({ length: MAX_TOUCHED + 1 }, (_, i) => ({
+          id: `k${i}`,
+          frame: (i + 1) * rate,
+          value: 1,
+        })),
+      };
+      return doc;
+    };
+    const now = keyed(2);
+    const changed = changedSince(keyed(1), now);
+    expect(changed).toEqual([FPS]);
+    expect(conflictRefusal(changed, [text], now, REV)).toBeNull();
+    const planned = withFrameRate([{ clip: "title", path: ["from"] }], [now], testContext());
+    const r = conflictRefusal(changed, planned, now, REV);
+    expect(r?.message).toMatch(/settings\.fps" changed since your read \(now 60\)/);
+    if (r) expect(refusalLint(r, [])).toEqual({ hard: [], defaults: [] });
+  });
+
+  it("is named before the starts it moved", () => {
+    const now = run(base, [{ type: "updateSettings", payload: { fps: 60 } }]);
+    const changed = changedSince(base, now);
+    const stale = staleCalls([{ type: "moveClip", payload: { clip: "box", from: 130 } }], changed);
+    expect(conflictRefusal(changed, stale, now, REV)?.conflicts).toEqual([
+      { path: ["settings", "fps"], now: 60 },
+      { clip: "box", path: ["from"], now: 240 },
+    ]);
+  });
+});
+
+it("the warning of followed moves says which frames to use, and stays short", () => {
+  expect(movedWarning(new Map())).toBeNull();
+  expect(movedWarning(new Map([["a", -5]]))).toBe(
+    'Since your read clip "a" moved 5 frames earlier; your changes followed. Keep using the frames you read, or read the project again.',
+  );
+  const many = new Map(Array.from({ length: 50 }, (_, i) => [`${i}${"c".repeat(64)}`, 1000 + i]));
+  expect(movedWarning(many)).toMatch(/ and 47 more moved;/);
+  expect(movedWarning(many)?.length).toBeLessThan(330);
 });

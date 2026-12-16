@@ -663,7 +663,9 @@ describe("applyCalls with a base (#248)", () => {
     ];
     const r = await applyCalls(dir, key, ctx(), QUICK, undefined, { base });
     if (!r.ok) throw new Error(r.refusal.message);
-    expect(r.result.warnings).toContainEqual(expect.stringMatching(/clip "title" moved 30/i));
+    expect(r.result.warnings).toContainEqual(
+      expect.stringMatching(/clip "title" moved 30.*Keep using the frames you read, or read/i),
+    );
     const size = titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.size as {
       keyframes: { frame: number; value: number }[];
     };
@@ -763,6 +765,61 @@ describe("applyCalls with a base (#248)", () => {
       expect(formatApplied("p/project.json", 1, r)).not.toMatch(/Revision/);
     }
     expect(existsSync(join(dir, ".kinetic", "revisions"))).toBe(false);
+  });
+
+  it("a frame rate changed since the read refuses every edit that carries frames", async () => {
+    const base = await inspect();
+    const faster = applyBatch(
+      JSON.parse(TEXT),
+      [{ type: "updateSettings", payload: { fps: 60 } }],
+      ctx(),
+    );
+    if ("problem" in faster) throw new Error(faster.problem);
+    const text = `${JSON.stringify(faster.doc, null, 2)}\n`;
+    const prop = (path: string[], value: unknown) => ({
+      type: "setProp",
+      payload: { clip: "title", path, value },
+    });
+    const shape = { component: "Rect", from: 900, duration: 30 };
+    const frames = [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame: 40, value: 70 },
+      },
+      { type: "moveClip", payload: { clip: "title", from: 10 } }, // at 0: the rate left it there
+      { type: "moveClips", payload: { clips: ["title"], by: 10 } },
+      { type: "trimClip", payload: { clip: "title", edge: "end", frame: 60 } },
+      { type: "splitClip", payload: { clip: "title", at: 45 } },
+      {
+        type: "setAnimated",
+        payload: { clip: "title", path: ["props", "size"], animated: false, frame: 5 },
+      },
+      { type: "updateSettings", payload: { durationFrames: 2000 } },
+      { type: "addClip", payload: { track: "main", clip: { props: {}, ...shape } } },
+    ];
+    for (const call of frames) {
+      writeFileSync(file(), text);
+      const r = await applyCalls(dir, [call], ctx(), QUICK, undefined, { base });
+      if (r.ok) throw new Error(`${call.type} written`);
+      expect(r.refusal.message, call.type).toMatch(/"settings\.fps".*\(now 60\)/);
+      expect(r.refusal.conflicts, call.type).toContainEqual({ path: ["settings", "fps"], now: 60 });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+    const others = [
+      ...textTo("Agent"),
+      prop(["props", "color"], "#ff0000"),
+      prop(["transform", "opacity"], 0.5),
+      { type: "setClipMeta", payload: { clip: "title", name: "Name" } },
+      { type: "addTrack", payload: { track: { id: "free", name: "Free", kind: "visual" } } },
+      { type: "moveClip", payload: { clip: "title", track: "free" } },
+    ];
+    for (const [i, call] of others.entries()) {
+      writeFileSync(file(), text);
+      // the last one moves to the track before it
+      const calls = others.slice(i === others.length - 1 ? i - 1 : i, i + 1);
+      const r = await applyCalls(dir, calls, ctx(), QUICK, undefined, { base });
+      expect(r, JSON.stringify(call)).toMatchObject({ ok: true, written: true });
+    }
   });
 
   it("gives no revision to build on when others changed something, and says so", async () => {
@@ -1192,6 +1249,95 @@ describe("applyCalls with a base (#248)", () => {
       });
     });
 
+    const keyAt = (frame: number) => [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame, value: 100 + frame },
+      },
+    ];
+    const keyFramesOf = () =>
+      (
+        titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.size as {
+          keyframes: { frame: number; value: number }[];
+        }
+      ).keyframes;
+    /** Steps that pass a read's check and write nothing. */
+    const unwritten = {
+      "a step that changes nothing": () => ({ calls: textTo(String(textOf())), dryRun: false }),
+      "a dry run": () => ({ calls: colorTo("#abcdef"), dryRun: true }),
+      "a dry run that changes nothing": () => ({ calls: textTo(String(textOf())), dryRun: true }),
+      "a step its operation refuses": () => ({
+        calls: [{ type: "removeClip", payload: { clip: "nope" } }],
+        dryRun: false,
+      }),
+    };
+
+    for (const [name, of] of Object.entries(unwritten)) {
+      it(`${name} keeps the read it was given: a repeat of it is no new read`, async () => {
+        await step(colorTo("#ff0000"), { base: await inspect() });
+        userEdit((d) => {
+          titleOf(d).props.color = "#00ff00";
+        });
+        const base = await inspect();
+        const read = readFileSync(file());
+        const { calls, dryRun } = of();
+        await step(calls, { base, dryRun });
+        expect(await step(textTo("One"))).toMatchObject({ ok: true, written: true });
+        writeFileSync(file(), read); // the user takes it back
+        expect(await step(textTo("Two"), { base })).toMatchObject({
+          ok: false,
+          refusal: { code: "conflict.changedSince" },
+        });
+        expect(readFileSync(file()).equals(read)).toBe(true);
+      });
+
+      it(`${name} keeps the read it was given: an earlier move is not followed again`, async () => {
+        await step(textTo("One"), { base: await inspect() });
+        userRuns(moveTo(20));
+        const { calls, dryRun } = of();
+        await step(calls, { base: await inspect(), dryRun });
+        expect(await step(keyAt(60))).toMatchObject({ ok: true, written: true });
+        expect(keyFramesOf()).toContainEqual(expect.objectContaining({ frame: 60, value: 160 }));
+      });
+    }
+
+    it("a write after its dry run with the same --base follows a move as the dry run did", async () => {
+      await step(textTo("One"), { base: await inspect() });
+      userEdit((d) => {
+        titleOf(d).props.color = "#00ff00";
+      });
+      const base = await inspect();
+      userRuns(moveTo(20));
+      expect(await step(keyAt(40), { base, dryRun: true })).toMatchObject({ ok: true });
+      expect(await step(keyAt(40), { base })).toMatchObject({ ok: true, written: true });
+      expect(keyFramesOf()).toContainEqual(expect.objectContaining({ frame: 60, value: 140 }));
+    });
+
+    it("a read again that looks like a repeat never has a move followed at a later step", async () => {
+      await step(moveTo(20), { base: await inspect() });
+      writeFileSync(file(), TEXT);
+      const border = [{ type: "setClipMeta", payload: { clip: "box", name: "B" } }];
+      expect(await step(border, { base: await inspect() })).toMatchObject({ ok: true });
+      expect(await step(keyAt(60))).toMatchObject({
+        ok: false,
+        refusal: { code: "conflict.changedSince" },
+      });
+    });
+
+    it("a frame rate changed since the read refuses frames at every step, nothing else", async () => {
+      const base = await inspect();
+      await step(colorTo("#ff0000"), { base });
+      userRuns([{ type: "updateSettings", payload: { fps: 60 } }]);
+      expect(await step(textTo("One"))).toMatchObject({ ok: true, written: true });
+      userRuns([{ type: "updateSettings", payload: { fps: 30 } }]); // and back: still theirs
+      expect(await step(colorTo("#00ff00"))).toMatchObject({ ok: true, written: true });
+      expect(await step(keyAt(40))).toMatchObject({
+        ok: false,
+        refusal: { conflicts: [{ path: ["settings", "fps"], now: 30 }] },
+      });
+      expect(await step(keyAt(40), { base: await inspect() })).toMatchObject({ ok: true });
+    });
+
     it("a refused dry run then a read again goes through, after an exact undo", async () => {
       const base = await inspect();
       await step(textTo("One"), { base });
@@ -1224,7 +1370,7 @@ describe("applyCalls with a base (#248)", () => {
       const now = (): Seen => ({ text: textOf(), color: colorOf(), from: fromOf() });
       let written = 0;
       let refused = 0;
-      for (let seed = 1; seed <= 4; seed++) {
+      for (let seed = 1; seed <= 5; seed++) {
         let x = seed * 7919;
         const pick = <T>(list: readonly T[]): T => {
           x = (x * 48271) % 2147483647;
@@ -1240,9 +1386,11 @@ describe("applyCalls with a base (#248)", () => {
         let unseen = false;
         // a read again the request can't tell from a repeated --base: refused once more at worst
         let doubt = false;
+        // others changed something at a step that passed, noted by the request or not
+        let maybe = false;
         const known = new Set<string>();
-        // what the request's last step left: where such a read meets the same value again, the
-        // value passes for its own (the limit `checkStep` names)
+        // what the request's last step left: where a read in doubt meets the same value again, the
+        // value passes as read (the limit `checkStep` names)
         let mine = view;
         let mineWhole = left;
         // a read not yet written from; the first and the newest base the request has been given
@@ -1252,7 +1400,17 @@ describe("applyCalls with a base (#248)", () => {
         const states = [readFileSync(file())];
         const log: string[] = [];
         for (let i = 0; i < 16; i++) {
-          const act = pick(["text", "color", "move", "back", "step", "step", "step", "read"]);
+          const act = pick([
+            "text",
+            "color",
+            "move",
+            "back",
+            "step",
+            "step",
+            "step",
+            "read",
+            "read",
+          ]);
           if (act === "text" || act === "color")
             userEdit((d) => {
               titleOf(d).props[act] =
@@ -1268,11 +1426,14 @@ describe("applyCalls with a base (#248)", () => {
             theirs = new Set();
             left = JSON.stringify(doc());
             unseen = false;
+            maybe = false;
+            doubt = known.has(fresh);
           };
           if (act === "read") await read();
           if (act !== "step") continue;
-          const what = pick(["text", "color", "from", "key"] as const);
+          const what = pick(["text", "color", "from", "key", "same"] as const);
           const to = pick([0, 5, 15, 25]);
+          const field = what === "same" ? "text" : what;
           const run = async (dryRun: boolean) => {
             // a key of its own, `31 + i` frames into the clip, as the agent places it
             const key = {
@@ -1289,8 +1450,8 @@ describe("applyCalls with a base (#248)", () => {
                 ? [key]
                 : what === "from"
                   ? moveTo(to)
-                  : what === "text"
-                    ? textTo(`t${to}`)
+                  : field === "text"
+                    ? textTo(what === "same" ? String(view.text) : `t${to}`)
                     : colorTo(`#3333${to + 10}`);
             const base = fresh ?? pick([undefined, undefined, first, given]);
             const before = now();
@@ -1308,40 +1469,43 @@ describe("applyCalls with a base (#248)", () => {
             if (!r.ok) {
               refused++;
               expect(r.refusal.code, why).toMatch(/^conflict\./);
-              expect(others || doubt || fresh !== undefined, why).toBe(true);
+              expect(others || maybe || doubt, why).toBe(true);
               return false;
             }
-            const repeats = fresh !== undefined && known.has(fresh);
             if (r.revision !== null)
-              expect(others && !(repeats && whole === mineWhole), why).toBe(false);
-            if (r.written || r.wouldWrite)
-              if (what !== "key")
-                expect(
-                  (theirs.has(what) || before[what] !== view[what]) &&
-                    !(repeats && before[what] === mine[what]),
-                  why,
-                ).toBe(false);
-            // a step that wrote nothing has seen others' changes too, once there is a ledger
-            if (!dryRun && (r.written || first !== undefined)) {
+              expect(others && !(doubt && whole === mineWhole), why).toBe(false);
+            if ((r.written || r.wouldWrite) && field !== "key")
+              expect(
+                (theirs.has(field) || before[field] !== view[field]) &&
+                  !(doubt && before[field] === mine[field]),
+                why,
+              ).toBe(false);
+            maybe ||= others;
+            // a read the request took, written from or not, needs no --base again
+            if (first !== undefined || r.written) {
+              for (const k of [base, r.revision]) if (k) known.add(k);
+              if (r.written || pick([true, false])) {
+                first ??= fresh;
+                fresh = undefined;
+              }
+            }
+            // a step with nothing to write has seen others' changes too, once there is a ledger
+            if (r.written || (first !== undefined && !r.wouldWrite)) {
               for (const k of ["text", "color", "from"] as const)
                 if (before[k] !== view[k]) theirs.add(k);
               unseen = others;
             }
             if (!r.written) return true;
             written++;
-            if (what === "key")
+            if (what === "key" && !(doubt && before.from === mine.from))
               expect(titleOf(doc()).props.size, why).toMatchObject({
                 keyframes: expect.arrayContaining([
                   expect.objectContaining({ frame: before.from + 31 + i, value: 100 + i }),
                 ]),
               });
             left = JSON.stringify(doc());
-            if (what !== "key") view = { ...view, [what]: now()[what] };
-            if (first !== undefined && fresh !== undefined) doubt = true;
-            first ??= fresh;
-            fresh = undefined;
+            if (field !== "key") view = { ...view, [field]: now()[field] };
             given = r.revision ?? given;
-            for (const k of [base, r.revision]) if (k) known.add(k);
             mine = now();
             mineWhole = JSON.stringify(doc());
             states.push(readFileSync(file()));
@@ -1358,7 +1522,7 @@ describe("applyCalls with a base (#248)", () => {
       }
       // the sequences reach both answers
       expect(written).toBeGreaterThan(10);
-      expect(refused).toBeGreaterThan(2);
+      expect(refused).toBeGreaterThan(1);
     }, 30_000);
 
     it("the note read back holds the request", async () => {

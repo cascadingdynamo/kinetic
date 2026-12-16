@@ -5,18 +5,25 @@
  * `conflictRefusal`); a whole-clip move since the read is followed instead (`followMoves`). The
  * one place that diffs a base: `kinetic apply` uses it now, the MCP server later.
  */
+import type { PropDef } from "@kinetic/engine";
+import { countsFrames, FRAME_FIELD_PATHS } from "./frame-values.js";
 import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
+import { registryOf } from "./operations/clips.js";
+import type { OperationContext } from "./operations/context.js";
 import type { Conflict, Refusal } from "./operations/refusal.js";
 import type { OperationCall, ProjectDoc } from "./operations/types.js";
 import { mentions, rebaseCalls } from "./shift.js";
 import {
   clashing,
+  FPS,
+  isKeyFrameLeaf,
   isShiftMarker,
   MAX_TOUCHED,
   mergeTouched,
   shiftsOf,
   type Touched,
   touchedValues,
+  touchesOverlap,
 } from "./touched.js";
 
 type Value = Exclude<Touched, { file: string }>;
@@ -37,6 +44,7 @@ function upgraded(doc: ProjectDoc): ProjectDoc | null {
   return "problem" in m || !isObj(m.json) ? null : m.json;
 }
 
+const isRate = (t: Value) => t.clip === undefined && t.path.join(".") === "settings.fps";
 const WHOLE: Touched[] = [{ path: [] }];
 const isWhole = (t: Touched) => isValue(t) && t.clip === undefined && t.path.length === 0;
 
@@ -59,16 +67,96 @@ export function changedSince(
   // uncapped: the cap applies to all of it, below
   const since = touchedValues(from, now, Number.POSITIVE_INFINITY);
   const merged = mergeTouched(theirs, since);
-  // a clip moved whole in one part and in pieces in the other can't be followed: all of it changed
-  const pieces = [...theirs, ...since]
-    .filter((t) => isShiftMarker(t) && !merged.includes(t))
-    .map((t) => ({ ...t, path: [] }));
-  const values = new Map(
+  // a clip moved whole in one part and in pieces in the other can't be followed
+  const pieces = unfollowed([...theirs, ...since].filter((t) => !merged.includes(t)));
+  const named = new Map(
     [...merged, ...pieces].filter((t) => !isShiftMarker(t)).map((t) => [JSON.stringify(t), t]),
   );
-  if (values.size > MAX_TOUCHED) return WHOLE;
+  let values = [...named.values()];
+  // a frame rate change rewrites frames everywhere, and the rate alone stops every edit that
+  // carries some (`withFrameRate`): past the cap it stands for them, so other edits still pass
+  if (values.length > MAX_TOUCHED && touchesOverlap(values, [FPS]))
+    values = values.filter((t) => !isValue(t) || !isFrame(t));
+  if (values.length > MAX_TOUCHED) return WHOLE;
   // every marker stays: the moves of one clip add up (`shiftsOf`)
-  return [...values.values(), ...merged.filter(isShiftMarker)];
+  return [...values, ...merged.filter(isShiftMarker)];
+}
+
+/** `changed` with each clip moved whole counted as changed whole: no edit of it follows. */
+export function unfollowed(changed: readonly Touched[]): Touched[] {
+  return changed.map((t) => (isShiftMarker(t) ? { ...t, path: [] } : t));
+}
+
+/** The frame members of project.json outside its clips, and those of a clip itself. */
+const PROJECT_FRAMES = FRAME_FIELD_PATHS.map((f) => f.split(".")).filter((p) => p[0] !== "tracks");
+const CLIP_FRAMES = new Set(
+  FRAME_FIELD_PATHS.map((f) => f.split(".")).flatMap((p) =>
+    p[0] === "tracks" && p.length === 5 ? p.slice(4) : [],
+  ),
+);
+
+/** Whether `t` is one frame: the project's length, a clip's start, length or offset, a key's. */
+const isFrame = (t: Value): boolean =>
+  t.clip === undefined
+    ? t.path.length > 0 && PROJECT_FRAMES.some((p) => p.join(".") === t.path.join("."))
+    : (t.path.length === 1 && CLIP_FRAMES.has(t.path[0] as string)) || isKeyFrameLeaf(t.path);
+
+/** Whether a value has keys in it (a loop, never recursion: a value may be very deep). */
+function hasKeys(value: unknown): boolean {
+  const stack = [value];
+  while (stack.length > 0) {
+    const x = stack.pop();
+    if (isObj(x) && Array.isArray(x.keyframes)) return true;
+    if (Array.isArray(x) || isObj(x)) for (const v of Object.values(x)) stack.push(v);
+  }
+  return false;
+}
+
+/** Whether the value at `t` in `doc` carries frames: a whole clip, a frame, keys, or a prop that
+    counts frames (any number when the component isn't known). A clip that enters or leaves a
+    track is touched whole too, so a track's path says nothing. */
+function carriesFrames(doc: ProjectDoc, t: Value, ctx: OperationContext): boolean {
+  if (isFrame(t)) return true;
+  const p = t.path;
+  if (t.clip === undefined) return PROJECT_FRAMES.some((f) => p.every((x, i) => x === f[i]));
+  const clip = valueAt(doc, { clip: t.clip, path: [] });
+  if (!isObj(clip)) return false;
+  // a key itself, or a list of them
+  const keys = p.lastIndexOf("keyframes");
+  if (p.length === 0 || (keys >= 2 && p.length <= keys + 2)) return true;
+  if (hasKeys(valueAt(doc, t))) return true;
+  const counts = (props: unknown, defs: Record<string, PropDef> | undefined, name?: string) =>
+    isObj(props) &&
+    Object.entries(props).some(([k, v]) => {
+      if (name !== undefined && k !== name) return false;
+      const d = defs?.[k];
+      return defs ? d !== undefined && countsFrames(d) : typeof v === "number";
+    });
+  if (p[0] === "props")
+    return counts(clip.props, registryOf(ctx)?.get(String(clip.component))?.props, p[1]);
+  if (p[0] !== "modifiers" || !Array.isArray(clip.modifiers)) return false;
+  if (p[2] !== undefined && p[2] !== "props") return false;
+  return clip.modifiers.some(
+    (m) =>
+      isObj(m) &&
+      (p[1] === undefined || m.id === p[1]) &&
+      counts(m.props, ctx.modifiers.get(String(m.type))?.props, p[3]),
+  );
+}
+
+/**
+ * `planned` (what a write touches) with the frame rate when any of it carries frames in `docs`
+ * (the documents before and after the write): a frame means another time once the rate changed,
+ * also one the change left as it was (a start at 0). `undoFootprint` does this for an undo, which
+ * may take every prop for frames; here an edit of a text or a colour must still pass.
+ */
+export function withFrameRate(
+  planned: readonly Touched[],
+  docs: readonly ProjectDoc[],
+  ctx: OperationContext,
+): Touched[] {
+  const frames = planned.some((t) => isValue(t) && docs.some((d) => carriesFrames(d, t, ctx)));
+  return frames ? [...planned, FPS] : [...planned];
 }
 
 /** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
@@ -122,7 +210,24 @@ export function unseenWarning(changed: readonly Touched[]): string | null {
   const names = `${places.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
   return `Others changed ${names} since your read. Read the project again before you give another base.`;
 }
-/** How many values `unseenWarning` names. */
+
+/**
+ * The warning of a write whose calls followed clips others moved (`moved`, of `followMoves`), or
+ * null when none did. Each later step follows them too until the agent reads again, so frames it
+ * already moved itself would move twice: it says which frames to use.
+ */
+export function movedWarning(moved: ReadonlyMap<string, number> = new Map()): string | null {
+  if (moved.size === 0) return null;
+  const each = [...moved].map(
+    ([clip, d]) =>
+      `clip "${cut(clip, 20)}" moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"}`,
+  );
+  const more = each.length - NAMED;
+  const names = `${each.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more moved` : ""}`;
+  return `Since your read ${names}; your changes followed. Keep using the frames you read, or read the project again.`;
+}
+
+/** How many values or clips a warning names. */
 const NAMED = 3;
 
 /** A clip's start and length: a whole-clip move since the read is not followed into these. */
@@ -152,7 +257,9 @@ export function conflictRefusal(
       TIMING.has(t.path[0] as string),
   );
   // by clip and path: a start or length that also changed on its own is in both lists
-  const all = [...timing, ...clashing(planned, changed)].filter(isValue);
+  const clash = [...timing, ...clashing(planned, changed)].filter(isValue);
+  // the frame rate first: it is why the frames beside it changed
+  const all = [...clash.filter(isRate), ...clash.filter((t) => !isRate(t))];
   const conflicts: Conflict[] = [
     ...new Map(all.map((t) => [JSON.stringify([t.clip, t.path]), t])).values(),
   ]
@@ -200,14 +307,14 @@ function placedFrom(c: OperationCall, clip: string): readonly string[] {
 export function staleCalls(
   calls: readonly OperationCall[],
   changed: readonly Touched[],
-): { clip: string; path: string[] }[] {
+): { clip?: string; path: string[] }[] {
   const moves = shiftsOf(changed);
   const timing = changed.filter(
     (t): t is Value => isValue(t) && t.path.length === 1 && TIMING.has(t.path[0] as string),
   );
   const clips = new Set(moves.keys());
   for (const t of timing) if (t.clip !== undefined) clips.add(t.clip);
-  const out: { clip: string; path: string[] }[] = [];
+  const out: { clip?: string; path: string[] }[] = [];
   for (const clip of clips) {
     const placed = new Set(calls.flatMap((c) => placedFrom(c, clip)));
     const d = moves.get(clip);
@@ -223,6 +330,7 @@ export function staleCalls(
         out.push({ clip, path: [name] });
     }
   }
+  if (out.length > 0 && changed.some((t) => isValue(t) && isRate(t))) out.push(FPS);
   return out;
 }
 
