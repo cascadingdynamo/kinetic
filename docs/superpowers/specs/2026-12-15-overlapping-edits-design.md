@@ -170,8 +170,9 @@ clock has caught up with it. The limit stays for a bare revision. A base given a
 a newer read, so frames of a clip others moved are refused, not moved along.
 
 Accepted limit: once a newer read was given, the request goes on from it, also when that step was
-refused (#402). An agent that then gives an older id again is checked from the newer read, so it can
-write over a value that read showed it.
+refused (#402). But it only knows the reads it was given and its own writes. So an agent can write
+over a value of the request's own that the user put back, if it gives an older id again after a newer
+read it didn't give, or gives a read it has already written from outside the request.
 
 More accepted limits (#398):
 
