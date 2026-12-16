@@ -264,6 +264,23 @@ describe("the setup block", () => {
     expect(block({ script: "/dist/main.cjs" }).args).toEqual(["/dist/main.cjs", "mcp", folder]);
   });
 
+  it("is plain ASCII, so that no clipboard or code page changes a path", () => {
+    const folders = ["C:\\Größe\\映画 🎬", "C:\\plain"];
+    const printed = setupBlock(folders, {
+      platform: "win32",
+      execPath: "C:\\Users\\Zoë\\Kinetic.exe",
+      bridge: "C:\\é\\mcp-bridge.cjs",
+      env: { KINETIC_USER_DATA: "C:\\ñ" },
+    });
+    expect(printed).toMatch(/^[\n\x20-\x7e]+$/);
+    expect(printed).toContain("\\ud83c\\udfac");
+    expect(JSON.parse(printed).mcpServers.kinetic).toEqual({
+      command: "C:\\Users\\Zoë\\Kinetic.exe",
+      args: ["C:\\é\\mcp-bridge.cjs", "mcp", ...folders],
+      env: { ELECTRON_RUN_AS_NODE: "1", KINETIC_USER_DATA: "C:\\ñ" },
+    });
+  });
+
   it("starts the go-between on Windows, in Electron's Node mode", () => {
     const win = {
       platform: "win32",
