@@ -481,6 +481,27 @@ describe("the gate reading while the app joins the changes", () => {
     );
     expect(agentAccess("editing", s).access).toBe("blocked");
   });
+
+  /** A repair's two states: marked with the file moved aside, then its stand-in in place. */
+  const moved = () => {
+    rmSync(join(dir, "settings.json"), { recursive: true });
+    put("settings.json.pending", { ...pending({}), lost: true });
+  };
+  const repaired = () => {
+    put("settings.json", { ...v2({ [EDITING]: "choose again" }), pendingApplied: "p1" });
+    rmSync(join(dir, "settings.json.pending"), { force: true });
+  };
+
+  it("an unreadable file moved aside between its two reads is no first start", async () => {
+    mkdirSync(join(dir, "settings.json"));
+    const s = await storedUserSettings(dir, after("settings.json.pending", moved));
+    expect(agentAccess("editing", s).access).toBe("blocked");
+  });
+
+  it("nor is one whose repair ends right after them", async () => {
+    const s = await storedUserSettings(dir, after("settings.json", repaired));
+    expect(agentAccess("editing", s).access).toBe("blocked");
+  });
 });
 
 describe("no repair, no change", () => {

@@ -22,6 +22,7 @@ import {
   isStale,
   PENDING_SUFFIX,
   parsePending,
+  stampOf,
 } from "./pending-file.js";
 import { planMigration, readV1 } from "./settings-migrate.js";
 
@@ -78,18 +79,27 @@ export async function storedUserSettings(
       (bytes) => parsePending(parseJsonText(bytes)),
       io,
     );
-    const content: KeyedContent =
-      (await readIfThere(
-        dir,
-        "settings.json",
-        async (bytes) => {
-          const keyed = parseKeyed(parseJsonText(bytes));
-          if (keyed) return keyed;
-          const old = await readV1(dir, io);
-          return old && upgraded(old.v1);
-        },
-        io,
-      )) ?? (await upgraded());
+    const found = await readIfThere(
+      dir,
+      "settings.json",
+      async (bytes) => {
+        const keyed = parseKeyed(parseJsonText(bytes));
+        if (keyed) return keyed;
+        const old = await readV1(dir, io);
+        return old && upgraded(old.v1);
+      },
+      io,
+    );
+    const content: KeyedContent = found ?? (await upgraded());
+    // neither: a first start, unless a repair began after the first read (it marks `.pending`, then
+    // moves the file); the same order again, so its end isn't missed either
+    if (
+      !pending &&
+      !found &&
+      ((await stampOf(join(dir, `settings.json${PENDING_SUFFIX}`), io)) ||
+        (await stampOf(join(dir, "settings.json"), io)))
+    )
+      return storedUserSettings(dir, io);
     if (!pending || pending.id === content.rest[APPLIED_FIELD]) return { values: content.values };
     const stale = await isStale(pending, join(dir, "settings.json"), io);
     // gone since: the app is done with them, and the file it wrote before that may be newer than
