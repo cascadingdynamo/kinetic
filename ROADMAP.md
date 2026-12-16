@@ -65,6 +65,7 @@ Built before MCP, for the next release: an agent's write is refused where it wou
 
 1. **The MCP server** (a milestone of its own). An agent can read, edit, check and render a project through the same operations the UI uses, with the app open or not. The AI milestone is split and this half is pulled forward, because it is also the best way for an agent to test the app. Agent permissions are decided in its design (#22 comments; approvals as inline cards, [#23](https://github.com/cascadingdynamo/kinetic/issues/23)).
    - Designed with it: agent feedback built into the server ([#74](https://github.com/cascadingdynamo/kinetic/issues/74): passive friction signals, a `report_friction` tool, a local friction report). The safe-zone core is already in `packages/project`, so the server can check against the built-in safe zones without the app ([#88](https://github.com/cascadingdynamo/kinetic/issues/88)).
+   - Each agent evaluation's result is kept with the Kinetic version, the model, the AI app and the cost, through M7 ([infrastructure reference](docs/infrastructure.md), 16). Paid runs still need their cost agreed first.
    - Right after it: an app-wide "try to break it" review ([#78](https://github.com/cascadingdynamo/kinetic/issues/78)), MCP prompting and tool use included; any fuzz it finds stays as a seeded test.
 2. **Finish half-done work and small follow-ups** (smaller work):
    - Half done, with parts shipped:
@@ -74,11 +75,13 @@ Built before MCP, for the next release: an agent's write is refused where it wou
      - [#24](https://github.com/cascadingdynamo/kinetic/issues/24) Remaining look guard hardening. The Linux CI kit references are in place.
      - [#72](https://github.com/cascadingdynamo/kinetic/issues/72) Accessible names: one app-wide rule and a guard.
      - [#81](https://github.com/cascadingdynamo/kinetic/issues/81) Menus: should toggling a checkbox item keep the menu open?
-3. **A proper update process** ([#27](https://github.com/cascadingdynamo/kinetic/issues/27), owner: "sometime after M3"; #44 was its duplicate). Update metadata already ships with releases; the updater needs a design talk, then a build. Before M4.
+     - Release checks ([infrastructure reference](docs/infrastructure.md), 17): correct the third-party licence list, which misses the CodeMirror packages, and check it against the lockfile; a scheduled check for known vulnerabilities.
+3. **A proper update process** ([#27](https://github.com/cascadingdynamo/kinetic/issues/27), owner: "sometime after M3"; #44 was its duplicate). Update metadata already ships with releases; the updater needs a design talk, then a build. Before M4. Signing, upgrade tests and proof of where a build came from are looked at in its design ([infrastructure reference](docs/infrastructure.md), 17).
 
 ## After that
 
 4. **M4 Media and export.** You can bring in images, audio and fonts, mix audio, and export from a dialog with progress and cancel. Includes the Assets panel (find, sort and reuse across projects; [#4](https://github.com/cascadingdynamo/kinetic/issues/4) comments) and a minimal hardware probe in the export dialog. The [scope](docs/superpowers/specs/2026-12-16-m4-scope.md) is approved (owner, 2026-12-16): first sound (#434, #435), then bringing things in (#436–#439, #62), then export from the app (#440–#442, #65, #308), video footage (#9), better sound (#14), captions from a file (#443) and a library folder shared across projects (#444).
+   - How it is built (owner, 2026-12-16; [infrastructure reference](docs/infrastructure.md), 1 to 3, 5 and 13): long work uses the one job list and the one ending sequence, new import and export code is tested against disk failures from its first commit, a large file is split when a feature has to change it, and one real project from the last release is kept at each format change.
 5. **M5 Plugins and themes.** The look of the app and its features can be extended and shared. Themes come first: they are data and run no code, so their store proves the sources, index, install and updates that plugins then use.
    - **Themes and the theme store, first.** Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install.
      - **Built in:** three themes ship with the app, Light and two dark ones, Dark and Black (working names). They are bundled, not downloaded.
@@ -89,11 +92,13 @@ Built before MCP, for the next release: an agent's write is refused where it wou
      - Prerequisite (owner, 2026-12-05): [#218](https://github.com/cascadingdynamo/kinetic/issues/218) frames render the same in any order; it must land before plugins.
      - Prerequisite (owner, 2026-12-05): [#226](https://github.com/cascadingdynamo/kinetic/issues/226) what a component draws stays inside its bounds; it must land before plugins.
      - Ties in: [#70](https://github.com/cascadingdynamo/kinetic/issues/70), pop out any panel into its own window (owner OK, 2026-12-02; reverses the M2 spec's "no popouts").
-6. **M6 Performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17).
+   - With them (owner, 2026-12-16; [infrastructure reference](docs/infrastructure.md), 2, 4, 12 and 14): panel and extension lifecycle (#135, #136, #138), deliberately faulty test plugins, and the look tests run once for each built-in theme.
+6. **M6 Performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17). With it (owner, 2026-12-16; [infrastructure reference](docs/infrastructure.md), 6, 7 and 11): one request id in the logs, the task view ([#137](https://github.com/cascadingdynamo/kinetic/issues/137)) with the same facts in `kinetic diagnostics`, and performance numbers kept for each release.
 7. **M7 AI inside the app.** Kinetic works with ChatGPT or Claude from inside the app: generated agent docs in each project, example projects, then the in-app AI panel with choice cards and clickable references ([#23](https://github.com/cascadingdynamo/kinetic/issues/23)). The `inspect` command shipped in v0.1.0.
 
 ## Later: not yet scheduled (owner to order)
 
+- **After the milestones** (owner, 2026-12-16; [infrastructure reference](docs/infrastructure.md), 5, 8 to 10 and 15): a test helper that replays saved edits (with M7 or after it), one command for longer fuzz runs, one trial of mutation testing, a wider fault-injection campaign, and marking single API members as experimental after API 1.0 if a real case needs it.
 - **Smaller work, not ordered:** code signing ([#30](https://github.com/cascadingdynamo/kinetic/issues/30), once others download releases), an example under Recent on fresh installs ([#31](https://github.com/cascadingdynamo/kinetic/issues/31), once M3 makes it worth showing), click-to-type frame number ([#29](https://github.com/cascadingdynamo/kinetic/issues/29): the in-place editor ships; related: with value homes, #126, G works with the Preview closed), custom keyboard shortcuts ([#45](https://github.com/cascadingdynamo/kinetic/issues/45): rebind any command; needs the settings registry #22 and the strings file #21).
 
 ## Ideas inbox
