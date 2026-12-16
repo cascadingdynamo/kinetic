@@ -161,6 +161,10 @@ one the user typed and the agent read earlier), or place frames by a clip's olde
 holds value by value, whatever else the user changes. Other such reads cost one more refusal at
 most (#399).
 
+Since then (MCP server design, section 3): each read has its own id, `<revision>-<6 hex>`, which
+`inspect` and `apply` print and `--base` takes. With it the limit is gone, and a new read starts the
+request over also when its step is refused as a conflict (#402). It stays for a bare revision.
+
 ### 5. History
 
 `ProjectOutsideChange` and `Entry` gain `request?: string`. A group is a maximal run of

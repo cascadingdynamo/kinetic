@@ -14,7 +14,7 @@ import type { Touched } from "@kinetic/project";
 import { AGENT_NAME } from "../shared/change-by.js";
 import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
-import { REVISION } from "./revisions.js";
+import { parseBase, REVISION } from "./revisions.js";
 
 export const REQUESTS_DIR = "requests";
 /** Ledgers not written for this long are pruned when another is written. */
@@ -25,11 +25,11 @@ export interface RequestLedger {
   last: string;
   /** What others changed since the agent's read, up to `last`: theirs until it reads again. */
   theirs: Touched[];
-  /** The revisions its steps were given as `--base` or gave back: one of them given as `--base`
-      is no sign of a new read. */
+  /** The read ids and bare revisions its steps were given as `--base` or gave back: one of them
+      given as `--base` is no sign of a new read. */
   known: string[];
-  /** The revision a step of it was last refused at, since `last`: a `--base` equal to it
-      is a read again, which starts the request over (`cli-apply.ts`). */
+  /** The revision a step of it was last refused at, since `last`: a bare revision equal to it, as
+      `--base`, is a read again, which starts the request over (`cli-apply.ts`). */
   refusedAt?: string;
 }
 
@@ -70,7 +70,7 @@ export async function readRequest(
     const { last, theirs, known, refusedAt } = l;
     if (typeof last !== "string" || !REVISION.test(last)) return null;
     if (!Array.isArray(theirs) || !theirs.every(isTouched)) return null;
-    if (!isStrings(known) || !known.every((r) => REVISION.test(r))) return null;
+    if (!isStrings(known) || !known.every((r) => parseBase(r) !== null)) return null;
     if (refusedAt !== undefined && (typeof refusedAt !== "string" || !REVISION.test(refusedAt)))
       return null;
     return { last, theirs, known, ...(refusedAt === undefined ? {} : { refusedAt }) };

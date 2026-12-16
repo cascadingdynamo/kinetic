@@ -52,7 +52,7 @@ import { userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
-import { keepRevision, revisionOf } from "./revisions.js";
+import { keepRevision, newReadId, revisionOf } from "./revisions.js";
 
 type Options = Record<string, string | true>;
 
@@ -224,10 +224,11 @@ class Cli {
     // the length as everything else reads it (#273): "fit" follows the clips
     const length = project ? projectLength(project) : null;
     // the revision read, kept for a later write to be checked against (#248); one that can't be
-    // kept is still printed: a write based on it is then refused, never let through unchecked
+    // kept is still printed: a write based on it is then refused, never let through unchecked.
+    // With an id of this read's own: another read of the same bytes is another read (#399)
     const bytes = loaded.bytes;
     const revision = bytes
-      ? await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes))
+      ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)))
       : null;
     if (o.json) {
       await out(

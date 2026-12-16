@@ -4,11 +4,15 @@
  * (the newest 32) so a later write can be checked against what the agent saw. A revision that was
  * pruned or never kept only refuses that write (`conflict.baseUnknown`); it never lets one through.
  *
+ * A revision can't tell two reads of the same bytes apart, so an agent is given a read id, the
+ * revision and six random hex digits (`newReadId`, #399). The file is named by the revision alone:
+ * reads of the same bytes share it.
+ *
  * Nothing is read or written through a link a shared project brings: `.kinetic` and `revisions`
  * must be plain folders, a revision file that is a link reads as none, and a write replaces a
  * link at the name instead of following it.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { type FileIo, ioOf, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
@@ -20,10 +24,23 @@ export const KEPT_REVISIONS = 32;
 /** A revision's form: what `revisionOf` gives. */
 export const REVISION = /^[0-9a-f]{16}$/;
 const FILE = /^([0-9a-f]{16})\.json$/;
+const BASE = /^([0-9a-f]{16})(?:-([0-9a-f]{6}))?$/;
 
 /** The revision of project.json's bytes. */
 export function revisionOf(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+}
+
+/** An id of its own for one read of `revision`: `<revision>-<6 hex>`. */
+export function newReadId(revision: string): string {
+  return `${revision}-${randomBytes(3).toString("hex")}`;
+}
+
+/** What an agent gives as its base: a read id, or a bare revision (no `read`); null for neither. */
+export function parseBase(text: string): { revision: string; read?: string } | null {
+  const [, revision, read] = BASE.exec(text) ?? [];
+  if (revision === undefined) return null;
+  return read === undefined ? { revision } : { revision, read };
 }
 
 /** Keeps `bytes` as a revision of `<dir>/project.json` and returns it (rejects when it can't). */

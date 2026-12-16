@@ -46,6 +46,17 @@ describe("request ledgers", () => {
     expect(await readRequest(dir, "Other", "r-1")).toBeNull();
   });
 
+  it("a ledger holds read ids beside bare revisions, so one from before read ids still reads", async () => {
+    const dir = project();
+    // as written before read ids: bare revisions only
+    const old = { ...ledger, refusedAt: "0123456789abcdef" };
+    await recordRequest(dir, "Claude", "r-old", old);
+    expect(await readRequest(dir, "Claude", "r-old")).toEqual(old);
+    const ids = { ...ledger, known: [...ledger.known, "0123456789abcdef-a1b2c3"] };
+    await recordRequest(dir, "Claude", "r-1", ids);
+    expect(await readRequest(dir, "Claude", "r-1")).toEqual(ids);
+  });
+
   it('"..", ":" and spaces never make a path: agent and id stay inside the requests folder', async () => {
     const dir = project();
     for (const [agent, id] of [
@@ -98,6 +109,8 @@ describe("request ledgers", () => {
       { theirs: [{}] },
       { theirs: undefined }, // a ledger from before it was kept: never read as "nothing changed"
       { known: ["../x"] },
+      { known: ["0123456789abcdef-nope"] },
+      { last: "0123456789abcdef-a1b2c3" }, // names a revision's file, never a read
       { known: undefined },
       { refusedAt: 1 },
     ]) {
