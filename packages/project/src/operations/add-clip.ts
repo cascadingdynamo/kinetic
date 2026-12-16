@@ -36,8 +36,7 @@ export const addClip: Operation<AddClipPayload> = {
   about: {
     summary:
       "Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are made up and the new clip's id is in the result. Undo removes it.",
-    whenToUse:
-      "To put a new element on a track. To cut an existing clip in two use splitClip; to bring one back use undo.",
+    whenToUse: "To put a new element on a track. To cut an existing clip in two use splitClip.",
     verify: { kind: "frames", why: "Render the frames the new clip covers." },
     fields: {
       track:
@@ -77,6 +76,13 @@ export const addClip: Operation<AddClipPayload> = {
       return "A clip id must be a non-empty string";
     const frames = clipFramesProblem(p.clip);
     if (frames) return frames;
+    if (p.clip.component !== undefined && p.clip.props === undefined)
+      return {
+        code: "addClip.refused",
+        message: "The clip has no props: give them, or {} to leave each at its default.",
+        field: "clip.props",
+        accepted: { type: "addClip", payload: addClip.about?.example },
+      };
     const n = found.track.clips.length;
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, found.track, n);
     return null;

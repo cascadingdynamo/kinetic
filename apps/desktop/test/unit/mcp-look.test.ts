@@ -1,7 +1,6 @@
 /** `look`: which frames it shows, and what it says beside the picture. Drawing is stubbed; the
     picture itself: test/integration/mcp-look.test.ts. */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Bounds, ClipError } from "@kinetic/engine";
@@ -11,6 +10,7 @@ import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { look } from "../../src/main/mcp/tools/look.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
 const PNG = new Uint8Array([1, 2, 3]);
@@ -28,7 +28,7 @@ const host = {
   componentTable: () => null,
 };
 beforeEach(() => {
-  project = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-look-")));
+  project = realTempDir("kinetic-look-");
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
   host.renderFrame.mockReset().mockImplementation(frameOf);
   host.strip.mockClear();
@@ -59,6 +59,10 @@ function write(length: number, clips: Clip[], settings: object = {}) {
 const call = (input: object = {}, signal = new AbortController().signal) =>
   runTool(look, input, {
     project: async () => project,
+    // a picture shows no value as it is in project.json, so a look never counts as having seen one
+    reads: () => {
+      throw new Error("look opened the record of what was seen");
+    },
     agent: "agent:test",
     signal,
     renderer: async () => host,
@@ -196,6 +200,8 @@ describe("which frames", () => {
       ["arguments.badValue", { frames: Array.from({ length: 17 }, (_, i) => i) }],
     ] as const)
       expect(await refused(input), JSON.stringify(input)).toContain(`Refused (${code})`);
+    // the range is check's, its advice isn't
+    expect(await refused({ from_frame: 30 })).toMatch(/Fix: .*the whole video/);
     expect(host.renderFrame).not.toHaveBeenCalled();
   });
 });

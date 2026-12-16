@@ -12,12 +12,20 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { keepRevision, readRevision, revisionOf } from "../../src/main/revisions.js";
+import {
+  keepRevision,
+  keptRevisions,
+  newReadId,
+  parseBase,
+  readRevision,
+  revisionOf,
+} from "../../src/main/revisions.js";
 
 const dirs: string[] = [];
 const project = () => {
@@ -55,6 +63,50 @@ describe("revisions", () => {
     expect(readdirSync(join(dir, ".kinetic", "revisions")).length).toBe(32);
     expect(await readRevision(dir, revs[0] as string)).toBeNull();
     for (const rev of revs.slice(1)) expect(await readRevision(dir, rev), rev).not.toBeNull();
+  });
+
+  it("after the clock was set back, what was kept before goes first", async () => {
+    const dir = project();
+    const folder = join(dir, ".kinetic", "revisions");
+    const keep = (n: number) => keepRevision(dir, bytes(`{"n":${n}}\n`));
+    for (let i = 0; i < 32; i++) {
+      const later = new Date(Date.now() + 3_600_000 + i * 1000);
+      utimesSync(join(folder, `${await keep(i)}.json`), later, later);
+    }
+    const now = [await keep(100), await keep(101), await keep(102)];
+    for (const rev of now) expect(await readRevision(dir, rev), rev).not.toBeNull();
+    expect(readdirSync(folder).length).toBe(32);
+  });
+
+  it.each([
+    ["", false],
+    [", also when the time of the one just kept can't be read", true],
+  ])("the newest stay on a drive whose clock is ahead of this computer's%s", async (_, blind) => {
+    const dir = project();
+    let kept = "";
+    const lstat = async (path: string) => {
+      if (blind && path.endsWith(`${kept}.json`)) throw new Error("no time");
+      const { mtimeMs } = await (await import("node:fs/promises")).lstat(path);
+      const mode = { isDirectory: () => !path.endsWith(".json"), isSymbolicLink: () => false };
+      return { ...mode, isFile: () => path.endsWith(".json"), mtimeMs: mtimeMs + 3_600_000 };
+    };
+    const revs: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      kept = revisionOf(bytes(`{"n":${i}}\n`));
+      const rev = await keepRevision(dir, bytes(`{"n":${i}}\n`), { lstat } as never);
+      // a second apart, whatever the folder's own times are rounded to
+      const at = new Date(Date.now() - (40 - i) * 1000);
+      utimesSync(join(dir, ".kinetic", "revisions", `${rev}.json`), at, at);
+      revs.push(rev);
+    }
+    for (const rev of revs.slice(-32)) expect(await readRevision(dir, rev), rev).not.toBeNull();
+  });
+
+  it("a folder of revisions that can't be read counts as one unreadable revision", async () => {
+    const dir = project();
+    mkdirSync(join(dir, ".kinetic"));
+    writeFileSync(join(dir, ".kinetic", "revisions"), "no folder");
+    expect(await keptRevisions(dir)).toEqual([null]);
   });
 
   it("an unknown or malformed revision reads as none", async () => {
@@ -95,5 +147,44 @@ describe("revisions", () => {
     expect(readFileSync(join(outside, "secret"), "utf8")).toBe("secret");
     expect(existsSync(join(b, ".kinetic", "revisions", `${rev}.json`))).toBe(true);
     expect(new TextDecoder().decode((await readRevision(b, rev)) ?? undefined)).toBe("secret");
+  });
+
+  it("two reads of the same bytes have their own ids, and share one file (#399)", async () => {
+    const dir = project();
+    const rev = await keepRevision(dir, bytes("{}\n"));
+    expect(await keepRevision(dir, bytes("{}\n"))).toBe(rev);
+    const ids = [newReadId(rev), newReadId(rev)];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const id of ids) {
+      expect(id).toMatch(/^[0-9a-f]{16}-[0-9a-f]{15}$/);
+      expect(parseBase(id)).toEqual({ revision: rev, read: expect.any(Number) });
+    }
+    expect(readdirSync(join(dir, ".kinetic", "revisions"))).toEqual([`${rev}.json`]);
+  });
+
+  it("an id says when its read was made; two in one millisecond still differ", () => {
+    const rev = "0123456789abcdef";
+    const at = Date.now();
+    const ids = [newReadId(rev, at), newReadId(rev, at)];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const id of ids) expect(parseBase(id)).toEqual({ revision: rev, read: at });
+  });
+
+  it("a base is a bare revision or a read id, nothing else", () => {
+    const rev = "0123456789abcdef";
+    expect(parseBase(rev)).toEqual({ revision: rev });
+    for (const bad of [
+      "",
+      "../x",
+      `${rev}-`,
+      `${rev}-abc`,
+      `${rev}-${"A".repeat(15)}`,
+      `${rev}-${"a".repeat(14)}`,
+      `${rev}-${"a".repeat(16)}`,
+      `${rev}-${"a".repeat(15)}\n`,
+      `${rev}abcdef`,
+      `-abcdef`,
+    ])
+      expect(parseBase(bad), JSON.stringify(bad)).toBeNull();
   });
 });

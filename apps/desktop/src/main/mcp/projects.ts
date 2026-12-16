@@ -135,7 +135,9 @@ export async function confine(
         real = now;
       } else {
         const { code } = e as NodeJS.ErrnoException;
-        if (code === "ENAMETOOLONG") why = "a name in it is too long";
+        // Windows gives ENOENT for such a name; 255 is the most on every system
+        if (code === "ENAMETOOLONG" || o.path.basename(there).length > 255)
+          why = "a name in it is too long";
         else if (code !== "ENOENT" && code !== "ENOTDIR") why = `the system says ${code}`;
         there = up;
         continue;

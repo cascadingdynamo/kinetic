@@ -3,7 +3,10 @@ import { sizeReport } from "../size-report.ts";
 import { commit, DOC_MAP, sh, tempRepo } from "./helpers.ts";
 
 describe("sizeReport", () => {
-  it("includes the delta column and lists stale docs with their commit count", () => {
+  // 14 real git commits: seconds of work, more on a busy machine
+  it("includes the delta column and lists stale docs with their commit count", {
+    timeout: 60_000,
+  }, () => {
     const root = tempRepo(
       {
         "docs/doc-map.json": DOC_MAP,

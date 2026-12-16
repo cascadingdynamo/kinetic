@@ -266,9 +266,51 @@ export default defineComponent({
     });
     expect(r.error).toEqual({
       name: "RenderBlockedError",
-      message: expect.stringMatching(/components\/Frozen\.ts doesn't finish loading/),
+      message: expect.stringMatching(
+        /components\/Frozen\.ts didn't finish loading in 1\.5 s: a loop that never ends, or slow code outside draw/,
+      ),
     });
     expect(r.ms).toBeLessThan(10_000);
+  });
+
+  /** Component code that works for `ms`. */
+  const work = (ms: number) =>
+    `for (const end = performance.now() + ${ms}; performance.now() < end; ) {}`;
+  type OwnHost = { ok: boolean; error?: { message: string }; problems?: { message: string }[] };
+
+  it("gives slow code outside draw the time that loading always had", async () => {
+    const dir = makeProject({
+      components: { Slow: component("Slow", "draw() {}", work(12_000)) },
+      clips: [[clip("slow", "Slow")]],
+    });
+    const r = await d.call<OwnHost>({ cmd: "render-with-own-host", dir, frame: 0 });
+    expect(r).toMatchObject({ ok: true, problems: [] });
+  });
+
+  it("counts only a file's own code: a file that throws doesn't hide behind slow assets", async () => {
+    const bytes = PNG.sync.write(new PNG({ width: 2, height: 2 }));
+    const dir = makeProject({
+      components: {
+        Broken: component(
+          "Broken",
+          "draw() {}",
+          `const decode = createImageBitmap;
+globalThis.createImageBitmap = (...a) => {
+  ${work(3000)}
+  return decode(...a);
+};
+throw new Error("no such thing");`,
+        ),
+      },
+      clips: [[clip("b", "Broken")]],
+      assets: [{ id: "pic", type: "image", path: "assets/pic.png", bytes }],
+    });
+    const call = { cmd: "render-with-own-host", dir, frame: 0, loadTimeoutMs: 1500 };
+    const r = await d.call<OwnHost>(call);
+    expect(r, r.error?.message).toMatchObject({ ok: true });
+    expect(r.problems?.map((p) => p.message)).toContainEqual(
+      expect.stringMatching(/failed to load: no such thing/),
+    );
   });
 
   it("stops inside a frame, says which clips froze, and goes on past them next time", async () => {

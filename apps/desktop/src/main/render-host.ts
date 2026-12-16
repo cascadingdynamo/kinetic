@@ -113,6 +113,13 @@ export interface RenderHostOptions {
   diagnostics?: Diagnostics;
 }
 
+/** What one job may ask for itself. */
+export interface JobOptions {
+  /** Longest time one component file's own code may take while it loads. Default: the host's
+      `stallTimeoutMs`, as any other phase. */
+  loadTimeoutMs?: number;
+}
+
 type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" | "strip" }>;
 
 interface Pending {
@@ -453,7 +460,7 @@ export class RenderHost {
     load: LoadPayload,
     job: (jobId: number, limits: JobLimits) => HostJob,
     signal?: AbortSignal,
-    onProgress?: (done: number, total: number) => void,
+    o: JobOptions & { onProgress?: ((done: number, total: number) => void) | undefined } = {},
   ): Promise<{ result: Promise<Result>; problems: Problem[] }> {
     if (this.closed) throw new Error("render host is closed");
     // A crash while waiting replaces `ready` with the new window's promise: wait for the current one.
@@ -495,10 +502,14 @@ export class RenderHost {
         stopped,
         resolve: res,
         reject: rej,
-        ...(onProgress ? { onProgress } : {}),
+        ...(o.onProgress ? { onProgress: o.onProgress } : {}),
       });
     });
-    const limits: JobLimits = { ...this.limits, skip: this.skipsFor(project, hash) };
+    const limits: JobLimits = {
+      ...this.limits,
+      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
+      skip: this.skipsFor(project, hash),
+    };
     this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
     signal?.addEventListener("abort", stop, { once: true });
     result.catch(() => {}).finally(() => signal?.removeEventListener("abort", stop));
@@ -527,6 +538,7 @@ export class RenderHost {
   async inspect(
     p: LoadedProject,
     signal?: AbortSignal,
+    o?: JobOptions,
   ): Promise<{ problems: Problem[]; components: Record<string, ComponentInfo> }> {
     const load = await this.payload(p);
     const { result, problems } = await this.run(
@@ -534,6 +546,7 @@ export class RenderHost {
       load,
       (jobId, limits) => ({ type: "inspect", jobId, load, ...limits }),
       signal,
+      o,
     );
     const r = await result;
     if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
@@ -546,6 +559,7 @@ export class RenderHost {
     p: LoadedProject,
     frame: number,
     signal?: AbortSignal,
+    o?: JobOptions,
   ): Promise<{
     png: Uint8Array;
     problems: Problem[];
@@ -558,6 +572,7 @@ export class RenderHost {
       load,
       (jobId, limits) => ({ type: "render", jobId, load, frame, ...limits }),
       signal,
+      o,
     );
     const r = await result;
     if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
@@ -623,7 +638,7 @@ export class RenderHost {
         load,
         (jobId, limits) => ({ type: "export", jobId, load, ...limits }),
         signal,
-        onProgress,
+        { onProgress },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");

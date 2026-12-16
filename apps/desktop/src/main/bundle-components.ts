@@ -22,8 +22,8 @@ const VIRTUAL_NS = "kinetic-virtual";
 const VIRTUAL_SOURCE =
   "export const { defineComponent, p, ease, EASING_NAMES } = globalThis.__KINETIC__;";
 
-/** Between the components' imports: says which file loads next, or that they are all past, so one
-    whose own code never ends can be named (`host/host.ts`). */
+/** Before each component's import: says which file loads next, so one whose own code never ends can
+    be named (`host/host.ts`). */
 const LOADING = "kinetic:loading/";
 
 function inside(root: string, file: string): boolean {
@@ -69,7 +69,7 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
       b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
         if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };
         const file = path.slice(LOADING.length);
-        const said = file === "" ? "" : JSON.stringify(`components/${file}`);
+        const said = JSON.stringify(`components/${file}`);
         return { contents: `globalThis.__KINETIC__?.loading?.(${said});`, loader: "js" };
       });
     },
@@ -120,13 +120,12 @@ export async function bundleComponents(
   } catch {
     files = [];
   }
-  const imports = [
-    ...files.map(
+  const imports = files
+    .map(
       (f, i) =>
         `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(join(dir, "components", f))};`,
-    ),
-    `import ${JSON.stringify(LOADING)};`,
-  ].join("\n");
+    )
+    .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
   const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
 

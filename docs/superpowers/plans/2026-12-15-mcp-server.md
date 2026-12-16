@@ -61,11 +61,13 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Throwaway code on its own branch, never merged. Record: `docs/superpowers/spikes/<date>-mcp-windows-stdin.md`.
 
-- [ ] **Step 1:** Make a minimal build: the app's CLI mode answers one request read from standard input and ends when the input closes. No SDK.
-- [ ] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
-- [ ] **Step 3:** Do the same with the AppImage and the `.deb`.
-- [ ] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
-- [ ] **Step 5:** Report the result. **Task 5 and later don't start before it.** If the plain way passes, go on. If a fallback is needed, report its real cost; D1 already accepts a small extra program, so ask the owner only if it differs from what D1 describes or if nothing works. Commit the record: `docs: record the mcp windows input spike`.
+- [x] **Step 1:** Make a minimal build: the app's CLI mode answers one request read from standard input and ends when the input closes. No SDK.
+- [x] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
+- [x] **Step 3:** Do the same with the AppImage and the `.deb`.
+- [x] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
+- [x] **Step 5:** Report the result. **Task 5 and later don't start before it.** If the plain way passes, go on. If a fallback is needed, report its real cost; D1 already accepts a small extra program, so ask the owner only if it differs from what D1 describes or if nothing works. Commit the record: `docs: record the mcp windows input spike`.
+
+**Result (2026-12-16):** the plain way fails on Windows; `Kinetic.exe` in Node mode as the go-between passed 20 of 20 and every other check; Linux passes the plain way. It costs less than what D1 accepts, so the later tasks may start. [Record](../spikes/2026-12-16-mcp-windows-stdin.md).
 
 ## Step 2: Safer writes
 
@@ -75,18 +77,18 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, `cli.ts`, `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`. Builds on #405.
 
-**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<6 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
+**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<15 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - the exact sequence in #399, with read ids, is refused on its last step; with bare revisions it behaves as today (the known gap, named in the test)
   - the sequence in #402 lands at 60, or is refused: a new id whose step was refused still starts the request over
-  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again
+  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again; it never follows a clip others moved (one more read, as with a bare revision)
   - `refusedAt` still makes a bare revision a new read
   - a write without a base is still checked from the command's own first read
   - a ledger written before this change still reads; a malformed id is `conflict.baseUnknown`
-- [ ] **Step 2:** Run them; expected: fail.
-- [ ] **Step 3:** Implement. Keep the revision file named by its revision, so two reads share one file.
-- [ ] **Step 4:** Run them, then regenerate the docs. Say in `docs/guide/ax.md` that the gap stays for bare revisions. Commit `fix(desktop): give each agent read its own id`.
+- [x] **Step 2:** Run them; expected: fail.
+- [x] **Step 3:** Implement. Keep the revision file named by its revision, so two reads share one file.
+- [x] **Step 4:** Run them, then regenerate the docs. Say in `docs/guide/ax.md` that the gap stays for bare revisions. Commit `fix(desktop): give each agent read its own id`.
 
 ### Task 4: Several agent writes in a row (#398)
 
@@ -96,16 +98,16 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Interfaces:** Produces a note file holding up to 32 links `{ id, by, label, request, before, after }`, and a function giving the links from a known state to the current one, or null.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - **every agent write keeps the revision before and after it:** with and without a base, with a request, and when others changed something (today that case keeps none)
   - two writes before the app looks become two changes with their agent and request
   - a missing link or a pruned revision gives one outside edit, as today
   - a person's save in the middle isn't credited to the agent
   - an old single note still reads, and no link is told twice
   - a dry run racing a real step leaves the ledger as the real step wrote it
-- [ ] **Step 2:** Run them; expected: fail.
-- [ ] **Step 3:** Implement. The dry run compares project.json under the lock before writing the ledger.
-- [ ] **Step 4:** Run them and the full check. Commit `fix(desktop): keep every agent write in a run of writes`.
+- [x] **Step 2:** Run them; expected: fail.
+- [x] **Step 3:** Implement. The dry run compares project.json under the lock before writing the ledger.
+- [x] **Step 4:** Run them and the full check. Commit `fix(desktop): keep every agent write in a run of writes`.
 
 ## Step 3: The registry and a reading server
 
@@ -117,8 +119,8 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Interfaces:** Produces `defineTool({ name, owner, purpose, resource, access, description, input, output, hints, evals, run })`, `registerTool(tool)`, `listTools()` in a fixed order, and `toolProblems(tool): string[]`. `access` is an `AgentAccessCategory`, `"reads"`, or a function of the input (for `set_setting`).
 
-- [ ] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval task or one that doesn't load, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
-- [ ] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run. Commit `feat(desktop): add the agent tool registry`.
+- [x] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval task or one that doesn't load, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
+- [x] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run. Commit `feat(desktop): add the agent tool registry`.
 
 ### Task 6: `kinetic mcp` and the wrapper
 
@@ -128,9 +130,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Interfaces:** Produces `fixFor(code, tool)`, the server's advice for a shared refusal; `resolveProject(allowed, given?)` and `confine(root, path, field)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; `runTool(tool, rawInput, context)`; and `kinetic mcp --config <folder>`.
 
-- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included.
+- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included, and on Windows the go-between's command with `ELECTRON_RUN_AS_NODE`; on Linux, started with only the variables the SDK's client passes on plus what `--config` prints, the server starts.
 - [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack; **an access, settings or write refusal gets the server's own fix and argument names:** over every `agentAccess.*`, `setting.*` and `project.write.*` code, no text names a `kinetic` command, a `--` option or a field the tool doesn't have, and a code without a server fix fails the test. **The category is enforced before the handler:** the access function is called only on the checked input; null counts only for `set_setting`; a throw, a promise, undefined, "reads" from a function or an unknown category is a refusal; tools named `edit` and `export` never reach `run` while their row is Blocked.
-- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current client and one on the oldest protocol the SDK serves list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
+- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current client and one on the oldest protocol the SDK serves list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open. The go-between, run with the test machine's own Electron: bytes pass unchanged both ways (1 MB, a character cut in two), only a blank start is dropped, the exit code comes through, and killing either process ends the other.
 - [ ] **Step 4:** Implement with the SDK's stdio server, registering only from `listTools()`. Give the SDK a schema object that publishes the strict schema and passes the input through.
 - [x] **Step 5:** Report the installed app's size before and after the dependency: 3.4 MB more installed (0.8% on Windows, 1.0% on Linux), 0.6 to 0.8 MB more to download. Regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
 
@@ -166,9 +168,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/seen.ts`, with its pure part beside the conflict rule in `packages/project/src/`. Modify `conflicts.ts` (the fix text is given by the caller; the limit of 256 is the caller's), `cli-apply.ts` (takes what others changed, in place of a base). Test: `packages/project/test/seen.test.ts`, `mcp-seen.test.ts`, `conflicts.test.ts`.
 
-**Interfaces:** Produces a record per project with `found(from: readId | null, shown): readId`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): { last: Buffer; unseen: Touched[] } | Refusal`. `applyCalls` takes both members and compares again under the lock. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
+**Interfaces (as built):** `context.reads(dir)` gives the record of a project (`ProjectReads`): `snapshot(readId, load)` reads the project and opens the chain, `found(chain, bytes, pages)` gives the pages' ids, `edit(readId, calls, context, apply)` runs an edit with its check. A tool edits only through `context.can.editing(dir, calls, operations, { readId, label?, dryRun?, request? })`. Without a `readId` the record itself refuses, with a `find` to call, so Task 10's schema leaves `read_id` optional. `applyCalls` takes the check as `seen` and runs it under the write lock, after `allowed`. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
 
-- [ ] **Step 1: Failing tests, how reads add up:**
+- [x] **Step 1: Failing tests, how reads add up:**
   - finds clip B; the user changes B; finds only clip A, continuing; edits B: refused with B's current value
   - a value never shown and never changed since the first find is written
   - two chained finds that each show one of two changed values together clear both, also across two requests; the same two finds without chaining clear only what each showed
@@ -191,7 +193,7 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a value changed and put back is unseen; so is what Undo took back
   - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
   - **one check:** an edit through the server never reads or writes a request ledger, so the two can't disagree
-- [ ] **Step 2: Failing tests, values that aren't simple:**
+- [x] **Step 2: Failing tests, values that aren't simple:**
   - an order is cleared by a find that lists the whole track, or by chained pages that together do, and by nothing less; a place by one that lists the clip
   - `changed_by_others` shows removed clips, tracks, project settings and assets too, and each is cleared once shown
   - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
@@ -199,8 +201,8 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a project that can't be compared refuses every edit until a find; after a find of A only, with the old id or without one, an edit of B is refused with `read.refresh`
   - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
   - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass once `changed_by_others` has shown them, all pages included
-- [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
-- [ ] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
+- [x] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
+- [x] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
 
 ### Task 10: `edit`
 
@@ -208,10 +210,10 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
 
-- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision"; a `setProjectPref` call for a setting whose own level is `ask` or `blocked` is refused as `setSetting` refuses it, here and in `kinetic apply` (`kinetic apply` doesn't check it today). **From the review of Task 6:** edits sent together with no base mostly refuse each other without the queue (3 of 200 landed), so a test sends many at once and all of them land; no refusal's message, as well as its fix, has a `kinetic` command or a `--` option in it.
-- [ ] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
-- [ ] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
-- [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
+- [x] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision"; a `setProjectPref` call for a setting whose own level is `ask` or `blocked` is refused as `setSetting` refuses it, here and in `kinetic apply` (`kinetic apply` doesn't check it today). **From the review of Task 6:** edits sent together with no base mostly refuse each other without the queue (3 of 200 landed), so a test sends many at once and all of them land; no refusal's message, as well as its fix, has a `kinetic` command or a `--` option in it.
+- [x] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
+- [x] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
+- [x] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
 
 ### Task 11: The approval form
 
@@ -269,7 +271,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Move the pure parts of `apps/desktop/src/shared/safe-zones/` to `packages/project/src/safe-zones/`, with their tests.
 
-- [ ] **Step 1:** Move it. The user's own sets stay in desktop. **Step 2:** Run the moved tests and `npm run arch`. Commit `refactor(project): move the safe-zone core`.
+- [x] **Step 1:** Move it. The user's own sets stay in desktop. **Step 2:** Run the moved tests and `npm run arch`. Commit `refactor(project): move the safe-zone core`.
 
 ### Task 15: T2, then `look`
 
@@ -302,8 +304,8 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Modify `scripts/package/`, `.github/workflows/release.yml`. Create `docs/guide/mcp.md`, linked in `docs/README.md` and `docs/doc-map.json`. Modify `docs/guide/ax.md`, `CLAUDE.md` (the registry's row in Extension points), `ROADMAP.md`.
 
-- [ ] **Step 1:** On the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, list the tools, make one edit and close the input. Make that part of the release smoke test. On Linux also start it after a new login from a setup block made before it: DISPLAY and XAUTHORITY are written into the block and go stale. Make that work, or have the server say what is wrong, and say it in the guide.
-- [ ] **Step 2:** Write the guide: set up a client, what each level does, what the confirm list in the spec says about reading, automatic answers and guiding agents, and that the technique format can change. On Windows there is no `kinetic` command, so it gives the full one: `& "$env:LOCALAPPDATA\Programs\Kinetic\Kinetic.exe" mcp "C:\my project" --config`. The block does print in a Windows console, after the prompt has come back. Decide here whether to ship a three-line `kinetic.cmd` beside Kinetic.exe: it worked when tried by hand.
+- [ ] **Step 1:** On the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, with exactly what `--config` prints and no other variables, list the tools, make one edit and close the input. On Windows also from a folder with spaces and non-ASCII letters. It fails if the RunAsNode fuse is off or the go-between has moved. Make that part of the release smoke test. On Linux also start it after a new login from a setup block made before it: DISPLAY and XAUTHORITY are written into the block and go stale. Make that work, or have the server say what is wrong, and say it in the guide.
+- [ ] **Step 2:** Write the guide: set up a client, what each level does, what the confirm list in the spec says about reading, automatic answers and guiding agents, and that the technique format can change. On Windows there is no `kinetic` command, so it gives the full one: `& "$env:LOCALAPPDATA\Programs\Kinetic\Kinetic.exe" mcp "C:\my project" --config | Set-Clipboard`. In PowerShell `$x = …` and `> file` give nothing, probably because it doesn't wait for a windowed program unless its output goes into a pipe. The block does print in a Windows console, after the prompt has come back. Decide here whether to ship a three-line `kinetic.cmd` beside Kinetic.exe: it worked when tried by hand.
 - [ ] **Step 3:** Follow the guide from scratch on Windows and on Linux. Run the full check. Commit `docs: add the mcp guide`.
 
 ## The release after

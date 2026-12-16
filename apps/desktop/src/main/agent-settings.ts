@@ -16,19 +16,24 @@
  * moves a file: one that can't be used, or that the app has yet to bring up to date, is refused.
  */
 import { join } from "node:path";
-import { closest, createOperationContext, parseProjectText, type Refusal } from "@kinetic/project";
+import { closest, createOperationContext, parseProjectText } from "@kinetic/project";
 import { z } from "zod";
 import { agentAccess } from "../shared/agent-access.js";
-import { CORE_SECTIONS } from "../shared/settings/core.js";
 import { agentAccessOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../shared/settings/types.js";
-import { en } from "../shared/strings/index.js";
 import { storedUserSettings } from "./agent-access.js";
 import { type ApplyResult, applyCalls } from "./cli-apply.js";
 import { type FileIo, ioOf, KeyedFile, reasonOf } from "./keyed-file.js";
 import { PENDING_SUFFIX } from "./pending-file.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { prefsOf } from "./project-session.js";
+import {
+  blocked,
+  english,
+  writeRefusal as levelRefusal,
+  type SettingsRefusal,
+  sectionOf,
+} from "./setting-levels.js";
 import { checkScopedWrite } from "./settings.js";
 import { migrationWaits } from "./settings-migrate.js";
 import { WriteLocked } from "./write-lock.js";
@@ -45,12 +50,7 @@ export interface AgentSettingsOptions {
   io?: Partial<FileIo>;
 }
 
-/** The shared `Refusal`, always with what to do about it. */
-export interface SettingsRefusal extends Refusal {
-  fix: string;
-  /** The system's error code when the disk refused the write. */
-  errno?: string;
-}
+export type { SettingsRefusal };
 export type Refused = { ok: false; refusal: SettingsRefusal };
 
 /** One setting as an agent sees it. A setting without a `value` says why in `noValue`. */
@@ -97,13 +97,7 @@ class SettingsRefusedError extends Error {
   }
 }
 
-/** English words of a strings key (agents read English); any other text as it is. */
-const english = (key: string): string =>
-  Object.hasOwn(en, key) ? en[key as keyof typeof en].text : key;
-
 const refuse = (refusal: SettingsRefusal): Refused => ({ ok: false, refusal });
-
-const sectionOf = (def: AnySettingDef) => CORE_SECTIONS.find((s) => s.id === def.section);
 
 function acceptsOf(def: AnySettingDef): unknown {
   const { kind } = def;
@@ -143,34 +137,6 @@ function find(id: string, o: AgentSettingsOptions): { def: AnySettingDef } | Ref
 }
 
 const isBlocked = (def: AnySettingDef) => agentAccessOf(def) === "blocked";
-
-function blocked(def: AnySettingDef): Refused {
-  return refuse({
-    code: "setting.blocked",
-    message: `${def.id} ("${english(def.title)}") is closed to agents: it can't be read or changed here.`,
-    field: "id",
-    fix: "Leave it alone. Only the user reads and changes it, in Kinetic.",
-  });
-}
-
-function askFirst(def: AnySettingDef): Refused {
-  const title = english(def.title);
-  const section = sectionOf(def);
-  const where = section
-    ? `${section.tab === "project" ? "Project" : "App"} tab, ${english(section.title)}`
-    : def.section;
-  // a json setting has no row in the dialog
-  const how =
-    def.kind.type === "json"
-      ? `they change "${title}" in Kinetic itself (it has no row in Settings)`
-      : `they change "${title}" in Settings (${where})`;
-  return refuse({
-    code: "setting.askFirst",
-    message: `Only the user changes ${def.id} ("${title}"): an agent may read it, not write it.`,
-    field: "id",
-    fix: `Ask the user. If they agree, ${how}.`,
-  });
-}
 
 /** A scope's stored values and how to write one (undefined removes it; answers whether the file
     was written), or why they can't be used. */
@@ -387,7 +353,7 @@ export async function getSetting(
 ): Promise<{ ok: true; setting: SettingEntry } | Refused> {
   const found = find(id, o);
   if ("refusal" in found) return found;
-  if (isBlocked(found.def)) return blocked(found.def);
+  if (isBlocked(found.def)) return refuse(blocked(found.def));
   const store = await open(found.def, o);
   return "refusal" in store ? store : { ok: true, setting: entryOf(found.def, store) };
 }
@@ -438,9 +404,8 @@ async function write(
   const found = find(id, o);
   if ("refusal" in found) return found;
   const { def } = found;
-  const access = agentAccessOf(def);
-  if (access === "blocked") return blocked(def);
-  if (access !== "allowed") return askFirst(def);
+  const level = levelRefusal(def);
+  if (level) return refuse(level);
   // a project setting is kept in project.json: writing it is an edit of the project
   if (def.scope === "project") {
     const editing = agentAccess("editing", await storedUserSettings(o.userDataDir, ioOf(o.io)));

@@ -39,7 +39,6 @@
  * call opens a file only if it is still the one checked.)
  */
 
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
@@ -74,6 +73,7 @@ import {
   readOnlyOf,
   upgradeForReading,
 } from "./project-upgrade.js";
+import { hashOf } from "./revisions.js";
 import { WriteLocked, WriteLockFailed, type WriteLockSeam, withWriteLock } from "./write-lock.js";
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
@@ -387,8 +387,6 @@ function prefIdOf(calls: readonly OperationCall[]): string {
   }
   return "";
 }
-
-const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
     Bounded by count and by total size (oldest dropped first), and forgotten when the project

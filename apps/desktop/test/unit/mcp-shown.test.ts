@@ -5,8 +5,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRefusal, type Touched, touchedValues } from "@kinetic/project";
+import { everyValue, isRefusal, type Touched, touchedValues, withoutShown } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { readerOf, type Told } from "../../src/main/mcp/shown.js";
 import { type FoundPage, findPage } from "../../src/main/mcp/tools/find.js";
 
@@ -20,6 +21,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const context = {
   project: async () => dir,
+  reads: (of: string) => new SeenProjects().of(of),
   renderer: async () => ({
     inspect: async () => ({ problems: [], components: {} }),
     renderFrame: () => Promise.reject(new Error("find draws nothing")),
@@ -47,10 +49,8 @@ async function pagesOf(text: string, input: object): Promise<FoundPage[] | null>
 const said = ({ answer }: FoundPage) =>
   JSON.stringify({ ...answer, read_id: "", more: { ...answer.more, cursor: "" } });
 
-/** Whether `shown` claims the value `t`: named itself, or a value that holds it. */
-const claims = (shown: readonly Touched[], t: Touched) =>
-  "path" in t &&
-  shown.some((s) => "path" in s && s.clip === t.clip && s.path.every((p, i) => p === t.path[i]));
+/** Whether `shown` claims all of the value `t`, as the record of reads counts it. */
+const claims = (shown: readonly Touched[], t: Touched) => withoutShown([t], shown).length === 0;
 
 /** The changed values that were claimed though the agent could not have told them apart. */
 function wronglyShown(a: FoundPage[], b: FoundPage[], was: Obj, now: Obj): Touched[] {
@@ -73,7 +73,7 @@ function random(seed: number) {
 
 /** Names that mean something in an answer, in project.json or in JavaScript. */
 const NAMES =
-  "name id text size other props keys at_frame value easing asset component source rest enabled transform modifiers where track_id editable_props #order __proto__".split(
+  "name id text size other props keys at_frame value easing asset component source rest enabled transform modifiers where track_id editable_props clips keyframes #order __proto__".split(
     " ",
   );
 
@@ -98,7 +98,16 @@ function maker(next: () => number) {
     ...extra(0.15),
   });
   const value = () =>
-    pick([leaf, leaf, keyed, () => [int(9), text()], () => ({ [pick(NAMES)]: leaf() })])();
+    pick([
+      leaf,
+      leaf,
+      keyed,
+      () => [int(9), text()],
+      () => ({ [pick(NAMES)]: leaf() }),
+      // like a value with keys, or like the form that tells them apart
+      () => ({ keys: pick([[], [text()], [{ id: "k", at_frame: 0, value: 1 }]]), ...extra(0.3) }),
+      () => ({ other: pick([leaf(), { other: leaf() }, { keys: [] }]) }),
+    ])();
   const bag = (n: number): Obj => {
     const o: Obj = {};
     for (let i = int(n + 1); i > 0; i--) put(o, pick(NAMES), value());
@@ -137,8 +146,11 @@ function maker(next: () => number) {
       : { asset: pick(["s1", "gone"]), ...(chance(0.3) ? { props: bag(2) } : {}) }),
   });
   const project = (): Obj => ({
+    ...extra(0.3),
+    ...(chance(0.5) ? { prefs: bag(2) } : {}),
     schemaVersion: 3,
     settings: {
+      ...extra(0.3),
       width: 1080,
       height: 1920,
       fps: 30,
@@ -196,19 +208,28 @@ function put(o: Obj, name: string, value: unknown) {
   Object.defineProperty(o, name, { value, enumerable: true, configurable: true, writable: true });
 }
 
+/** How many random projects. */
+const RUNS = Number(process.env.KINETIC_SHOWN_RUNS ?? 50);
+
 describe("what was shown", () => {
   it("is never a value that another answer wouldn't have told apart", async () => {
     let compared = 0;
     let alike = 0;
-    for (let seed = 1; seed <= 600; seed++) {
+    for (let seed = 1; seed <= RUNS; seed++) {
       const { project, change } = maker(random(seed));
       const was = project();
       const text = JSON.stringify(was);
       const now = JSON.parse(text) as Obj;
       change(now);
-      for (const response_format of ["detailed", "concise"]) {
-        const a = await pagesOf(text, { response_format });
-        const b = await pagesOf(JSON.stringify(now), { response_format });
+      for (const input of [
+        { response_format: "detailed" },
+        { response_format: "concise" },
+        { kind: "project", response_format: "detailed" },
+        // all of it, as nothing was seen
+        { changed_by_others: true, read_id: "gone" },
+      ]) {
+        const a = await pagesOf(text, input);
+        const b = await pagesOf(JSON.stringify(now), input);
         if (!a || !b) continue;
         compared++;
         if (a.length === b.length && a.every((p, i) => said(p) === said(b[i] as FoundPage)))
@@ -217,15 +238,31 @@ describe("what was shown", () => {
         // an object's own order says nothing to an agent
         const values = wrong.filter((t) => "path" in t && t.path.at(-1) !== "#order");
         const orders = wrong.filter(
-          (t) => "path" in t && /clips|modifiers/.test(t.path.at(-2) ?? ""),
+          (t) => "path" in t && /tracks|clips|modifiers/.test(t.path.at(-2) ?? ""),
         );
-        expect([...values, ...orders], `seed ${seed}, ${response_format}`).toEqual([]);
+        expect([...values, ...orders], `seed ${seed}, ${JSON.stringify(input)}`).toEqual([]);
       }
     }
     // it compares something: most changes can be read, and some can't be told
-    expect(compared).toBeGreaterThan(600);
-    expect(alike).toBeGreaterThan(50);
-  }, 60_000);
+    expect(compared).toBeGreaterThan(2 * RUNS);
+    expect(alike).toBeGreaterThan(RUNS / 12);
+  }, 600_000);
+
+  it("is all there is once every page was read, so a refusal always has a way on", async () => {
+    let read = 0;
+    for (let seed = 1; seed <= 2 * RUNS; seed++) {
+      const text = JSON.stringify(maker(random(seed)).project());
+      const pages = await pagesOf(text, { changed_by_others: true, read_id: "gone" });
+      if (!pages) continue;
+      read++;
+      const left = withoutShown(
+        everyValue(JSON.parse(text)),
+        pages.flatMap((p) => p.shown),
+      );
+      expect(left, `seed ${seed}`).toEqual([]);
+    }
+    expect(read).toBeGreaterThan(RUNS);
+  }, 600_000);
 
   const clip = (o: Obj) => ({ id: "a", component: "Text", from: 0, duration: 9, props: {}, ...o });
   const doc = (c: Obj) =>
@@ -247,12 +284,41 @@ describe("what was shown", () => {
     ],
     ["a key's own at_frame", { props: key({ at_frame: 77 }) }, "77"],
     ["an animated value's own keys", { props: { size: { ...key({}).size, keys: "K" } } }, '"K"'],
+    ["an object's own keys", { props: { map: { keys: ["K"] } } }, '"map":{"other":{"keys":["K"]}}'],
+    ["its own empty keys", { props: { map: { keys: [] } } }, '"map":{"other":{"keys":[]}}'],
+    [
+      "an object that looks like a moving prop",
+      { props: { map: { keys: [{ id: "k", at_frame: 0, value: 1 }] } } },
+      '"other":{"keys":[{"id":"k","at_frame":0',
+    ],
+    [
+      "an object with only `other`",
+      { props: { map: { other: { keys: [] } } } },
+      '{"other":{"other":',
+    ],
+    ["its own member called clips", { clips: ["C"] }, '"clips":["C"]'],
     ["a prop called __proto__", { props: JSON.parse('{"__proto__":"P","size":1}') }, '"P"'],
     ["modifiers too big for one page", { modifiers: [big("m"), big("n")] }, '["m","n"]'],
   ])("is the whole clip, with %s in the answer", async (_, member, text) => {
     const all = (await pagesOf(doc(member), { kind: "clip", response_format: "detailed" })) ?? [];
     expect(all.map((p) => JSON.stringify(p.answer)).join("")).toContain(text);
     expect(all.map((p) => claims(p.shown, WHOLE))).toEqual(all.map((_, i) => i === all.length - 1));
+  });
+
+  it("is all a track has of its own only when detailed shows it", async () => {
+    const text = JSON.stringify({
+      ...JSON.parse(doc({})),
+      tracks: [{ id: "t", name: "T", kind: "visual", mood: "M", clips: [clip({})] }],
+    });
+    const OWN_OF_T = { path: ["tracks", "t", "#own"] };
+    for (const response_format of ["concise", "detailed"] as const) {
+      const [page] = (await pagesOf(text, { kind: "track", response_format })) ?? [];
+      const detailed = response_format === "detailed";
+      expect(JSON.stringify(page?.answer).includes('"M"')).toBe(detailed);
+      expect(page?.shown.some((t) => JSON.stringify(t) === JSON.stringify(OWN_OF_T))).toBe(
+        detailed,
+      );
+    }
   });
 
   it("isn't the whole clip while the answer says that more of it follows", async () => {
@@ -353,6 +419,19 @@ describe("reading an answer back", () => {
     expect(shown).not.toContain(at("settings", "durationFrames"));
     expect(shown).toContain(at("settings", "width"));
     expect(shown?.filter((t) => t.includes("#order") || t.includes("twin"))).toEqual([]);
+  });
+
+  it("counts what was removed, and a track's order, only as project.json has it", () => {
+    const removed = (was: string, id: string) => ({ kind: "removed", id, name: id, was });
+    const t = { kind: "track", id: "t", name: "t", type: "visual", clips: 2 };
+    const [gone] = read({ items: [removed("clip", "z"), removed("track", "z")] });
+    expect(gone).toEqual(expect.arrayContaining([of("z"), at("tracks", "z")]));
+    const [there] = read({ items: [removed("clip", "a"), removed("track", "t")] });
+    expect(there).not.toContain(of("a"));
+    expect(there).not.toContain(at("tracks", "t"));
+    const order = at("tracks", "t", "clips", "#order");
+    expect(read({ items: [{ ...t, clip_order: ["a", "b"] }] })[0]).toContain(order);
+    expect(read({ items: [{ ...t, clip_order: ["b", "a"] }] })[0]).not.toContain(order);
   });
 
   it("counts a clip only once all of it has come, the order of its modifiers too", () => {

@@ -15,7 +15,14 @@ type Cmd =
   | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
-  | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
+  | {
+      id: number;
+      cmd: "render-with-own-host";
+      dir: string;
+      frame: number;
+      stallTimeoutMs?: number;
+      loadTimeoutMs?: number;
+    }
   | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
   | { id: number; cmd: "component-table"; dir: string }
   | { id: number; cmd: "quit" };
@@ -148,11 +155,16 @@ app.whenReady().then(async () => {
         }
       }
       case "render-with-own-host": {
-        const own = await RenderHost.start({ diagnostics, stallTimeoutMs: c.stallTimeoutMs });
+        const own = await RenderHost.start({
+          diagnostics,
+          ...(c.stallTimeoutMs ? { stallTimeoutMs: c.stallTimeoutMs } : {}),
+        });
         const started = Date.now();
         try {
-          await own.renderFrame(await loadProjectFolder(c.dir), c.frame);
-          return { ok: true, ms: Date.now() - started };
+          const limits = c.loadTimeoutMs ? { loadTimeoutMs: c.loadTimeoutMs } : {};
+          const loaded = await loadProjectFolder(c.dir);
+          const { problems } = await own.renderFrame(loaded, c.frame, undefined, limits);
+          return { ok: true, ms: Date.now() - started, problems };
         } catch (e) {
           return { ok: false, ms: Date.now() - started, error: errInfo(e) };
         } finally {

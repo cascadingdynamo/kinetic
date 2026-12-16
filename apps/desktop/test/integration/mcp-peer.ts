@@ -1,15 +1,15 @@
 /**
  * Runs `kinetic mcp` as an AI app does: the process its setup block names (`--config`), started with
  * only the variables an MCP client passes on and those the block sets, spoken to in JSON lines. Its
- * tools are the tests' own (mcp-driver.ts).
+ * tools are Kinetic's and the tests' own (mcp-driver.ts).
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { assertTestDisplay } from "./display-guard.js";
 import { buildOnce, envWith, removeTestDir } from "./electron-harness.js";
 
@@ -122,6 +122,20 @@ export class Peer {
     return this.request("tools/call", { name, arguments: args });
   }
 
+  /** The read id of an agent that has seen the whole project. */
+  async look(): Promise<string> {
+    const found = await this.call("find", { response_format: "detailed" });
+    const { read_id } = (found.result?.structuredContent ?? {}) as { read_id?: string };
+    if (read_id === undefined) throw new Error(textOf(found));
+    return read_id;
+  }
+
+  /** An edit that sets the clip's size. */
+  resize(read_id: string, value: number, request_id = "resize"): Promise<Message> {
+    const payload = { clip: "c1", path: ["props", "size"], value };
+    return this.call("edit", { read_id, request_id, calls: [{ type: "setProp", payload }] });
+  }
+
   /** Closes the input, as a client that is done does, and waits for the end. */
   async end(): Promise<number | null> {
     this.child.stdin?.end();
@@ -133,7 +147,7 @@ const peers: Peer[] = [];
 
 /** One test's project (a copy, in a folder with a difficult name) and empty profile. */
 export class Place {
-  readonly base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic mcp ü 'q' ")));
+  readonly base = realTempDir("kinetic mcp ü 'q' ");
   readonly project = join(this.base, "my project");
   readonly profile = join(this.base, "profile");
 
@@ -152,16 +166,20 @@ export class Place {
   }
 
   /** What `kinetic mcp --config` prints. */
-  async setup(): Promise<Setup> {
-    const printed = new Peer(electron, [DRIVER, "mcp", this.project, "--config"], this.env());
+  async setup(...others: string[]): Promise<Setup> {
+    const printed = new Peer(
+      electron,
+      [DRIVER, "mcp", this.project, ...others, "--config"],
+      this.env(),
+    );
     const code = await printed.end();
     if (code !== 0) throw new Error(`--config ended with ${code}:\n${printed.stderr}`);
     return JSON.parse(printed.out.toString("utf8")).mcpServers.kinetic as Setup;
   }
 
-  /** The server, as a client starts it from that. */
-  async serve(): Promise<Peer> {
-    const { command, args, env } = await this.setup();
+  /** The server, as a client starts it from that: on Windows Electron may print a blank line first, which only its bridge drops. */
+  async serve(...others: string[]): Promise<Peer> {
+    const { command, args, env } = await this.setup(...others);
     return new Peer(command, args, {
       ...clientEnv(),
       ...env,

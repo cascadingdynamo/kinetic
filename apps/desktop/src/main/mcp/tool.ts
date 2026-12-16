@@ -4,10 +4,10 @@
  * a project reaches a handler only as a `Power` in `context.can`, and only once its category is
  * allowed: an arch rule keeps tools from importing those functions themselves.
  */
-import type { OperationCall, OperationContext, Refusal } from "@kinetic/project";
+import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
-import type { ApplyResult, applyCalls } from "../cli-apply.js";
+import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { RenderHost } from "../render-host.js";
 
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
@@ -25,12 +25,18 @@ export interface Asked {
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<AgentAccessCategory, unknown> {
-  /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`). */
+  /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`),
+      after the edits that came before it, unless they would replace something it hasn't seen. */
   editing(
     dir: string,
     calls: readonly OperationCall[],
     operations: OperationContext,
-    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent" | "allowed">,
+    /** `readId`: the agent's newest, which says what it has seen. `request`: any text, the same
+        for every edit that History undoes as one. */
+    o: { readId: string | undefined } & Pick<
+      NonNullable<Parameters<typeof applyCalls>[5]>,
+      "label" | "dryRun" | "request"
+    >,
   ): Promise<ApplyResult>;
   /** Exports the project in `dir` to `outFile`, inside its folder. */
   exporting(
@@ -40,10 +46,44 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
   ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
 }
 
+/** One chain of reads, as it was at `seq`. */
+export interface Chain extends Unseen {
+  seq: number;
+  /** The revision its reads showed. */
+  at: string;
+  /** The last revision in which nothing was unseen for it, or `NO_STATE` (seen.ts). */
+  state: string;
+  /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
+      older session. */
+  rootless: boolean;
+}
+
+/** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
+export interface Reads {
+  /** Is in every id and cursor this server gives, and in no other's. */
+  readonly mark: string;
+  /**
+   * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
+   * of that very read. `chain` is null when project.json can't be read as a project; `known` is
+   * false for an id the server doesn't have. A refusal for another project's id.
+   */
+  snapshot<T extends { bytes: Buffer | null }>(
+    readId: string | undefined,
+    load: () => Promise<T>,
+  ): Promise<
+    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
+  >;
+  /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
+      showed to the last. */
+  found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
+}
+
 /** What a handler gets beside its input. */
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;
+  /** What agents have been shown of the project in `dir`. */
+  reads(dir: string): Reads;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */

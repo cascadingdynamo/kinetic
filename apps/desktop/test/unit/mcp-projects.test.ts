@@ -1,16 +1,6 @@
 /** Which folders the MCP server's tools reach, who the client is, and the setup block (`--config`). */
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import nodePath, { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/main/cli-commands.js";
@@ -22,13 +12,14 @@ import {
   setupBlock,
 } from "../../src/main/mcp/projects.js";
 import { AGENT_NAME } from "../../src/shared/change-by.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let base: string;
 let one: string;
 let two: string;
 let outside: string;
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-mcp-projects-")));
+  base = realTempDir("kinetic-mcp-projects-");
   [one, two, outside] = ["one", "two", "outside"].map((name) => {
     mkdirSync(join(base, name));
     return join(base, name);
@@ -211,6 +202,15 @@ describe("confine", () => {
     };
     expect(await said(join("project.json", "a.mp4"))).toMatch(/^path\.unusable: .*not a folder/);
     expect(await said(`${"n".repeat(300)}.mp4`)).toMatch(/^path\.unusable: .*too long/);
+    // Windows says only that such a name isn't there
+    const notThere = async (p: string) => {
+      if (p === one) return p;
+      throw Object.assign(new Error("not there"), { code: "ENOENT" });
+    };
+    const long = join("new", "n".repeat(256), "a.mp4");
+    expect(
+      await confine(one, long, "out_file", { path: nodePath, realpath: notThere }),
+    ).toMatchObject({ code: "path.unusable", message: expect.stringContaining("too long") });
     if (process.platform !== "win32") {
       symlinkSync(join(one, "round"), join(one, "round"));
       expect(await said(join("round", "a.mp4"))).toMatch(/^path\.outside: .*link/);

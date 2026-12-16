@@ -179,15 +179,15 @@ module.exports = {
         "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). So the tools and " +
         "the files they share import only what is listed here: add what reads or works something " +
         "out, never a file that also writes. powers.ts holds those functions, projects.ts the " +
-        "paths, server.ts starts it all. Types can do nothing.",
+        "paths, seen.ts checks edits by what agents were shown, server.ts starts it all. Types can do nothing.",
       severity: "error",
       from: {
         path: "^apps/desktop/src/main/mcp/",
-        pathNot: "^apps/desktop/src/main/mcp/(server|powers|projects)\\.ts$",
+        pathNot: "^apps/desktop/src/main/mcp/(server|powers|projects|seen)\\.ts$",
       },
       to: {
         pathNot: [
-          "^apps/desktop/src/main/mcp/(?!(server|powers|projects)\\.ts$)",
+          "^apps/desktop/src/main/mcp/(?!(server|powers|projects|seen)\\.ts$)",
           "^apps/desktop/src/main/(frame-strip|project-folder|revision-of|techniques)\\.ts$",
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",
