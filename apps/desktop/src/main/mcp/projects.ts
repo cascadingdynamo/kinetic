@@ -199,5 +199,9 @@ export function setupBlock(folders: readonly string[], install: Install): string
     args: [...(win ? [bridge] : []), ...(script ? [script] : []), "mcp", ...folders],
     ...(Object.keys(set).length > 0 ? { env: set } : {}),
   };
-  return JSON.stringify({ mcpServers: { kinetic } }, null, 2);
+  // plain ASCII: Windows' clipboard commands garble anything else, and the JSON means the same
+  return JSON.stringify({ mcpServers: { kinetic } }, null, 2).replace(
+    /[\u0080-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
