@@ -1,6 +1,6 @@
 # MCP Server Implementation Plan (#400, #210)
 
-> **DO NOT START.** This plan waits for the owner to approve the spec, and then for #103 (agent access, branch `feat/agent-access`), #104 (settings tools) and the apply fix (branch `fix/apply-race`) to be merged.
+> **DO NOT START.** This plan waits for the owner to approve the spec. Tasks 1 and 2 (the Windows spike) may start then. From Task 3 on it also waits for #103 (agent access, branch `feat/agent-access`), #104 (settings tools) and the apply fix (branch `fix/apply-race`) to be merged.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. Review depth follows each task's risk tier (CLAUDE.md, Plans).
 
@@ -51,6 +51,8 @@
 
 ### Task 2: Spike: does packaged Windows get its input? (T4)
 
+Depends on no other branch: it may start as soon as the owner approves.
+
 **Risk:** High. If it fails, the server can't work on Windows as designed.
 
 **Files:** Throwaway code on its own branch, never merged. Record: `docs/superpowers/spikes/<date>-mcp-windows-stdin.md`.
@@ -59,7 +61,7 @@
 - [ ] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
 - [ ] **Step 3:** Do the same with the AppImage and the `.deb`.
 - [ ] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
-- [ ] **Step 5:** Report the result, the fallback and its real cost to the owner. **Nothing in Step 3 of this plan or later starts before that answer.** Commit the record: `docs: record the mcp windows input spike`.
+- [ ] **Step 5:** Report the result, the fallback and its real cost to the owner. **Task 5 and later don't start before that answer.** Commit the record: `docs: record the mcp windows input spike`.
 
 ## Step 2: Safer writes
 
@@ -134,9 +136,9 @@
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, and a 500-clip fixture builder in `apps/desktop/test/helpers/`. Test: `mcp-find.test.ts`; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
 
-**Interfaces:** Produces `resolveItem(doc, text)`: one item, or a refusal listing the matches. Each answer gives a `read_id` and the list of values it showed in full, for Task 9.
+**Interfaces:** Produces `resolveItem(doc, text)`: one item, or a refusal listing the matches. Each page gives its own `read_id` (`rd_<revision>_<hex>`) and the list of values it showed in full, for Task 9.
 
-- [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; the pages of a long answer together give every item once, all with one id, also when the project changes between pages; a cut answer says how many are missing and which argument narrows it; a value cut short isn't in the list of values shown; `detailed` gives each key's value and easing, the component's source and its editable props.
+- [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; **one id per page, one snapshot:** the pages of a long answer together give every item once, each with an id that continues the last page's, also when the project changes between pages; a value too long for the budget is paged on its own for a single item, and its parts together give the whole value; a cut answer says how many are missing and which argument narrows it; a value cut short isn't in the list of values shown; `detailed` gives each key's value and easing, the component's source and its editable props.
 - [ ] **Step 2: Failing contract tests (guards 3 and 5),** for every registered tool: the default call on 500 clips stays in budget, and every refusal passes `refusalLint`.
 - [ ] **Step 3:** Implement. **Step 4:** Run the full check. Commit `feat(desktop): let agents find things in a project`.
 
@@ -147,7 +149,7 @@
 **Files:** Create `apps/desktop/src/main/mcp/tools/learn.ts`, `check.ts`, `apps/desktop/src/main/techniques.ts`. Modify the CLI for `kinetic learn`. Test: a unit test each.
 
 - [ ] **Step 1: Failing tests:** every public operation, component and modifier is a topic; a technique without a readable `SKILL.md` is skipped with a reason; a link out of a technique folder isn't followed; a script in one is returned as text and never run; project content is marked as the project's; `kinetic learn` gives the same text; `check` without a range says it drew nothing, and with one names the clip and frame that failed.
-- [ ] **Step 2:** Implement. `learn` reads the registries the generated docs use, not the Markdown files. The technique format lives in one file, so T3 can change it.
+- [ ] **Step 2:** Implement. No technique folder ships. `learn` reads the registries the generated docs use, not the Markdown files. The technique format lives in one file, so T3 can change it.
 - [ ] **Step 3:** Run. Commit `feat(desktop): let agents learn and check`.
 
 ## Step 4: Writing
@@ -158,27 +160,33 @@
 
 **Files:** Create `apps/desktop/src/main/mcp/seen.ts`, with its pure part beside the conflict rule in `packages/project/src/`. Modify `conflicts.ts` (the fix text is given by the caller; the limit of 256 is the caller's), `cli-apply.ts` (takes what others changed, in place of a base). Test: `packages/project/test/seen.test.ts`, `mcp-seen.test.ts`, `conflicts.test.ts`.
 
-**Interfaces:** Produces a record per project with `found(read, shown)`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): Touched[] | Refusal`.
+**Interfaces:** Produces a record per project with `found(from: readId | null, shown): readId`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): { last: Buffer; unseen: Touched[] } | Refusal`. `applyCalls` takes both members and compares again under the lock. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
 
 - [ ] **Step 1: Failing tests, how reads add up:**
-  - finds clip B; the user changes B; finds only clip A; edits B: refused with B's current value
+  - finds clip B; the user changes B; finds only clip A, continuing; edits B: refused with B's current value
   - a value never shown and never changed since the first find is written
-  - two finds that each show one of two changed values together clear both, also across two requests
+  - two chained finds that each show one of two changed values together clear both, also across two requests; the same two finds without chaining clear only what each showed
   - an older id: finds made after it don't count
-  - a page not delivered doesn't count; a change between pages is still unseen
-  - a `concise` answer clears timing but not a changed prop; a value cut short isn't cleared
+  - **two subagents:** X finds B; the user changes B; Y finds B; X finds A from its own id and edits B with that newest id: refused. The same when X's second find gives no id
+  - **a page and an edit sent together:** the user changes B; page 1 doesn't show B; page 2, which does, and an edit of B with page 1's id arrive together: refused
+  - **a restart:** the agent finds B; the user changes B; the server restarts; the agent finds only A with its old id and edits B: refused. Also when the old id was itself made while B's change was unseen
+  - the same restart with the id left out, or its revision gone: the edit passes (the known gap, named in the test); with the revision gone, the find's answer says to read again
+  - a change between pages is still unseen
+  - a `concise` answer clears timing but not a changed prop; a value cut short isn't cleared, and one paged whole is, with its last part
   - `look`, `check`, `learn`, a dry run and the refusal itself clear nothing: the same edit sent again is refused again
-  - no id, an unknown id and an id from before a restart are refused with what to call
+  - an edit with no id, an unknown one, or one from before a restart is refused with what to call
   - this server's own edits are known, also to another request; another process's with the same agent name aren't
   - a value changed and put back is unseen; so is what Undo took back
-  - two subagents: one that passes an id from before the other's find stays protected
+  - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
+  - **one check:** an edit through the server never reads or writes a request ledger, so the two can't disagree
 - [ ] **Step 2: Failing tests, values that aren't simple:**
-  - an order is cleared only by a find that lists the whole track, a place by one that lists the clip
+  - an order is cleared by a find that lists the whole track, or by chained pages that together do, and by nothing less; a place by one that lists the clip
+  - `changed_by_others` shows removed clips, tracks, project settings and assets too, and each is cleared once shown
   - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
   - 300 changed values: an edit of an untouched clip passes, and seeing one changed clip clears that clip
   - a project that can't be compared refuses every edit until a find, whose answer says so
   - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
-  - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass after one `changed_by_others` find
+  - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass once `changed_by_others` has shown them, all pages included
 - [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
 - [ ] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
 
@@ -188,7 +196,7 @@
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
 
-- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a conflict says to call `find`, never "use its revision".
+- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision".
 - [ ] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
 - [ ] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
 - [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
@@ -215,7 +223,7 @@
 **Files:** Modify `apps/desktop/src/shared/agent-access.ts` and its strings, `cli.ts`, `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/export.ts`. Test: `agent-access.test.ts`, `mcp-export.test.ts`.
 
 - [ ] **Step 1: Failing tests, the category:** `kinetic.agents.outsideFiles` is Ask First by default and blocked to agents; a path outside by `..` or by link needs it; `kinetic export --as` needs it too, and an export without `--as` doesn't; one form covers both rows.
-- [ ] **Step 2: Failing tests, the target:** a name that doesn't end in `.mp4` is refused with a valid one; **a video the project uses is refused even with `overwrite`**, also by another spelling or a link; another existing file is refused without `overwrite`; cancelling or closing the input leaves no partial file; a clip that fails to draw is reported with the finished file.
+- [ ] **Step 2: Failing tests, the target:** a name that doesn't end in `.mp4` is refused with a valid one; **a video the project uses is refused even with `overwrite`**, also by another spelling or a link; another existing file is refused without `overwrite`, and with it too unless this server made it and nobody changed it since, with a free name suggested; after a restart its earlier videos are refused; cancelling or closing the input leaves no partial file; a clip that fails to draw is reported with the finished file.
 - [ ] **Step 3:** Implement over `exportMp4`. **Step 4:** Run. Commit the category and the tool apart: `feat(desktop): let the user decide about files outside the project`, `feat(desktop): let agents export through mcp`.
 
 ### Task 13: `list_settings` and `set_setting`
@@ -224,7 +232,7 @@
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/settings.ts`. Test: `mcp-settings.test.ts`.
 
-- [ ] **Step 1: Failing tests:** a blocked setting is neither listed, readable nor writable, and the answer counts the hidden ones; every `kinetic.agents` setting is refused; an ask setting asks; a project setting is one undoable entry and follows Edit Projects; a refused value names what is accepted; the answers match `kinetic settings`.
+- [ ] **Step 1: Failing tests:** a blocked setting is neither listed, readable nor writable, and the answer counts the hidden ones; every `kinetic.agents` setting is refused; an ask setting asks; a project setting is one undoable entry and follows Agent Edits; a refused value names what is accepted; the answers match `kinetic settings`.
 - [ ] **Step 2:** Implement over #104's functions. **Step 3:** Run the full check. Commit `feat(desktop): give agents the settings tools`.
 
 ## Step 5: Seeing

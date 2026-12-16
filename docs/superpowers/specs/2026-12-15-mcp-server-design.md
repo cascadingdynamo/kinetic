@@ -28,12 +28,12 @@ export, and list or change settings. They use the code the app and the `kinetic`
 |---|---|---|---|
 | D1 | How does it run? | As its own hidden program beside the app. It can't see what you have selected. **Windows may need a small extra program** that passes messages between the AI app and Kinetic. We test that first; if needed, it is one more file to build, ship and keep safe | Inside the open app: the agent could see your selection, but Kinetic must be open, and every system needs that message channel |
 | D2 | How many tools? | Eight, each for a whole job. The agent looks up the details of an edit when it needs them | One for each kind of edit, 27 now: nothing to look up, but a long list in every conversation and more steps per change |
-| D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number, which the agent hands back with its edits. Forgetting it costs a refused call. Commands get the number too, but the rare gap closes only for agents that use it | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
+| D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number. The agent hands it back when it edits or looks again. An edit without one is refused; a look without one can cost an extra refusal. One gap stays: after a restart, if the number is left out or too old. On the command line, the gap closes only for agents that use the number | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
 | D4 | What may an agent replace? | Anything except what someone else changed since the agent last saw it. It may replace an older value it never looked at; Undo takes that back | Only what it has looked at: safer for old values, but ordinary edits need an extra call |
 | D5 | What if an agent sends two edits at once (#398)? | Kinetic runs them one after the other, and History keeps the agent's name on both. Changes how the app records outside edits, so it needs careful review | Only tell agents not to: nothing to build, but History can still lose the name |
 | D6 | How are you asked? | Your AI app shows a question that covers one action. Some apps wait only 60 to 90 seconds. If yours can't ask, the action is refused | Wait for cards inside Kinetic (#23): until then Ask First would always refuse |
 | D7 | Which folders can it reach? | Only project folders named in the setup text you paste into your AI app. You add a line for each new project | Any folder: no setup per project, but any project on your computer is in reach |
-| D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
+| D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework. The first release reads folders you add; none come with it yet | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
 | D9 | Should Kinetic record where agents struggle (#74)? | Only in a mode for developers, off by default, kept on your computer. You learn nothing from ordinary use | Always on with an off switch: more to learn from, but it records everyone |
 | D10 | When do we run tests that cost money? | By hand, and before a release that changes a tool. One first run shows the cost, then you set a limit. **I have no cost figure yet** | Before every release: catches more, costs more |
 | D11 | Which AI apps can connect? | Current ones and older ones. More combinations to test | Current ones only: less testing, but apps that haven't updated can't connect |
@@ -42,8 +42,8 @@ export, and list or change settings. They use the code the app and the `kinetic`
 **Please also confirm.** These hold unless you say otherwise:
 
 1. **Fewer access rows than #103 named.** It named five: editing, exporting, publishing, files outside
-   the project, and spending money, plus finer choices per action. Settings starts with **Edit
-   Projects** and **Export Videos**, both Allowed by default. **Files Outside the Project** comes with
+   the project, and spending money, plus finer choices per action. Settings starts with **Agent
+   Edits** and **Agent Exports**, both Allowed by default. **Files Outside the Project** comes with
    this server, Ask First by default. The other two come with the first feature that publishes or
    spends, and finer choices when a row covers more than one action.
 2. **An agent can never change these rows.** If Kinetic can't read your choice, it refuses the agent.
@@ -56,6 +56,17 @@ export, and list or change settings. They use the code the app and the `kinetic`
 7. **No undo tool.** Undo stays yours. An agent corrects itself with another edit.
 8. **No tool for writing component code.** Agents that can edit files do that as today. Others can only
    use the components a project already has.
+9. **Agents that export outside the project with the `kinetic export --as` command will be refused**
+   until you set Files Outside the Project to Allowed. That works today. The alternative: the row
+   starts Allowed for exports, so nothing stops working, but an agent can save a video anywhere on your
+   computer without asking.
+10. **Through the server, an agent can replace only videos it made itself** since the server started, and
+    Undo doesn't bring those back. Any other video is refused and the agent picks a new name, so old
+    drafts can pile up. The alternative: it may replace any `.mp4` in the project folder that the
+    project doesn't use, without asking, as `kinetic export` can today.
+11. **An agent changes settings marked Allowed without asking.** Changes to app settings aren't in
+    History, so Undo doesn't reach them. The agent is told the old value.
+12. **Kinetic gets one new dependency:** the official MCP package, with what it needs.
 
 ## Goals
 
@@ -150,10 +161,10 @@ sessions that both choose `r1` stay apart.
 |---|---|---|---|---|
 | `find` | What is in the project | none | yes | no |
 | `learn` | How to do something in Kinetic | none | yes | no |
-| `edit` | Change the project | Edit Projects | no | yes |
+| `edit` | Change the project | Agent Edits | no | yes |
 | `check` | What is wrong with the project | none | yes | no |
 | `look` | See frames | none | yes | no |
-| `export` | Make the video file | Export Videos | no | yes |
+| `export` | Make the video file | Agent Exports | no | yes |
 | `list_settings` | What settings there are | none | yes | no |
 | `set_setting` | Change one setting | the setting's own level | no | yes |
 
@@ -176,14 +187,14 @@ sessions that both choose `r1` stay apart.
 
 In: `project?`, `query?` (name, text or component), `from_frame?`, `to_frame?`, `track?`, `kind?`
 (clip, track, asset, component), `changed_by_others?`, `response_format?` (`concise` or `detailed`),
-`cursor?`. With no filter it gives the overview: size, frame rate, length, tracks, counts and the
-first clips. Out: `read_id`, `items`, `more?`.
+`cursor?`, `read_id?` (the last one the agent got, to continue from). With no filter it gives the
+overview: size, frame rate, length, tracks, counts and the first clips. Out: `read_id`, `items`, `more?`.
 
 ```json
-{ "query": "title", "response_format": "detailed" }
+{ "query": "title", "response_format": "detailed", "read_id": "rd_4c1d0e7fa2b39586_02be" }
 ```
 ```json
-{ "read_id": "rd_7f3a91c2",
+{ "read_id": "rd_4c1d0e7fa2b39586_91c2",
   "items": [{ "id": "title", "name": "Title", "where": "Title, 0:00–0:03, Text track",
     "from_frame": 0, "to_frame": 89, "component": "Text", "source": "built-in",
     "props": { "text": "Hello", "size": { "keys": [
@@ -192,7 +203,9 @@ first clips. Out: `read_id`, `items`, `more?`.
 
 `detailed` gives every key with its value and **how it moves to the next one**, the component's source
 file, and the props that can be edited. `changed_by_others: true` gives exactly what someone else
-changed and this agent hasn't seen: the one call to make after a conflict.
+changed and this agent hasn't seen, removed items, tracks, project settings and assets included. It is
+the call to make after a conflict, and takes several pages when much changed. A value too long for one
+answer is paged on its own, so every value can be seen.
 
 On the command line, `kinetic inspect` already gives the whole project. It has no filters; a filtered
 form is **not planned** until a trial needs one.
@@ -220,11 +233,11 @@ line gets `kinetic learn`.
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
 Out: the shared `ChangeResult`.
 
-- `read_id`: from the agent's latest `find`. An edit gives no new one.
+- `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
 
 ```json
-{ "read_id": "rd_7f3a91c2", "request_id": "bigger-title", "label": "Make the title bigger",
+{ "read_id": "rd_4c1d0e7fa2b39586_91c2", "request_id": "bigger-title", "label": "Make the title bigger",
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
@@ -289,7 +302,9 @@ In: `project?`, `out_file` (relative to the project folder), `overwrite?`. Out: 
 
 - **It writes only names that end in `.mp4`,** and **never a file the project uses**, even with
   `overwrite`. A video in the project can be an asset, so this is checked against the resolved files.
-- Any other existing file is refused unless `overwrite` is true.
+- **Another existing file** is replaced only with `overwrite`, and only if this server made it and nobody
+  changed it since. Otherwise the refusal suggests a free name. After a restart the server has made
+  nothing yet.
 - Outside the project folder it also needs Files Outside the Project.
 
 ### Resources and prompts
@@ -309,34 +324,49 @@ The cost: an agent can replace an older value it never looked at. Undo takes it 
 
 ### Why the agent passes `read_id`
 
-The server adds reads up by itself. The agent passes only the newest id it has. Without any id, the
-server would have to guess what an agent knew when it wrote an edit, and it would guess wrong
-unnoticed when a `find` and an `edit` are sent together, when two subagents share the server, or after
-a restart. With one, every mistake is safe: an old id can only cause an extra refusal, and a missing or
-unknown one is refused with what to call. That makes it the version an unfamiliar agent can't get
-dangerously wrong.
+An id stands for one chain of reads: what this `find` showed, plus everything the id it continued from
+stood for. The agent passes its own newest id to `find` and to `edit`, and the server adds the reads
+up. Without ids it would have to guess what an agent knew when it wrote an edit.
+
+**While the server runs, a wrong id costs a call, not a change.** An edit without an id, or with an
+unknown one, is refused with what to call. An older id, or a `find` without one, only leaves more
+unseen. The cost is one optional argument, and an occasional extra refusal after finds sent in
+parallel, because each continues from the same id and neither covers the other.
+
+**What it doesn't protect:**
+
+- **After a restart,** the server has forgotten the chain. The id therefore names the last project
+  state in which nothing was unseen for it, which the server keeps as a revision. A `find` with the old
+  id starts from that state: everything changed since is unseen, the agent's own edits included, until
+  shown. **If the id is left out, or the revision is gone** (the newest 32 are kept), the agent can
+  replace a change it last saw the old value of. When the revision is gone, the answer says to read
+  again what the agent plans to change.
+- **An id passed from one agent to another** counts as if the second had seen it all.
+- **Subagents of one server can replace each other's work,** because the server's own edits count as
+  known. The instructions say to give each its own clips and its own chain.
 
 ### How reads add up
 
-The server keeps one record per project, in memory: what others changed that this agent hasn't seen.
+The server keeps one record per project, in memory: what others changed since its first `find`, and
+which of it each id has been shown. This record replaces the request ledger's check for edits through
+the server; the request id only groups History. So there are never two answers.
 
 | Case | What happens |
 |---|---|
-| Several finds | They add up. Each clears only the values it showed |
-| Several requests in one server | They share the record. A new request needs no new `find` |
-| Pages of one find | All share one id and show the project as it was at the first page. Only pages delivered count |
-| Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short wasn't shown |
-| Edits by this server | Known to the agent. An edit's answer needs no reading back |
-| A change put back | Still unseen until shown, as today |
-| An older `read_id` | Finds made after it don't count |
+| A `find` with an id | The new id covers that chain and what this `find` showed |
+| A `find` without one | Its id covers only what it showed. All else that others changed since the server's first `find` is unseen |
+| Several requests | An id stays good. A new request needs no new `find` |
+| Pages of one `find` | One snapshot of the project. Each page has its own id, continuing the last page's, so an edit sent with page 2 doesn't count page 2 |
+| Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short or paged counts once its last part is shown |
+| Edits by this server | Known to every chain |
+| A change put back, or an Undo by the user | Unseen until shown |
 | `look`, `check`, `learn`, a dry run, a refusal | Never count as reading. Sending a refused edit again is refused again |
-| An edit before any `find`, or after a restart | Refused `conflict.baseUnknown`: call `find` |
-| Undo by the user | Someone else's change, so it must be seen first |
+| A save between the check and the write | Compared again under the write lock, from the last state the server knew, with what was already unseen |
 
 **Values that aren't simple:**
 
-- **Order and place:** a track's order is seen when a `find` lists the whole track; a clip's place when
-  the clip is listed.
+- **Order and place:** a track's order is seen when one `find`, or the chained pages of one, lists the
+  whole track; a clip's place when the clip is listed.
 - **A clip someone moved:** edits inside it follow the move, as today, until a `find` shows its new
   timing. Moving, trimming or splitting it is refused.
 - **More than 256 changed values:** today that counts as the whole project. The server's record has no
@@ -344,13 +374,10 @@ The server keeps one record per project, in memory: what others changed that thi
 - **A project replaced by something Kinetic can't compare:** every edit is refused until the next
   `find`, which starts the record again and says that everything read before is out of date.
 - **A changed frame rate:** refuses every edit that holds frames until a `find` shows the new rate.
-  Every `find` shows it. Clip timings it rewrote stay unseen until shown.
+  Every `find` shows it. Clip timings it rewrote stay unseen until shown, which on a big project takes
+  several pages of `changed_by_others`.
 - **Edits that touch many clips** (closing a gap, changing the frame rate): refused if any one of those
-  clips has an unseen change it would replace. `changed_by_others` shows them all in one call.
-
-**Subagents** that share a server count as one agent. If one saw your change and the other didn't, the
-second is protected only while it passes an id from before the first one's read. Two of them can also
-replace each other's work. The instructions say to give each its own clips, and to call `find` first.
+  clips has an unseen change it would replace. `changed_by_others` shows them, in pages if needed.
 
 ### On the command line (#399, #402)
 
@@ -362,7 +389,7 @@ replace each other's work. The instructions say to give each its own clips, and 
   a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
   equals `refusedAt`, so it goes on and is refused again.
 - A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
-  one**. It is closed for agents that pass the new id and for everything through the server.
+  one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart, as above.
 
 ### Parallel calls (#398)
 
@@ -393,8 +420,7 @@ Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
 | The choice can't be read | Refused `agentAccess.unreadable` |
 
 - **Files Outside the Project** (`kinetic.agents.outsideFiles`, Ask First) is a new category, built with
-  `export`. It also covers `kinetic export --as`, so an agent that exports elsewhere that way today is
-  refused until you allow it.
+  `export`. It also covers `kinetic export --as` (item 9 to confirm).
 - **The wording in Settings changes when forms exist.** Today each row says Ask First "stops the agent
   and tells it to ask you first". It will say your AI app asks you, or the agent is stopped if it can't.
 - **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
@@ -422,7 +448,7 @@ The same functions as `kinetic settings`, generated from the registry.
   scope, type and range, value, default, and the agent's access. Blocked ones are neither listed nor
   readable; a line says how many are hidden.
 - `set_setting`: in `setting_id`, and `value` or `reset: true`; for a project setting also `read_id` and
-  `request_id`, because that is an edit, and it follows Edit Projects too.
+  `request_id`, because that is an edit, and it follows Agent Edits too.
 
 ```json
 { "setting_id": "kinetic.editing.timeFormat", "value": "frames" }
@@ -439,11 +465,11 @@ built-in zones. Your own sets need a confined reader of your user folder: **open
 
 ## 7. Technique folders (#350)
 
-- **Where v1 looks:** folders that ship with Kinetic, and `techniques/` in the project. Nothing is
-  downloaded.
+- **Where v1 looks:** `techniques/` in the project, for folders you add. **None come with the first
+  release.** Nothing is downloaded.
 - **What it reads:** a folder with a `SKILL.md` file, laid out as
   [Agent Skills](https://agentskills.io/specification) are. **This is provisional and can change after
-  T3**; until then no folder ships, and the guide says so.
+  T3**, and the guide says so.
 - **What it does:** `learn` lists name and summary, then gives one file at a time as text.
 - **Reading never grants running.** Scripts are text. A folder's example changes nothing until the agent
   makes an ordinary `edit`. Its component code runs only once it is in the project, in the same sandbox
@@ -607,7 +633,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Settings tools (#104) | §5 |
 | Feedback (#74) | §8, next release |
 | Safe-zone core (#88) | §6 |
-| Read ids (#399) | §3. **Stays possible** for a bare revision on the command line |
+| Read ids (#399) | §3. **Stays possible** for a bare revision on the command line, and through the server after a restart without a usable id |
 | Parallel calls (#398) | §3 |
 
 ## Sources
