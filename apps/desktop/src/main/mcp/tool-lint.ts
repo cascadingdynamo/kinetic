@@ -6,6 +6,7 @@
 import { measuresTimeInSeconds, namesUnit, UNIT_WORDS } from "@kinetic/engine";
 import { z } from "zod";
 import { AGENT_ACCESS_CATEGORIES } from "../../shared/agent-access.js";
+import { MAX_DESCRIPTION, MAX_EXAMPLE } from "./budgets.js";
 import { SET_SETTING, type Tool } from "./tool.js";
 
 const KINETIC = "kinetic";
@@ -36,9 +37,6 @@ interface Node {
   enum?: unknown[];
   const?: unknown;
 }
-
-/** An example longer than this would crowd out the refusal it is shown in. */
-const MAX_EXAMPLE = 1500;
 
 /** What says which values a node takes; one with none of them takes anything. */
 const TYPED = ["type", "anyOf", "oneOf", "allOf", "enum", "const", "$ref"] as const;
@@ -236,6 +234,10 @@ export function lintTool(tool: Tool): string[] {
   if (blank(tool.description))
     out.push(
       "description is empty: say what it does and when to use it, for an agent that must choose",
+    );
+  else if (tool.description.length > MAX_DESCRIPTION)
+    out.push(
+      `description is too long: at most ${MAX_DESCRIPTION} characters, since every conversation carries it`,
     );
   out.push(...accessProblems(tool));
   if (!Array.isArray(tool.evals) || tool.evals.length === 0)

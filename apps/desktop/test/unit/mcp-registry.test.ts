@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
+import { MAX_DESCRIPTION } from "../../src/main/mcp/budgets.js";
 import { listTools, registerTool, toolProblems } from "../../src/main/mcp/registry.js";
 import { defineTool, type Tool } from "../../src/main/mcp/tool.js";
 
@@ -72,6 +73,13 @@ describe("guard 1: coverage", () => {
   it.each(["purpose", "resource", "description"])("refuses a tool without a %s", (key) => {
     expect(problems({ [key]: " " })).toContain(`${key} is empty`);
     expect(problems({ [key]: undefined })).toContain(`${key} is empty`);
+  });
+
+  it("refuses a description longer than an agent should carry in every conversation", () => {
+    expect(problems({ description: "d".repeat(MAX_DESCRIPTION) })).toBe("");
+    expect(problems({ description: "d".repeat(MAX_DESCRIPTION + 1) })).toContain(
+      `description is too long: at most ${MAX_DESCRIPTION} characters`,
+    );
   });
 
   it("refuses a category Kinetic doesn't have, and names those it has", () => {
@@ -359,6 +367,11 @@ describe("guard 1: an eval task", () => {
     const task = await load("whole", [PROJECT, REQUEST, CHECK].join());
     expect(await task.check({ projectDir: dir, answer: "Beat" })).toEqual([]);
     expect(await task.check({ projectDir: dir, answer: "None" })).toEqual(["no Beat"]);
+  });
+
+  it("may make its project in a folder it is given", async () => {
+    const { project } = await load("made", ["project: (dir: string) => {}", REQUEST, CHECK].join());
+    expect(project).toBeTypeOf("function");
   });
 
   it("is refused when it isn't there or names no project, request or check", async () => {

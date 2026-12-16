@@ -138,9 +138,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Risk:** Medium. It only reads, but every other tool relies on its answers and ids.
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, and a 500-clip fixture builder in `apps/desktop/test/helpers/`. Test: `mcp-find.test.ts`; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
+**Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, `items.ts`, `pages.ts` and `budgets.ts` beside its folder, the eval task, and the 500-clip project in `evals/mcp/many-clips.ts`, which the tests use too. Test: `mcp-find.test.ts`; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
 
-**Interfaces:** Produces `resolveItem(doc, text)`: one item, or a refusal listing the matches. Each page gives its own `read_id` (`rd_<revision>_<hex>`) and the list of values it showed in full, for Task 9.
+**Interfaces:** Produces `resolveItem(items, text, field)`: one item, or a refusal listing the matches (`itemsOf(project, components)` gives the items). `findPage` gives each page with its own `read_id` (`rd_<revision>_<hex>`), the read it continues and the list of values it showed in full, for Task 9. `changed_by_others` comes with Task 9's record.
 
 - [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; **one id per page, one snapshot:** the pages of a long answer together give every item once, each with an id that continues the last page's, also when the project changes between pages; a value too long for the budget is paged on its own for a single item, and its parts together give the whole value; a cut answer says how many are missing and which argument narrows it; a value cut short isn't in the list of values shown; **a tool description over 4,000 characters is refused when the tool registers,** by the tool lint, from the same constant the budgets use; `detailed` gives each key's value and easing, the component's source and its editable props.
 - [ ] **Step 2: Failing contract tests (guards 3 and 5),** for every registered tool: the default call on 500 clips stays in budget, and every refusal passes `refusalLint`.

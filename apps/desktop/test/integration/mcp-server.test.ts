@@ -32,6 +32,7 @@ describe("kinetic mcp", () => {
       "edit",
       "end_late",
       "export",
+      "find",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({
       inputSchema: {
@@ -57,6 +58,33 @@ describe("kinetic mcp", () => {
     });
     expect(await old.end()).toBe(0);
     expect(await current.end()).toBe(0);
+  });
+
+  it("finds a clip with its values, its component's file and what can be set", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const found = await server.call("find", { item: "c1", response_format: "detailed" });
+    expect(found.result?.structuredContent, textOf(found)).toMatchObject({
+      counts: { tracks: 1, clips: 1, assets: 0 },
+      items: [
+        {
+          kind: "clip",
+          id: "c1",
+          from_frame: 0,
+          to_frame: 29,
+          source: "components/Badge.ts",
+          editable_props: expect.arrayContaining(["size", "color"]),
+          props: { size: 300, color: "#ff5577" },
+        },
+      ],
+    });
+    // a component that doesn't build hides nothing else
+    writeFileSync(join(place.project, "components", "Badge.ts"), "export default {");
+    const broken = await server.call("find");
+    expect(broken.result?.structuredContent, textOf(broken)).toMatchObject({
+      note: expect.stringContaining("components don't load"),
+      items: [{ kind: "track" }, { kind: "clip", id: "c1" }],
+    });
   });
 
   it("refuses bad arguments in Kinetic's words, and hides an error's text", async () => {

@@ -11,6 +11,7 @@ import {
   AGENT_ACCESS_CATEGORIES,
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
+import { MAX_REFUSAL } from "./budgets.js";
 import { type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
 
 /** What the server gives each call. */
@@ -30,8 +31,6 @@ export interface ToolAnswer {
   [key: string]: unknown;
 }
 
-/** Claude Code cuts an error's text above about 11,000 characters. */
-const MAX_TEXT = 8000;
 const MAX_LISTED = 20;
 
 const cut = (text: string, max: number) =>
@@ -140,7 +139,7 @@ export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): st
       .map((v) => `\n- ${cut(JSON.stringify(v) ?? "", 500)}`);
     let added = `\n${title}:`;
     let n = 0;
-    const room = MAX_TEXT - text.length - more(values.length).length - 1;
+    const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
     if (added.length > room) return;
     while (n < lines.length && added.length + (lines[n] as string).length <= room)
       added += lines[n++];
