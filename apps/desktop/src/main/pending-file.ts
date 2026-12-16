@@ -289,7 +289,7 @@ export class PendingLock {
     public record: PendingRecord,
     /** True once the pending file holds this episode's changes. */
     public written: boolean,
-    onFree: (bytes: Buffer) => Promise<boolean>,
+    onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     onLong: () => void,
   ) {
     this.watch = new LockWatch(file, io, onFree, onLong);
@@ -342,7 +342,7 @@ export async function whenLockChecksDone(): Promise<void> {
 
 /**
  * Tries to read a locked file now and then (`LOCK_RETRY_MS`) until it reads; then `onFree` gets
- * its bytes. `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
+ * its bytes (undefined: there is no file). `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
  * watch began. Timers never keep the process alive; `stop` ends the watch (the app quits).
  */
 export class LockWatch {
@@ -354,7 +354,7 @@ export class LockWatch {
   constructor(
     private readonly file: string,
     private readonly io: FileIo,
-    private readonly onFree: (bytes: Buffer) => Promise<boolean>,
+    private readonly onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     private readonly onLong: () => void,
   ) {
     this.longTimer = setTimeout(() => {
@@ -388,12 +388,14 @@ export class LockWatch {
 
   private async tryOnce(): Promise<void> {
     if (this.stopped) return;
-    let bytes: Buffer;
+    let bytes: Buffer | undefined;
     try {
       bytes = await this.io.readFile(this.file);
-    } catch {
-      this.schedule();
-      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.schedule();
+        return;
+      }
     }
     if (this.stopped) return;
     let done = false;

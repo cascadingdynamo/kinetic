@@ -4,7 +4,7 @@ Kinetic is edited by people and by AI agents. Every choice about what agents see
 
 Agent independence: the user gives the creative direction, Kinetic holds the technical knowledge. An agent should never have to ask the user a fact Kinetic knows (which clips there are, which frame is free, what a field's unit is): such questions are friction, and every refusal, result and description here exists to answer them. Questions of taste ("which colour?") and explicit "ask" gates are not friction; they stay with the user.
 
-The shapes below are shared by every agent-facing surface: `kinetic apply` now, the extension API and MCP later. Change them here, once.
+The shapes below are shared by every agent-facing surface: `kinetic apply` and `kinetic settings` now, the extension API and MCP later. Change them here, once.
 
 ## The shapes
 
@@ -30,6 +30,10 @@ You, the user and other agents can change one project at the same time. For each
 2. Make every edit of the request with `kinetic apply <dir> <batch.json> --as <name> --request <id>`, one after another, not at once. After every read, not only the first, give its `--base <revision>` until a step has been written, then leave it out. One id for the whole request: the user sees it as one row in the History and undoes it whole.
 3. On `conflict.changedSince` or `conflict.baseUnknown`, nothing was written. Read the project again, decide again with what is there now, and give the revision you read as `--base`. Never put back a value only to get your write through.
 4. Only a read gives a base. A result has a `revision` only when nobody else changed anything since your read; when it is null and a warning names others' changes, read the project again before you give a `--base`.
+
+## Settings
+
+An agent reads and changes Kinetic's settings with `kinetic settings` ([CLI reference](../generated/cli.md#settings)), and through the same module with the MCP tools, later. Each setting's own level decides and no option of these turns it off (`kinetic apply` with a `setProjectPref` operation doesn't check it yet): `allowed` is read and written, `ask` is read and only the user changes it (the refusal names the row in Settings), `blocked` is only named. A refusal here always has a `fix`. How it stays safe beside the open app: [settings.md](settings.md#agents-and-the-command-line).
 
 ## Units
 

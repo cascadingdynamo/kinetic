@@ -212,7 +212,7 @@ export class StateStore {
         this.io,
         record,
         pending.kind === "apply",
-        (bytes) => this.writes.run(() => this.lockFreed(bytes)),
+        async (bytes) => bytes !== undefined && this.writes.run(() => this.lockFreed(bytes)),
         () => this.onLateNotice?.(lockedNotice(this.path)),
       );
       return undefined;

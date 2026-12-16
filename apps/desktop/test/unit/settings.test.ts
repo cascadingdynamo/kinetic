@@ -892,7 +892,8 @@ describe("a settings file that can't be read", () => {
     chmodSync(path, 0o000);
   };
   afterEach(() => {
-    for (const f of readdirSync(dir)) chmodSync(join(dir, f), 0o644);
+    // 755: the write lock's folder (.kinetic) has to open to be removed
+    for (const f of readdirSync(dir)) chmodSync(join(dir, f), 0o755);
     chmodSync(dir, 0o755);
   });
 

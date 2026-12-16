@@ -6,7 +6,8 @@
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
@@ -27,6 +28,7 @@ import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import { agentAccess } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
 import {
@@ -45,7 +47,9 @@ import {
   parseArgs,
   usageText,
 } from "./cli-commands.js";
+import { runSettings } from "./cli-settings.js";
 import { userPath } from "./launch-args.js";
+import { listLocales, localesDirFor } from "./locales.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, revisionOf } from "./revisions.js";
@@ -505,6 +509,22 @@ class Cli {
     return EXIT.ok;
   }
 
+  async settings(pos: Record<string, string>, o: Options): Promise<number> {
+    if (typeof o.as === "string" && agentBy(o.as) === null)
+      throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
+    // the languages this build has, as the app reads them
+    const locales = await listLocales(localesDirFor(dirname(fileURLToPath(import.meta.url)), {}));
+    const r = await runSettings(pos, {
+      userDataDir: app.getPath("userData"),
+      settings: coreSettings(locales),
+      ...(typeof o.project === "string" ? { projectDir: userPath(o.project) } : {}),
+      ...(typeof o.as === "string" ? { agent: o.as } : {}),
+    });
+    if (o.json) await out(JSON.stringify({ ok: r.ok, problems: [], clipErrors: [], ...r.json }));
+    else await (r.ok ? out : err)(r.text);
+    return r.ok ? EXIT.ok : EXIT.problems;
+  }
+
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
     const base = { ok: true, problems: [], clipErrors: [] };
     switch (pos.action) {
@@ -607,6 +627,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.export(pos, o);
       case "apply":
         return await cli.apply(pos, o);
+      case "settings":
+        return await cli.settings(pos, o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {

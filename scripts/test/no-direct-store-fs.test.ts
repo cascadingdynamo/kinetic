@@ -4,7 +4,7 @@
  * (`KINETIC_SLOW_IO`) delays each one. A direct `fs`/`fsp` call in a store is a step neither sees.
  * Allowed: the seam's own real steps (`REAL_IO` and the writes it is built on), `syncFolder` (a
  * folder flush, best effort) and the synchronous end-of-session writes (`writeJsonSync`, with its
- * `SyncIo`; project-local's `ensureFolderSync` and `kindOfSync`).
+ * `SyncIo`, and `readSync`; local-folder's `ensureFolderSync` and `kindOfSync`).
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -121,10 +121,10 @@ describe("the settings stores", () => {
     ]);
   });
 
-  it("mutation: project-local's old direct lstat is found", () => {
-    const s = readFileSync(join(ROOT, "apps/desktop/src/main/project-local.ts"), "utf8");
+  it("mutation: kindOf's old direct lstat is found", () => {
+    const s = readFileSync(join(ROOT, "apps/desktop/src/main/local-folder.ts"), "utf8");
     const planted = `import * as fsp from "node:fs/promises";\n${s.replace("ioOf(io).lstat(path)", "fsp.lstat(path)")}`;
-    expect(scanStoreFs(planted, STORE_FS_ALLOWED["project-local"] ?? [])).toEqual([
+    expect(scanStoreFs(planted, STORE_FS_ALLOWED["local-folder"] ?? [])).toEqual([
       expect.objectContaining({ call: "fsp.lstat", fn: "kindOf" }),
     ]);
   });
