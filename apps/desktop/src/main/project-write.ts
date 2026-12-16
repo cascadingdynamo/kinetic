@@ -151,6 +151,8 @@ export interface OutsideChange {
   /** The agent that noted it wrote these bytes (`kinetic apply`, agent-write.ts), and its label. */
   by?: `agent:${string}`;
   label?: string;
+  /** The agent's request it belongs to (`kinetic apply --request`), from the same note. */
+  request?: string;
 }
 
 /** The document in `bytes` as the page has it (an older file upgraded in memory), or null when
