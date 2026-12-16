@@ -1,6 +1,6 @@
 /**
  * smoke.sh's verdict on a fake launcher that prints a smoke line, as the packaged app does under
- * KINETIC_SMOKE=1. A stub xvfb-run (first on PATH) just runs its command. Linux only, needs jq.
+ * KINETIC_SMOKE=1. A stub xvfb-run (first on PATH) just runs its command. Linux and macOS, needs jq.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const root = join(import.meta.dirname, "../..");
 const smoke = join(root, "scripts/package/smoke.sh");
 const hasJq = spawnSync("jq", ["--version"]).status === 0;
 
-const enabled = process.platform === "linux" && hasJq;
+const enabled = (process.platform === "linux" || process.platform === "darwin") && hasJq;
 // Made only where the tests run: a skipped file never runs its afterAll, so a folder made at load
 // time stayed behind on Windows and on Linux without jq (the temp guard caught it).
 const dir = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-test-")) : "";
@@ -23,7 +23,9 @@ afterAll(() => {
 const script = (name: string, body: string) => {
   const p = join(dir, name);
   if (!enabled) return p;
-  writeFileSync(p, `#!/usr/bin/env bash\n${body}`);
+  // $PROFILE: the app's profile folder, which smoke.sh moves in its own way on each system
+  const profile = process.platform === "darwin" ? "$KINETIC_USER_DATA" : "$XDG_CONFIG_HOME/Kinetic";
+  writeFileSync(p, `#!/usr/bin/env bash\nPROFILE="${profile}"\n${body}`);
   chmodSync(p, 0o755);
   return p;
 };
@@ -35,12 +37,12 @@ script(
     window opened (#120). */
 const launcher = script(
   "fake-kinetic",
-  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic","settingsWindow":"opened"}\\n\' "$XDG_CONFIG_HOME"\n',
+  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"opened"}\\n\' "$PROFILE"\n',
 );
 /** Starts and reports ok, but says Settings' window did not open. */
 const noSettings = script(
   "fake-kinetic-no-settings",
-  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic","settingsWindow":"not drawn"}\\n\' "$XDG_CONFIG_HOME"\n',
+  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"not drawn"}\\n\' "$PROFILE"\n',
 );
 
 /**
@@ -49,7 +51,7 @@ const noSettings = script(
  */
 const crashing = script(
   "fake-kinetic-crash",
-  `d="$XDG_CONFIG_HOME/Kinetic"
+  `d="$PROFILE"
 if [ "$1" != export ]; then
   printf '{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"opened"}\\n' "$d"
   exit 0
@@ -73,7 +75,7 @@ const shipping = (name: string, languages: string[], read: boolean) =>
   script(
     name,
     `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
-d="$XDG_CONFIG_HOME/Kinetic"
+d="$PROFILE"
 lang="$(jq -r '.values["kinetic.appearance.language"] // "en"' "$d/settings.json" 2>/dev/null || echo en)"
 keys="\${KINETIC_SMOKE_KEYS:-[]}"
 if [ "${read}" = true ] && [ "$lang" != en ]; then
@@ -133,6 +135,20 @@ describe.runIf(enabled)("smoke.sh", () => {
     const r = runSmoke("true", {}, noSettings);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("Settings' window did not open: not drawn");
+  });
+
+  it.runIf(process.platform === "darwin")("ends an app that hangs on a Mac, and says so", () => {
+    // smoke.sh's own alarm, with its 120 s shortened to 1 by a perl in front of the real one
+    const bin = mkdtempSync(join(dir, "perl-"));
+    writeFileSync(
+      join(bin, "perl"),
+      '#!/bin/bash\n[ "$3" = 120 ] || exit 9\nexec /usr/bin/perl "$1" "$2" 1 "${@:4}"\n',
+      { mode: 0o755 },
+    );
+    const hang = script("fake-kinetic-hang", "exec sleep 30\n");
+    const r = runSmoke("true", { PATH: `${bin}:${process.env.PATH}` }, hang);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("the app did not exit within 120 s");
   });
 
   it("prints no hint when none is given", () => {

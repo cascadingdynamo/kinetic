@@ -23,6 +23,7 @@ import {
   pidAlive,
   writeVideo,
 } from "../../src/main/export-partial.js";
+import { OTHER_PID } from "./helpers/other-pid.js";
 
 let dir: string;
 let out: string;
@@ -213,7 +214,7 @@ describe("claimPartial, a long output name (#257)", () => {
 describe("claimPartial, two exports judging one leftover at once", () => {
   it("never removes the file another export made after this one judged the old one left over", async () => {
     // A and B both judged the killed export's file "stale"; A removed it and made its own first
-    for (const aFile of [mark(4242), ""]) {
+    for (const aFile of [mark(OTHER_PID), ""]) {
       writeFileSync(partial, mark(999_999));
       await expect(
         claimPartial(out, {
@@ -237,7 +238,7 @@ describe("claimPartial, two exports judging one leftover at once", () => {
         alive: dead,
         rename: async (from, to) => {
           rmSync(partial);
-          writeFileSync(partial, mark(4242), { flag: "wx" }); // A's file, moved aside below
+          writeFileSync(partial, mark(OTHER_PID), { flag: "wx" }); // A's file, moved aside below
           await rename(from, to);
           writeFileSync(partial, mark(4343), { flag: "wx" }); // C's file
         },
@@ -268,12 +269,12 @@ describe("claimPartial, two exports judging one leftover at once", () => {
           await rename(from, to);
           if (!made) {
             made = true;
-            writeFileSync(partial, mark(4242), { flag: "wx" });
+            writeFileSync(partial, mark(OTHER_PID), { flag: "wx" });
           }
         },
       }),
     ).rejects.toThrow(runningMsg());
-    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
   });
 
   it("stops as running when the leftover can't be moved (Windows: another process has it open)", async () => {
@@ -390,14 +391,14 @@ describe("claimPartial, the moved-aside file", () => {
         alive: onlyLeftoverDead,
         beforeTakeAside: async () => {
           rmSync(partial);
-          writeFileSync(partial, mark(4242), { flag: "wx" });
+          writeFileSync(partial, mark(OTHER_PID), { flag: "wx" });
         },
         link: async () => {
           throw Object.assign(new Error("EPERM"), { code: "EPERM" });
         },
       }),
     ).rejects.toThrow(runningMsg());
-    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
     expect(files()).toEqual(["video.mp4.partial"]);
   });
 
@@ -417,7 +418,7 @@ describe("claimPartial, the moved-aside file", () => {
     const goneAside = `${partial}.999999-0011223344ff.stale`;
     const liveAside = `${partial}.4242-0011223344ff.stale`;
     writeFileSync(goneAside, mark(999_999));
-    writeFileSync(liveAside, mark(4242));
+    writeFileSync(liveAside, mark(OTHER_PID));
     const c = await claimPartial(out, { alive: onlyLeftoverDead });
     claims.push(c);
     expect(files()).toEqual(["video.mp4.partial", "video.mp4.partial.4242-0011223344ff.stale"]);
@@ -479,7 +480,7 @@ describe("finishing or discarding the claimed file", () => {
   /** The user deleted our .partial and another export made its own at that name. */
   function replaceWithOthers() {
     rmSync(partial);
-    writeFileSync(partial, mark(4242), { flag: "wx" });
+    writeFileSync(partial, mark(OTHER_PID), { flag: "wx" });
   }
 
   it("finish writes <out> from our file and leaves nothing else", async () => {
@@ -500,7 +501,7 @@ describe("finishing or discarding the claimed file", () => {
     const c = await claim();
     replaceWithOthers();
     await c.discard();
-    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
     expect(files()).toEqual(["video.mp4.partial"]);
   });
 
@@ -512,7 +513,7 @@ describe("finishing or discarding the claimed file", () => {
       `cannot write ${out}: ${partial} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
     );
     await c.discard();
-    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
     expect(files()).toEqual(["video.mp4.partial"]);
   });
 

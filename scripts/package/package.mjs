@@ -4,7 +4,7 @@
 // (default: Linux and Windows; on a Mac, the Mac app only, as it can be built nowhere
 // else). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
 // a build is <next>-<N> (N = --run, 0 by default; the dry run passes the GitHub run number), a
-// release (--release, only the release workflow's package job) is the plain next version.
+// release (--release, only the jobs version.mjs's releaseJobProblem names) is the plain next version.
 // --version is checked against that rule, never trusted. After building, each package's version
 // is checked again (verify.mjs versionProblems).
 // Windows needs wine on PATH (electron-builder runs the NSIS uninstaller generator under it).
@@ -184,8 +184,7 @@ async function main() {
   const cleared = await clearOutput(output, { targets });
   if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
   for (const target of targets) await build(target, version);
-  // shortcut: the Mac app is not version-checked (verify.mjs knows only the release packages),
-  // add it to verify.mjs's PACKAGES when the release builds it
+  // verify.mjs knows only the Linux and Windows packages; smoke-mac.sh checks the Mac app's version
   const checked = targets.filter((t) => t !== "mac");
   const problems = await versionProblems(output, { kind, next, latest }, checked);
   if (problems.length > 0) {
