@@ -7,6 +7,7 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   DRAW_TIME_FIELDS,
+  EASING_NAMES,
   type PropDef,
 } from "@kinetic/engine";
 import {
@@ -99,8 +100,9 @@ export function operationLines(op: Operation<unknown>): string[] {
 /** What every operation keeps to. */
 export const OPERATION_RULES: readonly string[] = [
   "- Time is in whole frames (0 or more) at the project's `fps`, never seconds: frame 90 at 30 fps is 3 s. A clip covers `from` to `from + duration - 1`.",
-  "- Ids are shared by clips, tracks, assets, modifiers and keys: each is used once in a project. An operation that adds something without an id makes one up.",
-  "- A locked track's clips can't change (unlock it first with `setTrackMeta`).",
+  "- Clips, tracks, assets and modifiers share their ids: a new one can't take one that is used. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.",
+  "- A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.",
+  `- An easing is a name (${EASING_NAMES.map((n) => `\`${n}\``).join(", ")}) or { "cubicBezier": [x1, y1, x2, y2] }.`,
   '- Asset paths are relative to the project folder, with "/" between folders.',
   "- The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.",
   "- A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.",

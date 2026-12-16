@@ -366,8 +366,8 @@ describe("a refusal's text", () => {
   it("drops a stack, and the conflict rule's words for the command line", () => {
     const stack = "Bad.\n    at run (/x/run.ts:1:2)\n    at go (/x/go.ts:3:4)";
     expect(refusalText(edit, { code: "a.b", message: stack })).not.toMatch(/run\.ts|go\.ts/);
-    const text = refusalText(edit, baseUnknownRefusal("abc", "def"));
-    expect(text).not.toMatch(/your base|def/);
+    const text = refusalText(edit, baseUnknownRefusal("abc"));
+    expect(text).not.toMatch(/your base/);
     expect(text).toContain("read_id");
   });
 });

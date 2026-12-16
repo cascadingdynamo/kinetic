@@ -47,7 +47,7 @@ export const addModifier: Operation<AddModifierPayload> = {
     fields: {
       clip: "The id of the clip.",
       modifier:
-        "The modifier as project.json holds it: type at least (see the modifiers reference), and props (default: {}).",
+        "The modifier as project.json holds it: type at least (learn `modifier:<name>` for its props), and props (default: {}).",
       index: "Its place in the clip's modifiers, from 0. Default: last.",
     },
     example: { clip: "box", modifier: { type: "Blur", props: { radius: 4 } } },

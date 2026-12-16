@@ -3,9 +3,8 @@
  * the test's own over the real powers (powers.ts); a form is answered by calling again with the
  * state it came with, as a client does. Over a real process: integration/mcp-approval.test.ts.
  */
-import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOperationContext, type OperationCall, type Refusal } from "@kinetic/project";
@@ -23,6 +22,7 @@ import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/r
 import { defineTool } from "../../src/main/mcp/tool.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const OK = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
 const COUNTS = /clip/;
@@ -32,7 +32,7 @@ let approvals: Approvals;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
 
 beforeEach(() => {
-  project = join(realpathSync(mkdtempSync(join(tmpdir(), "kinetic-mcp-approval-"))), "Moon Mail");
+  project = join(realTempDir("kinetic-mcp-approval-"), "Moon Mail");
   cpSync(OK, project, { recursive: true });
   values = { "kinetic.agents.editing": "ask", "kinetic.agents.exporting": "ask" };
   approvals = new Approvals();

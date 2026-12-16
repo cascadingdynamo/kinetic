@@ -26,7 +26,7 @@ Every recommendation here and every item in the list below it is accepted.
 
 | # | Question | Recommended, and its cost | Alternative, and what changes |
 |---|---|---|---|
-| D1 | How does it run? | As its own hidden program beside the app. It can't see what you have selected. **Windows may need a small extra program** that passes messages between the AI app and Kinetic. We test that first; if needed, it is one more file to build, ship and keep safe | Inside the open app: the agent could see your selection, but Kinetic must be open, and every system needs that message channel |
+| D1 | How does it run? | As its own hidden program beside the app. It can't see what you have selected. **On Windows a small script inside Kinetic** passes messages between the AI app and Kinetic: tested, and simpler than the extra program this decision allowed for | Inside the open app: the agent could see your selection, but Kinetic must be open, and every system needs that message channel |
 | D2 | How many tools? | Eight, each for a whole job. The agent looks up the details of an edit when it needs them | One for each kind of edit, 27 now: nothing to look up, but a long list in every conversation and more steps per change |
 | D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number. The agent hands it back when it edits or looks again. An edit without one is refused; a look without one can cost an extra refusal. A number Kinetic no longer knows means the agent must look again before it may replace anything. One gap stays: after a restart, if the number is left out. On the command line, the gap closes only for agents that use the number | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
 | D4 | What may an agent replace? | Anything except what someone else changed since the agent last saw it. It may replace an older value it never looked at; Undo takes that back | Only what it has looked at: safer for old values, but ordinary edits need an extra call |
@@ -110,10 +110,10 @@ Every recommendation here and every item in the list below it is accepted.
   a write without a base from the command's own first read (#405, merged).
 - Revisions and ledgers (`revisions.ts`, `agent-requests.ts`); the pure conflict rule
   (`packages/project/src/conflicts.ts`).
-- Access (#103, built on branch `feat/agent-access`, in review): the one gate `agentAccess(category,
+- Access (#103, built): the one gate `agentAccess(category,
   stored)`, the settings `kinetic.agents.editing` and `kinetic.agents.exporting`, and the codes
   `agentAccess.ask`, `.blocked` and `.unreadable`. Every access refusal has a `fix`.
-- Settings (#104, built on branch `feat/cli-settings`, in review, and merged into the access branch):
+- Settings (#104, built):
   `listSettings`, `getSetting`, `setSetting` and `resetSetting` in
   `apps/desktop/src/main/agent-settings.ts`, which `kinetic settings` runs on. They print nothing and
   take no command-line text, so the server can call them. Their refusals are `setting.unknown`,
@@ -140,25 +140,27 @@ Every recommendation here and every item in the list below it is accepted.
   otherwise the snapshot taken before the write is the way back.
 - **Standard output carries only the protocol.** Logs go to standard error and diagnostics.
 
-### Windows
+### Windows and Linux
 
-Nothing in Kinetic reads standard input today. Electron is a GUI program on Windows, and its
-maintainers [said in 2016](https://github.com/electron/electron/issues/4218) that only console
-programs get standard input there. Later reports agree, up to 2021. I found no test with our version
-(45), so this is **the first thing built** (T4): a packaged Windows app, piped input, one full
-exchange, then the client closes the input.
+Tested on the installed packages (T4, [record](../spikes/2026-12-16-mcp-windows-stdin.md)):
 
-If it fails, the fallback is a small console program, shipped with the Windows app, that the client
-starts. It starts Kinetic and passes messages over a named pipe only the same user can open. It holds
-no rules and adds no way to write. The costs: a second program to build, ship and test, unsigned like
-the installer; a local channel to secure; and two processes that must end together. Other systems
-don't use it. If neither works, Windows waits and the owner decides.
+- **Windows needs a go-between, but no second program.** Electron closes its own standard input there.
+  The client starts `Kinetic.exe` in Electron's Node mode (`ELECTRON_RUN_AS_NODE=1`) with a small script
+  from inside the app. The script starts Kinetic and passes bytes both ways over private pipes. It holds
+  no rules. In the tests no message was lost or changed, and both processes always ended together.
+- **What it costs:** one more process while the server runs, about 70 ms at the start, and Electron's
+  Node mode (its RunAsNode fuse) has to stay on. It is on in Kinetic today. Anyone who can set Kinetic's
+  environment can run scripts as `Kinetic.exe` while it is, so turning it off one day to harden the app
+  would mean shipping a console program instead.
+- **Linux needs no go-between.** But the MCP SDK's client passes on only a few variables, without
+  `DISPLAY`, and Kinetic then doesn't start. The setup block has to cover that.
 
 ### Which projects
 
 The folders in the command are the only ones the tools reach, after resolving links. At least one is
 required, because clients differ in which folder they start a server from. `kinetic mcp --config
-<folder>` prints the setup block with this install's path and **that project folder written out**.
+<folder>` prints the setup block with this install's path, the variables the client has to set and **that
+project folder written out**.
 `project` is optional in every tool while one project is reachable. MCP "roots" are deprecated and not
 used.
 
@@ -447,12 +449,21 @@ the server; the request id only groups History. So there are never two answers.
 ### On the command line (#399, #402)
 
 - `kinetic inspect`, and `kinetic apply` where it gives a revision to go on from, print
-  `<revision>-<6 hex>`. `--base` takes it.
-- An id the request doesn't know is a new read and starts it over, **even if that step is refused**,
-  which fixes #402. One it knows goes on with the request.
+  `<revision>-<15 hex>`: the first 11 digits are the time the read began, the last 4 are random.
+  `--base` takes it.
+- An id the request doesn't know, and that is newer than the request's last step, is a new read and
+  starts it over, **even if that step is refused**, which fixes #402. One it knows goes on with the
+  request. **An older one it doesn't know is refused** (`conflict.baseUnknown`): two reads before the
+  first step, then the unused one after the user undid the step, would else write over that undo.
+- The same refusal comes once after the computer's clock was set back, and for a ledger from before
+  read ids; the next read goes through. Known limit: a read from before the clock was set back passes
+  for new once the clock has caught up with it.
+- A refusal gives no revision: used as a base without a read, it would pass over changes the refusal
+  doesn't name.
 - `refusedAt` is used only for a bare revision, where it guesses that the project was read again. With
   a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
-  equals `refusedAt`, so it goes on and is refused again.
+  equals `refusedAt`, so it goes on and is refused again. It may come after a newer read the request
+  wasn't given, so frames of a clip others moved are refused, not moved along.
 - A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
   one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart with the id left out, as above.
 
@@ -635,7 +646,7 @@ questions asked. A fifth is held out and never used for tuning.
 | T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? | `edit`'s input |
 | T2 | Which picture size and layout can a model read? Is a picture kept beside structured data? | `look`'s output |
 | T3 | Does a technique folder help, and in which format? | #350's format |
-| T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? | D1 on Windows |
+| T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? **Done:** Windows through a go-between, Linux directly | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets | Result format |
 
 ## 13. Guards
@@ -729,9 +740,9 @@ Every open point above has an issue, so #210 and #350 are closed. #414 tracks th
 |---|---|
 | Tool shape (#210) | §2, §13 |
 | Techniques (#350) | §7, provisional format |
-| Agent permissions (#103) | §4. Two categories are built, in review; the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
+| Agent permissions (#103) | §4. Two categories are built; the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
 | Approvals as inline cards (#23) | **Not in v1:** a form in the AI client instead. §4 |
-| Settings tools (#104) | §5. The functions are built, in review; §5 lists what the server still needs |
+| Settings tools (#104) | §5. The functions are built; §5 lists what the server still needs |
 | Feedback (#74) | §8, next release |
 | Safe-zone core (#88) | §6 |
 | Read ids (#399) | §3. **Stays possible** for a bare revision on the command line, and through the server after a restart with the id left out |
@@ -756,7 +767,8 @@ Checked 2026-12-15:
 
 **Not confirmed:**
 
-- Whether Electron 45 on Windows gets piped input (T4).
+- Whether the Windows go-between works on a desktop Windows 10 or 11, with antivirus, on ARM, or from a
+  folder with spaces or non-ASCII letters. It was tested on Windows Server 2025 (T4).
 - Whether clients other than Claude's show forms. The server decides from what each call says, so this
   changes what users see, not what is safe.
 - How long Claude Code in a terminal waits for an answer. The limits above are for the web and chat.

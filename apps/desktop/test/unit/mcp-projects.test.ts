@@ -1,16 +1,6 @@
 /** Which folders the MCP server's tools reach, who the client is, and the setup block (`--config`). */
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import nodePath, { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/main/cli-commands.js";
@@ -22,13 +12,14 @@ import {
   setupBlock,
 } from "../../src/main/mcp/projects.js";
 import { AGENT_NAME } from "../../src/shared/change-by.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let base: string;
 let one: string;
 let two: string;
 let outside: string;
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-mcp-projects-")));
+  base = realTempDir("kinetic-mcp-projects-");
   [one, two, outside] = ["one", "two", "outside"].map((name) => {
     mkdirSync(join(base, name));
     return join(base, name);

@@ -139,7 +139,7 @@ export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): st
     // a stack, should one have got in
     .replace(/\n\s+at [\s\S]*/, "")
     // the conflict rule's advice for the command line
-    .replace(" Read the project again; use its revision as your base.", "");
+    .replace(" Read the project again; use that read as your base.", "");
   const own = refusal.fix !== undefined && !COMMAND_LINE.test(refusal.fix) ? refusal.fix : ANY_FIX;
   const field = fieldIn(tool, refusal);
   let text = [

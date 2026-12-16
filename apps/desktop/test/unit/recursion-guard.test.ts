@@ -105,7 +105,7 @@ const ALLOWED: Record<string, string> = {
     "a member path from a prop definition (the component table caps it at 8 levels)",
   "packages/engine/src/props.ts: checkWords":
     "a component's prop definitions, checked by checkPropDef",
-  "apps/desktop/src/shared/safe-zones/builtins.ts: deepFreeze": "built-in constants",
+  "packages/project/src/safe-zones/builtins.ts: deepFreeze": "built-in constants",
   "apps/desktop/src/ui/layout/validate.ts: walk": GATED(
     "a saved layout (settings and state: checkPlainJson, parseJsonText)",
   ),
