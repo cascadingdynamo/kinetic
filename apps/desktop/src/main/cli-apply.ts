@@ -37,6 +37,7 @@ import {
   type OperationCall,
   type OperationContext,
   type ProjectDoc,
+  prefCallOf,
   publicOperationTypes,
   type Refusal,
   schemaRefusal,
@@ -66,6 +67,7 @@ import {
   writeDocumentOf,
 } from "./project-write.js";
 import { keepRevision, newReadId, parseBase, readRevision, revisionOf } from "./revisions.js";
+import { prefRefusal } from "./setting-levels.js";
 import { projectPrefProblem } from "./settings.js";
 import {
   ProjectSnapshots,
@@ -233,7 +235,16 @@ export function readBatch(
     );
   if (data.length === 0)
     return whole("batch.empty", "The batch file has no calls: nothing to apply");
-  const list = data;
+  const read = readCalls(data, base);
+  return label && "calls" in read ? { label, ...read } : read;
+}
+
+/** The calls of `list`, or the refusal of the first that can't run (`readBatch`), which is at `base`
+    in what holds the list. */
+export function readCalls(
+  list: readonly unknown[],
+  base = "",
+): { calls: OperationCall[] } | { refusal: ApplyRefusal; total: number } {
   const pub = publicOperationTypes();
   const calls: OperationCall[] = [];
   for (const [index, item] of list.entries()) {
@@ -267,14 +278,14 @@ export function readBatch(
         ".type",
         {
           code: "operation.unknown",
-          message: `There is no operation "${type}". Use one of: ${pub.join(", ")} (docs/generated/operations.md)`,
+          message: `There is no operation "${type}". Use one of: ${pub.join(", ")}`,
         },
         BATCH_EXAMPLE()[0],
       );
     if (op.internal === true)
       return refuse(".type", {
         code: "operation.internal",
-        message: `"${type}" is internal to Kinetic (its own undo steps and outside edits): kinetic apply can't run it. Use the public operations: ${pub.join(", ")}`,
+        message: `"${type}" is internal to Kinetic (its own undo steps and outside edits): an agent can't run it. Use the public operations: ${pub.join(", ")}`,
       });
     if (!isObject(item.payload))
       return refuse(".payload", {
@@ -294,7 +305,7 @@ export function readBatch(
     if (pref !== null) return refuse(".payload", { code: `${type}.refused`, message: pref });
     calls.push(call);
   }
-  return label ? { label, calls } : { calls };
+  return { calls };
 }
 
 /**
@@ -333,6 +344,11 @@ export async function applyCalls(
     seen?: SeenCheck;
   } = {},
 ): Promise<ApplyResult> {
+  for (const [index, call] of calls.entries()) {
+    const pref = prefCallOf(call);
+    const no = pref && prefRefusal(pref.id);
+    if (no) return { ok: false, refusal: { index, type: call.type, at: `[${index}]`, ...no } };
+  }
   // the time in every id this run gives: no later than the bytes it names were read
   const began = Date.now();
   const agent = o.agent ?? DEFAULT_AGENT;

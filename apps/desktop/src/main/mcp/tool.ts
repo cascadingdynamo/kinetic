@@ -26,12 +26,13 @@ export interface Asked {
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<AgentAccessCategory, unknown> {
   /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`),
-      unless they would replace something it hasn't seen. */
+      after the edits that came before it, unless they would replace something it hasn't seen. */
   editing(
     dir: string,
     calls: readonly OperationCall[],
     operations: OperationContext,
-    /** `readId`: the agent's newest, which says what it has seen. */
+    /** `readId`: the agent's newest, which says what it has seen. `request`: any text, the same
+        for every edit that History undoes as one. */
     o: { readId: string | undefined } & Pick<
       NonNullable<Parameters<typeof applyCalls>[5]>,
       "label" | "dryRun" | "request"

@@ -376,6 +376,7 @@ describe("refusals shared with the command line", () => {
     readFileSync(fileURLToPath(new URL(`../../src/${path}`, import.meta.url)), "utf8");
   const FILES = [
     "main/agent-settings.ts",
+    "main/setting-levels.ts",
     "main/project-write.ts",
     "shared/project-write.ts",
     "shared/agent-access.ts",
@@ -391,7 +392,7 @@ describe("refusals shared with the command line", () => {
 
   it("are found in the source", () => {
     expect(CODES.size).toBeGreaterThan(30);
-    expect(FILES[3]?.match(/^\s+"(\w+)",\n\s+[`"]/gm)?.length).toBeGreaterThan(0);
+    expect(FILES.at(-1)?.match(/^\s+"(\w+)",\n\s+[`"]/gm)?.length).toBeGreaterThan(0);
   });
 
   it.each([...CODES])("%s has this server's own advice", (code) => {

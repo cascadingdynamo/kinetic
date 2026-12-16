@@ -1,0 +1,180 @@
+/**
+ * `edit`: changes the project by a list of operations, all or none. The rules are elsewhere: what the
+ * agent must have seen in seen.ts, the order in project-queue.ts, the calls' own in the operations,
+ * all reached through `context.can.editing`.
+ */
+import {
+  type ChangeResult,
+  createOperationContext,
+  getOperation,
+  isRefusal,
+  publicOperationTypes,
+} from "@kinetic/project";
+import { z } from "zod";
+import { loadProjectFolder } from "../../project-folder.js";
+import { MAX_ANSWER } from "../budgets.js";
+import { defineTool, type ToolContext } from "../tool.js";
+
+const MAX_CALLS = 100;
+
+const input = z.strictObject({
+  project: z
+    .string()
+    .optional()
+    .describe("The project's folder. May be left out while the server has one project."),
+  // left out, it is refused with the find to call
+  read_id: z
+    .string()
+    .optional()
+    .describe("Needed: the newest `read_id` a find gave you. It says what you have seen."),
+  request_id: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe(
+      "A name you choose for what the user asked for. Give the same one with every edit for one message of theirs: Kinetic's History undoes those as one.",
+    ),
+  label: z
+    .string()
+    .optional()
+    .describe('What History calls the change, in a few words, such as "Make the title bigger".'),
+  calls: z
+    .array(
+      z.strictObject({
+        type: z.string().describe("The operation."),
+        payload: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .min(1)
+    .max(MAX_CALLS)
+    .describe(`The operations, run in order: all of them or none. At most ${MAX_CALLS}.`),
+  dry_run: z
+    .boolean()
+    .optional()
+    .describe("true: say what the edit would do, or why it would be refused, and write nothing."),
+});
+
+const named = z.array(z.strictObject({ id: z.string(), name: z.string() }));
+const output = z.strictObject({
+  applied: z.int(),
+  changed: named,
+  created: named,
+  verify: z.union([
+    z.strictObject({
+      kind: z.literal("frames"),
+      ranges: z.array(z.strictObject({ from: z.int(), to: z.int() })),
+    }),
+    z.strictObject({ kind: z.enum(["none", "project", "read"]) }),
+  ]),
+  warnings: z.array(z.string()),
+  left_out: z
+    .strictObject({
+      changed: z.int().optional(),
+      created: z.int().optional(),
+      warnings: z.int().optional(),
+    })
+    .optional(),
+});
+
+/** Each operation with the members of its payload. */
+const operations = () =>
+  publicOperationTypes()
+    .map((type) => `${type} { ${Object.keys(getOperation(type)?.about?.fields ?? {}).join(", ")} }`)
+    .join("\n");
+
+/** `r` within the budget: what doesn't fit is counted, the ids of new things last of all. */
+function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
+  const ranges = verify.kind === "frames" ? verify.ranges : [];
+  const out: z.output<typeof output> = {
+    ...r,
+    // one that covers them all
+    verify:
+      ranges.length > 50
+        ? {
+            kind: "frames",
+            ranges: [
+              {
+                from: Math.min(...ranges.map((x) => x.from)),
+                to: Math.max(...ranges.map((x) => x.to)),
+              },
+            ],
+          }
+        : verify,
+  };
+  for (const key of ["changed", "warnings", "created"] as const) {
+    const all = r[key];
+    for (let n = all.length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
+      n = Math.floor(n * 0.9);
+      Object.assign(out, { [key]: all.slice(0, n) });
+      out.left_out = { ...out.left_out, [key]: all.length - n };
+    }
+  }
+  return out;
+}
+
+/** The components' props, for the operations that need them; null when they don't build. */
+async function componentTable(dir: string, context: ToolContext) {
+  const loaded = await loadProjectFolder(dir);
+  try {
+    const renderer = await context.renderer();
+    await renderer.inspect(loaded);
+    return renderer.componentTable(dir);
+  } catch {
+    // the render window logged why, and an operation that needs them says so
+    return null;
+  }
+}
+
+export const edit = defineTool({
+  name: "edit",
+  owner: "kinetic",
+  purpose: "Change the project",
+  resource: "the project",
+  access: "editing",
+  description: [
+    "Changes the project: clips, tracks, text and other props, motion, timing, assets and settings. All the calls apply as one change, or none does.",
+    "- Call find first, and give its newest `read_id`. An edit that would replace something changed since you saw it is refused, with the find to call. An edit gives no new `read_id`, and what you change yourself counts as seen.",
+    "- Frames are whole numbers counted from the start of the project, also a key's `frame`.",
+    '- Payloads name clips, tracks and assets by id, as find gives them. A prop\'s `path` starts with `props`, such as ["props", "size"]. setKeyframe adds or changes one key; setProp sets a value that doesn\'t move.',
+    "- A refusal says which call is wrong and shows one that works.",
+    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. `left_out` counts what was too long to list. After more than 256 changed values `changed` is empty and `verify` is the whole project.",
+    "- The user can take an edit back in Kinetic with Undo Agent Change.",
+    "",
+    "The operations, each with the members its payload can have:",
+    operations(),
+  ].join("\n"),
+  input,
+  output,
+  hints: { readOnly: false, destructive: true },
+  example: {
+    read_id: "rd_4c1d0e7fa2b39586_91c2d3e4a5b6c7d8",
+    request_id: "bigger-title",
+    label: "Make the title bigger",
+    calls: [{ type: "setProp", payload: { clip: "title", path: ["props", "size"], value: 160 } }],
+  },
+  evals: ["bigger-title"],
+  async run({ project, read_id: readId, request_id: request, label, calls, dry_run }, context) {
+    const { editing } = context.can;
+    if (!editing) throw new Error("edit was given no power to edit");
+    const dir = await context.project(project);
+    if (isRefusal(dir)) return dir;
+    const r = await editing(
+      dir,
+      calls,
+      createOperationContext(await componentTable(dir, context)),
+      {
+        readId,
+        request,
+        ...(label === undefined ? {} : { label }),
+        ...(dry_run === undefined ? {} : { dryRun: dry_run }),
+      },
+    );
+    if (r.ok) return short(r.result);
+    const { index, at, field, ...refusal } = r.refusal;
+    if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
+    // where in this tool's own input
+    const inPayload = field !== undefined && !at.endsWith(".type") && field !== "payload";
+    const where = at.endsWith(".type") ? ".type" : `.payload${inPayload ? `.${field}` : ""}`;
+    return { ...refusal, field: `calls.${index}${where}` };
+  },
+});

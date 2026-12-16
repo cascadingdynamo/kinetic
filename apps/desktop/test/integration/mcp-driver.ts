@@ -4,7 +4,6 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createOperationContext } from "@kinetic/project";
 import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { registerTool } from "../../src/main/mcp/registry.js";
@@ -56,39 +55,6 @@ registerTool(
       const { loaded } = await project(context);
       const r = await (await context.renderer()).renderFrame(loaded, at_frame);
       return { clip_errors: r.clipErrors.length, bytes: r.png.length };
-    },
-  }),
-);
-
-registerTool(
-  defineTool({
-    ...common,
-    name: "edit",
-    purpose: "Change the size",
-    resource: "the project",
-    access: "editing",
-    hints: WRITES,
-    input: z.strictObject({ size: z.int().describe("The new size, in pixels.") }),
-    output: z.strictObject({ applied: z.int() }),
-    example: { size: 100 },
-    run: async ({ size }, context) => {
-      const dir = await context.project();
-      if (typeof dir !== "string") return dir;
-      const reads = context.reads(dir);
-      const read = await reads.snapshot(undefined, () => loadProjectFolder(dir));
-      if ("code" in read) return read;
-      const { loaded, chain } = read;
-      if (chain === null || loaded.bytes === null) throw new Error("no project");
-      const [readId] = await reads.found(chain, loaded.bytes, [[]]);
-      const renderer = await context.renderer();
-      await renderer.inspect(loaded);
-      const calls = [
-        { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: size } },
-      ];
-      const operations = createOperationContext(renderer.componentTable(dir));
-      const r = await context.can.editing?.(dir, calls, operations, { readId });
-      if (!r) throw new Error("no power to edit");
-      return r.ok ? { applied: r.result.applied } : r.refusal;
     },
   }),
 );

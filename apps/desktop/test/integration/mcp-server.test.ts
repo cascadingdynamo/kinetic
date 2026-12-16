@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readAgentNotes } from "../../src/main/agent-write.js";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
 
@@ -135,14 +136,44 @@ describe("kinetic mcp", () => {
   it("follows the user's settings, read again at each call", async () => {
     const server = await place.serve();
     await server.hello();
-    expect((await server.call("edit", { size: 111 })).result?.isError).toBeUndefined();
+    expect((await server.resize(await server.look(), 111)).result?.isError).toBeUndefined();
     expect(place.size()).toBe(111);
     const values = { "kinetic.agents.editing": "blocked", "kinetic.agents.exporting": "ask" };
     writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
-    expect(textOf(await server.call("edit", { size: 222 }))).toContain("agentAccess.blocked");
+    expect(textOf(await server.resize(await server.look(), 222))).toContain("agentAccess.blocked");
     expect(textOf(await server.call("export", { out_file: "a.mp4" }))).toContain("agentAccess.ask");
     expect(place.size()).toBe(111);
     expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
+  });
+
+  it("runs edits sent together in their order", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const id = await server.look();
+    const sizes = Array.from({ length: 30 }, (_, i) => 100 + i);
+    for (const done of await Promise.all(sizes.map((size) => server.resize(id, size))))
+      expect(done.result?.isError, textOf(done)).toBeUndefined();
+    expect(place.size()).toBe(129);
+    expect((await readAgentNotes(place.project)).length).toBe(30);
+  });
+
+  it("drops the edits that wait when the input closes, and ends the one under way whole", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const id = await server.look();
+    for (let i = 0; i < 100; i++) {
+      const payload = { clip: "c1", path: ["props", "size"], value: 100 + i };
+      const calls = [{ type: "setProp", payload }];
+      const params = { name: "edit", arguments: { read_id: id, request_id: "many", calls } };
+      server.send({ id: 100 + i, method: "tools/call", params });
+    }
+    await server.until(() => server.lines().some((m) => m.id === 102));
+    expect(await server.end()).toBe(0);
+    // the first ones, each with its note, and nothing of the rest
+    const written = place.size() - 99;
+    expect(written).toBeGreaterThanOrEqual(3);
+    expect(written).toBeLessThan(100);
+    expect(await readAgentNotes(place.project)).toHaveLength(written);
   });
 
   it("exports only inside the project", async () => {

@@ -3,8 +3,7 @@
  * budget (guard 3), and each of its refusals has a code, a cause and what to do (guard 5). Both run
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
@@ -13,11 +12,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
+import { powersOf } from "../../src/main/mcp/powers.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
 const REFUSALS: Record<string, Record<string, object>> = {
@@ -32,11 +33,23 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "project.unreadable": { project: "broken" },
     "read.otherProject": { read_id: "<other>" },
   },
+  // its refusals are the operations' and the server's: mcp-edit.test.ts
+  edit: {},
+};
+
+/** The plain call of a tool that needs to know the project. */
+const PLAIN: Record<string, object> = {
+  edit: {
+    read_id: "<read>",
+    request_id: "faster",
+    calls: [{ type: "updateSettings", payload: { fps: 60 } }],
+    dry_run: true,
+  },
 };
 
 let base: string;
 beforeAll(() => {
-  base = mkdtempSync(join(tmpdir(), "kinetic-tools-"));
+  base = realTempDir("kinetic-tools-");
   writeManyClips(base);
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -53,7 +66,8 @@ const context = (dir = base): CallContext => ({
     componentTable: () => null,
   }),
   gate: async () => ({ access: "allowed" }),
-  powers: () => ({ editing: () => Promise.reject(), exporting: () => Promise.reject() }),
+  powers: (asked) =>
+    powersOf([dir], () => Promise.reject(new Error("not here")), seen)("agent:test", asked),
   report: (e) => {
     throw e;
   },
@@ -76,12 +90,18 @@ function lint(tool: Tool, text: string, code: string) {
     defaults: [],
   });
   expect(text).toMatch(/^Fix: \S/m);
+  // an agent here has no command line
+  expect(text).not.toMatch(/\bkinetic [a-z]|(^|[\s`])--[a-z]/);
   expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
 }
 
 describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name, tool) => {
   it("answers its plain call on 500 clips within the budget", async () => {
-    const input = tool.input.safeParse({}).success ? {} : tool.example;
+    const find = listTools().find((t) => t.name === "find") as Tool;
+    const read = (await runTool(find, { response_format: "detailed" }, context()))
+      .structuredContent;
+    const plain = JSON.stringify(PLAIN[name] ?? {}).replace("<read>", String(read?.read_id));
+    const input = JSON.parse(plain);
     const answer = await runTool(tool, input, context());
     expect(answer.isError, textOf(answer)).toBeUndefined();
     expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);

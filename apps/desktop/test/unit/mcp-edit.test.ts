@@ -1,0 +1,411 @@
+/** `edit`, called as the server calls it: its place in the queue, the gate, the record of what the
+    agent has seen, the write. The whole process: mcp-server.test.ts; beside the app: app-mcp.test.ts. */
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { createOperationContext, type OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
+import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { readAgentNotes } from "../../src/main/agent-write.js";
+import { applyCalls } from "../../src/main/cli-apply.js";
+import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { powersOf } from "../../src/main/mcp/powers.js";
+import { ProjectQueue } from "../../src/main/mcp/project-queue.js";
+import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
+import type { Tool } from "../../src/main/mcp/tool.js";
+import { edit } from "../../src/main/mcp/tools/edit.js";
+import { find } from "../../src/main/mcp/tools/find.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
+import { tableAfterLoad } from "../../src/shared/component-table.js";
+import { describeComponents } from "../../src/worker/describe-components.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+// every edit writes to disk, which is slow while the whole suite runs
+vi.setConfig({ testTimeout: 30_000 });
+
+// Kinetic has no setting kept in project.json yet
+vi.mock(import("../../src/shared/settings/core.js"), async (original) => {
+  const all = await original();
+  const { defineSetting } = await import("../../src/shared/settings/define.js");
+  const made = (agent: "ask" | "blocked" | "allowed") =>
+    defineSetting({
+      id: `kinetic.test.${agent}`,
+      section: "video",
+      scope: "project",
+      kind: { type: "number", min: 0, max: 10, step: 1 },
+      default: 3,
+      title: `Title of ${agent}`,
+      agent,
+      since: "0.0.0",
+    });
+  return {
+    ...all,
+    CORE_SETTINGS: [...all.CORE_SETTINGS, made("ask"), made("blocked"), made("allowed")],
+  };
+});
+
+const COMPONENTS = {
+  ...describeComponents(BUILTIN_COMPONENTS),
+  Badge: {
+    source: "project" as const,
+    file: "components/Badge.ts",
+    props: { size: { kind: "number", default: 10, animatable: true, unit: "pixels" } },
+  },
+};
+const TABLE = tableAfterLoad([], COMPONENTS);
+
+let base: string;
+let dir: string;
+let server: ReturnType<typeof serve>;
+beforeEach(() => {
+  base = realTempDir("kinetic-mcp-edit-");
+  dir = join(base, "project");
+  cpSync(join(import.meta.dirname, "..", "fixtures", "ok"), dir, { recursive: true });
+  server = serve();
+});
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+/** A server of its own, as far as a call goes through it (server.ts). */
+function serve(gate: CallContext["gate"] = async () => ({ access: "allowed" })) {
+  const seen = new SeenProjects();
+  const queue = new ProjectQueue();
+  const powers = powersOf([dir], () => Promise.reject(new Error("no export here")), seen);
+  return async (tool: Tool, input: object, signal = new AbortController().signal) => {
+    const turn = tool.access === "editing" ? queue.enter("") : undefined;
+    const answer = await runTool(tool, input, {
+      project: async () => dir,
+      reads: (of) => seen.of(of),
+      agent: "agent:Test",
+      signal,
+      renderer: async () => ({
+        inspect: async () => ({ problems: [], components: COMPONENTS }),
+        renderFrame: () => Promise.reject(new Error("not here")),
+        componentTable: () => TABLE,
+      }),
+      gate,
+      powers: (asked) => powers("agent:Test", asked, turn),
+      report: (e) => {
+        throw e;
+      },
+    }).finally(() => turn?.end());
+    const text = answer.content[0]?.text ?? "";
+    return { ok: answer.isError !== true, text, data: answer.structuredContent as never };
+  };
+}
+const project = () => JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+const save = (change: (doc: ReturnType<typeof project>) => void) => {
+  const doc = project();
+  change(doc);
+  writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+};
+const idOf = (r: { data: never }) => (r.data as { read_id: string }).read_id;
+/** The read id of an agent that has seen all of it. */
+const look = async () => idOf(await server(find, { response_format: "detailed" }));
+const width = (value: number): OperationCall => ({
+  type: "updateSettings",
+  payload: { width: value },
+});
+const size = (value: number): OperationCall => ({
+  type: "setProp",
+  payload: { clip: "c1", path: ["props", "size"], value },
+});
+const ask = (read_id: string | undefined, calls: OperationCall[], more: object = {}) => ({
+  ...(read_id === undefined ? {} : { read_id }),
+  request_id: "r1",
+  calls,
+  ...more,
+});
+
+describe("an edit", () => {
+  it("gives what `kinetic apply` gives", async () => {
+    const copy = join(base, "copy");
+    cpSync(dir, copy, { recursive: true });
+    const calls = [size(77), width(200)];
+    const applied = await applyCalls(copy, calls, createOperationContext(TABLE));
+    const edited = await server(edit, ask(await look(), calls));
+    expect(edited.ok, edited.text).toBe(true);
+    expect(applied).toMatchObject({ ok: true, result: edited.data });
+    expect(readFileSync(join(dir, "project.json"))).toEqual(
+      readFileSync(join(copy, "project.json")),
+    );
+  });
+
+  it("a dry run writes nothing and shows nothing", async () => {
+    const id = await look();
+    const before = project();
+    const dry = await server(edit, ask(id, [size(77)], { dry_run: true }));
+    expect(dry.data).toMatchObject({ applied: 1, changed: [{ id: "c1" }] });
+    expect(project()).toEqual(before);
+    save((d) => {
+      d.tracks[0].clips[0].props.size = 5;
+    });
+    expect((await server(edit, ask(id, [size(77)], { dry_run: true }))).ok).toBe(false);
+    expect((await server(edit, ask(id, [size(77)]))).text).toContain("conflict.changedSince");
+    expect(project().tracks[0].clips[0].props.size).toBe(5);
+  });
+
+  it("stays in the budget, and says what it left out", async () => {
+    const doc = manyClips();
+    const clips = doc.tracks[0]?.clips ?? [];
+    for (const c of clips) Object.assign(c, { name: `${c.id} ${"long name ".repeat(8)}` });
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+    const move = { type: "moveClips", payload: { clips: clips.map((c) => c.id), by: 45 } };
+    const done = await server(edit, ask(await look(), [move]));
+    expect(done.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    const { changed, left_out } = done.data as {
+      changed: object[];
+      left_out: { changed: number };
+    };
+    expect(changed.length).toBeGreaterThan(50);
+    expect(changed.length + left_out.changed).toBe(100);
+  });
+
+  it("does the eval task, whose check knows a wrong result", async () => {
+    writeManyClips(dir);
+    const { check } = await loadEvalTask("bigger-title");
+    const faults = async () => (await check({ projectDir: dir, answer: "" })).length;
+    expect(await faults()).toBe(1);
+    const at = { clip: "titles-137", path: ["props", "size"] };
+    const key = { ...at, key: "k_t137_out", frame: 137 * 45 + 12, value: 160 };
+    const found = await server(find, { query: "Black Friday", response_format: "detailed" });
+    const done = await server(edit, ask(idOf(found), [{ type: "setKeyframe", payload: key }]));
+    expect(done.ok, done.text).toBe(true);
+    expect(await check({ projectDir: dir, answer: "" })).toEqual([]);
+    await server(edit, ask(idOf(found), [width(1000)]));
+    expect(await faults()).toBe(1);
+  });
+});
+
+describe("a request", () => {
+  const requests = async () => (await readAgentNotes(dir)).map((n) => [n.by, n.label, n.request]);
+  it("is one for all its edits, and another server's of the same name is not", async () => {
+    const id = await look();
+    const words = "Größe ändern: “bigger”, ".repeat(4);
+    const more = { request_id: words, label: " Bigger " };
+    for (const n of [1, 2]) expect((await server(edit, ask(id, [size(n)], more))).ok).toBe(true);
+    server = serve();
+    expect((await server(edit, ask(await look(), [size(3)], more))).ok).toBe(true);
+    const [one, two, three] = await requests();
+    expect(one?.slice(0, 2)).toEqual(["agent:Test", "Bigger"]);
+    expect(one?.[2]).toBeTruthy();
+    expect(two?.[2]).toBe(one?.[2]);
+    expect(three?.[2]).toBeTruthy();
+    expect(three?.[2]).not.toBe(one?.[2]);
+  });
+});
+
+describe("edits sent together", () => {
+  it("all land, in the order they came, whatever each had to wait for first", async () => {
+    let n = 0;
+    server = serve(async () => {
+      // the first ones are answered last
+      const wait = 8 - n++;
+      for (let i = 0; i < wait; i++) await new Promise((resolve) => setImmediate(resolve));
+      return { access: "allowed" };
+    });
+    const id = await look();
+    const done = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => server(edit, ask(id, [width(100 + 2 * i)]))),
+    );
+    expect(done.filter((d) => !d.ok).map((d) => d.text)).toEqual([]);
+    expect((await readAgentNotes(dir)).length).toBe(8);
+    expect(project().settings.width).toBe(114);
+  });
+
+  it("go on after one that is refused, for its input too", async () => {
+    const id = await look();
+    const [bad, wrong, good] = await Promise.all([
+      server(edit, ask(id, [{ type: "removeClip", payload: { clip: "none" } }])),
+      server(edit, { nonsense: 1 }),
+      server(edit, ask(id, [width(202)])),
+    ]);
+    expect([bad.ok, wrong.ok, good.ok]).toEqual([false, false, true]);
+    expect(project().settings.width).toBe(202);
+  });
+
+  it("one that is stopped while it waits writes nothing, and the next still waits its turn", async () => {
+    const id = await look();
+    const stop = new AbortController();
+    const order: string[] = [];
+    let done: Promise<{ ok: boolean; text: string }[]> = Promise.resolve([]);
+    await withWriteLock(dir, async () => {
+      const said = (name: string) => (r: { ok: boolean; text: string }) => {
+        order.push(name);
+        return r;
+      };
+      const first = server(edit, ask(id, [width(202)])).then(said("first"));
+      const second = server(edit, ask(id, [width(204)]), stop.signal).then(said("second"));
+      const third = server(edit, ask(id, [width(206)])).then(said("third"));
+      done = Promise.all([first, second, third]);
+      stop.abort();
+      expect((await second).text).toContain("call.stopped");
+      expect(project().settings.width).not.toBe(204);
+    });
+    expect((await done).map((r) => r.ok)).toEqual([true, false, true]);
+    expect(order).toEqual(["second", "first", "third"]);
+    expect(project().settings.width).toBe(206);
+  });
+});
+
+describe("the queue", () => {
+  const never = new AbortController().signal;
+  /** What a turn has come to, once everything that can settle has. */
+  const state = async (waiting: Promise<void>) => {
+    let now = "waiting";
+    waiting.then(
+      () => {
+        now = "its turn";
+      },
+      () => {
+        now = "stopped";
+      },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    return now;
+  };
+
+  it("lets a stopped one go at once, and the next only after all before it", async () => {
+    const queue = new ProjectQueue();
+    const [first, second, third] = [queue.enter("a"), queue.enter("a"), queue.enter("a")];
+    const stop = new AbortController();
+    const waiting = second.wait(stop.signal);
+    stop.abort();
+    expect(await state(waiting)).toBe("stopped");
+    second.end();
+    const last = third.wait(never);
+    expect(await state(last)).toBe("waiting");
+    first.end();
+    expect(await state(last)).toBe("its turn");
+  });
+
+  it("keeps projects apart", async () => {
+    const queue = new ProjectQueue();
+    queue.enter("a");
+    expect(await state(queue.enter("b").wait(never))).toBe("its turn");
+    expect(await state(queue.enter("a").wait(never))).toBe("waiting");
+  });
+});
+
+describe("what others changed", () => {
+  const userSets = (value: number) =>
+    save((d) => {
+      d.tracks[0].clips[0].props.size = value;
+    });
+
+  it("isn't replaced by an edit sent together with the find that shows it", async () => {
+    const id = await look();
+    userSets(5);
+    const [, edited] = await Promise.all([
+      server(find, { read_id: id, response_format: "detailed" }),
+      server(edit, ask(id, [size(77)])),
+    ]);
+    expect(edited.text).toContain("conflict.changedSince");
+    expect(project().tracks[0].clips[0].props.size).toBe(5);
+  });
+
+  it("isn't replaced when it lands while the edit waits for another write", async () => {
+    const id = await look();
+    let waiting: Promise<{ text: string }> | undefined;
+    await withWriteLock(dir, async () => {
+      waiting = server(edit, ask(id, [size(77)]));
+      // long enough to be at the lock; the result is the same if it isn't
+      for (let i = 0; i < 200; i++) await new Promise((resolve) => setImmediate(resolve));
+      userSets(5);
+    });
+    expect((await waiting)?.text).toContain("conflict.changedSince");
+    expect(project().tracks[0].clips[0].props.size).toBe(5);
+  });
+
+  it("is named with the find to call, and nothing is said of a revision or a base", async () => {
+    const id = await look();
+    userSets(5);
+    const { text } = await server(edit, ask(id, [size(77)]));
+    expect(text).toContain('Fix: Call find with {"kind":"clip","item":"c1"');
+    expect(text).not.toMatch(/revision|\bbase\b/i);
+    const again = /Call find with (\{.*?\}) and/.exec(text)?.[1] ?? "";
+    const next = idOf(await server(find, JSON.parse(again)));
+    expect((await server(edit, ask(next, [size(77)]))).ok).toBe(true);
+  });
+});
+
+describe("a refusal", () => {
+  const COMMAND_LINE = /\bkinetic [a-z]|(^|[\s`])--[a-z]|\.md\b/;
+  const call = (type: string, payload: object = {}) => [{ type, payload }];
+  it.each<[string, string | undefined, OperationCall[] | "broken" | undefined, string?]>([
+    ["no read id", "arguments.missing", undefined],
+    ["an unknown read id", "read.expired", undefined, "rd_x"],
+    ["an unknown operation", "operation.unknown", call("enlarge")],
+    ["an internal one", "operation.internal", call("replaceDocument", { doc: {} })],
+    ["a wrong payload", "moveClip.badPayload", call("moveClip", { clip: "c1", from: "soon" })],
+    ["a clip that isn't there", undefined, call("removeClip", { clip: "none" })],
+    ["no calls", "arguments.badValue", []],
+    ["a broken project", "project.write.hasErrors", "broken"],
+    [
+      "a setting to ask for",
+      "setting.askFirst",
+      call("setProjectPref", { id: "kinetic.test.ask", value: 1 }),
+    ],
+    ["a blocked one", "setting.blocked", call("setProjectPref", { id: "kinetic.test.blocked" })],
+    [
+      "one that isn't Kinetic's",
+      "setProjectPref.refused",
+      call("setProjectPref", { id: "kinetic.no.such", value: 1 }),
+    ],
+  ])("%s: in this server's words", async (what, code, calls, id) => {
+    const readId = what === "no read id" ? undefined : (id ?? (await look()));
+    if (calls === "broken") writeFileSync(join(dir, "project.json"), "{");
+    const before = readFileSync(join(dir, "project.json"));
+    const given = Array.isArray(calls) ? [...calls] : [size(1)];
+    const { ok, text } = await server(edit, ask(readId, given));
+    expect(ok).toBe(false);
+    if (code) expect(text).toContain(`Refused (${code})`);
+    expect(text).not.toMatch(COMMAND_LINE);
+    expect(text).toMatch(/^Fix: \S/m);
+    expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+  });
+
+  it("says which call is wrong, and shows one that works", async () => {
+    const { text } = await server(
+      edit,
+      ask(await look(), [size(1), { type: "moveClip", payload: { clip: "c1", from: "soon" } }]),
+    );
+    expect(text).toContain("Argument: calls.1.payload.from");
+    expect(text).toContain('{"type":"moveClip","payload":{"clip":"box","from":150}}');
+  });
+});
+
+describe("a project setting (#406)", () => {
+  const pref = (level: string, value?: number): OperationCall => ({
+    type: "setProjectPref",
+    payload: { id: `kinetic.test.${level}`, ...(value === undefined ? {} : { value }) },
+  });
+  it.each([
+    ["ask", "setting.askFirst"],
+    ["blocked", "setting.blocked"],
+  ])("marked %s isn't written or removed, by `kinetic apply` either", async (level, code) => {
+    save((d) => {
+      d.prefs = { [`kinetic.test.${level}`]: 2 };
+    });
+    const before = readFileSync(join(dir, "project.json"));
+    for (const value of [1, undefined])
+      for (const dryRun of [false, true]) {
+        const calls = [width(200), pref(level, value)];
+        const r = await applyCalls(dir, calls, createOperationContext(null), {}, undefined, {
+          dryRun,
+        });
+        expect(r).toMatchObject({
+          ok: false,
+          refusal: { code, index: 1, type: "setProjectPref", at: "[1]" },
+        });
+      }
+    expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+  });
+
+  it("marked allowed is written", async () => {
+    const done = await server(edit, ask(await look(), [pref("allowed", 4)]));
+    expect(done.ok, done.text).toBe(true);
+    expect(project().prefs).toEqual({ "kinetic.test.allowed": 4 });
+  });
+});

@@ -572,8 +572,8 @@ has its own level: `allowed` is read and written, `ask` is read and only written
   it must not replace a change the agent hasn't seen, and it belongs to its request in History. Today
   `setSetting` passes on only the agent's name. **No setting is stored in project.json yet**, so this is
   needed with the first one that is.
-- **No way around through `edit`.** Its `setProjectPref` operation doesn't look at the setting's own level
-  yet, nor does `kinetic apply`. The same rule must hold there.
+- **No way around through `edit`.** Its `setProjectPref` operation follows the setting's own level, in `kinetic
+  apply` too (#406). An extension's setting is known only in the app's window, so its level isn't checked.
 
 ## 6. Safe zones (#88)
 
