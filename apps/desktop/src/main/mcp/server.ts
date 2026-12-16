@@ -133,6 +133,15 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const sent = envelope as Record<string, { name?: unknown } | undefined> | undefined;
           const client = sent?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
           const agent = agentOfClient(client?.name);
+          const { progressToken } = ctx.mcpReq._meta ?? {};
+          let told = 0;
+          const progress = (done: number, total: number) => {
+            const percent = Math.floor((done / total) * 100);
+            if (percent <= told) return;
+            told = percent;
+            const params = { progressToken, progress: percent, total: 100 };
+            void ctx.mcpReq.notify({ method: "notifications/progress", params }).catch(() => {});
+          };
           const context: CallContext = {
             project: (given) => resolveProject(projects, given),
             isOutside,
@@ -140,6 +149,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             reads: seen.hear(input, projects),
             agent,
             signal,
+            ...(progressToken === undefined ? {} : { progress }),
             renderer: async () => {
               const host = await o.renderHost();
               return {

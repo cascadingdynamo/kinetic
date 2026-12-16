@@ -5,6 +5,7 @@
 import type { Tool } from "./tool.js";
 import { lintTool } from "./tool-lint.js";
 import { edit } from "./tools/edit.js";
+import { exportTool } from "./tools/export.js";
 import { find } from "./tools/find.js";
 
 const tools = new Map<string, Tool>();
@@ -50,5 +51,5 @@ export function listTools(): Tool[] {
 }
 
 /** Kinetic's own tools, here from the start. */
-const BUILT_IN: readonly Tool[] = [edit, find];
+const BUILT_IN: readonly Tool[] = [edit, exportTool, find];
 for (const tool of BUILT_IN) registerTool(tool);

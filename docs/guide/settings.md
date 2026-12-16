@@ -170,8 +170,8 @@ Settings > Agents has one row per category of agent action, each Allowed, Ask Fi
 | Category | Setting | Default | Controls |
 |---|---|---|---|
 | editing | Agent Edits, `kinetic.agents.editing` | Allowed | `kinetic apply`, dry runs too; `kinetic settings set` and `reset` of a project setting |
-| exporting | Agent Exports, `kinetic.agents.exporting` | Allowed | `kinetic export --as <name>` |
-| outsideFiles | Files Outside the Project, `kinetic.agents.outsideFiles` | Ask First | `kinetic export --as <name>` to a file outside the project folder, beside Agent Exports |
+| exporting | Agent Exports, `kinetic.agents.exporting` | Allowed | `kinetic export --as <name>`; the MCP server's `export` |
+| outsideFiles | Files Outside the Project, `kinetic.agents.outsideFiles` | Ask First | `kinetic export --as <name>` and the MCP server's `export`, to a file outside the project folder, beside Agent Exports |
 
 - **Where two rows apply, the stricter decides.** The agent gets one refusal, which names every row that says so. A path that leaves the project by `..` or through a link is outside it. Kinetic decides this only for files it saves itself.
 - **Only agents are checked.** What you do in the app never is, nor is an export without `--as`, nor any command that only reads.

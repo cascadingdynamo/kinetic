@@ -167,7 +167,8 @@ export interface ClaimOptions {
   platform?: NodeJS.Platform;
   /** Test seam: runs after a leftover is judged and before it is moved aside. */
   beforeTakeAside?: () => Promise<void>;
-  /** Test seam: runs in `finish` after the mark is cut off and before the rename to `<out>`. */
+  /** Runs in `finish` after the mark is cut off and before the rename to `<out>`;
+      what it throws stops the rename. */
   beforeRename?: () => Promise<void>;
   /** Test seams: the file calls used to move a file aside, put it back and delete it. */
   rename?: (from: string, to: string) => Promise<void>;

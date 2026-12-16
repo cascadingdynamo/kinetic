@@ -4,7 +4,7 @@
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { refusalLint, validateProject } from "@kinetic/project";
@@ -33,12 +33,24 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "project.unreadable": { project: "broken" },
     "read.otherProject": { read_id: "<other>" },
   },
+  export: {
+    "export.badName": { out_file: "NUL.mp4" },
+    "export.notMp4": { out_file: "a.mov" },
+    "export.noFolder": { out_file: "nowhere/a.mp4" },
+    "export.exists": { out_file: "there.mp4" },
+    "export.notYours": { out_file: "there.mp4", overwrite: true },
+    "export.inUse": { project: "uses", out_file: "used.mp4" },
+    "export.nothing": { out_file: "nothing.mp4" },
+    "export.blocked": { out_file: "blocked.mp4" },
+    "export.cannotWrite": { out_file: "full.mp4" },
+  },
   // its refusals are the operations' and the server's: mcp-edit.test.ts
   edit: {},
 };
 
 /** The plain call of a tool that needs to know the project. */
 const PLAIN: Record<string, object> = {
+  export: { out_file: "draft.mp4" },
   edit: {
     read_id: "<read>",
     request_id: "faster",
@@ -51,10 +63,26 @@ let base: string;
 beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
+  writeFileSync(join(base, "there.mp4"), "the user's");
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const seen = new SeenProjects();
+/** Makes no video: what goes wrong is named by the file. */
+const FAILS: Record<string, Error> = {
+  "nothing.mp4": Object.assign(new Error("nothing to export"), { name: "NothingToExportError" }),
+  "blocked.mp4": Object.assign(new Error("The project cannot be rendered: no such component."), {
+    name: "RenderBlockedError",
+  }),
+  "full.mp4": Object.assign(new Error("ENOSPC: no space left on device, write"), {
+    syscall: "write",
+  }),
+};
+const exportMp4 = async (_: unknown, file: string) => {
+  const error = FAILS[basename(file)];
+  if (error) throw error;
+  return { problems: [], clipErrors: [] };
+};
 const context = (dir = base): CallContext => ({
   project: async () => dir,
   isOutside: async () => false,
@@ -68,7 +96,7 @@ const context = (dir = base): CallContext => ({
   }),
   gate: async () => ({ access: "allowed" }),
   powers: (asked) =>
-    powersOf([dir], () => Promise.reject(new Error("not here")), seen)("agent:test", asked),
+    powersOf([dir], async () => ({ exportMp4 }), seen, "win32")("agent:test", asked),
   report: (e) => {
     throw e;
   },
@@ -120,13 +148,18 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     const broken = join(base, "broken");
     mkdirSync(broken, { recursive: true });
     writeFileSync(join(broken, "project.json"), "{");
+    const uses = join(base, "uses");
+    mkdirSync(uses, { recursive: true });
+    const assets = [{ id: "v", type: "video", path: "used.mp4" }];
+    writeFileSync(join(uses, "project.json"), JSON.stringify({ ...manyClips(), assets }));
+    const folders: Record<string, string> = { broken, uses };
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
           .replace("<other>", String(other)),
       );
-      const dir = input.project === "broken" ? broken : base;
+      const dir = folders[input.project] ?? base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
     }
   });

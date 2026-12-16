@@ -178,16 +178,17 @@ module.exports = {
         "An agent tool reaches what writes or exports a project only through `context.can`, which " +
         "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). So the tools and " +
         "the files they share import only what is listed here: add what reads or works something " +
-        "out, never a file that also writes. powers.ts holds those functions, projects.ts the " +
-        "paths, seen.ts checks edits by what agents were shown, server.ts starts it all. Types can do nothing.",
+        "out, never a file that also writes. powers.ts holds those functions, export-file.ts " +
+        "which file an export may write, projects.ts the paths, seen.ts checks edits by what " +
+        "agents were shown, server.ts starts it all. Types can do nothing.",
       severity: "error",
       from: {
         path: "^apps/desktop/src/main/mcp/",
-        pathNot: "^apps/desktop/src/main/mcp/(server|powers|projects|seen)\\.ts$",
+        pathNot: "^apps/desktop/src/main/mcp/(server|powers|export-file|projects|seen)\\.ts$",
       },
       to: {
         pathNot: [
-          "^apps/desktop/src/main/mcp/(?!(server|powers|projects|seen)\\.ts$)",
+          "^apps/desktop/src/main/mcp/(?!(server|powers|export-file|projects|seen)\\.ts$)",
           "^apps/desktop/src/main/(project-folder|revision-of)\\.ts$",
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",

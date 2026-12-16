@@ -536,6 +536,8 @@ export class RenderHost {
     outPath: string,
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
+    /** Runs once the video is written, right before it gets its name; what it throws stops that. */
+    beforeRename?: () => Promise<void>,
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
     if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
@@ -554,7 +556,7 @@ export class RenderHost {
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
-      claimed = await claimPartial(out);
+      claimed = await claimPartial(out, beforeRename ? { beforeRename } : {});
     } catch (e) {
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;

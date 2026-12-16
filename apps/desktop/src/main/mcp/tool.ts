@@ -40,12 +40,13 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
       "label" | "dryRun" | "request"
     >,
   ): Promise<ApplyResult>;
-  /** Exports the project in `dir` to `outFile`, inside its folder. */
+  /** Exports the project in `dir` to `outFile`: a new file, or with `overwrite` a video this server
+      made, inside the project's folder unless the user also allows files outside it. */
   exporting(
     dir: string,
     outFile: string,
-    onProgress?: (done: number, total: number) => void,
-  ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
+    o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
+  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
 }
 
 /** What a handler gets beside its input. */
@@ -94,6 +95,8 @@ export interface ToolContext {
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
   renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;
+  /** Tells the client how far the call is; none when it didn't ask to be told. */
+  progress?: (done: number, total: number) => void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
       reads, and when `access` gave null. */
   can: Readonly<Partial<Powers>>;

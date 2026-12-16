@@ -33,6 +33,8 @@ export const clientEnv = () =>
 
 interface Message {
   id?: number;
+  method?: string;
+  params?: { progress?: number };
   result?: Record<string, unknown> & {
     tools?: { name: string; inputSchema: unknown }[];
     content?: { text: string }[];
@@ -86,6 +88,13 @@ export class Peer {
           throw new Error(`not protocol on standard output: ${JSON.stringify(line.slice(0, 300))}`);
         }
       });
+  }
+
+  /** What it told of how far its calls are, in percent. */
+  progress(): number[] {
+    return this.lines().flatMap((m) =>
+      m.method === "notifications/progress" ? [m.params?.progress ?? -1] : [],
+    );
   }
 
   send(message: object): void {
