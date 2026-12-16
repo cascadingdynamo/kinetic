@@ -10,6 +10,8 @@ import {
   conflictRefusal,
   exampleProject,
   followMoves,
+  MAX_TOUCHED,
+  nextOwn,
   type OperationCall,
   type ProjectDoc,
   refusalLint,
@@ -102,6 +104,98 @@ describe("changedSince and conflictRefusal", () => {
     expect(changedSince(v2, withOpacity(now, 0.4))).toEqual(
       touchedValues(now, withOpacity(now, 0.4)),
     );
+  });
+});
+
+describe("the request's own values (review fixes)", () => {
+  const base = withOpacity(exampleProject(), 1);
+  const set = (path: string[], value: unknown): OperationCall => ({
+    type: "setProp",
+    payload: { clip: "title", path, value },
+  });
+
+  it("a user edit between two own writes still counts at a third write", () => {
+    const l1 = run(base, [set(["props", "text"], "A")]);
+    const n2 = structuredClone(l1);
+    titleOf(n2).props.text = "U";
+    // w2 adds a size key, passing the check; the ledger then keeps nextOwn
+    const changed2 = changedSince(base, n2, { touched: touchedValues(base, l1), last: l1 });
+    const l2 = run(n2, [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame: 20, value: 70 },
+      },
+    ]);
+    const planned2 = touchedValues(n2, l2);
+    expect(conflictRefusal(changed2, planned2, n2, REV)).toBeNull();
+    const own = nextOwn(touchedValues(base, l1), l1, n2, planned2);
+    // w3 writes text again: the user's "U" is not the request's own
+    const changed3 = changedSince(base, l2, { touched: own, last: l2 });
+    expect(conflictRefusal(changed3, [text], l2, REV)?.conflicts?.[0]?.now).toBe("U");
+    // the request's own key still passes
+    expect(conflictRefusal(changed3, planned2, l2, REV)).toBeNull();
+  });
+
+  it("own writes past MAX_TOUCHED values do not refuse the request's next write", () => {
+    const now = structuredClone(base);
+    for (let i = 0; i <= MAX_TOUCHED; i++) titleOf(now).props[`k${i}`] = i;
+    const own = touchedValues(base, now, Number.POSITIVE_INFINITY);
+    expect(own.length).toBeGreaterThan(MAX_TOUCHED);
+    const changed = changedSince(base, now, { touched: own, last: now });
+    expect(conflictRefusal(changed, [opacity], now, REV)).toBeNull();
+  });
+
+  it("a whole-project conflict carries no copy of the project", () => {
+    const now = structuredClone(base);
+    for (let i = 0; i <= MAX_TOUCHED; i++) titleOf(now).props[`k${i}`] = i;
+    const r = conflictRefusal(changedSince(base, now), [opacity], now, REV);
+    expect(r?.conflicts).toEqual([{ path: [] }]);
+    expect(r?.message.length).toBeLessThanOrEqual(200);
+  });
+
+  it("orders and places carry no now", () => {
+    const now = structuredClone(base) as unknown as Doc;
+    now.tracks[1]?.clips.reverse();
+    const changed: Touched[] = [{ path: ["tracks", "t", "clips", "#order"] }];
+    const r = conflictRefusal(changed, [{ path: ["tracks"] }], now as unknown as ProjectDoc, REV);
+    expect(r?.conflicts?.[0] && "now" in r.conflicts[0]).toBe(false);
+  });
+
+  it("a key of a moved clip, written after following the move, is not refused", () => {
+    const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);
+    const changed = changedSince(base, now);
+    const call: OperationCall = {
+      type: "setAnimated",
+      payload: { clip: "title", path: ["props", "size"], animated: false, frame: 0 },
+    };
+    const f = followMoves([call], changed);
+    if (!f) throw new Error("not followed");
+    const planned = touchedValues(now, run(now, f.calls));
+    expect(conflictRefusal(changed, planned, now, REV)).toBeNull();
+    // the clip's whole or its start, written, still conflicts
+    expect(conflictRefusal(changed, [{ clip: "title", path: [] }], now, REV)).not.toBeNull();
+  });
+
+  it("several conflicts with long ids stay under 200 characters and pass the lint", () => {
+    const long = "c".repeat(64);
+    const key = "p".repeat(64);
+    const changed: Touched[] = Array.from({ length: 120 }, (_, i) => ({
+      clip: long,
+      path: ["props", `${key}${i}`],
+    }));
+    const doc = structuredClone(base) as unknown as Doc;
+    const clip = doc.tracks[1]?.clips[0] as { id: string; props: Record<string, unknown> };
+    clip.id = long;
+    clip.props[`${key}0`] = "v".repeat(100);
+    const r = conflictRefusal(
+      changed,
+      [{ clip: long, path: [] }],
+      doc as unknown as ProjectDoc,
+      REV,
+    );
+    expect(r?.conflicts).toHaveLength(120);
+    expect(r?.message.length).toBeLessThanOrEqual(200);
+    if (r) expect(refusalLint(r, [])).toEqual({ hard: [], defaults: [] });
   });
 });
 

@@ -13,7 +13,7 @@ export {
   type LiteralKind,
   literalHintMessage,
 } from "./component-hints.js";
-export { changedSince, conflictRefusal, followMoves } from "./conflicts.js";
+export { changedSince, conflictRefusal, followMoves, nextOwn } from "./conflicts.js";
 export {
   aspectLabel,
   findFormat,

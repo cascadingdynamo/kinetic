@@ -9,7 +9,15 @@ import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
 import type { Conflict, Refusal } from "./operations/refusal.js";
 import type { OperationCall, ProjectDoc } from "./operations/types.js";
 import { mentions, rebaseCalls } from "./shift.js";
-import { isShiftMarker, shiftsOf, type Touched, touchedValues, touchesOverlap } from "./touched.js";
+import {
+  clashing,
+  isShiftMarker,
+  MAX_TOUCHED,
+  shiftsOf,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+} from "./touched.js";
 
 type Value = Exclude<Touched, { file: string }>;
 type Obj = Record<string, unknown>;
@@ -42,11 +50,15 @@ function covered(t: Value, own: readonly Touched[]): boolean {
   );
 }
 
+/** Every value touched from `a` to `b`, uncapped: the cap applies to what is left of it. */
+const allTouched = (a: ProjectDoc, b: ProjectDoc) => touchedValues(a, b, Number.POSITIVE_INFINITY);
+
 /**
  * The values changed between the agent's `base` and `now`, leaving out those only the request
- * itself changed (`own.touched`, up to its last write `own.last`): every value it touched that
- * changed again since `own.last` still counts. A base in an older format is upgraded first, so
- * only real changes count; one that can't be is the whole project.
+ * itself changed (`own.touched`, up to its last write `own.last`; kept with `nextOwn`): every
+ * value it touched that changed again since `own.last` still counts. A base in an older format is
+ * upgraded first, so only real changes count; one that can't be is the whole project. More than
+ * `MAX_TOUCHED` values left is the whole project.
  */
 export function changedSince(
   base: ProjectDoc,
@@ -55,16 +67,34 @@ export function changedSince(
 ): Touched[] {
   const from = upgraded(base);
   if (from === null) return [{ path: [] }];
-  const all = touchedValues(from, now);
-  if (!own) return all;
-  const last = upgraded(own.last);
-  if (last === null) return [{ path: [] }];
-  const since = touchedValues(last, now);
-  const key = (t: Touched) => JSON.stringify(t);
-  const out = all.filter((t) => !isValue(t) || !covered(t, own.touched));
-  const seen = new Set(out.map(key));
-  for (const t of since) if (!seen.has(key(t))) out.push(t);
-  return out;
+  const all = allTouched(from, now);
+  let out = all;
+  if (own) {
+    const last = upgraded(own.last);
+    if (last === null) return [{ path: [] }];
+    const key = (t: Touched) => JSON.stringify(t);
+    out = all.filter((t) => !isValue(t) || !covered(t, own.touched));
+    const seen = new Set(out.map(key));
+    for (const t of allTouched(last, now)) if (!seen.has(key(t))) out.push(t);
+  }
+  return out.filter((t) => !isShiftMarker(t)).length > MAX_TOUCHED ? [{ path: [] }] : out;
+}
+
+/**
+ * The request's own values after a write that passed (`planned`: what it touched on `now`, best
+ * uncapped), from those before it (`own`, up to its last write `last`): those changed by anyone
+ * since `last` are no longer its own, so a later write of the request to one still conflicts.
+ * The request's ledger keeps this, not `own` plus `planned`.
+ */
+export function nextOwn(
+  own: readonly Touched[],
+  last: ProjectDoc,
+  now: ProjectDoc,
+  planned: readonly Touched[],
+): Touched[] {
+  const was = upgraded(last);
+  const since = was === null ? [{ path: [] }] : allTouched(was, now);
+  return [...own.filter((o) => !touchesOverlap([o], since)), ...planned];
 }
 
 /** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
@@ -88,17 +118,22 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 /** Where a value is, in words: `"props.opacity" of clip "title"`. */
 function place(c: Conflict): string {
-  const path = cut(c.path.join("."), 40);
-  const clip = c.clip === undefined ? "" : cut(c.clip, 32);
+  // cut so the longest message stays under MAX_REFUSAL_LENGTH
+  const path = cut(c.path.join("."), 28);
+  const clip = c.clip === undefined ? "" : cut(c.clip, 20);
   if (c.clip === undefined) return path === "" ? "the project" : `"${path}"`;
   return path === "" ? `clip "${clip}"` : `"${path}" of clip "${clip}"`;
 }
 
-/** What a value is now, in words; nothing for an order or a place ("#order", "#place"). */
+/** No value to show: an order or a place ("#order", "#place"), or the whole project. */
+const noValue = (t: Value) =>
+  (t.clip === undefined && t.path.length === 0) || t.path.some((p) => p.startsWith("#"));
+
+/** What a value is now, in words; nothing where it has none (`noValue`). */
 function nowText(c: Conflict): string {
-  if (c.path.some((p) => p.startsWith("#"))) return "";
+  if (noValue(c)) return "";
   if (c.now === undefined) return " (now gone)";
-  return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 32)})`;
+  return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 20)})`;
 }
 
 /**
@@ -113,12 +148,13 @@ export function conflictRefusal(
   now: ProjectDoc,
   revision: string,
 ): Refusal | null {
-  const conflicts: Conflict[] = changed
-    .filter((t): t is Value => isValue(t) && !isShiftMarker(t) && touchesOverlap([t], planned))
+  // a value a followed whole-clip move made passes for a value of that clip (`clashing`)
+  const conflicts: Conflict[] = clashing(planned, changed)
+    .filter((t): t is Value => isValue(t) && !isShiftMarker(t))
     .map((t) => ({
       ...(t.clip === undefined ? {} : { clip: t.clip }),
       path: t.path,
-      now: valueAt(now, t),
+      ...(noValue(t) ? {} : { now: valueAt(now, t) }),
     }));
   const first = conflicts[0];
   if (first === undefined) return null;
@@ -129,7 +165,7 @@ export function conflictRefusal(
       : `${conflicts.length} values you write changed since your read; first ${place(first)}${nowText(first)}.`;
   return {
     code: "conflict.changedSince",
-    message: `${lead} Read the project again and use its revision as your base.`,
+    message: `${lead} Read the project again; use its revision as your base.`,
     conflicts,
     revision,
   };

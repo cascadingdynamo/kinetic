@@ -36,11 +36,12 @@ export interface Refusal {
   revision?: string;
 }
 
-/** A value changed since an agent's read: where it is and what it is now (absent: gone). */
+/** A value changed since an agent's read: where it is and what it is now (absent: gone, or no
+    value to show: an order "#order", a place "#place", the whole project). */
 export interface Conflict {
   clip?: string;
   path: string[];
-  now: unknown;
+  now?: unknown;
 }
 
 /** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */
