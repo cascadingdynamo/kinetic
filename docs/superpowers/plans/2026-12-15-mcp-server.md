@@ -150,7 +150,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Risk:** Medium. They only read, but technique folders hold other people's files.
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/learn.ts`, `check.ts`, `apps/desktop/src/main/techniques.ts`. Modify the CLI for `kinetic learn`. Test: a unit test each.
+**Files:** Create `apps/desktop/src/main/mcp/tools/learn.ts`, `check.ts`, `apps/desktop/src/main/techniques.ts`, `apps/desktop/src/main/mcp/topics.ts` (the topics' text, which the generated docs now take from it too). Modify the CLI for `kinetic learn`. Test: a unit test each.
 
 - [ ] **Step 1: Failing tests:** every public operation, component and modifier is a topic; a technique without a readable `SKILL.md` is skipped with a reason; a link out of a technique folder isn't followed; a script in one is returned as text and never run; project content is marked as the project's; `kinetic learn` gives the same text; `check` without a range says it drew nothing, and with one names the clip and frame that failed.
 - [ ] **Step 2:** Implement. No technique folder ships. `learn` reads the registries the generated docs use, not the Markdown files. The technique format lives in one file, so T3 can change it.

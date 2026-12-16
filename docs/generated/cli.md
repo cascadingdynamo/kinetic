@@ -56,6 +56,33 @@ The first line, `Revision: <revision>` (JSON: `revision`), names the project.jso
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 
+## learn
+
+```
+kinetic learn [topic] [--project <dir>] [--json]
+```
+
+Explain Kinetic: its operations, components and modifiers, one topic at a time.
+
+Without a topic it lists them all, each with one line about it: `operation:<name>`, `component:<name>`, `modifier:<name>` and a few guides. With one (`kinetic learn operation:moveClip`, or only `moveClip`) it prints that topic: the same text the MCP server's `learn` tool gives an agent and the [operations](operations.md) and [components](components.md) references hold.
+
+`--project` adds the project's technique folders: each folder in its `techniques` folder that has a SKILL.md with a name and a description. `technique:<folder>` prints that file and lists the others, `technique:<folder>/<file>` one of them, as text. They are someone else's words, marked so; links aren't followed and nothing in them is run. **This format is provisional:** it can change, or go, once a trial has shown whether such folders help.
+
+JSON fields: `title`, `source` (`kinetic` or `project`), `note`, and for a topic `summary`, `body` (Markdown), `example`, `files`; for the list `topics` and `skipped` (technique folders that can't be used, with why).
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `<topic>` | no | What to explain, as the list names it. Without it: the list. |
+| `--project <dir>` | no | The project folder whose techniques to include. |
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | printed |
+| 1 | there is no such topic, or its file can't be shown |
+| 2 | usage error, or a project folder that is not there |
+| 70 | unexpected crash (a crash report was written) |
+
 ## render-frame
 
 ```

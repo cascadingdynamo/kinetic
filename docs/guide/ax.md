@@ -71,7 +71,7 @@ Every public operation's `about` is checked by `aboutProblems` when it registers
 
 ## Agent tools
 
-The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find` so far (`apps/desktop/src/main/mcp/tools/find.ts`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find`, `learn` and `check` so far (`apps/desktop/src/main/mcp/tools/`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
 
 - **Coverage:** a purpose, a resource, a description of at most 4,000 characters, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
 - **Input:** `z.strictObject` at every depth, every parameter described and of a type (`z.any()` is refused). Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its name or description, and seconds are refused. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check, and the type and unit of `set_setting`'s `value` to the setting.
@@ -95,6 +95,12 @@ The MCP server (being built, #414) lists only what the tool registry holds (`app
 - **Naming an item:** an argument that names a clip, a track or another item takes its id or exact name through `resolveItem` (`apps/desktop/src/main/mcp/items.ts`). Two of one name are refused, each listed with its track and time.
 - **Long answers:** `pagesOf` (`apps/desktop/src/main/mcp/pages.ts`) gives every item once and drops no value. A value too long for a page follows in parts. The pages of one `find` are of one state of the project; the newest 8 finds are kept.
 - **What was shown:** `findPage` gives, beside the answer, the project's values that page showed whole (named as the conflict rule names them) and the read it continues. A name cut short isn't among them, and a value in parts is on the page with its last part.
+
+**`learn`** explains Kinetic. Its topics (`apps/desktop/src/main/mcp/topics.ts`) are made from the registries, and the generated references and `kinetic learn` take their text from the same place: a new operation, component or modifier is a topic by itself. Topic text names no `kinetic` command, since an agent may not have one.
+
+**Technique folders are provisional** (#350): they may change or go once a trial has shown whether they help. Everything about their format is in `apps/desktop/src/main/techniques.ts`; build nothing else on it. A project's `techniques` folder can hold folders with a SKILL.md. None come with Kinetic. They are other people's files: no link is followed, nothing is run, sizes are limited, and `learn` marks every page of them as the project's.
+
+**`check`** gives the problems `kinetic validate` gives. Only with a range does it draw, for at most 30 s a call, and its `note` always says what was drawn.
 
 An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from (a folder, or a function that writes one), what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
 

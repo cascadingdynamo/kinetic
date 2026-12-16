@@ -19,6 +19,13 @@ import { describeComponents } from "../../src/worker/describe-components.js";
 
 /** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
 const REFUSALS: Record<string, Record<string, object>> = {
+  check: { "check.badRange": { from_frame: 9, to_frame: 3 } },
+  learn: {
+    "learn.unknownTopic": { topic: "operation:movClip" },
+    "learn.unreadable": { topic: "technique:empty" },
+    "learn.topicOrQuery": { topic: "moveClip", query: "clip" },
+    "learn.cursorGone": { cursor: "cur_nope" },
+  },
   find: {
     "item.ambiguous": { item: "Panel" },
     "item.notFound": { item: "Title 13x" },
@@ -34,6 +41,7 @@ let base: string;
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "kinetic-tools-"));
   writeManyClips(base);
+  mkdirSync(join(base, "techniques", "empty"), { recursive: true });
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 

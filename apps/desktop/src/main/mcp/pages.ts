@@ -56,7 +56,7 @@ function assemble(item: Item, values: readonly ItemValue[], follows: boolean) {
 }
 
 /** The first characters of `text` whose JSON is at most `room`, never half of a sign. */
-function piece(text: string, room: number): string {
+export function piece(text: string, room: number): string {
   let out = text.slice(0, room);
   while (sizeOf(out) - 2 > room) out = out.slice(0, Math.floor(out.length * 0.8));
   return out.length < text.length ? out.replace(/[\uD800-\uDBFF]$/, "") : out;

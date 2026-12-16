@@ -781,13 +781,13 @@ Refused, for example, when:
 
 Mutes one Live Checks result for one clip, or one suggestion for one component file, with the reason (agents read it). Undo unmutes it.
 
-When to use it: To silence one warning or suggestion when it is intended, saying why (an empty reason is refused): Live Checks stops counting and listing it, and kinetic validate marks it muted with the reason. Give clip for a check about a clip; give file for a suggestion about a component file that has no clip (such as literal-in-draw). An error is never muted (it still counts). unmuteCheck takes it back.
+When to use it: To silence one warning or suggestion when it is intended, saying why (an empty reason is refused): Live Checks stops counting and listing it, and a check of the whole project marks it muted with the reason. Give clip for a check about a clip; give file for a suggestion about a component file that has no clip (such as literal-in-draw). An error is never muted (it still counts). unmuteCheck takes it back.
 
 To check the result (verify `none`): A muted check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `check` | text | yes | The id of the check, as kinetic validate names it (its code, like offscreen; an extension's check is <source id>/<code>). |
+| `check` | text | yes | The id of the check, as a problem names it (its `code`, like offscreen; an extension's check is <source id>/<code>). |
 | `clip` | text | no | The id of the clip (or give file). |
 | `file` | text | no | The component file, from the project folder, like "components/Title.ts" (or give clip). |
 | `reason` | text | yes | Why it is fine, in the user's words; not empty. |

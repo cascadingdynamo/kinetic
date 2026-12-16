@@ -242,8 +242,9 @@ form is **not planned** until a trial needs one.
 
 ### `learn`
 
-In: `topic?` (an operation, component, modifier, guide or technique), `query?`, `cursor?`. Nothing
-gives a short index. Out: `title`, `summary`, `body`, `example?`, `source` (`kinetic` or `project`).
+In: `project?` (for its techniques), `topic?` (an operation, component, modifier, guide or technique), `query?`, `cursor?`. Nothing
+gives a short index. Out: `title`, `summary`, `body`, `example?`, `source` (`kinetic` or `project`),
+`more?`; for the index, `topics`.
 
 ```json
 { "topic": "operation:moveClip" }
@@ -278,7 +279,7 @@ Out: the shared `ChangeResult`.
 ### `check`
 
 In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (with a fix where one is known),
-`muted`. With a range it also draws those frames and reports clips that fail. Without one it draws
+`muted`. With a range it also draws those frames and reports clips that fail; after 30 s it stops and gives `next_from_frame`. Without one it draws
 nothing, as `kinetic validate`, and says so.
 
 ```json

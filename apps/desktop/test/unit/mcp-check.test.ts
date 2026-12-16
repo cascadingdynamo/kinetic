@@ -1,0 +1,226 @@
+/** `check`: what is wrong with the project, and with a range, which clips fail to draw. */
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isRefusal, type Problem } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import type { ToolContext } from "../../src/main/mcp/tool.js";
+import { check, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
+
+let project: string;
+beforeEach(() => {
+  project = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-check-")));
+  cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(project, { recursive: true, force: true });
+});
+
+const failure = (frame: number, message = "values is empty") => ({
+  clipId: "c1",
+  component: "Badge",
+  frame,
+  kind: "draw-threw" as const,
+  message,
+});
+const host = {
+  inspect: vi.fn(async () => ({ problems: [] as Problem[], components: {} })),
+  renderFrame: vi.fn(async (_: unknown, frame: number) => ({
+    png: new Uint8Array(),
+    problems: [],
+    clipErrors: [10, 11, 12].includes(frame) ? [failure(frame)] : [],
+    bounds: {},
+  })),
+  componentTable: () => null,
+};
+beforeEach(() => {
+  host.inspect.mockClear();
+  host.renderFrame.mockClear();
+});
+
+interface Answer {
+  ok: boolean;
+  drawn_frames: number;
+  note: string;
+  next_from_frame?: number;
+  problems: Record<string, unknown>[];
+  problems_left?: number;
+  muted: Record<string, unknown>[];
+}
+const call = (input: object = {}, signal = new AbortController().signal) =>
+  check.run(
+    check.input.parse(input) as never,
+    {
+      project: async () => project,
+      renderer: async () => host,
+      signal,
+    } as unknown as ToolContext,
+  );
+const told = async (input?: object) => {
+  const answer = await call(input);
+  if (isRefusal(answer)) throw new Error(answer.message);
+  check.output.parse(answer);
+  return answer as unknown as Answer;
+};
+const change = (
+  edit: (json: { schemaVersion: number; tracks: { clips: { name?: string }[] }[] }) => void,
+) => {
+  const file = join(project, "project.json");
+  const json = JSON.parse(readFileSync(file, "utf8"));
+  edit(json);
+  writeFileSync(file, JSON.stringify(json));
+};
+
+describe("without a range", () => {
+  it("draws nothing, and says so plainly", async () => {
+    const answer = await told();
+    expect(answer).toMatchObject({ ok: true, drawn_frames: 0, problems: [], muted: [] });
+    expect(answer.note).toMatch(/^No frame was drawn/);
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("gives each problem with its clip's name and where it is, errors first", async () => {
+    const at = { severity: "warning", message: "Odd.", path: [], file: "a.ts", line: 3, column: 2 };
+    host.inspect.mockResolvedValueOnce({
+      problems: [
+        { ...at, code: "literal-in-draw" } as Problem,
+        {
+          severity: "error",
+          code: "invalid-prop",
+          message: "Bad.",
+          path: ["tracks", 0, "clips", 0, "props", "size"],
+          clipId: "c1",
+        },
+        { ...at, code: "odd-size", muted: { reason: "I want it" } } as Problem,
+      ],
+      components: {},
+    });
+    const answer = await told();
+    expect(answer.ok).toBe(false);
+    expect(answer.problems).toEqual([
+      {
+        severity: "error",
+        code: "invalid-prop",
+        message: "Bad.",
+        clip: { id: "c1", name: "c1" },
+        path: "tracks.0.clips.0.props.size",
+      },
+      {
+        severity: "warning",
+        code: "literal-in-draw",
+        message: "Odd.",
+        file: "a.ts",
+        line: 3,
+        column: 2,
+      },
+    ]);
+    expect(answer.muted).toMatchObject([{ code: "odd-size", reason: "I want it" }]);
+  });
+
+  it("says what stops a project that can't be read or built at all", async () => {
+    writeFileSync(join(project, "project.json"), "{");
+    expect(await told()).toMatchObject({ ok: false, problems: [{ code: "json-syntax" }] });
+    expect(host.inspect).not.toHaveBeenCalled();
+    const answer = await told({ from_frame: 0, to_frame: 5 });
+    expect(answer).toMatchObject({ ok: false, drawn_frames: 0 });
+    expect(answer.note).toMatch(/^No frame was drawn/);
+  });
+
+  it("gives what blocks the drawing, not an error inside Kinetic", async () => {
+    const problems = [{ severity: "error", code: "schema", message: "No.", path: [] }];
+    host.inspect.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
+    );
+    expect(await told({ from_frame: 0 })).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+      problems: [{ code: "schema" }],
+    });
+    host.inspect.mockRejectedValueOnce(new Error("the window is gone"));
+    await expect(call()).rejects.toThrow("the window is gone");
+  });
+});
+
+describe("with a range", () => {
+  it("draws it, and names the clip and the first frame that failed", async () => {
+    change((json) => {
+      // clips have had names since version 2
+      json.schemaVersion = 3;
+      const clip = json.tracks[0]?.clips[0];
+      if (clip) clip.name = "Badge A";
+    });
+    const answer = await told({ from_frame: 5, to_frame: 20 });
+    expect(answer).toMatchObject({ ok: false, drawn_frames: 16 });
+    expect(answer.next_from_frame).toBeUndefined();
+    expect(answer.problems).toEqual([
+      {
+        severity: "error",
+        code: "draw-threw",
+        message: "values is empty",
+        clip: { id: "c1", name: "Badge A" },
+        at_frame: 10,
+        failed_frames: 3,
+        fix: expect.any(String),
+      },
+    ]);
+    expect(host.renderFrame.mock.calls.map((c) => c[1])).toEqual(
+      Array.from({ length: 16 }, (_, i) => i + 5),
+    );
+  });
+
+  it("goes from the start, or to the end, when only one side is given", async () => {
+    expect(await told({ to_frame: 2 })).toMatchObject({ ok: true, drawn_frames: 3 });
+    expect(await told({ from_frame: 28 })).toMatchObject({ ok: true, drawn_frames: 2 });
+  });
+
+  it("refuses one that isn't in the project", async () => {
+    for (const range of [{ from_frame: 9, to_frame: 3 }, { from_frame: 30 }, { to_frame: 30 }])
+      expect(await call(range), JSON.stringify(range)).toMatchObject({ code: "check.badRange" });
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("stops in time, and says where to go on", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    host.renderFrame.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + MAX_DRAW_MS / 4);
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    });
+    const answer = await told({ from_frame: 3 });
+    expect(answer).toMatchObject({ drawn_frames: 4, next_from_frame: 7 });
+    expect(answer.note).toMatch(/Frames 3 to 6 were drawn.*not frame 7 to 29/);
+  });
+
+  it("stops when the call is stopped", async () => {
+    const stop = new AbortController();
+    host.renderFrame.mockImplementationOnce(async () => {
+      stop.abort();
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    });
+    await expect(call({ from_frame: 0 }, stop.signal)).rejects.toThrow(/abort/i);
+    expect(host.renderFrame).toHaveBeenCalledOnce();
+  });
+});
+
+it("fits the budget with many long problems, and says how many it left out", async () => {
+  const problem = {
+    severity: "warning",
+    code: "invalid-prop",
+    message: "m".repeat(3000),
+    path: [],
+  };
+  host.inspect.mockResolvedValueOnce({
+    problems: [
+      ...Array.from({ length: 300 }, () => problem as unknown as Problem),
+      { ...problem, severity: "error", code: "schema" } as unknown as Problem,
+      ...Array.from({ length: 300 }, () => ({ ...problem, muted: { reason: "r" } }) as never),
+    ],
+    components: {},
+  });
+  const answer = await told();
+  expect(JSON.stringify(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  expect(answer.problems[0]?.code).toBe("schema");
+  expect(answer.problems_left).toBe(601 - answer.problems.length - answer.muted.length);
+});
