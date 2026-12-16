@@ -217,7 +217,7 @@ export class StateStore {
       );
       return undefined;
     }
-    if (pending.kind === "stale") return pending.notice;
+    if (pending.kind === "stale") return setAsideStale(this.path, this.io, this.log);
     if (pending.kind !== "apply") return undefined;
     const raw = StateStore.withPending(this.raw(), pending.record);
     if (!this.memoryOnly) {

@@ -35,9 +35,11 @@ import { LOCAL_FILE } from "./local-folder.js";
 import {
   APPLIED_FIELD,
   applyPending,
+  besideStale,
   type FileStamp,
   isStale,
   lockedNotice,
+  markLost,
   newRecord,
   PendingLock,
   type PendingLog,
@@ -215,7 +217,7 @@ export async function readJsonFile<T>(
         notice: BACKUP_UNSAVED_NOTICE,
         memoryOnly: true,
       };
-    return replaceUnreadable(file, saved, repairText?.(saved.value) ?? saved.bytes, io);
+    return replaceUnreadable(file, saved, repairText?.(saved.value), io);
   }
   let value: T | undefined;
   try {
@@ -287,7 +289,7 @@ export async function readJsonFile<T>(
 
 /** Read errors that pass with time: a file another program holds. On Windows a scanner also
     shows as permission denied; elsewhere that is lasting, so it fails at once. */
-function passes(code: string | undefined): boolean {
+export function passes(code: string | undefined): boolean {
   if (code === "EBUSY") return true;
   return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
 }
@@ -334,14 +336,15 @@ async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
 
 /**
  * A file that stays unreadable, with a backup that reads: the file (a symlink's target) is moved
- * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup (`text`)
- * written in its place. If either step fails, the backup's values are used in memory only (and a moved
- * file is put back).
+ * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup
+ * written in its place (`repair`: that text instead, and `markLost` first, since the file is gone
+ * between the two steps). If a step fails, the backup's values are used in memory only (and a
+ * moved file is put back).
  */
 async function replaceUnreadable<T>(
   file: string,
   saved: { value: T; bytes: Buffer },
-  text: string | Buffer,
+  repair: string | undefined,
   io: FileIo,
 ): Promise<JsonRead<T>> {
   const unsaved = {
@@ -350,19 +353,23 @@ async function replaceUnreadable<T>(
     notice: BACKUP_UNSAVED_NOTICE,
     memoryOnly: true,
   };
-  let target: string;
-  let aside: string;
+  let target: string | undefined;
+  let aside: string | undefined;
+  let unmark: (() => Promise<void>) | undefined;
   try {
     target = await io.realpath(file);
+    if (repair !== undefined) unmark = await markLost(file, io);
     aside = await moveToFree(io, target, numberedName(target, ".unreadable", 2));
-  } catch {
-    return unsaved;
-  }
-  try {
-    await writeTextAtomic(file, text, io);
+    await writeTextAtomic(file, repair ?? saved.bytes, io);
   } catch {
     // put the original back where it was: the next start tries again
-    await moveBack(io, aside, target);
+    if (target && aside) await moveBack(io, aside, target);
+    // the mark stays unless the file is there again
+    if (target && unmark)
+      await io
+        .lstat(target)
+        .then(unmark)
+        .catch(() => {});
     return unsaved;
   }
   return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
@@ -779,7 +786,19 @@ export class KeyedFile {
       this.holdBeside(record, pending.kind === "apply");
       return undefined;
     }
-    if (pending.kind === "stale") return pending.notice;
+    if (pending.kind === "stale") {
+      const values = besideStale(this.content.values, pending.record, this.standIn);
+      if (!isDeepStrictEqual(values, this.content.values)) {
+        this.content = { ...this.content, values };
+        try {
+          // before the move: a stop between the two finds the changes stale again
+          await writeJsonAtomic(this.dir, this.name, keyedJson(this.content), this.io);
+        } catch {
+          return undefined; // the changes stay there, stale, for the next start
+        }
+      }
+      return setAsideStale(this.path, this.io, this.log);
+    }
     if (pending.kind !== "apply") return undefined;
     const next = this.withPending(this.content, pending.record);
     if (!this.memoryOnly) {
@@ -841,6 +860,12 @@ export class KeyedFile {
     let next: KeyedContent;
     let stale: Notice | undefined;
     if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
+      const values = besideStale(read.values, lock.record, this.standIn);
+      if (!isDeepStrictEqual(values, read.values)) {
+        // before the move, as in `startUp`; a failure tries it all again
+        read = { ...read, values };
+        await writeJsonAtomic(this.dir, this.name, keyedJson(read), this.io);
+      }
       stale = await setAsideStale(this.path, this.io, this.log);
       next = read;
     } else if (read) next = lock.written ? this.withPending(read, lock.record) : read;

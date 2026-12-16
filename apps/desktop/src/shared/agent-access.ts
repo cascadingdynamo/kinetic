@@ -56,8 +56,11 @@ export const AGENT_ACCESS_SETTINGS = Object.fromEntries(
   ]),
 ) as Record<AgentAccessCategory, EnumSetting>;
 
-/** The user's stored settings by id, or why they can't be told (`settings.json is damaged`). */
-export type StoredSettings = { values: Readonly<Record<string, unknown>> } | { problem: string };
+/** The user's stored settings by id, or why they can't be told (`settings.json is damaged`).
+    `busy`: only for now, another program holds the file. */
+export type StoredSettings =
+  | { values: Readonly<Record<string, unknown>> }
+  | { problem: string; busy?: true };
 
 /** What each access setting holds once Kinetic can't tell what the user chose: no choice of theirs,
     so agents are refused and its row shows none chosen until they choose again. */
@@ -106,6 +109,13 @@ export function agentAccess(category: AgentAccessCategory, stored: StoredSetting
     message: string,
     fix: string,
   ): AccessAnswer => ({ access, refusal: { code: `agentAccess.${code}`, message, fix } });
+  if ("problem" in stored && stored.busy)
+    return refuse(
+      "blocked",
+      "unreadable",
+      `Can't read ${setting} for now: ${stored.problem}.`,
+      "Try again in a moment. If it stays so, tell the user which file is held.",
+    );
   if ("problem" in stored)
     return refuse(
       "blocked",

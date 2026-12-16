@@ -219,7 +219,8 @@ describe("the stored settings the CLI reads", () => {
     });
     const denied = {
       ...REAL_IO,
-      readFile: async () => {
+      readFile: async (path: string) => {
+        if (path !== join(dir, "settings.json")) return REAL_IO.readFile(path);
         throw Object.assign(new Error("no"), { code: "EIO" });
       },
     };

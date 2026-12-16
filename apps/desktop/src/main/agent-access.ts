@@ -11,20 +11,29 @@ import {
   type KeyedContent,
   parseJsonText,
   parseKeyed,
+  passes,
   readWithRetry,
   reasonOf,
 } from "./keyed-file.js";
 import {
   APPLIED_FIELD,
   applyPending,
+  besideStale,
   isStale,
   PENDING_SUFFIX,
   parsePending,
 } from "./pending-file.js";
 import { planMigration, readV1 } from "./settings-migrate.js";
 
-/** A file that is there and can't be used; its message is the `problem`. */
-class Unusable extends Error {}
+/** A file that is there and can't be used; its message is the `problem`. `busy`: only for now. */
+class Unusable extends Error {
+  constructor(
+    message: string,
+    readonly busy = false,
+  ) {
+    super(message);
+  }
+}
 
 /** `<dir>/<name>` parsed, or undefined when there is no such file. */
 async function readIfThere<T>(
@@ -37,8 +46,9 @@ async function readIfThere<T>(
   try {
     bytes = await readWithRetry(io, join(dir, name));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Unusable(`${name} can't be read (${reasonOf(e)})`);
+    const { code } = e as NodeJS.ErrnoException;
+    if (code === "ENOENT") return undefined;
+    throw new Unusable(`${name} can't be read (${reasonOf(e)})`, passes(code));
   }
   let value: T | undefined;
   try {
@@ -59,6 +69,15 @@ export async function storedUserSettings(
   const upgraded = async (v1?: unknown) =>
     (await planMigration(dir, v1, { write: false, io })).user;
   try {
+    // Changes the app made while another program held the file: it applies them once it is free.
+    // Read before the file: the app puts them in the file first and removes them after, so one of
+    // the two reads always has them.
+    const pending = await readIfThere(
+      dir,
+      `settings.json${PENDING_SUFFIX}`,
+      (bytes) => parsePending(parseJsonText(bytes)),
+      io,
+    );
     const content: KeyedContent =
       (await readIfThere(
         dir,
@@ -71,21 +90,20 @@ export async function storedUserSettings(
         },
         io,
       )) ?? (await upgraded());
-    // changes the app made while another program held the file: it applies them at its next start
-    const pending = await readIfThere(
-      dir,
-      `settings.json${PENDING_SUFFIX}`,
-      (bytes) => parsePending(parseJsonText(bytes)),
-      io,
+    if (!pending || pending.id === content.rest[APPLIED_FIELD]) return { values: content.values };
+    const stale = await isStale(pending, join(dir, "settings.json"), io);
+    // gone since: the app is done with them, and the file it wrote before that may be newer than
+    // the one read here
+    const gone = await io.stat(join(dir, `settings.json${PENDING_SUFFIX}`)).then(
+      () => false,
+      (e: NodeJS.ErrnoException) => e.code === "ENOENT",
     );
-    const waits =
-      pending !== undefined &&
-      pending.id !== content.rest[APPLIED_FIELD] &&
-      !(await isStale(pending, join(dir, "settings.json"), io));
-    if (!waits) return { values: content.values };
+    if (gone) return storedUserSettings(dir, io);
+    if (stale) return { values: besideStale(content.values, pending, chooseAgain) };
     const under = pending.lost ? chooseAgain(content.values) : content.values;
     return { values: applyPending(under, pending.changes) };
   } catch (e) {
-    return { problem: e instanceof Unusable ? e.message : `settings.json: ${reasonOf(e)}` };
+    if (!(e instanceof Unusable)) return { problem: `settings.json: ${reasonOf(e)}` };
+    return { problem: e.message, ...(e.busy ? { busy: true } : {}) };
   }
 }

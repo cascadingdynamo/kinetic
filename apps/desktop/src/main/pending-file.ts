@@ -136,6 +136,40 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
   return record;
 }
 
+/**
+ * Before Kinetic moves `file` away to put a stand-in there: `.pending` says that what it held is
+ * lost, so a stop before the stand-in is written never reads as "no settings yet". Changes already
+ * there stay, without their base (the repair itself changes the file). Returns how to take the
+ * mark back. Throws when it can't be made (a damaged pending file that couldn't be kept, too).
+ */
+export async function markLost(file: string, io: FileIo): Promise<() => Promise<void>> {
+  const before = await readPending(file, io);
+  if (before) {
+    const { id, changes } = before;
+    await writePending(file, { id, lost: true, changes }, io);
+    return () => writePending(file, before, io);
+  }
+  const record: PendingRecord = { ...newRecord(undefined), lost: true };
+  await io.writeNew(`${file}${PENDING_SUFFIX}`, jsonFileText(pendingJson(record)));
+  return () => removePending(file, io);
+}
+
+/**
+ * `values` of a file changed elsewhere since `r`, whose changes are not applied: each value they
+ * changed as `standIn` has it, since one of the two was the user's last.
+ */
+export function besideStale(
+  values: Readonly<Record<string, unknown>>,
+  r: PendingRecord,
+  standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...values };
+  const marked = standIn(values);
+  for (const k of [...Object.keys(r.changes.set), ...r.changes.removed])
+    if (Object.hasOwn(marked, k)) next[k] = marked[k];
+  return next;
+}
+
 /** `record` with the pending changes on top (pending wins per key). */
 export function applyPending(
   record: Readonly<Record<string, unknown>>,
@@ -251,12 +285,13 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
 /** What a pending file found at start means. */
 export type StartPending =
   | { kind: "none" }
-  | { kind: "stale"; notice: Notice }
+  /** Changed elsewhere since: the caller sets it aside (`setAsideStale`). */
+  | { kind: "stale"; record: PendingRecord }
   | { kind: "apply"; record: PendingRecord };
 
 /**
  * The pending file beside `file` at start. Already applied (its id is `appliedId`): deleted,
- * nothing to do. Made for a file changed elsewhere since: set aside ("stale"), unless the file
+ * nothing to do. Made for a file changed elsewhere since: "stale", unless the file
  * is still locked (then that is decided when the lock clears) or Kinetic repaired it at this
  * start. Otherwise its changes apply.
  */
@@ -277,7 +312,7 @@ export async function startPending(
     return { kind: "none" };
   }
   if (!at.locked && !at.repaired && at.found && (await isStale(record, file, io, at.found))) {
-    return { kind: "stale", notice: await setAsideStale(file, io, log) };
+    return { kind: "stale", record };
   }
   return { kind: "apply", record };
 }
@@ -333,7 +368,11 @@ export class PendingLock {
    */
   async join(save: () => Promise<void>): Promise<boolean> {
     const joined = this.record;
-    const later: PendingRecord = { id: randomUUID(), changes: joined.changes };
+    const later: PendingRecord = {
+      id: randomUUID(),
+      ...(joined.lost ? { lost: true } : {}),
+      changes: joined.changes,
+    };
     this.record = later;
     const saved = await save().then(
       () => true,
