@@ -690,6 +690,108 @@ function descendants(pid: number): number[] {
   return out;
 }
 
+describe("what the user lets agents do (Settings > Agents, #103)", () => {
+  /** A profile whose settings.json holds `settings`: text as it is, else the values. */
+  function profile(name: string, settings: string | Record<string, string>): string {
+    const dir = join(tmpRoot, `profile-${name}`);
+    mkdirSync(dir, { recursive: true });
+    const text =
+      typeof settings === "string" ? settings : JSON.stringify({ version: 2, values: settings });
+    writeFileSync(join(dir, "settings.json"), text);
+    return dir;
+  }
+  const as = (userData: string, ...args: string[]) =>
+    cliWith({ KINETIC_DIAGNOSTICS_DIR: diagDir, KINETIC_USER_DATA: userData }, ...args);
+
+  it("apply is refused, dry runs too, and writes nothing; reading still works", async () => {
+    const dir = join(tmpRoot, "access-apply");
+    copyExample(dir);
+    const before = readFileSync(join(dir, "project.json"));
+    const file = join(tmpRoot, "access-batch.json");
+    writeFileSync(
+      file,
+      JSON.stringify([{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+    );
+    const cases = [
+      ["ask", profile("ask", { "kinetic.agents.editing": "ask" })],
+      ["blocked", profile("blocked", { "kinetic.agents.editing": "blocked" })],
+      ["unreadable", profile("value", { "kinetic.agents.editing": "nonsense" })],
+      ["unreadable", profile("damaged", "{")],
+    ] as const;
+    for (const [code, userData] of cases)
+      for (const more of [[], ["--dry-run"], ["--as", "Claude"]]) {
+        const r = await as(userData, "apply", dir, file, ...more, "--json");
+        expect(r.code, r.stderr).toBe(1);
+        expect(json(r)).toEqual({
+          ok: false,
+          problems: [],
+          clipErrors: [],
+          refused: {
+            code: `agentAccess.${code}`,
+            message: expect.stringContaining('"Edit Projects"'),
+            index: null,
+            type: null,
+            at: "",
+          },
+        });
+      }
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+    expect(existsSync(join(dir, ".kinetic"))).toBe(false);
+    const blocked = cases[1][1];
+    const text = await as(blocked, "apply", dir, file);
+    expect(text.code).toBe(1);
+    expect(text.stderr).toContain("Settings > Agents");
+    expect(text.stderr).toContain("Nothing was written.");
+    expect((await as(blocked, "inspect", dir, "--json")).code).toBe(0);
+    // the other category's value has no say
+    const other = profile("other", { "kinetic.agents.exporting": "blocked" });
+    expect((await as(other, "apply", dir, file)).code).toBe(0);
+    // the gate only reads the settings
+    expect(readFileSync(join(cases[3][1], "settings.json"), "utf8")).toBe("{");
+  }, 120_000);
+
+  it("export is refused only with --as, before anything is rendered; its name has apply's rules", async () => {
+    const dir = join(fixtures, "ok");
+    const out = join(tmpRoot, "access.mp4");
+    const blocked = profile("no-export", { "kinetic.agents.exporting": "blocked" });
+    const ask = profile("ask-export", { "kinetic.agents.exporting": "ask" });
+    for (const [code, userData] of [
+      ["blocked", blocked],
+      ["ask", ask],
+    ] as const) {
+      const r = await as(userData, "export", dir, "--out", out, "--as", "Claude", "--json");
+      expect(r.code, r.stderr).toBe(1);
+      // one line, as any export that wrote no file ends
+      expect(json(r)).toEqual({
+        type: "error",
+        ok: false,
+        problems: [],
+        clipErrors: [],
+        refused: {
+          code: `agentAccess.${code}`,
+          message: expect.stringContaining('"Export Videos"'),
+        },
+        error: expect.stringContaining("Settings > Agents"),
+      });
+    }
+    const text = await as(blocked, "export", dir, "--out", out, "--as", "Claude");
+    expect(text.code).toBe(1);
+    expect(text.stderr).toContain('"Export Videos"');
+    expect(text.stderr).toContain("No file was written.");
+    const bad = await as(blocked, "export", dir, "--out", out, "--as", " ");
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toContain("--as must be");
+    expect(existsSync(out)).toBe(false);
+    // the user's own export, and an allowed agent's
+    expect((await as(blocked, "export", dir, "--out", out)).code).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    rmSync(out);
+    const allowed = profile("export", { "kinetic.agents.editing": "blocked" });
+    expect((await as(allowed, "export", dir, "--out", out, "--as", "Claude")).code).toBe(0);
+    expect(existsSync(out)).toBe(true);
+  }, 120_000);
+});
+
 describe("the documented commands", () => {
   /** Runs a command from the repository root and returns its exit code and output. */
   function sh(cmd: string, args: string[]): Promise<Run> {
@@ -876,7 +978,11 @@ describe.skipIf(process.platform === "win32")("apply interrupted", () => {
       const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), "apply", dir, file], {
         cwd: tmpRoot,
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+        env: {
+          ...process.env,
+          KINETIC_DIAGNOSTICS_DIR: diagDir,
+          KINETIC_USER_DATA: join(tmpRoot, "stop-profile"),
+        },
       });
       let stderr = "";
       child.stderr.on("data", (d: Buffer) => {

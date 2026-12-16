@@ -28,6 +28,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with what the Preview panel's safe-zone overlay shows.",
   },
+  "settings.section.agents": {
+    text: "Agents",
+    slot: "title",
+    note: "Settings window, App tab: section with what AI agents may do (programs that change or export projects with the kinetic command).",
+  },
   "settings.section.output": {
     text: "Output",
     slot: "title",
@@ -113,6 +118,41 @@ export const appSettings = {
     text: "Left",
     slot: "label",
     note: "Tab Position choice: a vertical strip of file tabs to the left of the code.",
+  },
+  "settings.agents.editing.title": {
+    text: "Edit Projects",
+    slot: "label",
+    note: "Settings row label, Agents: whether an AI agent may change a project. Its choices are Allowed, Ask First and Blocked.",
+  },
+  "settings.agents.editing.description": {
+    text: "Whether agents can change projects. Ask First stops the agent and tells it to ask you first.",
+    slot: "description",
+    note: "Tooltip of Edit Projects in Settings. With Ask First the agent's change is refused and the agent is told to ask the user; Kinetic itself shows no question.",
+  },
+  "settings.agents.exporting.title": {
+    text: "Export Videos",
+    slot: "label",
+    note: "Settings row label, Agents: whether an AI agent may export a project as a video file. Its choices are Allowed, Ask First and Blocked.",
+  },
+  "settings.agents.exporting.description": {
+    text: "Whether agents can export videos. Ask First stops the agent and tells it to ask you first.",
+    slot: "description",
+    note: "Tooltip of Export Videos in Settings. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question.",
+  },
+  "settings.agents.access.allowed": {
+    text: "Allowed",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: agents may do it without asking.",
+  },
+  "settings.agents.access.ask": {
+    text: "Ask First",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: the agent is stopped and told to ask the user first.",
+  },
+  "settings.agents.access.blocked": {
+    text: "Blocked",
+    slot: "label",
+    note: "Choice of every row in Settings, Agents: agents may not do it.",
   },
   "settings.layout.presets.title": {
     text: "Layout Presets",

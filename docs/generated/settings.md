@@ -43,6 +43,13 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Soloed Tracks | `kinetic.timeline.solo` | project-local | JSON (no control in the dialog) | `[]` | live |  | blocked |
 | Show Time Ruler | `kinetic.preview.scrubBar.show` | user | on or off | off | live |  | allowed |
 
+## Agents (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Edit Projects | `kinetic.agents.editing` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
+| Export Videos | `kinetic.agents.exporting` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
+
 ## Output (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |

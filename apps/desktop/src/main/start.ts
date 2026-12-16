@@ -14,7 +14,9 @@ export function startApp(
 ): Diagnostics {
   setAppIdentity();
   // After the identity (which sets the default folder) and before anything reads the path.
-  if (o.userDataDir) app.setPath("userData", o.userDataDir);
+  // KINETIC_USER_DATA moves the app and the CLI alike: both must read the same settings.
+  const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
+  if (userDataDir) app.setPath("userData", userDataDir);
   return initDiagnostics({
     proc: o.proc ?? "cli",
     appVersion:

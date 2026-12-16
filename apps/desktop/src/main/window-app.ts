@@ -149,8 +149,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // so nothing this app starts (an editor, a CLI run) inherits it.
   const launchEnv = { ...process.env };
   delete process.env.KINETIC_RESTART_BY_PARENT;
-  const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
-  const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
+  const diagnostics = startApp({
+    proc: "app",
+    ...(o.userDataDir ? { userDataDir: o.userDataDir } : {}),
+  });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
     // Another instance owns the window; it gets our folder through its second-instance event.
     await diagnostics.flush();

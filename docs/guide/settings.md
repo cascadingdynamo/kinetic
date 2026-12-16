@@ -147,12 +147,30 @@ api.registerSetting({
 });
 const size = api.settings.get("acme.look.size");
 ```
-- **What is checked:** every id starts with `<owner>.` (a setting's is `<owner>.<section>.<name>`, a section's `<owner>.<name>`); the section is the owner's own or one of Kinetic's (`CORE_SECTIONS`); `title`, `description` and each enum option's `title` are the owner's strings keys with English text; the kind is `boolean`, `number`, `enum` or `string` (no `json`: an extension's values are plain values); an enum option has a `title` key, never an untranslated `name`; the default passes its kind (`defineSetting`). Only the fields the API names are read: a `check` or anything else a script passes is left out. A section without `order` comes after Kinetic's own (1000).
+- **What is checked:** every id starts with `<owner>.` (a setting's is `<owner>.<section>.<name>`, a section's `<owner>.<name>`); the section is the owner's own or one of Kinetic's (`CORE_SECTIONS`, except Agents); `title`, `description` and each enum option's `title` are the owner's strings keys with English text; the kind is `boolean`, `number`, `enum` or `string` (no `json`: an extension's values are plain values); an enum option has a `title` key, never an untranslated `name`; the default passes its kind (`defineSetting`). Only the fields the API names are read: a `check` or anything else a script passes is left out. A section without `order` comes after Kinetic's own (1000).
 - **Reading:** `api.settings.get(id)` gives the value in use of the owner's own settings and Kinetic's (`kinetic.…`), never another extension's (it throws), and never a Kinetic setting with `agent: "blocked"` (the editor command) unless its declaration says `extensions: "read"`. An object (a layout preset list) comes back as a frozen copy, the same until the value changes, so an extension can't change it in place. `api.settings.subscribe(id, onChange)` calls back when that value changes.
 - **Writing:** `api.settings.set(id, value)` takes only the owner's own registered settings; Kinetic's and another extension's ids reject, writing nothing. The value goes through `setValue`, so it is checked and routed by scope as any write: a `project` setting is a `setProjectPref` operation that Ctrl+Z takes back.
 - **Limits:** an owner has at most 200 settings and 50 sections, and an enum option's value at most 200 characters (`EXTENSION_LIMITS` in the host).
 - **In the dialog:** an extension's setting holds keys, not words, so the Settings dialog (below) must (1) leave out every setting for which `settingHasText(def)` (host) is false: its title, description or an option title has no text, say because the extension's strings were taken away; and (2) show each title, description and option title through `extensionText(key)` (host), which gives the text of an extension's or Kinetic's key in the current language, or undefined when it is gone. It never shows a key or an extension's raw value as a label.
 - **Turning off:** unregistering (or the extension being turned off) hides the setting and its section and keeps the stored value; registered again, the value is back. Main stores any `<owner>.<section>.<name>` id it is given, so values of an extension that isn't installed stay in settings.json, and export and import carry them.
+
+## What agents may do: the Agents section
+Settings > Agents has one row per category of agent action, each Allowed, Ask First or Blocked, Allowed by default. They are ordinary user settings made from one list, so the rows, search, reset, export and import need no code of their own.
+
+| Category | Setting | Controls |
+|---|---|---|
+| editing | Edit Projects, `kinetic.agents.editing` | `kinetic apply`, dry runs too |
+| exporting | Export Videos, `kinetic.agents.exporting` | `kinetic export --as <name>` |
+
+- **Only agents are checked.** What you do in the app never is, nor is an export without `--as`, nor any command that only reads.
+- **Ask First shows no question in Kinetic.** The agent's command is refused and the agent is told to ask you; you do it yourself or set the row to Allowed.
+- **It is a guard rail, not a security boundary.** An agent that can run commands on your computer can also edit project.json or settings.json directly, start Kinetic on another profile (`KINETIC_USER_DATA`), or export without `--as`. The rows stop an agent that works through Kinetic as documented; they can't hold one that doesn't.
+- **It fails closed.** With no settings.json, or no value in it, the default applies. A value Kinetic doesn't know, or a settings.json (or its `.pending` file) that is there but can't be read, refuses the agent with the reason. In the window such a value shows as Allowed, as any bad value shows its default: choose another, then the one you want.
+- **An agent can't change them:** they are `agent: "blocked"`, and `kinetic apply` writes only project settings.
+
+In code: `apps/desktop/src/shared/agent-access.ts` holds the list, the settings made from it and the one gate, `agentAccess(category, stored)`. It is pure, so every agent path uses the same one; each asks it before acting, never an operation or a command. `apps/desktop/src/main/agent-access.ts` reads the stored settings for the CLI without changing a file (the app's own loader repairs and upgrades them). An extension can't add a category or put a setting in this section.
+
+To add a category, with the first action that needs it: an entry in `CATEGORIES` with its strings, and `access` on the CLI command it controls (`apps/desktop/src/main/cli-commands.ts`), whose notes name the setting and the refusals. `apps/desktop/test/unit/agent-access.test.ts` fails while any of it is missing.
 
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.
@@ -177,7 +195,7 @@ defineSetting<number>({
 - **title, description, option titles:** strings keys (an option's `name` is not) in `apps/desktop/src/shared/strings/en/` (docs/guide/strings.md). A title is a `label` key in Title Case; a description is a `description` key, and often there is none (copy.md: no hint when the control is clear).
 - **check:** returns a strings key for the error line when a value is wrong, or `undefined`. It only ever gets a value its kind already accepted: never call `check` directly; use `resolveValue`. Write the key as a `message:` value (`const FILE_MISSING = { message: "…" }`) so the key-usage check sees it.
 - **Types:** `AnySettingDef` is a union keyed by kind (`BooleanSetting`, `NumberSetting`, `EnumSetting`, `StringSetting`, `JsonSetting`). `def.kind.type` alone doesn't narrow `def`; `isKind(def, "number")` does, and gives the typed `default` and `check`. A `json` setting has no `check`: it refines in its `schema`, which should be loose (`z.looseObject`) so fields a newer build adds survive a write-back.
-- **agent:** declared only for now. Nothing enforces or shows it yet; the [generated doc](../generated/settings.md) lists it.
+- **agent:** whether an agent may change this setting. Declared only for now: nothing enforces or shows it yet; the [generated doc](../generated/settings.md) lists it. What agents may do to projects is another matter, enforced: [below](#what-agents-may-do-the-agents-section).
 
 ## How to add a setting
 1. Pick the scope with the table above, and the section (`CORE_SECTIONS`).

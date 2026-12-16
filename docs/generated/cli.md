@@ -83,7 +83,7 @@ The PNG is written even when the project has problems or a clip fails to draw (f
 ## export
 
 ```
-kinetic export <dir> --out <file.mp4> [--json]
+kinetic export <dir> --out <file.mp4> [--as <name>] [--json]
 ```
 
 Export the whole project as an MP4 (H.264).
@@ -94,16 +94,19 @@ The file is written as `<out>.partial` and renamed when complete. As with render
 
 An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).
 
+An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Export Videos" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line is `{"type":"error","ok":false,"refused":{"code","message"},"error",...}`.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
 | `--out <file.mp4>` | yes | Where to write the MP4. |
+| `--as <name>` | no | The agent exporting: an agent always gives it, a person leaves it out. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | written, no errors |
-| 1 | the project has errors, a clip failed, or the file cannot be written |
+| 1 | the project has errors, a clip failed, the file cannot be written, or the user doesn't let agents export |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 | 130 | stopped by Ctrl+C (SIGINT); no file was written |
@@ -131,6 +134,8 @@ The write is the one the app makes: project.json is read fresh, only the changed
 JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip's id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, the one read when nothing was written, when you have seen all of it: the `--base` of a next write, also the text output's last line; null when no base was checked or others changed something since your read). A refusal is `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output's line before "Nothing was written.").
 
 Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
+
+Every apply is an agent's, so it follows "Edit Projects" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.
 
 | Argument | Required | Meaning |
 |---|---|---|

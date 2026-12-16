@@ -67,7 +67,8 @@ export interface CliRun {
 
 /**
  * Runs the real CLI in `cwd` with extra environment variables (`undefined` removes one); resolves
- * when it exits, with its output.
+ * when it exits, with its output. Without a KINETIC_USER_DATA of the test's own it gets an empty
+ * profile: never this computer's, whose Agents settings decide what `apply` may do.
  */
 export function runCli(
   args: string[],
@@ -75,12 +76,17 @@ export function runCli(
 ): Promise<CliRun> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const profile = mkdtempSync(join(tmpdir(), "kinetic-cli-profile-"));
   const started = Date.now();
   const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
     cwd: o.cwd,
     stdio: ["ignore", "pipe", "pipe"],
     env: Object.fromEntries(
-      Object.entries({ ...process.env, ...o.env }).filter(([, v]) => v !== undefined),
+      Object.entries({
+        ...process.env,
+        KINETIC_USER_DATA: profile,
+        ...o.env,
+      }).filter(([, v]) => v !== undefined),
     ),
   });
   let stdout = "";
@@ -92,7 +98,11 @@ export function runCli(
     stderr += d.toString();
   });
   return new Promise((resolve) => {
-    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    child.on("close", (code) => {
+      const ms = Date.now() - started;
+      removeTestDir(profile);
+      resolve({ code, stdout, stderr, ms });
+    });
   });
 }
 

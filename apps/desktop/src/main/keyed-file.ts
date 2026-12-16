@@ -271,7 +271,7 @@ function passes(code: string | undefined): boolean {
 
 /** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
     (a Windows scanner can, for a moment). */
-async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
+export async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await io.readFile(file);

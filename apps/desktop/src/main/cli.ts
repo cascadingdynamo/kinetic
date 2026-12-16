@@ -20,11 +20,15 @@ import {
   markMuted,
   type Problem,
   type Project,
+  type Refusal,
   validateProject,
 } from "@kinetic/project";
+import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
+import { agentAccess } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { propInfoLine } from "../worker/describe-components.js";
+import { storedUserSettings } from "./agent-access.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -110,6 +114,14 @@ function summary(problems: Problem[]): string {
 async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
   if (problems.length > 0) await out(`${formatProblems(problems)}\n${summary(problems)}`);
   if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
+}
+
+/** Why the user's settings don't let an agent run `command`, or null when they do. */
+async function accessRefusal(command: "apply" | "export"): Promise<Refusal | null> {
+  const category = findCommand(command)?.access;
+  if (category === undefined) throw new Error(`${command} names no agent access category`);
+  const answer = agentAccess(category, await storedUserSettings(app.getPath("userData")));
+  return answer.access === "allowed" ? null : answer.refusal;
 }
 
 class Cli {
@@ -309,6 +321,16 @@ class Cli {
   }
 
   async export(pos: Record<string, string>, o: Options): Promise<number> {
+    if (typeof o.as === "string") {
+      if (agentBy(o.as) === null) throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
+      const refused = await accessRefusal("export");
+      if (refused) {
+        const base = { type: "error", ok: false, problems: [], clipErrors: [] };
+        if (o.json) await out(JSON.stringify({ ...base, refused, error: refused.message }));
+        else await err(`${refused.message}\nNo file was written.`);
+        return EXIT.problems;
+      }
+    }
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     const settings = structure(loaded)?.settings;
@@ -395,6 +417,14 @@ class Cli {
     const request = typeof o.request === "string" ? o.request : undefined;
     if (request !== undefined && !AGENT_NAME.test(request))
       throw new UsageError(`--request must be ${AGENT_NAME_RULE}`);
+    const base = { problems: [], clipErrors: [] };
+    const refuse = async (refusal: ApplyRefusal, total: number) => {
+      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
+      else await err(formatRefusal(refusal, total));
+      return EXIT.problems;
+    };
+    const noAccess = await accessRefusal("apply");
+    if (noAccess) return refuse({ ...noAccess, index: null, type: null, at: "" }, 0);
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -402,14 +432,9 @@ class Cli {
     } catch (e) {
       throw new CommandError(`cannot read ${batchFile}: ${(e as Error).message}`);
     }
-    const base = { problems: [], clipErrors: [] };
     const read = readBatch(text);
     const total = "calls" in read ? read.calls.length : read.total;
-    const refused = async (refusal: ApplyRefusal) => {
-      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
-      else await err(formatRefusal(refusal, total));
-      return EXIT.problems;
-    };
+    const refused = (refusal: ApplyRefusal) => refuse(refusal, total);
     if ("refusal" in read) return refused(read.refusal);
     // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
     // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic

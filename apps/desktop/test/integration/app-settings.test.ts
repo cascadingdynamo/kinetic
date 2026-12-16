@@ -25,7 +25,7 @@ import {
   typeText,
   type WindowDriver,
 } from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { removeTestDir, runCli } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import {
   grownToMinimum,
@@ -1713,6 +1713,131 @@ describe("settings import and export (plan Task 11)", () => {
       }
     },
   );
+});
+
+describe("what agents may do (Settings > Agents, #103)", () => {
+  const EDITING = "kinetic.agents.editing";
+  const EXPORTING = "kinetic.agents.exporting";
+  // in the page, not by the pointer: this runs where the extra windows are off-screen too (no
+  // layout there to aim at, and a choice with no room is a select in place of segments)
+  const click = (s: Page, selector: string) =>
+    s.ui(`(document.querySelector(${JSON.stringify(selector)}).click(), 0)`);
+  /** A row's choices, each with whether it is the one chosen. */
+  const choices = (id: string) => `(() => {
+    const r = document.querySelector('${row(id)}');
+    const select = r.querySelector('select');
+    return select
+      ? [...select.options].map((o) => [o.textContent, o.selected])
+      : [...r.querySelectorAll('[role=radio]')].map((e) => [e.textContent, e.getAttribute('aria-checked') === 'true']);
+  })()`;
+  const pick = (s: Page, id: string, words: string) =>
+    s.ui(`(() => {
+      const r = document.querySelector('${row(id)}');
+      const select = r.querySelector('select');
+      const named = (e) => e.textContent === ${JSON.stringify(words)};
+      if (select) {
+        select.selectedIndex = [...select.options].findIndex(named);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      } else [...r.querySelectorAll('[role=radio]')].find(named).click();
+      return 0;
+    })()`);
+
+  it("a choice in its row stops a real kinetic apply; export, import, the row's reset and Reset All carry it", async () => {
+    const dir = newProfileDir();
+    const tmp = mkdtempSync(join(tmpdir(), "kinetic-agents-"));
+    const file = join(tmp, "kinetic-settings.json");
+    const project = join(tmp, "project");
+    copyExample(project);
+    const batch = join(tmp, "batch.json");
+    const edit = [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }];
+    writeFileSync(batch, JSON.stringify(edit));
+    /** The refusal's code, or "ran": what an agent's dry run gets with this profile. */
+    const agent = async () => {
+      const r = await runCli(["apply", project, batch, "--dry-run", "--json"], {
+        cwd: tmp,
+        env: { KINETIC_USER_DATA: dir, KINETIC_DIAGNOSTICS_DIR: join(tmp, "diagnostics") },
+      });
+      return (JSON.parse(r.stdout) as { refused?: { code: string } }).refused?.code ?? "ran";
+    };
+    /** Waits until the app uses `value` and has written it. */
+    const inUse = async (a: AppHarness, id: string, value: string) => {
+      await until(a, `window.__kineticTest.settings.getValue("${id}") === "${value}"`);
+      await a.whenSettled();
+    };
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+      await app.ui(`(window.__kineticTest.openSettings({ settingId: "${EDITING}" }), 0)`);
+      await until(app, SETTINGS_OPEN);
+      const s = app.win("settings");
+      await until(s, `!!document.querySelector('${row(EDITING)}')`);
+      // the rows the registry makes, each a choice of three with its name and the default chosen
+      for (const id of [EDITING, EXPORTING])
+        expect(await s.ui(choices(id))).toEqual([
+          ["Allowed", true],
+          ["Ask First", false],
+          ["Blocked", false],
+        ]);
+      expect(await s.ui("document.querySelectorAll('[data-settings] [data-setting]').length")).toBe(
+        2,
+      );
+      expect(await agent()).toBe("ran");
+
+      await pick(s, EDITING, "Blocked");
+      await inUse(app, EDITING, "blocked");
+      await until(s, `${choices(EDITING)}.find((c) => c[1])?.[0] === "Blocked"`);
+      expect(await agent()).toBe("agentAccess.blocked");
+      await pick(s, EXPORTING, "Ask First");
+      await inUse(app, EXPORTING, "ask");
+
+      // settings export carries both
+      await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
+      await app.whenSettled();
+      expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({
+        [EDITING]: "blocked",
+        [EXPORTING]: "ask",
+      });
+
+      // the row's reset brings the default back, and only there
+      await click(s, `${row(EDITING)} [data-reset]`);
+      await inUse(app, EDITING, "allowed");
+      expect(await app.ui(`window.__kineticTest.settings.getValue("${EXPORTING}")`)).toBe("ask");
+      expect(await agent()).toBe("ran");
+
+      // import brings the file's back
+      await app.ui("(window.__kineticTest.api.runCommand('app.settings.import'), 0)");
+      await inUse(app, EDITING, "blocked");
+      expect(await agent()).toBe("agentAccess.blocked");
+
+      // Reset All brings every default back
+      await click(s, "[data-settings-more]");
+      const item =
+        "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(e => e.textContent.startsWith('Reset All'))";
+      await until(s, `!!${item}`);
+      await s.ui(`(${item}.click(), 0)`);
+      await until(s, ASKING);
+      await click(s, "[data-confirm-ok]");
+      await inUse(app, EDITING, "allowed");
+      await inUse(app, EXPORTING, "allowed");
+      expect(await agent()).toBe("ran");
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values).toEqual({});
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+      removeTestDir(tmp);
+    }
+  }, 120_000);
+});
+
+inWindow("the Agents section", () => {
+  it.each(SIZES)("fits the window at %i×%i, its choices as segments", async (w, h) => {
+    app = await launchApp({ size: [1280, 800] });
+    const s = await openSettingsOn(app, "kinetic.agents.editing");
+    await sizeSettings(s, w, h);
+    expect(await s.ui(NO_OVERFLOW)).toBe("ok");
+    expect(await s.ui(`document.querySelectorAll('[data-settings] [role=radio]').length`)).toBe(6);
+    await shot(s, `agents-${w}`, "103");
+  });
 });
 
 inWindow("the cue on a setting", () => {

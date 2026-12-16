@@ -72,7 +72,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isStamp = (v: unknown): v is FileStamp =>
   isRecord(v) && typeof v.mtimeMs === "number" && typeof v.size === "number";
 
-function parsePending(json: unknown): PendingRecord | undefined {
+/** A pending file's JSON, or undefined when it is none. */
+export function parsePending(json: unknown): PendingRecord | undefined {
   if (!isRecord(json) || typeof json.id !== "string") return undefined;
   if (!isRecord(json.set) || !Array.isArray(json.removed)) return undefined;
   if (!json.removed.every((k) => typeof k === "string")) return undefined;

@@ -221,6 +221,8 @@ describe("a palette entry per setting", () => {
         SHOW_OPTIONAL,
         SNAPSHOTS_KEPT,
         SHOW_RULER,
+        "kinetic.agents.editing",
+        "kinetic.agents.exporting",
       ].map(settingCommandId),
     );
     expect(shown.every((c) => c.category === "Settings" && c.menu === false)).toBe(true);

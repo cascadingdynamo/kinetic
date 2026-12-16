@@ -232,6 +232,7 @@ describe("the settings runtime", () => {
       "codeEditor",
       "layout",
       "preview",
+      "agents",
       "output",
     ]);
     expect(() =>
