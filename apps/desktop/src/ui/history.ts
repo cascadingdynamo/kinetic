@@ -3087,14 +3087,22 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (target && target.entry === undefined && !target.kept) return;
     if (!(await saveUnsaved(mine, { say: true, ask: true })) || mine !== era) return;
-    // Undo Agent Change takes the newest request back whole, as `undoTo` its first step would
-    const chosen =
-      track === "others"
-        ? (requestGroups(undoStack(track)).at(-1)?.steps ?? [])
-        : undoStack(track).slice(-1);
+    const chosen = undoTop(track);
     const top = chosen.at(-1);
     if (top && (!target || top.id === target.entry)) await undoChosen(track, chosen, mine);
   });
+}
+
+/** What Undo of `track` takes back: its newest done entry; Undo Agent Change, the newest
+    request's done steps on the top of the stack, as `undoTo` its first step would (#289). */
+function undoTop(track: Track): Entry[] {
+  const stack = undoStack(track);
+  const top = stack.at(-1);
+  if (track !== "others" || !top) return stack.slice(-1);
+  const steps = requestGroups(entries).find((g) => g.steps.includes(top))?.steps ?? [top];
+  let from = stack.length - 1;
+  while (from > 0 && steps.includes(stack[from - 1] as Entry)) from--;
+  return stack.slice(from);
 }
 
 /** One agent request's entries on the History (#289): `steps` in write order. */
@@ -3108,7 +3116,9 @@ export interface RequestGroup {
 /**
  * The others track's entries of `entries` (in write order) as request groups: a maximal run of
  * one agent's entries with the same request. Your own entries may sit between its steps; another
- * agent's or another program's entry ends the run. The one rule the History, Undo and Redo read.
+ * agent's or another program's entry ends the run, done, undone or stale. The one rule the
+ * History, Undo and Redo read, each over the whole History list (`historyEntries()`), so they
+ * group alike.
  */
 export function requestGroups(entries: readonly Entry[]): RequestGroup[] {
   const groups: RequestGroup[] = [];

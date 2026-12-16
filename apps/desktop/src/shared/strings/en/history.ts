@@ -90,9 +90,34 @@ export const history = {
     note: "Accessible name of the History panel's toolbar: its Undo and Undo Agent Change buttons.",
   },
   "history.row.undone": {
-    text: "{name} at {time}, {source}, undone",
-    slot: "status",
-    note: "What a screen reader reads for a change in the History list that was undone (Redo can make it again). Placeholders as in the row's name.",
+    text: "{name} at {time}, {source}, Undone",
+    slot: "aria",
+    note: "Accessible name of a change in the History list that was undone (Redo can make it again). Placeholders as in the row's name.",
+  },
+  "history.group.name": {
+    text: "{name}, {count, plural, one {# Change} other {# Changes}} at {time}, {source}",
+    slot: "aria",
+    note: "Accessible name of an AI agent's request of several changes, one row in the History list (choosing it undoes them all). {name}: what the last one did ('Move Clip'), the row's visible name; {count}: how many changes (2 or more); {time}: the clock time of the last; {source}: who made them ('Agent: Claude').",
+  },
+  "history.group.undone": {
+    text: "{name}, {count, plural, one {# Change} other {# Changes}}, {time}, {source}, Undone",
+    slot: "aria",
+    note: "Accessible name of an agent's request of several changes in the History list once undone (Redo Agent Change makes it again). Placeholders as in the group row's name.",
+  },
+  "history.group.count": {
+    text: "{count, plural, one {# change} other {# changes}} in one request",
+    slot: "tooltip",
+    note: "Tooltip of the count badge on a History row that holds an AI agent's request of several changes. {count}: how many (2 or more).",
+  },
+  "history.group.show": {
+    text: "Show Changes",
+    slot: "button",
+    note: "Tooltip and accessible name of the arrow button on a History row holding an agent's request of several changes: lists each change under the row.",
+  },
+  "history.group.hide": {
+    text: "Hide Changes",
+    slot: "button",
+    note: "Tooltip and accessible name of the arrow button on an opened History row of an agent's request: hides the list of its changes again.",
   },
   "history.source.you": {
     text: "You",

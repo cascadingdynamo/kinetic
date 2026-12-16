@@ -2024,6 +2024,32 @@ describe("an agent's request is one group: Undo Agent Change takes it back whole
     ).toEqual(["agent:Claude", "agent:Claude"]);
   });
 
+  it("another agent's stale entry between steps ends the run too: Undo and the History agree", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    // another agent's code save, dropped from the code history's size at once: stale
+    const w = window as unknown as { kinetic: Record<string, unknown> };
+    w.kinetic.code = {
+      apply: vi.fn(async () => ({
+        undo: { kind: "write", file: "components/A.ts", text: "x".repeat(64), expect: "h" },
+        touched: [{ file: "components/A.ts" }],
+      })),
+    };
+    h.setCodeHistoryCap(8);
+    await h.applyCodeChange(
+      { kind: "write", file: "components/A.ts", text: "y", expect: "h0" },
+      { by: "agent:Other" },
+    );
+    h.setCodeHistoryCap(undefined);
+    expect(h.historyEntries().find((e) => e.by === "agent:Other")?.stale).toBe(true);
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    const groups = h.requestGroups(h.historyEntries());
+    expect(groups.map((g) => g.steps.length)).toEqual([1, 1, 2]);
+    await h.undo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.a": 1 });
+  });
+
   it("entries without a request undo one by one, as before", async () => {
     await seed();
     agentSave({ "test.prefs.a": 1 }, "agent:Claude");
