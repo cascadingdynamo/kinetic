@@ -40,7 +40,7 @@ where it would overwrite something changed since that read, and it is undone and
 
 ## Non-goals
 
-- #248 Layer 2 (agent drafts replayed on your latest version, draft Preview, merge review).
+- #248 Layer 2, now #401 (agent drafts replayed on your latest version, draft Preview, merge review).
   Requests are built so a draft accepted later lands as one request group (#289's note).
 - Cancelling a request that is still running (#289 comment 1): only the MCP server knows a
   request is running. Deferred to the MCP design, which builds on the request id here.
@@ -154,10 +154,11 @@ request id, so the open app's History knows it. Without `--request`, each apply 
 request, as today.
 
 Accepted limit: a read again of a state the request knew can't be told from a repeated `--base`
-(a revision is a hash of the bytes). If, after that read and before the step, the user puts back
-exactly the state the last step left, the step may write over any value of that state: the
-request's own, or one the user typed and the agent read earlier. Other such reads cost one more
-refusal at most.
+(a revision is a hash of the bytes). If, after that read and before the step, the user puts a
+value back to what the last step left, the step may write over that value (the request's own, or
+one the user typed and the agent read earlier), or place frames by a clip's older start. This
+holds value by value, whatever else the user changes. Other such reads cost one more refusal at
+most (#399).
 
 ### 5. History
 

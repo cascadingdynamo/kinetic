@@ -485,10 +485,10 @@ async function checkStep(
   if (ledger === null)
     return { changed: [], refusal: baseUnknownRefusal("", revisionOf(now.bytes), id) };
   // shortcut: a read again of a state the request knew looks like a repeat. What others changed
-  // since the last step still counts, but not their putting back, after that read and before the
-  // step, the state the last step left: the step may then write over any value of that state, the
-  // request's own or one the user typed and the agent read earlier. Telling the two apart needs
-  // an id for each read, not a hash of the bytes
+  // since the last step still counts, but not a value they put back, after that read and before the
+  // step, to what the last step left: the step may then write over that value, the request's own or
+  // one the user typed and the agent read earlier, or place frames by a clip's older start. Telling
+  // the two apart needs an id for each read, not a hash of the bytes (#399)
   const unsure = base !== undefined && (base !== ledger.last || ledger.theirs.length > 0);
   return checkBase(dir, ledger.last, ledger.theirs, calls, ctx, now, io, {
     ...(goesOn ? { id } : {}),
