@@ -2034,4 +2034,54 @@ describe("an agent's request is one group: Undo Agent Change takes it back whole
     expect(prefs()).toEqual({ "test.prefs.seed": 0 });
     expect(undoWrites()).toBe(2);
   });
+
+  const redoWrites = () => metas.filter((m) => m.step === "redo").length;
+
+  it("Redo Agent Change after its Undo gives the file back byte for byte, in one write", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    // step 3 writes a value step 1 wrote: the steps' own writes never refuse each other
+    agentSave({ "test.prefs.a": 2 }, "agent:Claude", "r1");
+    const done = file;
+    await h.undo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0 });
+    await h.redo("others");
+    expect(file).toBe(done);
+    expect(redoWrites()).toBe(1);
+    expect(h.canRedo("others")).toBe(false);
+    // and it is one group again: Undo Agent Change takes it back whole
+    await h.undo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0 });
+    expect(undoWrites()).toBe(2);
+  });
+
+  it("your change to one step's value after the undo refuses the whole redo", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    await h.undo("others");
+    await h.applyOp(set("test.prefs.b", 5), "you");
+    const before = file;
+    await h.redo("others");
+    expect(file).toBe(before);
+    expect(redoWrites()).toBe(0);
+    expect(h.canRedo("others")).toBe(true);
+    const toasts = store.useStore.getState().toasts;
+    expect(toasts.at(-1)?.tone).toBe("bad");
+  });
+
+  it("Redo Agent Change of steps without a request redoes one by one, as before", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude");
+    await h.undo("others");
+    await h.undo("others");
+    await h.redo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.a": 1 });
+    await h.redo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.a": 1, "test.prefs.b": 1 });
+    expect(redoWrites()).toBe(2);
+  });
 });
