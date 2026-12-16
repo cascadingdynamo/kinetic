@@ -34,6 +34,8 @@ export interface TreeItem {
   setSize: number;
   posInSet: number;
   expanded?: boolean;
+  /** The id of its rows' `role="group"` while they show (it is not inside the row). */
+  owns?: string;
 }
 
 export function RowButton({
@@ -56,6 +58,7 @@ export function RowButton({
     "aria-setsize": treeItem.setSize,
     "aria-posinset": treeItem.posInSet,
     "aria-expanded": treeItem.expanded,
+    "aria-owns": treeItem.owns,
   };
   if (notControl && tree) {
     return (

@@ -169,6 +169,7 @@ export function HistoryPanel() {
   const entries = historyEntries();
   const [aim, setAim] = useState<number | null>(null);
   const hintId = useId();
+  const groupsId = useId();
   // read only: the plan is made in slices after the drawing (re-review 3, N3)
   const reach = aim === null ? undefined : undoToPreview(aim);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `at` changes with the history, whose changes can make the preview stale
@@ -309,7 +310,8 @@ export function HistoryPanel() {
         )}
         {row.group && (
           // over the room at the row's end (its tooltip's anchor with it: out of the flow)
-          <span className="k-history-fold">
+          // the pointer's arrow; out of the tree (Right and Left do the same from the treeitem)
+          <span className="k-history-fold" aria-hidden="true">
             <IconButton
               size="row"
               icon={opened ? <ChevronDownIcon /> : <ChevronRightIcon />}
@@ -375,20 +377,22 @@ export function HistoryPanel() {
         {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a tree of rows (Right and Left open a request's steps), its rows still a list's items */}
         <ul className="k-history-list" role="tree" aria-label={t("history.list")}>
           {rows.flatMap((row, i) => {
+            const steps = row.group?.open ? row.group.steps : [];
+            const groupId = `${groupsId}-${rowKey(row)}`;
             const top = item(row, {
               level: 1,
               setSize: rows.length,
               posInSet: i + 1,
               ...(row.group ? { expanded: row.group.open } : {}),
+              ...(steps.length > 0 ? { owns: groupId } : {}),
             });
-            const steps = row.group?.open ? row.group.steps : [];
             // one flat array, so opening a group never remounts its row (the keyboard is on it)
             if (steps.length === 0) return [top];
             return [
               top,
               <li key={`${rowKey(row)}/steps`} role="none">
                 {/* biome-ignore lint/a11y/useSemanticElements: a tree's group of rows, not a form's */}
-                <ul className="k-history-list" role="group">
+                <ul className="k-history-list" role="group" id={groupId}>
                   {steps.map((s, j) =>
                     item(s, { level: 2, setSize: steps.length, posInSet: j + 1 }),
                   )}

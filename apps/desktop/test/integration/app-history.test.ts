@@ -478,6 +478,10 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui(`document.querySelector('${FOLD}').getAttribute('aria-expanded')`)).toBe(
       "false",
     );
+    // the pointer's arrow is out of the tree (only treeitems and groups belong in one)
+    expect(
+      await a.ui(`document.querySelector('${GROUP} .k-history-fold').getAttribute('aria-hidden')`),
+    ).toBe("true");
     // a tree: the row the keyboard is on is a treeitem that says whether its steps show
     const TREE = "document.querySelector('[data-panel-body=history] [role=tree]')";
     expect(await a.ui(`${TREE}.getAttribute('aria-label')`)).toBe("Changes, Newest First");
@@ -509,6 +513,12 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     press(a, "Right");
     await a.waitFor(`${ROWS}.length === 5`, { label: "the steps shown" });
     expect(await a.ui(`${ROW_BTN}.getAttribute('aria-expanded')`)).toBe("true");
+    // the open row owns its steps' group
+    expect(
+      await a.ui(
+        `${ROW_BTN}.getAttribute('aria-owns') === document.querySelector('[data-panel-body=history] [role=group]').id`,
+      ),
+    ).toBe(true);
     // its steps, a group under it, one level in
     expect(await tree(`${ROWS}[2].querySelector('.k-history-cells')`)).toEqual([
       "treeitem",

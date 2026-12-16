@@ -83,6 +83,7 @@ describe("RowButton treeItem", () => {
     setSize: number;
     posInSet: number;
     expanded?: boolean;
+    owns?: string;
   }) =>
     renderToStaticMarkup(
       h(RowButton, { onClick: () => {}, children: "x", ...(treeItem ? { treeItem } : {}) }),
@@ -96,6 +97,11 @@ describe("RowButton treeItem", () => {
     expect(step).not.toContain("aria-expanded");
     expect(row({ level: 1, setSize: 2, posInSet: 1, expanded: false })).toContain(
       'aria-expanded="false"',
+    );
+  });
+  it("an open row owns its rows' group, so a screen reader ties the steps to it", () => {
+    expect(row({ level: 1, setSize: 1, posInSet: 1, expanded: true, owns: "g1" })).toContain(
+      'aria-owns="g1"',
     );
   });
   it("any other row is a plain button that says nothing of a tree", () => {
