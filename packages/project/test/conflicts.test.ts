@@ -218,6 +218,13 @@ describe("a component or a modifier's type changed since the read (#432)", () =>
       expect(hits(...path), path.join(".")).toBeUndefined();
   });
 
+  it("stops nothing in another clip", () => {
+    const now = structuredClone(was);
+    (titleOf(now) as unknown as Clip).component = "Rect";
+    const planned = [{ clip: "another", path: ["props", "size"] }];
+    expect(conflictRefusal(changedSince(was, now), planned, now)).toBeNull();
+  });
+
   it("stops the props of that modifier only", () => {
     const hits = changed((c) => {
       for (const m of c.modifiers) if (m.id === "m1") m.type = "Shadow";

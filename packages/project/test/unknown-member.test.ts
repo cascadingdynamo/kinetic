@@ -53,6 +53,12 @@ describe("unknownMember", () => {
       expect(refusalLint(r, [field.split(".")[0] as string])).toEqual({ hard: [], defaults: [] });
   });
 
+  it("finds one named __proto__, and says an asset, not a asset", () => {
+    const payload = JSON.parse('{ "asset": { "type": "image", "path": "a.png", "__proto__": 1 } }');
+    const message = expect.stringContaining('no "__proto__" in an asset.');
+    expect(unknownMember({ type: "addAsset", payload })).toMatchObject({ message });
+  });
+
   it("takes every item of a project as it stands", () => {
     const { tracks, assets } = exampleProject() as {
       tracks: { clips: object[] }[];

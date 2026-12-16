@@ -26,7 +26,8 @@ function outside(value: Obj, members: string[], at: string, what: string): Unkno
     keys are checked with the document, which warns of an unknown one or refuses it. */
 function inItem(kind: string, value: unknown, at: string): Unknown | null {
   if (!isObj(value)) return null;
-  const check = ({ shape }: Shape) => outside(value, Object.keys(shape), `${at}.`, `a ${kind}`);
+  const check = ({ shape }: Shape) =>
+    outside(value, Object.keys(shape), `${at}.`, kind === "asset" ? "an asset" : `a ${kind}`);
   const each = (key: string, item: string) => {
     const list = value[key];
     for (const [i, x] of Array.isArray(list) ? list.entries() : []) {

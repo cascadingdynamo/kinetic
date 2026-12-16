@@ -78,10 +78,9 @@ function serve(
   const powers = powersOf([dir], () => Promise.reject(new Error("no export here")), seen);
   return async (tool: Tool, input: object, signal = new AbortController().signal) => {
     const turn = tool.access === "editing" ? queue.enter() : undefined;
-    seen.hear(input, [dir]);
     const answer = await runTool(tool, input, {
       project: async () => dir,
-      reads: (of) => seen.of(of),
+      reads: seen.hear(input, [dir]),
       agent: "agent:Test",
       signal,
       renderer: async () => ({
@@ -325,6 +324,21 @@ describe("a component check that hangs", () => {
     expect((await first).text).toContain("call.stopped");
     expect((await second).ok).toBe(true);
     expect(project().settings.width).toBe(302);
+  });
+
+  it("isn't waited for by an edit that was cancelled before it", async () => {
+    const stop = new AbortController();
+    const context = {
+      signal: stop.signal,
+      project: async () => {
+        stop.abort(new Error("cancelled"));
+        return dir;
+      },
+      renderer: async () => ({ inspect: () => new Promise(() => {}) }),
+      can: { editing: () => {} },
+    };
+    const run = edit.run(ask("rd_x", [width(300)]) as never, context as never);
+    await expect(run).rejects.toThrow("cancelled");
   });
 
   it("that fails leaves the built-in components' edits", async () => {
