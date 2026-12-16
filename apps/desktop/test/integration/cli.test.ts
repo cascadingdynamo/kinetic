@@ -295,7 +295,7 @@ describe("inspect", () => {
     // the revision it read, kept for a later write to be checked against (#248)
     const bytes = readFileSync(join(copy, "project.json"));
     const revision = (out as unknown as { revision: string }).revision;
-    expect(revision).toMatch(new RegExp(`^${revisionOf(bytes)}-[0-9a-f]{6}$`));
+    expect(revision).toMatch(new RegExp(`^${revisionOf(bytes)}-[0-9a-f]{15}$`));
     const kept = join(copy, ".kinetic", "revisions", `${revisionOf(bytes)}.json`);
     expect(readFileSync(kept)).toEqual(bytes);
     // another read of the same bytes has an id of its own (#399)
@@ -608,7 +608,7 @@ describe("apply", () => {
     const name = (n: string) => [{ type: "setClipMeta", payload: { clip: "chart", name: n } }];
     const ok = await cli("apply", dir, batch("apply-base-1", name("A")), "--base", read.revision);
     expect(ok.code, ok.stderr).toBe(0);
-    expect(ok.stdout).toMatch(/^Revision: [0-9a-f]{16}-[0-9a-f]{6}$/m);
+    expect(ok.stdout).toMatch(/^Revision: [0-9a-f]{16}-[0-9a-f]{15}$/m);
     // the user renames it meanwhile
     const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
     for (const t of doc.tracks) for (const c of t.clips) if (c.id === "chart") c.name = "User";
@@ -628,9 +628,9 @@ describe("apply", () => {
       refused: {
         code: "conflict.changedSince",
         conflicts: [{ clip: "chart", path: ["name"], now: "User" }],
-        revision: revisionOf(before),
       },
     });
+    expect((json(r) as unknown as { refused: object }).refused).not.toHaveProperty("revision");
     expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
   });
 

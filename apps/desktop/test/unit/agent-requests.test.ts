@@ -52,7 +52,11 @@ describe("request ledgers", () => {
     const old = { ...ledger, refusedAt: "0123456789abcdef" };
     await recordRequest(dir, "Claude", "r-old", old);
     expect(await readRequest(dir, "Claude", "r-old")).toEqual(old);
-    const ids = { ...ledger, known: [...ledger.known, "0123456789abcdef-a1b2c3"] };
+    const ids = {
+      ...ledger,
+      time: 1_765_900_000_000,
+      known: [...ledger.known, "0123456789abcdef-019b24a1c3ff0a1"],
+    };
     await recordRequest(dir, "Claude", "r-1", ids);
     expect(await readRequest(dir, "Claude", "r-1")).toEqual(ids);
   });
@@ -110,9 +114,10 @@ describe("request ledgers", () => {
       { theirs: undefined }, // a ledger from before it was kept: never read as "nothing changed"
       { known: ["../x"] },
       { known: ["0123456789abcdef-nope"] },
-      { last: "0123456789abcdef-a1b2c3" }, // names a revision's file, never a read
+      { last: "0123456789abcdef-019b24a1c3ff0a1" }, // names a revision's file, never a read
       { known: undefined },
       { refusedAt: 1 },
+      { time: "1" },
     ]) {
       writeFileSync(file, JSON.stringify({ ...ledger, agent: "Claude", id: "r-1", ...bad }));
       expect(await readRequest(dir, "Claude", "r-1"), JSON.stringify(bad)).toBeNull();

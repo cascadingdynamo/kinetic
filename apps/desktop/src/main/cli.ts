@@ -198,6 +198,7 @@ class Cli {
 
   async inspect(pos: Record<string, string>, o: Options): Promise<number> {
     const dir = pos.dir as string;
+    const readAt = Date.now();
     const { loaded, problems, components } = await this.inspectProject(dir);
     const project = structure(loaded);
     const fps = project?.settings.fps ?? 30;
@@ -225,10 +226,11 @@ class Cli {
     const length = project ? projectLength(project) : null;
     // the revision read, kept for a later write to be checked against (#248); one that can't be
     // kept is still printed: a write based on it is then refused, never let through unchecked.
-    // With an id of this read's own: another read of the same bytes is another read (#399)
+    // With an id of this read's own: another read of the same bytes is another read (#399),
+    // begun before the bytes were read
     const bytes = loaded.bytes;
     const revision = bytes
-      ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)))
+      ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)), readAt)
       : null;
     if (o.json) {
       await out(

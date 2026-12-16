@@ -134,7 +134,7 @@ a warning names what others changed: only a read gives the next base.
 The check runs under the write lock on the bytes the write itself read (a new `guard` hook on
 `applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
 revision as now: no check. Unknown revision (pruned, never handed out): refused,
-`conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
+`conflict.baseUnknown`. `--dry-run` runs the same check. Without
 `--base`, the batch is checked only from the command's own first read (open question 2; from
 #386): a value saved while it runs is refused the same way, one changed before it started is not. A dry run of a step whose ledger exists
 keeps the read it was given and its refusal there as a real step does, under the write lock; it
@@ -161,9 +161,13 @@ one the user typed and the agent read earlier), or place frames by a clip's olde
 holds value by value, whatever else the user changes. Other such reads cost one more refusal at
 most (#399).
 
-Since then (MCP server design, section 3): each read has its own id, `<revision>-<6 hex>`, which
-`inspect` and `apply` print and `--base` takes. With it the limit is gone, and a new read starts the
-request over also when its step is refused as a conflict (#402). It stays for a bare revision.
+Since then (MCP server design, section 3): each read has its own id, `<revision>-<15 hex>` (the
+first 11 are the time it began), which `inspect` and `apply` print and `--base` takes. An id the
+request doesn't know starts it over only when it is newer than the ledger (`time`), also when its
+step is refused as a conflict (#402); an older one is refused `conflict.baseUnknown`. So with ids the
+limit above is gone, but for a read from before the computer's clock was set back, given once the
+clock has caught up with it. The limit stays for a bare revision. A refusal no longer gives the
+current revision: as a base without a read it would pass over changes the refusal doesn't name.
 
 ### 5. History
 
