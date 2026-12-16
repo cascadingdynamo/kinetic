@@ -106,10 +106,7 @@ describe("kinetic settings while the app is open", () => {
     ]).finally(() => {
       running = false;
     });
-    for (let i = 0; running; i++) {
-      await setInApp(a, ROWS, 6 + (i % 9));
-      await a.settle(); // a moment without the lock, as a person's changes leave
-    }
+    for (let i = 0; running; i++) await setInApp(a, ROWS, 6 + (i % 9));
     const [one, two] = await commands;
     expect([one.code, two.code]).toEqual([0, 0]);
     await setInApp(a, ROWS, 12);

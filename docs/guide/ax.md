@@ -24,7 +24,7 @@ You, the user and other agents can change one project at the same time. For each
 
 ## Settings
 
-An agent reads and changes Kinetic's settings with `kinetic settings` ([CLI reference](../generated/cli.md#settings)), and through the same module with the MCP tools, later. Each setting's own level decides and nothing goes around it: `allowed` is read and written, `ask` is read and only the user changes it (the refusal names the row in Settings), `blocked` is only named. A refusal here always has a `fix`. How it stays safe beside the open app: [settings.md](settings.md#agents-and-the-command-line).
+An agent reads and changes Kinetic's settings with `kinetic settings` ([CLI reference](../generated/cli.md#settings)), and through the same module with the MCP tools, later. Each setting's own level decides and no option of these turns it off (`kinetic apply` with a `setProjectPref` operation doesn't check it yet): `allowed` is read and written, `ask` is read and only the user changes it (the refusal names the row in Settings), `blocked` is only named. A refusal here always has a `fix`. How it stays safe beside the open app: [settings.md](settings.md#agents-and-the-command-line).
 
 ## Units
 

@@ -118,12 +118,13 @@ function acceptsOf(def: AnySettingDef): unknown {
   }
 }
 
-/** The ids nearest to `id`, by their last part: what a wrong id usually has nearly right. */
+/** The ids nearest to `id`, nearest first, by their last part: what a wrong id usually has nearly
+    right. */
 function nearIds(id: string, settings: readonly AnySettingDef[]): string[] {
   const last = (s: string) => s.slice(s.lastIndexOf(".") + 1);
   // cut: the text asked may be of any length
   const near = closest([...new Set(settings.map((d) => last(d.id)))], last(id).slice(0, 100));
-  return settings.map((d) => d.id).filter((i) => near.has(last(i)));
+  return [...near].flatMap((n) => settings.map((d) => d.id).filter((i) => last(i) === n));
 }
 
 function find(id: string, o: AgentSettingsOptions): { def: AnySettingDef } | Refused {
@@ -209,7 +210,7 @@ async function openAppFile(
         throw new SettingsRefusedError({
           code: "setting.busy",
           message: `Kinetic has changes waiting to be saved to ${name}.`,
-          fix: "Quit Kinetic and start it again, then try again.",
+          fix: "Try again in a minute. If they still wait, quit Kinetic and start it again.",
         });
     },
   });

@@ -15,6 +15,7 @@ import {
   setSetting,
 } from "../../src/main/agent-settings.js";
 import { readAgentNote } from "../../src/main/agent-write.js";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { runSettings, valueFromText } from "../../src/main/cli-settings.js";
 import { KeyedFile } from "../../src/main/keyed-file.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
@@ -237,8 +238,13 @@ describe("refusals", () => {
     for (const id of ["kinetic.appearance.uiscal", "uiScale", "x".repeat(5000)]) {
       const r = refusal(await setSetting(id, 1, o));
       expect(r).toMatchObject({ code: "setting.unknown", field: "id" });
-      if (id.length < 100) expect(r.accepted).toContain(UI_SCALE);
+      if (id.length < 100) expect((r.accepted as string[])[0]).toBe(UI_SCALE);
     }
+  });
+
+  it("the nearest of them first", async () => {
+    const r = refusal(await setSetting("kinetic.project.snapshotKept", 1, o));
+    expect((r.accepted as string[])[0]).toBe(KEPT);
   });
 
   it("a wrong value gives what is accepted, from the setting's schema", async () => {
@@ -304,6 +310,18 @@ describe("files the app has yet to look after are never written", () => {
     store(JSON.stringify({ version: 1, uiScale: 1.5 }));
     await unchanged("setting.fileNotReady");
     expect(refusal(await getSetting(UI_SCALE, o)).code).toBe("setting.fileNotReady");
+  });
+
+  it("a v1 file that appears once the write is under way", async () => {
+    store(keyed({}));
+    const v1 = JSON.stringify({ version: 1, uiScale: 1.5 });
+    const mkdir: FileIo["mkdir"] = async (path, recursive) => {
+      store(v1);
+      await REAL_IO.mkdir(path, recursive);
+    };
+    const r = refusal(await setSetting(UI_SCALE, 1.2, { ...o, io: { mkdir } }));
+    expect(r.code).toBe("setting.fileNotReady");
+    expect(readFileSync(appFile(), "utf8")).toBe(v1);
   });
 
   it("no file beside one an old build set aside, which the next start puts back", async () => {

@@ -22,7 +22,13 @@ import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
-import { CONFIRM_MS, HEARTBEAT_MS, WriteLocked, withWriteLock } from "../../src/main/write-lock.js";
+import {
+  CONFIRM_MS,
+  HEARTBEAT_MS,
+  WriteLocked,
+  withWriteLock,
+  withWriteLockSync,
+} from "../../src/main/write-lock.js";
 import { keepsChange, projectWriteParts } from "../../src/shared/project-write.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
@@ -583,6 +589,31 @@ describe("withWriteLock", () => {
       expect(existsSync(lock())).toBe(false);
     },
   );
+
+  it("a synchronous write knows this process's own lock at each of its steps", async () => {
+    const seen: string[] = [];
+    const sync = (step: string) => {
+      if (existsSync(lock()) && withWriteLockSync(dir, () => "ran", 0)?.value === "ran")
+        seen.push(step);
+    };
+    await withWriteLock(dir, async () => sync("held"), {
+      io: {
+        mkdir: async (path, recursive) => {
+          await REAL_IO.mkdir(path, recursive);
+          sync("made, not named");
+        },
+        unlink: async (path) => {
+          await REAL_IO.unlink(path);
+          sync("name gone");
+        },
+      },
+    });
+    expect(seen).toEqual(["made, not named", "held", "name gone"]);
+    putLock({ ...OTHER, pid: process.pid });
+    expect(withWriteLockSync(dir, () => "ran", 0)).toBeUndefined();
+    rmSync(join(lock(), `${OTHER.token}.json`));
+    expect(withWriteLockSync(dir, () => "ran", 0)).toBeUndefined(); // another's, not named yet
+  });
 
   it("reserves this process’s token before the lease is visible on disk", async () => {
     let checked = false;

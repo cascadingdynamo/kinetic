@@ -13,6 +13,9 @@ it("refreshes once per burst of changes to the two files, and not after the stop
     changed = onChange;
     return { close, onError: () => {} };
   });
+  // what changed between the app's read and the watch
+  expect(refresh).toHaveBeenCalledTimes(1);
+  refresh.mockClear();
   changed("state.json");
   vi.runAllTimers();
   expect(refresh).not.toHaveBeenCalled();
@@ -24,6 +27,20 @@ it("refreshes once per burst of changes to the two files, and not after the stop
   vi.runAllTimers();
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalled();
+});
+
+it("a watch that fails later is closed", () => {
+  const close = vi.fn();
+  let fail: (e: Error) => void = () => {};
+  watchSettings("/profile", vi.fn(), () => ({
+    close,
+    onError: (cb) => {
+      fail = cb as typeof fail;
+    },
+  }));
+  expect(close).not.toHaveBeenCalled();
+  fail(new Error("EPERM"));
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 it("a system that refuses the watch costs only the live update", () => {

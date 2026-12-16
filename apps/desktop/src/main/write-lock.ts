@@ -31,6 +31,10 @@
  * project's own, settings.json and machine.json one in the user data folder's `.kinetic`. A save
  * as the session ends can't wait on the event loop: `withWriteLockSync`.
  *
+ * This process's own writes of one folder queue up before they take the lock, in the order asked:
+ * polling for it, one could lose to the others for seconds. Those that follow each other for
+ * `TURN_MS` pause once, so that another process, which polls, gets a turn.
+ *
  * The lock is between the processes of one computer: two computers writing one project in a
  * shared network folder are not kept apart (pids, boots and clocks are each computer's own).
  *
@@ -42,6 +46,7 @@
  * A file or link in place of `.kinetic` cannot hold a lock. Other setup failures refuse the
  * write: another process may be able to take the lock even if this one cannot.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
@@ -53,7 +58,7 @@ import {
 } from "node:fs";
 import { utimes } from "node:fs/promises";
 import { uptime as osUptime } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
@@ -65,6 +70,8 @@ export const WAIT_MS = 10_000;
 export const SYNC_WAIT_MS = 300;
 /** How often a waiting write looks again. */
 export const POLL_MS = 25;
+/** How long this process's writes may follow each other before another process gets a turn. */
+export const TURN_MS = 1_000;
 /** How old an empty or unreadable lock must be before it counts as left over (as an export's
     `.partial`: seconds, for coarse file times). */
 export const EMPTY_LOCK_GRACE_MS = 10_000;
@@ -137,6 +144,13 @@ export class WriteLockFailed extends Error {
 
 /** Tokens of the locks this process holds now (a lock with our pid and no token here is stale). */
 const held = new Set<string>();
+/** Locks this process is making, holds or is removing: one with no token in it is its own. */
+const ours = new Set<string>();
+/** This process's writes of each folder: the last one queued, when one last ended, and since when
+    they have followed each other too closely for another process's poll. */
+const queues = new Map<string, { last: Promise<void>; ended: number; since: number }>();
+/** Set inside a write, and in what it starts: a write there must not queue behind it. */
+const inWrite = new AsyncLocalStorage<true>();
 
 /** On Linux, when process `pid` started, in raw clock ticks since boot (else undefined). */
 function linuxStartOf(pid: number): number | undefined {
@@ -175,13 +189,35 @@ const aborted = (signal: AbortSignal): unknown =>
 
 /**
  * Runs `fn` holding `<projectDir>/.kinetic/write.lock`, waiting for another Kinetic's write first.
- * Rejects with `WriteLocked` (having run nothing) when that write held it through the wait.
+ * Rejects with `WriteLocked` (having run nothing) when that write held it through the wait, which
+ * begins once this process's earlier writes of the folder have ended.
  */
-export async function withWriteLock<T>(
+export function withWriteLock<T>(
   projectDir: string,
   fn: () => Promise<T>,
   o: WriteLockSeam = {},
 ): Promise<T> {
+  if (inWrite.getStore()) return takeLock(projectDir, fn, o);
+  const key = resolve(projectDir);
+  const queue = queues.get(key) ?? { last: Promise.resolve(), ended: 0, since: 0 };
+  queues.set(key, queue);
+  const run = queue.last.then(async () => {
+    const now = performance.now();
+    if (now - queue.ended > POLL_MS) queue.since = now;
+    else if (now - queue.since >= TURN_MS) {
+      await new Promise((r) => setTimeout(r, 2 * POLL_MS));
+      queue.since = performance.now();
+    }
+    return inWrite.run(true, () => takeLock(projectDir, fn, o));
+  });
+  const ended = () => {
+    queue.ended = performance.now();
+  };
+  queue.last = run.then(ended, ended);
+  return run;
+}
+
+async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLockSeam): Promise<T> {
   const io = ioOf(o.io);
   const alive = o.alive ?? pidAlive;
   const startOf = o.startOf ?? linuxStartOf;
@@ -263,9 +299,11 @@ export async function withWriteLock<T>(
   // token into a replacement, never enter while anyone else's token is present.
   let stopping = false;
   const claim = async () => {
+    ours.add(resolve(path));
     try {
       await io.mkdir(path, false);
     } catch (e) {
+      ours.delete(resolve(path));
       if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
       throw e;
     }
@@ -291,6 +329,7 @@ export async function withWriteLock<T>(
         // Gone already or unreadable. A later write judges the lease.
       } finally {
         held.delete(token);
+        ours.delete(resolve(path));
       }
     };
     held.add(token);
@@ -394,10 +433,17 @@ export async function withWriteLock<T>(
   }
 }
 
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 /** True when this process holds the lock at `path` (a write of its own is under way). */
 function heldHere(path: string): boolean {
   try {
-    return readdirSync(path).some((name) => held.has(name.replace(/\.json$/, "")));
+    const names = readdirSync(path);
+    if (names.length > 0) return names.some((name) => held.has(name.replace(/\.json$/, "")));
+    if (!ours.has(resolve(path))) return false;
+    // another process that made it this instant names it within the pause; this one can't
+    sleepSync(POLL_MS);
+    return readdirSync(path).length === 0;
   } catch {
     return false;
   }
@@ -407,8 +453,7 @@ function heldHere(path: string): boolean {
  * `withWriteLock` for the moment the process is about to end, when nothing async would run: waits
  * at most `waitMs`, then answers undefined, having run nothing. It never judges another process's
  * lock left over (the next async write does). While this process's own write holds the lock `fn`
- * runs at once: that write can't go on until it returns. (Caught between making the lock and
- * naming itself in it, it looks like another process's: undefined, after the wait.)
+ * runs at once: that write can't go on until it returns.
  */
 export function withWriteLockSync<T>(
   projectDir: string,
@@ -426,7 +471,7 @@ export function withWriteLockSync<T>(
     } catch {
       if (heldHere(path)) return { value: fn() };
       if (performance.now() >= deadline) return undefined;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
+      sleepSync(POLL_MS);
     }
   }
   const token = randomBytes(8).toString("hex");

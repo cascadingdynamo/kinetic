@@ -4,8 +4,16 @@
  * other's memory. The real two processes: test/integration/app-settings-cli.test.ts.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { ProjectLocalPrefs } from "../../src/main/project-local.js";
@@ -35,6 +43,14 @@ function heldElsewhere(folder: string): () => void {
     other.kill();
     rmSync(dirname(file), { recursive: true, force: true });
   };
+}
+
+/** A write lock an older Kinetic left as a file: refused at once, as a live holder is after 10 s. */
+function stuckLock(folder: string): () => void {
+  const file = join(folder, ".kinetic", "write.lock");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ pid: 2 ** 30, token: "0123456789abcdef" }));
+  return () => rmSync(file);
 }
 
 describe("settings.json and machine.json", () => {
@@ -120,6 +136,134 @@ describe("settings.json and machine.json", () => {
     await whenBackupsWritten();
   });
 
+  /** Renames that take 100 ms each, as on a slow disk, with the files written in order. */
+  function slowDisk() {
+    const saved: string[] = [];
+    const rename = async (from: string, to: string) => {
+      await new Promise((r) => setTimeout(r, 100));
+      renameSync(from, to);
+      saved.push(basename(to));
+    };
+    return { saved, rename };
+  }
+
+  it("a save of one waits for at most the write under way and the next of the other", async () => {
+    const { saved, rename } = slowDisk();
+    const { file: user } = await KeyedFile.load(dir, "settings.json", { rename });
+    const { file: machine } = await KeyedFile.load(dir, "machine.json", { rename });
+    let done = false;
+    const burst = (async () => {
+      for (let i = 0; !done; i++) await user.set("a.b.n", i);
+    })();
+    await user.set("a.b.first", 1);
+    const before = saved.length;
+    await machine.set("a.b.m", 1);
+    expect(saved.indexOf("machine.json") - before).toBeLessThanOrEqual(2);
+    done = true;
+    await burst;
+  });
+
+  it("another process gets its turn while this one saves without a pause", {
+    timeout: 60_000,
+  }, async () => {
+    const { saved, rename } = slowDisk();
+    const { file: app } = await KeyedFile.load(dir, "settings.json", { rename });
+    let done = false;
+    const burst = (async () => {
+      for (let i = 0; !done; i++) await app.set("a.b.n", i);
+    })();
+    await app.set("a.b.first", 1);
+    // polls for the lock as another Kinetic does
+    const script = `
+        const fs = require("node:fs");
+        const lock = process.argv[1];
+        const timer = setInterval(() => {
+          try { fs.mkdirSync(lock); } catch { return; }
+          fs.rmdirSync(lock);
+          clearInterval(timer);
+        }, 25);`;
+    await new Promise((r) =>
+      spawn(process.execPath, ["-e", script, join(dir, ".kinetic", "write.lock")]).on("exit", r),
+    );
+    done = true;
+    // a second's saves and those while the other process starts; without turns, 30 to 130
+    expect(saved.length).toBeLessThan(25);
+    await burst;
+  });
+
+  it("a lock another process never gives back: the change waits beside the file, then joins it", async () => {
+    const stores = await SettingsStores.load(dir);
+    const free = stuckLock(dir);
+    await stores.user.set("a.b.app", 2);
+    expect(stores.user.values()).toEqual({ "a.b.app": 2 });
+    expect(read("settings.json.pending").set).toEqual({ "a.b.app": 2 });
+    expect(existsSync(join(dir, "settings.json"))).toBe(false);
+    const joined = new Promise<void>((r) => {
+      stores.user.onReloaded = r;
+    });
+    free();
+    await joined;
+    expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+    expect(read("settings.json").values).toEqual({ "a.b.app": 2 });
+    await stores.user.set("a.b.app", 3);
+    expect(read("settings.json").values).toEqual({ "a.b.app": 3 });
+  });
+
+  it("a save tells the listeners of the values it found", async () => {
+    const app = await load();
+    const heard = vi.fn();
+    app.onReloaded = heard;
+    await app.set("a.b.app", 1);
+    expect(heard).not.toHaveBeenCalled();
+    await (await load()).set("a.b.cli", 1);
+    await app.set("a.b.app", 2);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("the start moves a state field to its setting under the write lock", async () => {
+    put({ version: 2, values: {} });
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ safeZonesShowOptional: true }));
+    const locked: boolean[] = [];
+    const rename = async (from: string, to: string) => {
+      if (to.endsWith("settings.json")) locked.push(existsSync(join(dir, ".kinetic/write.lock")));
+      renameSync(from, to);
+    };
+    await SettingsStores.load(dir, { rename });
+    await whenBackupsWritten();
+    expect(locked).toEqual([true]);
+  });
+
+  it("a file deleted while the app is open, then made by another process: both keep their values", async () => {
+    const app = await load();
+    await app.setMany({ "a.b.app": 1, "a.b.both": 1 });
+    rmSync(join(dir, "settings.json"));
+    await app.refresh(); // the watch heard it
+    expect(app.values()).toEqual({ "a.b.app": 1, "a.b.both": 1 });
+    const cli = await load();
+    await cli.setMany({ "a.b.cli": 2, "a.b.both": 2 });
+    await app.refresh();
+    await app.whenWritten();
+    const all = { "a.b.app": 1, "a.b.both": 2, "a.b.cli": 2 };
+    expect(app.values()).toEqual(all);
+    expect(read("settings.json").values).toEqual(all);
+    // and it is an ordinary file again: what another process removes is gone
+    await (await load()).remove("a.b.app");
+    await app.refresh();
+    expect(app.values()).toEqual({ "a.b.both": 2, "a.b.cli": 2 });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a file that may no longer be read is replaced by the next save",
+    async () => {
+      const app = await load();
+      await app.set("a.b.app", 1);
+      chmodSync(join(dir, "settings.json"), 0);
+      await app.set("a.b.more", 2);
+      chmodSync(join(dir, "settings.json"), 0o600); // the new file has the old one's mode
+      expect(read("settings.json").values).toEqual({ "a.b.app": 1, "a.b.more": 2 });
+    },
+  );
+
   it("refresh takes another process's values and tells the service's listeners once", async () => {
     const service = new SettingsService(await SettingsStores.load(dir));
     const heard = vi.fn();
@@ -149,12 +293,15 @@ describe("a project's .kinetic/prefs.json", () => {
     expect(Object.keys(read(".kinetic", "prefs.json").values)).toHaveLength(10);
   });
 
-  it("as the session ends while another process writes: says it could not save", async () => {
+  it("as the session ends while another process holds the lock: saved without it, its values kept", async () => {
     const { prefs } = await ProjectLocalPrefs.load(dir);
+    const { prefs: cli } = await ProjectLocalPrefs.load(dir);
+    await cli.set("a.b.cli", 1);
     const free = heldElsewhere(dir);
     try {
       void prefs.set("a.b.app", 2).catch(() => {});
-      expect(prefs.flushSync()).toBe(false);
+      expect(prefs.flushSync()).toBe(true);
+      expect(read(".kinetic", "prefs.json").values).toEqual({ "a.b.cli": 1, "a.b.app": 2 });
     } finally {
       free();
     }

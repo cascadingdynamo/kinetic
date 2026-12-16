@@ -8,7 +8,8 @@ import { RELOAD_DEBOUNCE_MS, type WatchFolder, watchFolder } from "./project-ses
 
 const FILES = new Set<string | null>(["settings.json", "machine.json", null]);
 
-/** Calls `refresh` after a change of either file in `dir`, once per burst; returns the stop. */
+/** Calls `refresh` once the watch has begun (a change since the files were read), then after a
+    change of either file in `dir`, once per burst; returns the stop. */
 export function watchSettings(
   dir: string,
   refresh: () => void,
@@ -22,6 +23,7 @@ export function watchSettings(
       timer = setTimeout(refresh, RELOAD_DEBOUNCE_MS);
     });
     w.onError(() => w.close());
+    refresh();
     return () => {
       clearTimeout(timer);
       w.close();
