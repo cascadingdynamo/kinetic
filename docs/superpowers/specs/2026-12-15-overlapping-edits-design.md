@@ -1,7 +1,7 @@
 # Overlapping user and agent edits, and undoing a whole request (#248 Layer 1, #289)
 
-Status: draft for the owner, 2026-12-15. The open questions at the end are the owner's; each
-has a recommendation, and the plan is written to the recommendations. Plan:
+Status: approved by the owner, 2026-12-15: every open question below takes its recommendation
+(owner: "accept all"). The plan is written to them. Plan:
 `docs/superpowers/plans/2026-12-15-overlapping-edits.md`.
 
 ## Intent
@@ -166,7 +166,7 @@ between its steps (open question 6), but another agent's or another program's en
 File-level structure inside the named modules, ledger pruning (suggest: older than 7 days),
 strings wording within the copy lint.
 
-## Open questions for the owner
+## Owner decisions (2026-12-15: each recommendation accepted)
 
 1. **Base form.** Recommended: content hash with kept copies. Alternatives: a counter (unsafe with
    outside editors), the values read (agent bookkeeping).
