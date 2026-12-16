@@ -100,10 +100,10 @@ where it would overwrite something changed since that read, and it is undone and
 
 New `packages/project/src/conflicts.ts`:
 
-- `changedSince(base, now, own)`: the values changed between the base document and now, leaving
-  out values only the request itself changed: `touched(base, now) − own`, plus everything
-  `touched(last, now)` says changed after the request's own last write (so a user edit to a value
-  the agent wrote earlier still counts).
+- `changedSince(seen, now, theirs)`: the values others changed since the agent's read: what
+  changed from what the request last left (its base, for a first step or a single write) to now,
+  plus what others changed before that (`theirs`, kept at each step). A value stays changed until
+  the agent reads again, also when it was put back; the request's own writes are in no part of it.
 - `conflictRefusal(changed, planned, now)`: null when `planned` (the batch's touched values, from
   the planned write on `now`) does not overlap `changed`; else a `Refusal` with code
   `conflict.changedSince` (no `field`: a changed value is not a payload member), and two new optional members of the
@@ -122,7 +122,9 @@ New `packages/project/src/conflicts.ts`:
 New `apps/desktop/src/main/revisions.ts`: `revisionOf(bytes)` (first 16 hex digits of SHA-256),
 `keepRevision(dir, bytes)` (writes `.kinetic/revisions/<rev>.json`, keeps the newest 32),
 `readRevision(dir, rev)`. `kinetic inspect` prints and keeps the revision it read; `kinetic apply`
-prints the revision it wrote (a dry run: the one it read).
+prints the revision it wrote (a dry run: the one it read) only when the agent has seen all of it:
+a base was checked and nobody else changed anything since. Else it gives none (null in JSON), and
+a warning names what others changed: only a read gives the next base.
 
 ### 3. `kinetic apply --base <revision>`
 
@@ -130,14 +132,20 @@ The check runs under the write lock on the bytes the write itself read (a new `g
 `applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
 revision as now: no check. Unknown revision (pruned, never handed out): refused,
 `conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
-`--base`, apply behaves as today (open question 2).
+`--base`, apply behaves as today (open question 2). A refused dry run of a step whose ledger
+exists records the refusal there as a real one does, under the write lock, so the read again
+counts; a dry run never changes project.json.
 
 ### 4. Requests
 
 `--request <id>` (same characters as an agent name). A ledger per request,
-`.kinetic/requests/<agent>/<id>.json`: `{ base, last, own }`, written under the write lock after
-each write. A later apply of the same request uses the stored base unless it gives a new
-`--base` (the agent read again), which starts the ledger over. The agent-write note carries the
+`.kinetic/requests/<agent>/<id>.json`: `{ last, theirs, known, refusedAt? }`, written under the
+write lock at each step: the revision the step left, what others changed since the read, the
+revisions the request was given or gave, and the one it was last refused at. A later apply of the
+same request, without `--base` or with a known one, is checked from `last` and `theirs`; a `--base`
+it doesn't know, or the one it was refused at, is a read again and starts the ledger over. Steps
+run one after another. A first step that writes nothing keeps no ledger, so `--base` is given
+until a step has been written. The agent-write note carries the
 request id, so the open app's History knows it. Without `--request`, each apply is its own
 request, as today.
 
