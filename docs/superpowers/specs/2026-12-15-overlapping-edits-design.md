@@ -1,0 +1,189 @@
+# Overlapping user and agent edits, and undoing a whole request (#248 Layer 1, #289)
+
+Status: draft for the owner, 2026-12-15. The open questions at the end are the owner's; each
+has a recommendation, and the plan is written to the recommendations. Plan:
+`docs/superpowers/plans/2026-12-15-overlapping-edits.md`.
+
+## Intent
+
+You and an agent edit the same project. Today the last writer wins: you switch a track's
+Opacity to 0.4 in the Inspector while an agent, working from what it read a minute ago, sets it
+back to 1, and nothing tells either of you. And an agent that makes 12 edits for one request
+leaves 12 History rows, so taking the request back takes 12 presses of Ctrl+Alt+Z.
+
+The owner asked for both before the MCP server (ROADMAP, "Next, in this order"), because the
+server multiplies agent writes. They share one idea, so they share one design: **an agent's
+request is the unit.** A request starts from what the agent read (its base), it is refused
+where it would overwrite something changed since that read, and it is undone and redone whole.
+
+## What the user and the agent see
+
+- **The agent** reads the project (`kinetic inspect`) and gets a `revision`. It passes it back
+  with its edits (`kinetic apply --base <revision> --request <id>`). If anything it is about to
+  write changed since that read, and the change was not its own, nothing is written and it gets
+  one refusal, `conflict.changedSince`, naming each value (clip, path) and what it is now, plus
+  the current revision. It reads again and decides again. Edits to values nobody else touched
+  go through as today.
+- **The user** keeps their value: a conflicting agent write never lands. Nothing new appears in
+  the app for a refused write (open question 5).
+- **History** shows one row per agent request, with a count badge and a disclosure to show its
+  steps. Undo Agent Change (Ctrl+Alt+Z) takes the whole request back in one write; Redo Agent
+  Change puts the whole request back in one write. Choosing a step row in the expanded group
+  undoes back to that step, as choosing any row does today.
+
+## Goals
+
+- #248 Layer 1: field-level conflict refusals for agent writes, with the user's value kept.
+- #289: one History group per agent request; Undo and Redo Agent Change act on the whole group.
+- One rule, one place: the conflict rule is pure code in `packages/project`, so `kinetic apply`
+  uses it now and the MCP server uses it unchanged.
+
+## Non-goals
+
+- #248 Layer 2 (agent drafts replayed on your latest version, draft Preview, merge review).
+  Requests are built so a draft accepted later lands as one request group (#289's note).
+- Cancelling a request that is still running (#289 comment 1): only the MCP server knows a
+  request is running. Deferred to the MCP design, which builds on the request id here.
+- Conflicts between two edits made in the app: History already handles those (Task 18, #282).
+
+## Anti-goals
+
+- An agent overwriting a value the user changed after the agent's read, with no refusal.
+- Undo Agent Change taking back another agent's or another program's change without asking.
+- A refusal that tells the agent to undo the user's change (`ax.md`: `accepted` never undoes the
+  user's intent).
+- A half-redone request.
+
+## What exists
+
+- `touchedValues(before, after)` and `touchesOverlap` (`packages/project/src/touched.ts`): the
+  exact values a change touched, by clip id and path. Used for cross-track undo conflicts.
+- `rebaseCalls` and `#shift` markers (`packages/project/src/shift.ts`, #282): calls that follow a
+  whole-clip move.
+- `kinetic apply` (`apps/desktop/src/main/cli-apply.ts`): one write through
+  `applyProjectBatch` under the write lock; `--as`, `--dry-run`, a labelled batch; the agent-write
+  note (`apps/desktop/src/main/agent-write.ts`) that lets the open app name the agent.
+- History (`apps/desktop/src/ui/history.ts`): agent writes from another process arrive by
+  `recordOutside` as one others-track entry each; `undoTo(entryId)` undoes an entry and every
+  later one on its track as one write, asking about the other track's later changes to the same
+  values.
+
+## Approaches
+
+**The base (what the agent read).**
+
+1. *Revision = a hash of project.json's bytes, and Kinetic keeps the bytes it handed out*
+   (recommended). `inspect` and `apply` print the revision and keep a copy under
+   `.kinetic/revisions/`. The check diffs that copy with the file now. Works with the app open or
+   closed, for any writer, including editors that know nothing of Kinetic. Costs a small copy per
+   read (project.json is small; the newest 32 are kept).
+2. *A revision counter.* Needs every writer to bump it; an editor saving project.json won't, so
+   the counter lies exactly when it matters. Rejected.
+3. *The values read*, sent by the agent per call. Precise, but every agent must do bookkeeping
+   Kinetic can do itself (`ax.md`: Kinetic knows the facts). Rejected for now; the pure rule
+   below would accept it later.
+
+**Grouping a request in History.**
+
+1. *Keep one entry per write; group consecutive others-track entries with the same agent and
+   request* (recommended). Every step keeps its own place among the writes, so `undoTo`, the
+   conflict question and #282's follow-the-move work unchanged. The group is a view plus "undo
+   to its first step".
+2. *Merge into one entry* (the `merge` key path). A merged entry has one place among the writes,
+   so a user edit between two steps would not count as "later" and its undo could overwrite the
+   user silently. Rejected.
+3. *A new composite entry kind.* Duplicates what `undoTo` does. Rejected.
+
+## Design
+
+### 1. The conflict rule (packages/project, pure)
+
+New `packages/project/src/conflicts.ts`:
+
+- `changedSince(base, now, own)`: the values changed between the base document and now, leaving
+  out values only the request itself changed: `touched(base, now) − own`, plus everything
+  `touched(last, now)` says changed after the request's own last write (so a user edit to a value
+  the agent wrote earlier still counts).
+- `conflictRefusal(changed, planned, now)`: null when `planned` (the batch's touched values, from
+  the planned write on `now`) does not overlap `changed`; else a `Refusal` with code
+  `conflict.changedSince`, `field` the first value's path, and two new optional members of the
+  shared shape: `conflicts: { clip?, path, now }[]` (every overlapping value with its current
+  value) and `revision` (the current revision, to pass as the next base after reading).
+- A whole-clip move since the base is followed, not refused (open question 3): the batch's calls
+  are rebased by `rebaseCalls` with the moves found in `changed`, and the `ChangeResult` gets a
+  warning naming the clip and the frames it moved.
+- A format upgrade between base and now: the base copy is migrated before diffing. A frame-rate
+  change since the base touches every frame value, so frame edits conflict (the safe direction).
+
+### 2. Revisions (desktop main)
+
+New `apps/desktop/src/main/revisions.ts`: `revisionOf(bytes)` (first 16 hex digits of SHA-256),
+`keepRevision(dir, bytes)` (writes `.kinetic/revisions/<rev>.json`, keeps the newest 32),
+`readRevision(dir, rev)`. `kinetic inspect` prints and keeps the revision it read; `kinetic apply`
+prints the revision it wrote (a dry run: the one it read).
+
+### 3. `kinetic apply --base <revision>`
+
+The check runs under the write lock on the bytes the write itself read (a new `guard` hook on
+`applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
+revision as now: no check. Unknown revision (pruned, never handed out): refused,
+`conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
+`--base`, apply behaves as today (open question 2).
+
+### 4. Requests
+
+`--request <id>` (same characters as an agent name). A ledger per request,
+`.kinetic/requests/<agent>/<id>.json`: `{ base, last, own }`, written under the write lock after
+each write. A later apply of the same request uses the stored base unless it gives a new
+`--base` (the agent read again), which starts the ledger over. The agent-write note carries the
+request id, so the open app's History knows it. Without `--request`, each apply is its own
+request, as today.
+
+### 5. History
+
+`ProjectOutsideChange` and `Entry` gain `request?: string`. A group is a maximal run of
+others-track entries with the same `by` and `request`, in write order; your own entries may sit
+between its steps (open question 6), but another agent's or another program's entry ends the run.
+`requestGroups(entries)` is one pure helper that the panel, Undo and Redo all read.
+
+- Undo Agent Change: `undoTo(first step of the newest done group)`; one write, the existing
+  question when your later changes overlap.
+- Redo Agent Change: the newest undone group, all its steps, in one write (`redoGroup`), refused
+  whole with the existing Redo toast when any step's values changed since.
+- History panel: one row per group at its newest step's place, a count badge, a disclosure
+  button showing the steps under it (only the user's own click opens it, so no row moves by
+  itself). Keyboard: Right opens a group, Left closes it, as a tree does.
+
+## Constraints
+
+- Layers: the rule is in `packages/project` (no `node:*`); revisions, ledger and CLI in desktop
+  main; grouping in the page's history.
+- Every refusal passes `refusalLint`; the new Refusal members go in `ax.md`.
+- CLI facts are generated (`cli-commands.ts` → `docs/generated/`).
+
+## Left to the builder
+
+File-level structure inside the named modules, ledger pruning (suggest: older than 7 days),
+strings wording within the copy lint.
+
+## Open questions for the owner
+
+1. **Base form.** Recommended: content hash with kept copies. Alternatives: a counter (unsafe with
+   outside editors), the values read (agent bookkeeping).
+2. **Is `--base` required for `kinetic apply`?** Recommended: optional now (no break for
+   existing scripts), always sent by the MCP server, and the `inspect` output says to pass it.
+   Alternative: required, refusing a batch without it.
+3. **A whole-clip move since the agent's read.** Recommended: follow it, as #282 does for Undo,
+   and warn in the `ChangeResult`. Alternative: refuse with `conflict.changedSince`.
+4. **Whose changes count as a conflict.** Recommended: any change since the base that is not the
+   request's own (yours, another agent's, another program's): the CLI can't tell who saved.
+   Alternative: only yours, which needs the app open and would let two agents overwrite each
+   other.
+5. **What the user sees when an agent write is refused.** Recommended: nothing; your value stays
+   and the agent is told. Alternatives: an Output line; a marker in History.
+6. **Your edits in the middle of a request.** Recommended: allowed; the group row sits at the
+   request's newest step, and undoing the request asks about your overlapping edits as Undo
+   does today. Alternative: your edit ends the group, so a request can show as two rows.
+7. **Request id form.** Recommended: chosen by the agent, scoped by agent name (the MCP server
+   will use its own request id). Alternative: issued by Kinetic (`kinetic request start`).
+8. **When Layer 2 (drafts) comes.** Recommended: after the MCP server, driven by its evals.
