@@ -520,6 +520,31 @@ export async function whileNoWrite<T>(
     Rejecting changes nothing. */
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
+/**
+ * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
+ * apply --base`, #248): `doc` is them as the change runs on them (an older format upgraded). A
+ * refusal writes nothing; `calls` replace the batch; null runs it as given.
+ */
+export type WriteGuard = (w: {
+  bytes: Buffer;
+  doc: ProjectDoc;
+}) => Promise<{ refusal: Refusal } | { calls: OperationCall[]; warnings: string[] } | null>;
+
+/** The document a write of project.json's `bytes` runs on (an older format upgraded), or null
+    when it would refuse them anyway (not UTF-8 or JSON, an upgrade that can't be made). */
+export function writeDocumentOf(bytes: Buffer): ProjectDoc | null {
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+  const base = baseText(text);
+  if (!("text" in base)) return null;
+  const parsed = parseProjectText(base.text, "project.json");
+  return "problem" in parsed || !isObject(parsed.json) ? null : parsed.json;
+}
+
 export type InverseCheck = (inverse: OperationCall) => string | null;
 
 /**
@@ -732,6 +757,8 @@ export async function applyProjectBatch(
     beforeWrite?: BeforeWrite;
     /** The write lock's seam (`write-lock.ts`), for tests. */
     lock?: WriteLockSeam;
+    /** Checks the bytes read before each try of the change (`WriteGuard`). */
+    guard?: WriteGuard;
   } = {},
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
@@ -759,6 +786,7 @@ export async function applyProjectBatch(
         o.beforeWrite,
         o.unheard ?? [],
         dry,
+        o.guard,
       );
     // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
     // refused or changing nothing is answered from a read without the lock (a read is whole: the
@@ -803,6 +831,7 @@ async function applyNow(
   unheard: readonly Touched[],
   /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
   dry = false,
+  guard?: WriteGuard,
 ): Promise<ProjectBatchResult | typeof WOULD_WRITE> {
   /** What other programs' saves touched: the ones the page hadn't heard of, and the ones this
       write's reads found. */
@@ -823,6 +852,14 @@ async function applyNow(
         );
       return diskRefusal(e, "Couldn't read project.json", true);
     }
+    // checked on these very bytes, under the lock: nothing lands between the check and the write.
+    // Bytes with no document are refused by the change itself (`changeOf`)
+    let batch = calls;
+    const doc = guard ? writeDocumentOf(bytes) : null;
+    const g = doc === null ? null : await guard?.({ bytes, doc });
+    if (g && "refusal" in g)
+      return { ...refuse({ key: "project.write.refused" }, g.refusal.message), refusal: g.refusal };
+    if (g) batch = g.calls;
     // the file is still as the change being undone left it: its bytes from before, verbatim
     const kept = exact === undefined ? undefined : byHash.get(exact.before);
     const verbatim = kept !== undefined && hashOf(bytes) === exact?.after ? kept : undefined;
@@ -830,7 +867,7 @@ async function applyNow(
     // once the file moved on, the undo may still add back exactly that document's errors (R-I2)
     const planned = changeOf(
       text,
-      calls,
+      batch,
       ctx,
       checkInverse,
       keptDocument(verbatim),
@@ -840,7 +877,7 @@ async function applyNow(
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
     // page records that save first and its Undo asks again
-    if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, calls), theirs))
+    if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, batch), theirs))
       return refuse(
         { key: "project.write.changedOutside" },
         "another program saved project.json with a change to the same values; nothing was written",

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
+  applyBatch,
   type ChangeResult,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -16,6 +17,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
+import { keepRevision, readRevision, revisionOf } from "../../src/main/revisions.js";
 import { projectPrefProblem } from "../../src/main/settings.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -541,6 +543,145 @@ describe("applyCalls", () => {
   });
 });
 
+describe("applyCalls with a base (#248)", () => {
+  type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
+  const titleOf = (d: unknown) =>
+    (d as Doc).tracks[1]?.clips.find((c) => c.id === "title") as unknown as {
+      from: number;
+      props: Record<string, unknown>;
+    };
+  /** What `kinetic inspect` does: the revision read, kept. */
+  const inspect = () => keepRevision(dir, readFileSync(file()));
+  /** The user saves project.json with `edit` made to it. */
+  const userEdit = (edit: (doc: Doc) => void) => {
+    const doc = JSON.parse(readFileSync(file(), "utf8"));
+    edit(doc);
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    return text;
+  };
+  const textTo = (value: string) => [
+    { type: "setProp", payload: { clip: "title", path: ["props", "text"], value } },
+  ];
+  const textOf = () => titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.text;
+
+  it("a base equal to now writes, and the revision written is given and kept", async () => {
+    const base = await inspect();
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, { base });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.written).toBe(true);
+    expect(r.revision).toBe(revisionOf(readFileSync(file())));
+    expect(await readRevision(dir, r.revision)).not.toBeNull();
+    // the next write of the agent, based on it, goes through
+    const next = await applyCalls(dir, textTo("Hey"), ctx(), {}, undefined, { base: r.revision });
+    expect(next).toMatchObject({ ok: true, written: true });
+  });
+
+  it("a user edit to the same value since the read refuses and writes nothing", async () => {
+    const base = await inspect();
+    const text = userEdit((d) => {
+      titleOf(d).props.text = "User";
+    });
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "conflict.changedSince",
+        conflicts: [{ clip: "title", path: ["props", "text"], now: "User" }],
+        revision: revisionOf(Buffer.from(text)),
+      },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    if (!r.ok) expect(formatRefusal(r.refusal, 1)).toMatch(/"props\.text" of clip "title"/);
+  });
+
+  it("a user edit to another value lets the write through", async () => {
+    const base = await inspect();
+    userEdit((d) => {
+      titleOf(d).props.size = 72;
+    });
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({ ok: true, written: true });
+    expect(textOf()).toBe("Hi");
+  });
+
+  it("an unknown base refuses conflict.baseUnknown with the current revision", async () => {
+    const r = await applyCalls(dir, textTo("Hi"), ctx(), {}, undefined, {
+      base: "0123456789abcdef",
+    });
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.baseUnknown", revision: revisionOf(Buffer.from(TEXT)) },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+  });
+
+  it("--dry-run with a base refuses the same", async () => {
+    const base = await inspect();
+    userEdit((d) => {
+      titleOf(d).props.text = "User";
+    });
+    const dry = { dryRun: true, base };
+    expect(await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, dry)).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.changedSince" },
+    });
+    const unknown = { dryRun: true, base: "0123456789abcdef" };
+    expect(await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, unknown)).toMatchObject({
+      ok: false,
+      refusal: { code: "conflict.baseUnknown" },
+    });
+  });
+
+  it("a key of a clip the user moved follows the move, with a warning", async () => {
+    const base = await inspect();
+    const moved = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [{ type: "moveClip", payload: { clip: "title", from: 30 } }],
+      ctx(),
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    writeFileSync(file(), `${JSON.stringify(moved.doc, null, 2)}\n`);
+    const key = [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame: 20, value: 70 },
+      },
+    ];
+    const r = await applyCalls(dir, key, ctx(), {}, undefined, { base });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.result.warnings).toContainEqual(expect.stringMatching(/clip "title" moved 30/i));
+    const size = titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.size as {
+      keyframes: { frame: number; value: number }[];
+    };
+    expect(size.keyframes).toContainEqual(expect.objectContaining({ frame: 50, value: 70 }));
+  });
+
+  it("a save landing before the write's locked read is seen by the check", async () => {
+    const base = await inspect();
+    let reads = 0;
+    const io = {
+      readFile: async (p: string) => {
+        // the run's own first read is outside the lock; the user saves before the write's read
+        if (p.endsWith("project.json") && ++reads === 2)
+          userEdit((d) => {
+            titleOf(d).props.text = "User";
+          });
+        return readFileSync(p);
+      },
+    };
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), io, undefined, { base });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+    expect(textOf()).toBe("User");
+  });
+
+  it("without a base, ok results carry the revision too", async () => {
+    const r = await applyCalls(dir, textTo("Hi"), ctx());
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.revision).toBe(revisionOf(readFileSync(file())));
+  });
+});
+
 describe("the text output", () => {
   it("a refusal: the call, where, why, what is accepted, and that nothing was written", () => {
     expect(
@@ -636,6 +777,42 @@ describe("the text output", () => {
     ).toBe(
       "Applied 1 change to p/project.json.\nSnapshot not taken: .kinetic is a file, not a folder",
     );
+  });
+
+  it("names the revision written, the --base of a next write", () => {
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        result: result(),
+        revision: "0123456789abcdef",
+      }),
+    ).toBe("Applied 1 change to p/project.json.\nRevision: 0123456789abcdef");
+  });
+
+  it("a conflict lists each value on its own line, with the current revision", () => {
+    const text = formatRefusal(
+      {
+        index: null,
+        type: null,
+        at: "",
+        code: "conflict.changedSince",
+        message: "2 values you write changed since your read.",
+        conflicts: [
+          { clip: "title", path: ["props", "text"], now: "User" },
+          { path: ["settings", "fps"], now: 25 },
+        ],
+        revision: "0123456789abcdef",
+      },
+      1,
+    );
+    expect(text.split("\n")).toEqual([
+      "2 values you write changed since your read.",
+      '  clip "title" props.text, now "User"',
+      "  settings.fps, now 25",
+      "Revision now: 0123456789abcdef",
+      "Nothing was written.",
+    ]);
   });
 
   it("says how to check the change, and a dry run says nothing was written", () => {

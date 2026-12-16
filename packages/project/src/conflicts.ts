@@ -146,6 +146,9 @@ function nowText(c: Conflict): string {
   return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 20)})`;
 }
 
+/** A clip's start and length: a whole-clip move since the read is not followed into these. */
+const TIMING = new Set(["from", "duration"]);
+
 /**
  * The refusal for a planned write (`planned`: what it touches on `now`) that overlaps a value
  * changed since the read (`changedSince`), or null when it overlaps none. It names every such
@@ -158,8 +161,18 @@ export function conflictRefusal(
   now: ProjectDoc,
   revision: string,
 ): Refusal | null {
-  // a value a followed whole-clip move made passes for a value of that clip (`clashing`)
-  const conflicts: Conflict[] = clashing(planned, changed)
+  // a value a followed whole-clip move made passes for a value of that clip (`clashing`), but
+  // the clip's start and length don't: a planned move or trim would add to the user's move
+  const moves = shiftsOf(changed);
+  const timing = planned.filter(
+    (t): t is Value =>
+      isValue(t) &&
+      t.clip !== undefined &&
+      moves.has(t.clip) &&
+      t.path.length === 1 &&
+      TIMING.has(t.path[0] as string),
+  );
+  const conflicts: Conflict[] = [...timing, ...clashing(planned, changed)]
     .filter((t): t is Value => isValue(t) && !isShiftMarker(t))
     .map((t) => ({
       ...(t.clip === undefined ? {} : { clip: t.clip }),
@@ -195,4 +208,16 @@ export function followMoves(
   );
   const out = rebaseCalls(calls, moved);
   return out === null ? null : { calls: out, moved };
+}
+
+/**
+ * The refusal for a write based on a revision (`base`) whose copy Kinetic no longer has (pruned,
+ * or never handed out): never checked, never written; `revision` is the current one.
+ */
+export function baseUnknownRefusal(base: string, revision: string): Refusal {
+  return {
+    code: "conflict.baseUnknown",
+    message: `Revision "${cut(base, 20)}" is not one Kinetic kept, so your write can't be checked. Read the project again; use its revision as your base.`,
+    revision,
+  };
 }

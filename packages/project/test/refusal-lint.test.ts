@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  baseUnknownRefusal,
   changedSince,
   conflictRefusal,
   exampleProject,
@@ -64,7 +65,12 @@ describe("refusalLint: a field", () => {
 });
 
 describe("the conflict refusal passes the lint", () => {
-  // conflict.baseUnknown is made where revisions are kept (desktop main), and linted there
+  it("conflict.baseUnknown", () => {
+    const r = baseUnknownRefusal("fedcba9876543210", "0123456789abcdef");
+    expect(r).toMatchObject({ code: "conflict.baseUnknown", revision: "0123456789abcdef" });
+    expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+  });
+
   it("conflict.changedSince, one value and several, a gone clip", () => {
     const base = exampleProject();
     const now = structuredClone(base) as { tracks: { clips: { props: object }[] }[] };

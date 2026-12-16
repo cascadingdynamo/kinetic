@@ -23,14 +23,21 @@
 
 import { join } from "node:path";
 import {
+  baseUnknownRefusal,
   type ChangeResult,
+  changedSince,
   changeResult,
+  conflictRefusal,
+  createOperationContext,
+  followMoves,
   getOperation,
   type OperationCall,
   type OperationContext,
+  type ProjectDoc,
   publicOperationTypes,
   type Refusal,
   schemaRefusal,
+  shiftsOf,
   type Touched,
   type Verify,
 } from "@kinetic/project";
@@ -46,7 +53,10 @@ import {
   type ProjectWriteRefusal,
   plannedWrite,
   planWrite,
+  type WriteGuard,
+  writeDocumentOf,
 } from "./project-write.js";
+import { keepRevision, readRevision, revisionOf } from "./revisions.js";
 import { projectPrefProblem } from "./settings.js";
 import {
   ProjectSnapshots,
@@ -124,6 +134,9 @@ export type ApplyResult =
           project.json. */
       dryRun?: true;
       wouldWrite?: boolean;
+      /** The revision of project.json after it (the one read when nothing was written): the
+          `--base` of a next write that builds on this one. */
+      revision: string;
     }
   | { ok: false; refusal: ApplyRefusal };
 
@@ -269,11 +282,19 @@ export async function applyCalls(
   signal?: AbortSignal,
   /** Who writes (`--as`, default `DEFAULT_AGENT`) and the batch's label: noted beside the write
       (agent-write.ts), so a project open in the app records it as that agent's change.
-      `dryRun`: work the change out as the write would, and write nothing. */
-  o: { agent?: string; label?: string; dryRun?: boolean } = {},
+      `dryRun`: work the change out as the write would, and write nothing. `base`: the revision
+      the agent read (`--base`): refused where it would overwrite a value changed since. */
+  o: { agent?: string; label?: string; dryRun?: boolean; base?: string } = {},
 ): Promise<ApplyResult> {
   const by = agentBy(o.agent ?? DEFAULT_AGENT) ?? `agent:${DEFAULT_AGENT}`;
-  if (o.dryRun) return dryRun(dir, calls, ctx, io);
+  // what the guard saw on the bytes the write read: the calls run (a followed move) and why
+  let seen: Seen | undefined;
+  const guard: WriteGuard = async (w) => {
+    const g = o.base === undefined ? null : await checkBase(dir, o.base, calls, ctx, w, io);
+    seen = { bytes: w.bytes, ...g };
+    return g;
+  };
+  if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen, o.base);
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -288,10 +309,13 @@ export async function applyCalls(
     taken = await snapshots.take(plan.upgrade ? "upgrade" : "edit", read);
     snapped = read;
   }
+  let next: Buffer | undefined;
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
+    guard,
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
+      next = w.next;
       // the note first: it must be there before the rename, and a failure only loses the name
       await noteAgentWrite(
         dir,
@@ -305,8 +329,18 @@ export async function applyCalls(
     },
     ...(signal ? { lock: { signal } } : {}),
   });
-  if ("problem" in r) return { ok: false, refusal: refusalOf(r, calls, dir) };
+  // a conflict is not one call's fault: the guard's refusal as it gave it
+  const conflict = seen?.refusal;
+  if ("problem" in r)
+    return {
+      ok: false,
+      refusal: conflict
+        ? { index: null, type: null, at: "", ...conflict }
+        : refusalOf(r, seen?.calls ?? calls, dir),
+    };
   const written = r.exact !== undefined;
+  const run = seen?.calls ?? calls;
+  const revision = await revisionKept(dir, written ? next : seen?.bytes, o.base, io, written);
   const snapshot: ApplySnapshot | undefined =
     !written || taken === undefined
       ? undefined
@@ -316,9 +350,86 @@ export async function applyCalls(
   return {
     ok: true,
     written,
-    result: resultOf(calls, ctx, r.touched, r.docs),
+    result: withWarnings(resultOf(run, ctx, r.touched, r.docs), seen?.warnings),
     ...(snapshot ? { snapshot } : {}),
+    revision,
   };
+}
+
+/** What the guard saw on the bytes a write read: the calls run (a followed move) and why, or
+    its refusal. */
+interface Seen {
+  bytes: Buffer;
+  refusal?: Refusal;
+  calls?: OperationCall[];
+  warnings?: string[];
+}
+
+/**
+ * The revision of `bytes` (what a write wrote, or read when it wrote nothing), kept when a next
+ * write may give it as its base: one that wrote, or one given a base. Keeping it never fails the
+ * write (a later `--base` with it is refused `conflict.baseUnknown`, never let through).
+ */
+async function revisionKept(
+  dir: string,
+  bytes: Buffer | undefined,
+  base: string | undefined,
+  io: Partial<FileIo>,
+  written: boolean,
+): Promise<string> {
+  // the bytes are always seen by an ok write (the guard runs on every document it changes)
+  const b = bytes ?? Buffer.alloc(0);
+  if (!written && base === undefined) return revisionOf(b);
+  return keepRevision(dir, b, io).catch(() => revisionOf(b));
+}
+
+const withWarnings = (r: ChangeResult, warnings: readonly string[] = []): ChangeResult =>
+  warnings.length === 0 ? r : { ...r, warnings: [...warnings, ...r.warnings] };
+
+/**
+ * The check of a write based on revision `base` (`kinetic apply --base`, #248), on the bytes the
+ * write read (`now`), with the conflict rule (`conflicts.ts`): null when nothing changed since
+ * (the same revision); a refusal when `base` is not kept or the batch would overwrite a value
+ * changed since; else the calls to run, following each whole-clip move since, with a warning.
+ */
+async function checkBase(
+  dir: string,
+  base: string,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  now: { bytes: Buffer; doc: ProjectDoc },
+  io: Partial<FileIo>,
+): Promise<{ refusal: Refusal } | { calls: OperationCall[]; warnings: string[] } | null> {
+  const revision = revisionOf(now.bytes);
+  if (revision === base) return null;
+  const kept = await readRevision(dir, base, io);
+  const was = kept === null ? null : writeDocumentOf(kept);
+  if (was === null) return { refusal: baseUnknownRefusal(base, revision) };
+  const changed = changedSince(was, now.doc);
+  const followed = followMoves(calls, changed);
+  if (followed === null) {
+    // a call that can't follow a move of a clip it names writes over that move
+    const moved = [...shiftsOf(changed).keys()].map((clip) => ({ clip, path: ["from"] }));
+    const refusal = conflictRefusal(changed, moved, now.doc, revision);
+    if (refusal) return { refusal };
+  }
+  const run = followed?.calls ?? [...calls];
+  // with ids of its own, as `plannedWrite`: the write's are left for the write
+  const plan = planWrite(
+    now.bytes,
+    run,
+    { ...ctx, newId: createOperationContext().newId },
+    projectPrefProblem,
+  );
+  // a batch refused anyway is refused by the write, as without a base
+  if ("problem" in plan) return { calls: run, warnings: [] };
+  const refusal = conflictRefusal(changed, plan.touched, now.doc, revision);
+  if (refusal) return { refusal };
+  const warnings = [...(followed?.moved ?? [])].map(
+    ([clip, d]) =>
+      `Clip "${clip}" moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"} since your read; your changes to it followed it.`,
+  );
+  return { calls: run, warnings };
 }
 
 /** The ChangeResult of a write or a plan (no documents: a change that changed nothing). */
@@ -343,6 +454,9 @@ async function dryRun(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   io: Partial<FileIo>,
+  guard: WriteGuard,
+  seen: () => Seen | undefined,
+  base?: string,
 ): Promise<ApplyResult> {
   let bytes: Buffer;
   try {
@@ -362,14 +476,21 @@ async function dryRun(
       ),
     };
   }
-  const plan = planWrite(bytes, calls, ctx, projectPrefProblem);
-  if ("problem" in plan) return { ok: false, refusal: refusalOf(plan, calls, dir) };
+  // the write's own check, on the bytes read
+  const doc = writeDocumentOf(bytes);
+  if (doc !== null) await guard({ bytes, doc });
+  const g = seen();
+  if (g?.refusal) return { ok: false, refusal: { index: null, type: null, at: "", ...g.refusal } };
+  const run = g?.calls ?? calls;
+  const plan = planWrite(bytes, run, ctx, projectPrefProblem);
+  if ("problem" in plan) return { ok: false, refusal: refusalOf(plan, run, dir) };
   return {
     ok: true,
     written: false,
     dryRun: true,
     wouldWrite: plan.touched.length > 0,
-    result: resultOf(calls, ctx, plan.touched, plan.docs),
+    result: withWarnings(resultOf(run, ctx, plan.touched, plan.docs), g?.warnings),
+    revision: await revisionKept(dir, bytes, base, io, false),
   };
 }
 
@@ -407,6 +528,9 @@ export function formatRefusal(r: ApplyRefusal, total: number): string {
   const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
   const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
   const lines = [`${where}${r.message}${r.errno ? ` (${r.errno})` : ""}`];
+  // each value changed since the agent's read, and the revision to read again from
+  for (const c of r.conflicts ?? []) lines.push(`  ${conflictText(c)}`);
+  if (r.revision) lines.push(`Revision now: ${r.revision}`);
   // an example call or batch; candidates are already named in the message
   if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
     lines.push(`Accepted, for example: ${JSON.stringify(r.accepted)}`);
@@ -415,11 +539,20 @@ export function formatRefusal(r: ApplyRefusal, total: number): string {
   return lines.join("\n");
 }
 
-/** A batch applied, as text (stdout). */
+/** A value changed since the agent's read, as a line: `clip "title" props.text, now "User"`. */
+function conflictText(c: NonNullable<Refusal["conflicts"]>[number]): string {
+  const path = c.path.join(".");
+  const what = c.clip === undefined ? path || "the whole project" : `clip "${c.clip}" ${path}`;
+  if (!("now" in c)) return what.trimEnd();
+  const now = c.now === undefined ? "gone" : (JSON.stringify(c.now) ?? String(c.now));
+  return `${what.trimEnd()}, now ${now.length > 80 ? `${now.slice(0, 79)}…` : now}`;
+}
+
+/** A batch applied, as text (stdout); `revision` is optional for a result made by hand. */
 export function formatApplied(
   file: string,
   total: number,
-  r: Extract<ApplyResult, { ok: true }>,
+  r: Omit<Extract<ApplyResult, { ok: true }>, "revision"> & { revision?: string },
 ): string {
   const changes = `${total} change${total === 1 ? "" : "s"}`;
   if (!r.written && !r.dryRun) return `Nothing to change: ${file} already is as the batch asks.`;
@@ -439,6 +572,7 @@ export function formatApplied(
   const check = checkText(r.result.verify);
   if (check) lines.push(check);
   for (const w of r.result.warnings) lines.push(`Warning: ${w}`);
+  if (r.revision) lines.push(`Revision: ${r.revision}`);
   return lines.join("\n");
 }
 

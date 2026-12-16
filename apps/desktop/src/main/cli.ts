@@ -394,6 +394,7 @@ class Cli {
         "--as must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
       );
     const dryRun = o["dry-run"] === true;
+    const revision = typeof o.base === "string" ? o.base : undefined;
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -437,7 +438,12 @@ class Cli {
           createOperationContext(table),
           {},
           stop.signal,
-          { agent, dryRun, ...(read.label ? { label: read.label } : {}) },
+          {
+            agent,
+            dryRun,
+            ...(read.label ? { label: read.label } : {}),
+            ...(revision === undefined ? {} : { base: revision }),
+          },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
           throw e;
@@ -483,6 +489,8 @@ class Cli {
           ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
+          // the --base of a next write that builds on this one
+          revision: r.revision,
         }),
       );
     else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));
