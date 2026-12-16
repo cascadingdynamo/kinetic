@@ -554,6 +554,78 @@ describe("applyCalls", () => {
     runs beside them (a snapshot test timed out in the commit check). */
 const QUICK = { writeFile: async (p: string, data: string | Uint8Array) => writeFileSync(p, data) };
 
+describe("applyCalls without a base, project.json saved while it runs (#248)", () => {
+  const USER = TEXT.replace('"durationFrames": 300', '"durationFrames": 299');
+  const length = [{ type: "updateSettings", payload: { durationFrames: 310 } }];
+  /** File steps where the user saves `text` just before this run's read number `at`. */
+  const savedAtRead = (at: number, text = USER) => {
+    let reads = 0;
+    return {
+      ...QUICK,
+      readFile: async (path: string) => {
+        if (path === file() && ++reads === at) writeFileSync(file(), text);
+        return readFileSync(path);
+      },
+    };
+  };
+
+  // 2: the write's first read; 3: its last look before the rename, so the write tries again
+  it.each([2, 3])(
+    "a value saved at read %i is never written over: the whole batch is refused",
+    async (at) => {
+      const r = await applyCalls(
+        dir,
+        [{ type: "moveClip", payload: { clip: "box", from: 150 } }, ...length],
+        ctx(),
+        savedAtRead(at),
+      );
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          index: null,
+          code: "conflict.changedSince",
+          conflicts: [{ path: ["settings", "durationFrames"], now: 299 }],
+          revision: revisionOf(Buffer.from(USER)),
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(USER);
+    },
+  );
+
+  it.each([2, 3])(
+    "another value saved at read %i is kept, and the batch lands on it",
+    async (at) => {
+      const move = [{ type: "moveClip", payload: { clip: "box", from: 150 } }];
+      const r = await applyCalls(dir, move, ctx(), savedAtRead(at));
+      // what it left is not all the agent has seen: no base for a next write
+      expect(r).toMatchObject({ ok: true, written: true, revision: null });
+      const doc = JSON.parse(readFileSync(file(), "utf8"));
+      expect([doc.settings.durationFrames, doc.tracks[1].clips[1].from]).toEqual([299, 150]);
+    },
+  );
+
+  it.each([true, false])(
+    "is checked from the caller's own earlier read (dryRun %s)",
+    async (dryRun) => {
+      writeFileSync(file(), USER);
+      const read = Buffer.from(TEXT);
+      const r = await applyCalls(dir, length, ctx(), QUICK, undefined, { dryRun, read });
+      expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+      expect(readFileSync(file(), "utf8")).toBe(USER);
+    },
+  );
+
+  it.each([
+    ["caught half a save", Buffer.from(USER.slice(0, 100))],
+    ["failed", null],
+  ])("a first read that %s checks nothing, so the batch is refused", async (_, read) => {
+    writeFileSync(file(), USER);
+    const r = await applyCalls(dir, length, ctx(), QUICK, undefined, { read });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "conflict.changedSince" } });
+    expect(readFileSync(file(), "utf8")).toBe(USER);
+  });
+});
+
 describe("applyCalls with a base (#248)", () => {
   type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
   const titleOf = (d: unknown) =>

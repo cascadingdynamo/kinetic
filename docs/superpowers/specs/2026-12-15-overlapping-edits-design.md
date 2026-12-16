@@ -135,7 +135,8 @@ The check runs under the write lock on the bytes the write itself read (a new `g
 `applyProjectBatch`, beside `beforeWrite`), so nothing can land between check and write. Same
 revision as now: no check. Unknown revision (pruned, never handed out): refused,
 `conflict.baseUnknown`, with the current revision. `--dry-run` runs the same check. Without
-`--base`, apply behaves as today (open question 2). A dry run of a step whose ledger exists
+`--base`, the batch is checked only from the command's own first read (open question 2; from
+#386): a value saved while it runs is refused the same way, one changed before it started is not. A dry run of a step whose ledger exists
 keeps the read it was given and its refusal there as a real step does, under the write lock; it
 never makes a ledger or changes project.json.
 

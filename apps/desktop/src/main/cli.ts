@@ -444,6 +444,8 @@ class Cli {
             ...(read.label ? { label: read.label } : {}),
             ...(revision === undefined ? {} : { base: revision }),
             ...(request === undefined ? {} : { request }),
+            // read before the components built: a save since is never written over unseen
+            read: loaded.bytes,
           },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
