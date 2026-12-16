@@ -1,6 +1,5 @@
 /** `learn`: how to do something in Kinetic, from its own registries and the project's techniques. */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, EASING_NAMES } from "@kinetic/engine";
 import { getOperation, isRefusal, publicOperationTypes } from "@kinetic/project";
@@ -11,10 +10,11 @@ import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
 import { MAX_FILES, MAX_TECHNIQUES } from "../../src/main/techniques.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
 beforeEach(() => {
-  project = realpathSync.native(mkdtempSync(join(tmpdir(), "kinetic-learn-")));
+  project = realTempDir("kinetic-learn-");
 });
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 

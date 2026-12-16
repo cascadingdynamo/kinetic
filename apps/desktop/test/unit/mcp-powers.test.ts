@@ -1,15 +1,5 @@
 /** What an allowed tool acts with: each power asks again and looks at the folder again itself. */
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOperationContext, type Refusal } from "@kinetic/project";
@@ -17,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import type { Asked } from "../../src/main/mcp/tool.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const OK = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
 let base: string;
 let project: string;
 let other: string;
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-mcp-powers-")));
+  base = realTempDir("kinetic-mcp-powers-");
   [project, other] = ["project", "other"].map((name) => join(base, name)) as [string, string];
   for (const dir of [project, other]) cpSync(OK, dir, { recursive: true });
 });

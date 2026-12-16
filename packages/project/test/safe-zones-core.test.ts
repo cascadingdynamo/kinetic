@@ -12,7 +12,7 @@ import {
   PLATFORMS,
   type PlatformKey,
   VIDEO,
-} from "../../src/shared/safe-zones/builtins.js";
+} from "../src/safe-zones/builtins.js";
 import {
   clearShape,
   mapRegions,
@@ -23,14 +23,22 @@ import {
   videoAreaRect,
   worstCase,
   type ZoneRect,
-} from "../../src/shared/safe-zones/core.js";
+} from "../src/safe-zones/core.js";
 import {
   type Device,
   type Platform,
   type Region,
   ZoneSetSchema,
-} from "../../src/shared/safe-zones/schema.js";
-import { deepFreeze } from "./helpers/deep-freeze.js";
+} from "../src/safe-zones/schema.js";
+
+/** `o` frozen all the way down: a change in place then throws. */
+function deepFreeze<T>(o: T): T {
+  if (o && typeof o === "object" && !Object.isFrozen(o)) {
+    for (const v of Object.values(o)) deepFreeze(v);
+    Object.freeze(o);
+  }
+  return o;
+}
 
 const near = (name: string, got: number, want: number, tol: number) =>
   it(name, () => {
@@ -484,7 +492,7 @@ describe("spike checks (test-safe.cjs, ported as-is)", () => {
 // Parity with the prototype's own clearShape and computeTiers (index.html:1474-1503), run from the
 // HTML with its globals (FW, FH, cropOn, deviceById) bound, so the pure port can't drift.
 const html = readFileSync(
-  new URL("../../../../spikes/dock-option-a/index.html", import.meta.url),
+  new URL("../../../spikes/dock-option-a/index.html", import.meta.url),
   "utf8",
 );
 const proto = (() => {
@@ -1596,13 +1604,10 @@ describe("core: any video size", () => {
   });
 });
 
-describe("safe-zones imports (ready to move to packages/project)", () => {
+describe("safe-zones imports", () => {
   for (const file of ["schema.ts", "core.ts", "builtins.ts"])
     it(`${file} imports only zod and its sibling files`, () => {
-      const src = readFileSync(
-        new URL(`../../src/shared/safe-zones/${file}`, import.meta.url),
-        "utf8",
-      );
+      const src = readFileSync(new URL(`../src/safe-zones/${file}`, import.meta.url), "utf8");
       const imports = [
         ...src.matchAll(/^\s*(?:import|export)\b[^;]*?from\s+["']([^"']+)["']/gms),
       ].map((m) => m[1]);

@@ -1,6 +1,5 @@
 /** `check`: what is wrong with the project, and with a range, which clips fail to draw. */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRefusal, type Problem } from "@kinetic/project";
@@ -8,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
 beforeEach(() => {
-  project = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-check-")));
+  project = realTempDir("kinetic-check-");
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
 });
 afterEach(() => {

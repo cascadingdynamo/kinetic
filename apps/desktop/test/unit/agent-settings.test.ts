@@ -14,7 +14,7 @@ import {
   resetSetting,
   setSetting,
 } from "../../src/main/agent-settings.js";
-import { readAgentNote } from "../../src/main/agent-write.js";
+import { readAgentNotes } from "../../src/main/agent-write.js";
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { runSettings, valueFromText } from "../../src/main/cli-settings.js";
 import { KeyedFile } from "../../src/main/keyed-file.js";
@@ -132,8 +132,7 @@ describe("each scope", () => {
     if (!r.ok || !r.change?.snapshot || !("path" in r.change.snapshot)) throw new Error("none");
     const before = join(o.projectDir, r.change.snapshot.path, "project.json");
     expect(readFileSync(before, "utf8")).toBe(TEXT);
-    const note = await readAgentNote(o.projectDir);
-    expect(JSON.stringify(note)).toContain("agent:claude");
+    expect(await readAgentNotes(o.projectDir)).toMatchObject([{ by: "agent:claude" }]);
     expect(await setSetting(PROJECT.id, 7, o)).toMatchObject({ ok: true, written: false });
     expect(await resetSetting(PROJECT.id, o)).toMatchObject({ written: true });
     expect(readFileSync(file, "utf8")).toBe(TEXT);

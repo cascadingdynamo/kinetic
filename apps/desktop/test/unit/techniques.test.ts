@@ -1,16 +1,6 @@
 /** Technique folders: other people's files in the project. Only plain files are read, as text. */
 import { execFileSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +11,7 @@ import {
   techniqueFile,
   techniquesOf,
 } from "../../src/main/techniques.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** What happens in the moment before a file is opened, and right after. */
 const around: { before?: (() => void) | undefined; after?: (() => void) | undefined } = {};
@@ -42,7 +33,7 @@ vi.mock("node:fs/promises", async (original) => {
 let base: string;
 let project: string;
 beforeEach(() => {
-  base = realpathSync.native(mkdtempSync(join(tmpdir(), "kinetic-techniques-")));
+  base = realTempDir("kinetic-techniques-");
   project = join(base, "project");
   mkdirSync(project);
 });
