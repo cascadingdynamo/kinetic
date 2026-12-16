@@ -188,13 +188,20 @@ describe("kinetic mcp", () => {
     const server = await place.serve();
     await server.hello();
     const text = "x".repeat(4_000_000);
-    server.child.stdout?.pause();
+    const before = server.out.length;
     server.send({ id: 98, method: "tools/call", params: { name: "echo", arguments: { text } } });
-    const late = { name: "end_late", arguments: { never: false } };
-    server.send({ id: 99, method: "tools/call", params: late });
-    await server.until(() => server.stderr.includes("call under way"));
+    await server.until(() => server.out.length > before);
+    server.child.stdout?.pause();
+    // on Windows Node waits inside a write until the client reads, so nothing more is heard there
+    const hears = process.platform !== "win32";
+    if (hears) {
+      const late = { name: "end_late", arguments: { never: false } };
+      server.send({ id: 99, method: "tools/call", params: late });
+      await server.until(() => server.stderr.includes("call under way"));
+    }
     server.child.stdin?.end();
-    await server.until(() => server.stderr.includes("call stopped"));
+    if (hears) await server.until(() => server.stderr.includes("call stopped"));
+    expect(server.out.length).toBeLessThan(text.length);
     // in the time another one starts and ends, a server that didn't wait for its client is gone
     const other = await place.serve();
     await other.hello();
@@ -373,7 +380,8 @@ describe("the go-between", () => {
     const pidOf = (p: Peer) => p.until(() => p.out.includes("\n") && Number(p.out.toString()));
     const first = between(script);
     process.kill(await pidOf(first), "SIGKILL");
-    expect((await first.closed)[0]).toBe(70);
+    // Windows gives a killed program the exit code 1, elsewhere it has none
+    expect((await first.closed)[0]).toBe(process.platform === "win32" ? 1 : 70);
     const second = between(script);
     const pid = await pidOf(second);
     second.child.kill("SIGKILL");
