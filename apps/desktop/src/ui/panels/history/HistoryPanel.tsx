@@ -16,6 +16,11 @@
  * change drops, waits until it leaves (`heldRows`). A pointer's click on a row other than the one
  * the pointer entered (it moved under a resting pointer) is ignored; the keyboard's never is.
  * The list is one tab stop: the arrow keys, Home and End move between its rows.
+ *
+ * An agent's request of several steps is one row (#289) with a count badge, choosing it undoes
+ * the whole request; its arrow button, or Right and Left as in a tree, shows and hides its steps
+ * under it, each a row to choose. Only the user's click or key opens one, so no row moves by
+ * itself; a step that arrives while the list is held waits too.
  */
 import "../panel.css";
 import "./history.css";
@@ -49,11 +54,14 @@ import {
 } from "../../history.js";
 import {
   AgentIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   ExtensionIcon,
   HistoryIcon,
   OutsideIcon,
   PersonIcon,
 } from "../../look/icons.js";
+import { Badge } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { focusedByKeyboard, giveFocusBack } from "../../look/kit/focus-modality.js";
 import { IconButton } from "../../look/kit/IconButton.js";
@@ -65,10 +73,16 @@ import { pageNames } from "../../page-names.js";
 import {
   type HistoryRow,
   heldRows,
+  historyKey,
   historyRows,
+  rowKey,
+  rowLabel,
+  rowStruck,
   rowTime,
+  rowUndoneLabel,
   type Source,
   timeChars,
+  visibleRows,
 } from "./history-view.js";
 
 /** A number that changes whenever the history does (its entries change in place). */
@@ -131,15 +145,21 @@ function RowBody({ row }: { row: HistoryRow }) {
           <span>{row.name}</span>
         </Tooltip>
       </span>
+      {row.group && (
+        <Tooltip title={t("history.group.count", { count: row.group.count })} describe={false}>
+          <span className="k-history-count">
+            <Badge tone="dim" icon={<HistoryIcon />} count={row.group.count} name="history-count" />
+          </span>
+        </Tooltip>
+      )}
       <span ref={time} className="k-history-time" aria-hidden="true">
         {at}
       </span>
+      {/* the arrow button's room, kept in every row: the columns line up down the list */}
+      <span aria-hidden="true" />
     </>
   );
 }
-
-/** `data-struck`: a row choosing the aimed-at one undoes, or the other side's it would ask about. */
-const STRUCK = { chosen: "true", also: "also" } as const;
 
 export function HistoryPanel() {
   const at = useSyncExternalStore(bump, readVersion);
@@ -154,6 +174,15 @@ export function HistoryPanel() {
   useEffect(() => () => aimUndoPreview(null), []);
   const leave = useCallback((id: number) => setAim((a) => (a === id ? null : a)), []);
   const usable = canUndoEntries();
+  // the requests shown open, by their row's id: only the user's click or key opens one
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
+  const fold = (id: number, to: boolean) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (to) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   // Held in place while the pointer, or the keyboard, is in the list.
   const [pointerIn, setPointerIn] = useState(false);
@@ -161,44 +190,35 @@ export function HistoryPanel() {
   // the rows shown, and the history they are of: a project opened or closed forgets them
   const shown = useRef<{ era: number; rows: HistoryRow[] } | null>(null);
   const era = historyEra();
-  const live = historyRows(entries, pageNames());
+  const live = historyRows(entries, pageNames(), open);
   const held = pointerIn || keysIn ? shown.current : null;
   const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
+  const list = visibleRows(rows);
   useLayoutEffect(() => {
     shown.current = { era, rows };
   });
   // The row the pointer entered last (review r3 R-I3): a pointer's click on any other row landed
   // where a row moved under the resting pointer, so it is ignored. No time window: a click right
   // after an arrival, on the row the pointer came to, is the user's.
-  const entered = useRef<number | null>(null);
+  const entered = useRef<string | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
-  // The row with the list's one tab stop: the one the keyboard was on, else the newest done.
-  const [current, setCurrent] = useState<number | null>(null);
-  const doneIds = rows.filter((r) => r.done).map((r) => r.id);
-  const stop = current !== null && doneIds.includes(current) ? current : doneIds[0];
-  const buttonOf = (id: number | undefined) =>
-    id === undefined
-      ? null
-      : (root.current?.querySelector<HTMLElement>(`[data-history-id="${id}"] button`) ?? null);
-  const onRowKey = (e: KeyboardEvent<HTMLButtonElement>, id: number) => {
-    const at = doneIds.indexOf(id);
-    const to =
-      e.key === "ArrowDown"
-        ? doneIds[at + 1]
-        : e.key === "ArrowUp"
-          ? doneIds[at - 1]
-          : e.key === "Home"
-            ? doneIds[0]
-            : e.key === "End"
-              ? doneIds.at(-1)
-              : undefined;
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  // The row with the list's one tab stop (by `rowKey`): the one the keyboard was on, else the
+  // newest done.
+  const [current, setCurrent] = useState<string | null>(null);
+  const nav = list.filter((r) => r.done);
+  const stop = nav.find((r) => rowKey(r) === current) ?? nav[0];
+  const onRowKey = (e: KeyboardEvent<HTMLButtonElement>, row: HistoryRow) => {
+    const act = historyKey(e.key, row, nav);
+    if (!act) return;
     // the list's keys, never a shortcut's as well
     e.preventDefault();
-    if (to === undefined) return;
-    setCurrent(to);
-    buttonOf(to)?.focus();
+    if (act.open !== undefined) fold(act.open, true);
+    if (act.close !== undefined) fold(act.close, false);
+    if (!act.to) return;
+    const key = rowKey(act.to);
+    setCurrent(key);
+    root.current?.querySelector<HTMLElement>(`[data-history-key="${key}"] > button`)?.focus();
   };
 
   // The row chosen last: once it is undone its button goes (an undone row is not a control), and
@@ -261,34 +281,30 @@ export function HistoryPanel() {
         }}
       >
         <ul className="k-history-list" aria-label={t("history.list")}>
-          {rows.map((row) => {
-            const words = {
-              name: row.name,
-              source: row.sourceName,
-              time: rowTime(row.at),
-            };
-            const struck = reach?.chosen.has(row.id)
-              ? STRUCK.chosen
-              : reach?.others?.has(row.id)
-                ? STRUCK.also
-                : undefined;
+          {list.map((row) => {
+            const key = rowKey(row);
+            const opened = row.group?.open === true;
             return (
               <li
-                key={row.id}
+                key={key}
                 className="k-history-row"
-                data-history-id={row.id}
+                data-history-key={key}
+                {...(row.parent === undefined
+                  ? { "data-history-id": row.id }
+                  : { "data-history-step": row.id })}
+                data-group={row.group ? (opened ? "open" : "closed") : undefined}
                 data-track={row.track}
                 data-done={row.done ? "true" : "false"}
-                data-struck={struck}
+                data-struck={reach ? rowStruck(row, reach) : undefined}
                 onPointerEnter={() => {
-                  entered.current = row.id;
+                  entered.current = key;
                   if (row.done && usable) setAim(row.id);
                 }}
                 onPointerLeave={row.done ? () => leave(row.id) : undefined}
                 onFocus={
                   row.done
                     ? (e) => {
-                        setCurrent(row.id);
+                        setCurrent(key);
                         // a preview only where the keyboard is: after a click nothing points here
                         if (usable && focusedByKeyboard(e.target)) setAim(row.id);
                       }
@@ -299,14 +315,14 @@ export function HistoryPanel() {
                 {row.done ? (
                   <RowButton
                     className="k-history-cells"
-                    label={t("history.row.name", words)}
+                    label={rowLabel(row)}
                     describedBy={hintId}
-                    tabIndex={row.id === stop ? 0 : -1}
+                    tabIndex={row === stop ? 0 : -1}
                     disabled={!usable}
-                    onKeyDown={(e) => onRowKey(e, row.id)}
+                    onKeyDown={(e) => onRowKey(e, row)}
                     onClick={(e) => {
                       // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
-                      if (e.detail > 0 && entered.current !== row.id) return;
+                      if (e.detail > 0 && entered.current !== key) return;
                       setAim(null);
                       chosen.current = row.id;
                       // refused or declined (a conflict's Keep Both): nothing to follow
@@ -320,8 +336,30 @@ export function HistoryPanel() {
                 ) : (
                   <div className="k-history-cells">
                     <RowBody row={row} />
-                    <VisuallyHidden>{t("history.row.undone", words)}</VisuallyHidden>
+                    <VisuallyHidden>{rowUndoneLabel(row)}</VisuallyHidden>
                   </div>
+                )}
+                {row.group && (
+                  // over the room at the row's end (its tooltip's anchor with it: out of the flow)
+                  <span className="k-history-fold">
+                    <IconButton
+                      size="row"
+                      icon={opened ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                      label={opened ? t("history.group.hide") : t("history.group.show")}
+                      aria-expanded={opened}
+                      // the list is one tab stop: Right and Left open and close from the row
+                      tabIndex={-1}
+                      // over the arrow, nothing is aimed at: a click here undoes nothing
+                      onPointerEnter={() => setAim(null)}
+                      onPointerLeave={() => {
+                        if (row.done && usable) setAim(row.id);
+                      }}
+                      onClick={(e) => {
+                        if (e.detail > 0 && entered.current !== key) return;
+                        fold(row.id, !opened);
+                      }}
+                    />
+                  </span>
                 )}
               </li>
             );

@@ -4,13 +4,17 @@
  * disabled while their track is empty; the keyboard on a row, or the pointer, strikes through what
  * choosing it would undo, and choosing it undoes its track back to it in one step. No row moves
  * meanwhile: a change that arrives while the pointer or the keyboard is in the list waits until it
- * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip.
+ * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip. An
+ * agent's request of several steps is one row with a count badge; its arrow button, or Right and
+ * Left, shows and hides its steps under it (#289).
  */
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
+import { noteAgentWrite } from "../../src/main/agent-write.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import { copyExample } from "../helpers/example.js";
 import { expectSamePx } from "../helpers/same-px.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
@@ -428,6 +432,104 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui("document.querySelector('[role=tooltip]').textContent")).toMatch(
       /^Change Project Setting at \d{1,2}:\d{2}/,
     );
+  });
+
+  it("an agent's request is one row: its arrow and Right, Left show and hide its steps; a step undoes back to it (#289)", async () => {
+    const a = await openWithHistory();
+    // kinetic apply's write path and note, as the CLI makes them with --request
+    const step = async (i: number) => {
+      const r = await applyProjectBatch(
+        opened,
+        [{ type: "setProjectPref", payload: { id: `test.hist.step${i}`, value: i } }],
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          beforeWrite: (w) =>
+            noteAgentWrite(opened, { before: w.bytes, next: w.next }, "agent:Claude", {
+              label: `Step ${i}`,
+              request: "req-1",
+            }),
+        },
+      );
+      expect("problem" in r ? r.problem : undefined).toBeUndefined();
+      await a.waitFor(`${H}.entries().filter((e) => e.by === "agent:Claude").length === ${i}`, {
+        label: `the agent's step ${i}`,
+        timeoutMs: 30_000,
+      });
+    };
+    await step(1);
+    // your change between two steps keeps its own row
+    expect(await a.ui(set("mine", 1, "you"))).toBe(true);
+    await a.whenSettled();
+    await step(2);
+    await step(3);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 2`, { label: "one row for the request, one for yours" });
+    const GROUP = "[data-panel-body=history] .k-history-row[data-group]";
+    const label = (await a.ui(
+      `document.querySelector(${JSON.stringify(GROUP)}).querySelector('button').getAttribute('aria-label')`,
+    )) as string;
+    expect(label).toMatch(/^Step 3, 3 Changes at .+, Agent: Claude$/);
+    expect(await a.ui(`document.querySelector('${GROUP} [data-badge]').textContent`)).toBe("3");
+    const FOLD = `${GROUP} .k-history-fold button`;
+    expect(await a.ui(`document.querySelector('${FOLD}').getAttribute('aria-expanded')`)).toBe(
+      "false",
+    );
+    const before = (await a.ui(ROW_BOXES)) as number[][];
+    const shots = process.env.KINETIC_SHOTS_DIR;
+    const shot = async (name: string) => {
+      if (!shots) return;
+      mkdirSync(shots, { recursive: true });
+      writeFileSync(join(shots, name), await a.capture());
+    };
+    await shot("history-request-closed.png");
+
+    // the keyboard: Right opens it, the steps under it, newest first; the row above stays put
+    await tabInto(a, LIST);
+    expect(await a.ui(`document.activeElement === ${ROWS}[0].querySelector('button')`)).toBe(true);
+    press(a, "Right");
+    await a.waitFor(`${ROWS}.length === 5`, { label: "the steps shown" });
+    expect(
+      await a.ui(`${ROWS}.map((r) => r.querySelector('.k-history-name').textContent)`),
+    ).toEqual(["Step 3", "Step 3", "Step 2", "Step 1", "Change Project Setting"]);
+    expectSamePx(
+      ((await a.ui(ROW_BOXES)) as number[][]).slice(0, 1),
+      before.slice(0, 1),
+      "the request's row",
+    );
+    // Down moves into the steps, Left back to the request's row, Left again closes it
+    press(a, "Down");
+    await a.settle();
+    expect(await a.ui(`document.activeElement === ${ROWS}[1].querySelector('button')`)).toBe(true);
+    press(a, "Left");
+    await a.settle();
+    expect(await a.ui(`document.activeElement === ${ROWS}[0].querySelector('button')`)).toBe(true);
+    press(a, "Left");
+    await a.waitFor(`${ROWS}.length === 2`, { label: "the steps hidden" });
+    expectSamePx(await a.ui(ROW_BOXES), before, "rows after closing");
+
+    // the pointer: its arrow button opens it
+    await clickOn(a, FOLD);
+    await a.waitFor(`${ROWS}.length === 5`, { label: "the steps shown by the arrow" });
+    expect(await a.ui(`document.querySelector('${FOLD}').getAttribute('aria-expanded')`)).toBe(
+      "true",
+    );
+    await a.whenSettled();
+    await shot("history-request-open.png");
+
+    // choosing a step undoes the request back to it: steps 3 and 2, never step 1 or yours
+    await clickOn(a, { js: `${ROWS}[2].querySelector('button')` });
+    await a.waitFor(
+      `${H}.entries().filter((e) => e.by === "agent:Claude" && !e.done).length === 2`,
+      { label: "steps 3 and 2 undone" },
+    );
+    await a.whenSettled();
+    expect(
+      ((await a.ui(`${H}.entries()`)) as { by: string; done: boolean }[]).map((e) => e.done),
+    ).toEqual([true, true, false, false]);
   });
 
   it("Undo over an agent's later kinetic apply asks with both named, and Cancel undoes nothing (copy round, release 3; fix 1: C1)", async () => {

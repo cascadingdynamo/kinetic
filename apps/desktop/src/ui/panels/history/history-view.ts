@@ -3,10 +3,12 @@
  * tracks, newest first; each row's source (you, an agent by its name, another program, an
  * extension), its name and clock time, and the rows held in place while the pointer or the keyboard
  * is in the list. Which rows choosing one would undo is `undoToReach` (ui/history.ts), the rule
- * `undoTo` follows. Pure, so it is tested without a window.
+ * `undoTo` follows. An agent's request of several steps is one row (`requestGroups`, the rule
+ * Undo and Redo Agent Change read too), its steps under it once opened. Pure, so it is tested
+ * without a window.
  */
-import { currentLocale, type UiText, userText } from "../../../shared/strings/index.js";
-import { agentOf, type ChangeBy, type Entry, type Track } from "../../history.js";
+import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
+import { agentOf, type ChangeBy, type Entry, requestGroups, type Track } from "../../history.js";
 import { entryName, type NameSource, sourceName } from "../../history-names.js";
 
 export { entryName, sourceName };
@@ -25,6 +27,12 @@ export interface HistoryRow {
   at: number;
   /** Not undone (an undone row stays, dimmed, for Redo). */
   done: boolean;
+  /** An agent's request of several steps: the row stands for its first step (choosing it undoes
+      back to that) and sits at its newest step's place, with its name and time. `steps`: each a
+      row, newest first, shown under it while `open`. */
+  group?: { count: number; open: boolean; steps: HistoryRow[] };
+  /** A step's row: the id of its group's row. */
+  parent?: number;
 }
 
 export function sourceOf(by: ChangeBy): Source {
@@ -33,26 +41,137 @@ export function sourceOf(by: ChangeBy): Source {
   return agentOf(by) !== undefined ? "agent" : "extension";
 }
 
-/** Every entry as a row, newest first; `src`: where names are read from (`ui/page-names.ts`). */
-export function historyRows(entries: readonly Entry[], src: NameSource = {}): HistoryRow[] {
-  return [...entries].reverse().map((e) => ({
-    id: e.id,
-    track: e.track,
-    source: sourceOf(e.by),
-    sourceName: sourceName(e.by),
-    name: entryName(e, src),
-    at: e.at,
-    done: e.undoneSeq === undefined,
-  }));
+const rowOf = (e: Entry, src: NameSource): HistoryRow => ({
+  id: e.id,
+  track: e.track,
+  source: sourceOf(e.by),
+  sourceName: sourceName(e.by),
+  name: entryName(e, src),
+  at: e.at,
+  done: e.undoneSeq === undefined,
+});
+
+/** Every entry as a row, newest first, a request of several steps as one (`open`: the group rows
+    shown open, by id); `src`: where names are read from (`ui/page-names.ts`). */
+export function historyRows(
+  entries: readonly Entry[],
+  src: NameSource = {},
+  open: ReadonlySet<number> = new Set(),
+): HistoryRow[] {
+  const groupOf = new Map<Entry, Entry[]>();
+  for (const g of requestGroups(entries))
+    if (g.steps.length > 1) for (const e of g.steps) groupOf.set(e, g.steps);
+  const rows: HistoryRow[] = [];
+  for (const e of [...entries].reverse()) {
+    const steps = groupOf.get(e);
+    if (!steps) rows.push(rowOf(e, src));
+    else if (steps.at(-1) === e) {
+      const first = steps[0] as Entry;
+      rows.push({
+        ...rowOf(e, src),
+        id: first.id,
+        done: first.undoneSeq === undefined,
+        group: {
+          count: steps.length,
+          open: open.has(first.id),
+          steps: [...steps].reverse().map((s) => ({ ...rowOf(s, src), parent: first.id })),
+        },
+      });
+    }
+  }
+  return rows;
+}
+
+/** The rows in the list: each, then an open group's steps under it. */
+export function visibleRows(rows: readonly HistoryRow[]): HistoryRow[] {
+  return rows.flatMap((r) => (r.group?.open ? [r, ...r.group.steps] : [r]));
+}
+
+/** A row's own key in the list: a group row and its first step's row stand for one entry. */
+export const rowKey = (r: HistoryRow): string =>
+  r.parent === undefined ? String(r.id) : `${r.parent}/${r.id}`;
+
+const rowWords = (r: HistoryRow) => ({ name: r.name, source: r.sourceName, time: rowTime(r.at) });
+
+/** A row's accessible name: a group's says how many changes and whose. */
+export function rowLabel(r: HistoryRow): UiText<"aria"> {
+  return r.group
+    ? t("history.group.name", { ...rowWords(r), count: r.group.count })
+    : t("history.row.name", rowWords(r));
+}
+
+/** What a screen reader reads for an undone row. */
+export function rowUndoneLabel(r: HistoryRow): UiText<"status"> {
+  return r.group
+    ? t("history.group.undone", { ...rowWords(r), count: r.group.count })
+    : t("history.row.undone", rowWords(r));
+}
+
+/** A row's strike (`data-struck`) in an undo preview: "true", choosing the aimed-at row undoes
+    it; "also", the other side's change Undo would ask about. A group row, as any of its steps. */
+export function rowStruck(
+  r: HistoryRow,
+  reach: { chosen: ReadonlySet<number>; others?: ReadonlySet<number> | undefined },
+): "true" | "also" | undefined {
+  const ids = r.group ? r.group.steps.map((s) => s.id) : [r.id];
+  if (ids.some((id) => reach.chosen.has(id))) return "true";
+  return ids.some((id) => reach.others?.has(id)) ? "also" : undefined;
+}
+
+/**
+ * What a key does on row `at` of `nav` (the rows the keyboard can be on, in list order), as a
+ * tree: Up, Down, Home and End move; Right opens a group, or on an open one moves into its
+ * steps; Left closes it, or on a step moves to its group. Undefined: not the list's key here.
+ */
+export function historyKey(
+  key: string,
+  at: HistoryRow,
+  nav: readonly HistoryRow[],
+): { to?: HistoryRow; open?: number; close?: number } | undefined {
+  const i = nav.indexOf(at);
+  const to = (r: HistoryRow | undefined) => (r ? { to: r } : {});
+  switch (key) {
+    case "ArrowDown":
+      return to(nav[i + 1]);
+    case "ArrowUp":
+      return to(i > 0 ? nav[i - 1] : undefined);
+    case "Home":
+      return to(nav[0]);
+    case "End":
+      return to(nav.at(-1));
+    // elsewhere Right and Left stay the app's (a frame step)
+    case "ArrowRight":
+      if (!at.group) return undefined;
+      return at.group.open
+        ? to(nav[i + 1]?.parent === at.id ? nav[i + 1] : undefined)
+        : { open: at.id };
+    case "ArrowLeft":
+      if (at.parent !== undefined) return to(nav.find((r) => r.group && r.id === at.parent));
+      return at.group?.open ? { close: at.id } : undefined;
+    default:
+      return undefined;
+  }
 }
 
 /**
  * The rows to show while the pointer or the keyboard is in the list: the rows shown, in their
  * places, with each one's state now. A change that arrived waits; a row that went (a new change
- * dropped an undone one) stays, as not a control, so no row moves under the pointer. The panel
+ * dropped an undone one) stays, as not a control, so no row moves under the pointer; so does a
+ * group's new step. The panel
  * shows `live` again once the pointer and the keyboard leave.
  */
 export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
+  return keepPlaces(shown, live).map((r, i) => {
+    const was = shown[i]?.group;
+    // a group's steps wait too; opened or closed by the user's click, at once
+    if (!was || !r.group) return r;
+    const steps = keepPlaces(was.steps, r.group.steps);
+    return { ...r, group: { ...r.group, count: steps.length, steps } };
+  });
+}
+
+/** `shown`, each row as it is in `live` now, or not a control once it went. */
+function keepPlaces(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
   const now = new Map(live.map((r) => [r.id, r]));
   return shown.map((r) => now.get(r.id) ?? (r.done ? { ...r, done: false } : r));
 }

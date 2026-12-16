@@ -11,11 +11,17 @@ import {
   entryName,
   type HistoryRow,
   heldRows,
+  historyKey,
   historyRows,
+  rowKey,
+  rowLabel,
+  rowStruck,
   rowTime,
+  rowUndoneLabel,
   sourceName,
   sourceOf,
   timeChars,
+  visibleRows,
 } from "../../src/ui/panels/history/history-view.js";
 
 let nextId = 1;
@@ -420,5 +426,132 @@ describe("heldRows", () => {
   });
   it("a removed row that was done shows undone: there is nothing to choose any more", () => {
     expect(heldRows([row(2), row(1)], [row(1)])).toEqual([row(2, false), row(1)]);
+  });
+});
+
+describe("an agent's request is one row (#289, Task 7)", () => {
+  const step = (seq: number, request = "r1", by: Entry["by"] = "agent:Claude", undone = false) =>
+    entry({ by, seq, request, ...(undone ? { undoneSeq: 99 } : {}) });
+
+  it("three steps: one row at the newest step's place, its count 3, its steps newest first", () => {
+    const mine0 = entry({ by: "you", seq: 1 });
+    const [a, b, c] = [step(2), step(3), step(4)];
+    const mine1 = entry({ by: "you", seq: 5 });
+    const rows = historyRows([mine0, a, b, c, mine1]);
+    expect(rows.map((r) => r.id)).toEqual([mine1.id, a.id, mine0.id]);
+    // the group row stands for its first step (what choosing it undoes back to), at the newest's
+    expect(rows[1]?.group).toMatchObject({ count: 3, open: false });
+    expect(rows[1]?.group?.steps.map((r) => [r.id, r.parent])).toEqual([
+      [c.id, a.id],
+      [b.id, a.id],
+      [a.id, a.id],
+    ]);
+    expect(rows[1]?.at).toBe(c.at);
+    // closed: the steps are not in the list
+    expect(visibleRows(rows).map((r) => r.id)).toEqual([mine1.id, a.id, mine0.id]);
+  });
+
+  it("your edit between two steps: one group row, and your row in its own place", () => {
+    const a = step(1);
+    const mine = entry({ by: "you", seq: 2 });
+    const b = step(3);
+    const rows = historyRows([a, mine, b]);
+    expect(rows.map((r) => [r.id, r.group?.count])).toEqual([
+      [a.id, 2],
+      [mine.id, undefined],
+    ]);
+  });
+
+  it("another agent's entry ends the run; an entry without a request is a row of its own", () => {
+    const rows = historyRows([
+      step(1),
+      step(2, "r1", "agent:Other"),
+      step(3),
+      entry({ by: "agent:Claude", seq: 4 }),
+    ]);
+    expect(rows.map((r) => r.group?.count)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("opened, its steps follow it in the list, each a row of its own", () => {
+    const [a, b] = [step(1), step(2)];
+    const rows = historyRows([a, b], {}, new Set([a.id]));
+    expect(rows[0]?.group?.open).toBe(true);
+    expect(visibleRows(rows).map((r) => [r.id, r.parent])).toEqual([
+      [a.id, undefined],
+      [b.id, a.id],
+      [a.id, a.id],
+    ]);
+    expect(new Set(visibleRows(rows).map(rowKey)).size).toBe(3);
+  });
+
+  it("the group row's accessible name says the count and the agent", () => {
+    const rows = historyRows([step(1), step(2), step(3)]);
+    const row = rows[0] as HistoryRow;
+    expect(rowLabel(row)).toMatch(/^.+, 3 Changes at .+, Agent: Claude$/);
+    expect(rowUndoneLabel(row)).toMatch(/^.+, 3 changes at .+, Agent: Claude, undone$/);
+    const plain = historyRows([entry({ by: "you", seq: 1 })])[0] as HistoryRow;
+    expect(rowLabel(plain)).toMatch(/^.+ at .+, You$/);
+  });
+
+  it("done while its first step is: a request undone back to a middle step is still a row to choose", () => {
+    const [a, b] = [step(1), step(2, "r1", "agent:Claude", true)];
+    expect(historyRows([a, b])[0]?.done).toBe(true);
+    expect(
+      historyRows([step(3, "r2", "agent:Claude", true), step(4, "r2", "agent:Claude", true)])[0]
+        ?.done,
+    ).toBe(false);
+  });
+
+  it("the strike preview of the group row covers all its steps", () => {
+    const [a, b, c] = [step(1), step(2), step(3)];
+    const rows = visibleRows(historyRows([a, b, c], {}, new Set([a.id])));
+    // what undoTo(the group row) takes back: its first step and every later one of its track
+    const reach = { chosen: new Set([a.id, b.id, c.id]) };
+    expect(rows.map((r) => rowStruck(r, reach))).toEqual(["true", "true", "true", "true"]);
+    // a step aimed at: the group row is struck with it, the earlier step is not
+    const later = { chosen: new Set([c.id]) };
+    expect(rows.map((r) => rowStruck(r, later))).toEqual(["true", "true", undefined, undefined]);
+    expect(rowStruck(rows[0] as HistoryRow, { chosen: new Set(), others: new Set([b.id]) })).toBe(
+      "also",
+    );
+  });
+
+  describe("keys, as a tree: Right opens, Left closes, the arrows move into the steps", () => {
+    const [a, b] = [step(1), step(2)];
+    const mine = entry({ by: "you", seq: 3 });
+    const closed = visibleRows(historyRows([a, b, mine]));
+    const open = visibleRows(historyRows([a, b, mine], {}, new Set([a.id])));
+    const group = (rows: HistoryRow[]) => rows[1] as HistoryRow;
+    it("Right opens a closed group, and on an open one moves to its newest step", () => {
+      expect(historyKey("ArrowRight", group(closed), closed)).toEqual({ open: a.id });
+      expect(historyKey("ArrowRight", group(open), open)).toEqual({ to: open[2] });
+    });
+    it("Left closes an open group; on a step it moves to its group", () => {
+      expect(historyKey("ArrowLeft", group(open), open)).toEqual({ close: a.id });
+      expect(historyKey("ArrowLeft", open[3] as HistoryRow, open)).toEqual({ to: open[1] });
+      // elsewhere they stay the app's keys (a frame step)
+      expect(historyKey("ArrowLeft", group(closed), closed)).toBeUndefined();
+      expect(historyKey("ArrowRight", closed[0] as HistoryRow, closed)).toBeUndefined();
+    });
+    it("Down from an open group goes into its steps; Up, Home and End as before", () => {
+      expect(historyKey("ArrowDown", group(open), open)).toEqual({ to: open[2] });
+      expect(historyKey("ArrowDown", group(closed), closed)).toEqual({});
+      expect(historyKey("ArrowUp", group(closed), closed)).toEqual({ to: closed[0] });
+      expect(historyKey("End", closed[0] as HistoryRow, closed)).toEqual({ to: closed[1] });
+      expect(historyKey("Home", group(open), open)).toEqual({ to: open[0] });
+      expect(historyKey("a", group(open), open)).toBeUndefined();
+    });
+  });
+
+  it("held: an arriving step waits, out of an open group's list too", () => {
+    const [a, b, c] = [step(1), step(2), step(3)];
+    const shown = historyRows([a, b], {}, new Set([a.id]));
+    const live = historyRows([a, b, c], {}, new Set([a.id]));
+    const held = heldRows(shown, live);
+    expect(visibleRows(held).map((r) => r.id)).toEqual([a.id, b.id, a.id]);
+    expect(held[0]?.group?.count).toBe(2);
+    // opened while held: its steps show at once (the user's own click)
+    const opened = heldRows(historyRows([a, b]), live);
+    expect(visibleRows(opened).map((r) => r.id)).toEqual([a.id, b.id, a.id]);
   });
 });
