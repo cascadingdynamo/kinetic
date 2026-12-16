@@ -2070,6 +2070,8 @@ describe("an agent's request is one group: Undo Agent Change takes it back whole
     expect(h.canRedo("others")).toBe(true);
     const toasts = store.useStore.getState().toasts;
     expect(toasts.at(-1)?.tone).toBe("bad");
+    // Redo's own toast, naming your later change: not some other refusal
+    expect(toasts.at(-1)?.text).toMatch(/^Couldn't redo “.+”: undo your “.+” first$/);
   });
 
   it("Redo Agent Change of steps without a request redoes one by one, as before", async () => {
