@@ -760,6 +760,44 @@ describe("outside edits", () => {
     expect(changes[0]?.before.equals(original)).toBe(true);
   });
 
+  /** Another program holds project.json: the next `times` reads of it fail. */
+  const heldFor = (times: number) => {
+    before.readFile = (path) => {
+      if (path.endsWith("project.json") && times-- > 0)
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    };
+  };
+
+  it("a save whose first read fails, held by another program, is still told (#456)", async () => {
+    const { dir, changes, original } = await openCopy();
+    const next = Buffer.from(withSize(original.toString("utf8"), 321));
+    heldFor(1);
+    saveOutside(dir, next);
+    await until("the save told", () => changes.length === 1);
+    expect(changes[0]?.after).toEqual(next);
+  });
+
+  it("while a save stays held, the app's next write never replaces it, and tells it once it can", async () => {
+    const { dir, file, got, changes, s, original } = await openCopy();
+    const next = Buffer.from(withSize(original.toString("utf8"), 321));
+    heldFor(Number.POSITIVE_INFINITY);
+    saveOutside(dir, next);
+    await until("the reload", () => reloads(got).length === 1);
+    expect(reloads(got)[0]?.problems.map((p) => p.message)).toEqual([
+      "Couldn't read project.json.",
+    ]);
+    expect(await ft.run(write(s, [pref(1)]))).toHaveProperty("problem");
+    expect(readFileSync(file)).toEqual(next);
+    expect(changes).toEqual([]);
+
+    before = {};
+    expect(await ft.run(write(s, [pref(1)]))).toMatchObject({ write: 2 });
+    expect(changes.map((c) => c.after)).toEqual([next]);
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    expect(doc.prefs).toEqual({ "test.own.n": 1 });
+    expect(doc.tracks[0].clips[0].props.size).toBe(321);
+  });
+
   it("a save that changes only spacing is no change", async () => {
     const { dir, got, changes, original } = await openCopy();
     saveOutside(dir, JSON.stringify(JSON.parse(original.toString("utf8"))));
