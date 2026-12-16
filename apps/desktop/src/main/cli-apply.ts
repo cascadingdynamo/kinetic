@@ -49,7 +49,7 @@ import {
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { refusesChange } from "../shared/project-write.js";
 import { type RequestLedger, readRequest, recordRequest } from "./agent-requests.js";
-import { MAX_LABEL, noteAgentWrite } from "./agent-write.js";
+import { dropAgentNotes, MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
@@ -437,6 +437,7 @@ export async function applyCalls(
     snapped = read;
   }
   let next: Buffer | undefined;
+  const noted: string[] = []; // a note for each try
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
     // the write's own read, under the lock: another program saved in between, so the snapshot
@@ -450,7 +451,10 @@ export async function applyCalls(
         by,
         { label: o.label, request: o.request },
         io,
-      ).catch(() => {});
+      ).then(
+        (id) => noted.push(id),
+        () => {},
+      );
       // a ledger that can't be kept only loses the request: its next step without --base is refused
       await recordStep(w.next).catch(() => {});
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
@@ -462,6 +466,10 @@ export async function applyCalls(
   // seen this step
   if (request !== undefined && left)
     await keepLedger(request, { ...left, time: Date.now() }, undefined, left).catch(() => {});
+  const landed = !("problem" in r) && r.exact !== undefined;
+  const lost = landed ? noted.slice(0, -1) : noted;
+  if (lost.length > 0)
+    await withWriteLock(dir, () => dropAgentNotes(dir, lost, io), { io }).catch(() => {});
   // a conflict is not one call's fault: the guard's refusal as it gave it
   const conflict = seen?.refusal;
   if ("problem" in r)

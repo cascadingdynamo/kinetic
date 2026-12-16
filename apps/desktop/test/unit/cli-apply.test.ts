@@ -1921,6 +1921,19 @@ describe("applyCalls with a base (#248)", () => {
         expect((await readRequest(dir, "Claude", "r-1"))?.time).toBeLessThanOrEqual(Date.now());
       });
 
+      it("a save right after the write doesn't stop the ledger's real time", async () => {
+        const io = {
+          ...QUICK,
+          rename: async (a: string, b: string) => {
+            renameSync(a, b);
+            if (b === file()) writeFileSync(b, TEXT);
+          },
+        };
+        const o = { request: "r-1", agent: "Claude", base: await inspectId() };
+        await applyCalls(dir, textTo("One"), ctx(), io, undefined, o);
+        expect((await readRequest(dir, "Claude", "r-1"))?.time).toBeLessThanOrEqual(Date.now());
+      });
+
       it("a write that failed leaves the next read a new one", async () => {
         const io = {
           ...QUICK,

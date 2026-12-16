@@ -10,12 +10,12 @@
  * an old state restored later (a checkout). A note that can't be written or read only loses the
  * name.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AGENT_NAME, CHANGE_BY } from "../shared/change-by.js";
 import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, LOCAL_DIR } from "./project-local.js";
-import { KEPT_REVISIONS, keepRevision, readRevision } from "./revisions.js";
+import { hashOf, KEPT_REVISIONS, keepRevision, readRevision } from "./revisions.js";
 
 export const AGENT_WRITE = "agent-write.json";
 
@@ -45,12 +45,10 @@ export interface AgentNote extends AgentWrite {
   after: string;
 }
 
-export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
 /**
  * Notes that `by` is about to replace the bytes `w.before` of `<dir>/project.json` with `w.next`,
- * after the notes there, and keeps both as revisions (rejects when it can't note). Call it under
- * the project's write lock: it adds to the file.
+ * after the notes there, and keeps both as revisions; gives the note's id (rejects when it can't
+ * note). Call it under the project's write lock: it adds to the file.
  */
 export async function noteAgentWrite(
   dir: string,
@@ -58,10 +56,9 @@ export async function noteAgentWrite(
   by: `agent:${string}`,
   about: { label?: string | undefined; request?: string | undefined },
   ioPart: Partial<FileIo> = {},
-): Promise<void> {
+): Promise<string> {
   const io = ioOf(ioPart);
-  const folder = join(dir, LOCAL_DIR);
-  await ensureLocalFolder(io, folder);
+  await ensureLocalFolder(io, join(dir, LOCAL_DIR));
   // one that can't be kept only makes the run one outside edit
   for (const bytes of [w.before, w.next]) await keepRevision(dir, bytes, io).catch(() => {});
   const note = {
@@ -72,12 +69,30 @@ export async function noteAgentWrite(
     ...(about.label ? { label: about.label.slice(0, MAX_LABEL) } : {}),
     ...(about.request ? { request: about.request } : {}),
   };
-  // never through a link planted in .kinetic: the note goes in the folder itself
-  const notes = [...(await readAgentNotes(dir, io)), note].slice(-KEPT_NOTES);
-  await writeTextAtomic(join(folder, AGENT_WRITE), `${JSON.stringify(notes)}\n`, io, {
+  await writeNotes(dir, [...(await readAgentNotes(dir, io)), note].slice(-KEPT_NOTES), io);
+  return note.id;
+}
+
+/** Drops the notes `ids` of writes that never landed, so whoever saves the same bytes later is not
+    taken for the agent. Call it under the project's write lock. */
+export async function dropAgentNotes(
+  dir: string,
+  ids: readonly string[],
+  io: Partial<FileIo> = {},
+): Promise<void> {
+  const notes = await readAgentNotes(dir, io);
+  await writeNotes(
+    dir,
+    notes.filter((n) => !ids.includes(n.id)),
+    ioOf(io),
+  );
+}
+
+/** Never through a link planted in .kinetic: the file goes in the folder itself. */
+const writeNotes = (dir: string, notes: readonly AgentNote[], io: FileIo) =>
+  writeTextAtomic(join(dir, LOCAL_DIR, AGENT_WRITE), `${JSON.stringify(notes)}\n`, io, {
     follow: false,
   });
-}
 
 /** The notes in `<dir>/.kinetic`, oldest first; none when the file isn't there or can't be read.
     One that is no note is left out. A file from before #398 holds a single note. */

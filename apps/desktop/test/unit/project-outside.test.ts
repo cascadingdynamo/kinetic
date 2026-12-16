@@ -7,6 +7,7 @@
  */
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -25,7 +26,7 @@ import {
   shiftsOf,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hashOf, KEPT_NOTES, noteAgentWrite, readAgentNotes } from "../../src/main/agent-write.js";
+import { KEPT_NOTES, noteAgentWrite, readAgentNotes } from "../../src/main/agent-write.js";
 import type { FileIo } from "../../src/main/atomic-file.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import type { BundleComponents } from "../../src/main/project-folder.js";
@@ -36,7 +37,7 @@ import {
   type OutsideChange,
   outsideExact,
 } from "../../src/main/project-write.js";
-import { keepRevision, revisionOf } from "../../src/main/revisions.js";
+import { hashOf, keepRevision, revisionOf } from "../../src/main/revisions.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -582,6 +583,102 @@ describe("several agent writes before the app looks (#398)", () => {
     saveOutside(o.dir, two);
     await until("the save told", () => changes.length === 1);
     expect(changes[0]?.by).toBeUndefined();
+  });
+
+  it("a run back through the state known tells only what came after it", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    await noteAgentWrite(o.dir, { before: one, next: o.original }, "agent:B", {}, io);
+    writeFileSync(o.file, o.original);
+    await agent(o.dir, 2, "C");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:C"]);
+  });
+
+  it("a write whose revisions can't be kept still has its name", async () => {
+    const o = await openCopy();
+    before.writeFile = (path) => {
+      if (path.includes("revisions")) throw new Error("full");
+    };
+    await agent(o.dir, 1, "A");
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+  });
+
+  it("the note of a write that failed is dropped: a person saving the same is not the agent", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    await look(o);
+    const next = Buffer.from(one.toString("utf8").replace('"test.own.n": 1', '"test.own.n": 2'));
+    expect(prefOf(next)).toBe(2);
+    before.rename = (path) => {
+      if (path.includes("project.json")) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    };
+    expect(
+      await applyCalls(o.dir, [pref(2)], createOperationContext(), io, undefined, { agent: "B" }),
+    ).toMatchObject({ ok: false });
+    before = {};
+    expect((await readAgentNotes(o.dir)).map((n) => n.by)).toEqual(["agent:A"]);
+    saveOutside(o.dir, next);
+    await until("the save told", () => o.changes.length === 2);
+    expect(o.changes[1]?.by).toBeUndefined();
+  });
+
+  it("a write tried again after another save leaves the note of the try that landed only", async () => {
+    const o = await openCopy();
+    const other = withSize(o.original.toString("utf8"), 321);
+    let tries = 0;
+    before.writeFile = (path) => {
+      // another program saves once the first try's note is there
+      if (path.includes("project.json") && !path.includes(".kinetic") && ++tries === 1)
+        writeFileSync(o.file, other);
+    };
+    await agent(o.dir, 1, "A");
+    const notes = await readAgentNotes(o.dir);
+    expect(notes.map((n) => n.before)).toEqual([hashOf(Buffer.from(other))]);
+  });
+
+  /** Another process that holds the write lock and never lets go, its clock run on fast. */
+  const heldElsewhere = (dir: string) => {
+    const lock = join(dir, ".kinetic", "write.lock");
+    const token = "0123456789abcdef";
+    mkdirSync(lock);
+    writeFileSync(join(lock, `${token}.json`), JSON.stringify({ pid: process.ppid, token }));
+    return () => rmSync(lock, { recursive: true });
+  };
+
+  it("a lock another process never lets go: the look goes on with what it read", async () => {
+    const o = await openCopy();
+    const one = await agent(o.dir, 1, "A");
+    const two = Buffer.from(withSize(one.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: one, next: two }, "agent:B", {}, io);
+    heldElsewhere(o.dir);
+    let t = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      t += 1000;
+      return t;
+    });
+    try {
+      await look(o);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(reloads(o.got)[0]?.load).not.toBeNull();
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+  });
+
+  it("a component's reload doesn't wait for that lock, and the write is named after", async () => {
+    const o = await openCopy();
+    const two = Buffer.from(withSize(o.original.toString("utf8"), 444));
+    await noteAgentWrite(o.dir, { before: o.original, next: two }, "agent:B", {}, io);
+    const letGo = heldElsewhere(o.dir);
+    fw.emit(o.dir, "components/Own.tsx");
+    await ft.advance(500);
+    expect(reloads(o.got).map((p) => p.changed)).toEqual([["components/Own.tsx"]]);
+    letGo();
+    saveOutside(o.dir, two);
+    await until("the write told", () => o.changes.length === 1);
+    expect(o.changes[0]?.by).toBe("agent:B");
   });
 
   it("a look between an agent's note and its rename still names that write after", async () => {

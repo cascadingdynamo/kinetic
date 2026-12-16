@@ -21,7 +21,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { Problem, Touched } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
-import { type AgentNote, agentSteps, hashOf, readAgentNotes } from "./agent-write.js";
+import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -32,6 +32,7 @@ import {
   type WriteWatch,
   whileNoWrite,
 } from "./project-write.js";
+import { hashOf } from "./revisions.js";
 import { WaveformFiles, type WaveformSource } from "./waveform-files.js";
 import { withWriteLock } from "./write-lock.js";
 
@@ -465,7 +466,9 @@ export class ProjectSession {
   }
 
   /** Reads project.json under the writes' lock and looks at it; null when it can't be read. */
-  private readProject(): Promise<{ bytes: Buffer | null; writes: number }> {
+  private readProject(
+    changed: readonly string[],
+  ): Promise<{ bytes: Buffer | null; writes: number }> {
     return whileNoWrite(this.dir, this.io, async () => {
       const look = async () => ({
         // the load reports one that can't be read
@@ -476,11 +479,15 @@ export class ProjectSession {
       // a newest note that doesn't end at these bytes: an agent's write may be between its note and
       // its rename, or have landed since the read. Read both again between writes
       const last = this.unseen(notes).at(-1);
-      if (bytes && last && last.after !== hashOf(bytes))
+      if (bytes && last && last.after !== hashOf(bytes)) {
+        // but a component's reload has no need to wait for that write: its own reload tells it
+        if (!changed.includes("project.json") && this.known?.equals(bytes))
+          return { bytes, writes: this.writes };
         ({ bytes, notes } = await withWriteLock(this.dir, look, { io: this.io }).catch(() => ({
           bytes,
           notes,
         })));
+      }
       if (bytes) await this.observe(bytes, notes);
       return { bytes, writes: this.writes };
     });
@@ -522,7 +529,7 @@ export class ProjectSession {
       if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       // counted as project.json is read, under the writes' lock: a write that ends after it makes
       // this payload count as older, and noteWrite has already asked for the reload that reads it
-      const { bytes, writes } = await this.readProject();
+      const { bytes, writes } = await this.readProject(changed);
       const loaded = await this.load(bytes);
       const load = await buildLoadPayload(loaded);
       const waveSources = load ? await this.waves.refresh(audioFilesOf(loaded)) : undefined;
