@@ -118,10 +118,9 @@ export async function exportFile(
       accepted: [basename(given)],
       fix: `Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
-  const there = await statsOf(file);
   // a link to nothing is refused below, as a file that isn't this server's
   if (
-    !there?.isSymbolicLink() &&
+    !(await statsOf(file))?.isSymbolicLink() &&
     (await whyNotWrite(file, { dir: project, json: o.json })) !== null
   )
     return {
@@ -132,6 +131,8 @@ export async function exportFile(
       accepted: [await freeName(basename(given), join(project, basename(given)))],
       fix: `Give \`${field}\` another name.`,
     };
+  // only now: the check above takes a while, and a change made during it is the user's
+  const there = await statsOf(file);
   if (there === null) return { file, as: "new" };
   const accepted = [await freeName(given, file)];
   const made = o.made.get(file);

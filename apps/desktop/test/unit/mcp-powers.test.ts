@@ -397,6 +397,23 @@ describe("the file an export may write", () => {
     },
   );
 
+  it("sees a change to its own made while it checks which files the project uses", async () => {
+    put("a.mp4");
+    const file = join(project, "a.mp4");
+    const made = new Map([[file, lstatSync(file, { bigint: true })]]);
+    const json = {
+      get assets() {
+        put("a.mp4", "cut by you");
+        return [];
+      },
+    };
+    const { platform } = process;
+    expect(
+      await exportFile(project, "a.mp4", { outside: false, overwrite: true, made, json, platform }),
+    ).toMatchObject({ code: "export.notYours" });
+    expect(read("a.mp4")).toBe("cut by you");
+  });
+
   describe("with its second name left behind", () => {
     const EDIT = "AN EDIT, as".padEnd(VIDEO.length).slice(0, VIDEO.length);
     let file: string;
