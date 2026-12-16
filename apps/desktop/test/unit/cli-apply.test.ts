@@ -1934,6 +1934,38 @@ describe("applyCalls with a base (#248)", () => {
         expect((await readRequest(dir, "Claude", "r-1"))?.time).toBeLessThanOrEqual(Date.now());
       });
 
+      it("the ledger's real time never writes over a step that landed meanwhile", async () => {
+        userEdit((d) => {
+          titleOf(d).props.color = "#101010";
+        });
+        await step(textTo("One"), { base: await inspectId() });
+        const setColor = (color: string) =>
+          userEdit((d) => {
+            titleOf(d).props.color = color;
+          });
+        let ledgers = 0;
+        let beside: Promise<unknown> | undefined;
+        const io = {
+          writeFile: async (p: string, data: string | Uint8Array) => {
+            if (p.includes("requests") && ++ledgers === 2) {
+              setColor("#abcdef");
+              beside = step(textTo("Three"));
+              await new Promise((r) => setTimeout(r, 400));
+            }
+            writeFileSync(p, data);
+          },
+        };
+        const o = { request: "r-1", agent: "Claude" };
+        await applyCalls(dir, textTo("Two"), ctx(), io, undefined, o);
+        expect(ledgers).toBe(2);
+        expect(await beside).toMatchObject({ ok: true });
+        setColor("#101010"); // back to what the request read: only the ledger knows it changed
+        expect(await step(colorTo("#000009"))).toMatchObject({
+          refusal: { code: "conflict.changedSince" },
+        });
+        expect(colorOf()).toBe("#101010");
+      });
+
       it("a write that failed leaves the next read a new one", async () => {
         const io = {
           ...QUICK,
