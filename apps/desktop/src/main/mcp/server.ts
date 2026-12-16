@@ -50,8 +50,8 @@ const FORM = "approval";
 /** Whether a client shows forms: one that only says `elicitation: {}` does, from before there was
     another kind. The SDK holds it to the same. */
 const showsForms = (c: ClientCapabilities | undefined): boolean =>
-  c?.elicitation !== undefined &&
-  (c.elicitation.form !== undefined || c.elicitation.url === undefined);
+  // unchecked: an older client's request may say anything here
+  c?.elicitation != null && (c.elicitation.form !== undefined || c.elicitation.url === undefined);
 
 /** The answer as the SDK takes it. A form goes out with it, also to older clients, which the SDK
     asks in their own way; the tool is then called again with the answer. */
@@ -154,8 +154,6 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           },
         },
         (input: unknown, ctx) => {
-          // first of all, so that edits keep the order they came in
-          const turn = tool.access === "editing" ? edits.enter() : undefined;
           const { envelope, inputResponses } = ctx.mcpReq;
           // the SDK aborts a call by its id: it loses one whose id a later request took
           const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
@@ -170,7 +168,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const answered = state !== undefined || inputResponses !== undefined;
           const reply = { state, answer: inputResponses?.[FORM] };
           const agent = agentOfClient(client?.name);
-          const context: CallContext = {
+          const context: Omit<CallContext, "powers"> = {
             project: (given) => resolveProject(projects, given),
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
@@ -189,7 +187,6 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             form: showsForms(can as ClientCapabilities | undefined)
               ? { approvals, ...(answered ? { reply } : {}) }
               : undefined,
-            powers: (asked) => powers(agent, asked, turn),
             report: (e) => {
               const error = e instanceof Error ? e : new Error(String(e));
               void diagnostics
@@ -203,7 +200,13 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 .catch(() => {});
             },
           };
-          const call = runTool(tool, input, context);
+          // nothing is awaited before this, so edits keep the order they came in; and nothing may
+          // come between it and the call, as a place that isn't given back holds up every later edit
+          const turn = tool.access === "editing" ? edits.enter() : undefined;
+          const call = runTool(tool, input, {
+            ...context,
+            powers: (asked) => powers(agent, asked, turn),
+          });
           running.add(call);
           return call
             .finally(() => {

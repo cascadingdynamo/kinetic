@@ -76,6 +76,22 @@ describe("an older client", () => {
     expect((await server.call("echo", { text: "a" })).result?.isError).toBeUndefined();
   });
 
+  it("holds up no later edit with one whose own capabilities are malformed", async () => {
+    place.settings({ "kinetic.agents.editing": "allowed" });
+    const server = await serve({ elicitation: {} });
+    const id = await server.look();
+    const payload = { clip: "c1", path: ["props", "size"], value: 111 };
+    const calls = [{ type: "setProp", payload }];
+    for (const elicitation of [null, 5])
+      await server.request("tools/call", {
+        name: "edit",
+        arguments: { read_id: id, request_id: "bad", calls },
+        _meta: { "io.modelcontextprotocol/clientCapabilities": { elicitation } },
+      });
+    expect((await server.resize(id, 222)).result?.isError).toBeUndefined();
+    expect(place.size()).toBe(222);
+  });
+
   it("gets other edits' forms, and their answers are written, while one stays unanswered", async () => {
     const server = await serve({ elicitation: {} });
     const id = await server.look();
