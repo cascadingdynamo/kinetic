@@ -1,6 +1,6 @@
 /**
  * The safe-zone set format (design §8.2): the prototype's platform object, plus `kineticSafeZones: 1`
- * at the top of a user's file. Imports only zod, so it can move to `packages/project` unchanged.
+ * at the top of a user's file. Imports only zod.
  *
  * Objects are **strict**: a field Kinetic doesn't know is an error, not ignored. These files are
  * written by hand, and a misspelt `sometimes` or `videoArea` silently ignored would draw the wrong

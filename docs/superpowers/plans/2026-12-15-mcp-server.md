@@ -117,8 +117,8 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Interfaces:** Produces `defineTool({ name, owner, purpose, resource, access, description, input, output, hints, evals, run })`, `registerTool(tool)`, `listTools()` in a fixed order, and `toolProblems(tool): string[]`. `access` is an `AgentAccessCategory`, `"reads"`, or a function of the input (for `set_setting`).
 
-- [ ] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval task or one that doesn't load, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
-- [ ] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run. Commit `feat(desktop): add the agent tool registry`.
+- [x] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval task or one that doesn't load, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
+- [x] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run. Commit `feat(desktop): add the agent tool registry`.
 
 ### Task 6: `kinetic mcp` and the wrapper
 
@@ -266,7 +266,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Move the pure parts of `apps/desktop/src/shared/safe-zones/` to `packages/project/src/safe-zones/`, with their tests.
 
-- [ ] **Step 1:** Move it. The user's own sets stay in desktop. **Step 2:** Run the moved tests and `npm run arch`. Commit `refactor(project): move the safe-zone core`.
+- [x] **Step 1:** Move it. The user's own sets stay in desktop. **Step 2:** Run the moved tests and `npm run arch`. Commit `refactor(project): move the safe-zone core`.
 
 ### Task 15: T2, then `look`
 

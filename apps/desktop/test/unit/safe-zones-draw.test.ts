@@ -3,26 +3,19 @@
  * app, each the worst case over every phone of its viewers; the drawing in video pixels, scaled
  * with the video; and the chooser's menu model (checks, greyed-out sets with their reasons).
  */
-import { beforeEach, describe, expect, it } from "vitest";
 import {
   BUILTIN_APPS,
   BUILTIN_SETS,
   DEVICES,
   PLATFORMS,
-  VIDEO,
-} from "../../src/shared/safe-zones/builtins.js";
-import {
-  clearShape,
-  drawScale,
-  PAD,
   screensOf,
   shownSet,
   tiers,
-  viewersTiers,
   worstCase,
-  worstOverViewers,
-} from "../../src/shared/safe-zones/core.js";
-import type { ZoneSet } from "../../src/shared/safe-zones/schema.js";
+  ZONE_VIDEO,
+  type ZoneSet,
+} from "@kinetic/project";
+import { beforeEach, describe, expect, it } from "vitest";
 import { registerCommand } from "../../src/ui/commands/registry.js";
 import { runZoneCommand } from "../../src/ui/panels/preview/safe-zones.js";
 import { zoneDrawing } from "../../src/ui/panels/preview/safe-zones-draw.js";
@@ -67,115 +60,6 @@ function userSet(id: string, name: string, w: number, h: number, extra: Partial<
     ...extra,
   } as ZoneSet;
 }
-
-describe("worstOverViewers (core)", () => {
-  it("with one viewer is exactly worstCase over its phones, and its tiers are the same", () => {
-    for (const s of BUILTIN_SETS)
-      for (const opt of [true, false])
-        for (const crop of [true, false]) {
-          const shown = shownSet(s, opt);
-          const one = worstOverViewers([{ set: shown, screens: phones(s) }], VIDEO);
-          const w = worstCase(shown, phones(s), VIDEO);
-          expect(one.rects).toEqual(w.rects);
-          expect(one.crop).toEqual(w.crop);
-          expect(one.scale).toBe(w.scale);
-          const a = viewersTiers(one, VIDEO, crop);
-          const b = tiers(shown, w, phones(s), VIDEO, crop);
-          expect(a.safe.d).toBe(b.safe.d);
-          expect(a.safest.d).toBe(b.safest.d);
-        }
-  });
-
-  it("TikTok: each region is the box around both viewers' boxes, the crop the larger one", () => {
-    const and = set("tiktok");
-    const ios = set("tiktok-ios");
-    const v = worstOverViewers(
-      [
-        { set: and, screens: phones(and) },
-        { set: ios, screens: phones(ios) },
-      ],
-      VIDEO,
-    );
-    const a = worstCase(and, phones(and), VIDEO);
-    const i = worstCase(ios, phones(ios), VIDEO);
-    expect(v.crop.x).toBe(Math.max(a.crop.x, i.crop.x));
-    const ids = new Set([...and.regions, ...ios.regions].map((r) => r.id));
-    expect(v.regions.map((r) => r.id).sort()).toEqual([...ids].sort());
-    for (const r of v.rects) {
-      const parts = [a, i].flatMap((x) => x.rects.filter((p) => p.id === r.id));
-      expect(parts.length).toBeGreaterThan(0);
-      expect(r.x0).toBe(Math.min(...parts.map((p) => p.x0)));
-      expect(r.y0).toBe(Math.min(...parts.map((p) => p.y0)));
-      expect(r.x1).toBe(Math.max(...parts.map((p) => p.x1)));
-      expect(r.y1).toBe(Math.max(...parts.map((p) => p.y1)));
-    }
-    // the worst case is at least as big as either viewer's
-    for (const p of [...a.rects, ...i.rects]) {
-      const r = v.rects.find((x) => x.id === p.id);
-      expect(r && r.x0 <= p.x0 && r.y0 <= p.y0 && r.x1 >= p.x1 && r.y1 >= p.y1).toBe(true);
-    }
-  });
-
-  it("a region is optional only if it is optional in every viewer that has it", () => {
-    const base = userSet("a", "A", 1080, 1920);
-    const r = (sometimes: boolean) => ({
-      id: "x",
-      label: "X",
-      h: null,
-      v: { edge: "top" as const, near: 0, far: 50 },
-      src: "estimate" as const,
-      sometimes,
-    });
-    const one = { ...base, regions: [r(true)] };
-    const two = { ...base, regions: [r(false)] };
-    const solo = { ...base, regions: [r(true), { ...r(true), id: "y" }] };
-    const screens = phones(base);
-    expect(
-      worstOverViewers(
-        [
-          { set: one, screens },
-          { set: two, screens },
-        ],
-        VIDEO,
-      ).regions.find((g) => g.id === "x")?.sometimes,
-    ).toBe(false);
-    const v = worstOverViewers(
-      [
-        { set: one, screens },
-        { set: solo, screens },
-      ],
-      VIDEO,
-    );
-    expect(v.regions.map((g) => [g.id, g.sometimes])).toEqual([
-      ["x", true],
-      ["y", true],
-    ]);
-  });
-});
-
-describe("the margin scales with the video", () => {
-  it("drawScale is video.h / 1920, and the margin is 16 px at 1080×1920 (the prototype's)", () => {
-    expect(drawScale({ w: 1080, h: 1920 })).toBe(1);
-    expect(drawScale({ w: 2160, h: 3840 })).toBe(2);
-    expect(PAD).toBe(16);
-  });
-
-  it("on 4K the clear shape is exactly twice the 1080p one when the margin scales too", () => {
-    const s = set("reels");
-    const big = { w: 2160, h: 3840 };
-    const small = worstCase(s, phones(s), VIDEO);
-    const large = worstCase(s, phones(s), big);
-    const a = clearShape(s.regions, (id) => small.rects.find((r) => r.id === id), 0, VIDEO);
-    const b = clearShape(
-      s.regions,
-      (id) => large.rects.find((r) => r.id === id),
-      0,
-      big,
-      PAD * drawScale(big),
-    );
-    expect(b.area).toBeCloseTo(a.area * 4, 6);
-  });
-});
 
 describe("built-in apps", () => {
   it("are TikTok, Shorts and Reels, in that order, and name only sets that exist", () => {
@@ -277,7 +161,7 @@ describe("user apps", () => {
 describe("the drawing (zoneDrawing)", () => {
   const apps = zoneApps(BUILTIN_SETS, () => undefined);
   const reels = must(apps, "reels");
-  const draw = (opt: boolean, crop: boolean, video = VIDEO) =>
+  const draw = (opt: boolean, crop: boolean, video = ZONE_VIDEO) =>
     zoneDrawing(appViewers(reels, null), reels.omit, opt, crop, video);
   const subpaths = (d: string) => (d.match(/M/g) ?? []).length;
 
@@ -286,7 +170,7 @@ describe("the drawing (zoneDrawing)", () => {
     const shown = (opt: boolean) =>
       shownSet({ ...s, regions: s.regions.filter((r) => r.id !== "buttons-up") }, opt);
     const on = draw(true, true);
-    const w = worstCase(shown(true), phones(s), VIDEO);
+    const w = worstCase(shown(true), phones(s), ZONE_VIDEO);
     const always = shown(true)
       .regions.filter((r) => !r.sometimes)
       .map((r) => r.id);
@@ -305,8 +189,8 @@ describe("the drawing (zoneDrawing)", () => {
   it("Reels: Safe and Safest are core's shapes; Safest only when it differs", () => {
     const s = set("reels");
     const shown = shownSet({ ...s, regions: s.regions.filter((r) => r.id !== "buttons-up") }, true);
-    const w = worstCase(shown, phones(s), VIDEO);
-    const t = tiers(shown, w, phones(s), VIDEO, true);
+    const w = worstCase(shown, phones(s), ZONE_VIDEO);
+    const t = tiers(shown, w, phones(s), ZONE_VIDEO, true);
     const on = draw(true, true);
     expect(on.safe).toBe(t.safe.d);
     expect(on.safest).toBe(t.safest.d);
@@ -365,7 +249,7 @@ describe("the drawing (zoneDrawing)", () => {
 
   it("TikTok draws its Android and iPhone viewers as one shape", () => {
     const tiktok = must(apps, "tiktok");
-    const d = zoneDrawing(appViewers(tiktok, null), tiktok.omit, true, true, VIDEO);
+    const d = zoneDrawing(appViewers(tiktok, null), tiktok.omit, true, true, ZONE_VIDEO);
     expect(subpaths(d.veil)).toBe(7);
     expect(subpaths(d.hatch)).toBe(2);
     expect(d.crop?.x[0]).toBeCloseTo(56.2, 1);
