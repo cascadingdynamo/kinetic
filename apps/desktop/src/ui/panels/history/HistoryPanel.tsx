@@ -197,7 +197,7 @@ export function HistoryPanel() {
   const era = historyEra();
   const live = historyRows(entries, pageNames(), open);
   const held = pointerIn || keysIn ? shown.current : null;
-  const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
+  const rows = held !== null && held.era === era ? heldRows(held.rows, live, open) : live;
   const list = visibleRows(rows);
   useLayoutEffect(() => {
     shown.current = { era, rows };
@@ -206,6 +206,13 @@ export function HistoryPanel() {
   // where a row moved under the resting pointer, so it is ignored. No time window: a click right
   // after an arrival, on the row the pointer came to, is the user's.
   const entered = useRef<string | null>(null);
+  // An emptied list (another project opened) goes from under the pointer with no leave event.
+  const empty = rows.length === 0;
+  useLayoutEffect(() => {
+    if (!empty) return;
+    setPointerIn(false);
+    entered.current = null;
+  }, [empty]);
 
   const root = useRef<HTMLDivElement>(null);
   // The row with the list's one tab stop (by `rowKey`): the one the keyboard was on, else the
@@ -232,6 +239,8 @@ export function HistoryPanel() {
     const el = focused.current;
     if (!el || el.isConnected) return;
     focused.current = null;
+    // no blur comes from a row that went: the keyboard is not in the list any more
+    setKeysIn(false);
     const doc = el.ownerDocument;
     if (!doc.activeElement || doc.activeElement === doc.body) giveFocusBack(el);
   });

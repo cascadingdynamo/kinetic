@@ -171,17 +171,26 @@ export function historyKey(
  * places, as shown (name, time, a group or not), with each one's state now. A change that arrived
  * waits, a group's new step too (a row neither turns into a group nor takes the new step's name);
  * a row that went (a new change dropped an undone one) stays, as undone, so no row moves
- * under the pointer. The panel shows `live` again once the pointer and the keyboard leave.
+ * under the pointer. A group is open as the user left it (`open`, as `historyRows` takes it), even
+ * when its request has shrunk to one step or went. The panel shows `live` again once the pointer
+ * and the keyboard leave.
  */
-export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
+export function heldRows(
+  shown: readonly HistoryRow[],
+  live: readonly HistoryRow[],
+  open: ReadonlySet<number>,
+): HistoryRow[] {
   const now = new Map(live.map((r) => [r.id, r]));
   return shown.map((was) => {
     const r = now.get(was.id);
-    if (!r) return gone(was);
-    if (!was.group) return { ...was, done: r.done };
-    // its steps wait too; opened or closed by the user's click, at once
-    const steps = keepPlaces(was.group.steps, r.group?.steps ?? [{ ...r, parent: was.id }]);
-    return { ...was, done: r.done, group: { ...was.group, open: r.group?.open ?? false, steps } };
+    const row = r ? { ...was, done: r.done } : gone(was);
+    if (!was.group) return row;
+    // its steps wait too; opened or closed by the user's click or key, at once
+    const steps = keepPlaces(
+      was.group.steps,
+      r ? (r.group?.steps ?? [{ ...r, parent: was.id }]) : [],
+    );
+    return { ...row, group: { ...was.group, open: open.has(was.id), steps } };
   });
 }
 

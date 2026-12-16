@@ -100,6 +100,28 @@ async function openWithHistory(): Promise<AppHarness> {
   return a;
 }
 
+/** An agent's change, one step of `request`: kinetic apply's write path and note, as the CLI makes
+    them with --request. */
+async function agentStep(i: number, request: string): Promise<void> {
+  const r = await applyProjectBatch(
+    opened,
+    [{ type: "setProjectPref", payload: { id: `test.hist.step${i}`, value: i } }],
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      beforeWrite: (w) =>
+        noteAgentWrite(opened, { before: w.bytes, next: w.next }, "agent:Claude", {
+          label: `Step ${i}`,
+          request,
+        }),
+    },
+  );
+  expect("problem" in r ? r.problem : undefined).toBeUndefined();
+}
+
 /**
  * A test's bound here: the runner's, plus what the most project writes one test makes, one after
  * another, add in the slow-disk mode (KINETIC_SLOW_IO, which the launch checks the app takes):
@@ -300,6 +322,52 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui("document.activeElement.dataset.panelHost")).toBe("history");
   });
 
+  it("an open request stays open under the keyboard when the agent's next change drops its undone step", async () => {
+    const a = await openWithHistory();
+    for (const i of [1, 2]) {
+      await agentStep(i, "req-1");
+      await a.waitFor(`${H}.entries().length === ${i}`, { label: `step ${i}`, timeoutMs: 30_000 });
+    }
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 1`, { label: "one row for the request" });
+    await tabInto(a, LIST);
+    press(a, "Right");
+    await a.waitFor(`${ROWS}.length === 3`, { label: "the steps shown" });
+    press(a, "Down");
+    await onRow(a, 1);
+    press(a, "Enter");
+    await a.waitFor(`${DONE}.join() === "true,false"`, { label: "step 2 undone" });
+    await a.whenSettled();
+    await a.ui("window.__heldRow = document.activeElement, 0");
+    const boxes = await a.ui(ROW_BOXES);
+
+    // a change under another request drops step 2: the rows and the focus stay
+    await agentStep(3, "req-2");
+    await a.waitFor(`${DONE}.join() === "true,true"`, { label: "step 2 dropped" });
+    await a.whenSettled();
+    expect(await a.ui(`${ROWS}.length`)).toBe(3);
+    expectSamePx(await a.ui(ROW_BOXES), boxes, "rows while the keyboard is in the list");
+    expect(await a.ui("window.__heldRow === document.activeElement")).toBe(true);
+    expect(await a.ui(FOCUS)).toEqual([1, "true"]);
+    // the keys still close and open it
+    press(a, "Left");
+    await onRow(a, 0);
+    press(a, "Left");
+    await a.waitFor(`${ROWS}.length === 1`, { label: "the steps hidden" });
+    press(a, "Right");
+    await a.waitFor(`${ROWS}.length === 3`, { label: "the steps shown again" });
+    press(a, "Down");
+    await onRow(a, 1);
+
+    // the window goes to the background (a blur that names nowhere, the focus still on the row):
+    // the list is let go, and the dropped row's focus goes to the panel
+    await a.ui(
+      "document.activeElement.dispatchEvent(new FocusEvent('focusout', { bubbles: true })), 0",
+    );
+    await a.waitFor(`${ROWS}.length === 2`, { label: "the list let go" });
+    expect(await a.ui("document.activeElement.dataset.panelHost")).toBe("history");
+  });
+
   it("after a click nothing stays struck, and Space plays without undoing", async () => {
     const a = await openWithHistory();
     expect(await a.ui(set("a", 1, "you"))).toBe(true);
@@ -451,6 +519,32 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     await a.waitFor(`${H}.entries().length === 0`, { label: "the history cleared" });
     await a.whenSettled();
     expect(await a.ui(`${ROWS}.length`)).toBe(0);
+
+    // the pointer leaves where the list was: nothing is held, so new changes show
+    await pointAt(a, UNDO("you"));
+    expect(await a.ui(set("c", 2, "you"))).toBe(true);
+    expect(await a.ui(set("d", 2, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 2`, { label: "the new project's rows" });
+    expect(await a.ui(`!!document.querySelector('${LIST}[data-history-held]')`)).toBe(false);
+  });
+
+  it("a project opened while the keyboard is on a row lets the list go: the new one's changes show", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 1`, { label: "one row" });
+    await tabInto(a, LIST);
+    expect(await a.ui(`!!document.querySelector('${LIST}[data-history-held]')`)).toBe(true);
+    await a.ui(`window.kinetic.project.open(${JSON.stringify(opened)}).then(() => 0)`);
+    await a.waitFor(`${H}.entries().length === 0`, { label: "the history cleared" });
+    await a.whenSettled();
+    expect(await a.ui("document.activeElement !== document.body")).toBe(true);
+    expect(await a.ui(set("b", 2, "you"))).toBe(true);
+    expect(await a.ui(set("c", 2, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 2`, { label: "the new project's rows" });
+    expect(await a.ui(`!!document.querySelector('${LIST}[data-history-held]')`)).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -534,25 +628,8 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
 
   it("an agent's request is one row: its arrow and Right, Left show and hide its steps; a step undoes back to it (#289)", async () => {
     const a = await openWithHistory();
-    // kinetic apply's write path and note, as the CLI makes them with --request
     const step = async (i: number) => {
-      const r = await applyProjectBatch(
-        opened,
-        [{ type: "setProjectPref", payload: { id: `test.hist.step${i}`, value: i } }],
-        {},
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        {
-          beforeWrite: (w) =>
-            noteAgentWrite(opened, { before: w.bytes, next: w.next }, "agent:Claude", {
-              label: `Step ${i}`,
-              request: "req-1",
-            }),
-        },
-      );
-      expect("problem" in r ? r.problem : undefined).toBeUndefined();
+      await agentStep(i, "req-1");
       await a.waitFor(`${H}.entries().filter((e) => e.by === "agent:Claude").length === ${i}`, {
         label: `the agent's step ${i}`,
         timeoutMs: 30_000,
