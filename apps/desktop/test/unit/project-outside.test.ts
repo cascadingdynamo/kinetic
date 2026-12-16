@@ -198,13 +198,40 @@ describe("an agent's write from another process (Task 47)", () => {
     void original;
   });
 
+  it("the note's request reaches the page with the change; a malformed one is dropped", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    const next = withSize(original.toString("utf8"), 113);
+    await noteAgentWrite(
+      dir,
+      { before: original, next: Buffer.from(next) },
+      "agent:Claude",
+      { request: "r-1" },
+      io,
+    );
+    saveOutside(dir, next);
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes[0]).toMatchObject({ by: "agent:Claude", request: "r-1" });
+    const later = withSize(next, 114);
+    await noteAgentWrite(
+      dir,
+      { before: Buffer.from(next), next: Buffer.from(later) },
+      "agent:Claude",
+      { request: "../x" },
+      io,
+    );
+    saveOutside(dir, later);
+    await until("the second reload", () => reloads(got).length === 2);
+    expect(changes[1]).toMatchObject({ by: "agent:Claude" });
+    expect(changes[1]).not.toHaveProperty("request");
+  });
+
   it("a note for other bytes, or a broken note, names no agent", async () => {
     const { dir, got, changes, original } = await openCopy();
     await noteAgentWrite(
       dir,
       { before: original, next: Buffer.from("other bytes") },
       "agent:Claude",
-      undefined,
+      {},
       io,
     );
     saveOutside(dir, withSize(original.toString("utf8"), 111));

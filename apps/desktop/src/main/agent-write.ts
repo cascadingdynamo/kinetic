@@ -11,7 +11,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { CHANGE_BY } from "../shared/change-by.js";
+import { AGENT_NAME, CHANGE_BY } from "../shared/change-by.js";
 import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, LOCAL_DIR } from "./project-local.js";
 
@@ -23,6 +23,8 @@ export const MAX_LABEL = 200;
 export interface AgentWrite {
   by: `agent:${string}`;
   label?: string;
+  /** The agent's request this write belongs to (`kinetic apply --request`; same form as a name). */
+  request?: string;
 }
 
 /** A note as read: which write (`id`), from which bytes to which, by whom. */
@@ -42,7 +44,7 @@ export async function noteAgentWrite(
   dir: string,
   w: { before: Uint8Array; next: Uint8Array },
   by: `agent:${string}`,
-  label: string | undefined,
+  about: { label?: string | undefined; request?: string | undefined },
   ioPart: Partial<FileIo> = {},
 ): Promise<void> {
   const io = ioOf(ioPart);
@@ -53,7 +55,8 @@ export async function noteAgentWrite(
     before: hashOf(w.before),
     after: hashOf(w.next),
     by,
-    ...(label ? { label: label.slice(0, MAX_LABEL) } : {}),
+    ...(about.label ? { label: about.label.slice(0, MAX_LABEL) } : {}),
+    ...(about.request ? { request: about.request } : {}),
   };
   // never through a link planted in .kinetic: the note goes in the folder itself
   await writeTextAtomic(join(folder, AGENT_WRITE), `${JSON.stringify(body)}\n`, io, {
@@ -73,7 +76,7 @@ export async function readAgentNote(
     return null;
   }
   if (typeof note !== "object" || note === null) return null;
-  const { id, before, after, by, label } = note as Record<string, unknown>;
+  const { id, before, after, by, label, request } = note as Record<string, unknown>;
   if (typeof id !== "string" || typeof before !== "string" || typeof after !== "string")
     return null;
   if (typeof by !== "string" || !by.startsWith("agent:") || !CHANGE_BY.test(by)) return null;
@@ -83,6 +86,7 @@ export async function readAgentNote(
     after,
     by: by as `agent:${string}`,
     ...(typeof label === "string" && label !== "" ? { label: label.slice(0, MAX_LABEL) } : {}),
+    ...(typeof request === "string" && AGENT_NAME.test(request) ? { request } : {}),
   };
 }
 
@@ -93,5 +97,9 @@ export function agentOfChange(
   bytes: Uint8Array,
 ): AgentWrite | null {
   if (!note || note.before !== hashOf(was) || note.after !== hashOf(bytes)) return null;
-  return { by: note.by, ...(note.label ? { label: note.label } : {}) };
+  return {
+    by: note.by,
+    ...(note.label ? { label: note.label } : {}),
+    ...(note.request ? { request: note.request } : {}),
+  };
 }
