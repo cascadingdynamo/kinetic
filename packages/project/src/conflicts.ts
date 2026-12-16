@@ -373,6 +373,6 @@ export function baseUnknownRefusal(base: string, request?: string): Refusal {
 export function baseOlderRefusal(request: string): Refusal {
   return {
     code: "conflict.baseUnknown",
-    message: `This read is older than the last step of request "${cut(request, 20)}", so your write can't be checked. ${READ_AGAIN}`,
+    message: `This read may be from before the last step of request "${cut(request, 20)}", so your write can't be checked. ${READ_AGAIN}`,
   };
 }

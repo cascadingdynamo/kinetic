@@ -122,20 +122,20 @@ export const appSettings = {
   "settings.agents.editing.title": {
     text: "Agent Edits",
     slot: "label",
-    note: "Settings row label, Agents: whether an AI agent may change a project. Its choices are Allowed, Ask First and Blocked.",
+    note: "Settings row label, Agents: whether an AI agent may change a project through Kinetic's commands (Kinetic can't control what it does to files itself). Its choices are Allowed, Ask First and Blocked.",
   },
   "settings.agents.editing.description": {
-    text: "Whether agents can change projects. Ask First has the agent ask you, and stops it until you choose Allowed here.",
+    text: "Whether agents can change projects through Kinetic. Ask First stops the agent until you choose Allowed here.",
     slot: "description",
     note: "Tooltip of Agent Edits in Settings. With Ask First the agent's change is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
   },
   "settings.agents.exporting.title": {
     text: "Agent Exports",
     slot: "label",
-    note: "Settings row label, Agents: whether an AI agent may export a project as a video file. Its choices are Allowed, Ask First and Blocked.",
+    note: "Settings row label, Agents: whether an AI agent may export a project as a video file through Kinetic's commands. Its choices are Allowed, Ask First and Blocked.",
   },
   "settings.agents.exporting.description": {
-    text: "Whether agents can export videos. Ask First has the agent ask you, and stops it until you choose Allowed here.",
+    text: "Whether agents can export videos through Kinetic. Ask First stops the agent until you choose Allowed here.",
     slot: "description",
     note: "Tooltip of Agent Exports in Settings. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
   },
