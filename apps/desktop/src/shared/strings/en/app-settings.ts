@@ -139,6 +139,16 @@ export const appSettings = {
     slot: "description",
     note: "Tooltip of Agent Exports in Settings. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
   },
+  "settings.agents.outsideFiles.title": {
+    text: "Files Outside the Project",
+    slot: "label",
+    note: "Settings row label, Agents: whether an AI agent may save a file outside the project's folder through Kinetic's commands and tools, such as an exported video (Kinetic can't control what it does with files itself). Its choices are Allowed, Ask First and Blocked.",
+  },
+  "settings.agents.outsideFiles.description": {
+    text: "Whether agents can save files outside the project through Kinetic. Ask First stops them until you choose Allowed here.",
+    slot: "description",
+    note: "Tooltip of Files Outside the Project in Settings. It applies beside Agent Exports, and only to what goes through Kinetic. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
+  },
   "settings.agents.access.allowed": {
     text: "Allowed",
     slot: "label",

@@ -15,6 +15,8 @@ export const SET_SETTING = "set_setting";
 
 /** What a power checks with, right before it acts. */
 export interface Asked {
+  /** What the user was asked about, all of it allowed: the tool's category, then `also`'s. */
+  categories: readonly AgentAccessCategory[];
   /** Whether the call may still act: its end, then the user's setting as it is now. Null: it may.
       The one place that says yes, for the wrapper and for each power. */
   allowed(): Promise<Refusal | null>;
@@ -24,7 +26,7 @@ export interface Asked {
 
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
-export interface Powers extends Record<AgentAccessCategory, unknown> {
+export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFiles">, unknown> {
   /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`),
       after the edits that came before it, unless they would replace something it hasn't seen. */
   editing(
@@ -82,6 +84,8 @@ export interface Reads {
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;
+  /** Whether `file` (from the project in `dir`, or in full) lies outside it, links followed. */
+  isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
   /** Who the client says it is: a label for History, never a permission. */
@@ -109,6 +113,12 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
    * handler calls asks instead.
    */
   access: AgentAccessCategory | "reads" | ((input: z.output<I>) => AgentAccessCategory | null);
+  /** A second category, which `access` can't give: it counts when `when` says so of the input, and
+      both must allow the call then, as one answer. The first always counts. */
+  also?: {
+    category: AgentAccessCategory;
+    when(input: z.output<I>, context: Pick<ToolContext, "project" | "isOutside">): Promise<boolean>;
+  };
   /** What the agent reads to choose it. */
   description: string;
   /** Strict (`z.strictObject`), every member described. */

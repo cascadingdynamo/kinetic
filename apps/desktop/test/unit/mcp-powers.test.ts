@@ -32,6 +32,7 @@ const powers = (o: Partial<Asked> = {}) =>
     async () => host,
     seen,
   )("agent:test", {
+    categories: [],
     allowed: async () => null,
     signal: new AbortController().signal,
     ...o,

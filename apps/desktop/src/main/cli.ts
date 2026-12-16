@@ -26,7 +26,11 @@ import {
 } from "@kinetic/project";
 import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { type AccessRefusal, agentAccess } from "../shared/agent-access.js";
+import {
+  type AccessRefusal,
+  type AgentAccessCategory,
+  agentAccess,
+} from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
@@ -51,7 +55,7 @@ import { runSettings } from "./cli-settings.js";
 import { KeptHost } from "./kept-host.js";
 import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
-import { resolveProjects, setupBlock } from "./mcp/projects.js";
+import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
@@ -131,10 +135,18 @@ const refusedLine = (refusal: Refusal): string =>
 
 /** Why the user's settings don't let an agent run `command` with these options, or null when they
     do, or when no agent runs it. */
-async function accessRefusal(command: string, o: Options): Promise<AccessRefusal | null> {
-  const access = findCommand(command)?.access;
-  if (!access || (access.onlyWith && o[access.onlyWith] === undefined)) return null;
-  const answer = agentAccess(access.category, await storedUserSettings(app.getPath("userData")));
+async function accessRefusal(
+  command: string,
+  pos: Record<string, string>,
+  o: Options,
+): Promise<AccessRefusal | null> {
+  const outside = (dir: string, file: string) => isOutside(userPath(dir), userPath(file));
+  const categories: AgentAccessCategory[] = [];
+  for (const { category, onlyWith, when } of findCommand(command)?.access ?? [])
+    if ((!onlyWith || o[onlyWith] !== undefined) && (!when || (await when(pos, o, outside))))
+      categories.push(category);
+  if (categories.length === 0) return null;
+  const answer = agentAccess(categories, await storedUserSettings(app.getPath("userData")));
   return answer.access === "allowed" ? null : answer.refusal;
 }
 
@@ -662,7 +674,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
   diag.log("info", "cli command", { command: parsed.command });
   try {
     // the one place access is enforced: a command only declares it (cli-commands.ts)
-    const refusal = await accessRefusal(parsed.command, o);
+    const refusal = await accessRefusal(parsed.command, pos, o);
     if (refusal) {
       if (json) await out(refusedLine(refusal));
       else await err(formatRefusal({ ...refusal, ...NO_CALL }, 0));

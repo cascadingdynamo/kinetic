@@ -91,6 +91,14 @@ export async function resolveProject(
   return project;
 }
 
+/** Whether `file` lies outside the project folder `dir`, links followed. Not when there is no such
+    folder: nothing can come from it. */
+export async function isOutside(dir: string, file: string): Promise<boolean> {
+  const root = await leadsTo(dir, REAL);
+  const inside = root === undefined ? "" : await confine(root, file, "");
+  return typeof inside !== "string" && inside.code === "path.outside";
+}
+
 /**
  * The real path of `given` (from `root`, or in full) when it lies inside `root`, a folder from
  * `resolveProject`; else a refusal naming the argument `field`. What isn't there yet is fine: the

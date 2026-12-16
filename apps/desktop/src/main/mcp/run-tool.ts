@@ -17,7 +17,7 @@ import { type Asked, type Powers, SET_SETTING, type Tool, type ToolContext } fro
 /** What the server gives each call. */
 export interface CallContext extends Omit<ToolContext, "can"> {
   /** Asks the user's settings (`agentAccess`), read again for each call. */
-  gate(category: AgentAccessCategory): Promise<AccessAnswer>;
+  gate(categories: readonly AgentAccessCategory[]): Promise<AccessAnswer>;
   /** The powers of one call, which ask `allowed` again before they act. */
   powers(asked: Asked): Powers;
   /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
@@ -241,14 +241,19 @@ const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
     that none covers its input. Throws for anything else, so it is never taken for "no gate
     needed": another tool's function, or one that gives undefined, a promise or "reads". */
-function categoryOf(tool: Tool, input: never): AgentAccessCategory | null {
+function categoryOf(tool: Tool, input: never): keyof Powers | null {
   const { access } = tool;
   if (access === "reads") return null;
   if (typeof access === "function" && tool.name !== SET_SETTING)
     throw new Error(`${tool.name}: only ${SET_SETTING} may work its access out from the input`);
   const category = typeof access === "function" ? access(input) : access;
   if (category === null && typeof access === "function") return null;
-  if (category !== null && AGENT_ACCESS_CATEGORIES.includes(category)) return category;
+  if (
+    category !== null &&
+    category !== "outsideFiles" &&
+    AGENT_ACCESS_CATEGORIES.includes(category)
+  )
+    return category;
   throw new Error(`${tool.name}: access gave ${JSON.stringify(category)}, which is no category`);
 }
 
@@ -279,8 +284,11 @@ export async function runTool(
     const category = categoryOf(tool, input.data as never);
     let can = {};
     if (category !== null) {
+      const { also } = tool;
+      const second = also && (await also.when(input.data as never, rest));
+      const categories = second ? [category, also.category] : [category];
       const allowed = async () => {
-        const answer = await gate(category);
+        const answer = await gate(categories);
         // last: it may have ended while the settings were read
         if (signal.aborted) return STOPPED;
         return answer.access === "allowed" ? null : answer.refusal;
@@ -288,7 +296,7 @@ export async function runTool(
       const no = await allowed();
       if (no) return no === STOPPED ? stopped() : refused(no);
       // only what was allowed is ever in the handler's hands
-      can = { [category]: powers({ allowed, signal })[category] };
+      can = { [category]: powers({ categories, allowed, signal })[category] };
     }
     signal.throwIfAborted();
     started = true;

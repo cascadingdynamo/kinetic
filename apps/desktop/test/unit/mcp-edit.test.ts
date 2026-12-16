@@ -80,6 +80,7 @@ function serve(
     const turn = tool.access === "editing" ? queue.enter() : undefined;
     const answer = await runTool(tool, input, {
       project: async () => dir,
+      isOutside: async () => false,
       reads: seen.hear(input, [dir]),
       agent: "agent:Test",
       signal,

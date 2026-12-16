@@ -1718,6 +1718,7 @@ describe("settings import and export (plan Task 11)", () => {
 describe("what agents may do (Settings > Agents, #103)", () => {
   const EDITING = "kinetic.agents.editing";
   const EXPORTING = "kinetic.agents.exporting";
+  const OUTSIDE = "kinetic.agents.outsideFiles";
   // in the page, not by the pointer: this runs where the extra windows are off-screen too (no
   // layout there to aim at, and a choice with no room is a select in place of segments)
   const click = (s: Page, selector: string) =>
@@ -1771,14 +1772,14 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       const s = app.win("settings");
       await until(s, `!!document.querySelector('${row(EDITING)}')`);
       // the rows the registry makes, each a choice of three with its name and the default chosen
-      for (const id of [EDITING, EXPORTING])
-        expect(await s.ui(choices(id))).toEqual([
-          ["Allowed", true],
-          ["Ask First", false],
+      for (const id of [EDITING, EXPORTING, OUTSIDE])
+        expect(await s.ui(choices(id)), id).toEqual([
+          ["Allowed", id !== OUTSIDE],
+          ["Ask First", id === OUTSIDE],
           ["Blocked", false],
         ]);
       expect(await s.ui("document.querySelectorAll('[data-settings] [data-setting]').length")).toBe(
-        2,
+        3,
       );
       expect(await agent()).toBe("ran");
 
@@ -1788,13 +1789,16 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       expect(await agent()).toBe("agentAccess.blocked");
       await pick(s, EXPORTING, "Ask First");
       await inUse(app, EXPORTING, "ask");
+      await pick(s, OUTSIDE, "Allowed");
+      await inUse(app, OUTSIDE, "allowed");
 
-      // settings export carries both
+      // settings export carries them all
       await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
       await app.whenSettled();
       expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({
         [EDITING]: "blocked",
         [EXPORTING]: "ask",
+        [OUTSIDE]: "allowed",
       });
 
       // the row's reset brings the default back, and only there
@@ -1818,6 +1822,7 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       await click(s, "[data-confirm-ok]");
       await inUse(app, EDITING, "allowed");
       await inUse(app, EXPORTING, "allowed");
+      await inUse(app, OUTSIDE, "ask");
       expect(await agent()).toBe("ran");
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values).toEqual({});
     } finally {
@@ -1868,7 +1873,12 @@ describe("a choice whose stored value can't be used", () => {
         await until(s, `${chosen} === "allowed" && !${reset}`);
         await app.whenSettled();
         expect(values()).toEqual(
-          how === "damaged" ? { "kinetic.agents.exporting": "choose again" } : {},
+          how === "damaged"
+            ? {
+                "kinetic.agents.exporting": "choose again",
+                "kinetic.agents.outsideFiles": "choose again",
+              }
+            : {},
         );
         await app.quit();
         app = undefined;

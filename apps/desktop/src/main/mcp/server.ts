@@ -17,7 +17,7 @@ import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
 import { EditQueue } from "./edit-queue.js";
 import { powersOf } from "./powers.js";
-import { agentOfClient, resolveProject } from "./projects.js";
+import { agentOfClient, isOutside, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
@@ -135,6 +135,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const agent = agentOfClient(client?.name);
           const context: CallContext = {
             project: (given) => resolveProject(projects, given),
+            isOutside,
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
             agent,
@@ -147,8 +148,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 componentTable: (dir) => host.componentTable(dir),
               };
             },
-            gate: async (category) =>
-              agentAccess(category, await storedUserSettings(o.userDataDir)),
+            gate: async (categories) =>
+              agentAccess(categories, await storedUserSettings(o.userDataDir)),
             powers: (asked) => powers(agent, asked, turn),
             report: (e) => {
               const error = e instanceof Error ? e : new Error(String(e));

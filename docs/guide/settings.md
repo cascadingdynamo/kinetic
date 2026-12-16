@@ -165,13 +165,15 @@ const size = api.settings.get("acme.look.size");
 - **Turning off:** unregistering (or the extension being turned off) hides the setting and its section and keeps the stored value; registered again, the value is back. Main stores any `<owner>.<section>.<name>` id it is given, so values of an extension that isn't installed stay in settings.json, and export and import carry them.
 
 ## What agents may do: the Agents section
-Settings > Agents has one row per category of agent action, each Allowed, Ask First or Blocked, Allowed by default. They are ordinary user settings made from one list, so the rows, search, reset, export and import need no code of their own.
+Settings > Agents has one row per category of agent action, each Allowed, Ask First or Blocked. They are ordinary user settings made from one list, so the rows, search, reset, export and import need no code of their own.
 
-| Category | Setting | Controls |
-|---|---|---|
-| editing | Agent Edits, `kinetic.agents.editing` | `kinetic apply`, dry runs too; `kinetic settings set` and `reset` of a project setting |
-| exporting | Agent Exports, `kinetic.agents.exporting` | `kinetic export --as <name>` |
+| Category | Setting | Default | Controls |
+|---|---|---|---|
+| editing | Agent Edits, `kinetic.agents.editing` | Allowed | `kinetic apply`, dry runs too; `kinetic settings set` and `reset` of a project setting |
+| exporting | Agent Exports, `kinetic.agents.exporting` | Allowed | `kinetic export --as <name>` |
+| outsideFiles | Files Outside the Project, `kinetic.agents.outsideFiles` | Ask First | `kinetic export --as <name>` to a file outside the project folder, beside Agent Exports |
 
+- **Where two rows apply, the stricter decides.** The agent gets one refusal, which names every row that says so. A path that leaves the project by `..` or through a link is outside it. Kinetic decides this only for files it saves itself.
 - **Only agents are checked.** What you do in the app never is, nor is an export without `--as`, nor any command that only reads.
 - **Ask First shows no question in Kinetic.** The agent's command is refused and the agent is told to ask you. A yes in the chat changes nothing: do it yourself, or set the row to Allowed.
 - **It is a guard rail, not a security boundary.** An agent that can run commands on your computer can also edit project.json or settings.json directly, start Kinetic on another profile ([`KINETIC_USER_DATA`](diagnostics.md#where-the-folder-is)), or export without `--as`. The rows stop the commands in the table, which an agent is told to use; they can't hold an agent that goes around them.
@@ -180,9 +182,9 @@ Settings > Agents has one row per category of agent action, each Allowed, Ask Fi
 - **A choice that isn't saved isn't seen.** The command reads the files on disk. When Kinetic says your changes revert on restart (settings.json can't be read or written), a choice made in the window holds only there: an agent's command still follows the file, and is refused while the file can't be read.
 - **No agent command changes them:** they are `agent: "blocked"`, which `kinetic settings` refuses, and `kinetic apply` writes only project settings.
 
-In code: `apps/desktop/src/shared/agent-access.ts` holds the list, the settings made from it and the one gate, `agentAccess(category, stored)`. It is pure, so every agent path uses the same one. The CLI asks it in one place, before it starts a command that declares `access` (`runCli`, `apps/desktop/src/main/cli.ts`), so a command can't declare it and skip it. Only `kinetic settings` asks it elsewhere, in `apps/desktop/src/main/agent-settings.ts`, because the setting decides whether project.json is written; the MCP server's tool gets it from there. `apps/desktop/src/main/agent-access.ts` reads the stored settings for the CLI without changing a file (the app's own loader repairs and upgrades them). An extension can't add a category or put a setting in this section.
+In code: `apps/desktop/src/shared/agent-access.ts` holds the list, the settings made from it and the one gate, `agentAccess(categories, stored)`, which gives one answer for one category or several. It is pure, so every agent path uses the same one. The CLI asks it in one place, before it starts a command that declares `access` (`runCli`, `apps/desktop/src/main/cli.ts`), so a command can't declare it and skip it. Only `kinetic settings` asks it elsewhere, in `apps/desktop/src/main/agent-settings.ts`, because the setting decides whether project.json is written; the MCP server's tool gets it from there. `apps/desktop/src/main/agent-access.ts` reads the stored settings for the CLI without changing a file (the app's own loader repairs and upgrades them). An extension can't add a category or put a setting in this section.
 
-To add a category, with the first action that needs it: an entry in `CATEGORIES` with its strings, and `access` on the CLI command it controls (`apps/desktop/src/main/cli-commands.ts`), whose notes name the setting and the refusals; `onlyWith` names the option that says an agent runs it, when a person runs it too. `apps/desktop/test/unit/agent-access.test.ts` fails while any of it is missing, and `apps/desktop/test/unit/cli-access.test.ts` when a command isn't held to it. Never rename a category: the user's choice is stored under its setting id, so a renamed one would read as Allowed.
+To add a category, with the first action that needs it: an entry in `CATEGORIES` with its strings and its own default, and an entry in `access` of the CLI command it controls (`apps/desktop/src/main/cli-commands.ts`), whose notes name the setting and the refusals; `onlyWith` names the option that says an agent runs it, when a person runs it too, and `when` a condition on what it was given. `apps/desktop/test/unit/agent-access.test.ts` fails while any of it is missing, and `apps/desktop/test/unit/cli-access.test.ts` when a command isn't held to it. Never rename a category: the user's choice is stored under its setting id, so a renamed one would read as its default.
 
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.

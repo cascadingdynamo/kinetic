@@ -57,6 +57,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const seen = new SeenProjects();
 const context = (dir = base): CallContext => ({
   project: async () => dir,
+  isOutside: async () => false,
   reads: (of) => seen.of(of),
   agent: "agent:test",
   signal: new AbortController().signal,
