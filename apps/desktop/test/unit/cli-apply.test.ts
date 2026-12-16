@@ -664,6 +664,44 @@ describe("applyCalls with a base (#248)", () => {
     expect(size.keyframes).toContainEqual(expect.objectContaining({ frame: 50, value: 70 }));
   });
 
+  it("a stale move or trim of a clip the user moved is refused, and the batch with it", async () => {
+    const base = await inspect();
+    const moved = applyBatch(
+      JSON.parse(readFileSync(file(), "utf8")),
+      [{ type: "moveClip", payload: { clip: "title", from: 30 } }],
+      ctx(),
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    const text = `${JSON.stringify(moved.doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const stale = [
+      { type: "moveClip", payload: { clip: "title", from: 10 } },
+      { type: "moveClip", payload: { clip: "title", from: 0 } },
+      { type: "trimClip", payload: { clip: "title", edge: "end", frame: 50 } },
+    ];
+    for (const call of stale) {
+      // alone, and beside an edit that would go through by itself
+      for (const batch of [[call], [...textTo("Agent"), call]]) {
+        const r = await applyCalls(dir, batch, ctx(), {}, undefined, { base });
+        expect(r, call.type).toMatchObject({
+          ok: false,
+          refusal: {
+            code: "conflict.changedSince",
+            conflicts: [{ clip: "title", path: ["from"], now: 30 }],
+            revision: revisionOf(Buffer.from(text)),
+          },
+        });
+        expect(readFileSync(file(), "utf8")).toBe(text);
+      }
+    }
+    // an edit that leaves the clip where the user put it goes through
+    const r = await applyCalls(dir, textTo("Agent"), ctx(), {}, undefined, { base });
+    expect(r).toMatchObject({ ok: true, written: true });
+    const title = titleOf(JSON.parse(readFileSync(file(), "utf8"))) as unknown as { from: number };
+    expect(title.from).toBe(30);
+    expect(textOf()).toBe("Agent");
+  });
+
   it("a save landing before the write's locked read is seen by the check", async () => {
     const base = await inspect();
     let reads = 0;

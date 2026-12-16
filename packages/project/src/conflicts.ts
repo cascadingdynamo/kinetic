@@ -194,10 +194,21 @@ export function conflictRefusal(
   };
 }
 
+/** Whether `c` says where `clip` starts or ends: a move in time or a trim (a moveClips `by` 0
+    only changes tracks). */
+function placesClip(c: OperationCall, clip: string): boolean {
+  const p = c.payload;
+  if (!isObj(p)) return false;
+  if (c.type === "moveClip" || c.type === "trimClip") return p.clip === clip;
+  return c.type === "moveClips" && Array.isArray(p.clips) && p.clips.includes(clip) && p.by !== 0;
+}
+
 /**
  * `calls` following each whole-clip move among `changed` of a clip they name (`rebaseCalls`),
  * with those moves (`moved`: clip → frames, for the result's warning); null when a call can't
- * follow one, which counts as a conflict.
+ * follow one, which counts as a conflict. A move or trim of a moved clip never follows: it was
+ * decided from where the clip was, and following would add the two moves together (owner,
+ * 2026-12-15). Checked before rebasing, so it never meets an overlap at a place nobody asked for.
  */
 export function followMoves(
   calls: readonly OperationCall[],
@@ -206,6 +217,7 @@ export function followMoves(
   const moved = new Map(
     [...shiftsOf(changed)].filter(([clip]) => calls.some((c) => mentions(c.payload, clip))),
   );
+  if (calls.some((c) => [...moved.keys()].some((clip) => placesClip(c, clip)))) return null;
   const out = rebaseCalls(calls, moved);
   return out === null ? null : { calls: out, moved };
 }

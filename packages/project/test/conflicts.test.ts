@@ -267,27 +267,29 @@ describe("followMoves", () => {
     expect(movedBy(changedSince(base, l2, { touched: own, last: l2 }))).toBe(15);
   });
 
-  it("a planned move or trim of a moved clip is refused, never added to the move", () => {
-    // the title 60 long, so a move can follow the user's +30 without meeting "box" at 120
-    const base = run(exampleProject(), [
-      { type: "trimClip", payload: { clip: "title", edge: "end", frame: 60 } },
-    ]);
+  it("a move or trim of a moved clip never follows; a change of track only does", () => {
+    const base = exampleProject();
     const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);
     const changed = changedSince(base, now);
-    const refusalOf = (call: OperationCall) => {
-      const f = followMoves([call], changed);
-      if (!f) throw new Error("not followed");
-      return conflictRefusal(changed, touchedValues(now, run(now, f.calls)), now, REV);
-    };
-    const moved = refusalOf({ type: "moveClip", payload: { clip: "title", from: 10 } });
-    expect(moved?.code).toBe("conflict.changedSince");
-    expect(moved?.conflicts).toContainEqual({ clip: "title", path: ["from"], now: 30 });
-    const trimmed = refusalOf({
-      type: "trimClip",
-      payload: { clip: "title", edge: "end", frame: 50 },
-    });
-    expect(trimmed?.code).toBe("conflict.changedSince");
-    expect(trimmed?.conflicts?.[0]).toMatchObject({ clip: "title", path: ["duration"] });
+    const follow = (type: string, payload: OperationCall["payload"]) =>
+      followMoves([key20, { type, payload }], changed);
+    expect(follow("moveClip", { clip: "title", from: 10 })).toBeNull();
+    // the start it read: following would land on the user's place and say nothing changed
+    expect(follow("moveClip", { clip: "title", from: 0 })).toBeNull();
+    expect(follow("moveClips", { clips: ["title"], by: 10 })).toBeNull();
+    expect(follow("trimClip", { clip: "title", edge: "end", frame: 50 })).toBeNull();
+    expect(follow("moveClips", { clips: ["title"], by: 0, tracks: 1 })).not.toBeNull();
+    // another clip's move has nothing to do with it
+    expect(follow("moveClip", { clip: "box", from: 130 })).not.toBeNull();
+  });
+
+  it("any other planned change of a moved clip's start or length is refused", () => {
+    const base = exampleProject();
+    const now = run(base, [{ type: "moveClip", payload: { clip: "title", from: 30 } }]);
+    const changed = changedSince(base, now);
+    const r = conflictRefusal(changed, [{ clip: "title", path: ["duration"] }], now, REV);
+    expect(r?.code).toBe("conflict.changedSince");
+    expect(r?.conflicts?.[0]).toMatchObject({ clip: "title", path: ["duration"] });
   });
 
   it("a call that can't follow is null; moves of clips the calls don't name aren't listed", () => {

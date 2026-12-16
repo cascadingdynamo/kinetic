@@ -508,8 +508,13 @@ async function checkBase(
   const changed = changedSince(was, now.doc, own);
   const followed = followMoves(calls, changed);
   if (followed === null) {
-    // a call that can't follow a move of a clip it names writes over that move
-    const moved = [...shiftsOf(changed).keys()].map((clip) => ({ clip, path: ["from"] }));
+    // a call that can't follow a move of a clip it names writes over that move: name those clips
+    const moved = [...shiftsOf(changed).keys()]
+      .filter((clip) => {
+        const ofClip = changed.filter((t) => "clip" in t && t.clip === clip);
+        return followMoves(calls, ofClip) === null;
+      })
+      .map((clip) => ({ clip, path: ["from"] }));
     const refusal = conflictRefusal(changed, moved, now.doc, revision);
     if (refusal) return { refusal };
   }
