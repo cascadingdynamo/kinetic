@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Smoke-tests the Mac disk image on a Mac, before release-mac.yml adds it to a release: copies
+# Kinetic.app out of it as a user does, checks its version, signature and licence files, then
+# starts it and exports with it (smoke.sh). Never touches /Applications or the user's profile.
+#
+# Usage: scripts/package/smoke-mac.sh <folder with one Kinetic-<version>-mac-arm64.dmg>
+set -euo pipefail
+
+fail() {
+  echo "smoke FAIL (Mac): $1" >&2
+  exit 1
+}
+
+shopt -s nullglob
+images=("$1"/Kinetic-*-mac-arm64.dmg)
+[ "${#images[@]}" -eq 1 ] || fail "expected one Kinetic-*-mac-arm64.dmg in $1, found ${#images[@]}"
+want="${images[0]##*/Kinetic-}"
+want="${want%-mac-arm64.dmg}"
+
+work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kinetic-smoke-mac.XXXXXX")"
+mounted=""
+cleanup() {
+  [ -z "$mounted" ] || hdiutil detach -quiet -force "$work/image" || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+mkdir "$work/image"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/image" "${images[0]}"
+mounted=1
+app="$work/Kinetic.app"
+ditto "$work/image/Kinetic.app" "$app"
+hdiutil detach -quiet "$work/image"
+mounted=""
+
+version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+[ "$version" = "$want" ] || fail "the app's version is \"$version\", expected \"$want\""
+# A broken signature makes macOS call a downloaded app damaged, with no way to open it.
+codesign --verify --deep --strict "$app" || fail "the app's signature is broken"
+for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.html; do
+  [ -s "$app/Contents/Resources/$f" ] || fail "no $f in the app"
+done
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+bash "$repo/scripts/package/smoke.sh" --sandbox true -- "$app/Contents/MacOS/Kinetic"

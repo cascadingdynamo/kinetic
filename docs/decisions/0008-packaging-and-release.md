@@ -42,3 +42,19 @@ Until now a release was only a tag and a changelog; using Kinetic meant cloning 
 - **One release queue, only for gated runs.** GitHub keeps one pending run per concurrency group, and a newer one cancels it. Every completed CI run on a branch named `main` starts a release run, including red runs and fork pull requests from a branch named `main`, and those skip the gate. So the group is keyed on the gate: runs that pass share `release-workflow_run-gate`, every other run gets a group of its own (`github.run_id`), and an outsider can't cancel a pending release. Two green runs can still queue behind a running release; the newer one replaces the older, and the newer one is main's tip, the one the tip check would release anyway.
 - `workflow_run` matches the workflow by name: renaming `CI` in `ci.yml` would stop releases silently, so the workflow test pins the name.
 - `workflow_run` always runs the `release.yml` from the default branch, so a change to the release workflow takes effect only once it is on `main`.
+
+## Addendum (2026-12-16): the Mac app, added after publishing
+**Decision: every release also gets `Kinetic-<version>-mac-arm64.dmg`, built and added by its own workflow (`release-mac.yml`) once the release is public.** This replaces "no macOS" above. Apple silicon only, and signed only ad hoc: no Apple Developer ID and no notarization, the owner's choice for now as its only user. macOS blocks the downloaded app until the user allows it; the guide says how.
+
+**Why after publishing.** GitHub has few Macs (a job waited an hour and was then dropped). A Mac job inside `release.yml` would either hold back the Windows and Linux files, or, after `publish`, keep the run and so the release queue busy, and the next release waiting.
+
+**How.**
+- `release.yml`'s last job, `start-mac`, starts `release-mac.yml` with the release's tag. It may fail without failing the release (`continue-on-error`), and holds `actions: write` and nothing else.
+- The `build` job checks out the tag, so it builds the released commit, and `build-mac.sh` leaves out the release's own tag and any newer one, so the version rule works out the same version again. `--release` is now also accepted in this workflow, only on `main`.
+- "Nobody can download a file that hasn't been installed and started" still holds: the same job copies the app out of the disk image, starts it and renders a project, and only then can the `upload` job run. The build job's token is read-only; only `upload`, which runs nothing it built, can write.
+- "Nothing is attached after publishing" now has this one exception. `upload-mac.sh` sends one file under the Mac file's own name, so it can replace only an earlier Mac file. `release.yml` still never uploads to a published release.
+- If the Mac job is dropped, the workflow is started again by hand with the tag. Without a tag it is a dry run.
+
+**Rejected.** *Triggering on `workflow_run` of Release:* it carries no version, and a Release run can end without releasing, so the workflow would have to guess which release it belongs to. *Triggering on `release: published`:* GitHub starts no workflow for a release published with the workflow's own token. `workflow_dispatch` is GitHub's stated exception to that rule.
+
+**Limits.** Release immutability has to stay off: a published release could not get the file. GitHub starts a workflow by hand only once it is on `main`, so the first dry run is possible only after merging.

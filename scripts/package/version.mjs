@@ -1,5 +1,6 @@
 // The one place that chooses a package's version (docs/VERSIONING.md "Build versions"):
-// - a release (the release workflow's `package` job) is the plain computed next version, X.Y.Z;
+// - a release (the release workflow's `package` job, and the Mac workflow for the release it
+//   adds a file to) is the plain computed next version, X.Y.Z;
 // - every other build is <next>-<N>, N a plain integer: the GitHub run number in the dry run,
 //   0 for a local `npm run package`.
 // "next" is what `npm run version:next` prints (scripts/next-version.sh), so it is greater than
@@ -86,20 +87,24 @@ export function buildVersion({ kind, next, latest, run, given }) {
 }
 
 /**
- * Why this environment is not the release workflow's `package` job (CI passed on main, then
- * .github/workflows/release.yml ran on workflow_run), or null when it is. Anyone can set these variables, so this
- * only stops an accidental `--release`, the way the commit hooks guard versioning.
+ * Why this environment is not a job that builds a release, or null when it is: the release
+ * workflow's `package` job (CI passed on main, then .github/workflows/release.yml ran on
+ * workflow_run), or release-mac.yml, started for a published release (workflow_dispatch). Anyone
+ * can set these variables, so this only stops an accidental `--release`, the way the commit hooks
+ * guard versioning.
  */
 export function releaseJobProblem(env) {
   const missing = [];
   if (env.GITHUB_ACTIONS !== "true") missing.push("GITHUB_ACTIONS is not true");
-  // The release workflow runs when CI completes on main (workflow_run), never on the push itself.
-  if (env.GITHUB_EVENT_NAME !== "workflow_run") {
-    missing.push("GITHUB_EVENT_NAME is not workflow_run");
-  }
-  if (env.GITHUB_REF !== "refs/heads/main") missing.push("GITHUB_REF is not refs/heads/main");
   // GITHUB_WORKFLOW_REF is <owner>/<repo>/<workflow path>@<ref>.
-  if (!/^[^/]+\/[^/]+\/\.github\/workflows\/release\.yml@/.test(env.GITHUB_WORKFLOW_REF ?? "")) {
+  const workflow = /^[^/]+\/[^/]+\/\.github\/workflows\/(release|release-mac)\.yml@/.exec(
+    env.GITHUB_WORKFLOW_REF ?? "",
+  )?.[1];
+  // The release workflow runs when CI completes on main (workflow_run), never on the push itself.
+  const event = workflow === "release-mac" ? "workflow_dispatch" : "workflow_run";
+  if (env.GITHUB_EVENT_NAME !== event) missing.push(`GITHUB_EVENT_NAME is not ${event}`);
+  if (env.GITHUB_REF !== "refs/heads/main") missing.push("GITHUB_REF is not refs/heads/main");
+  if (!workflow) {
     missing.push("GITHUB_WORKFLOW_REF does not name .github/workflows/release.yml");
   }
   if (missing.length === 0) return null;

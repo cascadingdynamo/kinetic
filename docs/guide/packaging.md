@@ -1,10 +1,11 @@
 # Installing Kinetic, and how packages are made
 
-Every Kinetic release comes for Windows and Linux (64-bit Intel or AMD only). Get the files from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases): open the newest release and look under **Assets**.
+Every Kinetic release comes for Windows and Linux (64-bit Intel or AMD only) and for Macs with Apple silicon. Get the files from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases): open the newest release and look under **Assets**.
 
 | Your computer | Download | |
 |---|---|---|
 | Windows | `Kinetic-<version>-windows-x64-setup.exe` | [Windows](#windows) |
+| Mac with Apple silicon (M1 or later) | `Kinetic-<version>-mac-arm64.dmg` | [macOS](#macos) |
 | Ubuntu-based Linux (Ubuntu, Linux Mint, Pop!_OS...) | `kinetic_<version>_amd64.deb` | [Ubuntu-based](#ubuntu-based) |
 | Arch-based and other Linux (Manjaro, EndeavourOS, Fedora, a Steam Deck...) | `Kinetic-<version>-linux-x64.AppImage` | [Arch-based and other distros](#arch-based-and-other-distros) |
 
@@ -14,14 +15,26 @@ Every package carries Kinetic's licence (`LICENSE`, GPL-3.0-or-later) and `THIRD
 | Package | Folder |
 |---|---|
 | Windows installer | the install folder, next to `Kinetic.exe` (by default `%LOCALAPPDATA%\Programs\Kinetic`) |
+| Mac app | Kinetic.app/Contents/Resources (a file loose in `Contents` would break the signature) |
 | `.deb` | /opt/Kinetic |
 | AppImage | its top level, next to `AppRun` (`./Kinetic-<version>-linux-x64.AppImage --appimage-extract LICENSE` copies one out into `squashfs-root`) |
 
 Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux, `~/Library/Application Support/Kinetic` on macOS), so they stay when you update or reinstall.
 
 ## macOS
-<!-- docs-check: ignore-next-line -->
-No release carries a Mac app yet: build it on your Mac. `npm ci`, then `npm run package` builds `Kinetic.app` for the Mac's own chip (Apple silicon or Intel) into the mac-arm64 folder of `apps/desktop/release/out/` (mac on Intel), and a disk image beside it, `Kinetic-<version>-mac-arm64.dmg`. Drag `Kinetic.app` into Applications. It is signed only ad hoc (no Apple Developer ID), so it opens on the Mac that built it; copied to another Mac, macOS refuses it until it is signed and notarized. Its licence files are in Kinetic.app/Contents/Resources: a file loose in `Contents` would break the signature.
+The Mac app is for Macs with Apple silicon (M1 or later). There is no file for Intel Macs; on one, [build it yourself](#build-the-packages-yourself).
+
+1. Download `Kinetic-<version>-mac-arm64.dmg` and double-click it.
+2. Drag **Kinetic** onto the **Applications** folder next to it. Then eject the disk image.
+3. Open Kinetic from Applications. macOS blocks it the first time: Kinetic isn't signed with an Apple certificate or checked by Apple ("notarized"), so macOS can't tell who made it. Close the message with **Done**, not **Move to Trash**.
+4. Choose **Apple menu > System Settings**, click **Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour after you tried to open the app.
+5. Confirm, and enter your login password if asked. From then on Kinetic opens like any other app.
+
+Apple's own pages: [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac) and [Safely open apps on your Mac](https://support.apple.com/102445).
+
+To update, quit Kinetic, download the newer file and do the same again, replacing the old app; macOS may ask again, as it can't tell that both come from the same maker. To remove Kinetic, drag it from Applications to the Trash.
+
+**No Mac file on the newest release?** It is added some time after the release comes out, and GitHub sometimes has no Mac free to build it. [Add the Mac file again](#the-mac-file) says what to do then.
 
 ## Windows
 1. Double-click `Kinetic-<version>-windows-x64-setup.exe`. If Edge or Chrome first says the file "isn't commonly downloaded", open the download's **...** menu and choose **Keep** (Edge may hide it under **Show more**).
@@ -82,9 +95,9 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 
 ## Build the packages yourself
 <!-- docs-check: ignore-next-line -->
-`npm run package` builds all three files into `apps/desktop/release/out/`. It first deletes the previous build's packages, `latest*.yml` files and unpacked folders there (nothing else), so an old version never sits next to the new one. It clears only the platforms it builds: `-- --linux` (or a run without wine, which skips Windows) keeps an earlier Windows installer, and `-- --win` keeps the Linux packages. It also clears electron-builder's `builder-debug.yml` log. A kept file may be an older version, which `verify.mjs` then reports. Add `-- --linux` or `-- --win` to build only one platform. On a Mac it builds the Mac app only ([macOS](#macos)); `-- --mac` anywhere else stops with an error, as the app is signed and packed with macOS's own tools. The Mac app is not version-checked by `verify.mjs`, which knows only the release packages.
+`npm run package` builds all three files into `apps/desktop/release/out/`. It first deletes the previous build's packages, `latest*.yml` files and unpacked folders there (nothing else), so an old version never sits next to the new one. It clears only the platforms it builds: `-- --linux` (or a run without wine, which skips Windows) keeps an earlier Windows installer, and `-- --win` keeps the Linux packages. It also clears electron-builder's `builder-debug.yml` log. A kept file may be an older version, which `verify.mjs` then reports. Add `-- --linux` or `-- --win` to build only one platform. On a Mac it builds the Mac app only, for the Mac's own chip (Apple silicon or Intel): `Kinetic.app` in the mac-arm64 folder there (mac on Intel) and the disk image beside it. An app you built yourself opens without the block above. `-- --mac` anywhere else stops with an error, as the app is signed and packed with macOS's own tools. `verify.mjs` knows only the Windows and Linux packages; `bash scripts/package/smoke-mac.sh apps/desktop/release/out` checks the Apple silicon one.
 
-**Versions** follow [the build-version rule](../VERSIONING.md#build-versions): a package you build is `<next>-<N>`, where `<next>` is what `npm run version:next` prints and `N` a plain number. Locally `N` is 0, so with v0.5.0 the latest tag and a `feat` commit since, `npm run package` makes `Kinetic-0.6.0-0-linux-x64.AppImage`. `-- --run 7` picks another number; `-- --version 0.6.0-7` is checked against the rule, never just taken. Give one of the two, not both (they would both choose the number). Only the release workflow passes `--release` for the plain `0.6.0`; anywhere else (outside its `package` job, which runs after CI passes on `main`) `--release` stops with an error. After building, `npm run package` checks the new files' versions and fails if one doesn't fit.
+**Versions** follow [the build-version rule](../VERSIONING.md#build-versions): a package you build is `<next>-<N>`, where `<next>` is what `npm run version:next` prints and `N` a plain number. Locally `N` is 0, so with v0.5.0 the latest tag and a `feat` commit since, `npm run package` makes `Kinetic-0.6.0-0-linux-x64.AppImage`. `-- --run 7` picks another number; `-- --version 0.6.0-7` is checked against the rule, never just taken. Give one of the two, not both (they would both choose the number). Only the release workflow's `package` job (which runs after CI passes on `main`) and the [Mac workflow](#the-mac-file) pass `--release` for the plain `0.6.0`; anywhere else `--release` stops with an error. After building, `npm run package` checks the new files' versions and fails if one doesn't fit.
 
 - Windows packages build on Linux too, but electron-builder needs `wine` on PATH to make the uninstaller. Without wine, a plain `npm run package` skips the Windows build with a one-line note and still builds Linux; `-- --win` stops with an error instead of building nothing.
 - Windows wants four numbers in a file version, each at most 65535 (a larger one stops the Windows build), so for `0.6.0-42` the Windows build stamps `0.6.0.42` into `Kinetic.exe` and the installer's file version (a release gets `0.6.0.0`); the full `0.6.0-42` stays in the file names, the installer's product version, the uninstall entry and the app. The `.deb` states `0.6.0~42`: Debian's `~` sorts before the release, so installing the release `0.6.0` over a build counts as an upgrade.
@@ -94,7 +107,7 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 - One app id, so taskbars show the Kinetic icon: `apps/desktop/src/main/app-identity.ts` sets the Windows AppUserModelID to the installer's `appId` (a pinned shortcut and the running window share one button) and the Linux app id (the Wayland app_id and X11 WM_CLASS): `kinetic` in a packaged build, `kinetic-dev` in an unpackaged run (the dev launcher, `npm run desktop:dev`, the tests). Each id is also the file name of its `.desktop` entry (kinetic.desktop, the dev launcher's kinetic-dev.desktop), which says the same `StartupWMClass`: KDE's Wayland title bar finds a window's icon only through the entry of that file name, and a dev run never takes over an installed package's entry.
 - `node scripts/package/verify.mjs apps/desktop/release/out --kind build` checks the output (`--kind release` in the release job): every package's file name and the `version:` in `latest*.yml` fit the build-version rule and agree, every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, the Linux packages' `.desktop` entry carries the app id (`StartupWMClass=kinetic`) and icon, the `.deb` control file says `Version: X.Y.Z~N` for build `X.Y.Z-N` (`X.Y.Z` for a release) and `License: GPL-3.0-or-later`, every package (and the `win-unpacked` / `linux-unpacked` folders) has the four licence files next to the executable, no test files, TypeScript build cache (`.tsbuildinfo`) or test-run claim on dist (`.in-use-<pid>.json`, written by an integration run; see the [parallel work guide](parallel-work.md)) slipped in, and the packaged UI bundle is not React's development build (it holds none of React's dev-only text).
 - The licence files: `LICENSE` and `THIRD_PARTY_NOTICES.md` from the repo root go in through electron-builder's `extraFiles`, so they land next to the executable, beside the two licence files that Electron brings.
-- `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens and opens Settings in its own window (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4. If the package ships a language besides English (its smoke line lists `languages`), it starts the package again for each of them, with a profile set to it and `KINETIC_SMOKE_KEYS` naming up to 5 of the file's keys that have plain text (any keys, so a file of differences only, like en-GB, is checked too), and compares the line's `texts` (what the window shows for those keys) with the repo's file: the language file was read from inside the package. After the export, even a passing one, it prints the last lines of each launch's output. When a step fails it prints those too, plus every crash report and the end of every session log the app wrote into that run's fresh profiles. It needs `jq`, and `xvfb-run` or a running desktop session.
+- `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens and opens Settings in its own window (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4. If the package ships a language besides English (its smoke line lists `languages`), it starts the package again for each of them, with a profile set to it and `KINETIC_SMOKE_KEYS` naming up to 5 of the file's keys that have plain text (any keys, so a file of differences only, like en-GB, is checked too), and compares the line's `texts` (what the window shows for those keys) with the repo's file: the language file was read from inside the package. After the export, even a passing one, it prints the last lines of each launch's output. When a step fails it prints those too, plus every crash report and the end of every session log the app wrote into that run's fresh profiles. It needs `jq`, and `xvfb-run` or a running desktop session. On a Mac, `scripts/package/smoke-mac.sh` runs it.
 - `npm run package:icons` re-renders `apps/desktop/assets/icon.png` from `apps/desktop/assets/icon.svg`.
 
 ## How a release is made
@@ -104,10 +117,22 @@ A merge into `main` releases automatically (`.github/workflows/release.yml`), bu
 2. **Package:** one Ubuntu machine first leaves out the same unpublished tags the draft did (`scripts/package/release-tags.sh`, shared by both jobs; it stops if GitHub's release list can't be read, or if more than 5 tags in a row have no published release), then builds all three files (with wine for Windows) as a release (plain version, checked against `npm run version:next`), runs `scripts/package/verify.mjs --kind release`, and uploads them to the draft (`.github/actions/build-packages/`). This is the only job that builds a release.
 3. **Smoke test:** on fresh Ubuntu 22.04 and 24.04 machines it installs the `.deb`, starts it, renders a project, and does the same with the AppImage (`.github/actions/smoke-packages/`, which runs `scripts/package/smoke.sh`). It also checks the sandbox: on for the `.deb` everywhere, on for the AppImage on 22.04, off on 24.04. On a Windows machine it installs the Windows installer silently for the current user and starts it (`.github/actions/smoke-windows/`, which runs `scripts/package/smoke-windows.ps1`): the sandbox on, and Settings opened in its own window. Every start, on both systems, must open Settings' window and see it drawn (`settingsWindow` in the smoke line).
 4. **Publish:** only when every check passes does the draft become a public release. GitHub creates the tag now.
+5. **Mac file:** the release starts a second workflow, which adds the Mac app ([below](#the-mac-file)). The release is done by then and doesn't wait for it.
 
 If anything fails, the draft stays unpublished and no tag exists. Fix the problem and merge again: the same version is worked out again, and the old draft is replaced.
 
 **Dry run:** to test the build on GitHub without releasing anything, open the repo's **Actions** tab, pick **Release** and click **Run workflow**. Only the `package-dry-run`, `smoke-dry-run` and `smoke-windows-dry-run` jobs run. They build and verify the files, keep them for 3 days as a download named `kinetic-packages`, and smoke-test the `.deb` and AppImage on both Ubuntu versions, 22.04 and 24.04, exactly as a release does: `smoke-dry-run` uses the same smoke action as the release's `smoke` job, on the packages from the download. The Windows installer is smoke-tested on Windows too (`smoke-windows-dry-run`), as a release's is. Its packages are builds numbered by the run: the 42nd run with `0.6.0` next makes `Kinetic-0.6.0-42-windows-x64-setup.exe`. It uses Actions minutes, so run it only when the packaging itself changed.
+
+### The Mac file
+GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app has a workflow of its own (`.github/workflows/release-mac.yml`, **Release Mac app**), and the release neither waits for it nor fails with it.
+
+1. **Build** (`scripts/package/build-mac.sh`), on an Apple silicon Mac: it checks out the release's tag and builds the disk image with exactly that version.
+2. **Smoke test** (`scripts/package/smoke-mac.sh`), on the same Mac: it copies the app out of the disk image, checks its version, signature and licence files, starts it, opens Settings and renders a project, as on Linux.
+3. **Upload** (`scripts/package/upload-mac.sh`), only if that passed: it adds the one file to the published release. It can't replace any other file, only an earlier Mac file of the same version.
+
+**Add the Mac file again:** if a release has no Mac file, open the **Actions** tab, pick **Release Mac app**, click **Run workflow**, keep the branch `main` and type the release's tag, such as `v1.2.3`. Or run `gh workflow run release-mac.yml -f tag=v1.2.3`. This works only for releases that already contain these scripts (the ones made after v0.34.0).
+
+**Dry run:** the same with the tag left empty. It builds a numbered build from the branch you pick, smoke-tests it and keeps it for 3 days as a download named `kinetic-mac`. It never touches a release.
 
 Why the release works this way: [decision 0008](../decisions/0008-packaging-and-release.md).
 

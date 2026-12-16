@@ -207,6 +207,19 @@ describe("npm run package arguments", () => {
     }
     expect(packageArgs(["--release"], releaseJob)).toEqual({ kind: "release" });
   });
+  it("takes --release in the Mac workflow, which is only ever started (workflow_dispatch)", () => {
+    const macJob = {
+      ...releaseJob,
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release-mac.yml@refs/heads/main",
+    };
+    expect(packageArgs(["--release"], macJob)).toEqual({ kind: "release" });
+    for (const wrong of [{ GITHUB_EVENT_NAME: "workflow_run" }, { GITHUB_REF: "refs/heads/x" }]) {
+      expect(() => packageArgs(["--release"], { ...macJob, ...wrong })).toThrow(
+        new RegExp(Object.keys(wrong)[0] ?? ""),
+      );
+    }
+  });
   it("a build needs no release-job environment", () => {
     expect(packageArgs(["--run", "3"], releaseJob)).toEqual({
       kind: "build",
