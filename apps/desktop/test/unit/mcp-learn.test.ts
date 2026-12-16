@@ -237,6 +237,9 @@ describe("what Kinetic says", () => {
     expect(rules).toMatch(/lock is the user's: ask them before/);
     expect(rules).not.toMatch(/unlock it first/);
     expect(rules).toMatch(/A key's id only has to differ from every other key's/);
+    // addClip takes a modifier's id, so nothing may say that it can't
+    expect(rules).toMatch(/new clip[^.]* isn't refused the id of a modifier or a key/);
+    expect(rules).not.toMatch(/share their ids/);
   });
 
   it("lists every easing name", async () => {
