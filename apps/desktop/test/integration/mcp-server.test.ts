@@ -9,6 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
 
+const SIGNALS = [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+  ["SIGHUP", 129],
+] as const;
+
 let place: Place;
 beforeEach(() => {
   place = new Place();
@@ -33,6 +39,7 @@ describe("kinetic mcp", () => {
       "end_late",
       "export",
       "find",
+      "windows",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({
       inputSchema: {
@@ -149,7 +156,45 @@ describe("kinetic mcp", () => {
     expect(existsSync(join(place.base, "a.mp4"))).toBe(false);
   });
 
-  it("stops an export when the input closes, and leaves no file", async () => {
+  it("opens one render window for calls made together", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const frames = Array.from({ length: 12 }, (_, at_frame) => server.call("draw", { at_frame }));
+    for (const drawn of await Promise.all(frames))
+      expect(drawn.result, textOf(drawn)).toMatchObject({ structuredContent: { clip_errors: 0 } });
+    const { result } = await server.call("windows");
+    expect(result).toMatchObject({ structuredContent: { open: 1 } });
+  });
+
+  it("says why it ends when a message is too long for it", async () => {
+    const server = await place.serve();
+    await server.hello();
+    server.send({ id: 99, method: "tools/call", params: { text: "x".repeat(11 * 1024 * 1024) } });
+    expect((await server.closed)[0]).toBe(1);
+    expect(server.stderr).toMatch(/mcp: the server ended: .*maximum size/);
+  });
+
+  it("gives an answer that is on its way whole before it ends", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const text = "x".repeat(4_000_000);
+    server.child.stdout?.pause();
+    server.send({ id: 98, method: "tools/call", params: { name: "echo", arguments: { text } } });
+    const late = { name: "end_late", arguments: { never: false } };
+    server.send({ id: 99, method: "tools/call", params: late });
+    await server.until(() => server.stderr.includes("call under way"));
+    server.child.stdin?.end();
+    await server.until(() => server.stderr.includes("call stopped"));
+    server.child.stdout?.resume();
+    expect((await server.closed)[0]).toBe(0);
+    const said = server.lines().find((m) => m.id === 98)?.result?.structuredContent;
+    expect((said as { text: string } | undefined)?.text.length).toBe(text.length);
+  });
+
+  it.each([
+    ["", false],
+    [", also one whose id a later call took", true],
+  ])("stops an export when the input closes%s, and leaves no file", async (_, again) => {
     const json = JSON.parse(readFileSync(join(place.project, "project.json"), "utf8"));
     json.settings.durationFrames = 3000;
     json.tracks[0].clips[0].duration = 3000;
@@ -162,6 +207,11 @@ describe("kinetic mcp", () => {
       params: { name: "export", arguments: { out_file: "a.mp4" } },
     });
     await server.until(() => server.stderr.includes("export under way"));
+    if (again) {
+      const params = { name: "echo", arguments: { text: "a" } };
+      server.send({ id: 99, method: "tools/call", params });
+      await server.until(() => server.lines().some((m) => m.id === 99));
+    }
     expect(await server.end()).toBe(0);
     expect(server.stderr).toContain("export ended: AbortError");
     expect(existsSync(join(place.project, "a.mp4.partial"))).toBe(false);
@@ -171,16 +221,14 @@ describe("kinetic mcp", () => {
   it("lets what is under way end whole, for the input's end and for a signal", async () => {
     const ways: [string, (s: Peer) => unknown, number][] = [
       ["input", (s) => s.child.stdin?.end(), 0],
-      // Windows has no SIGTERM: the process is ended at once
-      ...(process.platform === "win32"
-        ? []
-        : [
-            ["SIGTERM", (s: Peer) => s.child.kill("SIGTERM"), 143] as [
-              string,
-              (s: Peer) => unknown,
-              number,
-            ],
-          ]),
+      // Windows has no such signals: the process is ended at once
+      ...(process.platform === "win32" ? [] : SIGNALS).map(
+        ([sig, code]): [string, (s: Peer) => unknown, number] => [
+          sig,
+          (s) => s.child.kill(sig),
+          code,
+        ],
+      ),
     ];
     for (const [name, stop, code] of ways) {
       const server = await place.serve();
@@ -276,6 +324,31 @@ describe("the go-between", () => {
     }
     expect(await server.end(), server.stderr).toBe(7);
     expect(server.out.equals(Buffer.concat(parts))).toBe(true);
+  });
+
+  it("lets Kinetic end by itself when the client stops reading", async () => {
+    const server = between(`${AS_APP}
+      process.stdout.on("error", () => {});
+      input.once("data", () => process.stdout.write("x".repeat(3_000_000)));
+      input.on("end", () => app.exit(7));
+    `);
+    server.child.stdout?.destroy();
+    server.child.stdin?.write("go");
+    expect(await server.end(), server.stderr).toBe(7);
+    expect(server.stderr).not.toContain("EPIPE");
+  });
+
+  it("passes on what Kinetic wrote last to a client that reads slowly", async () => {
+    const server = between(`${AS_APP}
+      process.stderr.write("pid " + process.pid + ".");
+      process.stdout.write("x".repeat(150_000), () => app.exit(7));
+    `);
+    server.child.stdout?.pause();
+    const pid = await server.until(() => Number(/pid (\d+)\./.exec(server.stderr)?.[1]));
+    await processesGone([pid], 10_000);
+    server.child.stdout?.resume();
+    expect(await server.end(), server.stderr).toBe(7);
+    expect(server.out.length).toBe(150_000);
   });
 
   it("ends when Kinetic is killed, and Kinetic when it is", async () => {

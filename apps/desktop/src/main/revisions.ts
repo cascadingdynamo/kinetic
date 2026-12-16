@@ -8,10 +8,10 @@
  * must be plain folders, a revision file that is a link reads as none, and a write replaces a
  * link at the name instead of following it.
  */
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { type FileIo, ioOf, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
+import { revisionOf } from "./revision-of.js";
 
 export const REVISIONS_DIR = "revisions";
 /** How many revisions are kept; older ones are pruned (a write based on one is refused). */
@@ -21,10 +21,7 @@ export const KEPT_REVISIONS = 32;
 export const REVISION = /^[0-9a-f]{16}$/;
 const FILE = /^([0-9a-f]{16})\.json$/;
 
-/** The revision of project.json's bytes. */
-export function revisionOf(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-}
+export { revisionOf };
 
 /** Keeps `bytes` as a revision of `<dir>/project.json` and returns it (rejects when it can't). */
 export async function keepRevision(

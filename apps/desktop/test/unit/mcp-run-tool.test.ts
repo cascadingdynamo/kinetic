@@ -5,7 +5,7 @@ import { baseUnknownRefusal, type Refusal } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { type CallContext, fixFor, refusalText, runTool } from "../../src/main/mcp/run-tool.js";
-import { defineTool, type Tool, type ToolContext } from "../../src/main/mcp/tool.js";
+import { type Asked, defineTool, type Tool, type ToolContext } from "../../src/main/mcp/tool.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 
 const edit = defineTool({
@@ -52,7 +52,7 @@ const context = (o: Partial<CallContext> = {}): CallContext => ({
   signal: new AbortController().signal,
   renderer: () => Promise.reject(new Error("none here")),
   gate: allowed,
-  powers: { editing: vi.fn(), exporting: vi.fn() },
+  powers: () => ({ editing: vi.fn(), exporting: vi.fn() }),
   report: () => {},
   ...o,
 });
@@ -78,11 +78,11 @@ describe("bad arguments", () => {
     ["missing", {}, '"read_id" is missing', "read_id"],
     ["missing", undefined, '"read_id" is missing', "read_id"],
     ["unknown", { ...OK, reed: 1 }, 'no argument "reed"', "reed"],
-    ["wrongType", { read_id: 5 }, '"read_id" must be of type string, not a number', "read_id"],
+    ["wrongType", { read_id: 5 }, '"read_id" must be text, not a number', "read_id"],
     ["wrongType", { ...OK, calls: [{ type: null }] }, "not null", "calls.0.type"],
     ["unknown", { ...OK, calls: [{ type: "a", x: 1 }] }, 'in "calls.0"', "calls.0.x"],
     ["badValue", { ...OK, kind: "clap" }, '"kind"', "kind"],
-    ["wrongType", "rd_1", "The input must be of type object, not a string", undefined],
+    ["wrongType", "rd_1", "The input must be an object, not text", undefined],
   ])("%s: %j is refused, with the argument and an example", async (code, input, cause, field) => {
     const run = vi.fn();
     const text = await refusedText({ ...edit, run } as Tool, input);
@@ -93,6 +93,23 @@ describe("bad arguments", () => {
     expect(text).toContain('Example: {"read_id":"rd_1"}');
     expect(text).not.toMatch(/Input validation error|Invalid input: /);
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("says in words what a number, a list and a choice must be", async () => {
+    const said = async (schema: z.ZodType, value: unknown) =>
+      refusedText({ ...edit, input: z.strictObject({ v: schema }) } as Tool, { v: value });
+    expect(await said(z.int(), 1.5)).toContain('"v" must be a whole number, not 1.5.');
+    expect(await said(z.int(), "a")).toContain('"v" must be a number, not text.');
+    expect(await said(z.number(), null)).toContain('"v" must be a number, not null.');
+    expect(await said(z.boolean(), [])).toContain('"v" must be true or false, not a list.');
+    expect(await said(z.array(z.string()), {})).toContain('"v" must be a list, not an object.');
+    const choice = z.union([z.literal("start"), z.int().min(0), z.array(z.string())]);
+    const text = await said(choice, {});
+    expect(text).toContain("Refused (arguments.badValue)");
+    expect(text).toMatch(/"v" must be one of these: "start", a number, or a list\./);
+    // only one of them could have been meant
+    expect(await said(choice, -1)).toContain("to be >=0");
+    expect(await said(z.enum(["clip", "track"]), "clap")).toContain('"clip"');
   });
 
   it("names every fault at once, and what there is", async () => {
@@ -116,14 +133,17 @@ describe("access", () => {
 
   /** What the handler was given to act with. */
   const handed = async (tool: Tool, o?: Partial<CallContext>) => {
-    let can: ToolContext["can"] | undefined;
+    let given: ToolContext | undefined;
     const run = async (_: unknown, c: ToolContext) => {
-      can = c.can;
-      expect(Object.keys(c)).not.toContain("powers");
+      given = c;
       return { applied: 1 };
     };
     await runTool({ ...tool, run } as Tool, OK, context(o));
-    return can && Object.keys(can);
+    // out here: runTool would turn a failed check inside the handler into a refusal
+    const own = ["agent", "can", "project", "renderer", "signal"];
+    expect(Object.keys(given ?? {}).sort()).toEqual(own);
+    expect(given?.signal.aborted, "ends with the call").toBe(true);
+    return given && Object.keys(given.can);
   };
 
   it("hands a tool its own category's power and no other", async () => {
@@ -137,6 +157,68 @@ describe("access", () => {
   it("hands over nothing when no category covers the input", async () => {
     const none = { ...edit, name: "set_setting", access: () => null } as Tool;
     expect(await handed(none)).toEqual([]);
+  });
+
+  /** Runs `edit` with a handler that gets hold of what its power asks. */
+  const asking = async (
+    o: Partial<CallContext>,
+    run: (asked: Asked) => unknown = () => ({ applied: 1 }),
+  ) => {
+    let asked: Asked | undefined;
+    const powers: CallContext["powers"] = (a) => {
+      asked = a;
+      return { editing: vi.fn(), exporting: vi.fn() };
+    };
+    const tool = { ...edit, run: async () => run(asked as Asked) } as Tool;
+    const answer = await runTool(tool, OK, context({ ...o, powers }));
+    return { answer, asked: asked as Asked };
+  };
+
+  it("has a power ask the user's setting again, as it is by then", async () => {
+    let level = "allowed";
+    const gate = async () => agentAccess("editing", stored(level));
+    const before: unknown[] = [];
+    const { answer } = await asking({ gate }, async (asked) => {
+      before.push(await asked.allowed());
+      level = "blocked";
+      return asked.allowed();
+    });
+    expect(before).toEqual([null]);
+    expect(answer.content[0]?.text).toContain("agentAccess.blocked");
+  });
+
+  it("gives no power past the call's end, or once it is stopped", async () => {
+    const { asked } = await asking({});
+    expect(asked.signal.aborted).toBe(true);
+    expect(await asked.allowed()).toMatchObject({ code: "call.stopped" });
+
+    const stop = new AbortController();
+    const aborted: boolean[] = [];
+    const { answer } = await asking({ signal: stop.signal }, (during) => {
+      aborted.push(during.signal.aborted);
+      stop.abort();
+      aborted.push(during.signal.aborted);
+      return during.allowed();
+    });
+    expect(aborted).toEqual([false, true]);
+    expect(answer.content[0]?.text).toMatch(/call\.stopped[\s\S]*may have been changed/);
+  });
+
+  it("isn't allowed by an answer that comes after the call's end", async () => {
+    let late: (() => void) | undefined;
+    let first = true;
+    const gate: CallContext["gate"] = async () => {
+      if (!first) await new Promise<void>((resolve) => (late = resolve));
+      first = false;
+      return { access: "allowed" };
+    };
+    let answer: Promise<Refusal | null> | undefined;
+    await asking({ gate }, (asked) => {
+      answer = asked.allowed();
+      return { applied: 1 };
+    });
+    late?.();
+    expect(await answer).toMatchObject({ code: "call.stopped" });
   });
 
   it.each([
@@ -330,6 +412,14 @@ describe("refusals shared with the command line", () => {
         if (name !== undefined) expect(args).toContain(name);
       const argument = /^Argument: (.+)$/m.exec(text)?.[1];
       if (argument !== undefined) expect(args).toContain(argument);
+    }
+  });
+
+  it("say of a setting only what Kinetic's tools do", () => {
+    for (const code of ["setting.blocked", "setting.askFirst"]) {
+      const fix = fixFor(code, setSetting) as string;
+      expect(fix).toMatch(/Kinetic's tools/);
+      expect(fix).not.toMatch(/only (the user|they)/i);
     }
   });
 

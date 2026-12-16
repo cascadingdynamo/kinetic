@@ -176,15 +176,24 @@ module.exports = {
       name: "agent-tools-change-nothing-themselves",
       comment:
         "An agent tool reaches what writes or exports a project only through `context.can`, which " +
-        "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). server.ts makes " +
-        "those functions and tool.ts takes their types.",
+        "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). So the tools and " +
+        "the files they share import only what is listed here: add what reads or works something " +
+        "out, never a file that also writes. powers.ts holds those functions, projects.ts the " +
+        "paths, server.ts starts it all. Types can do nothing.",
       severity: "error",
       from: {
         path: "^apps/desktop/src/main/mcp/",
-        pathNot: "^apps/desktop/src/main/mcp/(server|tool)\\.ts$",
+        pathNot: "^apps/desktop/src/main/mcp/(server|powers|projects)\\.ts$",
       },
       to: {
-        path: "^apps/desktop/src/main/(cli-apply|project-write|render-host|atomic-file|code-files)\\.ts$",
+        pathNot: [
+          "^apps/desktop/src/main/mcp/(?!(server|powers|projects)\\.ts$)",
+          "^apps/desktop/src/main/(project-folder|revision-of)\\.ts$",
+          "^apps/desktop/src/shared/",
+          "^packages/(engine|project)/src/index\\.ts$",
+          "(^|/)node_modules/zod/",
+        ],
+        dependencyTypesNot: ["type-only"],
       },
     },
     {

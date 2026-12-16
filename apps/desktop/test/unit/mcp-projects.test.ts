@@ -1,7 +1,15 @@
 /** Which folders the MCP server's tools reach, who the client is, and the setup block (`--config`). */
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/main/cli-commands.js";
 import {
@@ -52,6 +60,8 @@ describe("the folders in the command", () => {
 
   it("must be there", async () => {
     await expect(resolveProjects([one, join(base, "gone")])).rejects.toThrow(join(base, "gone"));
+    writeFileSync(join(base, "file"), "");
+    await expect(resolveProjects([one, join(base, "file")])).rejects.toThrow(join(base, "file"));
   });
 });
 
@@ -89,7 +99,43 @@ describe("resolveProject", () => {
     ];
     for (const given of others)
       expect(await resolveProject([one], given), given).toMatchObject(UNREACHABLE);
+    // right from here, but the client's folder is another (from another drive it is a full path)
+    const fromHere = relative(process.cwd(), one);
+    if (!isAbsolute(fromHere))
+      expect(await resolveProject([one], fromHere)).toMatchObject(UNREACHABLE);
   });
+
+  it("takes a Windows path however its slashes and drive are written", async () => {
+    const { win32 } = await import("node:path");
+    const win = {
+      path: win32,
+      realpath: async (p: string) => win32.normalize(p).replace(/^c:/, "C:"),
+    };
+    const own = "C:\\films\\one";
+    for (const given of ["C:/films/one", "c:/films/one", "C:\\films\\two\\..\\one"])
+      expect(await resolveProject([own], given, win), given).toBe(own);
+  });
+
+  it.each([".kinetic", "project.json"])(
+    "refuses a project whose %s leads out of it",
+    async (name) => {
+      const target = join(outside, name);
+      if (name === ".kinetic") mkdirSync(target);
+      else if (process.platform === "win32")
+        return; // a file link needs a right there
+      else writeFileSync(target, "{}");
+      link(target, join(one, name));
+      const refused = { code: "project.linksOut", message: expect.stringContaining(name) };
+      expect(await resolveProject([one])).toMatchObject(refused);
+      expect(await resolveProject([one], one)).toMatchObject(refused);
+      rmSync(join(one, name));
+      // inside it, a link is the user's own business
+      if (name === ".kinetic") mkdirSync(join(one, "kept"));
+      else writeFileSync(join(one, "kept"), "{}");
+      link(join(one, "kept"), join(one, name));
+      expect(await resolveProject([one])).toBe(one);
+    },
+  );
 
   it("refuses a project whose folder now leads elsewhere", async () => {
     renameSync(one, join(base, "moved"));
@@ -139,6 +185,21 @@ describe("confine", () => {
       UNREACHABLE,
     );
     expect(asked.filter((p) => !p.startsWith("C:"))).toEqual([]);
+  });
+
+  it("says what is wrong with a path that only looks inside", async () => {
+    writeFileSync(join(one, "project.json"), "{}");
+    const said = async (path: string) => {
+      const r = await at(path);
+      return typeof r === "string" ? r : `${r.code}: ${r.message}`;
+    };
+    expect(await said(join("project.json", "a.mp4"))).toMatch(/^path\.unusable: .*not a folder/);
+    expect(await said(`${"n".repeat(300)}.mp4`)).toMatch(/^path\.unusable: .*too long/);
+    if (process.platform !== "win32") {
+      symlinkSync(join(one, "round"), join(one, "round"));
+      expect(await said(join("round", "a.mp4"))).toMatch(/^path\.outside: .*link/);
+    }
+    expect(await said("a\0b")).toMatch(/^path\.outside: /);
   });
 
   it("refuses everything once the project's own folder is gone or leads elsewhere", async () => {

@@ -12,13 +12,14 @@ import {
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
 import { MAX_REFUSAL } from "./budgets.js";
-import { type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
+import { type Asked, type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
 
 /** What the server gives each call. */
 export interface CallContext extends Omit<ToolContext, "can"> {
   /** Asks the user's settings (`agentAccess`), read again for each call. */
   gate(category: AgentAccessCategory): Promise<AccessAnswer>;
-  powers: Powers;
+  /** The powers of one call, which ask `allowed` again before they act. */
+  powers(asked: Asked): Powers;
   /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
   report(error: unknown): void;
 }
@@ -36,7 +37,8 @@ const MAX_LISTED = 20;
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
-const ASK_IN_SETTINGS = "Ask the user: only they change it, in Kinetic's Settings.";
+const ASK_IN_SETTINGS =
+  "Kinetic's tools don't change it unasked: ask the user to do it in Kinetic's Settings.";
 const REPAIR = "Ask the user to start Kinetic, which repairs its own files. Then try again.";
 const SEE_PROBLEMS =
   "Find what is wrong in project.json and fix it, or ask the user. Then try again.";
@@ -57,7 +59,8 @@ const FIXES: Readonly<Record<string, string>> = {
   "agentAccess.unreadable":
     "Try again in a moment. If it stays so, ask the user to open Kinetic and set it again in Settings > Agents.",
   "setting.unknown": "Use one of the ids listed, or call list_settings to see every one.",
-  "setting.blocked": "Leave it alone. Only the user reads and changes it, in Kinetic.",
+  "setting.blocked":
+    "Leave it alone: the user blocked it, so Kinetic's tools neither read nor change it.",
   "setting.askFirst": ASK_IN_SETTINGS,
   "setting.badValue": "Give a value that fits what is accepted.",
   "setting.needsProject": "Ask the user which project: this setting is kept per project.",
@@ -160,6 +163,44 @@ const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
     raw,
   );
 
+const TYPES: Readonly<Record<string, string>> = {
+  string: "text",
+  int: "a whole number",
+  number: "a number",
+  boolean: "true or false",
+  array: "a list",
+  object: "an object",
+  record: "an object",
+};
+const typeOf = (value: unknown) =>
+  value === null
+    ? "null"
+    : typeof value === "number" && !Number.isInteger(value)
+      ? String(value)
+      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? typeof value);
+
+/** What the value should have been, in words: "a whole number", "\"start\"". */
+function wanted(issue: z.core.$ZodIssue): string {
+  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? issue.expected;
+  if (issue.code === "invalid_value")
+    return issue.values
+      .slice(0, MAX_LISTED)
+      .map((v) => JSON.stringify(v))
+      .join(", ");
+  return issue.message;
+}
+
+/** The same for each way a union could have been met. */
+function ways(errors: readonly z.core.$ZodIssue[][]): string {
+  const all = errors.flatMap(([issue]) => {
+    if (!issue) return [];
+    const at = issue.path.map(String).join(".");
+    return [at ? `an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
+  });
+  const last = all.pop() ?? "";
+  return all.length > 0 ? `${all.join(", ")}, or ${last}` : last;
+}
+
 /** Why the input isn't one the tool takes: every fault in the message, the first one's code. */
 function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
   const faults = error.issues.map((issue): Refusal => {
@@ -178,13 +219,15 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
     if (value === undefined)
       return { code: "arguments.missing", message: `${quoted(at)} is missing.`, ...field };
     if (issue.code === "invalid_type") {
-      const got = value === null ? "null" : Array.isArray(value) ? "a list" : `a ${typeof value}`;
-      const message = `${at ? quoted(at) : "The input"} must be of type ${issue.expected}, not ${got}.`;
+      const message = `${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
       return { code: "arguments.wrongType", message, ...field };
     }
+    const union = issue.code === "invalid_union" && issue.errors.length > 0;
     return {
       code: "arguments.badValue",
-      message: `${quoted(at)}: ${issue.message}.`,
+      message: union
+        ? `${quoted(at)} must be one of these: ${ways(issue.errors)}.`
+        : `${quoted(at)}: ${issue.message}.`,
       ...field,
       ...(issue.code === "invalid_value" ? { accepted: issue.values } : {}),
     };
@@ -195,6 +238,7 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
   return { ...first, message: `${shown.join(" ")}${more > 0 ? ` And ${more} more.` : ""}` };
 }
 
+const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
 const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
@@ -222,23 +266,41 @@ export async function runTool(
   });
   const { gate, powers, report, ...rest } = context;
   let started = false;
+  const changed = () =>
+    started && !tool.hints.readOnly
+      ? "Something may have been changed: read the project again before you go on."
+      : "Nothing was changed.";
+  const stopped = () => refused({ ...STOPPED, fix: changed() });
+  // its powers end with the call, whoever still holds them
+  const end = new AbortController();
+  const signal = AbortSignal.any([context.signal, end.signal]);
   try {
     const raw = rawInput ?? {};
     const input = tool.input.safeParse(raw);
     if (!input.success)
       return refused({ ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX });
     const category = categoryOf(tool, input.data as never);
+    let can = {};
     if (category !== null) {
-      const answer = await gate(category);
-      if (answer.access !== "allowed") return refused(answer.refusal);
+      const allowed = async () => {
+        const answer = await gate(category);
+        // last: it may have ended while the settings were read
+        if (signal.aborted) return STOPPED;
+        return answer.access === "allowed" ? null : answer.refusal;
+      };
+      const no = await allowed();
+      if (no) return no === STOPPED ? stopped() : refused(no);
+      // only what was allowed is ever in the handler's hands
+      can = { [category]: powers({ allowed, signal })[category] };
     }
-    // only what was allowed is ever in the handler's hands
-    const can = Object.freeze(category === null ? {} : { [category]: powers[category] });
-    // cancelled while the gate read the settings
-    context.signal.throwIfAborted();
+    signal.throwIfAborted();
     started = true;
-    const result = await tool.run(input.data as never, { ...rest, can });
-    if (isRefusal(result)) return refused(result);
+    const result = await tool.run(input.data as never, {
+      ...rest,
+      signal,
+      can: Object.freeze(can),
+    });
+    if (isRefusal(result)) return result.code === STOPPED.code ? stopped() : refused(result);
     const output = tool.output.safeParse(result);
     if (!output.success) throw output.error;
     return {
@@ -246,17 +308,14 @@ export async function runTool(
       structuredContent: output.data,
     };
   } catch (error) {
-    const changed =
-      started && !tool.hints.readOnly
-        ? "Something may have been changed: read the project again before you go on."
-        : "Nothing was changed.";
-    if (context.signal.aborted)
-      return refused({ code: "call.stopped", message: "The call was stopped.", fix: changed });
+    if (context.signal.aborted) return stopped();
     report(error);
     return refused({
       code: "tool.failed",
       message: `An error inside Kinetic stopped "${tool.name}"; its details are in Kinetic's diagnostics.`,
-      fix: `${changed} If the same call fails again, tell the user.`,
+      fix: `${changed()} If the same call fails again, tell the user.`,
     } satisfies AccessRefusal);
+  } finally {
+    end.abort();
   }
 }

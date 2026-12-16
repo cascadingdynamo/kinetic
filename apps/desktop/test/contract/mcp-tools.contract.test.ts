@@ -47,7 +47,7 @@ const context = (dir = base): CallContext => ({
     componentTable: () => null,
   }),
   gate: async () => ({ access: "allowed" }),
-  powers: { editing: () => Promise.reject(), exporting: () => Promise.reject() },
+  powers: () => ({ editing: () => Promise.reject(), exporting: () => Promise.reject() }),
   report: (e) => {
     throw e;
   },

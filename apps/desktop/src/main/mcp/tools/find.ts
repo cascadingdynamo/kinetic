@@ -3,7 +3,6 @@
  * whole and which read it continues: what an agent has seen is counted from that, never from the
  * text of the answer.
  */
-import { randomBytes } from "node:crypto";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
@@ -20,7 +19,7 @@ import {
 import { z } from "zod";
 import type { ComponentInfo } from "../../../worker/describe-components.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { revisionOf } from "../../revisions.js";
+import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut, ITEM_KINDS, type Item, type ItemKind, itemsOf, resolveItem } from "../items.js";
 import { type Page, pagesOf } from "../pages.js";
@@ -315,8 +314,8 @@ function keep(
   const { settings, tracks, assets } = project;
   const { width, height, fps, background, durationFrames } = settings;
   const length = projectLength(project);
-  const id = randomBytes(4).toString("hex");
-  const readId = () => `rd_${revisionOf(bytes)}_${randomBytes(4).toString("hex")}`;
+  const id = crypto.randomUUID().slice(0, 8);
+  const readId = () => `rd_${revisionOf(bytes)}_${crypto.randomUUID().slice(0, 8)}`;
   const notes = [
     ...(components === null
       ? [

@@ -5,6 +5,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createOperationContext } from "@kinetic/project";
+import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { registerTool } from "../../src/main/mcp/registry.js";
 import { defineTool, type ToolContext } from "../../src/main/mcp/tool.js";
@@ -126,12 +127,27 @@ registerTool(
       const { dir } = await project(context);
       console.error("call under way");
       await new Promise((resolve) => context.signal.addEventListener("abort", resolve));
+      console.error("call stopped");
       if (never) await new Promise(() => {});
       // what a write under way does: it goes on for a while, then ends whole
       for (let step = 0; step < 200; step++) await writeFile(join(dir, "ended"), `step ${step}`);
       await writeFile(join(dir, "ended"), "whole");
       return {};
     },
+  }),
+);
+
+registerTool(
+  defineTool({
+    ...common,
+    ...READS,
+    name: "windows",
+    purpose: "Count them",
+    resource: "this process's windows",
+    input: empty,
+    output: z.strictObject({ open: z.int() }),
+    example: {},
+    run: async () => ({ open: BrowserWindow.getAllWindows().length }),
   }),
 );
 
