@@ -179,7 +179,7 @@ async function draw(
         code: "frame-unfinished",
         message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
         at_frame: next,
-        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw faster.`,
+        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
       };
       return { errors, next, unfinished };
     }

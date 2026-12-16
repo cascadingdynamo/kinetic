@@ -145,6 +145,15 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
   });
 });
 
+it("no description sends an agent to a tool that isn't there", () => {
+  const names = listTools().map((t) => t.name);
+  for (const { name, description } of listTools())
+    for (const [, named] of description.matchAll(
+      /\b(?:call|use|with) (find|learn|edit|check|look|export|list_settings|set_setting)\b/gi,
+    ))
+      expect(names, name).toContain(named);
+});
+
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
     mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
 const OF_THE_SERVER =

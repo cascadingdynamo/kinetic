@@ -365,7 +365,7 @@ describe("in the time a call has", () => {
         code: "frame-unfinished",
         at_frame: 2,
         message: expect.stringMatching(/other clips weren't drawn/),
-        fix: expect.stringMatching(/from_frame 2/),
+        fix: expect.stringMatching(/from_frame 2\b.*draw or load faster/),
       },
     ]);
   });
