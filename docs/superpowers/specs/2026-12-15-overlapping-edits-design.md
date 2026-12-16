@@ -106,7 +106,7 @@ New `packages/project/src/conflicts.ts`:
   the agent wrote earlier still counts).
 - `conflictRefusal(changed, planned, now)`: null when `planned` (the batch's touched values, from
   the planned write on `now`) does not overlap `changed`; else a `Refusal` with code
-  `conflict.changedSince`, `field` the first value's path, and two new optional members of the
+  `conflict.changedSince` (no `field`: a changed value is not a payload member), and two new optional members of the
   shared shape: `conflicts: { clip?, path, now }[]` (every overlapping value with its current
   value) and `revision` (the current revision, to pass as the next base after reading).
 - A whole-clip move since the base is followed, not refused (open question 3): the batch's calls
