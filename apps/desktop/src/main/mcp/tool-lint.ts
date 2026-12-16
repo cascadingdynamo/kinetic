@@ -33,6 +33,9 @@ interface Node {
   allOf?: Node[];
 }
 
+/** An example longer than this would crowd out the refusal it is shown in. */
+const MAX_EXAMPLE = 1500;
+
 const isNode = (n: Node | boolean | undefined): n is Node => typeof n === "object";
 const hasType = (n: Node, ...types: string[]) =>
   [n.type ?? []].flat().some((t) => types.includes(t));
@@ -207,6 +210,10 @@ export function lintTool(tool: Tool): string[] {
   const skip = (path: string) => tool.name === "edit" && path === "calls[].payload";
   const input = published(tool.input);
   out.push(...(typeof input === "string" ? [`input ${input}`] : inputProblems(input, skip)));
+  if (typeof input !== "string" && !tool.input.safeParse(tool.example).success)
+    out.push("example is not an input it takes: give one that its own input schema accepts");
+  else if ((JSON.stringify(tool.example) ?? "").length > MAX_EXAMPLE)
+    out.push(`example is too long: at most ${MAX_EXAMPLE} characters as JSON`);
   const output = published(tool.output);
   out.push(...(typeof output === "string" ? [`output ${output}`] : outputProblems(output)));
   return out.map((problem) => `Tool "${tool.name}": ${problem}`);

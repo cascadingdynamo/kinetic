@@ -173,6 +173,21 @@ module.exports = {
       to: { pathNot: ["(^|/)node_modules/react/", "(^|/)node_modules/@types/react/"] },
     },
     {
+      name: "agent-tools-change-nothing-themselves",
+      comment:
+        "An agent tool reaches what writes or exports a project only through `context.can`, which " +
+        "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). server.ts makes " +
+        "those functions and tool.ts takes their types.",
+      severity: "error",
+      from: {
+        path: "^apps/desktop/src/main/mcp/",
+        pathNot: "^apps/desktop/src/main/mcp/(server|tool)\\.ts$",
+      },
+      to: {
+        path: "^apps/desktop/src/main/(cli-apply|project-write|render-host|atomic-file|code-files)\\.ts$",
+      },
+    },
+    {
       name: "no-unresolvable",
       comment:
         "Unresolvable imports include deep imports like @kinetic/engine/src/x (blocked by package exports).",

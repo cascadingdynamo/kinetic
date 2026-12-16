@@ -1,0 +1,263 @@
+/**
+ * `kinetic mcp` over a real process, from its own setup block (mcp-peer.ts). On Windows every test
+ * goes through the go-between; the tests of the go-between itself run it everywhere. With the app
+ * open: app-mcp.test.ts.
+ */
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { processesGone } from "./electron-harness.js";
+import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
+
+let place: Place;
+beforeEach(() => {
+  place = new Place();
+});
+afterEach(() => place.remove());
+
+describe("kinetic mcp", () => {
+  it("starts from its setup block and lists the same tools to new and old clients", async () => {
+    const old = await place.serve();
+    const hello = await old.hello("2024-10-07");
+    expect(hello.result).toMatchObject({
+      protocolVersion: "2024-10-07",
+      serverInfo: { name: "kinetic" },
+      capabilities: { tools: { listChanged: false } },
+    });
+    const listed = (await old.request("tools/list")).result?.tools ?? [];
+    expect(listed.map((t) => t.name)).toEqual([
+      "boom",
+      "draw",
+      "echo",
+      "edit",
+      "end_late",
+      "export",
+    ]);
+    expect(listed.find((t) => t.name === "echo")).toMatchObject({
+      inputSchema: {
+        type: "object",
+        properties: { text: { type: "string", description: "Any text." } },
+        required: ["text"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    });
+
+    const current = await place.serve();
+    const _meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "Néw/Client", version: "1" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const tools = (await current.request("tools/list", { _meta })).result?.tools;
+    expect(tools).toEqual(listed);
+    const echo = { name: "echo", arguments: { text: "a" }, _meta };
+    expect((await current.request("tools/call", echo)).result).toMatchObject({
+      structuredContent: { text: "a", agent: "agent:New-Client" },
+    });
+    expect(await old.end()).toBe(0);
+    expect(await current.end()).toBe(0);
+  });
+
+  it("refuses bad arguments in Kinetic's words, and hides an error's text", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const bad = await server.call("echo", { text: 5 });
+    expect(bad.result?.isError).toBe(true);
+    expect(textOf(bad)).toMatch(
+      /^Refused \(arguments\.wrongType\)[\s\S]*Example: \{"text":"hello"\}/,
+    );
+    const boom = await server.call("boom");
+    expect(boom.result?.isError).toBe(true);
+    expect(textOf(boom)).toContain("tool.failed");
+    expect(textOf(boom)).not.toContain("boom in a tool");
+    expect((await server.call("echo", { text: "still here" })).result).toMatchObject({
+      structuredContent: { text: "still here", agent: "agent:test client" },
+    });
+  });
+
+  it("writes only protocol to standard output, whatever prints, also when a draw fails", async () => {
+    const badge = join(place.project, "components", "Badge.ts");
+    const code = readFileSync(badge, "utf8").replace(
+      "ctx.fillStyle",
+      `console.log("from a component"); if (time.frame === 5) throw new Error("no draw");
+    ctx.fillStyle`,
+    );
+    writeFileSync(badge, code);
+    const server = await place.serve();
+    await server.hello();
+    const good = await server.call("draw", { at_frame: 0 });
+    expect(good.result, textOf(good)).toMatchObject({ structuredContent: { clip_errors: 0 } });
+    const failed = await server.call("draw", { at_frame: 5 });
+    expect(failed.result, textOf(failed)).toMatchObject({ structuredContent: { clip_errors: 1 } });
+    expect(await server.end()).toBe(0);
+    // `lines` throws on anything that isn't JSON; every one is an answer
+    expect(server.lines().map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(server.stderr).toContain("console.log from a tool");
+    expect(server.stderr).toContain("written to standard output by a tool");
+  });
+
+  it("follows the user's settings, read again at each call", async () => {
+    const server = await place.serve();
+    await server.hello();
+    expect((await server.call("edit", { size: 111 })).result?.isError).toBeUndefined();
+    expect(place.size()).toBe(111);
+    const values = { "kinetic.agents.editing": "blocked", "kinetic.agents.exporting": "ask" };
+    writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
+    expect(textOf(await server.call("edit", { size: 222 }))).toContain("agentAccess.blocked");
+    expect(textOf(await server.call("export", { out_file: "a.mp4" }))).toContain("agentAccess.ask");
+    expect(place.size()).toBe(111);
+    expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
+  });
+
+  it("exports only inside the project", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const outside = await server.call("export", { out_file: "../a.mp4" });
+    expect(textOf(outside)).toContain("path.outside");
+    const inside = await server.call("export", { out_file: "a.mp4" });
+    expect(inside.result?.isError, textOf(inside)).toBeUndefined();
+    expect(existsSync(join(place.project, "a.mp4"))).toBe(true);
+    expect(existsSync(join(place.base, "a.mp4"))).toBe(false);
+  });
+
+  it("stops an export when the input closes, and leaves no file", async () => {
+    const json = JSON.parse(readFileSync(join(place.project, "project.json"), "utf8"));
+    json.settings.durationFrames = 3000;
+    json.tracks[0].clips[0].duration = 3000;
+    writeFileSync(join(place.project, "project.json"), JSON.stringify(json));
+    const server = await place.serve();
+    await server.hello();
+    server.send({
+      id: 99,
+      method: "tools/call",
+      params: { name: "export", arguments: { out_file: "a.mp4" } },
+    });
+    await server.until(() => server.stderr.includes("export under way"));
+    expect(await server.end()).toBe(0);
+    expect(existsSync(join(place.project, "a.mp4.partial"))).toBe(false);
+    expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
+  });
+
+  it("lets what is under way end whole, for the input's end and for a signal", async () => {
+    const ways: [string, (s: Peer) => unknown, number][] = [
+      ["input", (s) => s.child.stdin?.end(), 0],
+      // Windows has no SIGTERM: the process is ended at once
+      ...(process.platform === "win32"
+        ? []
+        : [
+            ["SIGTERM", (s: Peer) => s.child.kill("SIGTERM"), 143] as [
+              string,
+              (s: Peer) => unknown,
+              number,
+            ],
+          ]),
+    ];
+    for (const [name, stop, code] of ways) {
+      const server = await place.serve();
+      await server.hello();
+      rmSync(join(place.project, "ended"), { force: true });
+      server.send({
+        id: 99,
+        method: "tools/call",
+        params: { name: "end_late", arguments: { never: false } },
+      });
+      await server.until(() => server.stderr.includes("call under way"));
+      stop(server);
+      expect((await server.closed)[0], name).toBe(code);
+      expect(readFileSync(join(place.project, "ended"), "utf8"), name).toBe("whole");
+    }
+  });
+
+  it("ends all the same when a call never does", async () => {
+    const server = await place.serve();
+    await server.hello();
+    server.send({
+      id: 99,
+      method: "tools/call",
+      params: { name: "end_late", arguments: { never: true } },
+    });
+    await server.until(() => server.stderr.includes("call under way"));
+    expect(await server.end()).toBe(0);
+  });
+
+  it("says what is wrong when it can't start", async () => {
+    const none = new Peer(electron, [DRIVER, "mcp"], place.env());
+    expect(await none.end()).toBe(2);
+    expect(none.stderr).toContain("missing <folder>");
+    const gone = new Peer(electron, [DRIVER, "mcp", join(place.base, "gone")], place.env());
+    expect(await gone.end()).toBe(2);
+    expect(gone.stderr).toContain("there is no folder");
+  });
+});
+
+describe("the go-between", () => {
+  /** Starts it as on Windows, with `script` (run by plain Node) in Kinetic's place. */
+  const between = (script: string) => {
+    const file = join(place.base, "app.cjs");
+    // the go-between takes the variable away, so Electron would start as an app: this puts a Node
+    // script in its place with the same pipes
+    writeFileSync(file, script);
+    return new Peer(electron, [BRIDGE, file], { ...place.env(), ELECTRON_RUN_AS_NODE: "1" });
+  };
+  const AS_APP = `
+    const { app } = require("electron");
+    const { Socket } = require("node:net");
+    const input = process.platform === "win32" ? new Socket({ fd: 0, readable: true, writable: false }) : process.stdin;
+  `;
+
+  it("serves as Kinetic itself does, and both end together", async () => {
+    const { args, env } = await place.setup();
+    const own = args.filter((a) => a !== BRIDGE);
+    const server = new Peer(electron, [BRIDGE, ...own], {
+      ...clientEnv(),
+      ...env,
+      ELECTRON_RUN_AS_NODE: "1",
+    });
+    await server.hello();
+    const text = "ü€😀".repeat(120_000);
+    const echoed = await server.call("echo", { text });
+    const said = echoed.result?.structuredContent as { text: string } | undefined;
+    // not toBe: a failure would print a megabyte
+    expect(said?.text === text, textOf(echoed).slice(0, 300)).toBe(true);
+    expect(await server.end()).toBe(0);
+  });
+
+  it("passes bytes unchanged both ways, and drops only a blank start", async () => {
+    const server = between(`${AS_APP}
+      process.stdout.write("\\r\\n");
+      setTimeout(() => { process.stdout.write("\\n\\n"); input.pipe(process.stdout); }, 50);
+      input.on("end", () => process.stdout.write("", () => app.exit(7)));
+    `);
+    const euro = Buffer.from("€");
+    const big = Buffer.alloc(1024 * 1024, "0123456789\n\r\n");
+    const parts = [
+      Buffer.from("a\n\n"),
+      euro.subarray(0, 1),
+      euro.subarray(1),
+      big,
+      Buffer.from([0, 255, 10]),
+    ];
+    for (const part of parts) {
+      server.child.stdin?.write(part);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(await server.end(), server.stderr).toBe(7);
+    expect(server.out.equals(Buffer.concat(parts))).toBe(true);
+  });
+
+  it("ends when Kinetic is killed, and Kinetic when it is", async () => {
+    const script = `${AS_APP}
+      process.stdout.write(process.pid + "\\n");
+      input.on("end", () => app.exit(0)).resume();
+    `;
+    const pidOf = (p: Peer) => p.until(() => p.out.includes("\n") && Number(p.out.toString()));
+    const first = between(script);
+    process.kill(await pidOf(first), "SIGKILL");
+    expect((await first.closed)[0]).toBe(70);
+    const second = between(script);
+    const pid = await pidOf(second);
+    second.child.kill("SIGKILL");
+    await processesGone([pid], 10_000);
+  });
+});

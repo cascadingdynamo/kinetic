@@ -1,0 +1,172 @@
+/**
+ * What the MCP server reaches: the project folders in its command and nothing else, links
+ * followed. Every path an agent gives goes through `resolveProject` or `confine`. Also the name a
+ * client gets in History, and the block that sets a client up (`kinetic mcp --config`).
+ */
+import { lstat, realpath, stat } from "node:fs/promises";
+import path from "node:path";
+import type { AccessRefusal } from "../../shared/agent-access.js";
+import { agentBy } from "../../shared/change-by.js";
+import { isInside } from "../library.js";
+
+/** A seam for tests: Windows paths on any computer. */
+interface Paths {
+  path: typeof path.posix;
+  realpath: (p: string) => Promise<string>;
+}
+const REAL: Paths = { path, realpath };
+
+/** The command's folders with links followed, each once. Throws for one that can't be used. */
+export async function resolveProjects(folders: readonly string[]): Promise<string[]> {
+  const out = new Set<string>();
+  for (const folder of folders) {
+    const real = await realpath(folder).catch(() => undefined);
+    if (real === undefined || !(await stat(real)).isDirectory())
+      throw new Error(`there is no folder ${folder}`);
+    out.add(real);
+  }
+  return [...out];
+}
+
+/** Whether `p` is on `root`'s drive or share. Asked before the disk is: only looking at a network
+    path already sends the user's Windows login to the computer it names. */
+const sameDrive = (root: string, p: string, o: Paths) =>
+  o.path.parse(root).root.toLowerCase() === o.path.parse(p).root.toLowerCase();
+
+const leadsTo = (p: string, o: Paths) => o.realpath(p).catch(() => undefined);
+
+/** The reachable project `given` names (a full path), or the only one there is. `allowed`: as
+    `resolveProjects` gave them; one whose folder leads elsewhere since is refused. */
+export async function resolveProject(
+  allowed: readonly string[],
+  given?: string,
+  o: Paths = REAL,
+): Promise<string | AccessRefusal> {
+  let project = allowed.length === 1 ? allowed[0] : undefined;
+  if (given === undefined) {
+    if (project === undefined)
+      return {
+        code: "project.needed",
+        message: `This server reaches ${allowed.length} projects: say which one.`,
+        field: "project",
+        accepted: [...allowed],
+        fix: "Give `project`: one of the folders listed.",
+      };
+  } else {
+    project = allowed.find((a) => a === given);
+    if (
+      project === undefined &&
+      o.path.isAbsolute(given) &&
+      allowed.some((a) => sameDrive(a, given, o))
+    ) {
+      const real = await leadsTo(given, o);
+      project = allowed.find((a) => a === real);
+    }
+    // the same answer for a folder that isn't there: the server tells nothing about other folders
+    if (project === undefined)
+      return {
+        code: "project.notReachable",
+        message: "That is not a project this server reaches: only the user adds one.",
+        field: "project",
+        accepted: [...allowed],
+        fix: "Give `project` as one of the folders listed, in full. For another one, ask the user.",
+      };
+  }
+  if ((await leadsTo(project, o)) !== project)
+    return {
+      code: "project.gone",
+      message: `The project folder ${project} is gone, or leads to another place since the server started.`,
+      fix: "Ask the user to put the folder back, or to start the server again with the right one.",
+    };
+  return project;
+}
+
+/**
+ * The real path of `given` (from `root`, or in full) when it lies inside `root`, a folder from
+ * `resolveProject`; else a refusal naming the argument `field`. What isn't there yet is fine: the
+ * path goes on from the nearest folder that is.
+ */
+export async function confine(
+  root: string,
+  given: string,
+  field: string,
+  o: Paths = REAL,
+): Promise<string | AccessRefusal> {
+  const refusal: AccessRefusal = {
+    code: "path.outside",
+    message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way leads out of it.`,
+    field,
+    fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
+  };
+  const full = o.path.resolve(root, given);
+  if (given.includes("\0") || !sameDrive(root, full, o)) return refusal;
+  if ((await leadsTo(root, o)) !== root) return refusal;
+  let there = full;
+  for (;;) {
+    let real: string;
+    try {
+      real = await o.realpath(there);
+    } catch (e) {
+      const up = o.path.dirname(there);
+      const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
+      // something is there all the same: a link to nothing, which a write would follow
+      if (!missing || up === there || (await lstat(there).catch(() => null))) return refusal;
+      there = up;
+      continue;
+    }
+    const whole = o.path.join(real, o.path.relative(there, full));
+    return isInside(root, whole, o.path) ? whole : refusal;
+  }
+}
+
+/** Who the client is in History: its own name, made to fit an agent's. A label, never a
+    permission: a client can call itself anything. */
+export function agentOfClient(name?: unknown): `agent:${string}` {
+  const fits = (typeof name === "string" ? name.slice(0, 200) : "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^A-Za-z0-9 _.:@+-]+/g, "-")
+    .replace(/^[ -]+/, "")
+    .slice(0, 64)
+    .replace(/[ -]+$/, "");
+  return agentBy(fits) ?? "agent:mcp";
+}
+
+/** This install, as the setup block names it. */
+export interface Install {
+  platform: NodeJS.Platform;
+  execPath: string;
+  /** The main script, in a development run only. */
+  script?: string;
+  /** The go-between (mcp-bridge.cjs). */
+  bridge: string;
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/** Variables a client doesn't pass on by itself and Kinetic needs: the profile folder, whose
+    settings say what agents may do, and on Linux also the screen. */
+const PASSED_ON = ["KINETIC_USER_DATA"];
+const PASSED_ON_LINUX = [
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XAUTHORITY",
+  "XDG_RUNTIME_DIR",
+  "XDG_SESSION_TYPE",
+  "XDG_CONFIG_HOME",
+];
+
+/** The JSON that sets up an MCP client for `folders`, with this install's own path. */
+export function setupBlock(folders: readonly string[], install: Install): string {
+  const { platform, execPath, script, bridge, env } = install;
+  const win = platform === "win32";
+  const names = platform === "linux" ? [...PASSED_ON, ...PASSED_ON_LINUX] : PASSED_ON;
+  const set: Record<string, string> = win ? { ELECTRON_RUN_AS_NODE: "1" } : {};
+  for (const name of names) if (env[name]) set[name] = env[name];
+  const kinetic = {
+    // an AppImage's own program is in a folder that goes away with this run
+    command: (platform === "linux" && env.APPIMAGE) || execPath,
+    args: [...(win ? [bridge] : []), ...(script ? [script] : []), "mcp", ...folders],
+    ...(Object.keys(set).length > 0 ? { env: set } : {}),
+  };
+  return JSON.stringify({ mcpServers: { kinetic } }, null, 2);
+}

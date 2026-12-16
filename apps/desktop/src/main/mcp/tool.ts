@@ -1,15 +1,55 @@
 /**
- * What an agent tool declares (ADR 0017). The wrapper checks the input and asks the gate before
- * `run`, so a handler has no input or access check of its own.
+ * What an agent tool declares (ADR 0017). The wrapper (run-tool.ts) checks the input and asks the
+ * gate before `run`, so a handler has no input or access check of its own. What changes or exports
+ * a project reaches a handler only as a `Power` in `context.can`, and only once its category is
+ * allowed: an arch rule keeps tools from importing those functions themselves.
  */
-import type { Refusal } from "@kinetic/project";
+import type { OperationCall, OperationContext, Refusal } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { ApplyResult, applyCalls } from "../cli-apply.js";
+import type { RenderHost } from "../render-host.js";
+
+/** The one tool whose input decides its access: the setting it changes has a level of its own. */
+export const SET_SETTING = "set_setting";
+
+/** What each category lets a tool do. Both look at the paths again, follow the links as they are
+    now, and stop when the call is stopped (a write that has started ends whole). */
+export interface Powers extends Record<AgentAccessCategory, unknown> {
+  /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`). */
+  editing(
+    dir: string,
+    calls: readonly OperationCall[],
+    operations: OperationContext,
+    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent">,
+  ): Promise<ApplyResult>;
+  /** Exports the project in `dir` to `outFile`, inside its folder. */
+  exporting(
+    dir: string,
+    outFile: string,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
+}
+
+/** What a handler gets beside its input. */
+export interface ToolContext {
+  /** The reachable project the input names, or the only one (`resolveProject`). */
+  project(given?: string): Promise<string | Refusal>;
+  /** Who the client says it is: a label for History, never a permission. */
+  agent: `agent:${string}`;
+  /** Aborts when the client cancels the call or goes away. */
+  signal: AbortSignal;
+  /** The hidden render window, started on first need and kept. It only looks. */
+  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;
+  /** What the tool's category allows, once the user's setting did. Empty for a tool that only
+      reads, and when `access` gave null. */
+  can: Readonly<Partial<Powers>>;
+}
 
 export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   /** Kinetic's own: bare (`find`). An extension's: `<owner>.<name>`. */
   name: string;
-  /** `kinetic`, or the extension's id. */
+  /** `kinetic`, or the extension's id: set by whoever loads the extension, never by its tool. */
   owner: string;
   /** What it is for, and what it works on: no two tools have both the same. */
   purpose: string;
@@ -27,9 +67,11 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   output: O;
   /** MCP's hints to the client. Not the gate. */
   hints: { readOnly: boolean; destructive: boolean };
+  /** An input it takes: shown with every refused one. */
+  example: z.input<I>;
   /** Its eval tasks, by name (`evals/mcp/load-task.ts`). */
   evals: readonly string[];
-  run(input: z.output<I>): Promise<z.output<O> | Refusal>;
+  run(input: z.output<I>, context: ToolContext): Promise<z.output<O> | Refusal>;
 }
 
 export type Tool = ToolDeclaration<z.ZodObject, z.ZodObject>;

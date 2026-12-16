@@ -129,6 +129,7 @@ describe("architecture guardrails (real rules)", () => {
       "extension-api-imports-nothing-from-the-app",
       "apps/desktop/src/ui/extension-api/bad-import.ts",
     ],
+    ["agent-tools-change-nothing-themselves", "apps/desktop/src/main/mcp/tools/bad-write.ts"],
   ];
 
   it.each(expected)("fires %s for %s", (rule, from) => {
@@ -147,6 +148,11 @@ describe("architecture guardrails (real rules)", () => {
     const hit = fixture.summary.violations.find(
       (v) => v.from.endsWith("ui/ok-windows.ts") || v.from.includes("ui/windows/"),
     );
+    expect(hit).toBeUndefined();
+  });
+
+  it("lets the MCP server take what agent tools may not", () => {
+    const hit = fixture.summary.violations.find((v) => v.from.endsWith("main/mcp/server.ts"));
     expect(hit).toBeUndefined();
   });
 

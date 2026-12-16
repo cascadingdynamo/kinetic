@@ -26,12 +26,18 @@ const good = defineTool({
     items: z.array(z.strictObject({ id: z.string(), name: z.string(), at_frame: z.int() })),
   }),
   hints: { readOnly: true, destructive: false },
+  example: { query: "beat" },
   evals: ["markers"],
   run: async ({ from_frame = 0 }) => ({ items: [{ id: "a", name: "Beat", at_frame: from_frame }] }),
 });
 
-const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
+const all = (change: Partial<Record<keyof Tool, unknown>>) =>
   toolProblems({ ...good, ...change } as Tool).join("\n");
+/** Without the example's, which no longer fits when a test changes the input. */
+const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
+  all(change)
+    .replace(/^.*example is not an input.*\n?/m, "")
+    .trimEnd();
 const input = (shape: z.ZodRawShape) => problems({ input: z.strictObject(shape) });
 const output = (shape: z.ZodRawShape) => problems({ output: z.strictObject(shape) });
 const WRITES = { access: "editing", hints: { readOnly: false, destructive: true } };
@@ -156,6 +162,14 @@ describe("guard 2: the input", () => {
       problems({ ...edit, input: z.strictObject({ ...loose, calls }) }),
       "a payload elsewhere",
     ).toContain('"payload');
+  });
+});
+
+describe("the example", () => {
+  it("must be an input the tool takes, short enough for a refusal", () => {
+    expect(all({ example: { quary: "beat" } })).toContain("example is not an input it takes");
+    expect(all({ example: undefined })).toContain("example is not an input it takes");
+    expect(all({ example: { query: "x".repeat(1500) } })).toContain("example is too long");
   });
 });
 

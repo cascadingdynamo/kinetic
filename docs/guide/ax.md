@@ -71,13 +71,23 @@ Every public operation's `about` is checked by `aboutProblems` when it registers
 
 ## Agent tools
 
-The MCP server (being built, #414) will list only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds no tool yet. A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds no tool yet. A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
 
 - **Coverage:** a purpose, a resource, a description, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only Kinetic's own tools may work the category out from the input.
 - **Input:** `z.strictObject` at every depth, and every parameter described. Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its description or name. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check.
 - **Output:** strict too, but a map by name is fine. Every id has its name beside it (`id` and `name`, `clip_id` and `clip_name`), except `read_id` and `request_id`.
 - **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse.
 - **Names:** Kinetic's are bare (`find`), an extension's are `<owner>.<name>`. Two names that differ only by `.` and `_` are refused.
+
+- **Example:** one input the tool takes, shown with every refusal of bad arguments.
+
+**The server** is `kinetic mcp <folder>...` ([CLI reference](../generated/cli.md#mcp), `apps/desktop/src/main/mcp/server.ts`). `runTool` (`apps/desktop/src/main/mcp/run-tool.ts`) runs every tool, so a handler has none of this itself:
+
+- **Input:** checked against the tool's schema. The MCP SDK only publishes that schema, because its own error has no code, fix or example.
+- **Access:** asked before the handler, from the category the tool declares, with the settings read again. What changes or exports a project reaches a handler only in `context.can`, and only for the category that was allowed. An arch rule keeps tool files from importing those functions themselves. A tool that only reads gets none, and an access function that fails is a refusal.
+- **Paths:** `context.project` gives a reachable project, `confine` (`apps/desktop/src/main/mcp/projects.ts`) a path inside it, with links followed. Edits and exports look again just before they start. That leaves the moment between that look and the write: whoever can swap a folder for a link in it can already write there without Kinetic.
+- **Refusals:** the whole text (code, cause, argument, fix, example), under 8,000 characters. A refusal shared with the command line gets the server's own fix from `FIXES` in `apps/desktop/src/main/mcp/run-tool.ts`; a test fails for an access, settings or write code that has none. An error inside Kinetic goes to diagnostics, and the agent gets `tool.failed` without its text.
+- **Standard output** belongs to the protocol. Everything else the process prints goes to standard error.
 
 An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from, what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
 

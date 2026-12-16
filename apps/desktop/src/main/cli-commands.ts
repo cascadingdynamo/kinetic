@@ -31,6 +31,8 @@ export interface CliPositional {
   optional?: boolean;
   /** Allowed values, if fixed. */
   choices?: string[];
+  /** Takes every argument that is left, at least one; the last of its command (`rest`). */
+  repeated?: true;
   description: string;
 }
 
@@ -244,6 +246,29 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "mcp",
+    usage: "mcp <folder>... [--config]",
+    summary: "Serve projects to an AI app, over MCP on standard input and output.",
+    notes: [
+      "An AI app (an MCP client) starts this; it opens no window and no network port. The folders given are the only projects its tools reach, after resolving links, and at least one is required. It runs beside the open app and beside other servers, and reads a project from disk for each call. It ends when the client closes its input, or on SIGTERM, SIGINT or SIGHUP: what is running is stopped, an edit that has started writing ends whole, and an export that is stopped leaves no file.",
+      "`--config` prints the setup block for those folders and exits: JSON with `mcpServers`, as most clients take it, holding this install's own path, the folders in full and the variables the client has to set. A client passes on few variables by itself, so the block carries `KINETIC_USER_DATA` when it is set and, on Linux, what reaches the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `XDG_SESSION_TYPE`) and `XDG_CONFIG_HOME`, as they are now: print it again when the server stops starting after a new login. On Windows it starts a small go-between inside Kinetic (`ELECTRON_RUN_AS_NODE`), because Electron closes its own standard input there.",
+      "The tools follow Settings > Agents, read again at each call. The client's name is shown in History as the agent's; it is a label and never a permission.",
+      "Standard output carries only the protocol; messages go to standard error and [diagnostics](../guide/diagnostics.md).",
+    ],
+    positionals: [
+      { name: "folder", repeated: true, description: "The project folders the tools may reach." },
+    ],
+    options: [{ name: "config", description: "Print the setup block for an MCP client and exit." }],
+    exitCodes: [
+      [EXIT.ok, "the client closed the input, or the setup block was printed"],
+      [EXIT.usage, "usage error, or a folder that is not there"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+      [EXIT.interrupted, "stopped by Ctrl+C (SIGINT)"],
+      [EXIT.terminated, "stopped by SIGTERM"],
+      [EXIT.hangup, "stopped by SIGHUP (terminal or console window closed)"],
+    ],
+  },
+  {
     name: "diagnostics",
     usage: "diagnostics list | show <id> | path [--json]",
     summary: "Read the local crash reports.",
@@ -285,6 +310,8 @@ export type ParseResult =
       command: string;
       positionals: Record<string, string>;
       options: Record<string, string | true>;
+      /** Everything a repeated positional was given. */
+      rest?: string[];
     }
   | { ok: false; message: string; command?: string; json: boolean };
 
@@ -345,7 +372,8 @@ export function parseArgs(argv: string[]): ParseResult {
     }
     positionals[pos.name] = v;
   }
-  const extra = values[cmd.positionals.length];
+  const repeated = cmd.positionals.at(-1)?.repeated === true;
+  const extra = repeated ? undefined : values[cmd.positionals.length];
   if (extra !== undefined) return fail(`unexpected argument ${extra}`);
   for (const o of cmd.options) {
     if (o.required && options[o.name] === undefined)
@@ -366,7 +394,8 @@ export function parseArgs(argv: string[]): ParseResult {
     const extra = action === "list" ? id : action === "set" ? undefined : value;
     if (extra !== undefined) return fail(`unexpected argument ${extra}`);
   }
-  return { ok: true, command: cmd.name, positionals, options };
+  const left = repeated ? { rest: values.slice(cmd.positionals.length - 1) } : {};
+  return { ok: true, command: cmd.name, positionals, options, ...left };
 }
 
 export function usageText(): string {
@@ -404,7 +433,7 @@ export function cliMarkdown(): string {
   const parts = [
     "# CLI reference\n",
     "The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.\n",
-    'Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw: `clipId`, `component`, `frame`, `message` and a `kind`: `unknown-component`, `draw-threw`, `missing-asset`, `impure-call` or `timed-out` for a draw() the watchdog stopped or keeps disabled), plus the command\'s own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.\n',
+    'Every command accepts `--json` (except help and mcp): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw: `clipId`, `component`, `frame`, `message` and a `kind`: `unknown-component`, `draw-threw`, `missing-asset`, `impure-call` or `timed-out` for a draw() the watchdog stopped or keeps disabled), plus the command\'s own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.\n',
     "Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpected crash (a crash report is written, see [diagnostics](../guide/diagnostics.md)).\n",
   ];
   for (const c of CLI_COMMANDS) {

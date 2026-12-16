@@ -6,7 +6,7 @@
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BUILTIN_COMPONENTS,
@@ -48,8 +48,10 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
-import { userPath } from "./launch-args.js";
+import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { resolveProjects, setupBlock } from "./mcp/projects.js";
+import { serveMcp } from "./mcp/server.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, revisionOf } from "./revisions.js";
@@ -546,6 +548,33 @@ class Cli {
     return EXIT.ok;
   }
 
+  async mcp(folders: readonly string[], o: Options): Promise<number> {
+    const projects = await resolveProjects(folders.map((f) => userPath(f))).catch((e: Error) => {
+      throw new UsageError(`mcp: ${e.message}`);
+    });
+    if (o.config) {
+      const script = process.defaultApp ? process.argv[1] : undefined;
+      await out(
+        setupBlock(projects, {
+          platform: process.platform,
+          execPath: process.execPath,
+          ...(script === undefined ? {} : { script: resolve(script) }),
+          bridge: join(dirname(fileURLToPath(import.meta.url)), "mcp-bridge.cjs"),
+          env: { ...process.env, KINETIC_USER_DATA: userDataFromEnv() },
+        }),
+      );
+      return EXIT.ok;
+    }
+    const stoppedBy = await serveMcp({
+      projects,
+      userDataDir: app.getPath("userData"),
+      diagnostics: this.diag,
+      renderHost: () => this.renderHost(),
+      stopSignals: STOP_SIGNALS,
+    });
+    return stoppedBy ? STOP_EXIT[stoppedBy as StopSignal] : EXIT.ok;
+  }
+
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
     const base = { ok: true, problems: [], clipErrors: [] };
     switch (pos.action) {
@@ -648,6 +677,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.apply(pos, o);
       case "settings":
         return await cli.settings(pos, o);
+      case "mcp":
+        return await cli.mcp(parsed.rest ?? [], o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {
