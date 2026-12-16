@@ -14,10 +14,11 @@
  * must be plain folders, a revision file that is a link reads as none, and a write replaces a
  * link at the name instead of following it.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { type FileIo, ioOf, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
+import { hashOf, revisionOf } from "./revision-of.js";
 
 export const REVISIONS_DIR = "revisions";
 /** How many revisions are kept; older ones are pruned (a write based on one is refused). */
@@ -28,10 +29,7 @@ export const REVISION = /^[0-9a-f]{16}$/;
 const FILE = /^([0-9a-f]{16})\.json$/;
 const BASE = /^([0-9a-f]{16})(?:-([0-9a-f]{11})[0-9a-f]{4})?$/;
 
-export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
-/** The revision of project.json's bytes. */
-export const revisionOf = (bytes: Uint8Array) => hashOf(bytes).slice(0, 16);
+export { hashOf, revisionOf };
 
 /** An id of its own for one read of `revision`, begun at `at` (ms): `<revision>-<15 hex>`, the time
     in the first 11 (enough until the year 2527). */

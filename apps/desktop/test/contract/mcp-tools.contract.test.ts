@@ -1,0 +1,145 @@
+/**
+ * What every tool Kinetic gives agents promises (ADR 0017): its plain call on 500 clips fits the
+ * budget (guard 3), and each of its refusals has a code, a cause and what to do (guard 5). Both run
+ * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
+ */
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { refusalLint, validateProject } from "@kinetic/project";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
+import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { MAX_ANSWER, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
+import { listTools } from "../../src/main/mcp/registry.js";
+import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
+import type { Tool } from "../../src/main/mcp/tool.js";
+import { describeComponents } from "../../src/worker/describe-components.js";
+
+/** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
+const REFUSALS: Record<string, Record<string, object>> = {
+  find: {
+    "item.ambiguous": { item: "Panel" },
+    "item.notFound": { item: "Title 13x" },
+    "find.badRange": { from_frame: 9, to_frame: 3 },
+    "find.leftOut": { item: "titles-1", track: "captions" },
+    "find.clipsOnly": { kind: "track", from_frame: 3 },
+    "find.cursorGone": { cursor: "cur_nope" },
+    "find.cursorElse": { cursor: "<cursor>", kind: "track" },
+    "project.unreadable": { project: "broken" },
+  },
+};
+
+let base: string;
+beforeAll(() => {
+  base = mkdtempSync(join(tmpdir(), "kinetic-tools-"));
+  writeManyClips(base);
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const context = (dir = base): CallContext => ({
+  project: async () => dir,
+  agent: "agent:test",
+  signal: new AbortController().signal,
+  renderer: async () => ({
+    inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
+    renderFrame: () => Promise.reject(new Error("not here")),
+    componentTable: () => null,
+  }),
+  gate: async () => ({ access: "allowed" }),
+  powers: () => ({ editing: () => Promise.reject(), exporting: () => Promise.reject() }),
+  report: (e) => {
+    throw e;
+  },
+});
+const textOf = (a: Awaited<ReturnType<typeof runTool>>) => a.content.map((c) => c.text).join("\n");
+
+/** Checks a refusal as the agent reads it. */
+function lint(tool: Tool, text: string, code: string) {
+  const said = /^Refused \((\S+)\): (.*)\n/.exec(text);
+  expect(said?.[1], text).toBe(code);
+  const field = /^Argument: (.*)$/m.exec(text)?.[1];
+  const refusal = {
+    code,
+    message: said?.[2] as string,
+    ...(field === undefined ? {} : { field }),
+    ...(/^(Accepted|Example):/m.test(text) ? { accepted: [] } : {}),
+  };
+  expect(refusalLint(refusal, Object.keys(tool.input.shape)), text).toEqual({
+    hard: [],
+    defaults: [],
+  });
+  expect(text).toMatch(/^Fix: \S/m);
+  expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
+}
+
+describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name, tool) => {
+  it("answers its plain call on 500 clips within the budget", async () => {
+    const input = tool.input.safeParse({}).success ? {} : tool.example;
+    const answer = await runTool(tool, input, context());
+    expect(answer.isError, textOf(answer)).toBeUndefined();
+    expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  });
+
+  it("refuses in a way an agent can act on", async () => {
+    expect(REFUSALS, "list this tool's refusals above").toHaveProperty(name);
+    const { cursor } = ((await runTool(tool, {}, context())).structuredContent?.more ?? {}) as {
+      cursor?: string;
+    };
+    const broken = join(base, "broken");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "project.json"), "{");
+    for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
+      const input = JSON.parse(JSON.stringify(call).replace("<cursor>", cursor ?? ""));
+      const dir = input.project === "broken" ? broken : base;
+      lint(tool, textOf(await runTool(tool, input, context(dir))), code);
+    }
+  });
+
+  it("refuses an argument it doesn't have", async () => {
+    const text = textOf(await runTool(tool, { nonsense: 1 }, context()));
+    expect(text).toContain('There is no argument "nonsense"');
+    expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
+  });
+});
+
+/** Refusals of the server itself, which no tool can bring about: mcp-run-tool.test.ts and
+    mcp-projects.test.ts have them. */
+const OF_THE_SERVER =
+  /^(arguments|call|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$/;
+
+it("every refusal in the code is listed above", () => {
+  const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
+    f.endsWith(".ts"),
+  );
+  const codes = files.flatMap((file) =>
+    [...readFileSync(join(dir, file), "utf8").matchAll(/\bcode: "([\w-]+\.[\w-]+)"/g)].map(
+      (m) => m[1] as string,
+    ),
+  );
+  expect(codes.length).toBeGreaterThan(10);
+  const listed = Object.values(REFUSALS).flatMap((r) => Object.keys(r));
+  const own = [...new Set(codes)].filter((c) => !OF_THE_SERVER.test(c));
+  expect(own.filter((c) => !listed.includes(c))).toEqual([]);
+  expect(listed.filter((c) => !own.includes(c))).toEqual([]);
+});
+
+it("the clip the eval task asks for can be found, and the check knows a wrong answer", async () => {
+  const find = listTools().find((t) => t.name === "find") as Tool;
+  const { check } = await loadEvalTask("find-a-clip");
+  const answer = await runTool(find, { query: "black friday" }, context());
+  const { items } = answer.structuredContent as { items: Record<string, unknown>[] };
+  expect(items.map((i) => i.id)).toEqual(["titles-137", "captions-40"]);
+  const say = (c: Record<string, unknown> = {}) =>
+    `${c.id} on ${c.track_name}, frames ${c.from_frame} to ${c.to_frame}`;
+  expect(await check({ projectDir: base, answer: say(items[0]) })).toEqual([]);
+  expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
+});
+
+it("the 500 clips are a project without problems", () => {
+  const { problems } = validateProject(manyClips(), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  expect(problems).toEqual([]);
+});

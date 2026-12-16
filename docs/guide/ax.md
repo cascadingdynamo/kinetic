@@ -71,15 +71,32 @@ Every public operation's `about` is checked by `aboutProblems` when it registers
 
 ## Agent tools
 
-The MCP server (being built, #414) will list only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds no tool yet. A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+The MCP server (being built, #414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find` so far (`apps/desktop/src/main/mcp/tools/find.ts`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
 
-- **Coverage:** a purpose, a resource, a description, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
+- **Coverage:** a purpose, a resource, a description of at most 4,000 characters, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
 - **Input:** `z.strictObject` at every depth, every parameter described and of a type (`z.any()` is refused). Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its name or description, and seconds are refused. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check, and the type and unit of `set_setting`'s `value` to the setting.
 - **Output:** strict too, but a map by name is fine. Every id has its name beside it (`id` and `name`, `clip_id` and `clip_name`), except `read_id`, `request_id` and `cursor_id`. It must have a JSON schema as the client gets it, so no transforms.
 - **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse.
 - **Names:** Kinetic's are bare (`find`), an extension's are `<owner>.<name>`. Two names that differ only by `.` and `_` are refused.
 
-An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from, what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
+- **Example:** one input the tool takes, shown with every refusal of bad arguments.
+
+**The server** is `kinetic mcp <folder>...` ([CLI reference](../generated/cli.md#mcp), `apps/desktop/src/main/mcp/server.ts`). `runTool` (`apps/desktop/src/main/mcp/run-tool.ts`) runs every tool, so a handler has none of this itself:
+
+- **Input:** checked against the tool's schema. The MCP SDK only publishes that schema, because its own error has no code, fix or example.
+- **Access:** asked before the handler, from the category the tool declares, with the settings read again. What changes or exports a project reaches a handler only in `context.can`, and only for the category that was allowed. Such a power (`apps/desktop/src/main/mcp/powers.ts`) asks again right before it acts, and does nothing once the call has ended. An edit may wait for another write, so it asks once more under the write lock (`allowed` of `applyCalls`): only the setting is read there, never a form shown, as every other write waits too. An arch rule lists what tool files and the files they share may import: add there only what reads or works something out. A tool that only reads gets none, and an access function that fails is a refusal.
+- **Paths:** a tool takes its project folder only from `context.project()`, never from its input: `loadProjectFolder` reads any folder it is given. `context.project` gives a reachable project, `confine` (`apps/desktop/src/main/mcp/projects.ts`) a path inside it, with links followed. A project whose project file or `.kinetic` folder is a link out of its folder is refused here; the command line follows it. Edits and exports look again just before they start, an edit under the write lock. That leaves the moment between that look and the write: whoever can swap a folder for a link in it can already write there without Kinetic.
+- **Refusals:** the whole text (code, cause, argument, fix, example), under 8,000 characters. A refusal shared with the command line gets the server's own fix from `FIXES` in `apps/desktop/src/main/mcp/run-tool.ts`; a test fails for an access, settings or write code that has none. An error inside Kinetic goes to diagnostics, and the agent gets `tool.failed` without its text.
+- **Standard output** belongs to the protocol. Everything else the process prints goes to standard error.
+
+**What every tool uses:**
+
+- **Budgets:** every limit on what an agent is given is in `apps/desktop/src/main/mcp/budgets.ts`. A contract test (`apps/desktop/test/contract/mcp-tools.contract.test.ts`) holds each tool's plain call on 500 clips to it, and lints every refusal of its own. A new tool lists its refusals there.
+- **Naming an item:** an argument that names a clip, a track or another item takes its id or exact name through `resolveItem` (`apps/desktop/src/main/mcp/items.ts`). Two of one name are refused, a component's name included, each listed with its kind, track and time, and the fix names the arguments that tell them apart (`narrow`).
+- **Long answers:** `pagesOf` (`apps/desktop/src/main/mcp/pages.ts`) gives every item once and drops no value. A value too long for a page follows in parts. Each page has a cursor of its own, at random, that only the page before it gives: whoever has a page has had all before it. The pages of one `find` are of one state of the project; the 8 finds used last are kept.
+- **What was shown:** `findPage` gives, beside the answer, the project's values that page added (named as the conflict rule names them) and the read it continues. `readerOf` (`apps/desktop/src/main/mcp/shown.ts`) works them out from the finished answer: it reads it back as an agent does, and counts a value only if that is what project.json holds. So a new field needs no claim of its own, only a way to be read back; until it has one, its item is never counted whole. What Kinetic has no word for is in `other`, never beside Kinetic's own words. `apps/desktop/test/unit/mcp-shown.test.ts` reads random projects beside a copy with one change.
+
+An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from (a folder, or a function that writes one), what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
 
 ## Prop and modifier words
 

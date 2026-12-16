@@ -9,8 +9,9 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export interface EvalTask {
-  /** The project it starts from: a folder with a project.json, from the repository's root. */
-  project: string;
+  /** The project it starts from: a folder with a project.json, from the repository's root, or a
+      function that writes one into the empty folder it is given. */
+  project: string | ((dir: string) => void | Promise<void>);
   /** What the user asks, in their words. */
   request: string;
   /** Why the result is wrong, one reason per fault; none when it is right. */
@@ -42,9 +43,12 @@ export async function loadEvalTask(
   if (typeof task !== "object" || task === null)
     throw fail("it has no default export: export a project, a request and a check");
   const { project, request, check } = task;
-  if (typeof project !== "string" || !existsSync(join(REPO, project, "project.json")))
+  const there =
+    typeof project === "function" ||
+    (typeof project === "string" && existsSync(join(REPO, project, "project.json")));
+  if (!there)
     throw fail(
-      `project "${project}" is not a project folder: give one with a project.json, from the repository's root`,
+      `project "${project}" is not a project folder: give one with a project.json, from the repository's root, or a function that writes one`,
     );
   if (typeof request !== "string" || request.trim() === "")
     throw fail("request is empty: say what the user asks");

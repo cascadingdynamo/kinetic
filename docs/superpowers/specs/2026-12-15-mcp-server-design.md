@@ -200,6 +200,9 @@ sessions that both choose `r1` stay apart.
   own text, without code, fix or example. So the SDK gets the strict schema to publish and passes the
   arguments through, and the wrapper checks them. (2.5.0's source allows this: it calls only the
   schema's own `validate`.)
+- **Some answers stay the SDK's** (found in Task 6). An unknown tool name, a malformed call, or
+  `arguments` that aren't an object get its protocol error, not our refusal: the protocol itself asks
+  for an object. A call still running when the input closes gets no answer.
 - **The whole refusal is in the text:** code, cause, field, fix, example. It is marked `isError` and
   stays under 8,000 characters, because Claude Code cuts error text above about 11,000. It lists at
   most 20 values and says how many more there are.
@@ -212,7 +215,7 @@ sessions that both choose `r1` stay apart.
 
 ### `find`
 
-In: `project?`, `query?` (name, text or component), `from_frame?`, `to_frame?`, `track?`, `kind?`
+In: `project?`, `query?` (name, text or component), `item?` (one item, by id or exact name), `from_frame?`, `to_frame?`, `track?`, `kind?`
 (clip, track, asset, component), `changed_by_others?`, `response_format?` (`concise` or `detailed`),
 `cursor?`, `read_id?` (the last one the agent got, to continue from). With no filter it gives the
 overview: size, frame rate, length, tracks, counts and the first clips. Out: `read_id`, `items`, `more?`.
@@ -614,7 +617,8 @@ replaces dots in some tool names with `_`, so two names that differ only there a
 - **Project text is data.** Results carry it in named fields, never in tool descriptions or server
   instructions, and `learn` marks what came from the project. This reduces prompt injection; it can't
   rule it out.
-- **Paths** are checked after resolving links, for every read and write.
+- **Paths** are checked after resolving links, for every read and write. A project whose `project.json`
+  or `.kinetic` leads out of its folder is refused; the command line follows such links.
 - **Approval answers, signed state and read ids come from the client** and are checked as untrusted.
 - **Component code** runs where it does today: the render sandbox, with no network or file access.
 - **Nothing leaves through Kinetic:** no port, no account. On Windows there may be a channel on this

@@ -1,0 +1,321 @@
+/**
+ * Runs one tool for the MCP server: checks the input, asks the gate, runs the handler, checks its
+ * answer. Nothing here throws: whatever goes wrong is a refusal whose whole text says the code, the
+ * cause, the argument and what to do, in words that fit this server and not the command line.
+ */
+import { isRefusal, type Refusal } from "@kinetic/project";
+import type { z } from "zod";
+import {
+  type AccessAnswer,
+  type AccessRefusal,
+  AGENT_ACCESS_CATEGORIES,
+  type AgentAccessCategory,
+} from "../../shared/agent-access.js";
+import { MAX_REFUSAL } from "./budgets.js";
+import { type Asked, type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
+
+/** What the server gives each call. */
+export interface CallContext extends Omit<ToolContext, "can"> {
+  /** Asks the user's settings (`agentAccess`), read again for each call. */
+  gate(category: AgentAccessCategory): Promise<AccessAnswer>;
+  /** The powers of one call, which ask `allowed` again before they act. */
+  powers(asked: Asked): Powers;
+  /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
+  report(error: unknown): void;
+}
+
+/** A tool's answer as MCP carries it. */
+export interface ToolAnswer {
+  content: { type: "text"; text: string }[];
+  structuredContent?: Record<string, unknown>;
+  isError?: true;
+  [key: string]: unknown;
+}
+
+const MAX_LISTED = 20;
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+
+const ASK_IN_SETTINGS =
+  "Kinetic's tools don't change it unasked: ask the user to do it in Kinetic's Settings.";
+const REPAIR = "Ask the user to start Kinetic, which repairs its own files. Then try again.";
+const SEE_PROBLEMS =
+  "Find what is wrong in project.json and fix it, or ask the user. Then try again.";
+const TRY_LATER = "Nothing was written. Try again in a moment.";
+const DISK = "Tell the user: the project folder and its files must be writable. Then try again.";
+const READ_AGAIN =
+  "Read what changed (the values listed) with find, decide again, then edit with the new read_id.";
+
+/**
+ * This server's own advice for every refusal it shares with the command line, whose `fix` names
+ * commands and options an agent doesn't have here. A test holds it complete: every access,
+ * settings and write code in the source is here.
+ */
+const FIXES: Readonly<Record<string, string>> = {
+  "agentAccess.ask":
+    "Ask the user: they do it themselves in Kinetic, or set it to Allowed in Settings > Agents. A yes in the chat is not enough.",
+  "agentAccess.blocked": "Tell the user. Don't work around it.",
+  "agentAccess.unreadable":
+    "Try again in a moment. If it stays so, ask the user to open Kinetic and set it again in Settings > Agents.",
+  "setting.unknown": "Use one of the ids listed, or call list_settings to see every one.",
+  "setting.blocked":
+    "Leave it alone: the user blocked it, so Kinetic's tools neither read nor change it.",
+  "setting.askFirst": ASK_IN_SETTINGS,
+  "setting.badValue": "Give a value that fits what is accepted.",
+  "setting.needsProject": "Ask the user which project: this setting is kept per project.",
+  "setting.notAProject": "Ask the user: this server's project folder must hold project.json.",
+  "setting.busy": "Nothing was written. Try again in a minute.",
+  "setting.fileNotReady": "Ask the user to start Kinetic once. Then try again.",
+  "setting.fileUnusable": REPAIR,
+  "setting.writeFailed": "Tell the user what the system reported. Then try again.",
+  "project.write.noProject": "Ask the user: this server's project folder must hold project.json.",
+  "project.write.unreadable": SEE_PROBLEMS,
+  "project.write.hasErrors": SEE_PROBLEMS,
+  "project.write.prefsNotObject": SEE_PROBLEMS,
+  "project.write.upgradeFailed": SEE_PROBLEMS,
+  "project.write.addsError": "Change the edit so that the project stays valid.",
+  "project.write.readOnly": DISK,
+  "project.write.readOnlyDisk": DISK,
+  "project.write.backupFailed": DISK,
+  "project.write.diskFull": "Ask the user to free some disk space. Then try again.",
+  "project.write.busy":
+    "Ask the user to close the program that holds project.json. Then try again.",
+  "project.write.locked": TRY_LATER,
+  "project.write.legacyLock":
+    "Ask the user to quit every Kinetic, then to move .kinetic/write.lock in the project aside.",
+  "project.write.gone": "Ask the user: the project folder must be there.",
+  "project.write.ioFailed": "Tell the user what the system reported. Then try again.",
+  "project.write.failed": "Tell the user what the system reported. Then try again.",
+  "project.write.changedOutside":
+    "Another program keeps changing project.json. Try again once it has stopped.",
+  "project.write.undoImpossible": "Choose another change: this one couldn't be undone.",
+  "project.write.refused": "Change the edit as the message says.",
+  "project.write.trackLocked": "The user locked this track: ask them before anything else.",
+  "project.write.relock": "The user locked this track: ask them before anything else.",
+  "project.readOnly.newer":
+    "Ask the user to update Kinetic: this project was made with a newer one.",
+  "conflict.changedSince": READ_AGAIN,
+  "conflict.baseUnknown": READ_AGAIN,
+};
+
+/** The server's advice for the shared refusal `code`, as it fits `tool`; none for a code of the
+    tool's own or of an operation. */
+export function fixFor(code: string, tool: Pick<Tool, "input">): string | undefined {
+  if (code === "setting.needsProject" && Object.hasOwn(tool.input.shape, "project"))
+    return "Give `project`: the folder of one of this server's projects.";
+  return Object.hasOwn(FIXES, code) ? FIXES[code] : undefined;
+}
+
+/** Advice for a person at a command line. */
+const COMMAND_LINE = /\bkinetic [a-z]|(^|[\s`])--[a-z]/;
+const ANY_FIX = "Correct what the message names, then try again.";
+
+/** What the shared code calls an argument, as the tools name it. */
+const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
+  const name = code.startsWith("setting.") && field === "id" ? "setting_id" : field;
+  return name !== undefined && Object.hasOwn(tool.input.shape, name.split(".")[0] as string)
+    ? name
+    : undefined;
+};
+
+/** A refusal as its whole text. The lists come last and fill what is left of the limit. */
+export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): string {
+  const { code } = refusal;
+  const message = refusal.message
+    // a stack, should one have got in
+    .replace(/\n\s+at [\s\S]*/, "")
+    // the conflict rule's advice for the command line
+    .replace(" Read the project again; use that read as your base.", "");
+  const own = refusal.fix !== undefined && !COMMAND_LINE.test(refusal.fix) ? refusal.fix : ANY_FIX;
+  const field = fieldIn(tool, refusal);
+  let text = [
+    `Refused (${cut(code, 100)}): ${cut(message, 2000)}`,
+    ...(field === undefined ? [] : [`Argument: ${cut(field, 200)}`]),
+    `Fix: ${cut(fixFor(code, tool) ?? own, 500)}`,
+    ...(code.startsWith("arguments.") ? [`Example: ${JSON.stringify(tool.example)}`] : []),
+  ].join("\n");
+  const list = (title: string, values: readonly unknown[]) => {
+    const more = (n: number) => `\n- and ${n} more`;
+    const lines = values
+      .slice(0, MAX_LISTED)
+      .map((v) => `\n- ${cut(JSON.stringify(v) ?? "", 500)}`);
+    let added = `\n${title}:`;
+    let n = 0;
+    const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
+    if (added.length > room) return;
+    while (n < lines.length && added.length + (lines[n] as string).length <= room)
+      added += lines[n++];
+    text += n < values.length ? added + more(values.length - n) : added;
+  };
+  const { accepted, conflicts } = refusal;
+  if (conflicts?.length) list("Changed since you read it", conflicts);
+  if (accepted !== undefined) list("Accepted", Array.isArray(accepted) ? accepted : [accepted]);
+  return text;
+}
+
+const quoted = (name: string) => `"${cut(name, 100)}"`;
+
+/** The value at `path` in what the agent sent. */
+const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
+  path.reduce<unknown>(
+    (v, key) => (v as Record<PropertyKey, unknown> | null | undefined)?.[key],
+    raw,
+  );
+
+const TYPES: Readonly<Record<string, string>> = {
+  string: "text",
+  int: "a whole number",
+  number: "a number",
+  boolean: "true or false",
+  array: "a list",
+  object: "an object",
+  record: "an object",
+};
+const typeOf = (value: unknown) =>
+  value === null
+    ? "null"
+    : typeof value === "number" && !Number.isInteger(value)
+      ? String(value)
+      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? typeof value);
+
+/** What the value should have been, in words: "a whole number", "\"start\"". */
+function wanted(issue: z.core.$ZodIssue): string {
+  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? issue.expected;
+  if (issue.code === "invalid_value")
+    return issue.values
+      .slice(0, MAX_LISTED)
+      .map((v) => JSON.stringify(v))
+      .join(", ");
+  return issue.message;
+}
+
+/** The same for each way a union could have been met. */
+function ways(errors: readonly z.core.$ZodIssue[][]): string {
+  const all = errors.flatMap(([issue]) => {
+    if (!issue) return [];
+    const at = issue.path.map(String).join(".");
+    return [at ? `an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
+  });
+  const last = all.pop() ?? "";
+  return all.length > 0 ? `${all.join(", ")}, or ${last}` : last;
+}
+
+/** Why the input isn't one the tool takes: every fault in the message, the first one's code. */
+function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
+  const faults = error.issues.map((issue): Refusal => {
+    const at = issue.path.map(String).join(".");
+    if (issue.code === "unrecognized_keys") {
+      const key = issue.keys[0] as string;
+      return {
+        code: "arguments.unknown",
+        message: `There is no argument ${issue.keys.slice(0, MAX_LISTED).map(quoted).join(", ")}${at && ` in ${quoted(at)}`}.`,
+        field: at ? `${at}.${key}` : key,
+        ...(at ? {} : { accepted: Object.keys(tool.input.shape) }),
+      };
+    }
+    const value = valueAt(raw, issue.path);
+    const field = at === "" ? {} : { field: at };
+    if (value === undefined)
+      return { code: "arguments.missing", message: `${quoted(at)} is missing.`, ...field };
+    if (issue.code === "invalid_type") {
+      const message = `${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
+      return { code: "arguments.wrongType", message, ...field };
+    }
+    const union = issue.code === "invalid_union" && issue.errors.length > 0;
+    return {
+      code: "arguments.badValue",
+      message: union
+        ? `${quoted(at)} must be one of these: ${ways(issue.errors)}.`
+        : `${quoted(at)}: ${issue.message}.`,
+      ...field,
+      ...(issue.code === "invalid_value" ? { accepted: issue.values } : {}),
+    };
+  });
+  const [first] = faults as [Refusal, ...Refusal[]];
+  const shown = faults.slice(0, MAX_LISTED).map((f) => cut(f.message, 300));
+  const more = faults.length - shown.length;
+  return { ...first, message: `${shown.join(" ")}${more > 0 ? ` And ${more} more.` : ""}` };
+}
+
+const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
+const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
+
+/** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
+    that none covers its input. Throws for anything else, so it is never taken for "no gate
+    needed": another tool's function, or one that gives undefined, a promise or "reads". */
+function categoryOf(tool: Tool, input: never): AgentAccessCategory | null {
+  const { access } = tool;
+  if (access === "reads") return null;
+  if (typeof access === "function" && tool.name !== SET_SETTING)
+    throw new Error(`${tool.name}: only ${SET_SETTING} may work its access out from the input`);
+  const category = typeof access === "function" ? access(input) : access;
+  if (category === null && typeof access === "function") return null;
+  if (category !== null && AGENT_ACCESS_CATEGORIES.includes(category)) return category;
+  throw new Error(`${tool.name}: access gave ${JSON.stringify(category)}, which is no category`);
+}
+
+export async function runTool(
+  tool: Tool,
+  rawInput: unknown,
+  context: CallContext,
+): Promise<ToolAnswer> {
+  const refused = (refusal: Refusal & { fix?: string }): ToolAnswer => ({
+    content: [{ type: "text", text: refusalText(tool, refusal) }],
+    isError: true,
+  });
+  const { gate, powers, report, ...rest } = context;
+  let started = false;
+  const changed = () =>
+    started && !tool.hints.readOnly
+      ? "Something may have been changed: read the project again before you go on."
+      : "Nothing was changed.";
+  const stopped = () => refused({ ...STOPPED, fix: changed() });
+  // its powers end with the call, whoever still holds them
+  const end = new AbortController();
+  const signal = AbortSignal.any([context.signal, end.signal]);
+  try {
+    const raw = rawInput ?? {};
+    const input = tool.input.safeParse(raw);
+    if (!input.success)
+      return refused({ ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX });
+    const category = categoryOf(tool, input.data as never);
+    let can = {};
+    if (category !== null) {
+      const allowed = async () => {
+        const answer = await gate(category);
+        // last: it may have ended while the settings were read
+        if (signal.aborted) return STOPPED;
+        return answer.access === "allowed" ? null : answer.refusal;
+      };
+      const no = await allowed();
+      if (no) return no === STOPPED ? stopped() : refused(no);
+      // only what was allowed is ever in the handler's hands
+      can = { [category]: powers({ allowed, signal })[category] };
+    }
+    signal.throwIfAborted();
+    started = true;
+    const result = await tool.run(input.data as never, {
+      ...rest,
+      signal,
+      can: Object.freeze(can),
+    });
+    if (isRefusal(result)) return result.code === STOPPED.code ? stopped() : refused(result);
+    const output = tool.output.safeParse(result);
+    if (!output.success) throw output.error;
+    return {
+      content: [{ type: "text", text: JSON.stringify(output.data) }],
+      structuredContent: output.data,
+    };
+  } catch (error) {
+    if (context.signal.aborted) return stopped();
+    report(error);
+    return refused({
+      code: "tool.failed",
+      message: `An error inside Kinetic stopped "${tool.name}"; its details are in Kinetic's diagnostics.`,
+      fix: `${changed()} If the same call fails again, tell the user.`,
+    } satisfies AccessRefusal);
+  } finally {
+    end.abort();
+  }
+}

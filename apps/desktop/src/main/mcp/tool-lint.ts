@@ -6,7 +6,8 @@
 import { measuresTimeInSeconds, namesUnit, UNIT_WORDS } from "@kinetic/engine";
 import { z } from "zod";
 import { AGENT_ACCESS_CATEGORIES } from "../../shared/agent-access.js";
-import type { Tool } from "./tool.js";
+import { MAX_DESCRIPTION, MAX_EXAMPLE } from "./budgets.js";
+import { SET_SETTING, type Tool } from "./tool.js";
 
 const KINETIC = "kinetic";
 const OWNER = /^[a-z][a-z0-9-]*$/;
@@ -17,8 +18,6 @@ const TOO_BARE = ["id", "user", "from"];
 const NAMELESS_IDS = ["read_id", "request_id", "cursor_id"];
 /** An eval task's name: its file in evals/mcp/tasks/, without ".ts". */
 const EVAL_NAME = /^[a-z0-9][a-z0-9_-]*$/;
-/** The one tool whose input decides its access: the setting it changes has a level of its own. */
-const SET_SETTING = "set_setting";
 
 /** A JSON schema node as zod writes it (only what the rules read). */
 interface Node {
@@ -236,6 +235,10 @@ export function lintTool(tool: Tool): string[] {
     out.push(
       "description is empty: say what it does and when to use it, for an agent that must choose",
     );
+  else if (tool.description.length > MAX_DESCRIPTION)
+    out.push(
+      `description is too long: at most ${MAX_DESCRIPTION} characters, since every conversation carries it`,
+    );
   out.push(...accessProblems(tool));
   if (!Array.isArray(tool.evals) || tool.evals.length === 0)
     out.push("it has no eval task: write one (evals/mcp/load-task.ts) and name it in evals");
@@ -253,6 +256,10 @@ export function lintTool(tool: Tool): string[] {
   out.push(
     ...(typeof input === "string" ? [`input ${input}`] : inputProblems(input, unchecked, anyType)),
   );
+  if (typeof input !== "string" && !tool.input.safeParse(tool.example).success)
+    out.push("example is not an input it takes: give one that its own input schema accepts");
+  else if ((JSON.stringify(tool.example) ?? "").length > MAX_EXAMPLE)
+    out.push(`example is too long: at most ${MAX_EXAMPLE} characters as JSON`);
   const taken = published(tool.output, "input");
   const told = published(tool.output, "output");
   if (typeof taken === "string") out.push(`output ${taken}`);

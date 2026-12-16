@@ -22,6 +22,7 @@
     "app-layout-small.test.ts": 1103,
     "app-look.test.ts": 786,
     "app-new-project.test.ts": 304,
+    "app-mcp.test.ts": 20,
     "app-output.test.ts": 81,
     "app-outside-edits.test.ts": 141,
     "app-palette.test.ts": 627,
@@ -58,6 +59,7 @@
     "cli.test.ts": 34,
     "component-ink.test.ts": 2,
     "golden.test.ts": 1,
+    "mcp-server.test.ts": 40,
     "modifiers.test.ts": 2,
     "render-host.test.ts": 25
   }

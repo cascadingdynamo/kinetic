@@ -49,7 +49,7 @@ export interface QuitAnswer {
 let built = false;
 export function buildOnce(): void {
   if (built || process.env.KINETIC_TEST_BUILT) return;
-  const drivers = ["test/integration/driver.ts", "test/integration/app-driver.ts"];
+  const drivers = ["driver", "app-driver", "mcp-driver"].map((d) => `test/integration/${d}.ts`);
   execFileSync(process.execPath, ["build.mjs", ...drivers.flatMap((d) => ["--driver", d])], {
     cwd: desktopDir,
     stdio: "inherit",

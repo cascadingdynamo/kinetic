@@ -173,6 +173,30 @@ module.exports = {
       to: { pathNot: ["(^|/)node_modules/react/", "(^|/)node_modules/@types/react/"] },
     },
     {
+      name: "agent-tools-change-nothing-themselves",
+      comment:
+        "An agent tool reaches what writes or exports a project only through `context.can`, which " +
+        "the wrapper fills once the user's setting allows it (main/mcp/tool.ts). So the tools and " +
+        "the files they share import only what is listed here: add what reads or works something " +
+        "out, never a file that also writes. powers.ts holds those functions, projects.ts the " +
+        "paths, server.ts starts it all. Types can do nothing.",
+      severity: "error",
+      from: {
+        path: "^apps/desktop/src/main/mcp/",
+        pathNot: "^apps/desktop/src/main/mcp/(server|powers|projects)\\.ts$",
+      },
+      to: {
+        pathNot: [
+          "^apps/desktop/src/main/mcp/(?!(server|powers|projects)\\.ts$)",
+          "^apps/desktop/src/main/(project-folder|revision-of)\\.ts$",
+          "^apps/desktop/src/shared/",
+          "^packages/(engine|project)/src/index\\.ts$",
+          "(^|/)node_modules/zod/",
+        ],
+        dependencyTypesNot: ["type-only"],
+      },
+    },
+    {
       name: "no-unresolvable",
       comment:
         "Unresolvable imports include deep imports like @kinetic/engine/src/x (blocked by package exports).",
