@@ -61,11 +61,13 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Throwaway code on its own branch, never merged. Record: `docs/superpowers/spikes/<date>-mcp-windows-stdin.md`.
 
-- [ ] **Step 1:** Make a minimal build: the app's CLI mode answers one request read from standard input and ends when the input closes. No SDK.
-- [ ] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
-- [ ] **Step 3:** Do the same with the AppImage and the `.deb`.
-- [ ] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
-- [ ] **Step 5:** Report the result. **Task 5 and later don't start before it.** If the plain way passes, go on. If a fallback is needed, report its real cost; D1 already accepts a small extra program, so ask the owner only if it differs from what D1 describes or if nothing works. Commit the record: `docs: record the mcp windows input spike`.
+- [x] **Step 1:** Make a minimal build: the app's CLI mode answers one request read from standard input and ends when the input closes. No SDK.
+- [x] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
+- [x] **Step 3:** Do the same with the AppImage and the `.deb`.
+- [x] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
+- [x] **Step 5:** Report the result. **Task 5 and later don't start before it.** If the plain way passes, go on. If a fallback is needed, report its real cost; D1 already accepts a small extra program, so ask the owner only if it differs from what D1 describes or if nothing works. Commit the record: `docs: record the mcp windows input spike`.
+
+**Result (2026-12-16):** the plain way fails on Windows; `Kinetic.exe` in Node mode as the go-between passed 20 of 20 and every other check; Linux passes the plain way. It costs less than what D1 accepts, so the later tasks may start. [Record](../spikes/2026-12-16-mcp-windows-stdin.md).
 
 ## Step 2: Safer writes
 
@@ -124,13 +126,13 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Risk:** High. A new long-lived process, a new dependency and the boundary that confines paths.
 
-**Files:** Create `apps/desktop/src/main/mcp/server.ts`, `run-tool.ts`, `projects.ts`. Modify `cli-commands.ts`, `cli.ts`, `apps/desktop/package.json`; on Windows, what Task 2 decided. Test: `mcp-projects.test.ts`, `mcp-run-tool.test.ts` (unit), `mcp-server.test.ts` (integration).
+**Files:** Create `apps/desktop/src/main/mcp/server.ts`, `run-tool.ts`, `projects.ts`. Modify `cli-commands.ts`, `cli.ts`, `apps/desktop/package.json`; on Windows, the go-between Task 2 proved (`apps/desktop/src/main/mcp-bridge.cjs` on `spike/mcp-stdin`), and an input read from file descriptor 0 instead of `process.stdin`. Test: `mcp-projects.test.ts`, `mcp-run-tool.test.ts` (unit), `mcp-server.test.ts` (integration).
 
 **Interfaces:** Produces `fixFor(code, tool)`, the server's advice for a shared refusal; `resolveProject(allowed, given?)` and `confine(root, path)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; `runTool(tool, rawInput, context)`; and `kinetic mcp --config <folder>`.
 
-- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included.
+- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included, and on Windows the go-between's command with `ELECTRON_RUN_AS_NODE`; on Linux, started with only the variables the SDK's client passes on plus what `--config` prints, the server starts.
 - [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack; **an access, settings or write refusal gets the server's own fix and argument names:** over every `agentAccess.*`, `setting.*` and `project.write.*` code, no text names a `kinetic` command, a `--` option or a field the tool doesn't have, and a code without a server fix fails the test.
-- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current client and one on the oldest protocol the SDK serves list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
+- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current client and one on the oldest protocol the SDK serves list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open. The go-between, run with the test machine's own Electron: bytes pass unchanged both ways (1 MB, a character cut in two), only a blank start is dropped, the exit code comes through, and killing either process ends the other.
 - [ ] **Step 4:** Implement with the SDK's stdio server, registering only from `listTools()`. Give the SDK a schema object that publishes the strict schema and passes the input through.
 - [ ] **Step 5:** Report the installed app's size before and after the dependency. Regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
 
@@ -299,7 +301,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Modify `scripts/package/`, `.github/workflows/release.yml`. Create `docs/guide/mcp.md`, linked in `docs/README.md` and `docs/doc-map.json`. Modify `docs/guide/ax.md`, `CLAUDE.md` (the registry's row in Extension points), `ROADMAP.md`.
 
-- [ ] **Step 1:** On the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, list the tools, make one edit and close the input. Make that part of the release smoke test.
+- [ ] **Step 1:** On the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, with exactly what `--config` prints and no other variables, list the tools, make one edit and close the input. On Windows also from a folder with spaces and non-ASCII letters. It fails if the RunAsNode fuse is off or the go-between has moved. Make that part of the release smoke test.
 - [ ] **Step 2:** Write the guide: set up a client, what each level does, what the confirm list in the spec says about reading, automatic answers and guiding agents, and that the technique format can change.
 - [ ] **Step 3:** Follow the guide from scratch on Windows and on Linux. Run the full check. Commit `docs: add the mcp guide`.
 
