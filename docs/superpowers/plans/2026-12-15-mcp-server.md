@@ -1,6 +1,6 @@
 # MCP Server Implementation Plan (#400, #210)
 
-> **DO NOT START.** This plan waits for the owner to approve the spec. Tasks 1 and 2 (the Windows spike) may start then. From Task 3 on it also waits for #103 (agent access, branch `feat/agent-access`) and #104 (settings, branch `feat/cli-settings`) to be merged. Both are built and in review. The apply fix it builds on is merged (#405).
+> **Accepted by the owner, 2026-12-16,** with the qualifications in the spec. Tasks 1, 2 and 14 start at once. Task 3 builds on #103 and #104. Task 5 and later wait for Task 2's result. Tracked in #414. Return to the owner only if building or testing shows a materially different trade-off.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. Review depth follows each task's risk tier (CLAUDE.md, Plans).
 
@@ -24,9 +24,13 @@
 - Full `npm run check` after Tasks 4, 7, 10, 13, 15 and 17.
 - Tool descriptions, refusals and the approval form are read by people too: `docs/guide/copy.md`.
 
+- **Say only what Kinetic enforces.** A row or a form decides what Kinetic does for an agent. No UI text, refusal, tool description, log or doc says or suggests that Kinetic controls an agent's own file access, or that a person gave an approval: the AI app sent it.
+- **Clients: what the SDK supports, as the SDK supports it.** No code of our own for other clients. If an older client needs a workaround, drop the case and report it.
+- **Unsure how something behaves? Test it** and record the result. No abstraction for a case nobody has seen.
+
 ## Review Focus
 
-1. The user changes a value; the agent finds something else, then writes the first value: refused, never replaced (Task 9).
+1. The user changes a value; the agent finds something else, then writes the first value: refused, never replaced (Task 9). The same after a restart with an expired id, and with the id left out once an expired one was seen.
 2. An approved export is sent again, or with other arguments: never runs twice (Task 11). An approval never reaches `kinetic settings` (Task 13).
 3. The client answers the form with nothing, a wrong type, a cancel, or too late: a no (Task 11).
 4. Two edits of one request arrive together: both land, in order, as one History entry by that agent (Tasks 4, 10).
@@ -43,11 +47,11 @@
 
 **Files:** Modify ADR 0017, `docs/decisions/0007-extension-api.md`, the spec's status line, `ROADMAP.md`.
 
-- [ ] **Step 1:** Record the owner's answers in the spec, the confirm list included. Set ADR 0017 to accepted, with any change.
-- [ ] **Step 2:** Add to ADR 0007, under Next doors: "agent-facing contributions are data or headless code; page code only shows and starts (ADR 0017)".
-- [ ] **Step 3:** Open an issue that tracks building the server, in the MCP milestone, with this plan's tasks. Put #103, #104 and #233 in relation to it.
-- [ ] **Step 4:** Open an issue for T3, and one for each point the coverage tables call open that has none. Only then close #210 and #350, linking the tables.
-- [ ] **Step 5:** Run `npm run docs:check`; expected: passes. Commit `docs: accept the mcp server design`.
+- [x] **Step 1:** Record the owner's answers in the spec, the confirm list included. Set ADR 0017 to accepted, with any change.
+- [x] **Step 2:** Add to ADR 0007, under Next doors: "agent-facing contributions are data or headless code; page code only shows and starts (ADR 0017)".
+- [x] **Step 3:** Open an issue that tracks building the server, in the MCP milestone, with this plan's tasks. Put #103, #104 and #233 in relation to it.
+- [x] **Step 4:** Open an issue for T3, and one for each point the coverage tables call open that has none. Only then close #210 and #350, linking the tables.
+- [x] **Step 5:** Run `npm run docs:check`; expected: passes. Commit `docs: accept the mcp server design`.
 
 ### Task 2: Spike: does packaged Windows get its input? (T4)
 
@@ -61,7 +65,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 - [ ] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
 - [ ] **Step 3:** Do the same with the AppImage and the `.deb`.
 - [ ] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
-- [ ] **Step 5:** Report the result, the fallback and its real cost to the owner. **Task 5 and later don't start before that answer.** Commit the record: `docs: record the mcp windows input spike`.
+- [ ] **Step 5:** Report the result. **Task 5 and later don't start before it.** If the plain way passes, go on. If a fallback is needed, report its real cost; D1 already accepts a small extra program, so ask the owner only if it differs from what D1 describes or if nothing works. Commit the record: `docs: record the mcp windows input spike`.
 
 ## Step 2: Safer writes
 
@@ -126,7 +130,7 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 - [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included.
 - [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack; **an access, settings or write refusal gets the server's own fix and argument names:** over every `agentAccess.*`, `setting.*` and `project.write.*` code, no text names a `kinetic` command, a `--` option or a field the tool doesn't have, and a code without a server fix fails the test.
-- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current and an older client list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
+- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current client and one on the oldest protocol the SDK serves list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
 - [ ] **Step 4:** Implement with the SDK's stdio server, registering only from `listTools()`. Give the SDK a schema object that publishes the strict schema and passes the input through.
 - [ ] **Step 5:** Report the installed app's size before and after the dependency. Regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
 
@@ -170,11 +174,16 @@ Depends on no other branch: it may start as soon as the owner approves.
   - **two subagents:** X finds B; the user changes B; Y finds B; X finds A from its own id and edits B with that newest id: refused. The same when X's second find gives no id
   - **a page and an edit sent together:** the user changes B; page 1 doesn't show B; page 2, which does, and an edit of B with page 1's id arrive together: refused
   - **a restart:** the agent finds B; the user changes B; the server restarts; the agent finds only A with its old id and edits B: refused. Also when the old id was itself made while B's change was unseen
-  - the same restart with the id left out, or its revision gone: the edit passes (the known gap, named in the test); with the revision gone, the find's answer says to read again
+  - the same restart with the id left out and no old id ever seen: the edit passes (the known gap, named in the test)
+  - **an expired id** (its revision gone, or not readable): the agent finds only A with it and edits B: refused with `read.refresh`, whether B changed or not, naming B and the `find` that shows it; after that `find` the same edit passes
+  - **leaving the id out doesn't help:** an edit or a find with an expired id, then a find of A without an id, then an edit of B: refused. The same with a kept revision, for what changed since it, also when the find without an id came first
+  - after an expired id, an edit that only adds a clip passes; one that touches many clips is refused until all of them are shown
+  - **a new session isn't slowed down:** a server never given an unknown id gives no `read.refresh`, and one project's expired id doesn't affect another project
+  - the refusal's own next call works as written: following it once leads to an edit that passes
   - a change between pages is still unseen
   - a `concise` answer clears timing but not a changed prop; a value cut short isn't cleared, and one paged whole is, with its last part
   - `look`, `check`, `learn`, a dry run and the refusal itself clear nothing: the same edit sent again is refused again
-  - an edit with no id, an unknown one, or one from before a restart is refused with what to call
+  - an edit with no id, an unknown one, or one from before a restart is refused with `read.expired` and the `find` to call
   - this server's own edits are known, also to another request; another process's with the same agent name aren't
   - a value changed and put back is unseen; so is what Undo took back
   - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
@@ -210,8 +219,8 @@ Depends on no other branch: it may start as soon as the owner approves.
 **Interfaces:** Consumes `agentAccess`. Produces a prepared question `{ text, action, expires }` that the in-app card (#23) can show later, and `Approval`, an object only this file can make: good for one call and one exact action. Task 13 hands it to `setSetting`.
 
 - [ ] **Step 1: Failing tests, the gate:** each level for each category; a client that declares no form gets `agentAccess.ask`; an unreadable choice gets `agentAccess.unreadable`, and so does one that must be made again after a repair, with no form shown; a row changed to Blocked while the form is open refuses; a dry run under Ask First is refused and gives no counts; an edit that would be refused anyway never asks.
-- [ ] **Step 2: Failing tests, one use:** Allow Once runs once; **the same approved export sent again asks again and writes nothing**, also when both copies arrive together, and after the first one failed; other arguments, a changed project, a changed signature, an expired state and one from before a restart ask again, as a refusal or a new form, never a protocol error.
-- [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form.
+- [ ] **Step 2: Failing tests, one use** ("approved" here means the AI app sent Allow Once): Allow Once runs once; **the same approved export sent again asks again and writes nothing**, also when both copies arrive together, and after the first one failed; other arguments, a changed project, a changed signature, an expired state and one from before a restart ask again, as a refusal or a new form, never a protocol error.
+- [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form if the SDK shows it one, and else `agentAccess.ask`; no text, log or History entry says that a person approved.
 - [ ] **Step 4:** Implement. Check the signed state in our own code, not through the SDK's hook. The key is made at start and never stored.
 - [ ] **Step 5:** Try it by hand in Claude Code: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
 - [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
@@ -279,8 +288,8 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 - [ ] **Step 1:** Add the planted-fault task with its control, and those in the spec, section 12, that no tool's task covers. Hold out a fifth.
 - [ ] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
-- [ ] **Step 3:** The runner prints the expected cost and stops at a limit. **Ask the owner before the first paid run.**
-- [ ] **Step 4:** Run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
+- [ ] **Step 3:** The runner prints the expected cost and stops at a limit. **Measure the cost first:** one small run of a few tasks, then report the cost per task and for a whole baseline to the owner. No recurring budget or threshold before that.
+- [ ] **Step 4:** With the owner's yes to that cost, run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
 - [ ] **Step 5:** Run T1 and T5. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
 
 ### Task 17: Packaged builds and the guide

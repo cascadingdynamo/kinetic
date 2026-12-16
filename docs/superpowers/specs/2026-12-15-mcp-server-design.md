@@ -1,7 +1,7 @@
 # The MCP server (#400; settles #210 and #350)
 
-Status: **proposed, waiting for the owner** (revised after an independent review, 2026-12-15). No
-server code exists or starts before approval. Plan:
+Status: **accepted by the owner, 2026-12-16**, all twelve decisions and all twelve confirmations, with
+the [qualifications](#the-owners-qualifications) below. Plan:
 `docs/superpowers/plans/2026-12-15-mcp-server.md`. Decision record:
 `docs/decisions/0017-agent-tool-registry.md`. What was checked, and what wasn't: [Sources](#sources).
 
@@ -20,15 +20,15 @@ export, and list or change settings. They use the code the app and the `kinetic`
 - **The biggest risk is Windows.** The plain way to connect may not work there, so it is tested
   before anything else is built.
 
-## Decisions for you
+## Decisions
 
-"Accept all" means every recommendation here and every item in the list below it.
+Every recommendation here and every item in the list below it is accepted.
 
 | # | Question | Recommended, and its cost | Alternative, and what changes |
 |---|---|---|---|
 | D1 | How does it run? | As its own hidden program beside the app. It can't see what you have selected. **Windows may need a small extra program** that passes messages between the AI app and Kinetic. We test that first; if needed, it is one more file to build, ship and keep safe | Inside the open app: the agent could see your selection, but Kinetic must be open, and every system needs that message channel |
 | D2 | How many tools? | Eight, each for a whole job. The agent looks up the details of an edit when it needs them | One for each kind of edit, 27 now: nothing to look up, but a long list in every conversation and more steps per change |
-| D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number. The agent hands it back when it edits or looks again. An edit without one is refused; a look without one can cost an extra refusal. One gap stays: after a restart, if the number is left out or too old. On the command line, the gap closes only for agents that use the number | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
+| D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number. The agent hands it back when it edits or looks again. An edit without one is refused; a look without one can cost an extra refusal. A number Kinetic no longer knows means the agent must look again before it may replace anything. One gap stays: after a restart, if the number is left out. On the command line, the gap closes only for agents that use the number | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
 | D4 | What may an agent replace? | Anything except what someone else changed since the agent last saw it. It may replace an older value it never looked at; Undo takes that back | Only what it has looked at: safer for old values, but ordinary edits need an extra call |
 | D5 | What if an agent sends two edits at once (#398)? | Kinetic runs them one after the other, and History keeps the agent's name on both. Changes how the app records outside edits, so it needs careful review | Only tell agents not to: nothing to build, but History can still lose the name |
 | D6 | How are you asked? | Your AI app shows a question that covers one action. Some apps wait only 60 to 90 seconds. If yours can't ask, the action is refused | Wait for cards inside Kinetic (#23): until then Ask First would always refuse |
@@ -36,10 +36,10 @@ export, and list or change settings. They use the code the app and the `kinetic`
 | D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework. The first release reads folders you add; none come with it yet | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
 | D9 | Should Kinetic record where agents struggle (#74)? | Only in a mode for developers, off by default, kept on your computer. You learn nothing from ordinary use | Always on with an off switch: more to learn from, but it records everyone |
 | D10 | When do we run tests that cost money? | By hand, and before a release that changes a tool. One first run shows the cost, then you set a limit. **I have no cost figure yet** | Before every release: catches more, costs more |
-| D11 | Which AI apps can connect? | Current ones and older ones. More combinations to test | Current ones only: less testing, but apps that haven't updated can't connect |
+| D11 | Which AI apps can connect? | Current ones, and the older ones the official MCP package itself supports. Nothing extra is built for others | Current ones only: less testing, but apps that haven't updated can't connect |
 | D12 | How much goes in the first release? | All eight tools, with a simpler `look`. **You asked for these, and they come in the release after:** comparing before and after, a view that follows a moving clip, showing one clip alone (#210), and the friction report (#74) | Everything at once: nothing waits, but the first release grows by two tasks and comes later |
 
-**Please also confirm.** These hold unless you say otherwise:
+**Also confirmed:**
 
 1. **Fewer access rows than #103 named.** It named five: editing, exporting, publishing, files outside
    the project, and spending money, plus finer choices per action. Settings starts with **Agent
@@ -67,6 +67,20 @@ export, and list or change settings. They use the code the app and the `kinetic`
 11. **An agent changes settings marked Allowed without asking.** Changes to app settings, and
     to settings a project keeps only on this computer, aren't in History, so Undo doesn't reach them. The agent is told the old value.
 12. **Kinetic gets one new dependency:** the official MCP package, with what it needs.
+
+### The owner's qualifications
+
+1. **An expired read id forces a fresh look.** Where Kinetic can tell that an agent works from an id it
+   can't honour, it refuses writes that could conflict until the agent has been shown the values again.
+   Advice alone isn't enough. A new session is told apart from a stale one. No stored read chains. The
+   limit about subagents that share a server is accepted for now (section 3).
+2. **Older clients only as far as the SDK supports them.** No compatibility layer of our own.
+3. **Honest words about access.** Kinetic enforces these permissions in its own commands and tools. It
+   doesn't control what an external agent does with files, and it can't promise that a person answered
+   a question an AI app showed. Code, docs and every text a user reads keep to that (section 4).
+4. **Uncertain things are tested, not designed around:** the Windows spike, pictures, approval forms and
+   the evals. Technique folders stay provisional until T3 shows they help. What paid runs cost is
+   measured before a recurring budget or a threshold is set.
 
 ## Goals
 
@@ -117,7 +131,9 @@ export, and list or change settings. They use the code the app and the `kinetic`
 - **End:** the client closes the server's input; SIGTERM also works. An edit that has started writing
   ends whole. An export stops and removes its partial file.
 - **SDK:** `@modelcontextprotocol/server` 2.x (2.5.0 today). It takes zod 4, as Kinetic does, and
-  serves current and older clients. The older 1.x package stops at protocol 2025-11-25.
+  serves current and older clients. The older 1.x package stops at protocol 2025-11-25. **We support
+  what it supports** and add no layer for other clients. Where an older client lacks something, such as
+  a form, the usual refusal answers.
 - **Fresh reads:** every call loads the project from disk. The hidden render window starts on first
   need and is kept.
 - **The app open or closed:** one code path. An open app shows the edit as that agent's History entry;
@@ -347,12 +363,34 @@ parallel, because each continues from the same id and neither covers the other.
 - **After a restart,** the server has forgotten the chain. The id therefore names the last project
   state in which nothing was unseen for it, which the server keeps as a revision. A `find` with the old
   id starts from that state: everything changed since is unseen, the agent's own edits included, until
-  shown. **If the id is left out, or the revision is gone** (the newest 32 are kept), the agent can
-  replace a change it last saw the old value of. When the revision is gone, the answer says to read
-  again what the agent plans to change.
+  shown. If that revision is gone, the id has expired (below). **If the id is left out** and nothing
+  else shows that the session is an old one, it looks like a new session, and the agent can replace a
+  change it last saw the old value of.
 - **An id passed from one agent to another** counts as if the second had seen it all.
 - **Subagents of one server can replace each other's work,** because the server's own edits count as
   known. The instructions say to give each its own clips and its own chain.
+
+### An expired id
+
+An id is **expired** when the server didn't give it out, or no longer remembers it, and can't start from
+the revision it names (the newest 32 are kept). So is one it can't read.
+
+- **An `edit` with any id this server doesn't know is refused,** expired or not, and nothing is written.
+  The refusal (`read.expired`) gives the next call: `find`, for the items the edit touches, with the
+  same id.
+- **A `find` with an expired id works, but its chain starts from "nothing seen":** every value the project
+  has counts as unseen until a `find` on that chain shows it. An edit that would replace one is refused
+  with `read.refresh`, which names the values and the `find` that shows them. An edit that only adds
+  something replaces nothing, so it passes.
+- **Leaving the id out afterwards doesn't help.** Once the server has been given an expired id for a
+  project, every chain started without an id there starts from "nothing seen" too, for as long as the
+  server runs. The same goes for an id whose revision is kept: what changed since that revision is
+  unseen for chains started without an id as well.
+- **A new session** is a server that was never given an id it doesn't know. Its first `find` starts
+  fresh, with no extra refusals.
+
+**The cost:** after a long break or a restart an agent may have to look again at a value nobody changed,
+because Kinetic can't tell. Nothing about a chain is stored, only the revisions kept today.
 
 ### How reads add up
 
@@ -363,7 +401,8 @@ the server; the request id only groups History. So there are never two answers.
 | Case | What happens |
 |---|---|
 | A `find` with an id | The new id covers that chain and what this `find` showed |
-| A `find` without one | Its id covers only what it showed. All else that others changed since the server's first `find` is unseen |
+| A `find` with an expired id, or without one after an expired id was seen | Nothing counts as seen but what it showed, changed or not |
+| A `find` without one, in a new session | Its id covers only what it showed. All else that others changed since the server's first `find` is unseen |
 | Several requests | An id stays good. A new request needs no new `find` |
 | Pages of one `find` | One snapshot of the project. Each page has its own id, continuing the last page's, so an edit sent with page 2 doesn't count page 2 |
 | Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short or paged counts once its last part is shown |
@@ -398,7 +437,7 @@ the server; the request id only groups History. So there are never two answers.
   a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
   equals `refusedAt`, so it goes on and is refused again.
 - A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
-  one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart, as above.
+  one**. It is closed for agents that pass the new id. Through the server it is closed except after a restart with the id left out, as above.
 
 ### Parallel calls (#398)
 
@@ -458,6 +497,9 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
   the agent can't act on.
 - **Time:** Anthropic says to plan for 60 seconds in Claude Code on the web and 90 in chat. A late
   answer may never arrive, so nothing has happened and the agent is told the question went unanswered.
+- **What an approval proves:** that the AI app sent Allow Once. Some apps can answer by themselves, and
+  Kinetic can't tell. So no text, log or History entry says that a person approved. The same honesty
+  holds for the rows: they decide what Kinetic does for an agent, not what the agent can do to files.
 - Anything but Allow Once is a no: closed, empty, or the wrong type. Unattended runs have no one to ask.
 - **Later (#23):** a card in Kinetic shows the same prepared question.
 
@@ -510,7 +552,7 @@ built-in zones. Your own sets need a confined reader of your user folder: **open
   release.** Nothing is downloaded.
 - **What it reads:** a folder with a `SKILL.md` file, laid out as
   [Agent Skills](https://agentskills.io/specification) are. **This is provisional and can change after
-  T3**, and the guide says so.
+  T3**, and the guide says so. If T3 doesn't show that a folder helps, it goes no further.
 - **What it does:** `learn` lists name and summary, then gives one file at a time as text.
 - **Reading never grants running.** Scripts are text. A folder's example changes nothing until the agent
   makes an ordinary `edit`. Its component code runs only once it is in the project, in the same sandbox
@@ -590,7 +632,7 @@ From the owner's comment on #210. The first six run in `npm run check:fast`.
 | 4 | Names beside ids | An id in an output needs a name beside it. `read_id`, `request_id` and cursors are exempt |
 | 5 | Errors | Every refusal, bad arguments included, has a code, a cause and a fix or example, fits the text limit and has no stack trace |
 | 6 | Annotations | Both hints are set and agree with the category |
-| 7 | Eval regression | Fails a run when scores, tokens or errors get worse than a threshold. **The threshold is open:** one baseline can't show how much scores vary by chance. The plan proposes one after three baseline runs, and you decide |
+| 7 | Eval regression | Fails a run when scores, tokens or errors get worse than a threshold. **The threshold is open:** one baseline can't show how much scores vary by chance. The plan first measures what a run costs, then proposes a threshold after three baseline runs, and the owner decides |
 
 ## 14. Delivery
 
@@ -614,7 +656,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Descriptions, units, clear names, strict schemas | §2; guard 2 |
 | Annotations tied to #103 | §2 table; guard 6 |
 | Evals from day one, held-out set, metrics | §12. Tasks from day one, paid runs later |
-| Evals on the showcase and template projects (#145, #146) | §12. **Partly open:** the Example is used; the Feature Showcase is parked |
+| Evals on the showcase and template projects (#145, #146) | §12. **Partly open**, #145: the Example is used; the Feature Showcase is parked |
 | Namespacing, JSON or Markdown | T5. Names follow §10 |
 
 ### #210, the comments
@@ -622,7 +664,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Point | Answer |
 |---|---|
 | Seven guards at one registry | §13, ADR 0017 |
-| Guard 7: trigger and budget are the owner's | D10. **Open: the spending limit and the threshold** |
+| Guard 7: trigger and budget are the owner's | D10. **Open: the spending limit and the threshold**, set after the first measured run (#414) |
 | Extension tools: one registry, `<owner>.<name>`, fixed categories | §10 |
 | Agent-facing contributions are data or headless code; the line in ADR 0007 | §10; the plan's first task adds the line |
 | Same behaviour with the app open or closed | §1 |
@@ -630,13 +672,13 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Shared Refusal, ChangeResult, agent names | §2 |
 | Include #350, #351, #352; folders work from the CLI; reading doesn't grant running | §7; `kinetic learn` |
 | Discovery, preview and one reversible edit with an existing project | `learn`, `find`, `edit`. A preview is a file path in v1 |
-| Moon Mail: find the beat | `find`, interpolation, source and editable props included. **Open:** motion inside a component has no keys |
+| Moon Mail: find the beat | `find`, interpolation, source and editable props included. **Open**, #416: motion inside a component has no keys |
 | Moon Mail: strip, range, fixed crop, cuts, exact frames | `look` |
 | Moon Mail: following crop, full-frame inset, isolation, comparison | Next release |
 | Moon Mail: normal-speed loop | **Open**, #233 |
 | Moon Mail: declared relationships, layer order across frames | **Open**, needs #2 |
 | Moon Mail: sizes and shots side by side | **Open**, #233 |
-| Moon Mail: pin reads to project, components and assets | **Partly open:** project.json is pinned, component code only identified, assets neither |
+| Moon Mail: pin reads to project, components and assets | **Partly open**, #417: project.json is pinned, component code only identified, assets neither |
 | Moon Mail: expected revision, what changed, nearest free frame, no old render | §3, existing refusals, `look` |
 | Moon Mail: temporary visibility | Next release |
 | Moon Mail: CLI and MCP use the same material | `kinetic learn`, `kinetic contact-sheet`. `find`'s filters are MCP only |
@@ -650,18 +692,18 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Preview, project, source, assets, notes, exercise | §7 |
 | Inspect intermediate frames and cuts | `look` |
 | Review at playback speed | **Open**, #233. Until then the agent or user plays an export |
-| Compare preview with export | **Open.** `look` and export share the renderer, but no tool compares a frame with the finished video |
+| Compare preview with export | **Open**, #418. `look` and export share the renderer, but no tool compares a frame with the finished video |
 | Discover summaries, fetch on demand; works across clients and from the CLI | §7 |
 | Existing operations and permissions; reading never authorizes | §7, §4 |
-| Personal direction kept apart from techniques | `learn` writes nothing. **Open:** where personal direction lives |
-| Compatible version, capabilities and licence in the index | **Open**, part of T3 |
+| Personal direction kept apart from techniques | `learn` writes nothing. **Open**, #419: where personal direction lives |
+| Compatible version, capabilities and licence in the index | **Open**, part of T3 (#415) |
 | First evaluation, with and without the folder | T3 |
 | Motion strip; frame lists, crops and review prompts | `look`; §7, as text |
 | Isolation | Next release |
 | Attachment overlay, scenery sweep | **Open**, #2 and #233 |
 | Lighting and weight | A reviewer judges it from `look` |
 
-#210 and #350 can close once every open point above has an issue. The plan's first task sees to that.
+Every open point above has an issue, so #210 and #350 are closed. #414 tracks the build.
 
 ### #400
 
@@ -674,7 +716,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Settings tools (#104) | §5. The functions are built, in review; §5 lists what the server still needs |
 | Feedback (#74) | §8, next release |
 | Safe-zone core (#88) | §6 |
-| Read ids (#399) | §3. **Stays possible** for a bare revision on the command line, and through the server after a restart without a usable id |
+| Read ids (#399) | §3. **Stays possible** for a bare revision on the command line, and through the server after a restart with the id left out |
 | Parallel calls (#398) | §3 |
 
 ## Sources

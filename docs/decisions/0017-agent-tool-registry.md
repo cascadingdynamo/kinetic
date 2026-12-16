@@ -1,6 +1,6 @@
 # 0017: One registry for agent tools, with its guards
 
-Status: **Proposed** (2026-12-15). Docs only; no code yet. Accepted or changed with the MCP design, `docs/superpowers/specs/2026-12-15-mcp-server-design.md` (#400).
+Status: **Accepted** (2026-12-16) with the MCP design, `docs/superpowers/specs/2026-12-15-mcp-server-design.md` (#400).
 
 ## Context
 The MCP server gives agents a small set of tools. Later ones will come from new features and from extensions. The owner asked on #210 that the checklist for a good agent tool be enforced rather than remembered, and that extensions reach agents through one door.
