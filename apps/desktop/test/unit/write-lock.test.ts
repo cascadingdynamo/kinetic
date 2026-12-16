@@ -35,12 +35,13 @@ import { keepsChange, projectWriteParts } from "../../src/shared/project-write.j
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
+import { OTHER_PID } from "./helpers/other-pid.js";
 
 let dir: string;
 const lock = () => join(dir, ".kinetic", "write.lock");
 const owner = () =>
   statSync(lock()).isDirectory() ? join(lock(), readdirSync(lock())[0] as string) : lock();
-const OTHER = { pid: 4242, token: "abcdef1234567890" };
+const OTHER = { pid: OTHER_PID, token: "abcdef1234567890" };
 const putLock = (body: unknown) => {
   mkdirSync(lock(), { recursive: true });
   writeFileSync(
@@ -168,7 +169,9 @@ describe("withWriteLock", () => {
       { alive: () => true, startOf: () => undefined, waitMs: 500, ...c },
     );
     await expect(r).rejects.toThrow(WriteLocked);
-    await expect(r).rejects.toThrow("another Kinetic (process 4242) is writing this project");
+    await expect(r).rejects.toThrow(
+      `another Kinetic (process ${OTHER_PID}) is writing this project`,
+    );
     expect(ran).toBe(false);
     // the other's lock is left alone
     expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
