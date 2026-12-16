@@ -10,9 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { noteAgentWrite } from "../../src/main/agent-write.js";
 import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
-import { applyProjectBatch } from "../../src/main/project-write.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
@@ -174,27 +172,26 @@ describe("outside edits", () => {
   it("Redo Agent Change after Undo puts a three-step request back byte for byte in one write", async () => {
     const { file, a } = await openCopy();
     await a.whenSettled();
-    const dir = join(file, "..");
-    // kinetic apply's write path and note, three times for one request (its --request flag is
-    // the CLI's own work): main's writer gives the bytes the agent leaves
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const env = { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") };
+    const project = join(file, "..");
+    /** The agent's workflow: one read, then each step of the request (`docs/guide/ax.md`). */
+    const step = async (value: number, ...base: string[]) => {
+      const batch = join(dir, `batch-${value}.json`);
+      const calls = [1, 2, 3]
+        .filter((n) => n === value || value > 3)
+        .map((n) => ({ type: "setProjectPref", payload: { id: `test.req.step${n}`, value } }));
+      writeFileSync(batch, JSON.stringify({ label: `Step ${value}`, calls }));
+      const as = ["--as", "Claude", "--request", "req-1", "--json"];
+      return runCli(["apply", project, batch, ...base, ...as], { cwd: dir, env });
+    };
+    const read = await runCli(["inspect", project, "--json"], { cwd: dir, env });
+    expect(read.code, read.stderr).toBe(0);
+    const { revision } = JSON.parse(read.stdout) as { revision: string };
     for (let i = 1; i <= 3; i++) {
-      const r = await applyProjectBatch(
-        dir,
-        [{ type: "setProjectPref", payload: { id: `test.req.step${i}`, value: i } }],
-        {},
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        {
-          beforeWrite: (w) =>
-            noteAgentWrite(dir, { before: w.bytes, next: w.next }, "agent:Claude", {
-              label: `Step ${i}`,
-              request: "req-1",
-            }),
-        },
-      );
-      expect("problem" in r ? r.problem : undefined).toBeUndefined();
+      const r = await step(i, ...(i === 1 ? ["--base", revision] : []));
+      expect(r.code, r.stderr).toBe(0);
       await a.waitFor(`${ENTRIES}.filter((e) => e.by === "agent:Claude").length === ${i}`, {
         label: `the agent's step ${i}`,
         timeoutMs: 30_000,
@@ -215,6 +212,16 @@ describe("outside edits", () => {
     // one write: every step redone by the same one
     expect(new Set(redone.map((e) => e.seq)).size).toBe(1);
     expect(readFileSync(file).equals(applied)).toBe(true);
+    // a value changed since by someone else is kept: the request's next step is refused whole
+    const doc = JSON.parse(applied.toString("utf8"));
+    await saveOutside(file, { ...doc, prefs: { ...doc.prefs, "test.req.step2": 99 } });
+    await a.whenSettled();
+    const kept = readFileSync(file);
+    const refused = await step(4);
+    await a.whenSettled();
+    expect(refused.code).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain("conflict.changedSince");
+    expect(readFileSync(file).equals(kept)).toBe(true);
   });
 
   it.each(editingSizes)(
