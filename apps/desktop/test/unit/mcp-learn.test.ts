@@ -2,17 +2,19 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, EASING_NAMES } from "@kinetic/engine";
 import { getOperation, isRefusal, publicOperationTypes } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { piece } from "../../src/main/mcp/pages.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
+import { MAX_FILES, MAX_TECHNIQUES } from "../../src/main/techniques.js";
 
 let project: string;
 beforeEach(() => {
-  project = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-learn-")));
+  project = realpathSync.native(mkdtempSync(join(tmpdir(), "kinetic-learn-")));
 });
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
@@ -101,6 +103,21 @@ describe("the index", () => {
     expect(last.skipped).toEqual([{ folder: "bad", why: expect.stringContaining("SKILL.md") }]);
   });
 
+  it("says when there are more techniques, or more folders that aren't one, than it lists", async () => {
+    for (let i = 10; i < 22; i++) put(`techniques/bad${i}/notes.md`, "x");
+    const last = (await all({})).at(-1) as Answer;
+    expect(last.skipped).toHaveLength(10);
+    expect(last.note).toMatch(/2 more folders aren't techniques/);
+    for (let i = 0; i < MAX_TECHNIQUES; i++) put(`techniques/a${i}/SKILL.md`, SKILL);
+    expect((await told({})).note).toMatch(/12 more technique folders aren't listed/);
+  });
+
+  it("goes on, however little a page has room for", async () => {
+    const said = { ...SEVERAL, message: `Say which one.${'"'.repeat(5000)}` };
+    const first = await told({}, said);
+    expect(first.topics?.length).toBeGreaterThan(0);
+  });
+
   it("gives Kinetic's own topics without a project, and says what is missing", async () => {
     const index = await told({}, SEVERAL);
     expect(index.topics?.length).toBeGreaterThan(20);
@@ -174,6 +191,30 @@ describe("a technique", () => {
     expect(existsSync(join(project, "ran"))).toBe(false);
   });
 
+  // Windows allows no such names
+  it.skipIf(process.platform === "win32")(
+    "with names that JSON writes longer still ends",
+    async () => {
+      put(
+        "techniques/a/SKILL.md",
+        `---\nname: A\ndescription: ${'"'.repeat(900)}\n---\n${"Do it. ".repeat(3000)}`,
+      );
+      for (let i = 10; i < 50; i++) put(`techniques/a/${i}${'"'.repeat(97)}`, "x");
+      const pages = await all({ topic: "technique:a" });
+      expect(pages.map((p) => p.body).join("")).toBe("Do it. ".repeat(3000));
+      expect(pages[0]?.files?.length).toBeGreaterThan(5);
+      expect(pages[0]?.note).toMatch(/holds more files than are listed/);
+    },
+  );
+
+  it("gives a long summary cut, and says when it holds more files", async () => {
+    put("techniques/a/SKILL.md", `---\nname: A\ndescription: ${"s".repeat(5000)}\n---\nx\n`);
+    expect((await told({ topic: "technique:a" })).summary).toHaveLength(1000);
+    expect((await told({ topic: "technique:a" })).note).not.toMatch(/more files/);
+    for (let i = 0; i < MAX_FILES + 1; i++) put(`techniques/a/f${i}`, "x");
+    expect((await told({ topic: "technique:a" })).note).toMatch(/more files/);
+  });
+
   it("that isn't there, or a file that can't be shown, is refused with why", async () => {
     put("techniques/whip/SKILL.md", SKILL);
     put("techniques/whip/a.bin", "\0");
@@ -188,7 +229,45 @@ describe("a technique", () => {
   });
 });
 
+describe("what Kinetic says", () => {
+  const text = async (topic: string) => (await all({ topic })).map((p) => p.body).join("");
+
+  it("asks the user before a lock is opened, and is right about ids", async () => {
+    const rules = await text("guide:editing");
+    expect(rules).toMatch(/lock is the user's: ask them before/);
+    expect(rules).not.toMatch(/unlock it first/);
+    expect(rules).toMatch(/A key's id only has to differ from every other key's/);
+  });
+
+  it("lists every easing name", async () => {
+    const rules = await text("guide:editing");
+    for (const name of EASING_NAMES) expect(rules).toContain(`\`${name}\``);
+  });
+
+  it("names only what an agent can look up or do here", async () => {
+    for (const { topic } of KINETIC_TOPICS)
+      expect(await text(topic), topic).not.toMatch(/the (components|modifiers) reference|use undo/);
+    expect(await text("operation:setProp")).toContain("component:<name>");
+    expect(await text("operation:addModifier")).toContain("modifier:<name>");
+  });
+
+  it("says that techniques are provisional", () => {
+    expect(learn.description).toMatch(/provisional/);
+  });
+});
+
 describe("pages", () => {
+  it("get at least one whole sign of a text, whatever room there is", () => {
+    for (const room of [-5000, -1, 0, 1, 2])
+      for (const text of ["\u0001\u0002", "😀😀", "a😀", '""', "ab", "x"]) {
+        const first = piece(text, room);
+        expect(first, `${JSON.stringify(text)} in ${room}`).not.toBe("");
+        expect(first).not.toMatch(/[\uD800-\uDBFF]$/);
+        expect(text.startsWith(first)).toBe(true);
+      }
+    expect(piece("", -1)).toBe("");
+  });
+
   const LONG = `${'😀é"\n'.repeat(9000)}end`;
 
   it("join to the whole text, and say how to go on", async () => {

@@ -135,6 +135,20 @@ describe("kinetic mcp", () => {
       drawn_frames: 0,
     });
     expect(errorsOf(broken)).toMatchObject([{ code: "component-build" }]);
+    // nor is one whose own code never ends
+    writeFileSync(join(place.project, "components", "Bars.ts"), "for (;;) {}\nexport default {};");
+    const frozen = await server.call("check", { from_frame: 0 });
+    expect(frozen.result?.structuredContent, textOf(frozen)).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+    });
+    expect(errorsOf(frozen)).toMatchObject([
+      {
+        code: "component-build",
+        file: "components/Bars.ts",
+        message: expect.stringMatching(/doesn't finish loading/),
+      },
+    ]);
   });
 
   it("refuses bad arguments in Kinetic's words, and hides an error's text", async () => {

@@ -7,7 +7,7 @@ import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
-import { check, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
+import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
 
 let project: string;
 beforeEach(() => {
@@ -27,8 +27,11 @@ const failure = (frame: number, message = "values is empty") => ({
   message,
 });
 const host = {
-  inspect: vi.fn(async () => ({ problems: [] as Problem[], components: {} })),
-  renderFrame: vi.fn(async (_: unknown, frame: number) => ({
+  inspect: vi.fn(async (_: unknown, __?: AbortSignal) => ({
+    problems: [] as Problem[],
+    components: {},
+  })),
+  renderFrame: vi.fn(async (_: unknown, frame: number, __?: AbortSignal) => ({
     png: new Uint8Array(),
     problems: [],
     clipErrors: [10, 11, 12].includes(frame) ? [failure(frame)] : [],
@@ -37,8 +40,8 @@ const host = {
   componentTable: () => null,
 };
 beforeEach(() => {
-  host.inspect.mockClear();
-  host.renderFrame.mockClear();
+  host.inspect.mockReset();
+  host.renderFrame.mockReset();
 });
 
 interface Answer {
@@ -176,9 +179,92 @@ describe("with a range", () => {
     expect(await told({ from_frame: 28 })).toMatchObject({ ok: true, drawn_frames: 2 });
   });
 
+  it("gives every clip that fails on one frame", async () => {
+    host.renderFrame.mockResolvedValueOnce({
+      png: new Uint8Array(),
+      problems: [],
+      clipErrors: [failure(0), { ...failure(0), clipId: "c2" }],
+      bounds: {},
+    });
+    const answer = await told({ from_frame: 0, to_frame: 0 });
+    expect(answer.problems.map((p) => p.clip)).toEqual([
+      { id: "c1", name: "c1" },
+      { id: "c2", name: "c2" },
+    ]);
+  });
+
+  it("gives one problem for a clip that fails in one place, whatever its message says", async () => {
+    const at = (line: number) => ({ location: { file: "components/Badge.ts", line, column: 3 } });
+    const fails: object[] = [
+      { ...failure(0, "no value at 0"), ...at(5) },
+      { ...failure(1, "no value at 1"), ...at(5) },
+      { ...failure(2, "other"), ...at(9) },
+      { ...failure(3, "draw() took longer than 3000 ms"), kind: "timed-out" },
+      { ...failure(4, "draw() was disabled"), kind: "timed-out" },
+    ];
+    host.renderFrame.mockImplementation(async (_, frame) => ({
+      png: new Uint8Array(),
+      problems: [],
+      clipErrors: [fails[frame]] as never,
+      bounds: {},
+    }));
+    const { problems } = await told({ from_frame: 0, to_frame: 4 });
+    expect(problems.map((p) => [p.code, p.message, p.at_frame, p.failed_frames])).toEqual([
+      ["draw-threw", "no value at 0", 0, 2],
+      ["draw-threw", "other", 2, 1],
+      ["timed-out", "draw() took longer than 3000 ms", 3, 2],
+    ]);
+  });
+
+  it.each([
+    ["unknown-component", /find lists/],
+    ["draw-threw", /code, or the props/],
+    ["missing-asset", /asset/],
+    ["impure-call", /time\.random/],
+    ["timed-out", /less work/],
+  ])("says what to do about %s", async (kind, fix) => {
+    host.renderFrame.mockResolvedValueOnce({
+      png: new Uint8Array(),
+      problems: [],
+      clipErrors: [{ ...failure(0), kind }] as never,
+      bounds: {},
+    });
+    const { problems } = await told({ from_frame: 0, to_frame: 0 });
+    expect(problems).toMatchObject([{ code: kind, fix: expect.stringMatching(fix) }]);
+  });
+
+  it("says that a hidden track's clips weren't drawn, when there are any in the range", async () => {
+    const hide = (hidden: boolean) =>
+      change((json) => {
+        json.schemaVersion = 3;
+        Object.assign(json.tracks[0] ?? {}, { hidden });
+      });
+    hide(true);
+    expect((await told({ from_frame: 0, to_frame: 1 })).note).toMatch(
+      /hidden track.*aren't drawn/i,
+    );
+    hide(false);
+    expect((await told({ from_frame: 0, to_frame: 1 })).note).not.toMatch(/hidden/);
+  });
+
+  it("draws frame 0 of a project without a length", async () => {
+    change((json) => {
+      json.schemaVersion = 3;
+      for (const track of json.tracks) track.clips = [];
+      Object.assign(json, {
+        settings: { width: 100, height: 100, fps: 30, background: "#000000" },
+      });
+    });
+    expect(await told({ from_frame: 0 })).toMatchObject({ ok: true, drawn_frames: 1 });
+    expect(await call({ from_frame: 1 })).toMatchObject({ code: "check.badRange" });
+  });
+
   it("refuses one that isn't in the project", async () => {
     for (const range of [{ from_frame: 9, to_frame: 3 }, { from_frame: 30 }, { to_frame: 30 }])
-      expect(await call(range), JSON.stringify(range)).toMatchObject({ code: "check.badRange" });
+      expect(await call(range), JSON.stringify(range)).toMatchObject({
+        code: "check.badRange",
+        fix: "Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.",
+      });
     expect(host.renderFrame).not.toHaveBeenCalled();
   });
 
@@ -201,6 +287,63 @@ describe("with a range", () => {
     });
     await expect(call({ from_frame: 0 }, stop.signal)).rejects.toThrow(/abort/i);
     expect(host.renderFrame).toHaveBeenCalledOnce();
+  });
+});
+
+describe("in the time a call has", () => {
+  /** What the render window gives when it is stopped: which clips it had to stop before that. */
+  const stoppedBy = (signal: AbortSignal | undefined, stopped: string[] = []) =>
+    new Promise<never>((_, reject) => {
+      signal?.addEventListener("abort", () =>
+        reject(Object.assign(new DOMException("stopped", "AbortError"), { stopped })),
+      );
+      timeUp();
+    });
+  /** Ends the call's time. */
+  let timeUp = () => {};
+  beforeEach(() => {
+    const real = setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== MAX_CALL_MS) return real(run, ms);
+      timeUp = run;
+      return undefined;
+    }) as never);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("stops inside a frame: what froze is named, the rest isn't said to be fine", async () => {
+    host.renderFrame.mockImplementation(async (_, frame, signal) => {
+      if (frame === 2) return stoppedBy(signal, ["c1"]);
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    });
+    const answer = await told({ from_frame: 0, to_frame: 9 });
+    expect(answer).toMatchObject({ ok: false, drawn_frames: 2, next_from_frame: 2 });
+    expect(answer.note).toMatch(/Frames 0 to 1 were drawn, not frame 2 to 9/);
+    expect(answer.problems).toMatchObject([
+      { code: "timed-out", clip: { id: "c1" }, at_frame: 2, fix: expect.any(String) },
+      {
+        code: "frame-unfinished",
+        at_frame: 2,
+        message: expect.stringMatching(/other clips weren't drawn/),
+        fix: expect.stringMatching(/from_frame 2/),
+      },
+    ]);
+  });
+
+  it("isn't ok either when nothing froze and the frame was only slow", async () => {
+    host.renderFrame.mockImplementation((_, __, signal) => stoppedBy(signal));
+    const answer = await told({ from_frame: 4, to_frame: 9 });
+    expect(answer).toMatchObject({ ok: false, drawn_frames: 0, next_from_frame: 4 });
+    expect(answer.problems).toMatchObject([{ code: "frame-unfinished", at_frame: 4 }]);
+    expect(answer.note).toMatch(/^No frame was drawn/);
+  });
+
+  it("counts the loading, and says when that alone was too long", async () => {
+    host.inspect.mockImplementationOnce((_, signal) => stoppedBy(signal));
+    const answer = await told({ from_frame: 0 });
+    expect(answer).toMatchObject({ ok: false, drawn_frames: 0 });
+    expect(answer.problems).toMatchObject([{ code: "load-unfinished" }]);
+    expect(host.renderFrame).not.toHaveBeenCalled();
   });
 });
 

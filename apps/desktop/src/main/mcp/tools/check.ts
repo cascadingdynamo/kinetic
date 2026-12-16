@@ -16,8 +16,10 @@ import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
 import { defineTool, type ToolContext } from "../tool.js";
 
-/** How long one call draws: an MCP client gives a call up after 60 s by default. */
-export const MAX_DRAW_MS = 30_000;
+/** How long one call takes, loading included: an MCP client gives a call up after 60 s by default. */
+export const MAX_CALL_MS = 30_000;
+/** After this long no new frame is started, so few are cut off by the limit above. */
+export const MAX_DRAW_MS = 25_000;
 
 const frame = z.int().min(0).optional();
 const input = z.strictObject({
@@ -63,8 +65,27 @@ const FIXES: Readonly<Record<ClipError["kind"], string>> = {
   "missing-asset": "Put the asset's file back, or give the clip another asset.",
   "impure-call":
     "Work everything out from `time` and the props (`time.random(n)` for chance), so each frame always draws the same.",
-  "timed-out": "Make the component's draw do less work, or end a loop that never does.",
+  "timed-out":
+    "Make the component's draw do less work, end a loop that never does, or correct the props that this clip gives it.",
 };
+
+/** The time of one call: `signal` stops what is running when it is over, or the call is stopped. */
+interface Limit {
+  signal: AbortSignal;
+  /** `Date.now()` from which no new frame is started. */
+  until: number;
+}
+
+/** `work`, or a rejection as soon as `signal` stops. */
+const within = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+
+const SECONDS = MAX_CALL_MS / 1000;
 
 interface Range {
   first: number;
@@ -75,7 +96,7 @@ interface Range {
 function rangeOf(
   { from_frame, to_frame }: z.output<typeof input>,
   json: unknown,
-): Range | null | Refusal {
+): Range | null | (Refusal & { fix: string }) {
   if (from_frame === undefined && to_frame === undefined) return null;
   // a project of length 0 still has frame 0: its background
   const end = Math.max(projectLength(json), 1) - 1;
@@ -86,17 +107,36 @@ function rangeOf(
     code: "check.badRange",
     message: `Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
     field,
+    fix: `Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
   };
 }
 
-/** Everything wrong with the project without drawing, and whether a frame can be drawn. */
-async function inspected(loaded: LoadedProject, context: Pick<ToolContext, "renderer">) {
+/** Everything wrong with the project without drawing, and whether a frame can be drawn.
+    `unfinished`: the time was over before that was known. */
+async function inspected(
+  loaded: LoadedProject,
+  context: Pick<ToolContext, "renderer" | "signal">,
+  { signal }: Limit,
+): Promise<{ problems: Problem[]; blocked: boolean; unfinished?: Found }> {
   if (loaded.json === null || loaded.componentCode === null)
     return { problems: loaded.problems, blocked: true };
   try {
-    const { problems } = await (await context.renderer()).inspect(loaded);
+    const renderer = await within(signal, context.renderer());
+    const { problems } = await renderer.inspect(loaded, signal);
     return { problems, blocked: false };
   } catch (e) {
+    context.signal.throwIfAborted();
+    if (signal.aborted)
+      return {
+        problems: loaded.problems,
+        blocked: true,
+        unfinished: {
+          severity: "error",
+          code: "load-unfinished",
+          message: `The project didn't finish loading in the ${SECONDS} s a call has, so this doesn't say whether it can be drawn.`,
+          fix: "Check again. If it stops here again, look for slow code outside draw in the components, or large assets.",
+        },
+      };
     // by name: this file may not import the render window's
     const { name, problems } = e as { name?: string; problems?: Problem[] };
     if (name !== "RenderBlockedError" || !problems) throw e;
@@ -104,24 +144,140 @@ async function inspected(loaded: LoadedProject, context: Pick<ToolContext, "rend
   }
 }
 
-/** Draws the range, as far as the time allows. `next`: the first frame not drawn. */
+/** Draws the range, as far as the time allows. `next`: the first frame not drawn. `unfinished`:
+    the time was over in the middle of that frame. */
 async function draw(
   loaded: LoadedProject,
   { first, last }: Range,
   context: Pick<ToolContext, "renderer" | "signal">,
-) {
+  { signal, until }: Limit,
+): Promise<{ errors: ClipError[]; next: number; unfinished?: Found }> {
   const errors: ClipError[] = [];
   const renderer = await context.renderer();
-  const until = Date.now() + MAX_DRAW_MS;
   let next = first;
-  while (next <= last && Date.now() < until) {
+  while (next <= last && (next === first || Date.now() < until)) {
     context.signal.throwIfAborted();
-    errors.push(...(await renderer.renderFrame(loaded, next++)).clipErrors);
+    try {
+      errors.push(...(await renderer.renderFrame(loaded, next, signal)).clipErrors);
+    } catch (e) {
+      context.signal.throwIfAborted();
+      if (!signal.aborted) throw e;
+      // the clips that froze in it: the render window won't wait for them again
+      for (const clipId of (e as { stopped?: string[] }).stopped ?? [])
+        errors.push({
+          clipId,
+          component: "",
+          frame: next,
+          kind: "timed-out",
+          message: "draw() took too long and was stopped",
+        });
+      const unfinished: Found = {
+        severity: "error",
+        code: "frame-unfinished",
+        message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
+        at_frame: next,
+        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw faster.`,
+      };
+      return { errors, next, unfinished };
+    }
+    next++;
   }
   return { errors, next };
 }
 
 const ORDER = ["error", "warning", "suggestion"] as const;
+
+function answerOf(
+  loaded: LoadedProject,
+  { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
+  range: Range | null,
+  drawn: Awaited<ReturnType<typeof draw>> | null,
+): z.output<typeof output> {
+  const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
+  const names = new Map(project?.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.name])));
+  const clip = (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
+  const place = (p: { file?: string; line?: number; column?: number }) => ({
+    ...(p.file === undefined ? {} : { file: cut(p.file) }),
+    ...(p.line === undefined ? {} : { line: p.line }),
+    ...(p.column === undefined ? {} : { column: p.column }),
+  });
+  // a message may differ on each frame: one fault is one clip, kind and place
+  const failed = new Map<string, Found>();
+  for (const e of drawn?.errors ?? []) {
+    const key = JSON.stringify([e.clipId, e.kind, place(e.location ?? {})]);
+    const before = failed.get(key);
+    if (before) before.failed_frames = (before.failed_frames ?? 0) + 1;
+    else
+      failed.set(key, {
+        severity: "error",
+        code: e.kind,
+        message: cut(e.message, 500),
+        clip: clip(e.clipId),
+        at_frame: e.frame,
+        failed_frames: 1,
+        ...place(e.location ?? {}),
+        fix: FIXES[e.kind],
+      });
+  }
+  const all: Found[] = [
+    ...failed.values(),
+    ...[unfinished, drawn?.unfinished].filter((p) => p !== undefined),
+    ...problems
+      .map((p) => ({
+        severity: p.severity,
+        code: p.code,
+        message: cut(p.message, 500),
+        ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
+        ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
+        ...place(p),
+        ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
+      }))
+      .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),
+  ];
+
+  const frames = range && drawn ? drawn.next - range.first : 0;
+  const left = range && drawn && drawn.next <= range.last ? drawn.next : undefined;
+  const hidden = project?.tracks.some(
+    (t) =>
+      t.kind === "visual" &&
+      t.hidden === true &&
+      range !== null &&
+      t.clips.some((c) => c.from <= range.last && c.from + c.duration > range.first),
+  );
+  const onward = left === undefined ? "" : `go on with from_frame ${left}`;
+  const note = [
+    unfinished
+      ? "No frame was drawn: the project didn't finish loading in time."
+      : blocked
+        ? "No frame was drawn: the project can't be drawn until its errors are corrected."
+        : range === null
+          ? "No frame was drawn: this checked project.json, the components' code, the props and the assets. Give from_frame and to_frame to draw as well."
+          : frames === 0
+            ? `No frame was drawn to its end in the ${SECONDS} s a call has: ${onward}.`
+            : `Frames ${range.first} to ${range.first + frames - 1} were drawn${left === undefined ? "" : `, not frame ${left} to ${range.last}: ${onward}`}.`,
+    ...(hidden ? ["Clips on a hidden track aren't drawn, so they weren't checked."] : []),
+  ].join(" ");
+  const answer: z.output<typeof output> = {
+    ok: !hasErrors(problems) && failed.size === 0 && !unfinished && !drawn?.unfinished,
+    drawn_frames: frames,
+    note,
+    ...(left === undefined ? {} : { next_from_frame: left }),
+    problems: [],
+    muted: [],
+  };
+  // what isn't muted first: that is what the agent can act on
+  const order = [...all.filter((p) => p.reason === undefined), ...all.filter((p) => p.reason)];
+  let room = MAX_ANSWER.concise - JSON.stringify({ ...answer, problems_left: 100_000 }).length;
+  for (const [n, p] of order.entries()) {
+    room -= JSON.stringify(p).length + 1;
+    if (room < 0) {
+      answer.problems_left = order.length - n;
+      break;
+    }
+    (p.reason === undefined ? answer.problems : answer.muted).push(p);
+  }
+  return answer;
+}
 
 export const check = defineTool({
   name: "check",
@@ -151,79 +307,20 @@ export const check = defineTool({
   async run(given, context) {
     const dir = await context.project(given.project);
     if (typeof dir !== "string") return dir;
-    const loaded = await loadProjectFolder(dir);
-    const { problems, blocked } = await inspected(loaded, context);
-    const range = blocked ? null : rangeOf(given, loaded.json);
-    if (range && "code" in range) return range;
-    const drawn = range ? await draw(loaded, range, context) : null;
-
-    const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
-    const names = new Map(project?.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.name])));
-    const clip = (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
-    const place = (p: { file?: string; line?: number; column?: number }) => ({
-      ...(p.file === undefined ? {} : { file: cut(p.file) }),
-      ...(p.line === undefined ? {} : { line: p.line }),
-      ...(p.column === undefined ? {} : { column: p.column }),
-    });
-    const failed = new Map<string, Found>();
-    for (const e of drawn?.errors ?? []) {
-      const key = JSON.stringify([e.clipId, e.kind, e.message]);
-      const before = failed.get(key);
-      if (before) before.failed_frames = (before.failed_frames ?? 0) + 1;
-      else
-        failed.set(key, {
-          severity: "error",
-          code: e.kind,
-          message: cut(e.message, 500),
-          clip: clip(e.clipId),
-          at_frame: e.frame,
-          failed_frames: 1,
-          ...place(e.location ?? {}),
-          fix: FIXES[e.kind],
-        });
-    }
-    const all: Found[] = [
-      ...failed.values(),
-      ...problems
-        .map((p) => ({
-          severity: p.severity,
-          code: p.code,
-          message: cut(p.message, 500),
-          ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
-          ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
-          ...place(p),
-          ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
-        }))
-        .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),
-    ];
-
-    const frames = range && drawn ? drawn.next - range.first : 0;
-    const left = range && drawn && drawn.next <= range.last ? drawn.next : undefined;
-    const note =
-      range === null || frames === 0
-        ? blocked
-          ? "No frame was drawn: the project can't be drawn until its errors are corrected."
-          : "No frame was drawn: this checked project.json, the components' code, the props and the assets. Give from_frame and to_frame to draw as well."
-        : `Frames ${range.first} to ${range.first + frames - 1} were drawn${left === undefined ? "" : `, not frame ${left} to ${range.last}: go on with from_frame ${left}`}.`;
-    const answer: z.output<typeof output> = {
-      ok: !hasErrors(problems) && failed.size === 0,
-      drawn_frames: frames,
-      note,
-      ...(left === undefined ? {} : { next_from_frame: left }),
-      problems: [],
-      muted: [],
+    const over = new AbortController();
+    const timer = setTimeout(() => over.abort(), MAX_CALL_MS);
+    const limit = {
+      signal: AbortSignal.any([context.signal, over.signal]),
+      until: Date.now() + MAX_DRAW_MS,
     };
-    // what isn't muted first: that is what the agent can act on
-    const order = [...all.filter((p) => p.reason === undefined), ...all.filter((p) => p.reason)];
-    let room = MAX_ANSWER.concise - JSON.stringify({ ...answer, problems_left: 100_000 }).length;
-    for (const [n, p] of order.entries()) {
-      room -= JSON.stringify(p).length + 1;
-      if (room < 0) {
-        answer.problems_left = order.length - n;
-        break;
-      }
-      (p.reason === undefined ? answer.problems : answer.muted).push(p);
+    try {
+      const loaded = await loadProjectFolder(dir);
+      const looked = await inspected(loaded, context, limit);
+      const range = looked.blocked ? null : rangeOf(given, loaded.json);
+      if (range && "code" in range) return range;
+      return answerOf(loaded, looked, range, range && (await draw(loaded, range, context, limit)));
+    } finally {
+      clearTimeout(timer);
     }
-    return answer;
   },
 });

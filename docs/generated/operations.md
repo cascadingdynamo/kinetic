@@ -7,8 +7,9 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 ## Rules every operation follows
 
 - Time is in whole frames (0 or more) at the project's `fps`, never seconds: frame 90 at 30 fps is 3 s. A clip covers `from` to `from + duration - 1`.
-- Ids are shared by clips, tracks, assets, modifiers and keys: each is used once in a project. An operation that adds something without an id makes one up.
-- A locked track's clips can't change (unlock it first with `setTrackMeta`).
+- Clips, tracks, assets and modifiers share their ids: a new one can't take one that is used. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.
+- A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.
+- An easing is a name (`linear`, `hold`, `easeInQuad`, `easeOutQuad`, `easeInOutQuad`, `easeInCubic`, `easeOutCubic`, `easeInOutCubic`, `easeInBack`, `easeOutBack`, `easeInOutBack`) or { "cubicBezier": [x1, y1, x2, y2] }.
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
@@ -187,7 +188,7 @@ Refused, for example, when:
 
 Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are made up and the new clip's id is in the result. Undo removes it.
 
-When to use it: To put a new element on a track. To cut an existing clip in two use splitClip; to bring one back use undo.
+When to use it: To put a new element on a track. To cut an existing clip in two use splitClip.
 
 To check the result (verify `frames`): Render the frames the new clip covers.
 
@@ -347,7 +348,7 @@ To check the result (verify `frames`): Render the frames of the clip.
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
 | `path` | list of text | yes | Which value of the clip: ["props", <prop name>], ["transform", <key>] (x, y, scale, rotation, opacity, …) or ["modifiers", <modifier id>, "props", <prop name>]. |
-| `value` | any JSON | yes | The new value, of the prop's kind (a number, text, #RRGGBB colour, option, asset id, …; see the components reference). |
+| `value` | any JSON | yes | The new value, of the prop's kind (a number, text, #RRGGBB colour, option, asset id, …; learn `component:<name>` for a built-in component's). |
 
 Example:
 
@@ -375,7 +376,7 @@ To check the result (verify `frames`): Render the frames of the clip around the 
 | `key` | text | no | The id of the key to change. Left out: a new key. |
 | `frame` | whole number 0 or more | yes | The key's frame, in project frames (like the clip's from). |
 | `value` | any JSON | yes | The value at that key, of the prop's kind. |
-| `easing` | any JSON | no | The easing of the segment leaving the key: a name (linear, hold, easeInQuad, easeOutCubic, …) or { cubicBezier: [x1, y1, x2, y2] }; null: none. Left out: a new key has none, a changed key keeps its own. |
+| `easing` | any JSON | no | The easing of the segment leaving the key: a name (linear, hold, easeInQuad, easeOutQuad, easeInOutQuad, easeInCubic, easeOutCubic, easeInOutCubic, easeInBack, easeOutBack, easeInOutBack) or { cubicBezier: [x1, y1, x2, y2] }; null: none. Left out: a new key has none, a changed key keeps its own. |
 
 Example:
 
@@ -617,7 +618,7 @@ To check the result (verify `frames`): Render the frames of the clip it was adde
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
-| `modifier` | object | yes | The modifier as project.json holds it: type at least (see the modifiers reference), and props (default: {}). |
+| `modifier` | object | yes | The modifier as project.json holds it: type at least (learn `modifier:<name>` for its props), and props (default: {}). |
 | `index` | whole number 0 or more | no | Its place in the clip's modifiers, from 0. Default: last. |
 
 Example:
