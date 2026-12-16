@@ -190,7 +190,7 @@ describe("RenderHost.renderFrame", () => {
     expect(await waitForLog(d.diagDir, /watchdog/)).toMatch(/"level":"warn"[^\n]*watchdog/);
   });
 
-  it("keeps a frozen clip disabled until its code changes", async () => {
+  it("keeps a frozen clip disabled while its code and project.json stay the same", async () => {
     const dir = makeProject({
       components: { Freeze: component("Freeze", "draw() { while (true) {} }") },
       clips: [[clip("stuck", "Freeze", { transform: { scale: 0.25 } })]],
@@ -210,7 +210,7 @@ describe("RenderHost.renderFrame", () => {
         frame: 1,
         kind: "timed-out",
         message:
-          "draw() was disabled after taking longer than 3000 ms; it runs again when its code changes",
+          "draw() was disabled after taking longer than 3000 ms; it runs again when its code or project.json changes",
       },
     ]);
     expect(pixel(decode(second.png), 100, 100)).toBe("#ff2d55");
@@ -226,6 +226,70 @@ describe("RenderHost.renderFrame", () => {
     const third = await d.call<RenderResult>({ cmd: "render", dir, frame: 2 });
     expect(third.clipErrors).toEqual([]);
     expect(pixel(decode(third.png), 100, 100)).toBe("#00ff00");
+  });
+
+  it("gives a frozen clip another chance when project.json changes, its code the same", async () => {
+    const dir = makeProject({
+      components: {
+        Loop: `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Loop",
+  props: { step: p.number({ default: 1 }) },
+  draw(ctx, { step }) { for (let x = 0; x < 200; x += step) {} ctx.fillStyle = "#00ff00"; ctx.fillRect(0, 0, 200, 200); },
+});
+`,
+      },
+      clips: [[clip("loop", "Loop", { props: { step: 0 } })]],
+    });
+    const first = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
+    expect(first.clipErrors).toMatchObject([{ clipId: "loop", kind: "timed-out" }]);
+    const file = join(dir, "project.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace('"step":0', '"step":1'));
+    const second = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
+    expect(second.clipErrors).toEqual([]);
+    expect(pixel(decode(second.png), 100, 100)).toBe("#00ff00");
+  });
+
+  it("names the component whose file never finishes loading", async () => {
+    const dir = makeProject({
+      components: {
+        Fine: component("Fine", "draw() {}"),
+        Frozen: component("Frozen", "draw() {}", "for (;;) {}"),
+      },
+      clips: [[clip("fine", "Fine")]],
+    });
+    const r = await d.call<{ ok: boolean; ms: number; error?: { name: string; message: string } }>({
+      cmd: "render-with-own-host",
+      dir,
+      frame: 0,
+      stallTimeoutMs: 1500,
+    });
+    expect(r.error).toEqual({
+      name: "RenderBlockedError",
+      message: expect.stringMatching(/components\/Frozen\.ts doesn't finish loading/),
+    });
+    expect(r.ms).toBeLessThan(10_000);
+  });
+
+  it("stops inside a frame, says which clips froze, and goes on past them next time", async () => {
+    const freeze = component("Freeze", "draw() { while (true) {} }");
+    const dir = makeProject({
+      components: { Freeze: freeze },
+      clips: ["a", "b", "c"].map((id) => [clip(id, "Freeze")]),
+    });
+    // each takes the watchdog 3 s: the first is stopped by then, the second not yet
+    const r = await d.call<{
+      ok: boolean;
+      ms: number;
+      error?: { name: string };
+      stopped: string[];
+    }>({ cmd: "render-stopped", dir, frame: 0, afterMs: 5000 });
+    expect(r).toMatchObject({ ok: false, error: { name: "AbortError" }, stopped: ["a"] });
+    expect(r.ms).toBeLessThan(6000);
+    const whole = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
+    expect(whole.clipErrors.map((e) => [e.clipId, e.kind]).sort()).toEqual(
+      ["a", "b", "c"].map((id) => [id, "timed-out"]),
+    );
   });
 
   it("fails a job whose non-draw phase stalls (stallTimeoutMs)", async () => {
