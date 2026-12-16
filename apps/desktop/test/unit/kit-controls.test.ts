@@ -101,6 +101,20 @@ describe("RowButton treeItem", () => {
   it("any other row is a plain button that says nothing of a tree", () => {
     expect(row()).not.toMatch(/role=|aria-level|aria-expanded/);
   });
+  it("a tree's row that is not a control now keeps its place in the tree but takes no focus", () => {
+    const html = renderToStaticMarkup(
+      h(RowButton, {
+        onClick: () => {},
+        children: "x",
+        className: "c",
+        notControl: true,
+        treeItem: { level: 1, setSize: 2, posInSet: 2, expanded: false },
+      }),
+    );
+    expect(html).toBe(
+      '<div class="k-rowbtn c" role="treeitem" aria-level="1" aria-setsize="2" aria-posinset="2" aria-expanded="false" aria-disabled="true">x</div>',
+    );
+  });
 });
 
 describe("IconButton text", () => {

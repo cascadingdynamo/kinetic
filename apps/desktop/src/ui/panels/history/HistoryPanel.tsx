@@ -300,19 +300,12 @@ export function HistoryPanel() {
             <RowBody row={row} />
           </RowButton>
         ) : (
-          // biome-ignore lint/a11y/useFocusableInteractive: an undone row is not a control (Redo makes it again); the keys skip it as a tree skips a disabled row
-          <div
-            className="k-history-cells"
-            role="treeitem"
-            aria-disabled="true"
-            aria-level={tree.level}
-            aria-setsize={tree.setSize}
-            aria-posinset={tree.posInSet}
-            aria-expanded={tree.expanded}
-          >
+          // an undone row is not a control (Redo makes it again); the keys skip it as a tree
+          // skips a disabled row. Not a button, so choosing a row moves the keyboard off it.
+          <RowButton className="k-history-cells" treeItem={tree} notControl onClick={() => {}}>
             <RowBody row={row} />
             <VisuallyHidden>{rowUndoneLabel(row)}</VisuallyHidden>
-          </div>
+          </RowButton>
         )}
         {row.group && (
           // over the room at the row's end (its tooltip's anchor with it: out of the flow)

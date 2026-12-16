@@ -137,7 +137,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/Dialog.tsx: .join(" ")}': CLASS_LIST,
   'look/icons.tsx: const cls = ["k-icon", size !== "md" && `k-icon--${size}`].filter(Boolean).join(" ");':
     CLASS_LIST,
-  'look/kit/RowButton.tsx: className={["k-rowbtn", className].filter(Boolean).join(" ")}':
+  'look/kit/RowButton.tsx: const cls = ["k-rowbtn", className].filter(Boolean).join(" ");':
     CLASS_LIST,
   'look/kit/Kbd.tsx: <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>':
     CLASS_LIST,

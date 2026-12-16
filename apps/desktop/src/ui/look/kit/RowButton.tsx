@@ -9,6 +9,8 @@
  * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
  * `treeItem`: a row of a tree (`role="treeitem"`, its list `role="tree"`): its level, its place
  * among the rows beside it, and, only on a row with rows under it, whether they show.
+ * `notControl` (with `treeItem`): a tree's row that is not a control now (an undone History
+ * change): it keeps its place in the tree (`aria-disabled`) but is a plain row, no focus, no click.
  */
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
@@ -24,6 +26,7 @@ export interface RowButtonProps {
   onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   treeItem?: TreeItem;
+  notControl?: boolean;
 }
 
 export interface TreeItem {
@@ -44,23 +47,33 @@ export function RowButton({
   onKeyDown,
   disabled,
   treeItem,
+  notControl,
 }: RowButtonProps) {
+  const cls = ["k-rowbtn", className].filter(Boolean).join(" ");
+  const tree = treeItem && {
+    role: "treeitem",
+    "aria-level": treeItem.level,
+    "aria-setsize": treeItem.setSize,
+    "aria-posinset": treeItem.posInSet,
+    "aria-expanded": treeItem.expanded,
+  };
+  if (notControl && tree) {
+    return (
+      <div className={cls} {...tree} aria-disabled="true">
+        {children}
+      </div>
+    );
+  }
   return (
     <button
       type="button"
-      className={["k-rowbtn", className].filter(Boolean).join(" ")}
+      className={cls}
       aria-label={label}
       aria-describedby={describedBy}
       title={title}
       tabIndex={tabIndex}
       aria-disabled={disabled ? true : undefined}
-      {...(treeItem && {
-        role: "treeitem",
-        "aria-level": treeItem.level,
-        "aria-setsize": treeItem.setSize,
-        "aria-posinset": treeItem.posInSet,
-        "aria-expanded": treeItem.expanded,
-      })}
+      {...tree}
       onKeyDown={onKeyDown}
       onClick={disabled ? undefined : onClick}
     >

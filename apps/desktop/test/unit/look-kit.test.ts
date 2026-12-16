@@ -826,8 +826,6 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
-  'panels/history/HistoryPanel.tsx: role="treeitem"':
-    "an undone History row: a disabled treeitem, not a control (the kit RowButton is the row's control while it is done), so the tree counts every row",
 };
 const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
 
@@ -1179,7 +1177,6 @@ describe("interactive elements", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
         'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
-        'panels/history/HistoryPanel.tsx: role="treeitem"',
         "shell/BlockedScrim.tsx: <div",
         "shell/MenuBar.tsx: <button",
       ].sort(),
