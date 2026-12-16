@@ -71,7 +71,7 @@
     {
       "name": "roadmap",
       "code": [],
-      "docs": ["ROADMAP.md"]
+      "docs": ["ROADMAP.md", "docs/infrastructure.md"]
     },
     {
       "name": "evals",
