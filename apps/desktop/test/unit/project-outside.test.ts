@@ -178,6 +178,18 @@ describe("an agent's write from another process (Task 47)", () => {
     expect(changes[0]).toMatchObject({ by: "agent:Claude", label: "Make it pop" });
   });
 
+  it("kinetic apply's write in a request carries the request to the page", async () => {
+    const { dir, got, changes } = await openCopy();
+    const r = await applyCalls(dir, [pref(3)], createOperationContext(), io, undefined, {
+      agent: "Claude",
+      request: "r-1",
+    });
+    expect(r).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes[0]).toMatchObject({ by: "agent:Claude", request: "r-1" });
+  });
+
   it("without a name it is told as kinetic apply's", async () => {
     const { dir, got, changes } = await openCopy();
     await applyCalls(dir, [pref(4)], createOperationContext(), io);

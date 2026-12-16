@@ -495,6 +495,21 @@ describe("apply", () => {
     expect(r.stderr).toContain("--as must be");
   });
 
+  it("--request refuses an id that is not a name, as a usage error", async () => {
+    const dir = copy("apply-request");
+    for (const id of ["../x", "x".repeat(65)]) {
+      const r = await cli(
+        "apply",
+        dir,
+        batch("apply-request", [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+        "--request",
+        id,
+      );
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("--request must be");
+    }
+  });
+
   it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
     const dir = copy("apply-base");
     const read = json(await cli("inspect", dir, "--json")) as { revision: string };

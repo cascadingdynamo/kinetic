@@ -16,6 +16,8 @@ import {
   migrateText,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readRequest } from "../../src/main/agent-requests.js";
+import { readAgentNote } from "../../src/main/agent-write.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import { keepRevision, readRevision, revisionOf } from "../../src/main/revisions.js";
 import { projectPrefProblem } from "../../src/main/settings.js";
@@ -679,6 +681,89 @@ describe("applyCalls with a base (#248)", () => {
     const r = await applyCalls(dir, textTo("Hi"), ctx());
     if (!r.ok) throw new Error(r.refusal.message);
     expect(r.revision).toBe(revisionOf(readFileSync(file())));
+  });
+
+  describe("in a request (--request)", () => {
+    const as = { agent: "Claude", request: "r-1" };
+    const colorTo = (value: string) => [
+      { type: "setProp", payload: { clip: "title", path: ["props", "color"], value } },
+    ];
+    const colorOf = () => titleOf(JSON.parse(readFileSync(file(), "utf8"))).props.color;
+
+    it("a later apply without --base may change again what the request wrote", async () => {
+      const base = await inspect();
+      const first = await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      expect(first).toMatchObject({ ok: true, written: true });
+      // the base is the request's: what changed since is the request's own
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("Two");
+    });
+
+    it("a user change to a value the request wrote refuses its next write there", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      const text = userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, as);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: {
+          code: "conflict.changedSince",
+          conflicts: [{ clip: "title", path: ["props", "text"], now: "User" }],
+        },
+      });
+      expect(readFileSync(file(), "utf8")).toBe(text);
+      // another request of the same agent has its own ledger: without a base, nothing is checked
+      const other = await applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, {
+        ...as,
+        request: "r-2",
+      });
+      expect(other).toMatchObject({ ok: true, written: true });
+    });
+
+    it("a new --base starts the request over", async () => {
+      const base = await inspect();
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base });
+      userEdit((d) => {
+        titleOf(d).props.text = "User";
+      });
+      // the agent read again: the user's change is in what it read
+      const again = await inspect();
+      const r = await applyCalls(dir, textTo("Two"), ctx(), {}, undefined, { ...as, base: again });
+      expect(r).toMatchObject({ ok: true, written: true });
+      const next = await applyCalls(dir, textTo("Three"), ctx(), {}, undefined, as);
+      expect(next).toMatchObject({ ok: true, written: true });
+      expect(textOf()).toBe("Three");
+    });
+
+    it("two applies of one request at once: the ledger holds both writes' own values", async () => {
+      const base = await inspect();
+      const [a, b] = await Promise.all([
+        applyCalls(dir, textTo("One"), ctx(), {}, undefined, { ...as, base }),
+        applyCalls(dir, colorTo("#ff0000"), ctx(), {}, undefined, { ...as, base }),
+      ]);
+      expect(a).toMatchObject({ ok: true, written: true });
+      expect(b).toMatchObject({ ok: true, written: true });
+      const l = await readRequest(dir, "Claude", "r-1");
+      expect(l?.own).toEqual(
+        expect.arrayContaining([
+          { clip: "title", path: ["props", "text"] },
+          { clip: "title", path: ["props", "color"] },
+        ]),
+      );
+      // so both are the request's own: its next write changes both
+      const both = [...textTo("Two"), ...colorTo("#00ff00")];
+      const r = await applyCalls(dir, both, ctx(), {}, undefined, as);
+      expect(r).toMatchObject({ ok: true, written: true });
+      expect([textOf(), colorOf()]).toEqual(["Two", "#00ff00"]);
+    });
+
+    it("the note read back holds the request", async () => {
+      await applyCalls(dir, textTo("One"), ctx(), {}, undefined, as);
+      expect(await readAgentNote(dir)).toMatchObject({ by: "agent:Claude", request: "r-1" });
+    });
   });
 });
 

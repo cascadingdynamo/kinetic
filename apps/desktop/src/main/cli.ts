@@ -23,7 +23,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { AGENT_NAME, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import {
   type ApplyRefusal,
@@ -395,6 +395,11 @@ class Cli {
       );
     const dryRun = o["dry-run"] === true;
     const revision = typeof o.base === "string" ? o.base : undefined;
+    const request = typeof o.request === "string" ? o.request : undefined;
+    if (request !== undefined && !AGENT_NAME.test(request))
+      throw new UsageError(
+        "--request must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
+      );
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -443,6 +448,7 @@ class Cli {
             dryRun,
             ...(read.label ? { label: read.label } : {}),
             ...(revision === undefined ? {} : { base: revision }),
+            ...(request === undefined ? {} : { request }),
           },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written

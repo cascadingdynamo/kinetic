@@ -113,7 +113,7 @@ An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial
 ## apply
 
 ```
-kinetic apply <dir> <batch.json> [--base <revision>] [--dry-run] [--as <name>] [--json]
+kinetic apply <dir> <batch.json> [--base <revision>] [--request <id>] [--dry-run] [--as <name>] [--json]
 ```
 
 Change a project: run a batch of operations on project.json, all or nothing.
@@ -123,6 +123,8 @@ The batch file is a JSON list of operation calls, each `{ "type": <operation>, "
 The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a file in an older format is upgraded with a `project.json.backup` first, and a change that would add a validation error is never written (a file that already has errors may be changed, so removing or fixing a broken item works). While another Kinetic writes the project (the app, another `apply`) the write waits up to 10 seconds, then is refused (`another Kinetic (process N) is writing this project`). A project open in the app takes the change as one entry in its history, on the others track, named for the agent (`--as`, default `kinetic apply`), which Undo takes back. Just before every write a snapshot of the project as it was is taken in `<dir>/.kinetic/snapshots/` (none is added when the newest one already holds it), so a change made with the app closed can be taken back too; the output names it. `validate` checks the project but draws nothing: render the frames the change touched (`verify`) to see drawing errors.
 
 `--base <revision>`: the revision you read (`kinetic inspect`, or the last apply's `revision`). The batch is checked against what changed since, on the bytes the write itself reads under its lock: where it would write a value someone else changed since your read, it is refused `conflict.changedSince` and nothing is written; the refusal's `conflicts` name each value (`clip`, `path`) with what it is `now`, one per line in the text output, and `revision` is the current one: read the project again and decide again. A clip moved whole since your read is followed (your keys and frames in it move with it; a warning says so), but a move or trim of it is refused. A revision Kinetic no longer keeps (the newest 32 are kept) is refused `conflict.baseUnknown`, never written unchecked. `--dry-run` checks the same. Without `--base` nothing is checked.
+
+`--request <id>`: the request this write is one step of (an id you choose, the same characters as `--as`; one per request, per agent). Kinetic keeps the request's base: a later step without `--base` is checked against it, and values the request itself wrote since count as its own, so it may change them again; a value someone else changed after the request wrote it is refused. A `--base` other than the request's starts it over from that read; the first step without one starts it from the project as the write reads it, unchecked. A project open in the app is told each step's request with the change.
 
 `--dry-run` works the change out as the write would (the same checks and refusals) and writes nothing: no file, snapshot or lock. The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.
 
@@ -135,6 +137,7 @@ Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and whi
 | `<dir>` | yes | The project folder (holds project.json). |
 | `<batch>` | yes | The batch file: a JSON list of operation calls. |
 | `--base <revision>` | no | The revision you read: refuse the write where a value it writes changed since. |
+| `--request <id>` | no | The request this write is one step of: later steps are checked against its base. |
 | `--dry-run` | no | Work the change out and print its result or refusal; write nothing. |
 | `--as <name>` | no | The agent making the change, shown in the app's History (default: kinetic apply). |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
