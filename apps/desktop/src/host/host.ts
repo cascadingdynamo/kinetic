@@ -276,7 +276,12 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
   for (const [i, cell] of cells.entries()) {
     const right = cells[i + 1];
     const room = (right && right.y === cell.y ? right.x : width) - cell.x - 8;
-    ctx.fillText(cell.label, cell.x, cell.y - 8, room);
+    ctx.save();
+    ctx.translate(cell.x, cell.y - 8);
+    // not fillText's own limit: Chromium then puts some labels beside their place
+    ctx.scale(Math.min(1, room / ctx.measureText(cell.label).width), 1);
+    ctx.fillText(cell.label, 0, 0);
+    ctx.restore();
     const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
     const { x, y } = crop;
     ctx.drawImage(

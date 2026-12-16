@@ -79,9 +79,9 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   output: O;
   /** MCP's hints to the client. Not the gate. */
   hints: { readOnly: boolean; destructive: boolean };
-  /** It answers with a picture (`context.show`). `alone`: its answer follows only as text, because a
-      client may drop the picture when the same comes as structured data (trial T2). */
-  picture?: "alone" | "with_data";
+  /** It answers with a picture (`context.show`). Its answer then follows only as text, because a
+      client may drop the picture when the same comes as structured data (the MCP design, T2). */
+  picture?: true;
   /** An input it takes: shown with every refused one. */
   example: z.input<I>;
   /** Its eval tasks, by name (`evals/mcp/load-task.ts`). */

@@ -5,7 +5,7 @@
  * Expected failures (usage errors, project problems, an unwritable output file) are reported and
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,6 +24,7 @@ import {
   type Project,
   type Refusal,
   validateProject,
+  zoneText,
 } from "@kinetic/project";
 import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
@@ -112,12 +113,14 @@ function summary(problems: Problem[]): string {
   return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
-/** A lesson for a person. A technique's files are someone else's: without the characters that
-    could steer the terminal. */
+/** A text of someone else's, without the characters that could steer the terminal. */
+const plain = (text: string) => text.replace(/[^\P{Cc}\n\t]/gu, "");
+
+/** A lesson for a person (a technique's files are someone else's). */
 function lessonText({ title, summary, note, body, files, topics, skipped }: Lesson): string {
   const line = (t: NonNullable<Lesson["topics"]>[number]) =>
     `${t.topic}  ${t.summary}${t.source === "project" ? " (from the project)" : ""}`;
-  return [
+  const lines = [
     title,
     ...(summary ? [summary] : []),
     ...(note ? ["", note] : []),
@@ -125,19 +128,34 @@ function lessonText({ title, summary, note, body, files, topics, skipped }: Less
     ...(body ? ["", body.trimEnd()] : []),
     ...(files?.length ? ["", "Files:", ...files.map((f) => `  ${f.file} (${f.bytes} bytes)`)] : []),
     ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${s.folder}: ${s.why}`)] : []),
-  ]
-    .join("\n")
-    .replace(/[^\P{Cc}\n\t]/gu, "");
+  ];
+  return plain(lines.join("\n"));
 }
 
 /** Prints problems and clip errors in human mode. */
 async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
-  if (problems.length > 0) await out(`${formatProblems(problems)}\n${summary(problems)}`);
-  if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
+  if (problems.length > 0) await out(plain(`${formatProblems(problems)}\n${summary(problems)}`));
+  if (clipErrors.length > 0) await out(plain(formatClipErrors(clipErrors)));
 }
 
 /** Where a refusal that isn't one call's fault is. */
 const NO_CALL = { index: null, type: null, at: "" };
+
+/** What `contact-sheet` calls the names in the texts of the `look` tool. */
+const SHEET_NAMES: Record<string, string> = {
+  frames: "--frames",
+  from_frame: "--from",
+  to_frame: "--to",
+  every_frames: "--every",
+  at: "--changes",
+  crop: "--crop",
+  safe_zone: "--safe-zone",
+  clip_errors: "the clips that failed",
+  check: "kinetic validate",
+};
+/** A text of the `look` tool as `contact-sheet` says it. */
+const sheetText = (text: string) =>
+  text.replace(/`(\w+)`/g, (whole, name: string) => SHEET_NAMES[name] ?? whole);
 
 /** The one JSON shape of a refused command, whoever refuses it. */
 const refusedLine = (refusal: Refusal): string =>
@@ -384,13 +402,24 @@ class Cli {
       throw new UsageError(`--${option}: ${issue?.message}`);
     }
     const outFile = userPath(o.out as string);
+    if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
+      throw new CommandError(`cannot write ${outFile}: its folder doesn't exist`);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     const seen = await lookAt(loaded, given.data, {
       renderer: () => this.renderHost(),
       signal: new AbortController().signal,
     });
     if (isRefusal(seen)) {
-      await (o.json ? out(refusedLine(seen)) : err(`error: ${seen.message}`));
+      const { message, field, fix } = seen;
+      const refusal = {
+        ...seen,
+        message: zoneText(sheetText(message)),
+        ...(field ? { field: SHEET_NAMES[field] ?? field } : {}),
+        ...(fix ? { fix: sheetText(fix) } : {}),
+      };
+      await (o.json
+        ? out(refusedLine(refusal))
+        : err(`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
       return EXIT.problems;
     }
     try {
@@ -399,19 +428,22 @@ class Cli {
       throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
     }
     const { problems, clipErrors, told } = seen;
+    const note = sheetText(told.note);
     const code = told.not_drawn_frames ? EXIT.problems : exitFor(problems, clipErrors);
     if (o.json) {
       const { clip_errors: _, ...rest } = told;
       await out(
-        JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest }),
+        JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest, note }),
       );
       return code;
     }
     await out(`Wrote ${outFile} (frames ${told.frames.map((f) => f.at_frame).join(", ")})`);
-    await out(told.note);
+    await out(zoneText(note));
     for (const c of told.outside_safe_zone ?? [])
       await out(
-        `note: ${c.clip.name} is outside the safe zone at frames ${c.at_frames.join(", ")}: ${c.covered_by.join(", ")}`,
+        zoneText(
+          `note: ${c.clip.name} is outside the safe zone at frames ${c.at_frames.join(", ")}: ${c.covered_by.join(", ")}`,
+        ),
       );
     await report(problems, clipErrors);
     return code;

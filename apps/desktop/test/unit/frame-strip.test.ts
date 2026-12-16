@@ -1,6 +1,6 @@
 /** The strip's pure parts: where the cells go, which frames a change shows on, where a clip is. */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
-import { type Project, validateProject } from "@kinetic/project";
+import { BUILTIN_APPS, BUILTIN_SETS, type Project, validateProject } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import {
   changesIn,
@@ -51,28 +51,27 @@ describe("layoutOf", () => {
 
   it("keeps every picture within its limits, its cells apart and in shape", () => {
     for (const shown of FRAMES)
-      for (const layout of ["grid", "line"] as const)
-        for (let count = 1; count <= MAX_CELLS; count++) {
-          const p = layoutOf(count, shown, { ...STRIP, layout });
-          const name = JSON.stringify({ shown, layout, count, p });
-          expect(Math.max(p.width, p.height), name).toBeLessThanOrEqual(STRIP.edge);
-          const patches = Math.ceil(p.width / 28) * Math.ceil(p.height / 28);
-          expect(patches, name).toBeLessThanOrEqual(STRIP.patches);
-          expect(p.cells, name).toHaveLength(count);
-          for (const [i, c] of p.cells.entries()) {
-            expect(c.x >= 0 && c.y >= 20, name).toBe(true);
-            expect(c.x + c.width <= p.width && c.y + c.height <= p.height, name).toBe(true);
-            expect(Math.abs(c.width - shown.width * p.scale), name).toBeLessThanOrEqual(1);
-            expect(Math.abs(c.height - shown.height * p.scale), name).toBeLessThanOrEqual(1);
-            const next = p.cells[i + 1];
-            // left to right, then down, with room for the label above
-            if (next)
-              expect(
-                next.x > c.x ? next.x >= c.x + c.width : next.y >= c.y + c.height + 20,
-                name,
-              ).toBe(true);
-          }
+      for (let count = 1; count <= MAX_CELLS; count++) {
+        const p = layoutOf(count, shown);
+        const name = JSON.stringify({ shown, count, p });
+        expect(Math.max(p.width, p.height), name).toBeLessThanOrEqual(STRIP.edge);
+        const patches = Math.ceil(p.width / 28) * Math.ceil(p.height / 28);
+        expect(patches, name).toBeLessThanOrEqual(STRIP.patches);
+        expect(p.cells, name).toHaveLength(count);
+        for (const [i, c] of p.cells.entries()) {
+          expect(c.x >= 0 && c.y >= 20, name).toBe(true);
+          expect(c.x + c.width <= p.width && c.y + c.height <= p.height, name).toBe(true);
+          expect(Math.abs(c.width - shown.width * p.scale), name).toBeLessThanOrEqual(1);
+          expect(Math.abs(c.height - shown.height * p.scale), name).toBeLessThanOrEqual(1);
+          const next = p.cells[i + 1];
+          // left to right, then down, with room for the label above
+          if (next)
+            expect(
+              next.x > c.x ? next.x >= c.x + c.width : next.y >= c.y + c.height + 20,
+              name,
+            ).toBe(true);
         }
+      }
   });
 
   it("never shows a frame larger than it is", () => {
@@ -82,12 +81,10 @@ describe("layoutOf", () => {
     expect(new Set(cells.map((c) => c.y)).size).toBe(1);
   });
 
-  it("puts tall frames in one row and others in one column when it is a line", () => {
-    const line = { ...STRIP, layout: "line" } as const;
-    const tall = layoutOf(6, { width: 1080, height: 1920 }, line);
-    expect(new Set(tall.cells.map((c) => c.y)).size).toBe(1);
-    const wide = layoutOf(6, { width: 1920, height: 1080 }, line);
-    expect(new Set(wide.cells.map((c) => c.x)).size).toBe(1);
+  it("gives a narrow cell the room its label needs", () => {
+    const { cells, width } = layoutOf(4, { width: 40, height: 40 });
+    expect(cells.map((c) => c.x)).toEqual([8, 166, 324, 482]);
+    expect(width).toBe(640);
   });
 });
 
@@ -153,7 +150,32 @@ it("clipsAt gives each clip's box in the frame, moved, scaled and turned with it
   ]);
 });
 
+it("clipsAt has no box for one too large to say", () => {
+  const far = { transform: { x: 1e17 } };
+  const large = { transform: { scale: 1e15 } };
+  const project = projectOf(
+    track("a", [clip("far", 0, 50, far)]),
+    track("b", [clip("large", 0, 50, large)]),
+    track("c", [clip("wild", 0, 50)]),
+  );
+  const b = { x: 90, y: 45, width: 20, height: 10 };
+  const bounds = { far: b, large: { ...b, width: 900 }, wild: { ...b, x: -1e20 } };
+  expect(clipsAt(project, 0, bounds).map((c) => c.box)).toEqual([null, null, null]);
+});
+
 describe("coveredBy", () => {
+  it("leaves out the parts that only show sometimes, which are all that an app omits", () => {
+    const by = coveredBy("reels", { width: 1080, height: 1920 });
+    const column = Array.from({ length: 192 }, (_, i) =>
+      by?.({ x: 900, y: i * 10, width: 10, height: 10 }),
+    ).flat();
+    expect(column).toContain("Button column");
+    expect(column).not.toContain("Button column, raised");
+    for (const app of BUILTIN_APPS)
+      for (const set of BUILTIN_SETS.filter((s) => app.viewers.includes(s.id)))
+        for (const r of set.regions) if (app.omit?.includes(r.id)) expect(r.sometimes).toBe(true);
+  });
+
   it("names what of the app covers a box, and nothing for one that is clear or fills the frame", () => {
     const by = coveredBy("reels", { width: 1080, height: 1920 });
     expect(by?.({ x: 400, y: 800, width: 200, height: 200 })).toEqual([]);

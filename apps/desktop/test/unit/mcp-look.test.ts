@@ -24,7 +24,7 @@ const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
 const host = {
   inspect: vi.fn(),
   renderFrame: vi.fn(frameOf),
-  strip: vi.fn(async (_: unknown, _strip: StripPicture) => PNG),
+  strip: vi.fn(async (_: unknown, _strip: StripPicture, _signal?: AbortSignal) => PNG),
   componentTable: () => null,
 };
 beforeEach(() => {
@@ -131,11 +131,14 @@ describe("which frames", () => {
       Array.from({ length: 16 }, (_, i) => 10 + i),
     );
     expect(first.next_from_frame).toBe(26);
-    expect(first.note).toContain("from_frame 26");
+    expect(first.note).toContain("`from_frame` 26");
     const second = await told({ from_frame: 26, to_frame: 40, every_frames: 1 });
     expect(second.frames).toHaveLength(15);
     expect(second.next_from_frame).toBeUndefined();
     expect(await framesOf({ from_frame: 10, to_frame: 20, every_frames: 4 })).toEqual([10, 14, 18]);
+    const full = await told({ from_frame: 10, to_frame: 25, every_frames: 1 });
+    expect(full.frames).toHaveLength(16);
+    expect(full.next_from_frame).toBeUndefined();
   });
 
   it("gives the listed ones, each once, with their times", async () => {
@@ -169,6 +172,15 @@ describe("which frames", () => {
     expect(await framesOf({ at: "changes", from_frame: 60 })).toEqual([
       59, 60, 61, 69, 70, 71, 79, 80, 81,
     ]);
+    // 11 and 12 share two frames: 4 + 4 × 3 fit exactly
+    const starts = [11, 12, 20, 30, 40, 50];
+    write(
+      100,
+      starts.map((from) => ({ id: `c${from}`, from, duration: 100 })),
+    );
+    const full = await told({ at: "changes" });
+    expect(full.frames).toHaveLength(16);
+    expect(full.next_from_frame).toBeUndefined();
   });
 
   it("refuses what names no frames, and draws nothing", async () => {
@@ -180,6 +192,7 @@ describe("which frames", () => {
       ["look.badRange", { from_frame: 30 }],
       ["look.noChanges", { at: "changes" }],
       ["look.badCrop", { crop: { x: 1000, y: 0, width: 81, height: 10 } }],
+      ["look.badCrop", { crop: { x: 0, y: 1900, width: 10, height: 21 } }],
       ["arguments.badValue", { frames: Array.from({ length: 17 }, (_, i) => i) }],
     ] as const)
       expect(await refused(input), JSON.stringify(input)).toContain(`Refused (${code})`);
@@ -190,7 +203,11 @@ describe("which frames", () => {
 it("says which text is too small to read, and nothing where the frame is as large as it is", async () => {
   // 7 pixels in the picture, at 17.6%
   write(100, [{ id: "c1" }]);
-  expect((await told()).note).toMatch(/under about 40 pixels.*fewer frames, or crop/);
+  expect((await told()).note).toMatch(
+    /font size under about 40 in the video.*fewer frames, or crop/,
+  );
+  // one 1080 × 1920 frame, 73.1%: 9.6
+  expect((await told({ frames: [0] })).note).toContain("font size under about 10 ");
   const crop = { x: 0, y: 0, width: 300, height: 300 };
   expect((await told({ frames: [0], crop })).note).not.toContain("too small");
 });
@@ -241,6 +258,8 @@ describe("what fails", () => {
       Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
     );
     expect(await refused({})).toMatch(/look\.cantDraw.*No such thing\./);
+    write(30, [{ id: "c1", duration: "long" }]);
+    expect(await refused({})).toMatch(/look\.cantDraw.*tracks\.0\.clips\.0\.duration/);
     writeFileSync(join(project, "project.json"), "{");
     expect(await refused({})).toContain("look.cantDraw");
   });
@@ -277,7 +296,7 @@ describe("what fails", () => {
       host.renderFrame.mockImplementationOnce(freezing("c1"));
       expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \(c1\)/);
       host.renderFrame.mockImplementationOnce(freezing());
-      expect(await refused({})).toContain("look.stalled");
+      expect(await refused({})).toMatch(/look\.stalled.*[Ll]oading the components/);
     });
   });
 
@@ -290,6 +309,33 @@ describe("what fails", () => {
     expect(textOf(await call({}, stop.signal))).toContain("call.stopped");
     expect(host.renderFrame).toHaveBeenCalledOnce();
     expect(host.strip).not.toHaveBeenCalled();
+
+    const late = new AbortController();
+    const aborted: (boolean | undefined)[] = [];
+    host.strip.mockImplementationOnce(async (_p, _strip, signal) => {
+      late.abort();
+      aborted.push(signal?.aborted);
+      return PNG;
+    });
+    await call({}, late.signal);
+    expect(aborted).toEqual([true]);
+  });
+
+  it("tells of the project's errors and warnings, the first error first, and not of muted ones", async () => {
+    const said = (severity: Problem["severity"], message: string, more = {}) =>
+      ({ severity, code: "component-build", message, path: [], ...more }) as Problem;
+    const give = (problems: Problem[]) =>
+      host.renderFrame.mockImplementation(async (p, f) => ({ ...(await frameOf(p, f)), problems }));
+    give([
+      said("warning", "Odd."),
+      said("error", "Failed to load: at load"),
+      said("suggestion", "Try."),
+    ]);
+    expect((await told({ frames: [0] })).note).toContain(
+      "The project has 2 errors or warnings, first: Failed to load: at load. Use `check` for all.",
+    );
+    give([said("suggestion", "Try."), said("warning", "Odd.", { muted: { reason: "fine" } })]);
+    expect((await told({ frames: [0] })).note).not.toContain("The project has");
   });
 });
 

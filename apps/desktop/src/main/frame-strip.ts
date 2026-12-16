@@ -23,20 +23,11 @@ import {
 } from "@kinetic/project";
 import type { StripPicture } from "../worker/protocol.js";
 
-/** How large a picture may be and how its cells are placed. */
-export interface StripLook {
-  /** The longest side, in pixels. */
-  edge: number;
-  /** The most squares of 28 × 28 pixels: how Claude counts a picture, each about a token. */
-  patches: number;
-  /** `grid`: as many columns as give the largest cells. `line`: all in one row (a column for frames
-      that aren't taller than wide). */
-  layout: "grid" | "line";
-}
-/** The one place for both. Every Claude model takes this size as it is. Trial T2 (the MCP design,
-    section 12): the smallest of six in which Claude Opus 5.5 read every code. */
-export const STRIP: StripLook = { edge: 1568, patches: 1568, layout: "grid" };
-/** Letters smaller than this in the picture, in pixels, can't be counted on: T2 read 7, mostly not 5. */
+/** The largest picture: its longest side in pixels, and its squares of 28 × 28 pixels, which is how
+    Claude counts a picture, each about a token. Every Claude model takes this size as it is. Trial T2
+    (the MCP design, section 12): the smallest grid in which Claude Opus 5.5 read every code. */
+export const STRIP = { edge: 1568, patches: 1568 };
+/** A font size under this in the picture, in pixels, can't be counted on: T2 read 7, mostly not 5. */
 export const READABLE = 7;
 /** The most frames in one picture. */
 export const MAX_CELLS = 16;
@@ -59,8 +50,8 @@ export interface Box {
 export function layoutOf(
   count: number,
   shown: { width: number; height: number },
-  { edge, patches, layout }: StripLook = STRIP,
 ): { width: number; height: number; scale: number; cells: Box[] } {
+  const { edge, patches } = STRIP;
   const at = (columns: number, scale: number) => {
     const width = Math.max(1, Math.round(shown.width * scale));
     const height = Math.max(1, Math.round(shown.height * scale));
@@ -80,10 +71,9 @@ export function layoutOf(
   const fits = (p: { width: number; height: number }) =>
     Math.max(p.width, p.height) <= edge &&
     Math.ceil(p.width / PATCH) * Math.ceil(p.height / PATCH) <= patches;
-  const line = shown.height > shown.width ? count : 1;
   // the widest first: of two with cells as large, the one with fewer rows
-  const columns = layout === "line" ? [line] : Array.from({ length: count }, (_, i) => count - i);
-  const all = columns.map((n) => {
+  const all = Array.from({ length: count }, (_, i) => {
+    const n = count - i;
     let placed = at(n, 1);
     while (!fits(placed) && placed.scale > 0.001) placed = at(n, placed.scale * 0.99);
     return placed;
@@ -95,9 +85,8 @@ export function layoutOf(
 export function stripOf(
   frames: readonly { png: Uint8Array; label: string }[],
   crop: Box,
-  look: StripLook = STRIP,
 ): StripPicture & { scale: number } {
-  const { cells, ...size } = layoutOf(frames.length, crop, look);
+  const { cells, ...size } = layoutOf(frames.length, crop);
   return { ...size, crop, cells: frames.map((f, i) => ({ ...f, ...(cells[i] as Box) })) };
 }
 
@@ -126,7 +115,8 @@ export function changesIn(project: Project, first: number, last: number): number
 }
 
 /** The clips on screen at `frame` in drawing order, each with the box its content has in the frame:
-    none where its component doesn't say. Modifiers aren't counted (a shadow reaches further). */
+    none where its component doesn't say, or says more than a whole number can.
+    Modifiers aren't counted (a shadow reaches further). */
 export function clipsAt(
   project: Project,
   frame: number,
@@ -139,7 +129,7 @@ export function clipsAt(
   });
 }
 
-function boxIn({ x, y, width, height }: Bounds, transform: Transform): Box {
+function boxIn({ x, y, width, height }: Bounds, transform: Transform): Box | null {
   const matrix = transformMatrix(transform);
   const corners = [x, x + width].flatMap((cx) =>
     [y, y + height].map((cy) => transformPoint(matrix, { x: cx, y: cy })),
@@ -147,12 +137,9 @@ function boxIn({ x, y, width, height }: Bounds, transform: Transform): Box {
   const xs = corners.map((c) => c.x);
   const ys = corners.map((c) => c.y);
   const [left, top] = [Math.round(Math.min(...xs)), Math.round(Math.min(...ys))];
-  return {
-    x: left,
-    y: top,
-    width: Math.round(Math.max(...xs)) - left,
-    height: Math.round(Math.max(...ys)) - top,
-  };
+  const [right, bottom] = [Math.round(Math.max(...xs)), Math.round(Math.max(...ys))];
+  const box = { x: left, y: top, width: right - left, height: bottom - top };
+  return Object.values(box).every(Number.isSafeInteger) ? box : null;
 }
 
 /** What of the app `id` covers a box in a video of this size, on any of its phones: the names of its
@@ -165,7 +152,7 @@ export function coveredBy(
   // as in the app's Preview: the built-in zones are of 9:16 video
   if (!app || aspectLabel(width, height) !== "9:16") return null;
   const sets = BUILTIN_SETS.filter((s) => app.viewers.includes(s.id)).map((s) =>
-    shownSet({ ...s, regions: s.regions.filter((r) => !app.omit?.includes(r.id)) }, false),
+    shownSet(s, false),
   );
   const { rects, crop } = worstOverViewers(
     sets.map((set) => ({ set, screens: screensOf(set, DEVICES) })),

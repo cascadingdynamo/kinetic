@@ -20,8 +20,6 @@ import {
   coveredBy,
   MAX_CELLS,
   READABLE,
-  STRIP,
-  type StripLook,
   stripOf,
 } from "../../frame-strip.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
@@ -118,11 +116,12 @@ const cantDraw = (problems: readonly Problem[]): Refused => {
   const errors = problems.filter((p) => p.severity === "error");
   // a missing picture, say, is an error too, but stops no drawing
   const first = errors.find((p) => p.code === "component-build") ?? errors[0];
-  const why = first?.message ?? "It has errors.";
+  const place = first?.path.length ? `${first.path.join(".")}: ` : "";
+  const why = `${place}${first?.message ?? "It has errors."}`;
   return {
     code: "look.cantDraw",
     message: `The project can't be drawn until its errors are corrected. One of them: ${cut(why, 300)}`,
-    fix: "Correct what is wrong, with check for the whole list. Then look again.",
+    fix: "Correct what is wrong, with `check` for the whole list. Then look again.",
   };
 };
 
@@ -182,10 +181,20 @@ function framesOf(given: Input, project: Project): { frames: number[]; next?: nu
   };
 }
 
+/** Says what is wrong with the project besides, for what a picture can't show: a misspelt prop, or
+    the component file behind an unknown component. */
+function problemText(problems: readonly Problem[]): string {
+  const told = problems.filter((p) => p.severity !== "suggestion" && !p.muted);
+  const first = told.find((p) => p.severity === "error") ?? told[0];
+  if (!first) return "";
+  const count = told.length === 1 ? "an error or warning" : `${told.length} errors or warnings`;
+  return `The project has ${count}, first: ${cut(first.message, 200).replace(/\.$/, "")}. Use \`check\` for all.`;
+}
+
 /** Says which clips froze, and what to do. */
 const frozenText = (clips: readonly { id: string; name: string }[]) =>
   clips.length === 0
-    ? "Make what is on screen there lighter to draw. "
+    ? "Loading the components or drawing what is on screen there is slow: make it lighter. "
     : `The drawing of these clips never ended: ${clips
         .slice(0, 3)
         .map((c) => `"${c.name}" (${c.id})`)
@@ -198,7 +207,6 @@ export async function lookAt(
   loaded: LoadedProject,
   given: Input,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
-  look: StripLook = STRIP,
 ): Promise<Seen | Refused> {
   const { project, problems } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
   if (!project) return cantDraw([...loaded.problems, ...problems]);
@@ -256,7 +264,6 @@ export async function lookAt(
   const strip = stripOf(
     drawn.map((d) => ({ png: d.png, label: label(d.frame) })),
     crop,
-    look,
   );
   const { scale, ...picture } = strip;
   const png = await host.strip(loaded, picture, signal);
@@ -292,19 +299,20 @@ export async function lookAt(
     note: [
       `${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
       scale < 1
-        ? `Text under about ${Math.ceil(READABLE / scale)} pixels high in the video is too small to read here: show fewer frames, or crop.`
+        ? `Text with a font size under about ${Math.ceil(READABLE / scale)} in the video is too small to read here: show fewer frames, or crop.`
         : "",
       errors.length > 0
-        ? "A clip that fails to draw is a red placeholder: see clip_errors."
+        ? "A clip that fails to draw is a red placeholder: see `clip_errors`."
         : frozen.length > 0
           ? ""
           : "Every clip could be drawn.",
+      problemText(drawn.at(-1)?.problems ?? []),
       left.length > 0
         ? `Drawing took too long, so these frames aren't there: ${left.join(", ")}. ${frozenText(frozen)}Then ask for those frames alone.`
         : "",
       ...(planned.next === undefined
         ? []
-        : [`There are more frames than fit: go on with from_frame ${planned.next}.`]),
+        : [`There are more frames than fit: go on with \`from_frame\` ${planned.next}.`]),
     ]
       .filter(Boolean)
       .join(" "),
@@ -367,8 +375,7 @@ export const look = defineTool({
   input,
   output,
   hints: { readOnly: true, destructive: false },
-  // T2: the picture also arrived beside data, but in one client only, and the rule asks for two
-  picture: "alone",
+  picture: true,
   example: { from_frame: 0, to_frame: 30, every_frames: 2 },
   evals: ["look-at-a-jump"],
   async run(given, context) {

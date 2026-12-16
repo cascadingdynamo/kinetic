@@ -133,12 +133,8 @@ describe("a picture", () => {
     }) as Tool;
   const text = { type: "text", text: '{"applied":1}' };
 
-  it("comes first, beside structured data only where the tool says so", async () => {
-    expect(await runTool(showing("alone"), OK, context())).toEqual({ content: [image, text] });
-    expect(await runTool(showing("with_data"), OK, context())).toEqual({
-      content: [image, text],
-      structuredContent: { applied: 1 },
-    });
+  it("comes first, without structured data", async () => {
+    expect(await runTool(showing(true), OK, context())).toEqual({ content: [image, text] });
   });
 
   it("is for a tool that declares it", async () => {

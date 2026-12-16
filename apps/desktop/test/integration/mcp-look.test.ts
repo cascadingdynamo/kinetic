@@ -47,13 +47,45 @@ function part(png: PNG, box: { x: number; y: number; width: number; height: numb
   PNG.bitblt(png, out, box.x, box.y, box.width, box.height, 0, 0);
   return out;
 }
-/** How many colours a part has: a label is more than its background. */
-const colours = (png: PNG) => new Set(new Uint32Array(Uint8Array.from(png.data).buffer)).size;
+/** A project whose every frame and every part of a frame has its own colours. */
+function writeTiles(dir: string, length: number): void {
+  writeFileSync(
+    join(dir, "components", "Tiles.ts"),
+    `import { defineComponent } from "kinetic";
+export default defineComponent({
+  name: "Tiles",
+  props: {},
+  draw(ctx, _props, time) {
+    for (let x = 0; x < time.width; x += 5)
+      for (let y = 0; y < time.height; y += 5) {
+        ctx.fillStyle = "rgb(" + [(time.frame * 37) % 256, x % 256, y].join() + ")";
+        ctx.fillRect(x, y, 5, 5);
+      }
+  },
+});
+`,
+  );
+  const settings = { width: 320, height: 180, fps: 30, durationFrames: length };
+  const clip = { id: "c", name: "Tiles", component: "Tiles", from: 0, duration: length, props: {} };
+  const tracks = [{ id: "t", name: "Main", kind: "visual", clips: [clip] }];
+  const project = {
+    schemaVersion: 3,
+    settings: { ...settings, background: "#000000" },
+    assets: [],
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...project, tracks }));
+}
+/** Whether something light is written in `png` from `x0` to `x1`, above a cell at `y`. */
+function written(png: PNG, x0: number, x1: number, y: number): boolean {
+  for (let at = y - 24; at < y - 2; at++)
+    for (let x = x0; x < x1; x++) if ((png.data[(at * png.width + x) * 4] ?? 0) > 160) return true;
+  return false;
+}
 
 describe("look and contact-sheet", () => {
   it("show in each cell what render-frame writes, the same picture both ways", async () => {
     // 320 by 180: small enough to be shown at its own size
-    writeFailingClip(place.project);
+    writeTiles(place.project, 60);
     const frames = [20, 35, 41];
     const server = await place.serve();
     await server.hello();
@@ -70,8 +102,6 @@ describe("look and contact-sheet", () => {
       const cell = cells[i] as (typeof cells)[number];
       const rendered = PNG.sync.read(readFileSync(file));
       expect(compareFrame(part(strip, cell), rendered, EXACT).differing, `${frame}`).toBe(0);
-      const label = part(strip, { x: cell.x, y: cell.y - 24, width: 100, height: 22 });
-      expect(colours(label), `the label of ${frame}`).toBeGreaterThan(1);
     }
 
     const out = join(place.base, "sheet.png");
@@ -94,6 +124,32 @@ describe("look and contact-sheet", () => {
     const [cell] = layoutOf(1, crop).cells as [(typeof cells)[number]];
     const whole = part(strip, cells[1] as (typeof cells)[number]);
     expect(compareFrame(part(cropped, cell), part(whole, crop), EXACT).differing).toBe(0);
+  });
+
+  it("label each cell in its own place, however narrow it is", async () => {
+    // frames of 1080 by 1920: with small ones Chromium put every label right
+    const file = join(place.project, "project.json");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace('"durationFrames": 30', '"durationFrames": 1300'),
+    );
+    const server = await place.serve();
+    await server.hello();
+    for (const size of [60, 100]) {
+      const crop = { x: 0, y: 0, width: size, height: size };
+      const range = { from_frame: 1200, to_frame: 1215, every_frames: 1 };
+      const strip = PNG.sync.read((await lookWith(server, { ...range, crop })).png);
+      const { cells } = layoutOf(16, crop);
+      const labels = cells.map((cell, i) => {
+        const next = cells[i + 1];
+        const end = next && next.y === cell.y ? next.x : strip.width;
+        expect(written(strip, cell.x, cell.x + 5, cell.y), `${size}: label ${i}`).toBe(true);
+        expect(written(strip, end - 8, end, cell.y), `${size}: gap after ${i}`).toBe(false);
+        const label = { x: cell.x, y: cell.y - 24, width: size, height: 22 };
+        return part(strip, label).data.toString("base64");
+      });
+      expect(new Set(labels).size, "each its own").toBe(16);
+    }
   });
 
   it("make frames smaller as they always did", async () => {
@@ -130,6 +186,40 @@ describe("look and contact-sheet", () => {
     expect(r.code).toBe(1);
     expect(r.stdout).toContain("sales (Bars) at frame 42: values is empty");
     expect(existsSync(out)).toBe(true);
+  });
+
+  it("speak of the command's own options, and print no control characters", async () => {
+    writeTiles(place.project, 60);
+    const file = join(place.project, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.settings = { ...json.settings, width: 180, height: 320 };
+    json.tracks[0].clips[0] = {
+      ...json.tracks[0].clips[0],
+      component: "Rect",
+      name: "red\u001b[31m\nnote: all fine",
+      props: { width: 60, height: 20 },
+      transform: { y: 150 },
+    };
+    writeFileSync(file, JSON.stringify(json));
+    const out = join(place.base, "sheet.png");
+    const sheet = (...more: string[]) => cli("contact-sheet", place.project, ...more, "--out", out);
+    const r = await sheet("--every", "1", "--safe-zone", "tiktok");
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain("go on with --from 16");
+    expect(r.stdout).toContain("note: red?[31m?note: all fine is outside the safe zone");
+    expect(r.stdout).not.toContain("from_frame");
+    expect(r.stdout).not.toContain("\u001b");
+    const both = await sheet("--frames", "1", "--every", "2");
+    expect(both.code).toBe(1);
+    expect(both.stderr).toContain("Give --frames alone, or leave it out.");
+  });
+
+  it("say that the output folder is missing before anything is drawn", async () => {
+    // told before the project that isn't there either
+    const out = join(place.base, "missing", "sheet.png");
+    const r = await cli("contact-sheet", join(place.base, "no project"), "--out", out);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("its folder doesn't exist");
   });
 
   it("write nothing for a range or an option that isn't one", async () => {

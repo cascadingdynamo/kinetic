@@ -113,7 +113,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           description: tool.description,
           inputSchema: published(tool.input, "input"),
           // a tool that declares one must give structured data
-          ...(tool.picture === "alone" ? {} : { outputSchema: published(tool.output, "output") }),
+          ...(tool.picture ? {} : { outputSchema: published(tool.output, "output") }),
           annotations: {
             readOnlyHint: tool.hints.readOnly,
             destructiveHint: tool.hints.destructive,

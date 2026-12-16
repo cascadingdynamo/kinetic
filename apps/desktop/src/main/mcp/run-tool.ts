@@ -314,7 +314,7 @@ export async function runTool(
     if (!output.success) throw output.error;
     return {
       content: [...pictures, { type: "text", text: JSON.stringify(output.data) }],
-      ...(tool.picture === "alone" ? {} : { structuredContent: output.data }),
+      ...(tool.picture ? {} : { structuredContent: output.data }),
     };
   } catch (error) {
     if (context.signal.aborted) return stopped();

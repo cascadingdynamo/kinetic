@@ -638,10 +638,10 @@ questions asked. A fifth is held out and never used for tuning.
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets | Result format |
 
-**T2 was run once** (2026-12-16, `evals/mcp/picture-trial.ts`): Claude Code 2.1.348, headless, with only
+**T2 was run once** (2026-12-16; its code is in the history, `evals/mcp/picture-trial.ts` at 0ef5b8cd):
+Claude Code 2.1.348, headless, with only
 Kinetic's server, model `claude-opus-5-5`. 12 calls in 13 turns took 48 s and cost $0.39 at list prices.
-Codes read right, of 12, by their height in a 1080 × 1920 frame, with the size of the letters in the
-picture:
+Codes read right, of 12, by their font size in a 1080 × 1920 frame, with their font size in the picture:
 
 | Picture | Size | Tokens | 200 px | 80 px | 36 px |
 |---|---|---|---|---|---|
@@ -658,8 +658,8 @@ right, 64 were marked as unreadable and none was wrong.
 - **Decision:** the middle grid (`STRIP` in `apps/desktop/src/main/frame-strip.ts`). It is the smallest
   grid in which everything was read. The large line also was, for a little less, but not every Claude
   model takes 2,576 pixels without making them smaller.
-- **In use:** letters of about 7 pixels in the picture were read, of 5 mostly not. With 16 frames of
-  1080 × 1920 that is text of about 40 pixels in the video, with 4 frames about 20. `look`'s note says so.
+- **In use:** a font size of about 7 pixels in the picture was read, of 5 mostly not. With 16 frames of
+  1080 × 1920 that is a font size of about 40 in the video, with 4 frames about 20. `look`'s note says so.
 - **The picture stays without structured data.** In this version of Claude Code it arrived beside them too,
   so #54737 didn't show, but the rule asks for two clients and one was tested.
 - **Limits:** this is evidence for a first default, no promise for other models. One run, one model, one
