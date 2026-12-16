@@ -28,6 +28,7 @@ import {
   type OutsideChange,
   outsideExact,
 } from "../../src/main/project-write.js";
+import { keepRevision } from "../../src/main/revisions.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
 import { type FakeWatch, fakeWatch } from "./helpers/fake-watch.js";
@@ -183,6 +184,7 @@ describe("an agent's write from another process (Task 47)", () => {
     const r = await applyCalls(dir, [pref(3)], createOperationContext(), io, undefined, {
       agent: "Claude",
       request: "r-1",
+      base: await keepRevision(dir, readFileSync(join(dir, "project.json")), io),
     });
     expect(r).toMatchObject({ ok: true, written: true });
     fw.emit(dir, "project.json");

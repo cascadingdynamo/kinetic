@@ -23,7 +23,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { AGENT_NAME, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import {
   type ApplyRefusal,
@@ -389,17 +389,12 @@ class Cli {
 
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
     const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
-    if (agentBy(agent) === null)
-      throw new UsageError(
-        "--as must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
-      );
+    if (agentBy(agent) === null) throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
     const dryRun = o["dry-run"] === true;
     const revision = typeof o.base === "string" ? o.base : undefined;
     const request = typeof o.request === "string" ? o.request : undefined;
     if (request !== undefined && !AGENT_NAME.test(request))
-      throw new UsageError(
-        "--request must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
-      );
+      throw new UsageError(`--request must be ${AGENT_NAME_RULE}`);
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
