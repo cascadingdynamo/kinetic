@@ -170,8 +170,20 @@ clock has caught up with it. The limit stays for a bare revision. A base given a
 a newer read, so frames of a clip others moved are refused, not moved along.
 
 Accepted limit: once a newer read was given, the request goes on from it, also when that step was
-refused (#402). An agent that then gives an older id again is checked from the newer read, so it can
-write over a value that read showed it.
+refused (#402). But it only knows the reads it was given and its own writes. So an agent can write
+over a value of the request's own that the user put back, if it gives an older id again after a newer
+read it didn't give, or gives a read it has already written from outside the request.
+
+More accepted limits (#398):
+
+- A run of agent writes that passes through its starting state again shows only what came after it.
+- A base expires after 32 writes by others, or after 16 when someone else saves between each two:
+  every write keeps the project before and after it, and the newest 32 are kept. The agent is then
+  refused and reads again.
+- When another process is writing project.json, the app can wait up to 10 seconds for it before it
+  shows a change to the project. A change to a component's code doesn't wait.
+- A write that fails takes its note away again. A crash, or a lock held by another process, can leave
+  the note: whoever then saves exactly the same bytes is shown as that agent.
 
 A refusal no longer gives the current revision: as a base without a read it would pass over changes
 the refusal doesn't name.

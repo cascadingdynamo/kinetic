@@ -1,8 +1,10 @@
 /**
  * Revisions (#248): the revision an agent read is the first 16 hex digits of SHA-256 of
  * project.json's bytes. `kinetic inspect` keeps those bytes in `.kinetic/revisions/<rev>.json`
- * (the newest 32) so a later write can be checked against what the agent saw. A revision that was
- * pruned or never kept only refuses that write (`conflict.baseUnknown`); it never lets one through.
+ * (the newest 32) so a later write can be checked against what the agent saw, and `kinetic apply`
+ * those before and after each write, so an open project can tell several apart (agent-write.ts).
+ * A revision that was pruned or never kept only refuses a write based on it
+ * (`conflict.baseUnknown`), or makes that run one outside edit; it never lets a write through.
  *
  * A revision can't tell two reads of the same bytes apart, nor which came first, so an agent is
  * given a read id: the revision, when it was read and a few random digits (`newReadId`, #399). The
@@ -26,10 +28,10 @@ export const REVISION = /^[0-9a-f]{16}$/;
 const FILE = /^([0-9a-f]{16})\.json$/;
 const BASE = /^([0-9a-f]{16})(?:-([0-9a-f]{11})[0-9a-f]{4})?$/;
 
+export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
 /** The revision of project.json's bytes. */
-export function revisionOf(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-}
+export const revisionOf = (bytes: Uint8Array) => hashOf(bytes).slice(0, 16);
 
 /** An id of its own for one read of `revision`, begun at `at` (ms): `<revision>-<15 hex>`, the time
     in the first 11 (enough until the year 2527). */
