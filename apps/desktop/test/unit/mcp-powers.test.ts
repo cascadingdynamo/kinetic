@@ -87,6 +87,67 @@ describe("editing", () => {
     expect(width(project)).toBe(before);
   });
 
+  /** An edit that has been allowed and waits for another write, while `meanwhile` happens. */
+  const afterWaiting = (meanwhile: () => void, allowed: Asked["allowed"] = async () => null) =>
+    withWriteLock(project, async () => {
+      let asked = () => {};
+      const first = new Promise<void>((resolve) => {
+        asked = resolve;
+      });
+      const waiting = edit({
+        allowed: async () => {
+          const answer = await allowed();
+          asked();
+          return answer;
+        },
+      });
+      await first;
+      meanwhile();
+      return { waiting };
+    }).then((r) => r.waiting);
+
+  it("writes nothing once the user says no while it waits for another write", async () => {
+    const before = width(project);
+    let no: Refusal | null = null;
+    const waiting = afterWaiting(
+      () => {
+        no = NO;
+      },
+      async () => no,
+    );
+    expect(await waiting).toMatchObject({ ok: false, refusal: NO });
+    expect(width(project)).toBe(before);
+  });
+
+  it("looks at the paths again once it has waited", async () => {
+    // a file link needs a right on Windows that not everyone has
+    if (process.platform === "win32") return;
+    const before = width(other);
+    const waiting = afterWaiting(() => {
+      rmSync(join(project, "project.json"));
+      symlinkSync(join(other, "project.json"), join(project, "project.json"));
+    });
+    expect(await waiting).toMatchObject({ ok: false, refusal: { code: "project.linksOut" } });
+    expect(width(other)).toBe(before);
+  });
+
+  it("passes the caller's options on, but never another agent's name or a yes of its own", async () => {
+    const calls = [{ type: "updateSettings", payload: { width: 110 } }];
+    const run = (o: object, asked?: Partial<Asked>) =>
+      powers(asked).editing(project, calls, createOperationContext(null), o);
+    const before = width(project);
+    expect(await run({ dryRun: true })).toMatchObject({ ok: true, dryRun: true, wouldWrite: true });
+    expect(width(project)).toBe(before);
+    let asked = 0;
+    const second = { allowed: async () => (++asked > 1 ? NO : null) };
+    expect(await run({ allowed: async () => null }, second)).toMatchObject({ refusal: NO });
+    expect(await run({ label: "Make it small", agent: "someone" })).toMatchObject({ ok: true });
+    const note = readFileSync(join(project, ".kinetic", "agent-write.json"), "utf8");
+    expect(note).toContain("Make it small");
+    expect(note).toContain("agent:test");
+    expect(note).not.toContain("someone");
+  });
+
   it("doesn't write through a link out of the project", async () => {
     // a file link needs a right on Windows that not everyone has: there the folder's is enough
     const name = process.platform === "win32" ? ".kinetic" : "project.json";
@@ -107,6 +168,16 @@ describe("exporting", () => {
     expect(loaded?.dir).toBe(project);
     expect(file).toBe(join(project, "a.mp4"));
     expect(given).toBe(signal);
+  });
+
+  it("tells how far it is", async () => {
+    host.exportMp4.mockImplementation(async (_project, _file, onProgress) => {
+      onProgress?.(3, 30);
+      return { problems: [], clipErrors: [] };
+    });
+    const told = vi.fn();
+    await powers().exporting(project, "a.mp4", told);
+    expect(told).toHaveBeenCalledWith(3, 30);
   });
 
   it("starts nothing outside the project, in another one, or on a no", async () => {

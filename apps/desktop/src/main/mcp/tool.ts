@@ -30,7 +30,7 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
     dir: string,
     calls: readonly OperationCall[],
     operations: OperationContext,
-    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent">,
+    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent" | "allowed">,
   ): Promise<ApplyResult>;
   /** Exports the project in `dir` to `outFile`, inside its folder. */
   exporting(

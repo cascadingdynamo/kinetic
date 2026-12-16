@@ -1,5 +1,6 @@
 /** Which folders the MCP server's tools reach, who the client is, and the setup block (`--config`). */
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -8,8 +9,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import nodePath, { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/main/cli-commands.js";
 import {
@@ -114,6 +116,20 @@ describe("resolveProject", () => {
     const own = "C:\\films\\one";
     for (const given of ["C:/films/one", "c:/films/one", "C:\\films\\two\\..\\one"])
       expect(await resolveProject([own], given, win), given).toBe(own);
+  });
+
+  it("takes a folder that is made while it looks for what it is", async () => {
+    const made = join(one, ".kinetic");
+    const o = {
+      path: nodePath,
+      realpath: async (p: string) => {
+        if (p !== made || existsSync(made)) return realpath(p);
+        mkdirSync(made);
+        throw Object.assign(new Error("not there"), { code: "ENOENT" });
+      },
+    };
+    expect(await resolveProject([one], one, o)).toBe(one);
+    expect(existsSync(made)).toBe(true);
   });
 
   it.each([".kinetic", "project.json"])(
