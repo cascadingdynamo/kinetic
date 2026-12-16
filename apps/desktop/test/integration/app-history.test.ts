@@ -4,7 +4,8 @@
  * disabled while their track is empty; the keyboard on a row, or the pointer, strikes through what
  * choosing it would undo, and choosing it undoes its track back to it in one step. No row moves
  * meanwhile: a change that arrives while the pointer or the keyboard is in the list waits until it
- * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip. An
+ * leaves. The list is one tab stop with arrow keys, which reach undone rows too; undo and redo keep
+ * the keyboard on its row; a cut name shows its words in a tooltip. An
  * agent's request of several steps is one row with a count badge; its arrow button, or Right and
  * Left, shows and hides its steps under it (#289).
  */
@@ -182,23 +183,121 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
       label: "your two changes undone",
     });
     await a.whenSettled();
-    // the keyboard moved to the row still done, so what choosing it would undo shows
+    // the keyboard stays on the row it chose, now undone: there is nothing to preview there
     expect(await a.ui(ROW_STATE)).toEqual([
       ["you", "false", ""],
-      ["others", "true", "true"],
+      ["others", "true", ""],
       ["you", "false", ""],
     ]);
     expectSamePx(await a.ui(ROW_BOXES), before, "rows after the undo");
     expect(await a.ui(`${UNDO("you")}.disabled`)).toBe(true);
     expect(await a.ui(`${UNDO("others")}.disabled`)).toBe(false);
-    // the chosen row's button went with the undo: the keyboard is on the row still done
-    expect(await a.ui(`document.activeElement === ${ROWS}[1].querySelector('button')`)).toBe(true);
+    expect(await a.ui(`document.activeElement === ${ROWS}[2].querySelector('button')`)).toBe(true);
 
     // Undo Agent Change takes the agent's back
     await a.ui(`${UNDO("others")}.click(), 0`);
     await a.waitFor(`${H}.entries().every((e) => !e.done)`, { label: "every change undone" });
     await a.waitFor(`${UNDO("others")}.disabled`, { label: "Undo Agent Change disabled" });
     expectSamePx(await a.ui(ROW_BOXES), before, "rows after Undo Agent Change");
+  });
+
+  /** The place in the list of the row the keyboard is on (-1: none), and whether it is disabled. */
+  const AT = `${ROWS}.findIndex((r) => r.querySelector('button') === document.activeElement)`;
+  const FOCUS = `[${AT}, document.activeElement.getAttribute('aria-disabled')]`;
+  const DONE = `${H}.entries().map((e) => e.done)`;
+  const onRow = (a: AppHarness, i: number) => a.waitFor(`${AT} === ${i}`, { label: `on row ${i}` });
+
+  it("undone rows: the keys reach them, Enter there does nothing, and undo and redo keep the focus on its row", async () => {
+    const a = await openWithHistory();
+    for (const [id, by] of [
+      ["a", "you"],
+      ["b", "agent:Claude"],
+      ["c", "you"],
+    ] as const)
+      expect(await a.ui(set(id, 1, by))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 3`, { label: "three rows" });
+    const boxes = await a.ui(ROW_BOXES);
+    const file = () => readFileSync(join(opened, "project.json"), "utf8");
+
+    // Enter on your newest undoes it; the focus stays on that row, now disabled
+    await tabInto(a, LIST);
+    press(a, "Enter");
+    await a.waitFor(`${H}.entries()[2].done === false`, { label: "your newest undone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, "true"]);
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toMatch(
+      /^Change Project Setting at .+, You, Undone$/,
+    );
+    // its focus ring shows, inside the row
+    expect(await a.ui("getComputedStyle(document.activeElement).outlineStyle")).toBe("solid");
+    expectSamePx(await a.ui(ROW_BOXES), boxes, "rows after the undo");
+
+    // the keys reach done and undone rows alike
+    press(a, "Down");
+    await onRow(a, 1);
+    press(a, "End");
+    await onRow(a, 2);
+    press(a, "Up");
+    await onRow(a, 1);
+    press(a, "Up");
+    await onRow(a, 0);
+    press(a, "End");
+    await onRow(a, 2);
+    press(a, "Home");
+    await onRow(a, 0);
+
+    // Enter and Space on the undone row change nothing
+    const before = file();
+    press(a, "Enter");
+    press(a, "Space");
+    await a.settle();
+    await a.whenSettled();
+    expect(file()).toBe(before);
+    expect(await a.ui(DONE)).toEqual([true, true, false]);
+    expect(await a.ui(`${PLAYING}`)).toBe(false);
+    expect(await a.ui(ROW_STATE)).toEqual([
+      ["you", "false", ""],
+      ["others", "true", ""],
+      ["you", "true", ""],
+    ]);
+
+    // Redo puts it back under the keyboard, which previews it again, and Enter undoes it again
+    press(a, "Z", ["control", "shift"]);
+    await a.waitFor(`${H}.entries()[2].done`, { label: "redone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, null]);
+    await a.waitFor(`${ROWS}[0].dataset.struck === "true"`, { label: "the redone row struck" });
+    press(a, "Enter");
+    await a.waitFor(`${H}.entries()[2].done === false`, { label: "undone again" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, "true"]);
+
+    // the Undo shortcut, the keyboard on a row it undoes: it stays there too
+    press(a, "End");
+    await onRow(a, 2);
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${H}.entries()[0].done === false`, { label: "your oldest undone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([2, "true"]);
+  });
+
+  it("an undone row with the focus that a new change drops gives the focus to the panel, never the page", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "you"))).toBe(true);
+    expect(await a.ui(set("b", 1, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 2`, { label: "two rows" });
+    // a mouse click leaves the focus on the row without holding the list once the pointer leaves
+    await clickOn(a, { js: `${ROWS}[0].querySelector('button')` });
+    await a.waitFor(`${H}.entries()[1].done === false`, { label: "your newest undone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, "true"]);
+    await a.ui(`window.__droppedRow = document.activeElement, 0`);
+    await pointAt(a, UNDO("you"));
+    expect(await a.ui(set("c", 1, "you"))).toBe(true);
+    await a.waitFor("!window.__droppedRow.isConnected", { label: "the undone row dropped" });
+    expect(await a.ui("document.activeElement.dataset.panelHost")).toBe("history");
   });
 
   it("after a click nothing stays struck, and Space plays without undoing", async () => {
@@ -218,8 +317,7 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
       ["you", "true", "true"],
     ]);
 
-    // a click undoes them; the keyboard's focus moves on, but nothing points at the agent's row,
-    // so nothing is struck there
+    // a click undoes them; the focus stays on the row clicked, and nothing is struck
     await clickOn(a, { js: `${ROWS}[2].querySelector('button')` });
     await a.waitFor(`${H}.entries().filter((e) => e.by === "you" && !e.done).length === 2`, {
       label: "your two changes undone",
@@ -566,6 +664,42 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(
       ((await a.ui(`${H}.entries()`)) as { by: string; done: boolean }[]).map((e) => e.done),
     ).toEqual([true, true, false, false]);
+
+    // the keyboard on the request's row: Undo Agent Change undoes the rest of it in place
+    const run = (id: string) =>
+      a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+    press(a, "Home");
+    await onRow(a, 0);
+    await run("history.undoOthers");
+    await a.waitFor(`${DONE}.join() === "false,true,false,false"`, { label: "the request undone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, "true"]);
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toMatch(
+      /, 3 Changes, .+, Agent: Claude, Undone$/,
+    );
+    // undone, it still closes and opens by key, and its undone steps are reached
+    press(a, "Left");
+    await a.waitFor(`${ROWS}.length === 2`, { label: "the undone steps hidden" });
+    press(a, "Right");
+    await a.waitFor(`${ROWS}.length === 5`, { label: "the undone steps shown" });
+    press(a, "Right");
+    await onRow(a, 1);
+    press(a, "Left");
+    await onRow(a, 0);
+    press(a, "Enter");
+    await a.settle();
+    await a.whenSettled();
+    expect(await a.ui(DONE)).toEqual([false, true, false, false]);
+
+    // Redo Agent Change puts it back whole; the keyboard is still on it, and Enter undoes it
+    await run("history.redoOthers");
+    await a.waitFor(`${DONE}.every(Boolean)`, { label: "the request redone" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, null]);
+    press(a, "Enter");
+    await a.waitFor(`${DONE}.join() === "false,true,false,false"`, { label: "undone by Enter" });
+    await a.whenSettled();
+    expect(await a.ui(FOCUS)).toEqual([0, "true"]);
   });
 
   it("Undo over an agent's later kinetic apply asks with both named, and Cancel undoes nothing (copy round, release 3; fix 1: C1)", async () => {

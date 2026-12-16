@@ -107,19 +107,18 @@ describe("RowButton treeItem", () => {
   it("any other row is a plain button that says nothing of a tree", () => {
     expect(row()).not.toMatch(/role=|aria-level|aria-expanded/);
   });
-  it("a tree's row that is not a control now keeps its place in the tree but takes no focus", () => {
+  it("a disabled tree row is still a button the keyboard can be on", () => {
     const html = renderToStaticMarkup(
       h(RowButton, {
         onClick: () => {},
         children: "x",
-        className: "c",
-        notControl: true,
-        treeItem: { level: 1, setSize: 2, posInSet: 2, expanded: false },
+        disabled: true,
+        tabIndex: 0,
+        treeItem: { level: 1, setSize: 2, posInSet: 2 },
       }),
     );
-    expect(html).toBe(
-      '<div class="k-rowbtn c" role="treeitem" aria-level="1" aria-setsize="2" aria-posinset="2" aria-expanded="false" aria-disabled="true">x</div>',
-    );
+    expect(html).toMatch(/^<button [^>]*tabindex="0" aria-disabled="true" role="treeitem"/);
+    expect(html).not.toContain(" disabled");
   });
 });
 

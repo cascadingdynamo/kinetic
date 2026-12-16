@@ -15,9 +15,10 @@
  * place, and while the pointer or the keyboard is in the list a change that arrives, or a row a new
  * change drops, waits until it leaves (`heldRows`). A pointer's click on a row other than the one
  * the pointer entered (it moved under a resting pointer) is ignored; the keyboard's never is.
- * The list is one tab stop: the arrow keys, Home and End move between its rows. It is a tree
+ * The list is one tab stop: the arrow keys, Home and End move between its rows, done and undone (an
+ * undone row can't be chosen). Undo and redo leave the keyboard on its row. It is a tree
  * (`role="tree"`): each row a treeitem with its level and place, a request's steps a group under
- * it; Enter or a click on any row chooses it (undoes back to it), never opens it.
+ * it; Enter or a click on any done row chooses it (undoes back to it), never opens it.
  *
  * An agent's request of several steps is one row (#289) with a count badge, choosing it undoes
  * the whole request; its arrow button, or Right and Left as in a tree, shows and hides its steps
@@ -83,6 +84,7 @@ import {
   rowTime,
   rowUndoneLabel,
   type Source,
+  tabStop,
   timeChars,
   visibleRows,
 } from "./history-view.js";
@@ -207,12 +209,11 @@ export function HistoryPanel() {
 
   const root = useRef<HTMLDivElement>(null);
   // The row with the list's one tab stop (by `rowKey`): the one the keyboard was on, else the
-  // newest done.
+  // newest done (`tabStop`).
   const [current, setCurrent] = useState<string | null>(null);
-  const nav = list.filter((r) => r.done);
-  const stop = nav.find((r) => rowKey(r) === current) ?? nav[0];
+  const stop = tabStop(list, current);
   const onRowKey = (e: KeyboardEvent<HTMLButtonElement>, row: HistoryRow) => {
-    const act = historyKey(e.key, row, nav);
+    const act = historyKey(e.key, row, list);
     if (!act) return;
     // the list's keys, never a shortcut's as well
     e.preventDefault();
@@ -224,27 +225,18 @@ export function HistoryPanel() {
     root.current?.querySelector<HTMLElement>(`[data-history-key="${key}"] > button`)?.focus();
   };
 
-  // The row chosen last: once it is undone its button goes (an undone row is not a control), and
-  // the keyboard stays in the panel, on the newest row still done, else a toolbar button.
-  const chosen = useRef<number | null>(null);
+  // The row's button with the focus. Undo and redo change a row in place, so the focus stays on it;
+  // a row that leaves the list with it (a new change dropped an undone one) gives it to the panel.
+  const focused = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const id = chosen.current;
-    if (id === null || entries.some((e) => e.id === id && e.undoneSeq === undefined)) return;
-    chosen.current = null;
-    const el = root.current;
-    if (!el) return;
-    // the panel's own window's document (ADR 0016: a panel may be in another window)
+    const el = focused.current;
+    if (!el || el.isConnected) return;
+    focused.current = null;
     const doc = el.ownerDocument;
-    const at = doc.activeElement;
-    if (at && at !== doc.body && at.isConnected) return;
-    const next =
-      el.querySelector<HTMLElement>('.k-history-row[data-done="true"] button') ??
-      el.querySelector<HTMLElement>(".k-history-bar button:not(:disabled)");
-    if (next) next.focus();
-    else giveFocusBack(null);
+    if (!doc.activeElement || doc.activeElement === doc.body) giveFocusBack(el);
   });
 
-  // A row of the tree: Enter and a click choose it (undo back to it), as on every row; Right and
+  // A row of the tree: Enter and a click choose a done one (undo back to it); Right and
   // Left open and close a group (`historyKey`).
   const item = (row: HistoryRow, tree: TreeItem) => {
     const key = rowKey(row);
@@ -266,48 +258,39 @@ export function HistoryPanel() {
           entered.current = key;
           if (row.done && usable) setAim(row.id);
         }}
-        onPointerLeave={row.done ? () => leave(row.id) : undefined}
-        onFocus={
-          row.done
-            ? (e) => {
-                setCurrent(key);
-                // a preview only where the keyboard is: after a click nothing points here
-                if (usable && focusedByKeyboard(e.target)) setAim(row.id);
-              }
-            : undefined
-        }
-        onBlur={row.done ? () => leave(row.id) : undefined}
+        onPointerLeave={() => leave(row.id)}
+        onFocus={(e) => {
+          focused.current = e.target;
+          setCurrent(key);
+          // a preview only where the keyboard is: after a click nothing points here (an undone
+          // row previews nothing until it is redone: `undoToPreview`)
+          if (usable && focusedByKeyboard(e.target)) setAim(row.id);
+        }}
+        onBlur={(e) => {
+          // the window going to the background keeps the focus on the row
+          if (e.target.ownerDocument.activeElement !== e.target) focused.current = null;
+          leave(row.id);
+        }}
       >
-        {row.done ? (
-          <RowButton
-            className="k-history-cells"
-            label={rowLabel(row)}
-            describedBy={hintId}
-            tabIndex={row === stop ? 0 : -1}
-            disabled={!usable}
-            treeItem={tree}
-            onKeyDown={(e) => onRowKey(e, row)}
-            onClick={(e) => {
-              // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
-              if (e.detail > 0 && entered.current !== key) return;
-              setAim(null);
-              chosen.current = row.id;
-              // refused or declined (a conflict's Keep Both): nothing to follow
-              void undoTo(row.id).finally(() => {
-                if (chosen.current === row.id) chosen.current = null;
-              });
-            }}
-          >
-            <RowBody row={row} />
-          </RowButton>
-        ) : (
-          // an undone row is not a control (Redo makes it again); the keys skip it as a tree
-          // skips a disabled row. Not a button, so choosing a row moves the keyboard off it.
-          <RowButton className="k-history-cells" treeItem={tree} notControl onClick={() => {}}>
-            <RowBody row={row} />
-            <VisuallyHidden>{rowUndoneLabel(row)}</VisuallyHidden>
-          </RowButton>
-        )}
+        <RowButton
+          className="k-history-cells"
+          label={row.done ? rowLabel(row) : rowUndoneLabel(row)}
+          {...(row.done ? { describedBy: hintId } : {})}
+          tabIndex={row === stop ? 0 : -1}
+          // an undone row takes the keyboard but can't be chosen: Redo makes it again
+          disabled={!usable || !row.done}
+          treeItem={tree}
+          onKeyDown={(e) => onRowKey(e, row)}
+          onClick={(e) => {
+            // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
+            if (e.detail > 0 && entered.current !== key) return;
+            // the keyboard stays on the row, so Redo shows its preview again
+            if (e.detail > 0) setAim(null);
+            void undoTo(row.id);
+          }}
+        >
+          <RowBody row={row} />
+        </RowButton>
         {row.group && (
           // over the room at the row's end (its tooltip's anchor with it: out of the flow)
           // the pointer's arrow; out of the tree (Right and Left do the same from the treeitem)

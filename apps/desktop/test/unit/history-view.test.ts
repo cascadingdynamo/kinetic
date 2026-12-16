@@ -20,6 +20,7 @@ import {
   rowUndoneLabel,
   sourceName,
   sourceOf,
+  tabStop,
   timeChars,
   visibleRows,
 } from "../../src/ui/panels/history/history-view.js";
@@ -418,7 +419,7 @@ describe("heldRows", () => {
     at: 0,
     done,
   });
-  it("keeps the shown rows in their places: an arrival waits, a removed row stays, not a control", () => {
+  it("keeps the shown rows in their places: an arrival waits, a removed row stays, undone", () => {
     const shown = [row(3), row(2, false), row(1)];
     // an agent's change arrived (4) and a new change of yours dropped your undone row (2)
     const live = [row(4), row(3), row(1, false)];
@@ -494,7 +495,7 @@ describe("an agent's request is one row (#289, Task 7)", () => {
     const rows = historyRows([step(1), step(2), step(3)]);
     const row = rows[0] as HistoryRow;
     expect(rowLabel(row)).toMatch(/^.+, 3 Changes at .+, Agent: Claude$/);
-    expect(rowUndoneLabel(row)).toMatch(/^.+, 3 changes at .+, Agent: Claude, undone$/);
+    expect(rowUndoneLabel(row)).toMatch(/^.+, 3 Changes, .+, Agent: Claude, Undone$/);
     const plain = historyRows([entry({ by: "you", seq: 1 })])[0] as HistoryRow;
     expect(rowLabel(plain)).toMatch(/^.+ at .+, You$/);
   });
@@ -546,6 +547,29 @@ describe("an agent's request is one row (#289, Task 7)", () => {
       expect(historyKey("End", closed[0] as HistoryRow, closed)).toEqual({ to: closed[1] });
       expect(historyKey("Home", group(open), open)).toEqual({ to: open[0] });
       expect(historyKey("a", group(open), open)).toBeUndefined();
+    });
+    it("an undone group and its undone steps take the same keys", () => {
+      const [c, d] = [step(4, "r2", "agent:Claude", true), step(5, "r2", "agent:Claude", true)];
+      const shut = visibleRows(historyRows([mine, c, d]));
+      const wide = visibleRows(historyRows([mine, c, d], {}, new Set([c.id])));
+      expect(wide.map((r) => r.done)).toEqual([false, false, false, true]);
+      const at = (i: number) => wide[i] as HistoryRow;
+      expect(historyKey("ArrowRight", shut[0] as HistoryRow, shut)).toEqual({ open: c.id });
+      expect(historyKey("ArrowLeft", at(0), wide)).toEqual({ close: c.id });
+      expect(historyKey("ArrowRight", at(0), wide)).toEqual({ to: at(1) });
+      expect(historyKey("ArrowLeft", at(2), wide)).toEqual({ to: at(0) });
+      expect(historyKey("ArrowDown", at(0), wide)).toEqual({ to: at(1) });
+      expect(historyKey("ArrowUp", at(3), wide)).toEqual({ to: at(2) });
+      expect(historyKey("Home", at(3), wide)).toEqual({ to: at(0) });
+    });
+    it("the tab stop: the row the keyboard was on, undone or not, else the newest done, else the first", () => {
+      const undone = entry({ by: "you", seq: 6, undoneSeq: 7 });
+      const rows = historyRows([a, b, mine, undone]);
+      expect(tabStop(rows, null)).toBe(rows[1]);
+      expect(tabStop(rows, String(undone.id))).toBe(rows[0]);
+      expect(tabStop(rows, "gone")).toBe(rows[1]);
+      const none = historyRows([undone]);
+      expect(tabStop(none, null)).toBe(none[0]);
     });
   });
 

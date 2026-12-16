@@ -102,8 +102,8 @@ export function rowLabel(r: HistoryRow): UiText<"aria"> {
     : t("history.row.name", rowWords(r));
 }
 
-/** What a screen reader reads for an undone row. */
-export function rowUndoneLabel(r: HistoryRow): UiText<"status"> {
+/** An undone row's accessible name. */
+export function rowUndoneLabel(r: HistoryRow): UiText<"aria"> {
   return r.group
     ? t("history.group.undone", { ...rowWords(r), count: r.group.count })
     : t("history.row.undone", rowWords(r));
@@ -121,7 +121,18 @@ export function rowStruck(
 }
 
 /**
- * What a key does on row `at` of `nav` (the rows the keyboard can be on, in list order), as a
+ * The row with the list's one tab stop: the one the keyboard was on (`current`, its `rowKey`),
+ * else the newest done, else the first.
+ */
+export function tabStop(
+  rows: readonly HistoryRow[],
+  current: string | null,
+): HistoryRow | undefined {
+  return rows.find((r) => rowKey(r) === current) ?? rows.find((r) => r.done) ?? rows[0];
+}
+
+/**
+ * What a key does on row `at` of `nav` (the rows in the list, done and undone, in order), as a
  * tree: Up, Down, Home and End move; Right opens a group, or on an open one moves into its
  * steps; Left closes it, or on a step moves to its group. Undefined: not the list's key here.
  */
@@ -159,7 +170,7 @@ export function historyKey(
  * The rows to show while the pointer or the keyboard is in the list: the rows shown, in their
  * places, as shown (name, time, a group or not), with each one's state now. A change that arrived
  * waits, a group's new step too (a row neither turns into a group nor takes the new step's name);
- * a row that went (a new change dropped an undone one) stays, as not a control, so no row moves
+ * a row that went (a new change dropped an undone one) stays, as undone, so no row moves
  * under the pointer. The panel shows `live` again once the pointer and the keyboard leave.
  */
 export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
@@ -176,7 +187,7 @@ export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow
 
 const gone = (r: HistoryRow): HistoryRow => (r.done ? { ...r, done: false } : r);
 
-/** `shown`, each row as it is in `live` now, or not a control once it went. */
+/** `shown`, each row as it is in `live` now, or undone once it went. */
 function keepPlaces(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
   const now = new Map(live.map((r) => [r.id, r]));
   return shown.map((r) => now.get(r.id) ?? gone(r));
