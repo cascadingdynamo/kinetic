@@ -141,8 +141,9 @@ describe("confine", () => {
     expect(asked.filter((p) => !p.startsWith("C:"))).toEqual([]);
   });
 
-  it("refuses everything once the project's own folder leads elsewhere", async () => {
+  it("refuses everything once the project's own folder is gone or leads elsewhere", async () => {
     renameSync(one, join(base, "moved"));
+    expect(await at("a.mp4")).toMatchObject(OUTSIDE);
     link(outside, one);
     expect(await at("a.mp4")).toMatchObject(OUTSIDE);
   });

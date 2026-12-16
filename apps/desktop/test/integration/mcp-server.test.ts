@@ -135,6 +135,7 @@ describe("kinetic mcp", () => {
     });
     await server.until(() => server.stderr.includes("export under way"));
     expect(await server.end()).toBe(0);
+    expect(server.stderr).toContain("export ended: AbortError");
     expect(existsSync(join(place.project, "a.mp4.partial"))).toBe(false);
     expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
   });
@@ -231,11 +232,14 @@ describe("the go-between", () => {
     `);
     const euro = Buffer.from("€");
     const big = Buffer.alloc(1024 * 1024, "0123456789\n\r\n");
+    // whatever way the pipe splits it, its pieces start with a line end
+    const blank = Buffer.alloc(1024 * 1024, "\n");
     const parts = [
       Buffer.from("a\n\n"),
       euro.subarray(0, 1),
       euro.subarray(1),
       big,
+      blank,
       Buffer.from([0, 255, 10]),
     ];
     for (const part of parts) {

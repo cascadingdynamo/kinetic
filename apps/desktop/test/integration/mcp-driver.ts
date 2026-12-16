@@ -98,9 +98,14 @@ registerTool(
     example: { out_file: "a.mp4" },
     run: async ({ out_file }, context) => {
       const { dir } = await project(context);
-      const r = await context.can.exporting?.(dir, out_file, (done) => {
-        if (done === 1) console.error("export under way");
-      });
+      const r = await context.can
+        .exporting?.(dir, out_file, (done) => {
+          if (done === 1) console.error("export under way");
+        })
+        .catch((e) => {
+          console.error(`export ended: ${e.name}`);
+          throw e;
+        });
       if (!r) throw new Error("no power to export");
       return "code" in r ? r : {};
     },
