@@ -478,6 +478,9 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui(`document.querySelector('${FOLD}').getAttribute('aria-expanded')`)).toBe(
       "false",
     );
+    // the row the keyboard is on says it too
+    const ROW_BTN = `document.querySelector('${GROUP} .k-history-cells')`;
+    expect(await a.ui(`${ROW_BTN}.getAttribute('aria-expanded')`)).toBe("false");
     const before = (await a.ui(ROW_BOXES)) as number[][];
     const shots = process.env.KINETIC_SHOTS_DIR;
     const shot = async (name: string) => {
@@ -492,6 +495,7 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui(`document.activeElement === ${ROWS}[0].querySelector('button')`)).toBe(true);
     press(a, "Right");
     await a.waitFor(`${ROWS}.length === 5`, { label: "the steps shown" });
+    expect(await a.ui(`${ROW_BTN}.getAttribute('aria-expanded')`)).toBe("true");
     expect(
       await a.ui(`${ROWS}.map((r) => r.querySelector('.k-history-name').textContent)`),
     ).toEqual(["Step 3", "Step 3", "Step 2", "Step 1", "Change Project Setting"]);

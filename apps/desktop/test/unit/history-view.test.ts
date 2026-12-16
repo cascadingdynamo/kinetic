@@ -432,6 +432,12 @@ describe("heldRows", () => {
 describe("an agent's request is one row (#289, Task 7)", () => {
   const step = (seq: number, request = "r1", by: Entry["by"] = "agent:Claude", undone = false) =>
     entry({ by, seq, request, ...(undone ? { undoneSeq: 99 } : {}) });
+  // a step with its own name and time
+  const named = (seq: number, path: string, undone = false) => ({
+    ...step(seq, "r1", "agent:Claude", undone),
+    at: Date.UTC(2026, 11, 6, 12, seq),
+    calls: [{ type: "setProp", payload: { clip: "c1", path: ["transform", path] } }],
+  });
 
   it("three steps: one row at the newest step's place, its count 3, its steps newest first", () => {
     const mine0 = entry({ by: "you", seq: 1 });
@@ -553,5 +559,30 @@ describe("an agent's request is one row (#289, Task 7)", () => {
     // opened while held: its steps show at once (the user's own click)
     const opened = heldRows(historyRows([a, b]), live);
     expect(visibleRows(opened).map((r) => r.id)).toEqual([a.id, b.id, a.id]);
+  });
+
+  it("held: the shown row keeps its name, time and shape; only its state is read now", () => {
+    const [a, b, c] = [named(1, "x"), named(2, "y"), named(3, "opacity")];
+    // a single row stays single: no badge or arrow comes under the pointer
+    const one = heldRows(historyRows([a]), historyRows([a, b]))[0];
+    expect(one).toMatchObject({ id: a.id, name: entryName(a), at: a.at });
+    expect(one?.group).toBeUndefined();
+    // a group of two keeps its name and time with its two steps
+    const shown = historyRows([a, b]);
+    const two = heldRows(shown, historyRows([a, b, c]))[0];
+    expect(two).toMatchObject({ id: a.id, name: entryName(b), at: b.at });
+    expect(two?.group?.steps.map((s) => s.id)).toEqual([b.id, a.id]);
+    // its state is now's: undone by then
+    const undone = { ...a, undoneSeq: 9 };
+    expect(heldRows(shown, historyRows([undone, b]))[0]?.done).toBe(false);
+  });
+
+  it("a group row is named after its newest done step: what choosing it undoes last", () => {
+    const [a, b, c] = [named(1, "x"), named(2, "y", true), named(3, "opacity", true)];
+    const row = historyRows([a, b, c])[0];
+    expect(row).toMatchObject({ done: true, name: entryName(a), at: a.at });
+    // all undone: its newest step's
+    const gone = historyRows([{ ...a, undoneSeq: 9 }, b, c])[0];
+    expect(gone).toMatchObject({ done: false, name: entryName(c) });
   });
 });

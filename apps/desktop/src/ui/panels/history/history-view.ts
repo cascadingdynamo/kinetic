@@ -28,8 +28,9 @@ export interface HistoryRow {
   /** Not undone (an undone row stays, dimmed, for Redo). */
   done: boolean;
   /** An agent's request of several steps: the row stands for its first step (choosing it undoes
-      back to that) and sits at its newest step's place, with its name and time. `steps`: each a
-      row, newest first, shown under it while `open`. */
+      back to that) and sits at its newest step's place, with the name and time of its newest done
+      step (all undone: its newest). `steps`: each a row, newest first, shown under it while
+      `open`. */
   group?: { count: number; open: boolean; steps: HistoryRow[] };
   /** A step's row: the id of its group's row. */
   parent?: number;
@@ -67,8 +68,9 @@ export function historyRows(
     if (!steps) rows.push(rowOf(e, src));
     else if (steps.at(-1) === e) {
       const first = steps[0] as Entry;
+      const named = steps.findLast((s) => s.undoneSeq === undefined) ?? e;
       rows.push({
-        ...rowOf(e, src),
+        ...rowOf(named, src),
         id: first.id,
         done: first.undoneSeq === undefined,
         group: {
@@ -155,25 +157,29 @@ export function historyKey(
 
 /**
  * The rows to show while the pointer or the keyboard is in the list: the rows shown, in their
- * places, with each one's state now. A change that arrived waits; a row that went (a new change
- * dropped an undone one) stays, as not a control, so no row moves under the pointer; so does a
- * group's new step. The panel
- * shows `live` again once the pointer and the keyboard leave.
+ * places, as shown (name, time, a group or not), with each one's state now. A change that arrived
+ * waits, a group's new step too (a row neither turns into a group nor takes the new step's name);
+ * a row that went (a new change dropped an undone one) stays, as not a control, so no row moves
+ * under the pointer. The panel shows `live` again once the pointer and the keyboard leave.
  */
 export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
-  return keepPlaces(shown, live).map((r, i) => {
-    const was = shown[i]?.group;
-    // a group's steps wait too; opened or closed by the user's click, at once
-    if (!was || !r.group) return r;
-    const steps = keepPlaces(was.steps, r.group.steps);
-    return { ...r, group: { ...r.group, count: steps.length, steps } };
+  const now = new Map(live.map((r) => [r.id, r]));
+  return shown.map((was) => {
+    const r = now.get(was.id);
+    if (!r) return gone(was);
+    if (!was.group) return { ...was, done: r.done };
+    // its steps wait too; opened or closed by the user's click, at once
+    const steps = keepPlaces(was.group.steps, r.group?.steps ?? [{ ...r, parent: was.id }]);
+    return { ...was, done: r.done, group: { ...was.group, open: r.group?.open ?? false, steps } };
   });
 }
+
+const gone = (r: HistoryRow): HistoryRow => (r.done ? { ...r, done: false } : r);
 
 /** `shown`, each row as it is in `live` now, or not a control once it went. */
 function keepPlaces(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
   const now = new Map(live.map((r) => [r.id, r]));
-  return shown.map((r) => now.get(r.id) ?? (r.done ? { ...r, done: false } : r));
+  return shown.map((r) => now.get(r.id) ?? gone(r));
 }
 
 const timeFormat = () =>

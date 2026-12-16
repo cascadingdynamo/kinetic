@@ -7,6 +7,7 @@
  * tab stop (arrow keys between its rows) passes `tabIndex` and `onKeyDown`; `disabled` while
  * choosing a row can do nothing: it says so (`aria-disabled`) and ignores a click, but stays
  * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
+ * `expanded`: a row that shows rows under it (a tree's group) says whether they show.
  */
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
@@ -21,6 +22,7 @@ export interface RowButtonProps {
   tabIndex?: 0 | -1;
   onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
+  expanded?: boolean;
 }
 
 export function RowButton({
@@ -33,6 +35,7 @@ export function RowButton({
   tabIndex,
   onKeyDown,
   disabled,
+  expanded,
 }: RowButtonProps) {
   return (
     <button
@@ -43,6 +46,7 @@ export function RowButton({
       title={title}
       tabIndex={tabIndex}
       aria-disabled={disabled ? true : undefined}
+      aria-expanded={expanded}
       onKeyDown={onKeyDown}
       onClick={disabled ? undefined : onClick}
     >

@@ -15,6 +15,7 @@ import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
+import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
 import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
@@ -73,6 +74,22 @@ describe("IconButton size", () => {
     expect(cls("row")).toBe("k-iconbtn k-iconbtn--row");
     expect(cls("sm")).toBe("k-iconbtn k-iconbtn--sm");
     expect(cls()).toBe("k-iconbtn");
+  });
+});
+
+describe("RowButton expanded", () => {
+  const row = (expanded?: boolean) =>
+    renderToStaticMarkup(
+      h(RowButton, {
+        onClick: () => {},
+        children: "x",
+        ...(expanded === undefined ? {} : { expanded }),
+      }),
+    );
+  it("a row that opens rows under it says whether they show; any other row says nothing", () => {
+    expect(row(false)).toContain('aria-expanded="false"');
+    expect(row(true)).toContain('aria-expanded="true"');
+    expect(row()).not.toContain("aria-expanded");
   });
 });
 

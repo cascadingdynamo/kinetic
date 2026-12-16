@@ -319,6 +319,8 @@ export function HistoryPanel() {
                     describedBy={hintId}
                     tabIndex={row === stop ? 0 : -1}
                     disabled={!usable}
+                    // the row the keyboard is on says it opens (Right and Left), not only the arrow
+                    {...(row.group ? { expanded: opened } : {})}
                     onKeyDown={(e) => onRowKey(e, row)}
                     onClick={(e) => {
                       // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
