@@ -102,7 +102,7 @@ The MCP server (being built, #414) lists only what the tool registry holds (`app
 
 **`check`** gives the problems `kinetic validate` gives. Only with a range does it draw, for at most 30 s a call, and its `note` always says what was drawn.
 
-**`look`** gives up to 16 frames as one labelled picture, and as text the exact frames, the clips that failed, where each clip is, and with `safe_zone` the clips an app would cover. `kinetic contact-sheet` gives the same picture, both from `lookAt` (`apps/desktop/src/main/mcp/tools/look.ts`). Each cell is the frame `kinetic render-frame` writes, made smaller where it must be. The picture's size and layout are in one place, `STRIP` in `apps/desktop/src/main/frame-strip.ts`. They are chosen from the documentation until trial T2 is run: `evals/mcp/picture-trial.ts` says how, and what it costs.
+**`look`** gives up to 16 frames as one labelled picture, and as text the exact frames, the clips that failed, where each clip is, and with `safe_zone` the clips an app would cover. `kinetic contact-sheet` gives the same picture, both from `lookAt` (`apps/desktop/src/main/mcp/tools/look.ts`). Each cell is the frame `kinetic render-frame` writes, made smaller where it must be. Drawing ends after 30 s, inside a frame too: a frame that wasn't ready is left out of the picture and named, with the clips that froze. The picture's size and layout are in one place, `STRIP` in `apps/desktop/src/main/frame-strip.ts`. They are chosen from the documentation until trial T2 is run: `evals/mcp/picture-trial.ts` says how, and what it costs.
 
 A tool that answers with a picture declares `picture` and gives it with `context.show`. With `"alone"` its answer has no structured data, because a client may then drop the picture.
 

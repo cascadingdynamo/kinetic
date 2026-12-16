@@ -25,6 +25,8 @@ const cli = (...args: string[]) =>
 
 interface Told {
   frames: { at_frame: number }[];
+  not_drawn_frames?: number[];
+  frozen_clips?: object[];
   clip_errors: { code: string; clip: { name: string }; at_frame: number }[];
 }
 async function lookWith(server: Peer, input: object) {
@@ -180,5 +182,62 @@ describe("look and contact-sheet", () => {
     await cli("contact-sheet", place.project, "--frames", "5", "--out", out);
     expect(readFileSync(out).equals(png)).toBe(true);
     expect((await server.call("windows")).result).toMatchObject({ structuredContent: { open: 1 } });
+  });
+
+  /** Gives Badge this `draw`, and the project a clip of it for each colour. */
+  const writeClips = (draw: string, colors: string[]) => {
+    const badge = join(place.project, "components", "Badge.ts");
+    const code = readFileSync(badge, "utf8");
+    writeFileSync(badge, code.replace("ctx.fillStyle", `${draw}\n    ctx.fillStyle`));
+    const file = join(place.project, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    const [track] = json.tracks;
+    json.tracks = colors.map((color, i) => ({
+      ...track,
+      id: `t${i}`,
+      clips: [{ ...track.clips[0], id: `clip${i}`, props: { size: 300, color } }],
+    }));
+    writeFileSync(file, JSON.stringify(json));
+  };
+
+  it("draw a frozen clip again once its props are corrected, and not before", async () => {
+    const freeze = 'while (props.color === "#ff0000") {}';
+    writeClips(freeze, ["#ff0000"]);
+    const server = await place.serve();
+    await server.hello();
+    const failed = async () => (await lookWith(server, { frames: [5] })).told.clip_errors;
+    expect(await failed()).toMatchObject([{ code: "timed-out" }]);
+    // the picture in between didn't make it forget
+    expect(await failed()).toMatchObject([{ message: expect.stringContaining("disabled") }]);
+    const file = join(place.project, "project.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace("#ff0000", "#00ff00"));
+    expect(await failed()).toEqual([]);
+  });
+
+  it("name a component that never finishes loading", async () => {
+    const badge = join(place.project, "components", "Badge.ts");
+    writeFileSync(badge, `${readFileSync(badge, "utf8")}\nfor (;;) {}\n`);
+    const out = join(place.base, "sheet.png");
+    const r = await cli("contact-sheet", place.project, "--out", out, "--json");
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.stdout).refused).toMatchObject({
+      code: "look.cantDraw",
+      message: expect.stringContaining("components/Badge.ts"),
+    });
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("answer in time while clip after clip freezes, and go on past them", async () => {
+    // frame 0 is fine; on frame 1 twelve clips take the watchdog 3 s each: with time it would be there
+    writeClips("while (time.frame > 0) {}", Array(12).fill("#ff0000"));
+    const server = await place.serve();
+    await server.hello();
+    const first = (await lookWith(server, { frames: [0, 1] })).told;
+    expect(first.frames.map((f) => f.at_frame)).toEqual([0]);
+    expect(first.not_drawn_frames).toEqual([1]);
+    expect(first.frozen_clips?.length).toBeGreaterThan(5);
+    const second = (await lookWith(server, { frames: [1] })).told;
+    expect(second.frames.map((f) => f.at_frame)).toEqual([1]);
+    expect(second.clip_errors).toHaveLength(12);
   });
 });

@@ -119,7 +119,7 @@ The same picture as the MCP server's `look` tool gives an agent: at most 16 fram
 
 The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project, a crop outside the frame or a project that can't be drawn is refused (exit 1), and nothing is written. What `--safe-zone` finds is advice and never changes the exit code.
 
-JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).
+JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds, and the command then exits 1), `frozen_clips` (clips whose drawing never ended in one of those), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -137,7 +137,7 @@ JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), 
 | Exit code | Meaning |
 |---|---|
 | 0 | written, no errors |
-| 1 | the project has errors or a clip failed (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't) |
+| 1 | the project has errors, a clip failed or frames are missing for lack of time (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't) |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 

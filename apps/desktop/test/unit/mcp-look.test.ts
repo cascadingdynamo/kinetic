@@ -9,13 +9,12 @@ import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
-import { MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
 import { look } from "../../src/main/mcp/tools/look.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
 
 let project: string;
 const PNG = new Uint8Array([1, 2, 3]);
-const frameOf = (_: unknown, _frame: number) =>
+const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
   Promise.resolve({
     png: new Uint8Array(),
     problems: [] as Problem[],
@@ -35,7 +34,6 @@ beforeEach(() => {
   host.strip.mockClear();
 });
 afterEach(() => {
-  vi.useRealTimers();
   rmSync(project, { recursive: true, force: true });
 });
 
@@ -77,6 +75,7 @@ interface Told {
   note: string;
   next_from_frame?: number;
   not_drawn_frames?: number[];
+  frozen_clips?: object[];
   clip_errors: object[];
   outside_safe_zone?: object[];
   clips: object[];
@@ -227,6 +226,7 @@ describe("what fails", () => {
 
   it("gives the error and no picture when the project can't be drawn", async () => {
     const problems = [
+      { severity: "error", code: "asset-missing", message: "No picture.", path: [] },
       { severity: "error", code: "component-build", message: "No such thing.", path: [] },
     ];
     host.renderFrame.mockRejectedValueOnce(
@@ -238,23 +238,39 @@ describe("what fails", () => {
   });
 
   it("gives the error and no picture when a later frame can't be drawn", async () => {
-    const stalled = "rendering made no progress for 30000 ms while loading the project";
-    host.renderFrame.mockImplementationOnce(frameOf).mockRejectedValueOnce(new Error(stalled));
-    expect(await refused({})).toMatch(/look\.stalled.*loading the project/);
-    host.renderFrame.mockRejectedValueOnce(new Error("the window is gone"));
+    const gone = new Error("the window is gone");
+    host.renderFrame.mockImplementationOnce(frameOf).mockRejectedValueOnce(gone);
     await expect(call({})).rejects.toThrow("the window is gone");
   });
 
-  it("stops in time, with what it has, and names the frames that aren't there", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    host.renderFrame.mockImplementation((p, frame) => {
-      vi.setSystemTime(Date.now() + MAX_DRAW_MS / 2);
-      return frameOf(p, frame);
+  describe("in time", () => {
+    /** A frame the host stopped when the time was over, after these clips froze in it. The clock
+        itself: test/integration/mcp-look.test.ts. */
+    const freezing =
+      (...stopped: string[]): typeof frameOf =>
+      async () => {
+        throw Object.assign(new DOMException("stopped", "AbortError"), { stopped });
+      };
+    beforeEach(() => write(30, [{ id: "c1", name: "Badge A" }]));
+
+    it("ends inside a frame, and names the missing frames and the clips that froze", async () => {
+      host.renderFrame.mockImplementationOnce(frameOf).mockImplementationOnce(freezing("c1"));
+      const answer = JSON.parse(textOf(await call({ frames: [1, 2, 3, 4] }))) as Told;
+      expect(answer.frames.map((f) => f.at_frame)).toEqual([1]);
+      expect(host.strip.mock.calls[0]?.[1].cells).toHaveLength(1);
+      expect(host.renderFrame).toHaveBeenCalledTimes(2);
+      expect(answer.not_drawn_frames).toEqual([2, 3, 4]);
+      expect(answer.frozen_clips).toEqual([{ id: "c1", name: "Badge A" }]);
+      expect(answer.note).toMatch(/2, 3, 4.*"Badge A" \(c1\)/);
+      expect(answer.note).not.toContain("Every clip could be drawn");
     });
-    const answer = await told({ frames: [1, 2, 3, 4] });
-    expect(answer.frames.map((f) => f.at_frame)).toEqual([1, 2]);
-    expect(answer.not_drawn_frames).toEqual([3, 4]);
-    expect(answer.note).toContain("3, 4");
+
+    it("gives no picture when the first frame isn't ready, and says why", async () => {
+      host.renderFrame.mockImplementationOnce(freezing("c1"));
+      expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \(c1\)/);
+      host.renderFrame.mockImplementationOnce(freezing());
+      expect(await refused({})).toContain("look.stalled");
+    });
   });
 
   it("stops when the call is stopped", async () => {

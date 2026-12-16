@@ -79,6 +79,7 @@ const output = z.strictObject({
   note: z.string(),
   next_from_frame: z.int().optional(),
   not_drawn_frames: z.array(z.int()).optional(),
+  frozen_clips: z.array(clip).optional(),
   component_code: z.string(),
   clip_errors: z.array(problem),
   outside_safe_zone: z
@@ -113,10 +114,13 @@ export interface Seen {
 }
 
 const cantDraw = (problems: readonly Problem[]): Refused => {
-  const why = problems.find((p) => p.severity === "error")?.message ?? "It has errors.";
+  const errors = problems.filter((p) => p.severity === "error");
+  // a missing picture, say, is an error too, but stops no drawing
+  const first = errors.find((p) => p.code === "component-build") ?? errors[0];
+  const why = first?.message ?? "It has errors.";
   return {
     code: "look.cantDraw",
-    message: `The project can't be drawn until its errors are corrected. The first one: ${cut(why, 300)}`,
+    message: `The project can't be drawn until its errors are corrected. One of them: ${cut(why, 300)}`,
     fix: "Correct what is wrong, with check for the whole list. Then look again.",
   };
 };
@@ -177,6 +181,17 @@ function framesOf(given: Input, project: Project): { frames: number[]; next?: nu
   };
 }
 
+/** Says which clips froze, and what to do. */
+const frozenText = (clips: readonly { id: string; name: string }[]) =>
+  clips.length === 0
+    ? "Make what is on screen there lighter to draw. "
+    : `The drawing of these clips never ended: ${clips
+        .slice(0, 3)
+        .map((c) => `"${c.name}" (${c.id})`)
+        .join(
+          ", ",
+        )}${clips.length > 3 ? ` and ${clips.length - 3} more` : ""}. Correct them first. `;
+
 /** Draws the frames one by one, as `render-frame` does, then puts them into one picture. */
 export async function lookAt(
   loaded: LoadedProject,
@@ -206,26 +221,34 @@ export async function lookAt(
   const planned = framesOf(given, project);
   if (isRefusal(planned)) return planned;
 
+  const named = clipOf(project);
+  let frozen: Told["frozen_clips"] = [];
   const host = await renderer();
-  const until = Date.now() + MAX_DRAW_MS;
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), MAX_DRAW_MS);
+  const stop = AbortSignal.any([signal, late.signal]);
   const drawn: ({ frame: number } & Awaited<ReturnType<typeof host.renderFrame>>)[] = [];
   try {
     for (const frame of planned.frames) {
-      if (drawn.length > 0 && Date.now() >= until) break;
       signal.throwIfAborted();
-      drawn.push({ frame, ...(await host.renderFrame(loaded, frame)) });
+      drawn.push({ frame, ...(await host.renderFrame(loaded, frame, stop)) });
     }
   } catch (e) {
+    signal.throwIfAborted();
     // by name: this file may not import the render window's
-    const { name, message, problems } = e as Error & { problems?: Problem[] };
+    const { name, problems, stopped } = e as Error & { problems?: Problem[]; stopped?: string[] };
     if (name === "RenderBlockedError" && problems) return cantDraw(problems);
-    // a component's file that never finishes loading, for one
-    if (!/^rendering made no progress/.test(message)) throw e;
-    return {
-      code: "look.stalled",
-      message: `No picture: ${message}. Make sure that no component's file does endless work as it loads.`,
-      fix: "Correct that file, then look again.",
-    };
+    if (name !== "AbortError") throw e;
+    frozen = (stopped ?? []).map(named);
+    if (drawn.length === 0)
+      return {
+        code: "look.stalled",
+        message:
+          `No picture: frame ${planned.frames[0]} wasn't ready after ${MAX_DRAW_MS / 1000} seconds. ${frozenText(frozen)}`.trim(),
+        fix: "Correct what is slow to draw, or look at other frames. Clips that froze are left out until project.json or their code changes.",
+      };
+  } finally {
+    clearTimeout(timer);
   }
   signal.throwIfAborted();
   const label = (f: number) => `Frame ${f}  ${clock(f, fps)}`;
@@ -235,10 +258,9 @@ export async function lookAt(
     look,
   );
   const { scale, ...picture } = strip;
-  const png = await host.strip(loaded, picture);
+  const png = await host.strip(loaded, picture, signal);
 
   const clipErrors = drawn.flatMap((d) => d.clipErrors);
-  const named = clipOf(project);
   const clips = new Map<string, Told["clips"][number]["boxes"]>();
   const outside = new Map<string, { at_frames: number[]; covered_by: string[] }>();
   for (const d of drawn)
@@ -270,16 +292,21 @@ export async function lookAt(
       `${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
       errors.length > 0
         ? "A clip that fails to draw is a red placeholder: see clip_errors."
-        : "Every clip could be drawn.",
-      ...(left.length > 0
-        ? [`Drawing took too long, so frames ${left.join(", ")} aren't there: ask for them again.`]
-        : []),
+        : frozen.length > 0
+          ? ""
+          : "Every clip could be drawn.",
+      left.length > 0
+        ? `Drawing took too long, so these frames aren't there: ${left.join(", ")}. ${frozenText(frozen)}Then ask for those frames alone.`
+        : "",
       ...(planned.next === undefined
         ? []
         : [`There are more frames than fit: go on with from_frame ${planned.next}.`]),
-    ].join(" "),
+    ]
+      .filter(Boolean)
+      .join(" "),
     ...(planned.next === undefined ? {} : { next_from_frame: planned.next }),
     ...(left.length > 0 ? { not_drawn_frames: left } : {}),
+    ...(frozen.length > 0 ? { frozen_clips: frozen } : {}),
     component_code: revisionOf(Buffer.from(loaded.componentCode ?? "")).slice(0, 8),
     clip_errors: [],
     ...(covered ? { outside_safe_zone: [] } : {}),
@@ -325,6 +352,7 @@ export const look = defineTool({
     "",
     "How to read the text with it:",
     "- `frames` are exactly the frames in the picture, in its order: left to right, then down. `next_from_frame` is where to go on when there are more.",
+    "- `not_drawn_frames` aren't in the picture: there was no time. `frozen_clips` are the clips whose drawing never ended in one of them. Correct those first.",
     "- `clip_errors` has each clip that failed, once per fault, with the first frame shown on which it did. It is a red placeholder there.",
     "- `clips` has what is on screen, from back to front. `boxes` say where its content is, in pixels of the frame, and at which of the frames; a shadow or blur reaches further. Without boxes, its component doesn't say.",
     "- `outside_safe_zone` comes with `safe_zone`: clips that the app would cover, and with what. It is advice, not a fault. A clip that fills the frame isn't listed.",

@@ -399,7 +399,7 @@ class Cli {
       throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
     }
     const { problems, clipErrors, told } = seen;
-    const code = exitFor(problems, clipErrors);
+    const code = told.not_drawn_frames ? EXIT.problems : exitFor(problems, clipErrors);
     if (o.json) {
       const { clip_errors: _, ...rest } = told;
       await out(

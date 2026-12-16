@@ -65,7 +65,7 @@ const context = (dir = base): CallContext => ({
     inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
     renderFrame: async () => {
       if (dir.endsWith("stalls"))
-        throw new Error("rendering made no progress for 30000 ms while loading the project");
+        throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
       return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
     },
     strip: async () => new Uint8Array(),
