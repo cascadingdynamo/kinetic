@@ -34,8 +34,11 @@ export interface Reply {
 /** One Allow Once, for one call. Only this file can make one: the class itself isn't exported. */
 class OneUse {
   readonly #take: (exact: unknown) => boolean;
-  constructor(take: (exact: unknown) => boolean) {
+  /** Ends the question with a no: no later answer to it counts. */
+  readonly end: () => void;
+  constructor(take: (exact: unknown) => boolean, end: () => void) {
     this.#take = take;
+    this.end = end;
   }
   /** Whether it is for exactly this action, in time and not used yet: it is used up then, before
       the action starts. */
@@ -51,8 +54,9 @@ const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(va
     from before a restart is nobody's. */
 export class Approvals {
   readonly #key = randomBytes(32);
-  /** The used ids, each with the time after which its state is refused anyway. */
-  readonly #used = new Map<string, number>();
+  /** The ids that had their answer. Kept while the server runs: a clock that jumps ahead and back
+      would bring a forgotten one to life. */
+  readonly #used = new Set<string>();
 
   /** `call`: the tool, the client and the arguments. `exact`: the action and the project's
       revision. */
@@ -76,13 +80,15 @@ export class Approvals {
       action: string;
       expires: number;
     };
-    return new OneUse((exact) => {
-      const now = Date.now();
-      for (const [used, until] of this.#used) if (until <= now) this.#used.delete(used);
-      if (expires <= now || this.#used.has(id) || action !== hashOf([call, exact])) return false;
-      this.#used.set(id, expires);
+    const take = (exact: unknown) => {
+      const left = expires - Date.now();
+      // more than there ever was: the clock went back
+      if (left <= 0 || left > LIFE_MS) return false;
+      if (this.#used.has(id) || action !== hashOf([call, exact])) return false;
+      this.#used.add(id);
       return true;
-    });
+    };
+    return new OneUse(take, () => this.#used.add(id));
   }
 
   #sign(text: string): string {
@@ -99,8 +105,8 @@ export function refusedAnswer(answer: unknown): (Refusal & { fix: string }) | nu
       message: "Kinetic's question went unanswered. Nothing was changed.",
       fix: "Tell the user that Kinetic asks before this. Call again when they can answer.",
     };
-  const { choice } = (content ?? {}) as { choice?: unknown };
-  if (action === "accept" && choice === ALLOW_ONCE) return null;
+  const { choice, ...more } = (content ?? {}) as { choice?: unknown };
+  if (action === "accept" && choice === ALLOW_ONCE && Object.keys(more).length === 0) return null;
   return {
     code: "approval.declined",
     message: `The answer to Kinetic's question wasn't ${ALLOW_ONCE}. Nothing was changed.`,
@@ -108,7 +114,24 @@ export function refusedAnswer(answer: unknown): (Refusal & { fix: string }) | nu
   };
 }
 
+/** On one line, in reading order, with no double quote of any kind and no gap wider than a space:
+    the letters U+115F, U+1160, U+3164 and U+FFA0 and the braille U+2800 look like one. */
+const plain = (text: string): string =>
+  text
+    .replace(/(?:[\s\p{Cc}\p{Cf}]|\u115F|\u1160|\u2800|\u3164|\uFFA0)+/gu, " ")
+    .replace(/["\u201C-\u201F\u2033\u2036\uFF02]/g, "'");
+
+const MAX_QUOTED = 80;
+
 /** Text of the agent or a project, as Kinetic's own sentence may hold it: in quotes it can't close,
-    on one line, in reading order, and short. */
-export const quote = (text: string): string =>
-  `"${cut(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replaceAll('"', "'"), 80)}"`;
+    and short. */
+export const quote = (text: string): string => `"${cut(plain(text), MAX_QUOTED)}"`;
+
+/** The same for a path: a long one loses its middle and keeps its file name, or the end of that. */
+export function quotePath(path: string): string {
+  const all = Array.from(plain(path));
+  if (all.length <= MAX_QUOTED) return `"${all.join("")}"`;
+  const name = all.length - Math.max(all.lastIndexOf("/"), all.lastIndexOf("\\"), 0);
+  const end = Math.min(name, MAX_QUOTED - 20);
+  return `"${all.slice(0, MAX_QUOTED - 1 - end).join("")}…${all.slice(-end).join("")}"`;
+}

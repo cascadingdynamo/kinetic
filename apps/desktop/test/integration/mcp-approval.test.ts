@@ -2,7 +2,7 @@
  * Ask First over a real `kinetic mcp`: the form an older client and a newer one get, and what their
  * answers do. Every rule of the one use: unit/mcp-approval.test.ts.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Peer, Place, textOf } from "./mcp-peer.js";
@@ -104,6 +104,8 @@ describe("a newer client", () => {
   const ASKS = { resultType: "input_required" };
 
   it("gets the form as the call's answer; the same yes sent again asks again", async () => {
+    const file = join(place.project, "project.json");
+    const was = readFileSync(file);
     const server = await place.serve();
     const asked = await call(server, "edit", { size: 222 });
     expect(asked.result).toMatchObject({
@@ -115,12 +117,14 @@ describe("a newer client", () => {
     const done = await call(server, "edit", { size: 222 }, reply);
     expect(done.result, textOf(done)).toMatchObject({ structuredContent: { applied: 1 } });
     expect(place.size()).toBe(222);
+    // the very project that was asked about: only the yes being used stops it
+    writeFileSync(file, was);
     expect((await call(server, "edit", { size: 222 }, reply)).result).toMatchObject(ASKS);
     const bent = { ...reply, requestState: `${reply.requestState}x` };
     expect((await call(server, "edit", { size: 222 }, bent)).result).toMatchObject(ASKS);
     const no = answered(await call(server, "edit", { size: 333 }), "Don't Allow");
     expect(textOf(await call(server, "edit", { size: 333 }, no))).toContain("approval.declined");
-    expect(place.size()).toBe(222);
+    expect(place.size()).toBe(300);
   });
 
   it("exports once, and a yes doesn't outlive the server", async () => {

@@ -254,6 +254,12 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
 const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
 /** What a power gets while a question waits. The agent never does: the form goes out instead. */
 const WAITING: Refusal = { code: "approval.waiting", message: "Kinetic has to ask first." };
+/** An action that is never asked about, for a client that could show the question. */
+const DRY_RUN: AccessRefusal = {
+  code: "approval.dryRun",
+  message: "Under Ask First there is no dry run. Nothing was changed.",
+  fix: "Leave out `dry_run`: Kinetic then asks the user.",
+};
 const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
@@ -306,14 +312,17 @@ export async function runTool(
       const call = [tool.name, rest.agent, input.data];
       const { approvals, reply } = form ?? {};
       const yes = reply && approvals?.read(reply.state, call);
+      const no = reply && refusedAnswer(reply.answer);
+      if (no?.code === "approval.declined") yes?.end();
       let approved: Action | undefined;
-      let acted = false;
-      const allowed = async (action: Action) => {
+      let acted: Action | undefined;
+      const decide = async (action: Action) => {
         let now = await setting();
         if (now.access === "ask" && action !== approved) {
           // an answer would run the whole call again, and with it what it did. Under the write lock
           // the call has always been allowed once, so it ends here: nothing is worked out or asked
-          if (acted || !approvals || !action.ask) return now.refusal;
+          if (acted || !approvals) return now.refusal;
+          if (!action.ask) return DRY_RUN;
           const what = await action.ask();
           if (isRefusal(what)) return what;
           now = await setting();
@@ -330,13 +339,18 @@ export async function runTool(
         if (now.access === "blocked") return now.refusal;
         // the call runs again with the answer: it does nothing before
         if (asks) return WAITING;
-        acted = true;
+        acted ??= action;
         return null;
+      };
+      const allowed = async (action: Action) => {
+        const no = await decide(action);
+        if (!no || !acted || acted === action) return no;
+        const before = "Kinetic had already let an earlier action of this call through";
+        return { ...no, message: `${no.message} ${before}: check what it did.` };
       };
       const first = await setting();
       if (first.access === "blocked" || (first.access === "ask" && !form))
         return first.refusal === STOPPED ? stopped() : refused(first.refusal);
-      const no = reply && refusedAnswer(reply.answer);
       if (no) return refused(no);
       // only its own category's power is ever in the handler's hands
       can = { [category]: powers({ allowed, signal })[category] };

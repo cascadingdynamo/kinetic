@@ -4,22 +4,15 @@
  * An edit does both once more under the write lock. Under Ask First the `Action` they hand over says
  * exactly what they are about to do (run-tool.ts asks).
  */
-import { readFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
-import {
-  createOperationContext,
-  type OperationCall,
-  type OperationContext,
-  type Refusal,
-} from "@kinetic/project";
+import { basename, relative } from "node:path";
+import { createOperationContext, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
-import { type ApplyResult, applyCalls } from "../cli-apply.js";
+import { type ApplyResult, applyCalls, type Planned } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
-import { planWrite } from "../project-write.js";
+import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { revisionOf } from "../revision-of.js";
-import { projectPrefProblem } from "../settings.js";
-import { quote } from "./approval.js";
+import { quote, quotePath } from "./approval.js";
 import { isObj, type Obj } from "./items.js";
 import { confine, resolveProject } from "./projects.js";
 import type { Action, Asked, Powers } from "./tool.js";
@@ -32,15 +25,15 @@ const OUTDATED: Refusal & { fix: string } = {
   fix: "Read the project again. If the edit still fits, call again: Kinetic asks once more.",
 };
 
+/** Ends the question about an edit that changes nothing: its answer is ready. */
+const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes nothing." };
+
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
-/** What `calls` would do to the project read as `bytes`, as the end of "wants to". Every kind of
-    thing it touches is in it. */
-function changesOf(bytes: Buffer, calls: readonly OperationCall[], ctx: OperationContext): string {
-  const plan = planWrite(bytes, calls, ctx, projectPrefProblem);
-  // refused as given, but not once it follows a clip that moved since
-  if ("problem" in plan) return "change clips";
-  const [was, now] = [plan.docs.before, plan.docs.after].map((doc) => {
+/** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
+    many values that are. */
+function changesOf({ before, after }: ChangeDocs): string {
+  const [was, now] = [before, after].map((doc) => {
     const tracks = listOf(doc.tracks);
     const ids = (list: Obj[]) => new Set(list.map((x) => x.id));
     return { track: ids(tracks), clip: ids(tracks.flatMap((t) => listOf(t.clips))) };
@@ -48,13 +41,14 @@ function changesOf(bytes: Buffer, calls: readonly OperationCall[], ctx: Operatio
   const touched = { clip: new Set<unknown>(), track: new Set<unknown>() };
   let settings = false;
   let others = false;
-  for (const t of plan.touched) {
+  for (const t of touchedValues(before, after, Number.POSITIVE_INFINITY)) {
     if ("file" in t) continue;
-    const [list, id, member] = t.path;
+    const [list, id, member, ...rest] = t.path;
     if (t.clip !== undefined) touched.clip.add(t.clip);
     else if (list === "settings") settings = true;
     else if (list !== "tracks" || id === undefined || id.startsWith("#")) others = true;
-    else if (member !== "clips") touched.track.add(id);
+    // a clip put in or taken out is said with the clips
+    else if (member !== "clips" || rest.length === 0 || rest[0] === "#order") touched.track.add(id);
   }
   const parts: string[] = [];
   for (const kind of ["clip", "track"] as const) {
@@ -68,7 +62,7 @@ function changesOf(bytes: Buffer, calls: readonly OperationCall[], ctx: Operatio
   }
   if (settings) parts.push("change video settings");
   if (others) parts.push("change other things");
-  const last = parts.pop() ?? "make an edit that changes nothing";
+  const last = parts.pop() ?? "change other things";
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
@@ -84,6 +78,7 @@ export const powersOf =
       if (typeof project !== "string") return refused(project);
       // the version a question was about: the write must find the same one
       let about: string | undefined;
+      let nothing: ApplyResult | undefined;
       const own = { ...options, agent: agentOf(agent) as string };
       const action: Action = options?.dryRun
         ? {}
@@ -91,20 +86,27 @@ export const powersOf =
             ask: async () => {
               // ids of its own: the write's are left for the write
               const ctx = { ...operations, newId: createOperationContext().newId };
-              const look = { ...own, dryRun: true };
+              const plans: Planned[] = [];
+              const planned = (p: Planned) => void plans.push(p);
+              const look = { ...own, dryRun: true, planned };
               const preview = await applyCalls(project, calls, ctx, {}, signal, look);
               if (!preview.ok) return preview.refusal;
-              const bytes = await readFile(join(project, "project.json"));
-              about = revisionOf(bytes);
+              const [plan] = plans as [Planned];
+              if (!preview.wouldWrite) {
+                const { dryRun: _, wouldWrite: __, ...answer } = preview;
+                nothing = answer;
+                return NOTHING;
+              }
+              about = revisionOf(plan.bytes);
               const { read: _, ...said } = own;
               return {
-                wants: `${changesOf(bytes, calls, ctx)} in ${quote(basename(project))}`,
-                exact: { project, revision: about, calls, ...said },
+                wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                exact: { project, revision: about, calls: plan.calls, ...said },
               };
             },
           };
       const no = await allowed(action);
-      if (no) return refused(no);
+      if (no) return nothing ?? refused(no);
       return applyCalls(project, calls, operations, {}, signal, {
         ...own,
         // it may have waited for another write since
@@ -124,10 +126,11 @@ export const powersOf =
       const host = await renderHost();
       const loaded = await loadProjectFolder(project);
       const revision = loaded.bytes && revisionOf(loaded.bytes);
+      const code = loaded.componentCode;
       const action: Action = {
         ask: async () => ({
-          wants: `export ${quote(basename(project))} to ${quote(relative(project, file))}`,
-          exact: { project, revision, file },
+          wants: `export ${quote(basename(project))} to ${quotePath(relative(project, file))}`,
+          exact: { project, revision, code, file },
         }),
       };
       return (await allowed(action)) ?? host.exportMp4(loaded, file, onProgress, signal);

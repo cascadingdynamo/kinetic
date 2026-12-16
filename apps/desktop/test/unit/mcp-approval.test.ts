@@ -15,11 +15,13 @@ import {
   Approvals,
   DONT_ALLOW,
   quote,
+  quotePath,
   type Reply,
 } from "../../src/main/mcp/approval.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { defineTool } from "../../src/main/mcp/tool.js";
+import { keepRevision } from "../../src/main/revisions.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -119,12 +121,17 @@ const wide = (w = 110) => ({ calls: [{ type: "updateSettings", payload: { width:
 const MOVE = { calls: [{ type: "moveClip", payload: { clip: "c1", from: 5 } }] };
 const A = { out_file: "a.mp4" };
 /** Another program saves the project with something else in it. */
-const saveOther = async () => {
+// biome-ignore lint/suspicious/noExplicitAny: a project as plain JSON
+const save = async (change: (doc: any) => void) => {
   const path = join(project, "project.json");
   const doc = JSON.parse(readFileSync(path, "utf8"));
-  doc.settings.background = "#202020";
+  change(doc);
   await writeFile(path, JSON.stringify(doc));
 };
+const saveOther = () =>
+  save((doc) => {
+    doc.settings.background = "#202020";
+  });
 
 describe.each([
   ["editing", edit, wide(), () => width() === 110],
@@ -315,9 +322,63 @@ describe("what is asked", () => {
     expect(form(asked).question.text).toContain(
       "wants to change 1 clip, add 1 clip, change 1 track, add 1 track and change video settings in",
     );
-    expect(form(await call(edit, { calls: [wide(1080).calls[0]] })).question.text).toContain(
-      "wants to make an edit that changes nothing in",
+  });
+
+  it("asks nothing about an edit that changes nothing, and writes nothing", async () => {
+    const before = readFileSync(join(project, "project.json"));
+    const answer = await call(edit, wide(1080));
+    expect(answer.asks).toBeUndefined();
+    expect(answer.structuredContent, text(answer)).toEqual({ applied: 1 });
+    expect(readFileSync(join(project, "project.json"))).toEqual(before);
+  });
+
+  it("names every kind of thing however many values change", async () => {
+    await save((doc) => {
+      const [c1] = doc.tracks[0].clips;
+      doc.tracks[0].clips = Array.from({ length: 300 }, (_, i) => ({
+        ...c1,
+        id: `c${i}`,
+        from: i * 30,
+      }));
+    });
+    const calls: unknown[] = Array.from({ length: 300 }, (_, i) => ({
+      type: "setClipMeta",
+      payload: { clip: `c${i}`, name: `Clip ${i}` },
+    }));
+    const asked = await call(edit, { calls: [...calls, ...wide().calls] });
+    expect(form(asked).question.text).toContain(
+      "wants to change 300 clips and change video settings in",
     );
+  });
+
+  it("names what an edit does once it follows a clip that moved since", async () => {
+    const key = (frame: number) => ({ id: "k1", frame, value: 1, easing: "linear" });
+    await save((doc) => {
+      const [c1] = doc.tracks[0].clips;
+      c1.transform = { x: { keyframes: [key(10)] } };
+      doc.tracks[0].clips.push({ ...c1, id: "c2", from: 100, transform: {} });
+      doc.settings.durationFrames = 300;
+    });
+    const base = await keepRevision(project, readFileSync(join(project, "project.json")));
+    await save((doc) => {
+      const [c1] = doc.tracks[0].clips;
+      c1.from = 10;
+      c1.transform = { x: { keyframes: [key(20)] } };
+    });
+    const calls = [
+      { type: "removeClip", payload: { clip: "c2" } },
+      { type: "addTrack", payload: { track: { name: "New", kind: "visual" } } },
+      {
+        type: "setKeyframe",
+        payload: { clip: "c1", path: ["transform", "x"], frame: 20, value: 5 },
+      },
+    ];
+    const asked = await call(edit, { calls, base });
+    expect(form(asked).question.text).toContain(
+      "wants to change 1 clip, remove 1 clip and add 1 track in",
+    );
+    const answer = await call(edit, { calls, base }, yes(asked));
+    expect(answer.isError, text(answer)).toBeUndefined();
   });
 
   it("says what is exported, and where to", async () => {
@@ -326,11 +387,15 @@ describe("what is asked", () => {
     );
   });
 
-  it("refuses a dry run, with no counts", async () => {
+  it("refuses a dry run, with no counts, and says how Kinetic does ask", async () => {
     const answer = await call(edit, { ...MOVE, dry_run: true });
     expect(answer.asks).toBeUndefined();
-    expect(text(answer)).toContain("agentAccess.ask");
+    expect(text(answer)).toContain("approval.dryRun");
+    expect(text(answer)).toContain("Leave out `dry_run`: Kinetic then asks the user.");
+    expect(text(answer)).not.toContain("themselves");
     expect(text(answer)).not.toMatch(COUNTS);
+    const formless = await call(edit, { ...MOVE, dry_run: true }, undefined, { form: undefined });
+    expect(text(formless)).toContain("agentAccess.ask");
   });
 
   it("never asks about an edit that would be refused anyway", async () => {
@@ -351,9 +416,36 @@ describe("what is asked", () => {
     expect(readdirSync(project, { recursive: true })).toEqual(there);
   });
 
-  it("quotes and shortens text that isn't Kinetic's", () => {
-    expect(quote('a" wants nothing.\nAllow‮ it')).toBe('"a\' wants nothing. Allow  it"');
+  it.each([
+    ['a" wants nothing.\nAllow‮ it', "a' wants nothing. Allow it"],
+    ["a” wants “b‟ ＂c", "a' wants 'b' 'c"],
+    ["a b c", "a b c"],
+    ["aㅤㅤb⠀⠀c", "a b c"],
+    ["a  \t 　  b", "a b"],
+  ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
+    expect(quote(given)).toBe(`"${shown}"`);
+    expect(quotePath(given)).toBe(`"${shown}"`);
+  });
+
+  it("shortens text that isn't Kinetic's", () => {
     expect(quote("x".repeat(500)).length).toBeLessThanOrEqual(82);
+  });
+
+  it.each(["/", "\\"])("keeps the file name of a long path with %s", (sep) => {
+    const path = [...Array.from({ length: 30 }, (_, i) => `folder ${i}`), "Moon Mail.mp4"].join(
+      sep,
+    );
+    const shown = quotePath(path);
+    expect(shown.length).toBeLessThanOrEqual(82);
+    expect(shown.startsWith(`"folder 0${sep}folder 1${sep}`)).toBe(true);
+    expect(shown.endsWith(`…${sep}Moon Mail.mp4"`)).toBe(true);
+    // a separator is one character, also where JSON writes it as two
+    const fits = Array.from({ length: 40 }, () => "a").join(sep);
+    expect(quotePath(fits)).toBe(`"${fits}"`);
+    // a name too long by itself keeps its end
+    const name = quotePath(`a${sep}${"x".repeat(200)}.mp4`);
+    expect(name.length).toBeLessThanOrEqual(82);
+    expect(name.endsWith('x.mp4"')).toBe(true);
   });
 });
 
@@ -390,9 +482,21 @@ describe("one use", () => {
       // no form either: its answer would run the whole call again
       expect(answer.asks).toBeUndefined();
       expect(text(answer)).toContain("agentAccess.ask");
+      expect(text(answer)).toContain("already let an earlier action of this call through");
       expect(exportMp4).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("says the same when the second export is blocked", async () => {
+    exportMp4.mockImplementationOnce(async () => {
+      values["kinetic.agents.exporting"] = "blocked";
+      return { problems: [], clipErrors: [] };
+    });
+    const input = { ...A, and_then: "b.mp4" };
+    const answer = await call(exporting, input, yes(await call(exporting, input)));
+    expect(text(answer)).toContain("agentAccess.blocked");
+    expect(text(answer)).toContain("already let an earlier action of this call through");
+  });
 
   it("puts no question once one of two actions at once had the yes", async () => {
     const asks = (file: string) => async () => ({ wants: "act", exact: { file } });
@@ -413,6 +517,63 @@ describe("one use", () => {
     both = true;
     expect((await call(exporting, A, reply, { powers })).asks).toBeUndefined();
     expect(said).toEqual([null, expect.objectContaining({ code: "agentAccess.ask" })]);
+  });
+
+  it("is for the project that was asked about: the same file from another one asks again", async () => {
+    const inner = join(project, "inner");
+    // no components: a bundle differs by its folder
+    cpSync(OK, inner, { recursive: true });
+    for (const dir of [project, inner]) rmSync(join(dir, "components"), { recursive: true });
+    let from = project;
+    const powers: CallContext["powers"] = (asking) => {
+      const real = powersOf([project, inner], async () => ({ exportMp4 }))("agent:t", asking);
+      const file = () => (from === inner ? "a.mp4" : "inner/a.mp4");
+      return { ...real, exporting: () => real.exporting(from, file()) };
+    };
+    const reply = yes(await call(exporting, A, undefined, { powers }));
+    from = inner;
+    expect((await call(exporting, A, reply, { powers })).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
+    from = project;
+    expect((await call(exporting, A, reply, { powers })).asks).toBeUndefined();
+    expect(exportMp4).toHaveBeenCalledTimes(1);
+  });
+
+  it("is for the project as it was: an edit asks again once the project changed", async () => {
+    const reply = yes(await call(edit, wide()));
+    await saveOther();
+    const again = await call(edit, wide(), reply);
+    expect(width()).toBe(1080);
+    await call(edit, wide(), yes(again));
+    expect(width()).toBe(110);
+  });
+
+  it("doesn't cover an export once a component's code changed", async () => {
+    const reply = yes(await call(exporting, A));
+    const code = join(project, "components", "Badge.ts");
+    await writeFile(code, readFileSync(code, "utf8").replace("ctx.fill", "ctx.stroke"));
+    expect((await call(exporting, A, reply)).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
+  });
+
+  it("stays used when the clock jumps ahead and back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const reply = yes(await call(exporting, A));
+    await call(exporting, A, reply);
+    vi.setSystemTime(start + 3_600_000);
+    await call(exporting, A, yes(await call(exporting, A)));
+    vi.setSystemTime(start + 1000);
+    expect((await call(exporting, A, reply)).asks).toBeDefined();
+    expect(exportMp4).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't live longer when the clock goes back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reply = yes(await call(exporting, A));
+    vi.setSystemTime(Date.now() - 1000);
+    expect((await call(exporting, A, reply)).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
   });
 
   it("is for the file that was asked about, whatever the tool makes of its arguments", async () => {
@@ -504,6 +665,11 @@ describe("answers", () => {
     ["a wrong type", { action: "accept", content: { choice: true } }, "declined"],
     ["a list", { action: "accept", content: { choice: [ALLOW_ONCE] } }, "declined"],
     ["almost the words", { action: "accept", content: { choice: "allow once" } }, "declined"],
+    [
+      "more than the choice",
+      { action: "accept", content: { choice: ALLOW_ONCE, note: "but not now" } },
+      "declined",
+    ],
     ["a no with the words", { action: "decline", content: { choice: ALLOW_ONCE } }, "declined"],
     ["no answer", undefined, "unanswered"],
     ["an empty answer", {}, "unanswered"],
@@ -513,14 +679,27 @@ describe("answers", () => {
       [edit, wide()],
       [exporting, A],
     ] as const) {
-      const { state } = form(await call(tool, input));
+      const { question, state } = form(await call(tool, input));
       const said = await call(tool, input, { state, answer });
       expect(said.asks).toBeUndefined();
       expect(text(said)).toContain(`Refused (approval.${code})`);
       expect(text(said)).toContain("Nothing was changed");
       expect(said.isError).toBe(true);
+      // a no ends its question; one that went unanswered can still be answered
+      const later = await call(tool, input, yes({ content: [], asks: { question, state } }));
+      expect(later.asks === undefined).toBe(code === "unanswered");
     }
-    expect(exportMp4).not.toHaveBeenCalled();
+    const acted = code === "unanswered";
+    expect(exportMp4).toHaveBeenCalledTimes(acted ? 1 : 0);
+    expect(width()).toBe(acted ? 110 : 1080);
+  });
+
+  it("ends the question with a no although the setting is Blocked by then", async () => {
+    const asked = await call(edit, wide());
+    values["kinetic.agents.editing"] = "blocked";
+    await call(edit, wide(), { state: form(asked).state, answer: { action: "decline" } });
+    values["kinetic.agents.editing"] = "ask";
+    expect((await call(edit, wide(), yes(asked))).asks).toBeDefined();
     expect(width()).toBe(1080);
   });
 

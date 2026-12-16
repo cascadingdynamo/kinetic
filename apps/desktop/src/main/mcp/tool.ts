@@ -19,8 +19,8 @@ export interface Action {
   /**
    * Works out what Ask First asks: `wants`, the end of Kinetic's sentence ("remove 1 clip in
    * …"), and `exact`, everything that makes it this action, the project's revision too. Or the
-   * refusal it would end in anyway. The agent is given none of it. Left out: it is never asked
-   * about, so it needs Allowed (a dry run).
+   * refusal it would end in anyway. The agent is given none of it. Left out, by a dry run: it is
+   * never asked about, so it needs Allowed.
    */
   ask?(): Promise<Refusal | { wants: string; exact: unknown }>;
 }
@@ -45,7 +45,7 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
     dir: string,
     calls: readonly OperationCall[],
     operations: OperationContext,
-    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent" | "allowed">,
+    o?: Omit<NonNullable<Parameters<typeof applyCalls>[5]>, "agent" | "allowed" | "planned">,
   ): Promise<ApplyResult>;
   /** Exports the project in `dir` to `outFile`, inside its folder. */
   exporting(

@@ -299,7 +299,8 @@ export async function applyCalls(
       refused if there is a project.json to write; default: as read here). Without a
       `base` or `request` the write is checked from them: what the agent read before is unknown,
       but it can't have seen a value saved since. `allowed`: asked under the write lock, before
-      each try, with the bytes that try read: a refusal writes nothing. No form may wait in it, as every other write waits too. */
+      each try, with the bytes that try read: a refusal writes nothing. No form may wait in it, as every other write waits too.
+      `planned`: told what a dry run worked out, when it isn't refused. */
   o: {
     agent?: string;
     label?: string;
@@ -308,6 +309,7 @@ export async function applyCalls(
     request?: string;
     read?: Buffer | null;
     allowed?: (bytes: Buffer) => Promise<Refusal | null>;
+    planned?: (plan: Planned) => void;
   } = {},
 ): Promise<ApplyResult> {
   // the time in every id this run gives: no later than the bytes it names were read
@@ -430,7 +432,7 @@ export async function applyCalls(
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
   };
   const given = () => at?.known ?? (o.base === undefined ? [] : [o.base]);
-  if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen, given, began);
+  if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen, given, began, o.planned);
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -505,6 +507,14 @@ export async function applyCalls(
     ...(snapshot ? { snapshot } : {}),
     revision,
   };
+}
+
+/** What a dry run worked out: the bytes it read, the calls the write would run (a followed move)
+    and the documents before and after them. */
+export interface Planned {
+  bytes: Buffer;
+  calls: readonly OperationCall[];
+  docs: ChangeDocs;
 }
 
 /** A base checked (`checkBase`) on the bytes a write read. */
@@ -734,6 +744,7 @@ async function dryRun(
   seen: () => Seen | undefined,
   known: () => readonly string[],
   began: number,
+  planned?: (plan: Planned) => void,
 ): Promise<ApplyResult> {
   let bytes: Buffer;
   try {
@@ -761,6 +772,7 @@ async function dryRun(
   const run = g?.calls ?? calls;
   const plan = planWrite(bytes, run, ctx, projectPrefProblem);
   if ("problem" in plan) return { ok: false, refusal: refusalOf(plan, run, dir) };
+  planned?.({ bytes, calls: run, docs: plan.docs });
   return {
     ok: true,
     written: false,
