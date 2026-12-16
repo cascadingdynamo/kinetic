@@ -16,12 +16,12 @@
 import {
   drawScale,
   PAD,
+  type VideoSize,
   type ViewerRegion,
   viewersTiers,
   worstOverViewers,
   type ZoneRect,
-} from "../../../shared/safe-zones/core.js";
-import type { VideoSize } from "../../../shared/safe-zones/schema.js";
+} from "@kinetic/project";
 import { type AppViewer, viewersToDraw } from "../../safe-zones/apps.js";
 
 export type Sketch =

@@ -210,6 +210,34 @@ export { isPlainJson, isWritableJson } from "./plain-json.js";
 export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 export {
+  BUILTIN_APPS,
+  BUILTIN_SETS,
+  DEVICES,
+  PLATFORMS,
+  VIDEO,
+} from "./safe-zones/builtins.js";
+export {
+  drawScale,
+  PAD,
+  readZoneSetFile,
+  screensOf,
+  shownSet,
+  tiers,
+  type Viewer,
+  type ViewerRegion,
+  viewersTiers,
+  worstCase,
+  worstOverViewers,
+  type ZoneRect,
+} from "./safe-zones/core.js";
+export {
+  type Device,
+  LIMITS,
+  oneLine,
+  type VideoSize,
+  type ZoneSet,
+} from "./safe-zones/schema.js";
+export {
   type Asset,
   type AudioClip,
   type AudioTrack,

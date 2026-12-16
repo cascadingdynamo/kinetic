@@ -1,5 +1,5 @@
+import { BUILTIN_SETS } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_SETS } from "../../src/shared/safe-zones/builtins.js";
 import {
   getCommands,
   menuCommands,

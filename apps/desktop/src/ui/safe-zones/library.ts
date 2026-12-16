@@ -8,11 +8,18 @@
  * table of every id: a set's own device may reuse a built-in phone's id, and it wins only inside
  * that set.
  */
+import {
+  BUILTIN_SETS,
+  DEVICES,
+  type Device,
+  LIMITS,
+  oneLine,
+  readZoneSetFile,
+  screensOf,
+  type ZoneSet,
+} from "@kinetic/project";
 import type { SafeZoneFile } from "../../shared/bridge.js";
 import { ipcMessage } from "../../shared/project-error.js";
-import { BUILTIN_SETS, DEVICES } from "../../shared/safe-zones/builtins.js";
-import { readZoneSetFile, screensOf } from "../../shared/safe-zones/core.js";
-import { type Device, LIMITS, oneLine, type ZoneSet } from "../../shared/safe-zones/schema.js";
 import { appendOutput } from "../output/log.js";
 
 const SOURCE = "Safe zones";
