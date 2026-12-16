@@ -49,7 +49,8 @@ async function call(
     },
     ...o,
   });
-  return { text: answer.content[0]?.text ?? "", data: answer.structuredContent };
+  const [first] = answer.content;
+  return { text: first && "text" in first ? first.text : "", data: answer.structuredContent };
 }
 const EXPORTS = "kinetic.agents.exporting";
 const OUTSIDE = "kinetic.agents.outsideFiles";

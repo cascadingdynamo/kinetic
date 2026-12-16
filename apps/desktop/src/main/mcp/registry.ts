@@ -9,6 +9,7 @@ import { edit } from "./tools/edit.js";
 import { exportTool } from "./tools/export.js";
 import { find } from "./tools/find.js";
 import { learn } from "./tools/learn.js";
+import { look } from "./tools/look.js";
 
 const tools = new Map<string, Tool>();
 
@@ -53,5 +54,5 @@ export function listTools(): Tool[] {
 }
 
 /** Kinetic's own tools, here from the start. */
-const BUILT_IN: readonly Tool[] = [find, learn, edit, check, exportTool];
+const BUILT_IN: readonly Tool[] = [find, learn, edit, check, look, exportTool];
 for (const tool of BUILT_IN) registerTool(tool);

@@ -5,7 +5,7 @@
  * Expected failures (usage errors, project problems, an unwritable output file) are reported and
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,6 +24,7 @@ import {
   type Project,
   type Refusal,
   validateProject,
+  zoneText,
 } from "@kinetic/project";
 import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
@@ -59,6 +60,8 @@ import { listLocales, localesDirFor } from "./locales.js";
 import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
+import { lookAt, input as lookInput } from "./mcp/tools/look.js";
+import { whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
@@ -115,12 +118,14 @@ function summary(problems: Problem[]): string {
   return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
-/** A lesson for a person. A technique's files are someone else's: without the characters that
-    could steer the terminal. */
+/** A text of someone else's, without the characters that could steer the terminal. */
+const plain = (text: string) => text.replace(/[^\P{Cc}\n\t]/gu, "");
+
+/** A lesson for a person (a technique's files are someone else's). */
 function lessonText({ title, summary, note, body, files, topics, skipped }: Lesson): string {
   const line = (t: NonNullable<Lesson["topics"]>[number]) =>
     `${t.topic}  ${t.summary}${t.source === "project" ? " (from the project)" : ""}`;
-  return [
+  const lines = [
     title,
     ...(summary ? [summary] : []),
     ...(note ? ["", note] : []),
@@ -128,19 +133,50 @@ function lessonText({ title, summary, note, body, files, topics, skipped }: Less
     ...(body ? ["", body.trimEnd()] : []),
     ...(files?.length ? ["", "Files:", ...files.map((f) => `  ${f.file} (${f.bytes} bytes)`)] : []),
     ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${s.folder}: ${s.why}`)] : []),
-  ]
-    .join("\n")
-    .replace(/[^\P{Cc}\n\t]/gu, "");
+  ];
+  return plain(lines.join("\n"));
 }
 
 /** Prints problems and clip errors in human mode. */
 async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
-  if (problems.length > 0) await out(`${formatProblems(problems)}\n${summary(problems)}`);
-  if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
+  if (problems.length > 0) await out(plain(`${formatProblems(problems)}\n${summary(problems)}`));
+  if (clipErrors.length > 0) await out(plain(formatClipErrors(clipErrors)));
+}
+
+/** Stops when `outFile` would replace a file of the project. */
+async function spareProject(loaded: LoadedProject, outFile: string): Promise<void> {
+  const why = await whyNotWrite(outFile, loaded);
+  if (why) throw new CommandError(why);
+}
+
+async function writePicture(loaded: LoadedProject, outFile: string, png: Uint8Array) {
+  // again: drawing it took a while
+  await spareProject(loaded, outFile);
+  try {
+    await writeFile(outFile, png);
+  } catch (e) {
+    throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
+  }
 }
 
 /** Where a refusal that isn't one call's fault is. */
 const NO_CALL = { index: null, type: null, at: "" };
+
+/** What `contact-sheet` calls the names in the texts of the `look` tool. */
+const SHEET_NAMES: Record<string, string> = {
+  frames: "--frames",
+  from_frame: "--from",
+  to_frame: "--to",
+  every_frames: "--every",
+  at: "--changes",
+  crop: "--crop",
+  safe_zone: "--safe-zone",
+  clip_errors: "the clips that failed",
+  check: "kinetic validate",
+};
+/** A text of the `look` tool as `contact-sheet` says it. */
+const sheetText = (text: string) =>
+  text.replace(/`(\w+)`/g, (whole, name: string) => SHEET_NAMES[name] ?? whole);
 
 /** The one JSON shape of a refused command, whoever refuses it. */
 const refusedLine = (refusal: Refusal): string =>
@@ -338,6 +374,7 @@ class Cli {
     if (last !== undefined && frame > last) {
       throw new UsageError(`frame must be between 0 and ${last}`);
     }
+    await spareProject(loaded, outFile);
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
     try {
       r = await (await this.renderHost()).renderFrame(loaded, frame);
@@ -345,11 +382,7 @@ class Cli {
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o);
       throw e;
     }
-    try {
-      await writeFile(outFile, r.png);
-    } catch (e) {
-      throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
-    }
+    await writePicture(loaded, outFile, r.png);
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(
@@ -365,6 +398,80 @@ class Cli {
       await out(`Wrote ${outFile} (frame ${frame})`);
       await report(r.problems, r.clipErrors);
     }
+    return code;
+  }
+
+  async contactSheet(pos: Record<string, string>, o: Options): Promise<number> {
+    /** An option's whole numbers: one, or `count` of them (0: any number) with commas between. */
+    const numbers = (name: string, count: number) => {
+      const given = o[name];
+      if (given === undefined) return undefined;
+      const all = String(given).split(",");
+      if (all.some((n) => !/^\d{1,15}$/.test(n)) || (count > 0 && all.length !== count))
+        throw new UsageError(
+          `--${name} must be ${count === 1 ? "a whole number" : `${count > 0 ? `${count} ` : ""}whole numbers with commas between them`}`,
+        );
+      return all.map(Number);
+    };
+    const [x, y, width, height] = numbers("crop", 4) ?? [];
+    const given = lookInput.safeParse({
+      frames: numbers("frames", 0),
+      from_frame: numbers("from", 1)?.[0],
+      to_frame: numbers("to", 1)?.[0],
+      every_frames: numbers("every", 1)?.[0],
+      at: o.changes ? "changes" : undefined,
+      crop: x === undefined ? undefined : { x, y, width, height },
+      safe_zone: o["safe-zone"],
+    });
+    if (!given.success) {
+      const [issue] = given.error.issues;
+      const option = String(issue?.path[0])
+        .replace(/_(frame|frames)$/, "")
+        .replace("_", "-");
+      throw new UsageError(`--${option}: ${issue?.message}`);
+    }
+    const outFile = userPath(o.out as string);
+    if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
+      throw new CommandError(`cannot write ${outFile}: its folder doesn't exist`);
+    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    await spareProject(loaded, outFile);
+    const seen = await lookAt(loaded, given.data, {
+      renderer: () => this.renderHost(),
+      signal: new AbortController().signal,
+    });
+    if (isRefusal(seen)) {
+      const { message, field, fix } = seen;
+      const refusal = {
+        ...seen,
+        message: zoneText(sheetText(message)),
+        ...(field ? { field: SHEET_NAMES[field] ?? field } : {}),
+        ...(fix ? { fix: sheetText(fix) } : {}),
+      };
+      await (o.json
+        ? out(refusedLine(refusal))
+        : err(`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
+      return EXIT.problems;
+    }
+    await writePicture(loaded, outFile, seen.png);
+    const { problems, clipErrors, told } = seen;
+    const note = sheetText(told.note);
+    const code = told.not_drawn_frames ? EXIT.problems : exitFor(problems, clipErrors);
+    if (o.json) {
+      const { clip_errors: _, ...rest } = told;
+      await out(
+        JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest, note }),
+      );
+      return code;
+    }
+    await out(`Wrote ${outFile} (frames ${told.frames.map((f) => f.at_frame).join(", ")})`);
+    await out(zoneText(note));
+    for (const c of told.outside_safe_zone ?? [])
+      await out(
+        zoneText(
+          `note: ${c.clip.name} is outside the safe zone at frames ${c.at_frames.join(", ")}: ${c.covered_by.join(", ")}`,
+        ),
+      );
+    await report(problems, clipErrors);
     return code;
   }
 
@@ -724,6 +831,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.inspect(pos, o);
       case "render-frame":
         return await cli.renderFrame(pos, o);
+      case "contact-sheet":
+        return await cli.contactSheet(pos, o);
       case "export":
         return await cli.export(pos, o);
       case "apply":

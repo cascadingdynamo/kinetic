@@ -37,12 +37,14 @@ import type {
   HostReply,
   JobLimits,
   LoadPayload,
+  StripPicture,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
@@ -118,7 +120,7 @@ export interface JobOptions {
   loadTimeoutMs?: number;
 }
 
-type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
+type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" | "strip" }>;
 
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -426,6 +428,7 @@ export class RenderHost {
         p.resolve(msg);
         return;
       case "inspected":
+      case "strip":
         this.finish(msg.jobId);
         p.resolve(msg);
         return;
@@ -581,6 +584,17 @@ export class RenderHost {
     };
   }
 
+  /** Puts frames that are drawn already into one labelled picture (frame-strip.ts). */
+  async strip(p: LoadedProject, strip: StripPicture, signal?: AbortSignal): Promise<Uint8Array> {
+    // the same load as the frames had: with another, `run` would forget the clips that froze
+    const load = await this.payload(p);
+    const job = (jobId: number): HostJob => ({ type: "strip", jobId, strip });
+    const { result } = await this.run(p, load, job, signal);
+    const r = await result;
+    if (r.type !== "strip") throw new Error("render host sent an unexpected reply");
+    return new Uint8Array(r.png);
+  }
+
   async exportMp4(
     p: LoadedProject,
     outPath: string,
@@ -603,6 +617,11 @@ export class RenderHost {
         `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
       );
     }
+    const spareProject = async () => {
+      const why = await whyNotWrite(out, p);
+      if (why) throw new Error(why);
+    };
+    await spareProject();
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
@@ -628,6 +647,8 @@ export class RenderHost {
       if (signal?.aborted) throw abortError();
       // through the handle claimed above, never by opening the name again (it could be a link now)
       await writeVideo(handle, r.mp4);
+      // again: the project may have changed while this was drawn
+      await spareProject();
       // renames only if <out>.partial is still our file, else says so
       await claimed.finish(out);
       return { problems: found(p, started.problems), clipErrors: r.clipErrors };

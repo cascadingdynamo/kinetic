@@ -16,6 +16,7 @@ import { describeComponents } from "../../../src/worker/describe-components.js";
 const renderer = async () => ({
   inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
   renderFrame: () => Promise.reject(new Error("not here")),
+  strip: () => Promise.reject(new Error("not here")),
   componentTable: () => null,
 });
 
