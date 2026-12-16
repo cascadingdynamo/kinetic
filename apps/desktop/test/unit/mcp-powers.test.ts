@@ -376,6 +376,17 @@ describe("the file an export may write", () => {
     },
   );
 
+  it("knows its own again when its second name was left behind", async () => {
+    host.exportMp4.mockImplementationOnce(async (_project, out) => {
+      writeFileSync(out, VIDEO);
+      linkSync(out, `${out}.partial`);
+      return { problems: [], clipErrors: [] };
+    });
+    await save("a.mp4");
+    expect(await save("a.mp4", { overwrite: true })).toEqual(SAVED);
+    expect(partials()).toEqual([]);
+  });
+
   it("never replaces a file made after the last look", async () => {
     let looks = 0;
     const allowed = async () => {
@@ -489,6 +500,7 @@ describe("the file an export may write", () => {
       expect(r).toMatchObject({ code });
       if (code === "export.cannotWrite") {
         expect(r.message).not.toContain("/");
+        expect(r.message).toMatch(/name not too long.*no other export or file in the way/);
         expect(r.fix).not.toMatch(/delete|move|rename/i);
       }
     }

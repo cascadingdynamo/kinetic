@@ -176,8 +176,8 @@ export function failureOf(error: unknown): Refused | null {
     const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];
     return {
       code: "export.cannotWrite",
-      message: `The video couldn't be saved as \`out_file\`${why ? ` (${why})` : ""}: its folder must be writable and the disk must have room.`,
-      fix: "Give `out_file` another name. If that is refused too, tell the user.",
+      message: `The video couldn't be saved as \`out_file\`${why ? ` (${why})` : ""}. Its folder must be writable and the disk have room, its name not too long, and no other export or file in the way.`,
+      fix: "Wait for another export to the same file, or give `out_file` another, shorter name. If that is refused too, tell the user.",
     };
   }
   return null;

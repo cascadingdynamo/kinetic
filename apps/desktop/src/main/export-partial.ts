@@ -329,6 +329,23 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
   return claimed;
 }
 
+/**
+ * Drops `<out>.partial` when it is a second name of the file at `<out>`: what a kill, or a delete
+ * that failed, leaves of a new video (`publishNew`). The video stays. True when it was one.
+ */
+export async function dropSecondName(
+  out: string,
+  fs: Fs = { rename, link, rm },
+  platform = process.platform,
+): Promise<boolean> {
+  const isVideo = async (path: string) => {
+    const [a, b] = await Promise.all([path, out].map((p) => stats(p).catch(() => null)));
+    return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
+  };
+  const partial = `${out}.partial`;
+  return (await isVideo(partial)) && removeIfIt(partial, isVideo, fs, platform);
+}
+
 /** Removes a leftover at `partial` (only the very file judged) and creates ours exclusively. */
 async function createPartial(
   out: string,
@@ -340,12 +357,7 @@ async function createPartial(
   running: () => Error,
 ): Promise<FileHandle> {
   await dropOldAside(partial, alive, fs);
-  // a kill between the two names of a new video (`publishNew`): the video stays at `<out>`
-  const isVideo = async (path: string) => {
-    const [a, b] = await Promise.all([path, out].map((p) => stats(p).catch(() => null)));
-    return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
-  };
-  if (await isVideo(partial)) await removeIfIt(partial, isVideo, fs, platform);
+  await dropSecondName(out, fs, platform);
   const now = opts.now ?? Date.now;
   const found = await inspect(partial, alive, now);
   if (found.state === "foreign") {
@@ -409,7 +421,10 @@ function ownFile(
   /** Gives our file the name `out`, only if nothing has it. */
   const publishNew = async (out: string, mine: Identity) => {
     const at = async (path: string) => {
-      const st = await stats(path).catch(() => null);
+      const st = await stats(path).catch((e) => {
+        if (codeOf(e) === "ENOENT") return null;
+        throw e;
+      });
       return st && { ours: sameIdIgnoringSize(identityOf(st), mine) };
     };
     try {
@@ -460,7 +475,8 @@ function ownFile(
         // only while the name still holds our file: a rename that reported failure but happened
         // (a network drive) would otherwise get the mark appended to the published video
         const still = await stats(partial).catch(() => null);
-        if (still && sameIdIgnoringSize(identityOf(still), mine)) {
+        // nor one that has its name by now and whose second name this is
+        if (still?.nlink === 1n && sameIdIgnoringSize(identityOf(still), mine)) {
           await handle.write(tail, 0, tail.length, size - tail.length).catch(() => {});
         }
         throw e;
