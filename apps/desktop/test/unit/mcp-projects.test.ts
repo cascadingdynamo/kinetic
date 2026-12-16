@@ -202,6 +202,15 @@ describe("confine", () => {
     };
     expect(await said(join("project.json", "a.mp4"))).toMatch(/^path\.unusable: .*not a folder/);
     expect(await said(`${"n".repeat(300)}.mp4`)).toMatch(/^path\.unusable: .*too long/);
+    // Windows says only that such a name isn't there
+    const notThere = async (p: string) => {
+      if (p === one) return p;
+      throw Object.assign(new Error("not there"), { code: "ENOENT" });
+    };
+    const long = join("new", "n".repeat(256), "a.mp4");
+    expect(
+      await confine(one, long, "out_file", { path: nodePath, realpath: notThere }),
+    ).toMatchObject({ code: "path.unusable", message: expect.stringContaining("too long") });
     if (process.platform !== "win32") {
       symlinkSync(join(one, "round"), join(one, "round"));
       expect(await said(join("round", "a.mp4"))).toMatch(/^path\.outside: .*link/);

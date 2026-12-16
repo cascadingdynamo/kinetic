@@ -385,6 +385,22 @@ describe("the user makes the same move while the agent's write is under way", ()
     expect(from()).toBe(80);
   });
 
+  it("nor does the next edit after a write that threw", async () => {
+    const id = await a.find();
+    const before = { bytes: Buffer.from(a.text()), doc: a.json() };
+    const thrown = a.seen.of(dir).edit(id, [byTen], createOperationContext(), async (seen) => {
+      seen.unseen(before);
+      const done = applyBatchToText(a.text(), [byTen], createOperationContext());
+      if (!("text" in done)) throw new Error("refused");
+      seen.writing({ bytes: before.bytes, next: Buffer.from(done.text) });
+      await sameMove(id);
+      throw new Error("boom");
+    });
+    await expect(thrown).rejects.toThrow("boom");
+    await refusedThenPasses("read.expired", id, byTen);
+    expect(from()).toBe(80);
+  });
+
   it("nor does the next edit after a write that failed", async () => {
     const id = await a.find();
     let other = "";

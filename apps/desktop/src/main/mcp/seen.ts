@@ -176,25 +176,30 @@ export class ProjectReads implements Reads {
       mine = undefined;
     };
     let ours: Refusal | undefined;
-    const r = await apply({
-      unseen: (now) => {
-        // asked again: the try before this one never landed, so nothing on disk is this server's
-        notLanded();
-        const unseen = chain && this.unseenAt(chain, now);
-        if (!unseen) ours = expired(readId ?? "");
-        return unseen ?? (ours as Refusal);
-      },
-      refusal: (conflicts, refresh) => {
-        ours = refresh ? notShown(conflicts) : changedSince(conflicts);
-        return ours;
-      },
-      writing: ({ bytes, next }) => {
-        this.adopt(bytes);
-        mine = this.pending = { next };
-      },
-    });
-    if (!(r.ok && r.written)) notLanded();
-    else if (mine && this.pending === mine) {
+    let r: ApplyResult | undefined;
+    try {
+      r = await apply({
+        unseen: (now) => {
+          // asked again: the try before this one never landed, so nothing on disk is this server's
+          notLanded();
+          const unseen = chain && this.unseenAt(chain, now);
+          if (!unseen) ours = expired(readId ?? "");
+          return unseen ?? (ours as Refusal);
+        },
+        refusal: (conflicts, refresh) => {
+          ours = refresh ? notShown(conflicts) : changedSince(conflicts);
+          return ours;
+        },
+        writing: ({ bytes, next }) => {
+          this.adopt(bytes);
+          mine = this.pending = { next };
+        },
+      });
+    } finally {
+      // also when it threw
+      if (!(r?.ok && r.written)) notLanded();
+    }
+    if (mine && this.pending === mine) {
       this.adopt(mine.next);
       this.pending = undefined;
     }

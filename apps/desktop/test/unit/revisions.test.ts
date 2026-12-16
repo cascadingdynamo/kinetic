@@ -78,15 +78,21 @@ describe("revisions", () => {
     expect(readdirSync(folder).length).toBe(32);
   });
 
-  it("the newest stay on a drive whose clock is ahead of this computer's", async () => {
+  it.each([
+    ["", false],
+    [", also when the time of the one just kept can't be read", true],
+  ])("the newest stay on a drive whose clock is ahead of this computer's%s", async (_, blind) => {
     const dir = project();
+    let kept = "";
     const lstat = async (path: string) => {
+      if (blind && path.endsWith(`${kept}.json`)) throw new Error("no time");
       const { mtimeMs } = await (await import("node:fs/promises")).lstat(path);
       const mode = { isDirectory: () => !path.endsWith(".json"), isSymbolicLink: () => false };
       return { ...mode, isFile: () => path.endsWith(".json"), mtimeMs: mtimeMs + 3_600_000 };
     };
     const revs: string[] = [];
     for (let i = 0; i < 40; i++) {
+      kept = revisionOf(bytes(`{"n":${i}}\n`));
       const rev = await keepRevision(dir, bytes(`{"n":${i}}\n`), { lstat } as never);
       // a second apart, whatever the folder's own times are rounded to
       const at = new Date(Date.now() - (40 - i) * 1000);
