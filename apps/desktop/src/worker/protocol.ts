@@ -76,7 +76,7 @@ export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
       component table for operations). */
   | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
-  /** The component file whose own code runs next; none: they have all run. */
+  /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
@@ -102,6 +102,8 @@ export interface JobLimits {
   frameTimeoutMs: number;
   /** Longest time any other phase (loading, encoding, finishing the file) may go without progress. */
   stallTimeoutMs: number;
+  /** Longest time one component file's own code, outside draw, may take while it loads. */
+  loadTimeoutMs: number;
   /** Clips disabled by the watchdog earlier, while the code and project.json are unchanged. */
   skip: string[];
 }

@@ -8,13 +8,17 @@ import { writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import { MAX_UNSEEN } from "../../src/main/mcp/budgets.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
+import type { ToolContext } from "../../src/main/mcp/tool.js";
+import { check } from "../../src/main/mcp/tools/check.js";
+import { learn } from "../../src/main/mcp/tools/learn.js";
 import { keepRevision, newReadId, revisionOf } from "../../src/main/revisions.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { type Call, McpAgent, nextCall } from "./helpers/mcp-agent.js";
 
 let dir: string;
 let a: McpAgent;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-seen-"));
+  dir = realTempDir("kinetic-seen-");
   a = new McpAgent(dir);
   write(doc());
 });
@@ -476,6 +480,38 @@ describe("an id or a cursor from an older session, in a call that is refused", (
     const gone = answer.more?.cursor.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
     expect(await a.ask({ cursor: gone })).toMatchObject({ code: "find.cursorGone" });
     await passes(await a.find({ kind: "track" }), set("titles-3", "x"));
+  });
+});
+
+describe("learn and check", () => {
+  const context = (input: object) =>
+    ({
+      project: async () => dir,
+      reads: a.seen.hear(input, [dir]),
+      signal: new AbortController().signal,
+      renderer: async () => ({ inspect: async () => ({ problems: [], components: {} }) }),
+    }) as unknown as ToolContext;
+
+  it("show nothing of the project: what is unseen stays so", async () => {
+    const id = await a.find();
+    userSets("b", "user");
+    expect(await learn.run({ topic: "operation:setProp" }, context({}))).toHaveProperty("body");
+    expect(await check.run({}, context({}))).toMatchObject({ ok: true });
+    await refusedThenPasses("conflict.changedSince", id, set("b", "agent"));
+  });
+
+  it("learn's own cursor says nothing of an older session", async () => {
+    const folder = join(dir, "techniques", "long");
+    mkdirSync(folder, { recursive: true });
+    const skill = "---\nname: Long\ndescription: Much text.\n---\n";
+    writeFileSync(join(folder, "SKILL.md"), skill + "a line\n".repeat(3000));
+    const topic = "technique:long";
+    const first = await learn.run({ topic }, context({ topic }));
+    const { more } = first as { more?: { cursor: string } };
+    expect(more?.cursor).toEqual(expect.any(String));
+    const next = { topic, cursor: more?.cursor as string };
+    expect(await learn.run(next, context(next))).toHaveProperty("body");
+    expect(a.seen.of(dir).doubted).toBe(false);
   });
 });
 

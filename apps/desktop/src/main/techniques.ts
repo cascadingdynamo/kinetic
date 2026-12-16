@@ -56,7 +56,10 @@ export async function readText(path: string): Promise<Text> {
   try {
     const own = await handle.stat({ bigint: true });
     if (!own.isFile()) return { why: "is not a plain file" };
-    // a folder on the way may have become a link since it was listed, and a folder again by now
+    // a folder on the way may have become a link since it was listed, and a folder again by now.
+    // shortcut: a program that keeps swapping the two at the right moments still gets by, rarely
+    // (it could copy the outside file in as well); the system's own check, open() without any link
+    // on the way, isn't there on Windows
     const there = await lstat(path, { bigint: true });
     if ((await realpath(path)) !== path || there.dev !== own.dev || there.ino !== own.ino)
       return { why: "changed while it was opened" };
@@ -81,26 +84,25 @@ async function filesOf(dir: string): Promise<Pick<Technique, "files" | "more">> 
   const files: Technique["files"] = [];
   let more = false;
   let listed = 0;
+  let full = false;
   const walk = async (at: string, depth: number) => {
     for (const entry of await entriesOf(join(dir, at))) {
+      if (full) return;
       const file = at === "" ? entry.name : `${at}/${entry.name}`;
       if (entry.isDirectory()) {
         if (depth < MAX_DEPTH) await walk(file, depth + 1);
         else more = true;
       } else if (entry.isFile() && file !== MAIN) {
-        const { size: bytes } = await lstat(join(dir, file)).catch(() => ({ size: 0 }));
-        const length = JSON.stringify({ file, bytes }).length + 1;
-        if (
-          files.length === MAX_FILES ||
-          file.length > MAX_PATH ||
-          CONTROL.test(file) ||
-          listed + length > MAX_LIST
-        )
+        full = files.length === MAX_FILES;
+        if (full || file.length > MAX_PATH || CONTROL.test(file)) {
           more = true;
-        else {
-          files.push({ file, bytes });
-          listed += length;
+          continue;
         }
+        const { size: bytes } = await lstat(join(dir, file)).catch(() => ({ size: 0 }));
+        listed += JSON.stringify({ file, bytes }).length + 1;
+        full = listed > MAX_LIST;
+        if (full) more = true;
+        else files.push({ file, bytes });
       }
     }
   };

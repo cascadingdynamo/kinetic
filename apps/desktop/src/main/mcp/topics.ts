@@ -100,7 +100,7 @@ export function operationLines(op: Operation<unknown>): string[] {
 /** What every operation keeps to. */
 export const OPERATION_RULES: readonly string[] = [
   "- Time is in whole frames (0 or more) at the project's `fps`, never seconds: frame 90 at 30 fps is 3 s. A clip covers `from` to `from + duration - 1`.",
-  "- Clips, tracks, assets and modifiers share their ids: a new one can't take one that is used. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.",
+  "- Give a new clip, track, asset or modifier an id that nothing else in the project has. Every one is refused an id that is taken, except that a new clip isn't refused the id of a modifier or a key: don't give it one. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.",
   "- A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.",
   `- An easing is a name (${EASING_NAMES.map((n) => `\`${n}\``).join(", ")}) or { "cubicBezier": [x1, y1, x2, y2] }.`,
   '- Asset paths are relative to the project folder, with "/" between folders.',

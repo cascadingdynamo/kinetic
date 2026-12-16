@@ -61,7 +61,6 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
   ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
 }
 
-/** What a handler gets beside its input. */
 /** One chain of reads, as it was at `seq`. */
 export interface Chain extends Unseen {
   seq: number;
@@ -94,6 +93,7 @@ export interface Reads {
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
 }
 
+/** What a handler gets beside its input. */
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;

@@ -108,7 +108,7 @@ Object.defineProperty(globalThis, "__KINETIC__", {
     p,
     ease,
     EASING_NAMES,
-    loading: (file?: string) => post({ type: "loading", ...(file ? { file } : {}) }),
+    loading: (file: string) => post({ type: "loading", file }),
   }),
   writable: false,
   configurable: false,
@@ -176,6 +176,7 @@ async function loadComponents(code: string, problems: Problem[]) {
     return { components: registry, locateError, sources };
   } finally {
     URL.revokeObjectURL(url);
+    post({ type: "loading" });
   }
   const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
   const files = Array.isArray(mod.files) ? (mod.files as unknown[]) : [];

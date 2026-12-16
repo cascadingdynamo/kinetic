@@ -66,9 +66,6 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-/** Longest time one component file's own code may run while it loads. */
-const LOAD_FILE_MS = 10_000;
-
 type Job = Exclude<HostJob, { type: "cancel" }>;
 
 class Run {
@@ -149,9 +146,9 @@ class Run {
 
   /** Names the component file whose own code doesn't end. */
   private loadGuard(file: string): void {
-    const ms = Math.min(LOAD_FILE_MS, this.job.stallTimeoutMs);
+    const ms = this.job.loadTimeoutMs;
     this.arm(ms, () => {
-      const message = `${file} doesn't finish loading: its code outside draw ran for ${ms} ms and was stopped. Correct a loop there that never ends.`;
+      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
       this.fatal(message, true, {
         severity: "error",

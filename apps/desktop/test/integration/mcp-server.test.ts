@@ -147,7 +147,7 @@ describe("kinetic mcp", () => {
       {
         code: "component-build",
         file: "components/Bars.ts",
-        message: expect.stringMatching(/doesn't finish loading/),
+        message: expect.stringMatching(/^components\/Bars\.ts didn't finish loading in 10 s:/),
       },
     ]);
   });
@@ -248,8 +248,7 @@ describe("kinetic mcp", () => {
   it("keeps that order whichever way each names the project", async () => {
     const other = join(place.base, "other");
     cpSync(place.project, other, { recursive: true });
-    const env = { ...clientEnv(), ...place.env() };
-    const server = new Peer(electron, [DRIVER, "mcp", place.project, other], env);
+    const server = await place.serve(other);
     await server.hello();
     const found = await server.call("find", {
       project: place.project,

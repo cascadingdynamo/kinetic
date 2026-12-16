@@ -52,5 +52,5 @@ export function listTools(): Tool[] {
 }
 
 /** Kinetic's own tools, here from the start. */
-const BUILT_IN: readonly Tool[] = [find, learn, check, edit];
+const BUILT_IN: readonly Tool[] = [find, learn, edit, check];
 for (const tool of BUILT_IN) registerTool(tool);

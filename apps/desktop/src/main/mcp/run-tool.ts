@@ -54,7 +54,7 @@ const ASK_IN_SETTINGS =
   "Kinetic's tools don't change it unasked: ask the user to do it in Kinetic's Settings.";
 const REPAIR = "Ask the user to start Kinetic, which repairs its own files. Then try again.";
 const SEE_PROBLEMS =
-  "Find what is wrong in project.json and fix it, or ask the user. Then try again.";
+  "Call check: it says what is wrong. Correct project.json, or ask the user. Then try again.";
 const TRY_LATER = "Nothing was written. Try again in a moment.";
 const DISK = "Tell the user: the project folder and its files must be writable. Then try again.";
 

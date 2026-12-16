@@ -21,6 +21,9 @@ export const MAX_CALL_MS = 30_000;
 /** After this long no new frame is started, so few are cut off by the limit above. */
 export const MAX_DRAW_MS = 25_000;
 
+/** One component file's own code while it loads: a frozen one is named well within the call. */
+const LOAD = { loadTimeoutMs: 10_000 };
+
 const frame = z.int().min(0).optional();
 const input = z.strictObject({
   project: z
@@ -122,7 +125,7 @@ async function inspected(
     return { problems: loaded.problems, blocked: true };
   try {
     const renderer = await within(signal, context.renderer());
-    const { problems } = await renderer.inspect(loaded, signal);
+    const { problems } = await renderer.inspect(loaded, signal, LOAD);
     return { problems, blocked: false };
   } catch (e) {
     context.signal.throwIfAborted();
@@ -158,7 +161,7 @@ async function draw(
   while (next <= last && (next === first || Date.now() < until)) {
     context.signal.throwIfAborted();
     try {
-      errors.push(...(await renderer.renderFrame(loaded, next, signal)).clipErrors);
+      errors.push(...(await renderer.renderFrame(loaded, next, signal, LOAD)).clipErrors);
     } catch (e) {
       context.signal.throwIfAborted();
       if (!signal.aborted) throw e;
@@ -176,7 +179,7 @@ async function draw(
         code: "frame-unfinished",
         message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
         at_frame: next,
-        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw faster.`,
+        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
       };
       return { errors, next, unfinished };
     }
@@ -289,7 +292,7 @@ export const check = defineTool({
     "Says what is wrong with a Kinetic project: project.json, the components' code, props and assets. Use it after a change, and when something doesn't show.",
     "",
     "- Without a range it draws nothing, so a component that fails only while it draws isn't noticed.",
-    '- With one it also draws those frames: {"from_frame":0,"to_frame":89}. Each clip that fails is given once per fault, with the first frame (`at_frame`) and how many frames it failed on (`failed_frames`). Frames are whole numbers from 0, both ends included.',
+    '- With one it also draws those frames: {"from_frame":0,"to_frame":89}. Each clip that fails is given once per fault, with the first frame (`at_frame`) and how many frames it failed on (`failed_frames`); `message` is from the first of them. Frames are whole numbers from 0, both ends included.',
     "",
     "How to read the answer:",
     "- `ok` is true when no error was found in what was checked. Warnings and suggestions don't change it.",

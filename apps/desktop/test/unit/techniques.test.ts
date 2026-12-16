@@ -15,10 +15,16 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** What happens in the moment before a file is opened, and right after. */
 const around: { before?: (() => void) | undefined; after?: (() => void) | undefined } = {};
+/** How often a file was looked up. */
+let looked = 0;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
     ...real,
+    lstat: (...given: Parameters<typeof real.lstat>) => {
+      looked++;
+      return real.lstat(...given);
+    },
     open: async (...given: Parameters<typeof real.open>) => {
       around.before?.();
       try {
@@ -100,6 +106,22 @@ describe("techniquesOf", () => {
     expect(found[0]?.more).toBe(true);
     expect(found[1]).toMatchObject({ files: [], more: true });
     expect(found[2]).toMatchObject({ files: [], more: true });
+  });
+
+  it.each([
+    ["as many as it lists", "f", MAX_FILES],
+    ["names as long as it lists", "n".repeat(90), 30],
+  ])("looks no file up once it has %s", async (_, name, most) => {
+    put("techniques/a/SKILL.md", skill("a"));
+    const before = looked;
+    await techniquesOf(project);
+    const own = looked - before;
+    for (let i = 100; i < 150; i++) put(`techniques/a/${name}${i}`, "x");
+    for (let i = 100; i < 110; i++) put(`techniques/a/sub/${i}`, "x");
+    const start = looked;
+    const { found } = await techniquesOf(project);
+    expect(found[0]?.more).toBe(true);
+    expect(looked - start - own).toBeLessThanOrEqual(most);
   });
 });
 

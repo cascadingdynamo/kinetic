@@ -48,6 +48,8 @@ const NO_STATE = "0".repeat(16);
 const READ_ID = /^rd_([0-9a-f]{16})_([0-9a-f]{8})[0-9a-f]{8}$/;
 /** A read id or a find's cursor: the mark in it. */
 const MARKED = /^(?:rd_[0-9a-f]{16}|cur)_([0-9a-f]{8})[0-9a-f]+$/;
+/** A cursor of `learn`: it names a text of any server, and nothing that was seen of a project. */
+const OF_LEARN = /^cur_[0-9a-f]{16}_\d+$/;
 
 /** What others changed at one time. */
 interface Outside {
@@ -409,7 +411,7 @@ export class SeenProjects {
     const reads = (dir: string) => this.of(dir);
     const { project, read_id, cursor } = Object(given) as Record<string, unknown>;
     const ids = [read_id, cursor].filter((id): id is string => typeof id === "string" && id !== "");
-    if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark)) return reads;
+    if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark || OF_LEARN.test(id))) return reads;
     const named = projects.filter((p) => p === project);
     for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;
     return reads;
