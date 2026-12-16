@@ -177,7 +177,8 @@ describe("kinetic mcp", () => {
   it("ends well after a line that is no message, once the client closes", async () => {
     const server = await place.serve();
     await server.hello();
-    server.child.stdin?.write("no message\n");
+    // JSON, so the SDK tells an error; it skips a line that isn't
+    server.child.stdin?.write('{"a":1}\n');
     const echo = await server.call("echo", { text: "still here" });
     expect(textOf(echo)).toContain("still here");
     expect(await server.end(), server.stderr).toBe(0);
