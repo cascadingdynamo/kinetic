@@ -87,7 +87,7 @@ export function powersOf(
           return {
             code: "export.blocked",
             message: "project.json can't be read, so nothing can be exported.",
-            fix: "Fix what is wrong in project.json, or tell the user. Then export again.",
+            fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
           };
         const target = await exportFile(project, outFile, {
           outside,

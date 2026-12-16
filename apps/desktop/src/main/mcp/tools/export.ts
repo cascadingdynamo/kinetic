@@ -65,7 +65,7 @@ export const exportTool = defineTool({
   },
   description: [
     "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
-    "- Look at the project first: a video with a mistake costs a second export.",
+    "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal gives a free one.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
     "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",

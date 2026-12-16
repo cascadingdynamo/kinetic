@@ -323,6 +323,26 @@ describe("the file an export may write", () => {
     expect(host.exportMp4).not.toHaveBeenCalled();
   });
 
+  it("is never in Kinetic's own folder, nor one that a component uses, under no name", async () => {
+    put(".kinetic/old.mp4");
+    put("components/intro.mp4");
+    linkSync(join(project, "components/intro.mp4"), join(project, "second.mp4"));
+    for (const name of [
+      ".kinetic/new.mp4",
+      ".kinetic/old.mp4",
+      "components/intro.mp4",
+      "second.mp4",
+    ]) {
+      const r = await save(name, { overwrite: true });
+      expect(r, name).toMatchObject({ code: "export.inUse", accepted: [expect.any(String)] });
+      // the guard's own words are for a person, with the path
+      expect((r as Refusal).message, name).not.toContain(project);
+    }
+    const [free] = ((await save(".kinetic/new.mp4")) as { accepted: string[] }).accepted;
+    expect(await save(free as string)).toEqual(SAVED);
+    expect(read("components/intro.mp4")).toBe("the user's");
+  });
+
   it("is no file that is there, without overwrite; a free name is given", async () => {
     put("out/a.mp4");
     put("out/a-2.mp4");

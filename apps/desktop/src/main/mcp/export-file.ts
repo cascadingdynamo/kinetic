@@ -8,6 +8,7 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
+import { whyNotWrite } from "../output-guard.js";
 import { cut } from "./items.js";
 import { confine } from "./projects.js";
 
@@ -47,28 +48,11 @@ const oddOnWindows = (path: string) =>
     .split(/[\\/]/)
     .some((p) => p !== "." && p !== ".." && (/[:]|[. ]$/.test(p) || DEVICE.test(p)));
 
-/** One spelling for names a disk may hold to be one: without case, accents in one form. */
-const folded = (path: string) => path.normalize("NFC").toLowerCase();
 /** Where `path` leads, also when only its folder is there. */
 const realOf = (path: string) =>
   realpath(path).catch(async () =>
     join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)),
   );
-
-/** Whether `file` is one of the project's assets (`json`: project.json), by any name of it. */
-async function inUse(file: string, project: string, json: unknown): Promise<boolean> {
-  const { assets } = Object(json) as { assets?: unknown };
-  const paths = (Array.isArray(assets) ? assets : []).flatMap((a): string[] =>
-    typeof a?.path === "string" ? [resolve(project, a.path)] : [],
-  );
-  const [name, there] = [folded(await realOf(file)), await stat(file).catch(() => null)];
-  for (const path of paths) {
-    if (folded(await realOf(path)) === name) return true;
-    const asset = there && (await stat(path).catch(() => null));
-    if (asset && asset.dev === there.dev && asset.ino === there.ino) return true;
-  }
-  return false;
-}
 
 /** `given` with another number, for a file that isn't there yet. `file`: where `given` leads. */
 async function freeName(given: string, file: string): Promise<string> {
@@ -134,15 +118,20 @@ export async function exportFile(
       accepted: [basename(given)],
       fix: `Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
-  if (await inUse(file, project, o.json))
+  const there = await statsOf(file);
+  // a link to nothing is refused below, as a file that isn't this server's
+  if (
+    !there?.isSymbolicLink() &&
+    (await whyNotWrite(file, { dir: project, json: o.json })) !== null
+  )
     return {
       code: "export.inUse",
-      message: `The project uses "${given.slice(0, 200)}" itself: a video is never saved over it.`,
+      message: `The project or Kinetic needs "${given.slice(0, 200)}" itself: a video is never saved there.`,
       field,
-      accepted: [await freeName(given, file)],
+      // not beside it: that may be a folder of Kinetic's own
+      accepted: [await freeName(basename(given), join(project, basename(given)))],
       fix: `Give \`${field}\` another name.`,
     };
-  const there = await statsOf(file);
   if (there === null) return { file, as: "new" };
   const accepted = [await freeName(given, file)];
   const made = o.made.get(file);
@@ -179,7 +168,7 @@ export function failureOf(error: unknown): Refused | null {
     return {
       code: "export.blocked",
       message: `${cut(message, 300)} Fix that first.`,
-      fix: "Fix what is wrong in the project, or tell the user. Then export again.",
+      fix: "Call check: it says what is wrong. Correct that, or tell the user. Then export again.",
     };
   if (message.startsWith("cannot write") || "syscall" in error) {
     // not the message itself: it is for a person at a command line, with paths and what to delete
