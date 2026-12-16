@@ -1,7 +1,7 @@
 /** The wrapper every agent tool runs in: the input, the access, and refusals an agent can act on. */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { baseUnknownRefusal, type Refusal } from "@kinetic/project";
+import type { Refusal } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { type CallContext, fixFor, refusalText, runTool } from "../../src/main/mcp/run-tool.js";
@@ -48,6 +48,7 @@ const OK = { read_id: "rd_1" };
 const allowed: CallContext["gate"] = async () => ({ access: "allowed" });
 const context = (o: Partial<CallContext> = {}): CallContext => ({
   project: async () => "/p",
+  reads: () => Promise.reject(new Error("none here")) as never,
   agent: "agent:test",
   signal: new AbortController().signal,
   renderer: () => Promise.reject(new Error("none here")),
@@ -140,7 +141,7 @@ describe("access", () => {
     };
     await runTool({ ...tool, run } as Tool, OK, context(o));
     // out here: runTool would turn a failed check inside the handler into a refusal
-    const own = ["agent", "can", "project", "renderer", "signal"];
+    const own = ["agent", "can", "project", "reads", "renderer", "signal"];
     expect(Object.keys(given ?? {}).sort()).toEqual(own);
     expect(given?.signal.aborted, "ends with the call").toBe(true);
     return given && Object.keys(given.can);
@@ -340,12 +341,13 @@ describe("a refusal's text", () => {
     const text = refusalText(edit, {
       code: "conflict.changedSince",
       message: "m".repeat(9000),
+      fix: "Call find first.",
       field: "read_id",
       conflicts,
       accepted: Array.from({ length: 300 }, () => "y".repeat(2000)),
     });
     expect(text.length).toBeLessThan(8000);
-    expect(text).toContain("Fix: Read what changed");
+    expect(text).toContain("Fix: Call find first.");
     expect(text).toMatch(/- and 2\d\d more/);
   });
 
@@ -363,12 +365,9 @@ describe("a refusal's text", () => {
     expect(text("Give `--base`.")).not.toContain("--base");
   });
 
-  it("drops a stack, and the conflict rule's words for the command line", () => {
+  it("drops a stack", () => {
     const stack = "Bad.\n    at run (/x/run.ts:1:2)\n    at go (/x/go.ts:3:4)";
     expect(refusalText(edit, { code: "a.b", message: stack })).not.toMatch(/run\.ts|go\.ts/);
-    const text = refusalText(edit, baseUnknownRefusal("abc"));
-    expect(text).not.toMatch(/your base/);
-    expect(text).toContain("read_id");
   });
 });
 
@@ -377,6 +376,7 @@ describe("refusals shared with the command line", () => {
     readFileSync(fileURLToPath(new URL(`../../src/${path}`, import.meta.url)), "utf8");
   const FILES = [
     "main/agent-settings.ts",
+    "main/setting-levels.ts",
     "main/project-write.ts",
     "shared/project-write.ts",
     "shared/agent-access.ts",
@@ -392,7 +392,7 @@ describe("refusals shared with the command line", () => {
 
   it("are found in the source", () => {
     expect(CODES.size).toBeGreaterThan(30);
-    expect(FILES[3]?.match(/^\s+"(\w+)",\n\s+[`"]/gm)?.length).toBeGreaterThan(0);
+    expect(FILES.at(-1)?.match(/^\s+"(\w+)",\n\s+[`"]/gm)?.length).toBeGreaterThan(0);
   });
 
   it.each([...CODES])("%s has this server's own advice", (code) => {

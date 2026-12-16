@@ -41,6 +41,7 @@ export interface ChangeResult {
 }
 
 type Obj = Record<string, unknown>;
+type Value = Exclude<Touched, { file: string }>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const RANK: Record<VerifyKind, number> = { none: 0, read: 1, frames: 2, project: 3 };
@@ -72,19 +73,22 @@ function thingsOf(doc: ProjectDoc): Thing[] {
   return out;
 }
 
-/** True when `t` is a value of `thing` (a track's own members, not its clips). */
-function touches(thing: Thing, t: Touched): boolean {
-  if ("file" in t) return false;
-  if (thing.clip !== t.clip) return false;
+/** True when `t`, of the same clip or of none, is a value of `thing` (a track's own members, not
+    its clips). */
+function touches(thing: Thing, t: Value): boolean {
   if (thing.path.length > t.path.length) return false;
   if (!thing.path.every((k, i) => t.path[i] === k)) return false;
   return !(thing.clip === undefined && thing.path[0] === "tracks" && t.path[2] === "clips");
 }
 
-/** The validation warnings of `doc`, each as one line naming its clip. */
+/** The validation warnings of `doc`, each as one line naming its clip; an unknown component too, an
+    error no change is refused for, once the project's own are known. */
 function warningsOf(doc: ProjectDoc, ctx: OperationContext): string[] {
   return validateProject(doc, registryOf(ctx), ctx.modifiers)
-    .problems.filter((p) => p.severity === "warning")
+    .problems.filter(
+      (p) =>
+        p.severity === "warning" || (p.code === "unknown-component" && ctx.components !== null),
+    )
     .map((p) => (p.clipId !== undefined ? `Clip "${p.clipId}": ${p.message}` : p.message));
 }
 
@@ -129,8 +133,16 @@ export function changeResult(
   const wasIds = new Set(was.map((x) => x.id));
   const nowById = new Map(now.map((x) => [x.id, x]));
   const name = (x: Thing): Named => ({ id: x.id, name: x.name });
+  // past its limit `touched` is the whole project: here each value counts
+  const values = touched.some((t) => !("file" in t) && t.clip === undefined && t.path.length === 0)
+    ? touchedValues(before, after, Number.POSITIVE_INFINITY)
+    : touched;
+  const byClip = Map.groupBy(
+    values.filter((t): t is Value => !("file" in t)),
+    (t) => t.clip,
+  );
   const changed = was
-    .filter((x) => !nowById.has(x.id) || touched.some((t) => touches(x, t)))
+    .filter((x) => !nowById.has(x.id) || byClip.get(x.clip)?.some((t) => touches(x, t)))
     .map((x) => name(nowById.get(x.id) ?? x));
   const created = now.filter((x) => !wasIds.has(x.id)).map(name);
   const had = new Set(touched.length === 0 ? [] : warningsOf(before, ctx));

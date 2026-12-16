@@ -30,6 +30,8 @@ export interface Page {
 const sizeOf = (v: unknown) => JSON.stringify(v).length;
 /** What an item's own groups (`props`, `other`…) take, at most. */
 const GROUPS = 120;
+/** The longest a member's own name is beside a value that comes after its item, as JSON. */
+const MAX_MEMBER = 2000;
 
 /** `item` with `values`, each where an agent looks for it. */
 function assemble(item: Item, values: readonly ItemValue[], follows: boolean) {
@@ -37,7 +39,9 @@ function assemble(item: Item, values: readonly ItemValue[], follows: boolean) {
   const map = (vs: readonly ItemValue[]) =>
     Object.fromEntries(vs.map((v) => [v.path.at(-1), v.value]));
   const own = values.filter((v) => v.path.length === 1);
-  const groups = { transform: map(inGroup("transform")), other: map(inGroup("other")) };
+  const groups = Object.fromEntries(
+    ["transform", "settings", "other"].map((name) => [name, map(inGroup(name))]),
+  );
   const modifiers = inGroup("modifiers").map((v) => v.value);
   return {
     ...item.short,
@@ -125,7 +129,7 @@ export function pagesOf(items: readonly Item[], room: number, detailed: boolean)
       const head = {
         id: item.short.id,
         name: item.short.name,
-        path: value.path.map((p) => cut(p)),
+        path: value.path.map((p) => cut(p, MAX_MEMBER)),
       };
       const plain: Rest = { ...head, value: value.value };
       if (sizeOf(plain) + 1 <= room) add(plain);

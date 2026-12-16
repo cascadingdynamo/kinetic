@@ -114,7 +114,7 @@ const audioTrackFlags = {
   muted: z.boolean().optional(),
 };
 
-const visualTrackSchema = z.looseObject({
+export const visualTrackSchema = z.looseObject({
   id,
   name: z.string(),
   ...visualTrackFlags,
@@ -122,7 +122,7 @@ const visualTrackSchema = z.looseObject({
   clips: z.array(visualClipSchema),
 });
 
-const audioTrackSchema = z.looseObject({
+export const audioTrackSchema = z.looseObject({
   id,
   name: z.string(),
   ...audioTrackFlags,
