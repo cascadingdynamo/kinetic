@@ -187,6 +187,14 @@ describe("which frames", () => {
   });
 });
 
+it("says which text is too small to read, and nothing where the frame is as large as it is", async () => {
+  // 7 pixels in the picture, at 17.6%
+  write(100, [{ id: "c1" }]);
+  expect((await told()).note).toMatch(/under about 40 pixels.*fewer frames, or crop/);
+  const crop = { x: 0, y: 0, width: 300, height: 300 };
+  expect((await told({ frames: [0], crop })).note).not.toContain("too small");
+});
+
 it("shows the same part of each frame with a crop, and says so", async () => {
   const crop = { x: 400, y: 200, width: 640, height: 640 };
   expect((await told({ frames: [0, 1], crop })).note).toContain("cropped");

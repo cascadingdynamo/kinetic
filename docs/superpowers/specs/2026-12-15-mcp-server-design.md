@@ -638,10 +638,33 @@ questions asked. A fifth is held out and never used for tuning.
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets | Result format |
 
-**T2 is ready but not run** (2026-12-16): it uses a paid model, so the owner decides. `evals/mcp/picture-trial.ts`
-has the steps and the estimated cost. Until then `look` takes the careful choice: a grid of at most 1,568
-pixels a side and about 1,568 tokens, which every Claude model takes without making it smaller, and no
-structured data beside it.
+**T2 was run once** (2026-12-16, `evals/mcp/picture-trial.ts`): Claude Code 2.1.348, headless, with only
+Kinetic's server, model `claude-opus-5-5`. 12 calls in 13 turns took 48 s and cost $0.39 at list prices.
+Codes read right, of 12, by their height in a 1080 × 1920 frame, with the size of the letters in the
+picture:
+
+| Picture | Size | Tokens | 200 px | 80 px | 36 px |
+|---|---|---|---|---|---|
+| small grid | 962 × 616 | 770 | 12 (27.9 px) | 12 (11.2 px) | 5 (5.0 px) |
+| small line | 1088 × 191 | 273 | 12 (15.3 px) | 11 (6.1 px) | 0 (2.7 px) |
+| **middle grid** | 1382 × 864 | 1,550 | 12 (40.9 px) | 12 (16.3 px) | 12 (7.4 px) |
+| middle line | 1568 × 261 | 560 | 12 (22.6 px) | 12 (9.0 px) | 0 (4.1 px) |
+| large grid | 1652 × 2267 | 4,779 | 12 (74.7 px) | 12 (29.9 px) | 12 (13.4 px) |
+| large line | 2576 × 410 | 1,380 | 12 (38.1 px) | 12 (15.2 px) | 12 (6.9 px) |
+
+All 12 pictures arrived, and each scored the same alone and beside structured data. Of 432 codes 368 were
+right, 64 were marked as unreadable and none was wrong.
+
+- **Decision:** the middle grid (`STRIP` in `apps/desktop/src/main/frame-strip.ts`). It is the smallest
+  grid in which everything was read. The large line also was, for a little less, but not every Claude
+  model takes 2,576 pixels without making them smaller.
+- **In use:** letters of about 7 pixels in the picture were read, of 5 mostly not. With 16 frames of
+  1080 × 1920 that is text of about 40 pixels in the video, with 4 frames about 20. `look`'s note says so.
+- **The picture stays without structured data.** In this version of Claude Code it arrived beside them too,
+  so #54737 didn't show, but the rule asks for two clients and one was tested.
+- **Limits:** this is evidence for a first default, no promise for other models. One run, one model, one
+  client; bold sans-serif codes, white on one dark colour, in 12 portrait frames. It says nothing about
+  thin or pale text, busy pictures, motion or judging a layout. No broader comparison is planned (owner).
 
 ## 13. Guards
 
@@ -767,5 +790,5 @@ Checked 2026-12-15:
 - How long Claude Code in a terminal waits for an answer. The limits above are for the web and chat.
 - Whether a picture beside structured data reaches the model. Claude Code dropped it in
   [#54737](https://github.com/anthropics/claude-code/issues/54737), closed 2026-05-02. A bot had marked
-  it a duplicate, and I found no proof of a fix (T2).
+  it a duplicate, and I found no proof of a fix. T2 saw it arrive in 2.1.348; other clients are open.
 - Whether our own input checks work with every client. I read the SDK's source and ran nothing.

@@ -19,6 +19,7 @@ import {
   clipsAt,
   coveredBy,
   MAX_CELLS,
+  READABLE,
   STRIP,
   type StripLook,
   stripOf,
@@ -290,6 +291,9 @@ export async function lookAt(
     })),
     note: [
       `${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
+      scale < 1
+        ? `Text under about ${Math.ceil(READABLE / scale)} pixels high in the video is too small to read here: show fewer frames, or crop.`
+        : "",
       errors.length > 0
         ? "A clip that fails to draw is a red placeholder: see clip_errors."
         : frozen.length > 0
@@ -348,7 +352,7 @@ export const look = defineTool({
     "- Without arguments: frames spread evenly over the whole video.",
     '- Motion: a short range, each frame: {"from_frame":40,"to_frame":52,"every_frames":1}.',
     '- Cuts and keys: {"at":"changes"}, with a range for part of the video. It shows the frame before each, its own and the one after.',
-    '- Details: fewer frames, or `crop`. One frame alone is the largest: {"frames":[48]}. Small text and edges can\'t be judged in a small cell; `note` says how small the cells are.',
+    '- Details: fewer frames, or `crop`. One frame alone is the largest: {"frames":[48]}. `note` says which text is too small to read at this size.',
     "",
     "How to read the text with it:",
     "- `frames` are exactly the frames in the picture, in its order: left to right, then down. `next_from_frame` is where to go on when there are more.",
@@ -363,7 +367,7 @@ export const look = defineTool({
   input,
   output,
   hints: { readOnly: true, destructive: false },
-  // T2 decides whether the data comes beside the picture too
+  // T2: the picture also arrived beside data, but in one client only, and the rule asks for two
   picture: "alone",
   example: { from_frame: 0, to_frame: 30, every_frames: 2 },
   evals: ["look-at-a-jump"],

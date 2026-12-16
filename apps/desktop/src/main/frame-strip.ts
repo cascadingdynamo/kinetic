@@ -33,10 +33,11 @@ export interface StripLook {
       that aren't taller than wide). */
   layout: "grid" | "line";
 }
-/** The one place for both. Every Claude model takes this size as it is; a larger one is made smaller
-    for some, labels too. shortcut: chosen from the documentation, until trial T2 has been run
-    (evals/mcp/picture-trial.ts). */
+/** The one place for both. Every Claude model takes this size as it is. Trial T2 (the MCP design,
+    section 12): the smallest of six in which Claude Opus 5.5 read every code. */
 export const STRIP: StripLook = { edge: 1568, patches: 1568, layout: "grid" };
+/** Letters smaller than this in the picture, in pixels, can't be counted on: T2 read 7, mostly not 5. */
+export const READABLE = 7;
 /** The most frames in one picture. */
 export const MAX_CELLS = 16;
 

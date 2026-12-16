@@ -16,13 +16,8 @@
  *      apps/desktop/src/main/frame-strip.ts. If `trial_beside` reads as well as `trial_alone` in both
  *      clients, `look` may declare `picture: "with_data"`; if it reads nothing, it stays "alone".
  *
- * What it uses, worked out and not measured with a model: 12 pictures a client. One costs its width
- * times its height, each divided by 28 and rounded up, in tokens: 770 to 4,779 as a grid, 273 to 1,380
- * as a line, 18,600 for the 12. With about 33,000 for the client's own instructions, the request and
- * the text beside the pictures, all of it read again from the cache in about 13 turns, and 15,000 for
- * the answer and its thinking, that is about $0.70 a client at Claude Opus 5.5's API prices ($4 and $20
- * a million tokens in and out, 2026-11-03), so $0.50 to $1.50. On a subscription it counts against the
- * plan's limits.
+ * What it uses: 12 pictures, 18,600 tokens together. The run of 2026-12-16 in Claude Code with Claude
+ * Opus 5.5 cost $0.39 at list prices. On a subscription it counts against the plan's limits.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
