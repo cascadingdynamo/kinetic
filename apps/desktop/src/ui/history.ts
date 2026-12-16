@@ -8,8 +8,9 @@
  *
  * **Two tracks** (owner, 2026-12-03). Your changes and the extension actions you start are on the
  * `you` track (Ctrl+Z, Ctrl+Shift+Z); agents' changes and edits by other programs on `others`
- * (`history.undoOthers`, `history.redoOthers`). Undo runs an entry's undo calls on the document as
- * it is now, value by value, so the other track's later changes to other values stay; main writes
+ * (`history.undoOthers`, `history.redoOthers`); Undo Agent Change takes an agent's whole request
+ * back (`requestGroups`). Undo runs an entry's undo calls on the document as it is now, value by
+ * value, so the other track's later changes to other values stay; main writes
  * it byte for byte while project.json is still as that entry left it. When a later entry on the
  * other track touched one of the same values, Undo asks (`setConflictChooser`): undo both, the
  * later one first, as one write, or leave it. Redo runs the undo's own undo calls, so it never
@@ -171,6 +172,8 @@ export interface Entry {
   labelText?: string;
   /** An agent's own words for its change (a `kinetic apply` batch's label), shown as written. */
   title?: string;
+  /** The agent's request it belongs to (`kinetic apply --request`): `requestGroups`. */
+  request?: string;
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
       document from before back whole. */
   saved?: true;
@@ -912,6 +915,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
       inverse: c.inverse,
       by: c.by ?? "outside",
       ...(c.label ? { title: c.label } : {}),
+      ...(c.request ? { request: c.request } : {}),
       saved: true,
       track: "others",
       target: "project",
@@ -3082,9 +3086,44 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (target && target.entry === undefined && !target.kept) return;
     if (!(await saveUnsaved(mine, { say: true, ask: true })) || mine !== era) return;
-    const top = undoStack(track).at(-1);
-    if (top && (!target || top.id === target.entry)) await undoChosen(track, [top], mine);
+    // Undo Agent Change takes the newest request back whole, as `undoTo` its first step would
+    const chosen =
+      track === "others"
+        ? (requestGroups(undoStack(track)).at(-1)?.steps ?? [])
+        : undoStack(track).slice(-1);
+    const top = chosen.at(-1);
+    if (top && (!target || top.id === target.entry)) await undoChosen(track, chosen, mine);
   });
+}
+
+/** One agent request's entries on the History (#289): `steps` in write order. */
+export interface RequestGroup {
+  by: ChangeBy;
+  /** Absent: an entry without a request, a group of one. */
+  request?: string;
+  steps: Entry[];
+}
+
+/**
+ * The others track's entries of `entries` (in write order) as request groups: a maximal run of
+ * one agent's entries with the same request. Your own entries may sit between its steps; another
+ * agent's or another program's entry ends the run. The one rule the History, Undo and Redo read.
+ */
+export function requestGroups(entries: readonly Entry[]): RequestGroup[] {
+  const groups: RequestGroup[] = [];
+  for (const e of entries) {
+    if (e.track !== "others") continue;
+    const last = groups.at(-1);
+    if (e.request !== undefined && last?.request === e.request && last.by === e.by)
+      last.steps.push(e);
+    else
+      groups.push({
+        by: e.by,
+        ...(e.request !== undefined ? { request: e.request } : {}),
+        steps: [e],
+      });
+  }
+  return groups;
 }
 
 /** The entries `undoTo(entryId)` would take back of its own track (it and the track's later done

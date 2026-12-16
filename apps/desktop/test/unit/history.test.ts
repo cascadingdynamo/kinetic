@@ -17,6 +17,7 @@ import {
   seededContext,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { outsideChangeOf } from "../../src/main/project-write.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
 
 type History = typeof import("../../src/ui/history.js");
@@ -1915,4 +1916,122 @@ describe("History naming data stays bounded (fix 3: S1)", () => {
     expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(300_000);
     // 1,000 writes through the real history take seconds; a slow CI disk or Windows runner more
   }, 30_000);
+});
+
+describe("an agent's request is one group: Undo Agent Change takes it back whole (#289)", () => {
+  /** An agent's `kinetic apply` of `prefs` for `request`, told as main tells a noted save. */
+  function agentSave(prefsNow: Record<string, unknown>, by: `agent:${string}`, request?: string) {
+    const before = Buffer.from(file);
+    const doc = JSON.parse(file) as { prefs?: Record<string, unknown> };
+    doc.prefs = { ...doc.prefs, ...prefsNow };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    const c = outsideChangeOf(before, Buffer.from(file), true);
+    if (!c) throw new Error("no change");
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: c.inverse,
+      touched: c.touched,
+      exact: { before: `h${writes - 1}`, after: `h${writes}` },
+      by,
+      ...(request ? { request } : {}),
+    });
+  }
+  const undoWrites = () => metas.filter((m) => m.step === "undo").length;
+  // a whole document (main reads only those), with prefs, so each step touches its own key
+  async function seed() {
+    file = `${JSON.stringify({ ...DOC, assets: [] }, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    await h.applyOp(set("test.prefs.seed", 0), "you");
+  }
+
+  it("requestGroups: a run of one agent's request, yours between its steps, another's ends it", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    await h.applyOp(set("test.prefs.mine", 1), "you");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.c": 1 }, "agent:Other", "r1");
+    agentSave({ "test.prefs.d": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.e": 1 }, "agent:Claude");
+    agentSave({ "test.prefs.f": 1 }, "agent:Claude");
+    const groups = h.requestGroups(h.historyEntries());
+    expect(groups.map((g) => [g.by, g.request, g.steps.length])).toEqual([
+      ["agent:Claude", "r1", 2],
+      ["agent:Other", "r1", 1],
+      ["agent:Claude", "r1", 1],
+      ["agent:Claude", undefined, 1],
+      ["agent:Claude", undefined, 1],
+    ]);
+  });
+
+  it("three steps of one request: one Undo Agent Change undoes all three in one write", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    await h.undo("others");
+    expect(undoWrites()).toBe(1);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0 });
+    expect(h.canUndo("others")).toBe(false);
+  });
+
+  it("your edit between two steps on another value stays, unasked", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    await h.applyOp(set("test.prefs.mine", 1), "you");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(undoWrites()).toBe(1);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.mine": 1 });
+  });
+
+  it("your edit to a value step 1 wrote: Undo asks the existing question", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    await h.applyOp(set("test.prefs.a", 5), "you");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    const asked = vi.fn(async () => false);
+    h.setConflictChooser(asked);
+    await h.undo("others");
+    expect(asked).toHaveBeenCalledOnce();
+    expect(prefs()).toEqual({
+      "test.prefs.seed": 0,
+      "test.prefs.a": 5,
+      "test.prefs.b": 1,
+      "test.prefs.c": 1,
+    });
+  });
+
+  it("another agent's write between steps: only the newest group is undone, never the other's", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.o": 1 }, "agent:Other", "x");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude", "r1");
+    agentSave({ "test.prefs.c": 1 }, "agent:Claude", "r1");
+    await h.undo("others");
+    expect(undoWrites()).toBe(1);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.a": 1, "test.prefs.o": 1 });
+    expect(
+      h
+        .historyEntries()
+        .filter((e) => e.undoneSeq !== undefined)
+        .map((e) => e.by),
+    ).toEqual(["agent:Claude", "agent:Claude"]);
+  });
+
+  it("entries without a request undo one by one, as before", async () => {
+    await seed();
+    agentSave({ "test.prefs.a": 1 }, "agent:Claude");
+    agentSave({ "test.prefs.b": 1 }, "agent:Claude");
+    await h.undo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.a": 1 });
+    await h.undo("others");
+    expect(prefs()).toEqual({ "test.prefs.seed": 0 });
+    expect(undoWrites()).toBe(2);
+  });
 });
