@@ -129,12 +129,12 @@ GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app 
 1. **Build** (`scripts/package/build-mac.sh`), on an Apple silicon Mac: it checks out the release's tag and builds the disk image with exactly that version.
 2. **Smoke test** (`scripts/package/smoke-mac.sh`), on the same Mac: it copies the app out of the disk image, checks its version, signature, licence files and Example template, starts it, opens Settings and renders a project, as on Linux.
 3. **Upload** (`scripts/package/upload-mac.sh`), only if that passed: it adds the one file to the published release. It can't replace any other file, only an earlier Mac file of the same version.
-4. **Report:** if a release ends up without its Mac file, the workflow opens an issue that names the release and the run. If the release couldn't even start this workflow, its own run shows a warning.
+4. **Report:** if the Mac file isn't added, the workflow opens an issue, "Mac build failed for" and the release's tag, which links the run and is assigned to the repo's owner. A failed rerun opens one too, even if an earlier Mac file is still there. If the release couldn't even start this workflow, its own run shows a warning.
 
 **Add the Mac file again:** if a release has no Mac file, start this workflow by hand. Running the whole **Release** workflow again doesn't help: it sees that the version is already out and stops. Open the **Actions** tab, pick **Release Mac app**, click **Run workflow**, keep the branch `main` and type the release's tag, such as `v1.2.3`. Or run `gh workflow run release-mac.yml -f tag=v1.2.3`. Then close the issue.
 
 - The build and smoke test scripts come from the release's tag. So this works only for releases whose tag contains `scripts/package/build-mac.sh`, and a bug in those scripts can't be fixed for a release that is already out; the next release gets the fix.
-- If the build says the version doesn't fit, look for a version tag without a published release before this one. It makes the version come out wrong: delete it, then start the build again.
+- If the build says the version doesn't fit or there is nothing to release, look for a version tag without a published release, on an older commit or on the release's own commit. It makes the version come out wrong: delete it, then start the build again.
 
 **Dry run:** the same with the tag left empty. It builds a numbered build from the branch you pick, smoke-tests it and keeps it for 3 days as a download named `kinetic-mac`. It never touches a release.
 

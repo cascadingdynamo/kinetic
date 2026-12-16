@@ -16,6 +16,7 @@ interface Step {
   name?: string;
   run?: string;
   uses?: string;
+  shell?: string;
   with?: Record<string, unknown>;
   env?: Record<string, string>;
   if?: string;
@@ -120,6 +121,7 @@ describe("release-mac.yml", () => {
     // The smoke step runs exactly this, always, and its failure stops the job.
     const smoke = build.steps[at("smoke-mac.sh")];
     expect(smoke?.run).toBe("bash scripts/package/smoke-mac.sh apps/desktop/release/out");
+    expect(smoke?.shell).toBeUndefined();
     for (const s of [build, ...build.steps]) {
       expect(s.if).toBeUndefined();
       expect(s["continue-on-error"]).toBeUndefined();
@@ -170,6 +172,7 @@ describe("release-mac.yml", () => {
       expect(missing.if).toBe("always() && inputs.tag != '' && needs.upload.result != 'success'");
       expect(missing["runs-on"]).toBe("ubuntu-latest");
       expect(missing.permissions).toEqual({ issues: "write" });
+      expect(missing.steps[0]?.env?.OWNER).toBe(expr("github.repository_owner"));
     });
 
     const report = (tag: string, open: string[], list = 0) =>
@@ -179,16 +182,17 @@ describe("release-mac.yml", () => {
   if [ "$2" = list ]; then printf '%s\\n' ${open.map((t) => `'${t}'`).join(" ")}; return ${list}; fi
   echo "gh $*"
 }`,
-        { TAG: tag, RUN_URL: "https://github.com/o/r/actions/runs/7" },
+        { TAG: tag, OWNER: "the-owner", RUN_URL: "https://github.com/o/r/actions/runs/7" },
       );
-    const title = "No Mac file on release v1.2.3";
+    const title = "Mac build failed for v1.2.3";
 
     it("opens an issue naming the tag, the run and how to start it again", () => {
       // another release's issue, even one whose tag starts the same, is not this one
-      const r = report("v1.2.3", ["No Mac file on release v1.2.30", "Other"]);
+      const r = report("v1.2.3", ["Mac build failed for v1.2.30", "Other"]);
       expect(r.stderr).toBe("");
       expect(r.status).toBe(0);
-      expect(r.stdout).toContain(`gh issue create --title ${title} --body`);
+      // assigned, or GitHub tells nobody about it
+      expect(r.stdout).toContain(`gh issue create --title ${title} --assignee the-owner --body`);
       expect(r.stdout).toContain("https://github.com/o/r/actions/runs/7");
       expect(r.stdout).toContain("gh workflow run release-mac.yml -f tag=v1.2.3");
     });

@@ -72,8 +72,9 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: bash scripts/package/upload-mac.sh "$TAG" "$RUNNER_TEMP/pkg"
 
-  # A run that fails or is dropped tells nobody, so a release left without its Mac file gets an
-  # issue. always(): the job must run after a failed, dropped or skipped one.
+  # A run that fails or is dropped tells nobody, so it gets an issue, assigned to the owner or
+  # GitHub would tell nobody about that either. always(): the job must run after a failed,
+  # dropped or skipped one.
   report-missing:
     needs: [build, upload]
     if: always() && inputs.tag != '' && needs.upload.result != 'success'
@@ -87,16 +88,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
-          TITLE="No Mac file on release $TAG"
+          TITLE="Mac build failed for $TAG"
           OPEN="$(gh issue list --state open --limit 1000 --json title --jq '.[].title')"
           if grep -Fxq -- "$TITLE" <<<"$OPEN"; then
             echo "An issue for $TAG is already open."
             exit 0
           fi
-          gh issue create --title "$TITLE" --body "The Mac build for $TAG did not add its file: $RUN_URL
+          gh issue create --title "$TITLE" --assignee "$OWNER" --body "The Mac build for $TAG did not add its file: $RUN_URL
 
           Start it again: \`gh workflow run release-mac.yml -f tag=$TAG\`, or Actions > Release Mac app > Run workflow. Close this once the release has its Mac file."

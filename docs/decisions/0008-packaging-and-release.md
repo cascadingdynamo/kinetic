@@ -57,4 +57,4 @@ Until now a release was only a tag and a changelog; using Kinetic meant cloning 
 
 **Rejected.** *Triggering on `workflow_run` of Release:* it carries no version, and a Release run can end without releasing, so the workflow would have to guess which release it belongs to. *Triggering on `release: published`:* GitHub starts no workflow for a release published with the workflow's own token. `workflow_dispatch` is GitHub's stated exception to that rule.
 
-**Limits.** Release immutability has to stay off: a published release could not get the file. GitHub starts a workflow by hand only once it is on `main`, so the first dry run is possible only after merging.
+**Limits.** Release immutability has to stay off: a published release could not get the file. If `start-mac` itself fails, there is only a warning on the release run, no issue. GitHub starts a workflow by hand only once it is on `main`, so the first dry run is possible only after merging.
