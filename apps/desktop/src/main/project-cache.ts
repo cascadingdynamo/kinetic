@@ -10,6 +10,7 @@
  * goes to a new file renamed over the name (a link there is replaced, never followed).
  */
 import { join } from "node:path";
+import { isWaveformCache, MAX_PEAK_BYTES } from "../shared/waveform-cache.js";
 import { type FileIo, writeTextAtomic } from "./atomic-file.js";
 import { ioOf } from "./keyed-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
@@ -36,9 +37,23 @@ export async function readCache(
   const local = join(projectDir, LOCAL_DIR);
   const folder = join(local, CACHE_DIR);
   if ((await kindOf(io, local)) !== "dir" || (await kindOf(io, folder)) !== "dir") return null;
-  if ((await kindOf(io, join(folder, file))) !== "file") return null;
+  const path = join(folder, file);
+  const fs = ioOf(io);
+  if (isWaveformCache(file)) {
+    try {
+      const st = await fs.lstat(path);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_PEAK_BYTES) return null;
+      // The file may have grown or been replaced. Bound the read itself, and
+      // check what the injected reader handed back before copying it for IPC.
+      const bytes = await fs.readFile(path, MAX_PEAK_BYTES);
+      return bytes.length > MAX_PEAK_BYTES ? null : new Uint8Array(bytes);
+    } catch {
+      return null;
+    }
+  }
+  if ((await kindOf(io, path)) !== "file") return null;
   try {
-    return new Uint8Array(await ioOf(io).readFile(join(folder, file)));
+    return new Uint8Array(await fs.readFile(path));
   } catch {
     return null; // gone meanwhile
   }

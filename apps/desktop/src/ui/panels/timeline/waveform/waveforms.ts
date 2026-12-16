@@ -5,6 +5,7 @@
  */
 import { ALL_FORMATS, BufferSource, HLS, Input } from "mediabunny";
 import type { WaveformKey } from "../../../../shared/bridge.js";
+import { MAX_WAVEFORM_SECONDS, waveformCacheName } from "../../../../shared/waveform-cache.js";
 import { MAX_WAVEFORM_MB, MAX_WAVEFORM_MINUTES } from "../../../../shared/waveform-limits.js";
 import { appendOutput } from "../../../output/log.js";
 import { foldPeaks, type Peaks, readPeaksFile, writePeaksFile } from "./peaks.js";
@@ -61,7 +62,6 @@ const pageIo: WaveIo = {
   write: (name, bytes, session) => window.kinetic.project.cacheWrite(name, bytes, session),
 };
 const FLAT: Waveform = { kind: "flat" };
-const MAX_SECONDS = MAX_WAVEFORM_MINUTES * 60;
 const TOO_LONG = `the recording is over ${MAX_WAVEFORM_MINUTES} minutes`;
 let io: WaveIo = pageIo;
 const listeners = new Set<() => void>();
@@ -111,7 +111,7 @@ async function draw(
     return key.reason === "size"
       ? `the file is over ${MAX_WAVEFORM_MB} MB`
       : "the file could not be read";
-  const name = `waveform-${key.hash}.bin`;
+  const name = waveformCacheName(key.hash);
   const cached = await world.read(name, session).catch(() => null);
   if (!current()) return FLAT;
   const peaks = cached ? readPeaksFile(cached) : null;
@@ -122,10 +122,11 @@ async function draw(
   const duration = await world.duration(bytes);
   if (!current()) return FLAT;
   if (!Number.isFinite(duration) || duration < 0) return "the length could not be read";
-  if (duration > MAX_SECONDS) return TOO_LONG;
+  if (duration > MAX_WAVEFORM_SECONDS) return TOO_LONG;
   const decoded = await world.decode(bytes);
   if (!current()) return FLAT;
-  if (decoded.channels.some((c) => c.length > MAX_SECONDS * decoded.sampleRate)) return TOO_LONG;
+  if (decoded.channels.some((c) => c.length > MAX_WAVEFORM_SECONDS * decoded.sampleRate))
+    return TOO_LONG;
   const folded = await foldPeaks(decoded.channels, decoded.sampleRate);
   if (current()) await world.write(name, writePeaksFile(folded), session).catch(() => {});
   return { kind: "ready", peaks: folded };
