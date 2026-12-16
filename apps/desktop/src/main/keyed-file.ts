@@ -857,18 +857,14 @@ export class KeyedFile {
           : this.content.rest,
       };
     }
-    if (next !== read) {
-      try {
-        await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
-      } catch {
-        return false;
-      }
-    }
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
+    const save = () => writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
+    if (next !== read && !(await lock.join(save))) return false;
+    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.fromBackup = false;
     this.gone = false;
     this.content = next;
+    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     if (stale) this.onLateNotice?.(stale);
     this.reloaded();
     return true;

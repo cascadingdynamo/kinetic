@@ -261,16 +261,12 @@ export class StateStore {
       await lock.keepCorrupt(bytes);
       raw = lock.written ? { ...this.raw(), [APPLIED_FIELD]: lock.record.id } : this.raw();
     }
-    if (raw !== read) {
-      try {
-        await writeJsonAtomic(this.dir, NAME, raw, this.io);
-      } catch {
-        return false;
-      }
-    }
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
+    const save = () => writeJsonAtomic(this.dir, NAME, raw, this.io);
+    if (raw !== read && !(await lock.join(save))) return false;
+    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.adopt(raw);
+    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     if (stale) this.onLateNotice?.(stale);
     return true;
   }
