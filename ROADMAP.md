@@ -31,6 +31,7 @@ Milestones in bold; the other releases are smaller work.
 | v0.7.4 | The Safe Zones chooser shows your sets on its first open: the launch's read of the library is no longer thrown away by the chooser's own read, and the first open waits up to 1.5 s for the first result (button busy) instead of opening with the built-ins alone. Under the hood (#26): `whenSettled()` for integration tests, and an integration run holds its build so another job can't rebuild it mid-run. |
 | v0.7.5 | Under the hood (#26): a test quit waits for all of the app's processes before its profile is removed (Windows EPERM), the Safe Zones chooser tests don't race the first open's 1.5 s wait, and the Windows CI job runs when the integration harness changes. |
 | v0.8.0 | Settings and strings: one settings registry (user, machine, project and project-local scopes; the v1 file migrated once, its original kept) behind a fixed-size Settings dialog with App and Project tabs, search, reset with Undo, import and export, and the extension door (kineticApi 0.4.0); project prefs as the first undoable operation (Ctrl+Z, Ctrl+Shift+Z); every word of the window in one strings file with the approved copy guide, its lint and language files; the Kinetic menu (#21, #22). |
+| v0.31.0 (#388) | macOS: develop, test and package Kinetic on a Mac (a local, ad-hoc signed `.app`; no release asset yet), the macOS menu, ⌘ ⌥ ⇧ key names, Cmd for Ctrl, and a macOS CI workflow with the integration tests |
 
 ### M3 Editing
 
