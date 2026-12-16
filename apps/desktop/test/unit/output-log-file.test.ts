@@ -174,8 +174,12 @@ describe("retention from the settings (kinetic.output.runsKept, runSizeMb)", () 
     const limits = outputLimits(await settingsWith({ "kinetic.output.runSizeMb": 1 }));
     expect(limits.maxBytes).toBe(1024 * 1024);
     const run = startOutputRun(temp(), new Date(), 1, limits);
+    // the largest entries the app lets through for most of it: each append waits for the disk
+    const large = { text: "x".repeat(OUTPUT_TEXT_MAX), detail: "x".repeat(OUTPUT_DETAIL_MAX) };
+    for (let i = 1; i <= 50; i++) run.append({ ...entry(i), ...large });
+    expect(statSync(run.path).size).toBeLessThan(1024 * 1024 - 2 * 1100);
     const text = "x".repeat(1000);
-    for (let i = 1; i <= 1200; i++) run.append(entry(i, text));
+    for (let i = 51; i <= 100; i++) run.append(entry(i, text));
     const size = statSync(run.path).size;
     expect(size).toBeLessThanOrEqual(1024 * 1024);
     expect(size).toBeGreaterThan(1024 * 1024 - 2 * 1100);

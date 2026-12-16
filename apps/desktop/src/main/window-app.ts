@@ -59,6 +59,7 @@ import {
 import { handleSessionEnd } from "./session-end.js";
 import { SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
+import { watchSettings } from "./settings-watch.js";
 import {
   installSmokeHook,
   readyWhenShellMounts,
@@ -149,8 +150,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // so nothing this app starts (an editor, a CLI run) inherits it.
   const launchEnv = { ...process.env };
   delete process.env.KINETIC_RESTART_BY_PARENT;
-  const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
-  const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
+  const diagnostics = startApp({
+    proc: "app",
+    ...(o.userDataDir ? { userDataDir: o.userDataDir } : {}),
+  });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
     // Another instance owns the window; it gets our folder through its second-instance event.
     await diagnostics.flush();
@@ -241,10 +244,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }
   markRunning(userData);
+  const stopWatch = watchSettings(userData, () => void settings.refresh());
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
     // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
+    stopWatch();
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).

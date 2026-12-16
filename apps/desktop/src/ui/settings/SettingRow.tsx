@@ -38,9 +38,9 @@ import { useIsCut } from "../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { SettingControl } from "./controls.js";
 import { resetWithUndo } from "./feedback.js";
-import { isChanged } from "./registry.js";
+import { canReset } from "./registry.js";
 import { fromExtension, keyText, valueText } from "./text.js";
-import { useSetting } from "./use-setting.js";
+import { useBad, useSetting } from "./use-setting.js";
 import { inSettings } from "./window-key.js";
 import "./settings.css";
 
@@ -145,7 +145,8 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   // The label is cut: its tip is the whole label.
   const [cut, setCut] = useState(false);
   useSetting(def.id); // re-render when the value changes
-  const changed = isChanged(def.id);
+  useBad(def.id);
+  const resettable = canReset(def.id);
   const title = keyText(def.title);
   const description = def.description ? keyText(def.description) : "";
   const defaultText = valueText(def, def.default);
@@ -211,7 +212,7 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
       </span>
       {/* reserved while the row can be reset at all, so its button coming and going moves nothing */}
       <span className="k-settings-reset" data-used={hasRowReset(def) || undefined}>
-        {changed && hasRowReset(def) && (
+        {resettable && hasRowReset(def) && (
           <ResetButton
             label={t("settings.row.reset", { value: defaultText })}
             onReset={reset}

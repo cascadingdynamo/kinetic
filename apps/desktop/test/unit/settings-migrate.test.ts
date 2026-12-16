@@ -17,8 +17,14 @@ import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
+import { chooseAgain } from "../../src/shared/agent-access.js";
 import { MAX_RECENT } from "../../src/shared/recent-projects.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
+
+/** After a repair of settings.json the user must choose again what agents may do (#103):
+    agent-access-repair.test.ts. */
+const CHOOSE = { key: "settings.notice.agentsChoose" };
+const UNSET = chooseAgain({});
 
 /** SettingsStores.load, then its backup writes (a load doesn't wait for them), so a test that
     lists the folder sees them. */
@@ -313,8 +319,8 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
   it("a v1 file with corrupt JSON keeps today's behaviour: .corrupt copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await loadSettled(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
-    expect(r.user.values()).toEqual({});
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" }), CHOOSE]);
+    expect(r.user.values()).toEqual(UNSET);
     expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
     expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
   });
@@ -476,12 +482,15 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     rmSync(join(dir, "settings.json.backup"));
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const reset = await loadSettled(dir);
-    expect(reset.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
-    expect(reset.user.values()).toEqual({});
+    expect(reset.notices).toEqual([
+      expect.objectContaining({ key: "settings.notice.reset" }),
+      CHOOSE,
+    ]);
+    expect(reset.user.values()).toEqual(UNSET);
     // a session that writes no user setting, then a restart
     const next = await loadSettled(dir);
-    expect(next.notices).toEqual([]);
-    expect(next.user.values()).toEqual({});
+    expect(next.notices).toEqual([CHOOSE]);
+    expect(next.user.values()).toEqual(UNSET);
   });
 
   it("retires the set-aside a re-upgrade used, and never overwrites a retired one", async () => {
@@ -695,7 +704,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await loadSettled(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" }), CHOOSE]);
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
     // the next start finds a fresh settings.json and moves it
     const again = await loadSettled(dir);

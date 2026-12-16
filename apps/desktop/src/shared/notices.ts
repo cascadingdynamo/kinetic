@@ -22,6 +22,7 @@ export type Notice =
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
   | { key: "settings.notice.badValues"; count: number }
+  | { key: "settings.notice.agentsChoose" }
   | { key: "settings.notice.saveFailed" }
   | { key: "app.notice.restarted" }
   // the open project's .kinetic/prefs.json (main/project-local.ts), left as it is
@@ -60,6 +61,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.notUpdated");
     case "settings.notice.badValues":
       return t("settings.notice.badValues", { count: n.count });
+    case "settings.notice.agentsChoose":
+      return t("settings.notice.agentsChoose");
     case "settings.notice.saveFailed":
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":

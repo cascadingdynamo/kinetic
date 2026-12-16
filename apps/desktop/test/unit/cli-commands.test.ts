@@ -82,6 +82,25 @@ describe("parseArgs", () => {
     });
   });
 
+  it("checks the settings action and what it needs", () => {
+    const parsed = (...args: string[]) => {
+      const r = parseArgs(["settings", ...args]);
+      return r.ok ? r.positionals : r.message;
+    };
+    expect(parsed("list")).toEqual({ action: "list" });
+    expect(parsed("set", "a.b.c", "-5", "--project", "x", "--as", "me")).toEqual({
+      action: "set",
+      id: "a.b.c",
+      value: "-5",
+    });
+    expect(parsed("get")).toBe("settings: get needs a setting <id>");
+    expect(parsed("set", "a.b.c")).toBe("settings: set needs a <value>");
+    expect(parsed("list", "a.b.c")).toBe("settings: unexpected argument a.b.c");
+    expect(parsed("reset", "a.b.c", "1")).toBe("settings: unexpected argument 1");
+    expect(parsed("wipe")).toBe("settings: <action> must be one of list, get, set, reset");
+    expect(parsed("set", "a.b.c", "1", "--force")).toBe("settings: unknown option --force");
+  });
+
   it("keeps the --json flag visible on errors so the error can be printed as JSON", () => {
     expect(parseArgs(["frobnicate", "--json"])).toMatchObject({ ok: false, json: true });
   });

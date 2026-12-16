@@ -10,7 +10,9 @@ The CLI and the desktop app run inside Electron and use the Kinetic user-data fo
 
 Code that runs in plain Node (no Electron, e.g. tools and unit tests) uses `$XDG_STATE_HOME/kinetic/diagnostics` (usually `~/.local/state/kinetic/diagnostics`) on Linux, `~/Library/Application Support/kinetic/diagnostics` on macOS and `%LOCALAPPDATA%\kinetic\diagnostics` on Windows.
 
-Set `KINETIC_DIAGNOSTICS_DIR` to use a different folder (tests do this). `npm run cli -- diagnostics path` prints the folder in use.
+Set `KINETIC_USER_DATA` to run the app or a command on another profile: that folder then holds its settings, its state and, in `diagnostics`, its logs and crash reports, the CLI's too. A relative path is taken from where you are (under `npm run cli`, from where you ran npm). When the folder can't be used a command stops with a usage error (exit 2).
+
+Set `KINETIC_DIAGNOSTICS_DIR` to use a different folder for the logs and reports alone; it wins over the profile's (tests do this). `npm run cli -- diagnostics path` prints the folder in use.
 
 Inside it: the logs folder has one file per run (JSON lines, newest 20 kept) and the crashes folder has one folder per crash.
 

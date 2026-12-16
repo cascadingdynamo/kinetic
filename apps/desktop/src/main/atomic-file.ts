@@ -6,7 +6,15 @@
  * what the files hold.
  */
 import { randomBytes } from "node:crypto";
-import { constants, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  constants,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
@@ -647,6 +655,16 @@ const REAL_SYNC_IO: SyncIo = {
   // blocks this thread only: nothing else may run while the session ends
   sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 };
+
+/** The bytes of `path` now, for a synchronous write onto them (`writeJsonSync`); undefined when
+    there are none or they can't be read. */
+export function readSync(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Shorter than `RENAME_RETRY_MS`: Windows gives a session-end listener only so long. */
 const SYNC_RETRY_MS = [20, 50, 100];

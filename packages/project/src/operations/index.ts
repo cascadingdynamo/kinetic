@@ -30,6 +30,7 @@ export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
   asRefusal,
+  closest,
   isRefusal,
   MAX_REFUSAL_LENGTH,
   notFound,

@@ -89,6 +89,7 @@ export {
   applyOperation,
   applyOperationToText,
   asRefusal,
+  closest,
   createOperationContext,
   exampleProject,
   type FieldSchema,
