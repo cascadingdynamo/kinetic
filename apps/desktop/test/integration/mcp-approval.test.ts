@@ -39,7 +39,8 @@ describe("an older client", () => {
     ["2025-11-25", { elicitation: { form: {} } }],
   ])("of %s gets the form, and Allow Once edits once", async (version, capabilities) => {
     const server = await serve(capabilities, version);
-    const edit = server.call("edit", { size: 222 });
+    const id = await server.look();
+    const edit = server.resize(id, 222);
     const asked = await form(server);
     expect(asked.params).toMatchObject(FORM);
     expect(place.size()).toBe(300);
@@ -48,7 +49,7 @@ describe("an older client", () => {
     expect(done.result, textOf(done)).toMatchObject({ structuredContent: { applied: 1 } });
     expect(place.size()).toBe(222);
 
-    const next = server.call("edit", { size: 333 });
+    const next = server.resize(id, 333);
     server.send({ id: (await form(server, 1)).id, result: choose("Don't Allow") });
     expect(textOf(await next)).toContain("approval.declined");
     expect(place.size()).toBe(222);
@@ -59,7 +60,7 @@ describe("an older client", () => {
     "that can show no form (%j) is refused agentAccess.ask",
     async (capabilities) => {
       const server = await serve(capabilities, "2025-11-25");
-      expect(textOf(await server.call("edit", { size: 222 }))).toContain("agentAccess.ask");
+      expect(textOf(await server.resize(await server.look(), 222))).toContain("agentAccess.ask");
       expect(server.lines().filter((m) => m.method)).toEqual([]);
       expect(place.size()).toBe(300);
     },
@@ -67,7 +68,7 @@ describe("an older client", () => {
 
   it("that fails to show it has changed nothing, and the server goes on", async () => {
     const server = await serve({ elicitation: {} });
-    const edit = server.call("edit", { size: 222 });
+    const edit = server.resize(await server.look(), 222);
     const asked = await form(server);
     server.send({ id: asked.id, error: { code: -32603, message: "no window" } });
     expect((await edit).result).toMatchObject({ isError: true });
@@ -75,9 +76,27 @@ describe("an older client", () => {
     expect((await server.call("echo", { text: "a" })).result?.isError).toBeUndefined();
   });
 
+  it("gets other edits' forms, and their answers are written, while one stays unanswered", async () => {
+    const server = await serve({ elicitation: {} });
+    const id = await server.look();
+    const first = server.resize(id, 111);
+    const open = await form(server);
+    for (const [n, size] of [222, 333].entries()) {
+      const next = server.resize(id, size);
+      server.send({ id: (await form(server, n + 1)).id, result: choose("Allow Once") });
+      expect((await next).result?.isError).toBeUndefined();
+      expect(place.size()).toBe(size);
+    }
+    // for a project that is no longer so: asked again, and the next no ends it
+    server.send({ id: open.id, result: choose("Allow Once") });
+    server.send({ id: (await form(server, 3)).id, result: choose("Don't Allow") });
+    expect(textOf(await first)).toContain("approval.declined");
+    expect(place.size()).toBe(333);
+  });
+
   it("that goes away with the question open has changed nothing", async () => {
     const server = await serve({ elicitation: {} });
-    server.call("edit", { size: 222 }).catch(() => {});
+    server.resize(await server.look(), 222).catch(() => {});
     await form(server);
     expect(await server.end()).toBe(0);
     expect(place.size()).toBe(300);
@@ -101,29 +120,42 @@ describe("a newer client", () => {
     requestState: asked.result?.requestState as string,
     inputResponses: { approval: choose(choice) },
   });
+  const args = async (server: Peer) => {
+    const found = await call(server, "find", { response_format: "detailed" });
+    const { read_id } = (found.result?.structuredContent ?? {}) as { read_id: string };
+    return (value: number) => ({
+      read_id,
+      request_id: "r1",
+      calls: [{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value } }],
+    });
+  };
   const ASKS = { resultType: "input_required" };
 
-  it("gets the form as the call's answer; the same yes sent again asks again", async () => {
+  it("gets the form as the call's answer; the same yes sent again writes nothing", async () => {
     const file = join(place.project, "project.json");
     const was = readFileSync(file);
     const server = await place.serve();
-    const asked = await call(server, "edit", { size: 222 });
+    let to = await args(server);
+    const asked = await call(server, "edit", to(222));
     expect(asked.result).toMatchObject({
       ...ASKS,
       inputRequests: { approval: { method: "elicitation/create", params: FORM } },
     });
     expect(place.size()).toBe(300);
     const reply = answered(asked);
-    const done = await call(server, "edit", { size: 222 }, reply);
+    const done = await call(server, "edit", to(222), reply);
     expect(done.result, textOf(done)).toMatchObject({ structuredContent: { applied: 1 } });
     expect(place.size()).toBe(222);
-    // the very project that was asked about: only the yes being used stops it
+    // the user takes it back: that yes writes nothing over it, and needs another look first
     writeFileSync(file, was);
-    expect((await call(server, "edit", { size: 222 }, reply)).result).toMatchObject(ASKS);
+    const again = await call(server, "edit", to(222), reply);
+    expect(textOf(again)).toContain("conflict.changedSince");
+    to = await args(server);
+    expect((await call(server, "edit", to(222), reply)).result).toMatchObject(ASKS);
     const bent = { ...reply, requestState: `${reply.requestState}x` };
-    expect((await call(server, "edit", { size: 222 }, bent)).result).toMatchObject(ASKS);
-    const no = answered(await call(server, "edit", { size: 333 }), "Don't Allow");
-    expect(textOf(await call(server, "edit", { size: 333 }, no))).toContain("approval.declined");
+    expect((await call(server, "edit", to(222), bent)).result).toMatchObject(ASKS);
+    const no = answered(await call(server, "edit", to(333)), "Don't Allow");
+    expect(textOf(await call(server, "edit", to(333), no))).toContain("approval.declined");
     expect(place.size()).toBe(300);
   });
 

@@ -1,13 +1,13 @@
 /**
- * Ask First over MCP: the form, and that one Allow Once does one exact action once. The tools are
- * the test's own over the real powers (powers.ts); a form is answered by calling again with the
+ * Ask First over MCP: the form, and that one Allow Once does one exact action once. `edit` is the
+ * real one, the export tool the test's own over the real power (powers.ts); a form is answered by calling again with the
  * state it came with, as a client does. Over a real process: integration/mcp-approval.test.ts.
  */
 import { cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createOperationContext, type OperationCall, type Refusal } from "@kinetic/project";
+import { isRefusal, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -18,10 +18,13 @@ import {
   quotePath,
   type Reply,
 } from "../../src/main/mcp/approval.js";
+import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
-import { defineTool } from "../../src/main/mcp/tool.js";
-import { keepRevision } from "../../src/main/revisions.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
+import { type Asked, defineTool, type Tool } from "../../src/main/mcp/tool.js";
+import { edit } from "../../src/main/mcp/tools/edit.js";
+import { findPage } from "../../src/main/mcp/tools/find.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -31,6 +34,10 @@ const COUNTS = /clip/;
 let project: string;
 let values: Record<string, unknown>;
 let approvals: Approvals;
+let seen: SeenProjects;
+/** The newest read id of an agent that has seen all of the project. */
+let readId: string | undefined;
+let server: ReturnType<typeof serving>;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
 
 beforeEach(() => {
@@ -38,6 +45,9 @@ beforeEach(() => {
   cpSync(OK, project, { recursive: true });
   values = { "kinetic.agents.editing": "ask", "kinetic.agents.exporting": "ask" };
   approvals = new Approvals();
+  seen = new SeenProjects();
+  readId = undefined;
+  server = serving([project]);
   exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
 afterEach(() => {
@@ -53,26 +63,6 @@ const common = {
   hints: { readOnly: false, destructive: true },
   evals: ["none"],
 } as const;
-const edit = defineTool({
-  ...common,
-  name: "edit",
-  access: "editing",
-  input: z.strictObject({
-    calls: z.array(z.unknown()).describe("The calls."),
-    dry_run: z.boolean().optional().describe("Only look."),
-    base: z.string().optional().describe("The revision read."),
-  }),
-  output: z.strictObject({ applied: z.int() }),
-  example: { calls: [] },
-  run: async ({ calls, dry_run, base }, { can }) => {
-    const r = await can.editing?.(project, calls as OperationCall[], createOperationContext(null), {
-      ...(dry_run ? { dryRun: true } : {}),
-      ...(base ? { base } : {}),
-    });
-    if (!r) throw new Error("no power");
-    return r.ok ? { applied: r.result.applied } : r.refusal;
-  },
-});
 const out = z.string().describe("The file.");
 const exporting = defineTool({
   ...common,
@@ -89,22 +79,38 @@ const exporting = defineTool({
     return second && "code" in second ? second : {};
   },
 });
-type Either = typeof edit;
+
+const renderer = () => Promise.reject(new Error("none here"));
+const look = async () => {
+  const reads = (dir: string) => seen.of(dir);
+  const context = { project: async () => project, reads, renderer };
+  const r = await findPage({ response_format: "detailed" }, context);
+  if (isRefusal(r)) throw new Error(r.message);
+  readId = r.answer.read_id;
+};
+/** The powers of one server. */
+const serving = (projects: string[]) => powersOf(projects, async () => ({ exportMp4 }), seen);
+const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client", asked);
 
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });
 const context = (reply?: Reply, o: Partial<CallContext> = {}): CallContext => ({
   project: async () => project,
   agent: "agent:Test Client",
   signal: new AbortController().signal,
-  renderer: () => Promise.reject(new Error("none here")),
+  reads: (dir) => seen.of(dir),
+  renderer,
   gate,
-  powers: (asked) => powersOf([project], async () => ({ exportMp4 }))("agent:Test Client", asked),
+  powers: (asked) => powersFor(asked),
   report: () => {},
   form: { approvals, ...(reply ? { reply } : {}) },
   ...o,
 });
-const call = (tool: Either, input: unknown, reply?: Reply, o?: Partial<CallContext>) =>
-  runTool(tool, input, context(reply, o));
+/** An agent calls it; an edit of one that has looked first. */
+const call = async (tool: Tool, input: object, reply?: Reply, o?: Partial<CallContext>) => {
+  if (tool === edit) readId ?? (await look());
+  const ids = tool === edit ? { read_id: readId, request_id: "r1" } : {};
+  return runTool(tool, { ...ids, ...input }, context(reply, o));
+};
 const text = (a: ToolAnswer) => a.content.map((c) => c.text).join("\n");
 /** The form a call answered with, or the test fails. */
 const form = (a: ToolAnswer) => {
@@ -284,9 +290,7 @@ describe("under the write lock", () => {
             return asking.allowed(action);
           },
         };
-        return powersOf([project], async () => ({ exportMp4 }))("agent:Test Client", often).editing(
-          ...given,
-        );
+        return powersFor(often).editing(...given);
       },
     });
     const answer = await call(edit, wide(), yes(asked), { powers });
@@ -328,7 +332,7 @@ describe("what is asked", () => {
     const before = readFileSync(join(project, "project.json"));
     const answer = await call(edit, wide(1080));
     expect(answer.asks).toBeUndefined();
-    expect(answer.structuredContent, text(answer)).toEqual({ applied: 1 });
+    expect(answer.structuredContent, text(answer)).toMatchObject({ applied: 1 });
     expect(readFileSync(join(project, "project.json"))).toEqual(before);
   });
 
@@ -341,13 +345,14 @@ describe("what is asked", () => {
         from: i * 30,
       }));
     });
-    const calls: unknown[] = Array.from({ length: 300 }, (_, i) => ({
+    // 297 values, more than a list of them holds
+    const calls: unknown[] = Array.from({ length: 99 }, (_, i) => ({
       type: "setClipMeta",
-      payload: { clip: `c${i}`, name: `Clip ${i}` },
+      payload: { clip: `c${i}`, name: `Clip ${i}`, label: "red", enabled: false },
     }));
     const asked = await call(edit, { calls: [...calls, ...wide().calls] });
     expect(form(asked).question.text).toContain(
-      "wants to change 300 clips and change video settings in",
+      "wants to change 99 clips and change video settings in",
     );
   });
 
@@ -359,7 +364,7 @@ describe("what is asked", () => {
       doc.tracks[0].clips.push({ ...c1, id: "c2", from: 100, transform: {} });
       doc.settings.durationFrames = 300;
     });
-    const base = await keepRevision(project, readFileSync(join(project, "project.json")));
+    await look();
     await save((doc) => {
       const [c1] = doc.tracks[0].clips;
       c1.from = 10;
@@ -373,11 +378,11 @@ describe("what is asked", () => {
         payload: { clip: "c1", path: ["transform", "x"], frame: 20, value: 5 },
       },
     ];
-    const asked = await call(edit, { calls, base });
+    const asked = await call(edit, { calls });
     expect(form(asked).question.text).toContain(
       "wants to change 1 clip, remove 1 clip and add 1 track in",
     );
-    const answer = await call(edit, { calls, base }, yes(asked));
+    const answer = await call(edit, { calls }, yes(asked));
     expect(answer.isError, text(answer)).toBeUndefined();
   });
 
@@ -404,11 +409,12 @@ describe("what is asked", () => {
     expect(answer.asks).toBeUndefined();
     expect(answer.isError).toBe(true);
     expect(text(answer)).not.toContain("agentAccess");
-    const unknownBase = await call(edit, { ...MOVE, base: "0123456789abcdef" });
-    expect(text(unknownBase)).toContain("conflict.baseUnknown");
+    const unread = await call(edit, { ...MOVE, read_id: "rd_gone" });
+    expect(text(unread)).toContain("read.expired");
   });
 
   it("changes nothing in the project's files while it works the question out", async () => {
+    await look();
     const before = readFileSync(join(project, "project.json"));
     const there = readdirSync(project, { recursive: true });
     await call(edit, MOVE);
@@ -524,9 +530,10 @@ describe("one use", () => {
     // no components: a bundle differs by its folder
     cpSync(OK, inner, { recursive: true });
     for (const dir of [project, inner]) rmSync(join(dir, "components"), { recursive: true });
+    const both = serving([project, inner]);
     let from = project;
     const powers: CallContext["powers"] = (asking) => {
-      const real = powersOf([project, inner], async () => ({ exportMp4 }))("agent:t", asking);
+      const real = powersFor(asking, both);
       const file = () => (from === inner ? "a.mp4" : "inner/a.mp4");
       return { ...real, exporting: () => real.exporting(from, file()) };
     };
@@ -579,7 +586,7 @@ describe("one use", () => {
   it("is for the file that was asked about, whatever the tool makes of its arguments", async () => {
     let file = "a.mp4";
     const powers: CallContext["powers"] = (asking) => {
-      const real = powersOf([project], async () => ({ exportMp4 }))("agent:t", asking);
+      const real = powersFor(asking);
       return { ...real, exporting: (dir) => real.exporting(dir, file) };
     };
     const reply = yes(await call(exporting, A, undefined, { powers }));
@@ -590,7 +597,7 @@ describe("one use", () => {
 
   it("acts on nothing more once a question waits, whatever the setting says by then", async () => {
     const powers: CallContext["powers"] = (asking) => {
-      const real = powersOf([project], async () => ({ exportMp4 }))("agent:t", asking);
+      const real = powersFor(asking);
       return {
         ...real,
         exporting: async (...given) => {
@@ -652,6 +659,55 @@ describe("one use", () => {
     vi.setSystemTime(Date.now() + 599_999);
     expect((await call(exporting, A, yes(second))).asks).toBeUndefined();
     expect(exportMp4).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("while a form is open", () => {
+  it("other edits go on, and the answer takes its turn behind them", async () => {
+    const queue = new EditQueue();
+    /** As the server calls it (server.ts). */
+    const inTurn = (input: object, reply?: Reply) => {
+      const turn = queue.enter();
+      const powers: CallContext["powers"] = (asked) => server("agent:Test Client", asked, turn);
+      return call(edit, input, reply, { powers }).finally(() => turn.end());
+    };
+    const open = await inTurn(MOVE);
+    const other = await inTurn(wide());
+    expect((await inTurn(wide(), yes(other))).isError).toBeUndefined();
+    expect(width()).toBe(110);
+    // that changed the project, so the first one's yes is for an older one
+    const again = await inTurn(MOVE, yes(open));
+    expect(form(again).question.text).toBe(form(open).question.text);
+    expect((await inTurn(MOVE, yes(again))).isError).toBeUndefined();
+  });
+
+  const toX = (value: number) => ({
+    calls: [{ type: "setProp", payload: { clip: "c1", path: ["transform", "x"], value } }],
+  });
+
+  it("a change of something else asks again, with the same read_id", async () => {
+    const asked = await call(edit, toX(7));
+    await saveOther();
+    const again = await call(edit, toX(7), yes(asked));
+    expect(form(again).state).not.toBe(form(asked).state);
+    expect((await call(edit, toX(7), yes(again))).isError).toBeUndefined();
+  });
+
+  it("a change of the same value is refused with the find to call, and no new form", async () => {
+    const asked = await call(edit, toX(7));
+    await save((doc) => {
+      doc.tracks[0].clips[0].transform = { x: 5 };
+    });
+    const before = readFileSync(join(project, "project.json"));
+    for (const reply of [yes(asked), undefined]) {
+      const answer = await call(edit, toX(7), reply);
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("conflict.changedSince");
+      expect(text(answer)).toContain(`Call find with {"kind":"clip","item":"c1"`);
+    }
+    expect(readFileSync(join(project, "project.json"))).toEqual(before);
+    await look();
+    expect((await call(edit, toX(7))).asks).toBeDefined();
   });
 });
 

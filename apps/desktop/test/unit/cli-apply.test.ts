@@ -100,7 +100,7 @@ describe("readBatch", () => {
         at: "[0].type",
         code: "operation.internal",
         message: expect.stringMatching(
-          /^"replaceDocument" is internal to Kinetic \(its own undo steps and outside edits\): kinetic apply can't run it\./,
+          /^"replaceDocument" is internal to Kinetic \(its own undo steps and outside edits\): an agent can't run it\./,
         ),
       },
     });

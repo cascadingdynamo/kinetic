@@ -27,6 +27,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/templates/make-generated.ts": "writes a new project's mode",
   "apps/desktop/src/main/cli.ts": "says whether the length matches the final clip (the mode)",
   "apps/desktop/src/main/mcp/tools/find.ts": "says whether the length follows the clips (the mode)",
+  "apps/desktop/src/main/mcp/items.ts": "names the settings every find shows, reads none",
   "apps/desktop/src/main/mcp/shown.ts": "compares the stored value with the one an agent was told",
   "apps/desktop/src/ui/store.ts": "checks the stored value is a length at all (the mode)",
   "apps/desktop/src/ui/settings/video.tsx": "the Length row shows and edits the stored mode",

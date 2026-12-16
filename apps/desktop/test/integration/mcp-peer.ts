@@ -1,7 +1,7 @@
 /**
  * Runs `kinetic mcp` as an AI app does: the process its setup block names (`--config`), started with
  * only the variables an MCP client passes on and those the block sets, spoken to in JSON lines. Its
- * tools are the tests' own (mcp-driver.ts).
+ * tools are Kinetic's and the tests' own (mcp-driver.ts).
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -127,6 +127,20 @@ export class Peer {
 
   call(name: string, args: unknown = {}): Promise<Message> {
     return this.request("tools/call", { name, arguments: args });
+  }
+
+  /** The read id of an agent that has seen the whole project. */
+  async look(): Promise<string> {
+    const found = await this.call("find", { response_format: "detailed" });
+    const { read_id } = (found.result?.structuredContent ?? {}) as { read_id?: string };
+    if (read_id === undefined) throw new Error(textOf(found));
+    return read_id;
+  }
+
+  /** An edit that sets the clip's size. */
+  resize(read_id: string, value: number, request_id = "resize"): Promise<Message> {
+    const payload = { clip: "c1", path: ["props", "size"], value };
+    return this.call("edit", { read_id, request_id, calls: [{ type: "setProp", payload }] });
   }
 
   /** Closes the input, as a client that is done does, and waits for the end. */

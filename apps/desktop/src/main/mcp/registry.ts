@@ -5,6 +5,7 @@
 import type { Tool } from "./tool.js";
 import { lintTool } from "./tool-lint.js";
 import { check } from "./tools/check.js";
+import { edit } from "./tools/edit.js";
 import { find } from "./tools/find.js";
 import { learn } from "./tools/learn.js";
 
@@ -51,5 +52,5 @@ export function listTools(): Tool[] {
 }
 
 /** Kinetic's own tools, here from the start. */
-const BUILT_IN: readonly Tool[] = [find, learn, check];
+const BUILT_IN: readonly Tool[] = [find, learn, check, edit];
 for (const tool of BUILT_IN) registerTool(tool);

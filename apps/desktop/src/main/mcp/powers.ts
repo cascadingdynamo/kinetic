@@ -4,17 +4,20 @@
  * An edit does both once more under the write lock. Under Ask First the `Action` they hand over says
  * exactly what they are about to do (run-tool.ts asks).
  */
+import { createHash, randomUUID } from "node:crypto";
 import { basename, relative } from "node:path";
 import { createOperationContext, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
-import { type ApplyResult, applyCalls, type Planned } from "../cli-apply.js";
+import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { revisionOf } from "../revision-of.js";
 import { quote, quotePath } from "./approval.js";
+import type { Turn } from "./edit-queue.js";
 import { isObj, type Obj } from "./items.js";
 import { confine, resolveProject } from "./projects.js";
+import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
@@ -66,56 +69,78 @@ function changesOf({ before, after }: ChangeDocs): string {
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
-export const powersOf =
-  (projects: readonly string[], renderHost: () => Promise<PowerHost>) =>
-  (agent: `agent:${string}`, { allowed, signal }: Asked): Powers => ({
-    async editing(dir, calls, operations, options) {
+/** `turn`: the call's place among the edits, when it is one. */
+export function powersOf(
+  projects: readonly string[],
+  renderHost: () => Promise<PowerHost>,
+  seen: SeenProjects,
+) {
+  const server = randomUUID();
+  /** A request's id in History: this server's own, and in the form a note takes, whatever the
+      agent called it. */
+  const requestOf = (id: string) =>
+    createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
+  return (agent: `agent:${string}`, { allowed, signal }: Asked, turn?: Turn): Powers => ({
+    async editing(dir, given, operations, { readId, label, dryRun, request }) {
       const refused = (r: Refusal): ApplyResult => ({
         ok: false,
         refusal: { index: null, type: null, at: "", ...r },
       });
+      const read = readCalls(given);
+      if ("refusal" in read) return { ok: false, refusal: read.refusal };
+      const { calls } = read;
+      await turn?.wait(signal);
       const project = await resolveProject(projects, dir);
       if (typeof project !== "string") return refused(project);
+      const own = {
+        agent: agentOf(agent) as string,
+        ...(label?.trim() ? { label: label.trim() } : {}),
+        ...(request === undefined ? {} : { request: requestOf(request) }),
+      };
       // the version a question was about: the write must find the same one
       let about: string | undefined;
-      let nothing: ApplyResult | undefined;
-      const own = { ...options, agent: agentOf(agent) as string };
-      const action: Action = options?.dryRun
-        ? {}
-        : {
-            ask: async () => {
-              // ids of its own: the write's are left for the write
-              const ctx = { ...operations, newId: createOperationContext().newId };
-              const plans: Planned[] = [];
-              const planned = (p: Planned) => void plans.push(p);
-              const look = { ...own, dryRun: true, planned };
-              const preview = await applyCalls(project, calls, ctx, {}, signal, look);
-              if (!preview.ok) return preview.refusal;
-              const [plan] = plans as [Planned];
-              if (!preview.wouldWrite) {
-                const { dryRun: _, wouldWrite: __, ...answer } = preview;
-                nothing = answer;
-                return NOTHING;
-              }
-              about = revisionOf(plan.bytes);
-              const { read: _, ...said } = own;
-              return {
-                wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
-                exact: { project, revision: about, calls: plan.calls, ...said },
-              };
-            },
-          };
-      const no = await allowed(action);
-      if (no) return nothing ?? refused(no);
-      return applyCalls(project, calls, operations, {}, signal, {
-        ...own,
-        // it may have waited for another write since
-        allowed: async (bytes) => {
-          const still = await resolveProject(projects, project);
-          if (typeof still !== "string") return still;
-          const no = await allowed(action);
-          return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
-        },
+      // the question is worked out with the write's own check, so none is put about an edit that
+      // the write would refuse
+      return seen.of(project).edit(readId, calls, operations, async (check) => {
+        let nothing: ApplyResult | undefined;
+        const action: Action = dryRun
+          ? {}
+          : {
+              ask: async () => {
+                // ids of its own: the write's are left for the write
+                const ctx = { ...operations, newId: createOperationContext().newId };
+                const plans: Planned[] = [];
+                const planned = (p: Planned) => void plans.push(p);
+                const look = { ...own, seen: check, dryRun: true, planned };
+                const preview = await applyCalls(project, calls, ctx, {}, signal, look);
+                if (!preview.ok) return preview.refusal;
+                const [plan] = plans as [Planned];
+                if (!preview.wouldWrite) {
+                  const { dryRun: _, wouldWrite: __, ...answer } = preview;
+                  nothing = answer;
+                  return NOTHING;
+                }
+                about = revisionOf(plan.bytes);
+                return {
+                  wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                  exact: { project, revision: about, calls: plan.calls, ...own },
+                };
+              },
+            };
+        const no = await allowed(action);
+        if (no) return nothing ?? refused(no);
+        return applyCalls(project, calls, operations, {}, signal, {
+          ...own,
+          seen: check,
+          ...(dryRun === undefined ? {} : { dryRun }),
+          // it may have waited for another write since
+          allowed: async (bytes) => {
+            const still = await resolveProject(projects, project);
+            if (typeof still !== "string") return still;
+            const no = await allowed(action);
+            return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
+          },
+        });
       });
     },
     async exporting(dir, outFile, onProgress) {
@@ -136,3 +161,4 @@ export const powersOf =
       return (await allowed(action)) ?? host.exportMp4(loaded, file, onProgress, signal);
     },
   });
+}

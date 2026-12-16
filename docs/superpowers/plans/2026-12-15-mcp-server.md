@@ -168,9 +168,9 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/seen.ts`, with its pure part beside the conflict rule in `packages/project/src/`. Modify `conflicts.ts` (the fix text is given by the caller; the limit of 256 is the caller's), `cli-apply.ts` (takes what others changed, in place of a base). Test: `packages/project/test/seen.test.ts`, `mcp-seen.test.ts`, `conflicts.test.ts`.
 
-**Interfaces:** Produces a record per project with `found(from: readId | null, shown): readId`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): { last: Buffer; unseen: Touched[] } | Refusal`. `applyCalls` takes both members and compares again under the lock. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
+**Interfaces (as built):** `context.reads(dir)` gives the record of a project (`ProjectReads`): `snapshot(readId, load)` reads the project and opens the chain, `found(chain, bytes, pages)` gives the pages' ids, `edit(readId, calls, context, apply)` runs an edit with its check. A tool edits only through `context.can.editing(dir, calls, operations, { readId, label?, dryRun?, request? })`. Without a `readId` the record itself refuses, with a `find` to call, so Task 10's schema leaves `read_id` optional. `applyCalls` takes the check as `seen` and runs it under the write lock, after `allowed`. An id names the last state in which nothing was unseen for its chain, and the server keeps that revision.
 
-- [ ] **Step 1: Failing tests, how reads add up:**
+- [x] **Step 1: Failing tests, how reads add up:**
   - finds clip B; the user changes B; finds only clip A, continuing; edits B: refused with B's current value
   - a value never shown and never changed since the first find is written
   - two chained finds that each show one of two changed values together clear both, also across two requests; the same two finds without chaining clear only what each showed
@@ -193,7 +193,7 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a value changed and put back is unseen; so is what Undo took back
   - a save between the server's check and the write lock is compared again under the lock: one that changed the edited value refuses, and an older unseen value still refuses
   - **one check:** an edit through the server never reads or writes a request ledger, so the two can't disagree
-- [ ] **Step 2: Failing tests, values that aren't simple:**
+- [x] **Step 2: Failing tests, values that aren't simple:**
   - an order is cleared by a find that lists the whole track, or by chained pages that together do, and by nothing less; a place by one that lists the clip
   - `changed_by_others` shows removed clips, tracks, project settings and assets too, and each is cleared once shown
   - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
@@ -201,8 +201,8 @@ Depends on no other branch: it may start as soon as the owner approves.
   - a project that can't be compared refuses every edit until a find; after a find of A only, with the old id or without one, an edit of B is refused with `read.refresh`
   - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
   - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass once `changed_by_others` has shown them, all pages included
-- [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
-- [ ] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
+- [x] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
+- [x] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
 
 ### Task 10: `edit`
 
@@ -210,10 +210,10 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
 
-- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision"; a `setProjectPref` call for a setting whose own level is `ask` or `blocked` is refused as `setSetting` refuses it, here and in `kinetic apply` (`kinetic apply` doesn't check it today). **From the review of Task 6:** edits sent together with no base mostly refuse each other without the queue (3 of 200 landed), so a test sends many at once and all of them land; no refusal's message, as well as its fix, has a `kinetic` command or a `--` option in it.
-- [ ] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
-- [ ] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
-- [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
+- [x] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a save that lands while the edit waits for the write lock is never replaced; a conflict says to call `find`, never "use its revision"; a `setProjectPref` call for a setting whose own level is `ask` or `blocked` is refused as `setSetting` refuses it, here and in `kinetic apply` (`kinetic apply` doesn't check it today). **From the review of Task 6:** edits sent together with no base mostly refuse each other without the queue (3 of 200 landed), so a test sends many at once and all of them land; no refusal's message, as well as its fix, has a `kinetic` command or a `--` option in it.
+- [x] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
+- [x] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
+- [x] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
 
 ### Task 11: The approval form
 
