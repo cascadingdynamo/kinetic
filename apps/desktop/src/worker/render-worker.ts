@@ -103,7 +103,13 @@ function defineComponentInBundle(def: Parameters<typeof defineComponent>[0]): un
 
 /** The `kinetic` module that component bundles import. */
 Object.defineProperty(globalThis, "__KINETIC__", {
-  value: Object.freeze({ defineComponent: defineComponentInBundle, p, ease, EASING_NAMES }),
+  value: Object.freeze({
+    defineComponent: defineComponentInBundle,
+    p,
+    ease,
+    EASING_NAMES,
+    loading: (file: string) => post({ type: "loading", file }),
+  }),
   writable: false,
   configurable: false,
 });
@@ -170,6 +176,7 @@ async function loadComponents(code: string, problems: Problem[]) {
     return { components: registry, locateError, sources };
   } finally {
     URL.revokeObjectURL(url);
+    post({ type: "loading" });
   }
   const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
   const files = Array.isArray(mod.files) ? (mod.files as unknown[]) : [];
@@ -307,6 +314,8 @@ function newLayer(width: number, height: number) {
 interface Skip {
   ids: ReadonlySet<string>;
   frameTimeoutMs: number;
+  /** When a skipped clip runs again (`disabledMessage`); none: the Preview's own rule. */
+  until?: string;
 }
 
 /**
@@ -335,7 +344,7 @@ function drawFrame(
         component: item.component,
         frame,
         kind: "timed-out",
-        message: disabledMessage(s.frameTimeoutMs),
+        message: disabledMessage(s.frameTimeoutMs, s.until),
       });
     } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
@@ -408,6 +417,9 @@ async function exportMp4(skip: Skip): Promise<void> {
   }
 }
 
+/** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
+const until = "its code or project.json changes";
+
 let queue: Promise<void> = Promise.resolve();
 scope.addEventListener("message", (e) => {
   const m = (e as MessageEvent<ToWorker>).data;
@@ -415,11 +427,11 @@ scope.addEventListener("message", (e) => {
     try {
       if (m.type === "load") await load(m);
       else if (m.type === "render")
-        await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
+        await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
       else if (m.type === "bitmap")
         bitmap(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
       else if (m.type === "export")
-        await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
+        await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
     } catch (err) {
       post({
         type: "fatal",

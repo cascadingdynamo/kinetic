@@ -22,6 +22,13 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
 const REFUSALS: Record<string, Record<string, object>> = {
+  check: { "check.badRange": { from_frame: 9, to_frame: 3 } },
+  learn: {
+    "learn.unknownTopic": { topic: "operation:movClip" },
+    "learn.unreadable": { topic: "technique:empty" },
+    "learn.topicOrQuery": { topic: "moveClip", query: "clip" },
+    "learn.cursorGone": { cursor: "cur_nope" },
+  },
   find: {
     "item.ambiguous": { item: "Panel" },
     "item.notFound": { item: "Title 13x" },
@@ -64,6 +71,7 @@ beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
   writeFileSync(join(base, "there.mp4"), "the user's");
+  mkdirSync(join(base, "techniques", "empty"), { recursive: true });
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -171,6 +179,15 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
   });
 });
 
+it("no description sends an agent to a tool that isn't there", () => {
+  const names = listTools().map((t) => t.name);
+  for (const { name, description } of listTools())
+    for (const [, named] of description.matchAll(
+      /\b(?:call|use|with) (find|learn|edit|check|look|export|list_settings|set_setting)\b/gi,
+    ))
+      expect(names, name).toContain(named);
+});
+
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
     mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
 const OF_THE_SERVER =
@@ -203,6 +220,25 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
     `${c.id} on ${c.track_name}, frames ${c.from_frame} to ${c.to_frame}`;
   expect(await check({ projectDir: base, answer: say(items[0]) })).toEqual([]);
   expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
+});
+
+it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {
+  const learn = listTools().find((t) => t.name === "learn") as Tool;
+  const { check: called } = await loadEvalTask("learn-an-operation");
+  const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
+    .structuredContent as { example: { type: string; payload: object } };
+  const say = (payload: object) =>
+    called({ projectDir: base, answer: JSON.stringify({ ...example, payload }) });
+  const payload = { check: "offscreen", clip: "c1", reason: "It slides in" };
+  // the names an agent has to learn are the operation's own
+  expect(Object.keys(example.payload).sort()).toEqual(Object.keys(payload).sort());
+  expect(await say(payload)).toEqual([]);
+  expect(await say({ ...payload, clip: "c2", reason: "" })).toHaveLength(2);
+
+  const { check: failing } = await loadEvalTask("check-a-failing-clip");
+  const answer = (text: string) => failing({ projectDir: base, answer: text });
+  expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
+  expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
 });
 
 it("the 500 clips are a project without problems", () => {

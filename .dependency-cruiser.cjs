@@ -189,7 +189,7 @@ module.exports = {
       to: {
         pathNot: [
           "^apps/desktop/src/main/mcp/(?!(server|powers|export-file|projects|seen)\\.ts$)",
-          "^apps/desktop/src/main/(project-folder|revision-of)\\.ts$",
+          "^apps/desktop/src/main/(project-folder|revision-of|techniques)\\.ts$",
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",
           "(^|/)node_modules/zod/",

@@ -34,6 +34,30 @@ describe("bundleComponents", () => {
     }
   });
 
+  it("says which file it loads", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-bundle-"));
+    try {
+      mkdirSync(join(dir, "components"));
+      for (const name of ["A", "B"])
+        writeFileSync(
+          join(dir, "components", `${name}.ts`),
+          `globalThis.__KINETIC__.seen.push("${name}");\nexport default "${name}";\n`,
+        );
+      const { code } = await bundleComponents(dir);
+      const g = globalThis as unknown as { __KINETIC__?: unknown };
+      const seen: unknown[] = [];
+      g.__KINETIC__ = { seen, loading: (file?: string) => seen.push(file) };
+      try {
+        await import(`data:text/javascript;base64,${Buffer.from(code ?? "").toString("base64")}`);
+      } finally {
+        delete g.__KINETIC__;
+      }
+      expect(seen).toEqual(["components/A.ts", "A", "components/B.ts", "B"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("blocks Node built-ins with a located component-build problem", async () => {
     const r = await bundleComponents(fx("node-import"));
     expect(r.code).toBeNull();

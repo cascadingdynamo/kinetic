@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
+import { lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { parseBase, revisionOf } from "../../src/main/revisions.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
@@ -88,6 +89,48 @@ export default defineComponent({
   );
   return dir;
 }
+
+describe("learn", () => {
+  const SKILL = "---\nname: Whip Pan\ndescription: A fast pan.\n---\nStep one\u001b[31m.\n";
+
+  it("gives a topic's text as the agents' tool does, without a project", async () => {
+    const topic = { topic: "operation:moveClip" };
+    const lesson = (await lessonOf(topic, null)) as { body: string };
+    const r = await cli("learn", "operation:moveClip", "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({ ok: true, source: "kinetic", body: lesson.body });
+    const text = await cli("learn", "moveClip");
+    expect(text.stdout).toContain(lesson.body.trim());
+  });
+
+  it("lists every topic, a project's techniques marked as not Kinetic's", async () => {
+    const dir = project("learn", {
+      "techniques/whip/SKILL.md": SKILL,
+      "techniques/whip/run.sh": "exit 1\n",
+      "techniques/bad/notes.md": "x",
+    });
+    const list = await cli("learn", "--project", dir);
+    expect(list.code, list.stderr).toBe(0);
+    expect(list.stdout).toMatch(/^operation:moveClip {2}\S/m);
+    expect(list.stdout).toContain("technique:whip  Whip Pan: A fast pan. (from the project)");
+    expect(list.stdout).toContain("bad");
+    const one = await cli("learn", "technique:whip", "--project", dir);
+    expect(one.stdout).toContain("not from Kinetic");
+    expect(one.stdout).toContain("run.sh");
+    // a file can't send the terminal a command
+    expect(one.stdout).toContain("Step one[31m.");
+    expect(one.stdout).not.toContain("\u001b");
+  });
+
+  it("says what there is when a topic isn't", async () => {
+    const r = await cli("learn", "operation:movClip");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("operation:moveClip");
+    const asJson = await cli("learn", "nope", "--json");
+    expect(json(asJson)).toMatchObject({ ok: false, refused: { code: "learn.unknownTopic" } });
+    expect((await cli("learn", "--project", join(tmpRoot, "gone"))).code).toBe(2);
+  });
+});
 
 describe("validate", () => {
   it("passes the example project", async () => {

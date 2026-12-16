@@ -43,7 +43,7 @@ export const setProp: Operation<SetPropPayload> = {
       clip: "The id of the clip.",
       path: VALUE_PATH_ABOUT,
       value:
-        "The new value, of the prop's kind (a number, text, #RRGGBB colour, option, asset id, …; see the components reference).",
+        "The new value, of the prop's kind (a number, text, #RRGGBB colour, option, asset id, …; learn `component:<name>` for a built-in component's).",
     },
     example: { clip: "box", path: ["props", "fill"], value: "#00ff88" },
     refusals: [

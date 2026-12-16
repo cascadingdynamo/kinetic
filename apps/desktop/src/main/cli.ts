@@ -18,6 +18,7 @@ import {
 import {
   createOperationContext,
   hasErrors,
+  isRefusal,
   markMuted,
   type Problem,
   type Project,
@@ -57,6 +58,7 @@ import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
+import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
@@ -111,6 +113,24 @@ function summary(problems: Problem[]): string {
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
   const base = `${n(count("error"), "error")}, ${n(count("warning"), "warning")}`;
   return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
+}
+
+/** A lesson for a person. A technique's files are someone else's: without the characters that
+    could steer the terminal. */
+function lessonText({ title, summary, note, body, files, topics, skipped }: Lesson): string {
+  const line = (t: NonNullable<Lesson["topics"]>[number]) =>
+    `${t.topic}  ${t.summary}${t.source === "project" ? " (from the project)" : ""}`;
+  return [
+    title,
+    ...(summary ? [summary] : []),
+    ...(note ? ["", note] : []),
+    ...(topics ? ["", ...topics.map(line)] : []),
+    ...(body ? ["", body.trimEnd()] : []),
+    ...(files?.length ? ["", "Files:", ...files.map((f) => `  ${f.file} (${f.bytes} bytes)`)] : []),
+    ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${s.folder}: ${s.why}`)] : []),
+  ]
+    .join("\n")
+    .replace(/[^\P{Cc}\n\t]/gu, "");
 }
 
 /** Prints problems and clip errors in human mode. */
@@ -563,6 +583,23 @@ class Cli {
     return EXIT.ok;
   }
 
+  async learn(pos: Record<string, string>, o: Options): Promise<number> {
+    const given = typeof o.project === "string" ? [userPath(o.project)] : [];
+    const [project = null] = await resolveProjects(given).catch((e: Error) => {
+      throw new UsageError(`learn: ${e.message}`);
+    });
+    const r = await lessonOf(pos.topic === undefined ? {} : { topic: pos.topic }, project);
+    if (isRefusal(r)) {
+      const near = (r.accepted as string[] | undefined) ?? [];
+      await (o.json ? out(refusedLine(r)) : err([r.message, ...near].join("\n  ")));
+      return EXIT.problems;
+    }
+    await out(
+      o.json ? JSON.stringify({ ok: true, problems: [], clipErrors: [], ...r }) : lessonText(r),
+    );
+    return EXIT.ok;
+  }
+
   async mcp(folders: readonly string[], o: Options): Promise<number> {
     const projects = await resolveProjects(folders.map((f) => userPath(f))).catch((e: Error) => {
       throw new UsageError(`mcp: ${e.message}`);
@@ -693,6 +730,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.apply(pos, o);
       case "settings":
         return await cli.settings(pos, o);
+      case "learn":
+        return await cli.learn(pos, o);
       case "mcp":
         return await cli.mcp(parsed.rest ?? [], o);
       case "diagnostics":
