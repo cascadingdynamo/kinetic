@@ -135,7 +135,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const agent = agentOfClient(client?.name);
           const context: CallContext = {
             project: (given) => resolveProject(projects, given),
-            reads: (dir) => seen.of(dir),
+            // heard here, before `runTool` can refuse the call
+            reads: seen.hear(input, projects),
             agent,
             signal,
             renderer: async () => {
@@ -162,7 +163,6 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 .catch(() => {});
             },
           };
-          seen.hear(input, projects);
           const call = runTool(tool, input, context);
           running.add(call);
           return call.finally(() => {

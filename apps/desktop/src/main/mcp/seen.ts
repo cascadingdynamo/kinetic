@@ -9,7 +9,8 @@
  * unseen for its chain, kept as a revision: after a restart its chain starts again from there, and
  * what differs in any other kept revision is unseen too, as its agent may have seen that one. An id
  * that names none, or one that is gone, is expired: its chain has seen nothing. Whatever is
- * forgotten here, for room or by a restart, only makes more of the project unseen.
+ * forgotten here, for room or by a restart, only makes more of the project unseen, with one gap: an
+ * older session that gives no id can't be told from a new one.
  */
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -84,8 +85,9 @@ export class ProjectReads implements Reads {
   /** The ids given, the one used last at the end. */
   private readonly chains = new Map<string, Chain>();
   private weight = 0;
-  /** This server's write, from just before its rename until it is known to have landed. */
-  private pending: { next: Buffer } | undefined;
+  /** This server's write, from just before its rename until it is known to have landed. `taken`: a
+      find read those bytes meanwhile and took them for it. */
+  private pending: { next: Buffer; taken?: boolean } | undefined;
 
   constructor(
     private readonly dir: string,
@@ -166,12 +168,18 @@ export class ProjectReads implements Reads {
     const refuse = async (refusal: Refusal) =>
       refused(await this.withNext(refusal, readId, calls, ctx));
     if (chain !== null && !known) return refuse(readId ? expired(readId) : MISSING);
-    let mine: { next: Buffer } | undefined;
+    let mine: { next: Buffer; taken?: boolean } | undefined;
+    // what was taken for a write that never landed is the same change made by someone else
+    const notLanded = () => {
+      if (mine && this.pending === mine) this.pending = undefined;
+      if (mine?.taken) this.forget();
+      mine = undefined;
+    };
     let ours: Refusal | undefined;
     const r = await apply({
       unseen: (now) => {
         // asked again: the try before this one never landed, so nothing on disk is this server's
-        if (mine && this.pending === mine) this.pending = undefined;
+        notLanded();
         const unseen = chain && this.unseenAt(chain, now);
         if (!unseen) ours = expired(readId ?? "");
         return unseen ?? (ours as Refusal);
@@ -185,8 +193,9 @@ export class ProjectReads implements Reads {
         mine = this.pending = { next };
       },
     });
-    if (mine && this.pending === mine) {
-      if (r.ok && r.written) this.adopt(mine.next);
+    if (!(r.ok && r.written)) notLanded();
+    else if (mine && this.pending === mine) {
+      this.adopt(mine.next);
       this.pending = undefined;
     }
     return ours && !r.ok && r.refusal.code === ours.code ? refuse(ours) : r;
@@ -284,6 +293,7 @@ export class ProjectReads implements Reads {
     const was = this.doc;
     const before = was === null ? NO_STATE : revisionOf(this.bytes);
     const own = this.pending?.next.equals(bytes) === true;
+    if (own && this.pending) this.pending.taken = true;
     this.pending = undefined;
     this.bytes = bytes;
     this.doc = doc;
@@ -292,11 +302,8 @@ export class ProjectReads implements Reads {
     if (was === null || own) return true;
     const touched = changedBetween(was, doc);
     if (touched === null) {
-      // nothing from before can be told apart from it: every chain so far has seen nothing
-      this.log = [];
-      this.reaches = this.seq;
-      this.doubted = true;
-      this.origin = { changed: [], state: NO_STATE };
+      // nothing from before can be told apart from it
+      this.forget();
       return true;
     }
     if (touched.length === 0) return true;
@@ -308,6 +315,14 @@ export class ProjectReads implements Reads {
     this.log.push({ seq: this.seq, before, touched });
     this.makeRoom();
     return true;
+  }
+
+  /** Every chain so far has seen nothing. */
+  private forget(): void {
+    this.log = [];
+    this.reaches = ++this.seq;
+    this.doubted = true;
+    this.origin = { changed: [], state: NO_STATE };
   }
 
   private keep(id: string, chain: Chain): void {
@@ -380,16 +395,19 @@ export class SeenProjects {
   }
 
   /**
-   * Hears what a call gives, before anything can refuse the call: an id or a cursor that isn't this
-   * server's is from a session before it, whose agent may have seen an older project. That counts
-   * for the project the call names by its folder, else for each of `projects`.
+   * The records, for one call: the only way a tool gets them, as they must first hear what the call
+   * gives, before anything can refuse it. An id or a cursor that isn't this server's is from a
+   * session before it, whose agent may have seen an older project. That counts for the project the
+   * call names by its folder, else for each of `projects`.
    */
-  hear(given: unknown, projects: readonly string[]): void {
+  hear(given: unknown, projects: readonly string[]): (dir: string) => ProjectReads {
+    const reads = (dir: string) => this.of(dir);
     const { project, read_id, cursor } = Object(given) as Record<string, unknown>;
     const ids = [read_id, cursor].filter((id): id is string => typeof id === "string" && id !== "");
-    if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark)) return;
+    if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark)) return reads;
     const named = projects.filter((p) => p === project);
     for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;
+    return reads;
   }
 
   /** The project `readId` was given for. */

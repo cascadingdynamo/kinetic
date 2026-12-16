@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import { MAX_UNSEEN } from "../../src/main/mcp/budgets.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { keepRevision, newReadId, revisionOf } from "../../src/main/revisions.js";
 import { type Call, McpAgent, nextCall } from "./helpers/mcp-agent.js";
 
@@ -359,6 +360,48 @@ describe("what is this server's own write", () => {
   });
 });
 
+describe("the user makes the same move while the agent's write is under way", () => {
+  const byTen: Call = { type: "moveClips", payload: { clips: ["b"], by: 10 } };
+  /** The user's own move, which another find, after `id`, reads before the write lands. */
+  const sameMove = async (id: string) => {
+    const done = applyBatchToText(a.text(), [byTen], createOperationContext());
+    if (!("text" in done)) throw new Error("refused");
+    writeFileSync(join(dir, "project.json"), done.text);
+    return a.find({ kind: "track", read_id: id });
+  };
+  const from = () => clipIn(a.json(), "b").from;
+
+  it("a write that is tried again doesn't move it twice", async () => {
+    const id = await a.find();
+    let writes = 0;
+    const writeFile = async (file: string, data: Uint8Array) => {
+      await (await import("node:fs/promises")).writeFile(file, data);
+      if (basename(file).startsWith("project.json") && writes++ === 0) await sameMove(id);
+    };
+    const r = await a.edit(id, byTen, {}, { writeFile } as never);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "read.expired" } });
+    expect([writes, from()]).toEqual([1, 70]);
+    if (!r.ok) await passes(await a.follow(r.refusal), byTen);
+    expect(from()).toBe(80);
+  });
+
+  it("nor does the next edit after a write that failed", async () => {
+    const id = await a.find();
+    let other = "";
+    const rename = async (file: string, to: string) => {
+      if (basename(to) !== "project.json")
+        return (await import("node:fs/promises")).rename(file, to);
+      other = await sameMove(id);
+      throw Object.assign(new Error("no"), { code: "EIO" });
+    };
+    expect((await a.edit(id, byTen, {}, { rename } as never)).ok).toBe(false);
+    // the find that read it wasn't told of it either
+    expect((await a.refused(other, byTen)).code).toBe("read.expired");
+    await refusedThenPasses("read.expired", id, byTen);
+    expect(from()).toBe(80);
+  });
+});
+
 describe("an id or a cursor from an older session, in a call that is refused", () => {
   const cursor = `cur_${"0123456789abcdef".repeat(2)}`;
   it.each([
@@ -396,6 +439,15 @@ describe("an id or a cursor from an older session, in a call that is refused", (
       userSets("b", "user");
       await refusedThenPasses("read.refresh", await a.find({ kind: "track" }), set("b", "agent"));
     }
+  });
+
+  it("says nothing of the other projects when the call names its own", () => {
+    const seen = new SeenProjects(true);
+    const read_id = `rd_${"1".repeat(16)}_${"a".repeat(16)}`;
+    seen.hear({ read_id, project: "/p" }, ["/p", "/q"]);
+    expect([seen.of("/p").doubted, seen.of("/q").doubted]).toEqual([true, false]);
+    seen.hear({ read_id, project: "elsewhere" }, ["/p", "/q"]);
+    expect(seen.of("/q").doubted).toBe(true);
   });
 
   it("the cursor's refusal says to give the read_id", async () => {
