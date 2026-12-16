@@ -640,9 +640,9 @@ From the owner's comment on #210. The first six run in `npm run check:fast`.
 | # | Guard | How |
 |---|---|---|
 | 1 | Tool coverage | A purpose, a category (or "reads only") and an eval task. No two tools share a purpose and a resource |
-| 2 | Schema lint | Every parameter described; numbers name their unit; bare `id`, `user`, `from` refused; strict. `calls[].payload` is exempt: operations have `aboutProblems` |
+| 2 | Schema lint | Every input parameter described and typed; frames in the name, any other unit in the name or the description; bare `id`, `user`, `from` refused; strict; a tool description at most 4,000 characters. Outputs should name frames too, which review checks, not this guard; the exceptions are `ChangeResult`'s `ranges: { from, to }` and the seconds that `find`, `look` and `export` show. `calls[].payload` is exempt: operations have `aboutProblems`. So are the type and unit of `set_setting`'s `value`: the setting decides them |
 | 3 | Response budget | Every tool's default call on 500 clips stays in budget, and a cut answer says how to narrow. Drawing is stubbed |
-| 4 | Names beside ids | An id in an output needs a name beside it. `read_id`, `request_id` and cursors are exempt |
+| 4 | Names beside ids | An id in an output needs a name beside it. `read_id`, `request_id` and cursors (`cursor_id` too) are exempt |
 | 5 | Errors | Every refusal, bad arguments included, has a code, a cause and a fix or example, fits the text limit and has no stack trace |
 | 6 | Annotations | Both hints are set and agree with the category |
 | 7 | Eval regression | Fails a run when scores, tokens or errors get worse than a threshold. **The threshold is open:** one baseline can't show how much scores vary by chance. The plan first measures what a run costs, then proposes a threshold after three baseline runs, and the owner decides |

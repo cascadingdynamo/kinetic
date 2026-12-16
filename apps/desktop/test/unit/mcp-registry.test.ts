@@ -60,7 +60,7 @@ describe("a tool that keeps the rules", () => {
 
   it("may change things, under a category or one worked out from the input", () => {
     expect(problems(WRITES)).toBe("");
-    expect(problems({ ...WRITES, access: () => "editing" })).toBe("");
+    expect(problems({ ...WRITES, name: "set_setting", access: () => "editing" })).toBe("");
   });
 
   it("may belong to an extension, under its name", () => {
@@ -81,14 +81,25 @@ describe("guard 1: coverage", () => {
     expect(problems({ access: undefined })).toContain("access");
   });
 
-  it("refuses an extension's access that can't be checked before it runs", () => {
-    const mine = { owner: "acme", name: "acme.mark", ...WRITES, access: () => null };
-    expect(problems(mine)).toContain("only Kinetic's own");
+  it("refuses access worked out from the input, but for set_setting", () => {
+    const byInput = { ...WRITES, access: () => null };
+    expect(problems({ ...byInput, name: "set_setting" })).toBe("");
+    for (const name of ["edit", "export", "set_settings"])
+      expect(problems({ ...byInput, name }), name).toContain("only set_setting");
+    const theirs = { ...byInput, owner: "acme", name: "acme.set_setting" };
+    expect(problems(theirs)).toContain("only set_setting");
   });
 
   it("refuses a tool without an eval task", () => {
     expect(problems({ evals: [] })).toContain("no eval task");
     expect(problems({ evals: undefined })).toContain("no eval task");
+    expect(problems({ evals: ["markers", " "] })).toContain("an eval task without a name");
+    for (const name of ["../../x", "tasks/markers", "markers.ts"])
+      expect(problems({ evals: [name] }), name).toContain("not a file name");
+  });
+
+  it("refuses a tool without a handler", () => {
+    expect(problems({ run: undefined })).toContain("run is missing");
   });
 });
 
@@ -109,14 +120,52 @@ describe("guard 2: the input", () => {
     expect(input({ size: z.number().describe("How big.") })).toContain('"size" has no unit');
     expect(input({ size: z.number().nullable().describe("How big.") })).toContain("no unit");
     expect(input({ sizes: z.array(z.number()).describe("How big.") })).toContain("no unit");
-    expect(input({ start_seconds: z.number().describe("When.") })).toContain("no unit");
+    const either = z.union([z.string(), z.int().min(0)]).describe("How big.");
+    expect(input({ size: either })).toContain('"size" has no unit');
+  });
+
+  it("refuses seconds for a time, whatever else is said", () => {
+    expect(input({ start_seconds: z.number().describe("When.") })).toContain("counts seconds");
+    const start_frame = z.int().describe("Seconds from the start.");
+    expect(input({ start_frame })).toMatch(/"start_frame" counts seconds.*name it "start_frame"/);
+    const length = z.number().describe("In seconds, not pixels.");
+    expect(input({ length })).toContain('"length_frame"');
+    expect(input({ seconds: z.number().describe("When.") })).toContain('"at_frame"');
+  });
+
+  it("refuses an input that says no type, at any depth", () => {
+    for (const any of [z.any(), z.unknown()]) {
+      const a = any.describe("Anything.");
+      expect(input({ a })).toContain('"a" may be anything');
+      expect(input({ a: a.optional() })).toContain('"a" may be anything');
+      expect(input({ a: z.array(any).describe("A list.") })).toContain('"a[]" may be anything');
+      expect(input({ a: z.union([z.string(), any]).describe("Two.") })).toContain("anything");
+      expect(input({ a: z.tuple([any]).describe("One.") })).toContain('"a[]" may be anything');
+    }
+    const typed = { a: z.literal(["x", "y"]), b: z.enum(["x"]), c: z.null(), d: z.literal("x") };
+    for (const type of Object.values(typed)) expect(input({ a: type.describe("It.") })).toBe("");
+  });
+
+  it("leaves the type and unit of set_setting's value to the setting", () => {
+    const set = (value: z.ZodType, name = "set_setting") =>
+      problems({ ...WRITES, name, input: z.strictObject({ value }) });
+    expect(set(z.unknown().describe("The new value."))).toBe("");
+    expect(set(z.union([z.string(), z.number()]).describe("The new value."))).toBe("");
+    expect(set(z.unknown())).toContain('"value" has no description');
+    expect(set(z.unknown().describe("The new value."), "set_other")).toContain("anything");
+    const box = z.strictObject({ value: z.unknown().describe("It.") }).describe("A box.");
+    expect(problems({ ...WRITES, name: "set_setting", input: z.strictObject({ box }) })).toContain(
+      '"box.value" may be anything',
+    );
   });
 
   it("takes a unit in the name or the description, but frames only in the name", () => {
     expect(input({ x: z.number().describe("The left edge, in pixels of the frame.") })).toBe("");
     expect(input({ frames: z.array(z.int()).describe("Which to draw.") })).toBe("");
+    expect(input({ max_items: z.int().describe("How many at most, a count.") })).toBe("");
     expect(input({ fps: z.int().describe("The rate, in frames per second.") })).toBe("");
     expect(input({ start: z.int().describe("The first frame.") })).toContain('"start_frame"');
+    expect(input({ length: z.int().describe("The frame count.") })).toContain('"length_frame"');
   });
 
   it.each(["id", "user", "from"])("refuses a bare %s, at any depth", (key) => {
@@ -132,14 +181,25 @@ describe("guard 2: the input", () => {
       expect(problems({ output: schema })).toContain("output takes members it doesn't name");
       expect(input({ box: schema.describe("A box.") })).toContain('input "box" takes members');
     }
+    const branch = z.looseObject({ text });
+    // published as oneOf and allOf
+    const either = z.xor([branch, z.null()]);
+    for (const box of [either, z.intersection(z.xor([z.strictObject({ text }), branch]), text)])
+      expect(input({ box: box.describe("A box.") })).toContain('input "box" takes members');
     const map = z.record(z.string(), z.string()).describe("Any.");
     expect(input({ map })).toContain('input "map" takes members');
+    expect(output({ map }), "a map by name in an answer").toBe("");
   });
 
   it("refuses a schema that can't be published", () => {
     expect(input({ day: z.date().describe("The day.") })).toContain("can't be published");
     expect(problems({ input: z.union([z.strictObject({})]) })).toContain("must be an object");
     expect(problems({ input: undefined })).toContain("can't be published");
+  });
+
+  it("refuses an output the client couldn't be told of", () => {
+    const text = z.string().transform((s) => s.length);
+    expect(output({ text })).toContain("output can't be published");
   });
 
   it("ends on a schema that holds itself", () => {
@@ -180,6 +240,10 @@ describe("guard 4: names beside ids", () => {
     expect(output({ clip_id: id, name: id })).toContain('"clip_name"');
     expect(output({ clip_ids: z.array(id) })).toContain('"clip_names"');
     expect(output({ clipId: id })).toContain('"clipName"');
+    expect(output({ ID: id })).toContain('"name"');
+    expect(output({ clipID: id })).toContain('"clipName"');
+    const made = z.pipe(z.any(), z.strictObject({ id }));
+    expect(output({ made }), "what the client is told, not what is taken").toContain('"made.id"');
     expect(output({ items: z.array(z.strictObject({ id })) })).toContain('"items[].id"');
     expect(output({ byTrack: z.record(id, z.strictObject({ id })) })).toContain('"byTrack.*.id"');
     expect(output({ id, name: id.optional() }), "a name that may be missing").toContain('"id"');
@@ -188,7 +252,9 @@ describe("guard 4: names beside ids", () => {
   it("takes an id with its name, and leaves read ids, request ids and cursors alone", () => {
     const id = z.string();
     expect(output({ id, name: id, clip_id: id, clip_name: id })).toBe("");
-    expect(output({ read_id: id, request_id: id, cursor: id, next_cursor: id })).toBe("");
+    expect(
+      output({ read_id: id, request_id: id, cursor_id: id, cursor: id, next_cursor: id }),
+    ).toBe("");
     expect(output({ valid: z.boolean(), paid: z.boolean() })).toBe("");
   });
 });
@@ -204,8 +270,13 @@ describe("guard 6: hints", () => {
     const writes = { readOnly: false, destructive: true };
     expect(problems({ hints: writes })).toContain("readOnly: true, destructive: false");
     expect(problems({ access: "editing", hints: reads })).toContain("readOnly: false");
-    expect(problems({ access: () => null, hints: reads })).toContain("readOnly: false");
+    const byInput = { name: "set_setting", access: () => null };
+    expect(problems({ ...byInput, hints: reads })).toContain("readOnly: false");
     expect(problems({ hints: { readOnly: true, destructive: true } })).toContain("hints");
+    expect(problems({ hints: { readOnly: false, destructive: false } })).toContain("hints");
+    expect(problems({ ...WRITES, hints: { readOnly: true, destructive: true } })).toContain(
+      "hints",
+    );
   });
 });
 
@@ -216,6 +287,8 @@ describe("names", () => {
     expect(problems({ name: "acme.mark" }), "Kinetic's own are bare").toContain("bare name");
     expect(problems({ owner: "" })).toContain("owner");
     expect(problems({ owner: undefined })).toContain("owner");
+    for (const owner of ["Acme", "1acme", "ac.me", "ac_me", "acme\n"])
+      expect(problems({ owner, name: `${owner}.mark` }), owner).toContain("owner must be");
   });
 
   it("refuses a name no client is sure to take", () => {
@@ -251,6 +324,10 @@ describe("beside the registered tools", () => {
     const bad = { ...good, name: "bad", purpose: "" };
     expect(() => registerTool(bad)).toThrow("purpose is empty");
     expect(listTools()).not.toContain(bad);
+  });
+
+  it("keeps a registered tool as it was checked", () => {
+    for (const part of [good, good.hints, good.evals]) expect(Object.isFrozen(part)).toBe(true);
   });
 
   it("lists them by name, whatever registered first", () => {

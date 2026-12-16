@@ -32,12 +32,14 @@ export function toolProblems(tool: Tool): string[] {
   return out;
 }
 
-/** Adds a tool. Throws if it breaks a rule (`toolProblems`). */
+/** Adds a tool, frozen as it was checked. Throws if it breaks a rule (`toolProblems`). */
 export function registerTool(tool: Tool): void {
   const problems = toolProblems(tool);
   if (tools.has(tool.name)) problems.push(`Tool "${tool.name}" is already registered`);
   if (problems.length > 0) throw new Error(problems.join("; "));
-  tools.set(tool.name, tool);
+  Object.freeze(tool.hints);
+  Object.freeze(tool.evals);
+  tools.set(tool.name, Object.freeze(tool));
 }
 
 /** Every tool, by name: the same order whatever registered first. */

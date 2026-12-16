@@ -13,13 +13,14 @@ export const UNIT_WORDS = [
   "place",
   "frames per second",
   "multiplier",
+  "count",
 ] as const;
 
 export type UnitWord = (typeof UNIT_WORDS)[number];
 
 /** A unit word in running text (singular or plural; "frames per second" is found by "frames"). */
 const UNIT =
-  /\bframes?\b|\bpixels?\b|\bdegrees?\b|\bfraction 0[–-]1\b|\bpercent\b|\bplace\b|\bmultipliers?\b/i;
+  /\bframes?\b|\bpixels?\b|\bdegrees?\b|\bfraction 0[–-]1\b|\bpercent\b|\bplace\b|\bmultipliers?\b|\bcounts?\b/i;
 /** Seconds as a unit of time ("frames per second" is a rate, "the second half" an ordinal). */
 const SECONDS = /\bseconds\b|\bsecs?\b|\b\d+(\.\d+)? ?second\b|\bin second\b/i;
 const SECONDS_OK = /\bper second\b/gi;

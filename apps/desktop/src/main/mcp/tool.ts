@@ -55,8 +55,8 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   purpose: string;
   resource: string;
   /**
-   * The category that must allow it, or that it only reads. A function only where the input
-   * decides (`set_setting`): null means that no category covers this input and the code the
+   * The category that must allow it, or that it only reads. A function only for `set_setting`,
+   * where the setting decides: null means that no category covers this input and the code the
    * handler calls asks instead.
    */
   access: AgentAccessCategory | "reads" | ((input: z.output<I>) => AgentAccessCategory | null);
