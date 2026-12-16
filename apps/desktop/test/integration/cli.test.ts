@@ -403,6 +403,7 @@ describe("apply", () => {
       ok: true,
       applied: 2,
       written: true,
+      revision: null, // no --base: nothing says what the agent has seen
       changed: [{ id: "chart", name: expect.any(String) }],
       created: [],
       verify: { kind: "frames", ranges: [expect.objectContaining({ from: expect.any(Number) })] },
@@ -516,6 +517,7 @@ describe("apply", () => {
     const name = (n: string) => [{ type: "setClipMeta", payload: { clip: "chart", name: n } }];
     const ok = await cli("apply", dir, batch("apply-base-1", name("A")), "--base", read.revision);
     expect(ok.code, ok.stderr).toBe(0);
+    expect(ok.stdout).toMatch(/^Revision: [0-9a-f]{16}$/m);
     // the user renames it meanwhile
     const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
     for (const t of doc.tracks) for (const c of t.clips) if (c.id === "chart") c.name = "User";

@@ -13,11 +13,10 @@ import {
   clashing,
   isShiftMarker,
   MAX_TOUCHED,
-  SHIFT,
+  mergeTouched,
   shiftsOf,
   type Touched,
   touchedValues,
-  touchesOverlap,
 } from "./touched.js";
 
 type Value = Exclude<Touched, { file: string }>;
@@ -38,73 +37,38 @@ function upgraded(doc: ProjectDoc): ProjectDoc | null {
   return "problem" in m || !isObj(m.json) ? null : m.json;
 }
 
-/** True when `own` holds `t` or a value around it (same clip, a prefix of its path); never the
-    whole project (`MAX_TOUCHED`'s cap), which would hide every change. */
-function covered(t: Value, own: readonly Touched[]): boolean {
-  return own.some(
-    (o) =>
-      isValue(o) &&
-      o.clip === t.clip &&
-      (o.clip !== undefined || o.path.length > 0) &&
-      o.path.length <= t.path.length &&
-      o.path.every((p, i) => p === t.path[i]),
-  );
-}
-
-/** Every value touched from `a` to `b`, uncapped: the cap applies to what is left of it. */
-const allTouched = (a: ProjectDoc, b: ProjectDoc) => touchedValues(a, b, Number.POSITIVE_INFINITY);
+const WHOLE: Touched[] = [{ path: [] }];
+const isWhole = (t: Touched) => isValue(t) && t.clip === undefined && t.path.length === 0;
 
 /**
- * The values changed between the agent's `base` and `now`, leaving out those only the request
- * itself changed (`own.touched`, up to its last write `own.last`; kept with `nextOwn`): every
- * value it touched that changed again since `own.last` still counts. A base in an older format is
- * upgraded first, so only real changes count; one that can't be is the whole project. More than
- * `MAX_TOUCHED` values left is the whole project.
+ * The values others changed since the agent's read. One write: from what it read (`seen`) to
+ * `now`. A step of a request: from what the request last left (`seen`) to `now`, plus those others
+ * changed before that (`theirs`, what this gave at the step before; the request's ledger keeps
+ * it). So a value stays changed until the agent reads again, also when it was put back, and the
+ * request's own writes are in no part of it. A `seen` in an older format is upgraded first, so
+ * only real changes count; one that can't be, or more than `MAX_TOUCHED` values, is the whole
+ * project.
  */
 export function changedSince(
-  base: ProjectDoc,
+  seen: ProjectDoc,
   now: ProjectDoc,
-  own?: { touched: readonly Touched[]; last: ProjectDoc },
+  theirs: readonly Touched[] = [],
 ): Touched[] {
-  const from = upgraded(base);
-  if (from === null) return [{ path: [] }];
-  const all = allTouched(from, now);
-  let out = all;
-  if (own) {
-    const last = upgraded(own.last);
-    if (last === null) return [{ path: [] }];
-    const key = (t: Touched) => JSON.stringify(t);
-    out = all.filter((t) => !isShiftMarker(t) && (!isValue(t) || !covered(t, own.touched)));
-    const seen = new Set(out.map(key));
-    for (const t of allTouched(last, now)) if (!isShiftMarker(t) && !seen.has(key(t))) out.push(t);
-    // moves once per clip: base to now, less the request's own (markers of two diffs would add up)
-    const mine = shiftsOf(own.touched);
-    for (const [clip, d] of shiftsOf(all)) {
-      const left = d - (mine.get(clip) ?? 0);
-      if (left !== 0) out.push({ clip, path: [SHIFT, String(left)] });
-    }
-  }
-  return out.filter((t) => !isShiftMarker(t)).length > MAX_TOUCHED ? [{ path: [] }] : out;
-}
-
-/**
- * The request's own values after a write that passed (`planned`: what it touched on `now`, best
- * uncapped), from those before it (`own`, up to its last write `last`): those changed by anyone
- * since `last` are no longer its own, so a later write of the request to one still conflicts.
- * The request's ledger keeps this, not `own` plus `planned`.
- */
-export function nextOwn(
-  own: readonly Touched[],
-  last: ProjectDoc,
-  now: ProjectDoc,
-  planned: readonly Touched[],
-): Touched[] {
-  const was = upgraded(last);
-  const since = was === null ? [{ path: [] }] : allTouched(was, now);
-  // shortcut: a coarse own value (a clip the request added) is dropped whole when anyone changes
-  // inside it, so its later writes there are refused until a read; keep the rest if that bites.
-  // a move the request made stays its own: `changedSince` takes it off the clip's moves since base
-  return [...own.filter((o) => isShiftMarker(o) || !touchesOverlap([o], since)), ...planned];
+  const from = upgraded(seen);
+  if (from === null || theirs.some(isWhole)) return WHOLE;
+  // uncapped: the cap applies to all of it, below
+  const since = touchedValues(from, now, Number.POSITIVE_INFINITY);
+  const merged = mergeTouched(theirs, since);
+  // a clip moved whole in one part and in pieces in the other can't be followed: all of it changed
+  const pieces = [...theirs, ...since]
+    .filter((t) => isShiftMarker(t) && !merged.includes(t))
+    .map((t) => ({ ...t, path: [] }));
+  const values = new Map(
+    [...merged, ...pieces].filter((t) => !isShiftMarker(t)).map((t) => [JSON.stringify(t), t]),
+  );
+  if (values.size > MAX_TOUCHED) return WHOLE;
+  // every marker stays: the moves of one clip add up (`shiftsOf`)
+  return [...values.values(), ...merged.filter(isShiftMarker)];
 }
 
 /** The value at a touched place in `doc` (list items by id); undefined when it isn't there. */
@@ -127,7 +91,7 @@ function valueAt(doc: ProjectDoc, t: Value): unknown {
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** Where a value is, in words: `"props.opacity" of clip "title"`. */
-function place(c: Conflict): string {
+function place(c: Value): string {
   // cut so the longest message stays under MAX_REFUSAL_LENGTH
   const path = cut(c.path.join("."), 28);
   const clip = c.clip === undefined ? "" : cut(c.clip, 20);
@@ -145,6 +109,21 @@ function nowText(c: Conflict): string {
   if (c.now === undefined) return " (now gone)";
   return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 20)})`;
 }
+
+/**
+ * The warning of a write that passed though others changed something since the read (`changed`,
+ * of `changedSince`), or null when they changed nothing: what it left is not all the agent has
+ * seen, so it is no base for a next write. Names a few of the values.
+ */
+export function unseenWarning(changed: readonly Touched[]): string | null {
+  const places = changed.filter((t): t is Value => isValue(t) && !isShiftMarker(t)).map(place);
+  if (places.length === 0) return null;
+  const more = places.length - NAMED;
+  const names = `${places.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return `Others changed ${names} since your read. Read the project again before you give another base.`;
+}
+/** How many values `unseenWarning` names. */
+const NAMED = 3;
 
 /** A clip's start and length: a whole-clip move since the read is not followed into these. */
 const TIMING = new Set(["from", "duration"]);

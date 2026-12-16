@@ -11,13 +11,13 @@ import {
   exampleProject,
   followMoves,
   MAX_TOUCHED,
-  nextOwn,
   type OperationCall,
   type ProjectDoc,
   refusalLint,
   staleCalls,
   type Touched,
   touchedValues,
+  unseenWarning,
 } from "../src/index.js";
 import { testContext } from "./operation-kit.js";
 
@@ -61,26 +61,25 @@ describe("changedSince and conflictRefusal", () => {
     expect(conflictRefusal(changedSince(base, now), [text], now, REV)).toBeNull();
   });
 
-  it("own change is not a conflict", () => {
-    const now = withOpacity(base, 0.7);
-    const changed = changedSince(base, now, { touched: [opacity], last: now });
-    expect(conflictRefusal(changed, [opacity], now, REV)).toBeNull();
-  });
-
-  it("user change after own write conflicts", () => {
+  it("a user change after the request's write conflicts", () => {
     const last = withOpacity(base, 0.7);
     const now = withOpacity(base, 0.4);
-    const changed = changedSince(base, now, { touched: [opacity], last });
-    expect(conflictRefusal(changed, [opacity], now, REV)?.conflicts?.[0]?.now).toBe(0.4);
+    const r = conflictRefusal(changedSince(last, now), [opacity], now, REV);
+    expect(r?.conflicts?.[0]?.now).toBe(0.4);
+    // its own write is in no part of what others changed
+    expect(changedSince(last, last)).toEqual([]);
   });
 
-  it("a change before the request's first write still counts after it", () => {
-    // the user changed opacity before the agent's write to text; a later write to opacity
-    const userNow = withOpacity(base, 0.4);
-    const last = structuredClone(userNow);
-    titleOf(last).props.text = "Hi";
-    const changed = changedSince(base, last, { touched: [text], last });
-    expect(conflictRefusal(changed, [opacity], last, REV)?.code).toBe("conflict.changedSince");
+  it("a value others changed at an earlier step still counts, also once put back", () => {
+    const theirs = changedSince(base, withOpacity(base, 0.4));
+    for (const now of [withOpacity(base, 0.4), base]) {
+      const changed = changedSince(now, now, theirs);
+      expect(changed).toEqual([opacity]);
+      expect(conflictRefusal(changed, [opacity], now, REV)?.code).toBe("conflict.changedSince");
+      expect(conflictRefusal(changed, [text], now, REV)).toBeNull();
+    }
+    // named once, however often it changed
+    expect(changedSince(base, withOpacity(base, 0.2), theirs)).toEqual([opacity]);
   });
 
   it("removed clip conflicts", () => {
@@ -108,42 +107,26 @@ describe("changedSince and conflictRefusal", () => {
   });
 });
 
-describe("the request's own values (review fixes)", () => {
+describe("what others changed (review fixes)", () => {
   const base = withOpacity(exampleProject(), 1);
-  const set = (path: string[], value: unknown): OperationCall => ({
-    type: "setProp",
-    payload: { clip: "title", path, value },
+  it("more than MAX_TOUCHED values over the steps are the whole project, and stay it", () => {
+    const part = (n: number): Touched[] =>
+      Array.from({ length: MAX_TOUCHED }, (_, i) => ({ clip: "box", path: [`k${n}.${i}`] }));
+    expect(changedSince(base, base, part(1))).toHaveLength(MAX_TOUCHED);
+    const whole = changedSince(base, withOpacity(base, 0.4), part(1));
+    expect(whole).toEqual([{ path: [] }]);
+    expect(changedSince(base, withOpacity(base, 0.4), whole)).toEqual(whole);
   });
 
-  it("a user edit between two own writes still counts at a third write", () => {
-    const l1 = run(base, [set(["props", "text"], "A")]);
-    const n2 = structuredClone(l1);
-    titleOf(n2).props.text = "U";
-    // w2 adds a size key, passing the check; the ledger then keeps nextOwn
-    const changed2 = changedSince(base, n2, { touched: touchedValues(base, l1), last: l1 });
-    const l2 = run(n2, [
-      {
-        type: "setKeyframe",
-        payload: { clip: "title", path: ["props", "size"], frame: 20, value: 70 },
-      },
-    ]);
-    const planned2 = touchedValues(n2, l2);
-    expect(conflictRefusal(changed2, planned2, n2, REV)).toBeNull();
-    const own = nextOwn(touchedValues(base, l1), l1, n2, planned2);
-    // w3 writes text again: the user's "U" is not the request's own
-    const changed3 = changedSince(base, l2, { touched: own, last: l2 });
-    expect(conflictRefusal(changed3, [text], l2, REV)?.conflicts?.[0]?.now).toBe("U");
-    // the request's own key still passes
-    expect(conflictRefusal(changed3, planned2, l2, REV)).toBeNull();
-  });
-
-  it("own writes past MAX_TOUCHED values do not refuse the request's next write", () => {
-    const now = structuredClone(base);
-    for (let i = 0; i <= MAX_TOUCHED; i++) titleOf(now).props[`k${i}`] = i;
-    const own = touchedValues(base, now, Number.POSITIVE_INFINITY);
-    expect(own.length).toBeGreaterThan(MAX_TOUCHED);
-    const changed = changedSince(base, now, { touched: own, last: now });
-    expect(conflictRefusal(changed, [opacity], now, REV)).toBeNull();
+  it("the warning names a few values, and none when nothing changed", () => {
+    expect(unseenWarning([])).toBeNull();
+    const many = Array.from({ length: 90 }, (_, i) => ({
+      clip: "c".repeat(64),
+      path: ["props", `${"p".repeat(64)}${i}`],
+    }));
+    const w = unseenWarning([text, ...many]);
+    expect(w).toMatch(/^Others changed "props\.text" of clip "title", .* and 88 more since/);
+    expect(w?.length).toBeLessThan(330);
   });
 
   it("a whole-project conflict carries no copy of the project", () => {
@@ -229,43 +212,56 @@ describe("followMoves", () => {
   };
   const movedBy = (changed: Touched[]) => followMoves([key20], changed)?.moved.get("title");
 
-  it("a user move before and after a request write is followed once (review fix)", () => {
+  it("moves of others at several steps are followed once, as their sum", () => {
     const base = exampleProject();
     const n1 = run(base, [move(20)]);
-    const last = run(n1, [
-      { type: "setProp", payload: { clip: "title", path: ["props", "text"], value: "A" } },
-    ]);
-    const now = run(last, [move(30)]);
-    const changed = changedSince(base, now, { touched: touchedValues(n1, last), last });
-    expect(movedBy(changed)).toBe(30);
-    expect(followMoves([key20], changed)?.calls[0]?.payload).toMatchObject({ frame: 50 });
+    const n2 = run(n1, [move(30)]);
+    const one = changedSince(base, n1);
+    const two = changedSince(n1, n2, one);
+    expect(movedBy(two)).toBe(30);
+    expect(followMoves([key20], two)?.calls[0]?.payload).toMatchObject({ frame: 50 });
+    // the next step, with no move since: not added again
+    expect(movedBy(changedSince(n2, n2, two))).toBe(30);
+    // moved back: nothing to follow, but the start was changed
+    const back = changedSince(n2, base, two);
+    expect(movedBy(back)).toBeUndefined();
+    expect(staleCalls([move(5)], back)).toEqual([{ clip: "title", path: ["from"] }]);
   });
 
-  it("the request's own moves are never followed, however many (review fix)", () => {
-    const base = exampleProject();
-    const l1 = run(base, [move(20)]);
-    const l2 = run(l1, [move(30)]);
-    const own = nextOwn(touchedValues(base, l1), l1, l1, touchedValues(l1, l2));
-    expect(movedBy(changedSince(base, l2, { touched: own, last: l2 }))).toBeUndefined();
-  });
-
-  it("a user move after the request's own move follows only the user's (review fix)", () => {
+  it("the request's own move taken back is followed back, whole or in part", () => {
     const base = exampleProject();
     const last = run(base, [move(20)]);
-    const now = run(last, [move(30)]);
-    const changed = changedSince(base, now, { touched: touchedValues(base, last), last });
-    expect(movedBy(changed)).toBe(10);
+    expect(movedBy(changedSince(last, base))).toBe(-20);
+    expect(movedBy(changedSince(last, run(last, [move(5)])))).toBe(-15);
   });
 
-  it("the request's own move stays its own after a user move of the same size (review fix)", () => {
+  it("a key moved by hand never passes as part of the clip's move at another step", () => {
     const base = exampleProject();
-    const l1 = run(base, [move(15)]);
-    const n2 = run(l1, [move(30)]);
-    const l2 = run(n2, [
-      { type: "setProp", payload: { clip: "title", path: ["props", "text"], value: "A" } },
-    ]);
-    const own = nextOwn(touchedValues(base, l1), l1, n2, touchedValues(n2, l2));
-    expect(movedBy(changedSince(base, l2, { touched: own, last: l2 }))).toBe(15);
+    const keyed = (d: ProjectDoc) =>
+      (titleOf(d).props.size as { keyframes: { id: string; frame: number }[] }).keyframes;
+    const keyMoved = (d: ProjectDoc) => {
+      const out = structuredClone(d);
+      const k = keyed(out)[1];
+      if (k) k.frame += 3;
+      return out;
+    };
+    const id = keyed(base)[1]?.id as string;
+    const planned: Touched[] = [
+      { clip: "title", path: ["props", "size", "keyframes", id, "frame"] },
+    ];
+    const n1 = run(base, [move(30)]);
+    const k1 = keyMoved(base);
+    for (const [a, b] of [
+      [n1, keyMoved(n1)],
+      [k1, run(k1, [move(30)])],
+    ] as const) {
+      const changed = changedSince(a, b, changedSince(base, a));
+      expect(conflictRefusal(changed, planned, b, REV)?.code).toBe("conflict.changedSince");
+      // nor is another key put at a frame that did not follow the move
+      const calls = followMoves([key20], changed)?.calls ?? [];
+      const touched = touchedValues(b, run(b, calls));
+      expect(conflictRefusal(changed, touched, b, REV)?.code).toBe("conflict.changedSince");
+    }
   });
 
   it("a move or trim of a moved clip never follows; a change of track only does", () => {

@@ -1,9 +1,9 @@
 /**
  * Request ledgers (#248, spec 2026-12-15-overlapping-edits §4): `kinetic apply --request <id>`
- * keeps, per agent and request, the revision the request started from (`base`), the revision of
- * its last write (`last`) and the values that are its own (`own`, kept with `nextOwn`), so a later
- * write of the request is checked against its base without counting its own changes. Read and
- * written under the project's write lock (`cli-apply.ts`).
+ * keeps, per agent and request, the revision its last step left (`last`) and what others changed
+ * from the request's read up to it (`theirs`), so a later step is checked against everything
+ * others changed since that read (`changedSince`) without counting the request's own writes. Read
+ * and written under the project's write lock (`cli-apply.ts`).
  *
  * Agent names and request ids allow "..", ":" and spaces, so neither is ever a path part as
  * given: `.kinetic/requests/<hex of the agent>/<hex of the id>.json` holds the raw agent and id
@@ -21,13 +21,14 @@ export const REQUESTS_DIR = "requests";
 export const REQUEST_KEPT_MS = 7 * 24 * 3600 * 1000;
 
 export interface RequestLedger {
-  /** The revision the request started from (the `--base` it was given, or its first read). */
-  base: string;
-  /** The revision its last write wrote. */
+  /** The revision its last step left. */
   last: string;
-  /** The values it changed that no one changed since. */
-  own: Touched[];
-  /** The revision a step of it was last refused at, since its last write: a `--base` equal to it
+  /** What others changed since the agent's read, up to `last`: theirs until it reads again. */
+  theirs: Touched[];
+  /** The revisions its steps were given as `--base` or gave back: one of them given as `--base`
+      is no sign of a new read. */
+  known: string[];
+  /** The revision a step of it was last refused at, since `last`: a `--base` equal to it
       is a read again, which starts the request over (`cli-apply.ts`). */
   refusedAt?: string;
 }
@@ -66,13 +67,13 @@ export async function readRequest(
     if ((await kindOf(io, p.file)) !== "file") return null;
     const l = parseJsonText(await ioOf(io).readFile(p.file));
     if (!isObj(l) || l.agent !== agent || l.id !== id) return null;
-    const { base, last, own, refusedAt } = l;
-    if (typeof base !== "string" || !REVISION.test(base)) return null;
+    const { last, theirs, known, refusedAt } = l;
     if (typeof last !== "string" || !REVISION.test(last)) return null;
-    if (!Array.isArray(own) || !own.every(isTouched)) return null;
+    if (!Array.isArray(theirs) || !theirs.every(isTouched)) return null;
+    if (!isStrings(known) || !known.every((r) => REVISION.test(r))) return null;
     if (refusedAt !== undefined && (typeof refusedAt !== "string" || !REVISION.test(refusedAt)))
       return null;
-    return { base, last, own, ...(refusedAt === undefined ? {} : { refusedAt }) };
+    return { last, theirs, known, ...(refusedAt === undefined ? {} : { refusedAt }) };
   } catch {
     return null; // a bad name, gone meanwhile or unreadable: none, which only starts over
   }
@@ -91,7 +92,7 @@ export async function recordRequest(
   await ensureLocalFolder(io, p.local);
   await ensurePlainFolder(io, p.requests);
   await ensurePlainFolder(io, p.folder);
-  const body = { agent, id, base: l.base, last: l.last, own: l.own, refusedAt: l.refusedAt };
+  const body = { agent, id, ...l };
   await writeTextAtomic(p.file, `${JSON.stringify(body)}\n`, io, { follow: false });
   await prune(p.requests, io).catch(() => {}); // a prune that fails only keeps stale ledgers
 }

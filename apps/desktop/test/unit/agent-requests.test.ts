@@ -1,6 +1,6 @@
 /**
- * Request ledgers (#248): `kinetic apply --request <id>` keeps, per agent and request, the base the
- * request started from, the revision of its last write and the values that are its own, in
+ * Request ledgers (#248): `kinetic apply --request <id>` keeps, per agent and request, the revision
+ * its last step left, what others changed since its read and the revisions it knows, in
  * `.kinetic/requests/<agent>/<id>.json`. Agent names and ids may hold ".." ":" and spaces, so
  * neither is ever a path part as given; nothing is read or written through a link.
  */
@@ -31,9 +31,9 @@ afterEach(() => {
 });
 
 const ledger: RequestLedger = {
-  base: "0123456789abcdef",
   last: "fedcba9876543210",
-  own: [{ clip: "title", path: ["props", "text"] }, { file: "components/a.tsx" }],
+  known: ["0123456789abcdef", "fedcba9876543210"],
+  theirs: [{ clip: "title", path: ["props", "text"] }, { file: "components/a.tsx" }],
 };
 const requests = (dir: string) => join(dir, ".kinetic", "requests");
 
@@ -93,10 +93,17 @@ describe("request ledgers", () => {
     const file = join(folder, `${Buffer.from("r-1").toString("hex")}.json`);
     writeFileSync(file, "{ nope");
     expect(await readRequest(dir, "Claude", "r-1")).toBeNull();
-    writeFileSync(file, JSON.stringify({ ...ledger, agent: "Claude", id: "r-1", base: "../x" }));
-    expect(await readRequest(dir, "Claude", "r-1")).toBeNull();
-    writeFileSync(file, JSON.stringify({ ...ledger, agent: "Claude", id: "r-1", own: [{}] }));
-    expect(await readRequest(dir, "Claude", "r-1")).toBeNull();
+    for (const bad of [
+      { last: "../x" },
+      { theirs: [{}] },
+      { theirs: undefined }, // a ledger from before it was kept: never read as "nothing changed"
+      { known: ["../x"] },
+      { known: undefined },
+      { refusedAt: 1 },
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...ledger, agent: "Claude", id: "r-1", ...bad }));
+      expect(await readRequest(dir, "Claude", "r-1"), JSON.stringify(bad)).toBeNull();
+    }
     writeFileSync(file, JSON.stringify({ ...ledger, agent: "Claude", id: "r-2" }));
     expect(await readRequest(dir, "Claude", "r-1")).toBeNull();
   });

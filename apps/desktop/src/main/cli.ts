@@ -490,7 +490,7 @@ class Cli {
           ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
-          // the --base of a next write that builds on this one
+          // the --base of a next write that builds on this one; null when it can't be one
           revision: r.revision,
         }),
       );
