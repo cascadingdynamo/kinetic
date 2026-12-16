@@ -147,6 +147,25 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
   expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
 });
 
+it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {
+  const learn = listTools().find((t) => t.name === "learn") as Tool;
+  const { check: called } = await loadEvalTask("learn-an-operation");
+  const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
+    .structuredContent as { example: { type: string; payload: object } };
+  const say = (payload: object) =>
+    called({ projectDir: base, answer: JSON.stringify({ ...example, payload }) });
+  const payload = { check: "offscreen", clip: "c1", reason: "It slides in" };
+  // the names an agent has to learn are the operation's own
+  expect(Object.keys(example.payload).sort()).toEqual(Object.keys(payload).sort());
+  expect(await say(payload)).toEqual([]);
+  expect(await say({ ...payload, clip: "c2", reason: "" })).toHaveLength(2);
+
+  const { check: failing } = await loadEvalTask("check-a-failing-clip");
+  const answer = (text: string) => failing({ projectDir: base, answer: text });
+  expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
+  expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
+});
+
 it("the 500 clips are a project without problems", () => {
   const { problems } = validateProject(manyClips(), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
   expect(problems).toEqual([]);
