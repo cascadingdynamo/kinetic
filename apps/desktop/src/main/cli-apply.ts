@@ -655,7 +655,10 @@ export function formatApplied(
   r: Omit<Extract<ApplyResult, { ok: true }>, "revision"> & { revision?: string },
 ): string {
   const changes = `${total} change${total === 1 ? "" : "s"}`;
-  if (!r.written && !r.dryRun) return `Nothing to change: ${file} already is as the batch asks.`;
+  if (!r.written && !r.dryRun) {
+    const nothing = `Nothing to change: ${file} already is as the batch asks.`;
+    return r.revision ? `${nothing}\nRevision: ${r.revision}` : nothing;
+  }
   const lines = [
     r.dryRun
       ? !r.wouldWrite

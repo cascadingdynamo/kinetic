@@ -14,6 +14,7 @@ import type { Touched } from "@kinetic/project";
 import { AGENT_NAME } from "../shared/change-by.js";
 import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
+import { REVISION } from "./revisions.js";
 
 export const REQUESTS_DIR = "requests";
 /** Ledgers not written for this long are pruned when another is written. */
@@ -31,7 +32,6 @@ export interface RequestLedger {
   refusedAt?: string;
 }
 
-const REVISION = /^[0-9a-f]{16}$/;
 const hex = (s: string) => Buffer.from(s, "utf8").toString("hex");
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

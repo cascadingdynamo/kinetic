@@ -1015,6 +1015,16 @@ describe("the text output", () => {
     expect(
       formatApplied("p/project.json", 1, {
         ok: true,
+        written: false,
+        result: result(),
+        revision: "0123456789abcdef",
+      }),
+    ).toBe(
+      "Nothing to change: p/project.json already is as the batch asks.\nRevision: 0123456789abcdef",
+    );
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
         written: true,
         result: result(),
         snapshot: { path: ".kinetic/snapshots/000003-x" },
