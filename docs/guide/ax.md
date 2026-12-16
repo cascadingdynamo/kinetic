@@ -13,6 +13,14 @@ The shapes below are shared by every agent-facing surface: `kinetic apply` now, 
 - **ChangeResult** (`packages/project/src/change-result.ts`): `{ applied, changed, created, verify, warnings }` for every successful edit. `changed` and `created` are `{ id, name }` (so an agent learns the ids Kinetic made up), `warnings` are the validation warnings the change added.
 - **ChangeBy** (`apps/desktop/src/shared/change-by.ts`): who made a change. An agent is `agent:<name>`, never one "ai": the History names it. Agents' changes are on the others track; `kinetic apply --as <name>` writes as that agent (default `kinetic apply`), and a batch's `label` names the change. A command an agent runs in the app (the MCP tools, later) goes through `runCommand(id, { by: "agent:<name>" })` in `apps/desktop/src/ui/commands/registry.ts`, so its synchronous part never counts as the user's: an extension's command it runs edits on the others track there. After the run's first `await` the agent is no longer visible, and an edit is judged by the owner's open runs and the last press (ADR 0007, Task 30C). A write is named only when it went from exactly the bytes the app knew: two `kinetic apply` writes that land before the app's watcher reports either both show as outside edits (the safe direction).
 
+## Writing while others edit
+
+You, the user and other agents can change one project at the same time. For each request:
+
+1. Read the project (`kinetic inspect <dir> --json`) and keep its `revision`.
+2. Make every edit of the request with `kinetic apply <dir> <batch.json> --as <name> --request <id>`, and give the first one `--base <revision>`. One id for the whole request: the user sees it as one row in the History and undoes it whole.
+3. On `conflict.changedSince` or `conflict.baseUnknown`, nothing was written. Read the project again, decide again with what is there now, and give the refusal's `revision` (or the newer one you read) as `--base`. Never put back a value only to get your write through.
+
 ## Units
 
 Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/engine/src/units.ts`, re-exported by `@kinetic/project`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier); seconds are refused for time. Component and modifier props use the same list: a number prop declares `unit`, and every prop a `title` and a `description` (see [Prop and modifier words](#prop-and-modifier-words)). Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
