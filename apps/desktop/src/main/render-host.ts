@@ -191,6 +191,11 @@ export class RenderHost {
     this.liveness = setInterval(() => this.checkHeartbeat(), 500);
   }
 
+  /** It can't draw any more: its page kept failing. */
+  get gaveUp(): boolean {
+    return this.broken !== undefined;
+  }
+
   static async start(opts: RenderHostOptions = {}): Promise<RenderHost> {
     await app.whenReady();
     const diag =

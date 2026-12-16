@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
+import { MAX_DESCRIPTION } from "../../src/main/mcp/budgets.js";
 import { listTools, registerTool, toolProblems } from "../../src/main/mcp/registry.js";
 import { defineTool, type Tool } from "../../src/main/mcp/tool.js";
 
@@ -26,12 +27,18 @@ const good = defineTool({
     items: z.array(z.strictObject({ id: z.string(), name: z.string(), at_frame: z.int() })),
   }),
   hints: { readOnly: true, destructive: false },
+  example: { query: "beat" },
   evals: ["markers"],
   run: async ({ from_frame = 0 }) => ({ items: [{ id: "a", name: "Beat", at_frame: from_frame }] }),
 });
 
-const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
+const all = (change: Partial<Record<keyof Tool, unknown>>) =>
   toolProblems({ ...good, ...change } as Tool).join("\n");
+/** Without the example's, which no longer fits when a test changes the input. */
+const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
+  all(change)
+    .replace(/^.*example is not an input.*\n?/m, "")
+    .trimEnd();
 const input = (shape: z.ZodRawShape) => problems({ input: z.strictObject(shape) });
 const output = (shape: z.ZodRawShape) => problems({ output: z.strictObject(shape) });
 const WRITES = { access: "editing", hints: { readOnly: false, destructive: true } };
@@ -66,6 +73,13 @@ describe("guard 1: coverage", () => {
   it.each(["purpose", "resource", "description"])("refuses a tool without a %s", (key) => {
     expect(problems({ [key]: " " })).toContain(`${key} is empty`);
     expect(problems({ [key]: undefined })).toContain(`${key} is empty`);
+  });
+
+  it("refuses a description longer than an agent should carry in every conversation", () => {
+    expect(problems({ description: "d".repeat(MAX_DESCRIPTION) })).toBe("");
+    expect(problems({ description: "d".repeat(MAX_DESCRIPTION + 1) })).toContain(
+      `description is too long: at most ${MAX_DESCRIPTION} characters`,
+    );
   });
 
   it("refuses a category Kinetic doesn't have, and names those it has", () => {
@@ -219,6 +233,14 @@ describe("guard 2: the input", () => {
   });
 });
 
+describe("the example", () => {
+  it("must be an input the tool takes, short enough for a refusal", () => {
+    expect(all({ example: { quary: "beat" } })).toContain("example is not an input it takes");
+    expect(all({ example: undefined })).toContain("example is not an input it takes");
+    expect(all({ example: { query: "x".repeat(1500) } })).toContain("example is too long");
+  });
+});
+
 describe("guard 4: names beside ids", () => {
   it("refuses an id in an output with no name beside it", () => {
     const id = z.string();
@@ -345,6 +367,11 @@ describe("guard 1: an eval task", () => {
     const task = await load("whole", [PROJECT, REQUEST, CHECK].join());
     expect(await task.check({ projectDir: dir, answer: "Beat" })).toEqual([]);
     expect(await task.check({ projectDir: dir, answer: "None" })).toEqual(["no Beat"]);
+  });
+
+  it("may make its project in a folder it is given", async () => {
+    const { project } = await load("made", ["project: (dir: string) => {}", REQUEST, CHECK].join());
+    expect(project).toBeTypeOf("function");
   });
 
   it("is refused when it isn't there or names no project, request or check", async () => {

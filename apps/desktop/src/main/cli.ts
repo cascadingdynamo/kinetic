@@ -6,7 +6,7 @@
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BUILTIN_COMPONENTS,
@@ -48,8 +48,11 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
-import { userPath } from "./launch-args.js";
+import { KeptHost } from "./kept-host.js";
+import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { resolveProjects, setupBlock } from "./mcp/projects.js";
+import { serveMcp } from "./mcp/server.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
@@ -136,17 +139,16 @@ async function accessRefusal(command: string, o: Options): Promise<AccessRefusal
 }
 
 class Cli {
-  private host: RenderHost | undefined;
+  private readonly host = new KeptHost(() => RenderHost.start({ diagnostics: this.diag }));
 
   constructor(private readonly diag: Diagnostics) {}
 
-  private async renderHost(): Promise<RenderHost> {
-    this.host ??= await RenderHost.start({ diagnostics: this.diag });
-    return this.host;
+  private renderHost(): Promise<RenderHost> {
+    return this.host.get();
   }
 
   async close(): Promise<void> {
-    await this.host?.close();
+    await this.host.close();
   }
 
   /** Loads the folder and validates it in the render host. Blocked projects skip the host. */
@@ -458,7 +460,7 @@ class Cli {
       // the operations see the project's own components' props, as the app's do: from a load in
       // the render worker (none when they don't build: an operation that needs them says so)
       const { loaded } = await this.inspectProject(pos.dir as string);
-      const table = this.host?.componentTable(loaded.dir) ?? null;
+      const table = this.host.host?.componentTable(loaded.dir) ?? null;
       if (!stoppedBy)
         r = await applyCalls(
           loaded.dir,
@@ -547,6 +549,34 @@ class Cli {
       o.json ? JSON.stringify({ ok: true, problems: [], clipErrors: [], ...r.json }) : r.text,
     );
     return EXIT.ok;
+  }
+
+  async mcp(folders: readonly string[], o: Options): Promise<number> {
+    const projects = await resolveProjects(folders.map((f) => userPath(f))).catch((e: Error) => {
+      throw new UsageError(`mcp: ${e.message}`);
+    });
+    if (o.config) {
+      const script = process.defaultApp ? process.argv[1] : undefined;
+      await out(
+        setupBlock(projects, {
+          platform: process.platform,
+          execPath: process.execPath,
+          ...(script === undefined ? {} : { script: resolve(script) }),
+          bridge: join(dirname(fileURLToPath(import.meta.url)), "mcp-bridge.cjs"),
+          env: { ...process.env, KINETIC_USER_DATA: userDataFromEnv() },
+        }),
+      );
+      return EXIT.ok;
+    }
+    const end = await serveMcp({
+      projects,
+      userDataDir: app.getPath("userData"),
+      diagnostics: this.diag,
+      renderHost: () => this.renderHost(),
+      stopSignals: STOP_SIGNALS,
+    });
+    if (end instanceof Error) throw new CommandError(`mcp: the server ended: ${end.message}`);
+    return end ? STOP_EXIT[end as StopSignal] : EXIT.ok;
   }
 
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
@@ -651,6 +681,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.apply(pos, o);
       case "settings":
         return await cli.settings(pos, o);
+      case "mcp":
+        return await cli.mcp(parsed.rest ?? [], o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {

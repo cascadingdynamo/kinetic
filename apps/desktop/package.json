@@ -23,6 +23,7 @@
     "@kinetic/engine": "*",
     "@kinetic/project": "*",
     "@lezer/highlight": "1.2.5",
+    "@modelcontextprotocol/server": "2.5.0",
     "dockview-core": "8.11.0",
     "electron": "^45.6.0",
     "esbuild": "^0.28.2",

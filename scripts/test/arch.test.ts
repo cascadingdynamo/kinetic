@@ -129,6 +129,10 @@ describe("architecture guardrails (real rules)", () => {
       "extension-api-imports-nothing-from-the-app",
       "apps/desktop/src/ui/extension-api/bad-import.ts",
     ],
+    ["agent-tools-change-nothing-themselves", "apps/desktop/src/main/mcp/tools/bad-write.ts"],
+    ["agent-tools-change-nothing-themselves", "apps/desktop/src/main/mcp/tools/bad-fs.ts"],
+    ["agent-tools-change-nothing-themselves", "apps/desktop/src/main/mcp/tools/bad-server.ts"],
+    ["agent-tools-change-nothing-themselves", "apps/desktop/src/main/mcp/bad-helper.ts"],
   ];
 
   it.each(expected)("fires %s for %s", (rule, from) => {
@@ -148,6 +152,11 @@ describe("architecture guardrails (real rules)", () => {
       (v) => v.from.endsWith("ui/ok-windows.ts") || v.from.includes("ui/windows/"),
     );
     expect(hit).toBeUndefined();
+  });
+
+  it("lets the MCP server take what agent tools may not, and a tool its types", () => {
+    const ok = ["server.ts", "tool.ts", "tools/ok.ts"].map((f) => `apps/desktop/src/main/mcp/${f}`);
+    expect(fixture.summary.violations.filter((v) => ok.includes(v.from))).toEqual([]);
   });
 
   it("allows dockview-core inside src/ui/layout", () => {
