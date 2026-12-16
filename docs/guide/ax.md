@@ -37,7 +37,7 @@ An agent reads and changes Kinetic's settings with `kinetic settings` ([CLI refe
 
 ## Units
 
-Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/engine/src/units.ts`, re-exported by `@kinetic/project`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier); seconds are refused for time. Component and modifier props use the same list: a number prop declares `unit`, and every prop a `title` and a `description` (see [Prop and modifier words](#prop-and-modifier-words)). Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
+Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/engine/src/units.ts`, re-exported by `@kinetic/project`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count); seconds are refused for time. Component and modifier props use the same list: a number prop declares `unit`, and every prop a `title` and a `description` (see [Prop and modifier words](#prop-and-modifier-words)). Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
 
 ## Checking a change
 
@@ -68,6 +68,18 @@ Defaults (exceptions allowed, each with a written reason):
 - An exception is written on the documented refusal, `exceptions: { fix: "<why>" }` (rules: `length`, `names`, `fix`), and counted against `EXCEPTIONS_BUDGET` in the lint's test. The budget only shrinks: lower it when an exception goes.
 
 Every public operation's `about` is checked by `aboutProblems` when it registers: a summary, `whenToUse` (naming the sibling operation where one exists: setProp vs setKeyframe, moveClip vs trimClip), `verify` (kind and a sentence), every payload member described with its unit, an example that is accepted and refusals that are refused. The [operations reference](../generated/operations.md) is generated from it.
+
+## Agent tools
+
+The MCP server (being built, #414) will list only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds no tool yet. A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
+
+- **Coverage:** a purpose, a resource, a description, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
+- **Input:** `z.strictObject` at every depth, every parameter described and of a type (`z.any()` is refused). Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its name or description, and seconds are refused. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check, and the type and unit of `set_setting`'s `value` to the setting.
+- **Output:** strict too, but a map by name is fine. Every id has its name beside it (`id` and `name`, `clip_id` and `clip_name`), except `read_id`, `request_id` and `cursor_id`. It must have a JSON schema as the client gets it, so no transforms.
+- **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse.
+- **Names:** Kinetic's are bare (`find`), an extension's are `<owner>.<name>`. Two names that differ only by `.` and `_` are refused.
+
+An **eval task** (`evals/mcp/load-task.ts`) names the project it starts from, what the user asks, and a `check` that says why a result is wrong. The app doesn't ship them, so registering a tool only checks that it names one; `apps/desktop/test/unit/mcp-registry.test.ts` loads the tasks of every registered tool, without a model.
 
 ## Prop and modifier words
 
