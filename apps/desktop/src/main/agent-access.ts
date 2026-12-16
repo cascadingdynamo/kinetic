@@ -5,7 +5,7 @@
  * What the app would fall back from is a `problem` here, so the gate fails closed.
  */
 import { join } from "node:path";
-import type { StoredSettings } from "../shared/agent-access.js";
+import { chooseAgain, type StoredSettings } from "../shared/agent-access.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import {
   type KeyedContent,
@@ -82,7 +82,9 @@ export async function storedUserSettings(
       pending !== undefined &&
       pending.id !== content.rest[APPLIED_FIELD] &&
       !(await isStale(pending, join(dir, "settings.json"), io));
-    return { values: waits ? applyPending(content.values, pending.changes) : content.values };
+    if (!waits) return { values: content.values };
+    const under = pending.lost ? chooseAgain(content.values) : content.values;
+    return { values: applyPending(under, pending.changes) };
   } catch (e) {
     return { problem: e instanceof Unusable ? e.message : `settings.json: ${reasonOf(e)}` };
   }

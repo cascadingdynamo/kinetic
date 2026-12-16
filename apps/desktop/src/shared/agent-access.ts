@@ -59,8 +59,38 @@ export const AGENT_ACCESS_SETTINGS = Object.fromEntries(
 /** The user's stored settings by id, or why they can't be told (`settings.json is damaged`). */
 export type StoredSettings = { values: Readonly<Record<string, unknown>> } | { problem: string };
 
+/** What each access setting holds once Kinetic can't tell what the user chose: no choice of theirs,
+    so agents are refused and its row shows none chosen until they choose again. */
+const CHOOSE_AGAIN = "choose again";
+
+/**
+ * `values` for use in place of settings Kinetic lost (a damaged file's backup or defaults): the
+ * user may have allowed less since, so every choice must be made again. Blocked stays: nothing is
+ * stricter.
+ */
+export function chooseAgain(values: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const next = { ...values };
+  for (const { id } of Object.values(AGENT_ACCESS_SETTINGS))
+    if (next[id] !== ("blocked" satisfies AgentAccess)) next[id] = CHOOSE_AGAIN;
+  return next;
+}
+
+export const isAccessSetting = (id: string): boolean =>
+  Object.values(AGENT_ACCESS_SETTINGS).some((s) => s.id === id);
+
+/** Whether an access setting in `values` holds something that is no choice: agents are refused. */
+export const accessUnset = (values: Readonly<Record<string, unknown>>): boolean =>
+  Object.values(AGENT_ACCESS_SETTINGS).some(
+    (s) => resolveValue(s, values[s.id], Object.hasOwn(values, s.id)).bad,
+  );
+
+/** A refusal with what to do about it. */
+export type AccessRefusal = Refusal & { fix: string };
+
 /** The gate's answer; anything but "allowed" comes with the refusal to give the agent. */
-export type AccessAnswer = { access: "allowed" } | { access: "ask" | "blocked"; refusal: Refusal };
+export type AccessAnswer =
+  | { access: "allowed" }
+  | { access: "ask" | "blocked"; refusal: AccessRefusal };
 
 /**
  * Whether an agent may do what `category` covers. No value is the default; a value Kinetic doesn't
@@ -70,26 +100,29 @@ export type AccessAnswer = { access: "allowed" } | { access: "ask" | "blocked"; 
 export function agentAccess(category: AgentAccessCategory, stored: StoredSettings): AccessAnswer {
   const def = AGENT_ACCESS_SETTINGS[category];
   const setting = `"${en[CATEGORIES[category].title].text}" in Settings > Agents`;
-  const refuse = (access: "ask" | "blocked", code: string, message: string): AccessAnswer => ({
-    access,
-    refusal: { code: `agentAccess.${code}`, message },
-  });
+  const refuse = (
+    access: "ask" | "blocked",
+    code: string,
+    message: string,
+    fix: string,
+  ): AccessAnswer => ({ access, refusal: { code: `agentAccess.${code}`, message, fix } });
   if ("problem" in stored)
     return refuse(
       "blocked",
       "unreadable",
-      `Can't read ${setting}: ${stored.problem}. Ask the user to open Kinetic, which repairs the file or says what to fix.`,
+      `Can't read ${setting}: ${stored.problem}. Only Kinetic itself repairs it.`,
+      "Ask the user to open Kinetic, then to set it again in Settings > Agents.",
     );
-  const { value, bad } = resolveValue(
-    def,
-    stored.values[def.id],
-    Object.hasOwn(stored.values, def.id),
-  );
+  const raw = stored.values[def.id];
+  const { value, bad } = resolveValue(def, raw, Object.hasOwn(stored.values, def.id));
   if (bad)
     return refuse(
       "blocked",
       "unreadable",
-      `${setting} holds a value Kinetic doesn't know. Ask the user to set it again.`,
+      raw === CHOOSE_AGAIN
+        ? `${setting} must be set again: Kinetic repaired its settings and can't tell what the user chose.`
+        : `${setting} holds a value Kinetic doesn't know. Only the user can set it again.`,
+      "Ask the user to set it again in Settings > Agents.",
     );
   switch (value as AgentAccess) {
     case "allowed":
@@ -98,13 +131,15 @@ export function agentAccess(category: AgentAccessCategory, stored: StoredSetting
       return refuse(
         "ask",
         "ask",
-        `${setting} is Ask First. Ask the user: they can do this themselves in Kinetic, or change the setting to Allowed.`,
+        `${setting} is Ask First: only the user lets an agent do this.`,
+        "Ask the user: they do it themselves in Kinetic, or set it to Allowed there. A yes in the chat is not enough.",
       );
     case "blocked":
       return refuse(
         "blocked",
         "blocked",
-        `${setting} is Blocked: the user doesn't let agents do this. Only they can change it. Tell them, and don't work around it.`,
+        `${setting} is Blocked: only the user can change that.`,
+        "Tell the user. Don't work around it.",
       );
   }
 }

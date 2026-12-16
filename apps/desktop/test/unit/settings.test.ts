@@ -32,11 +32,17 @@ import {
   SettingsStores,
 } from "../../src/main/settings.js";
 import { StateStore } from "../../src/main/state.js";
+import { chooseAgain } from "../../src/shared/agent-access.js";
 import { MAX_RECENT } from "../../src/shared/recent-projects.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
 import { samePath } from "../helpers/same-path.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
+
+/** After a repair of settings.json the user must choose again what agents may do (#103):
+    agent-access-repair.test.ts. */
+const CHOOSE = { key: "settings.notice.agentsChoose" };
+const UNSET = chooseAgain({});
 
 /** chmod does not stop root, and Windows has no POSIX modes. */
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -538,6 +544,7 @@ describe("SettingsStores.load", () => {
     expect(r.notices).toEqual([
       expect.objectContaining({ key: "settings.notice.reset", file: "settings.json" }),
       expect.objectContaining({ key: "settings.notice.reset", file: "machine.json" }),
+      CHOOSE,
     ]);
   });
 
@@ -806,15 +813,15 @@ describe("the backup of each settings file", () => {
     });
   });
 
-  it("a corrupt file with a good backup: the backup's values, written back, and one notice", async () => {
+  it("a corrupt file with a good backup: the backup's values, written back, and its notice", async () => {
     const good = keyed({ "kinetic.appearance.uiScale": 1.5 });
     writeFileSync(join(dir, "settings.json.backup"), good);
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
-    expect(r.user.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }, CHOOSE]);
+    expect(r.user.values()).toEqual({ ...UNSET, "kinetic.appearance.uiScale": 1.5 });
     expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
-    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(good);
+    expect(readJson("settings.json").values).toEqual(r.user.values());
     expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe(good);
   });
 
@@ -827,8 +834,8 @@ describe("the backup of each settings file", () => {
         throw Object.assign(new Error("io"), { code: "EIO" });
       },
     });
-    expect(r.notices).toEqual([{ key: "settings.notice.backupUnsaved" }]);
-    expect(r.user.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(r.notices).toEqual([{ key: "settings.notice.backupUnsaved" }, CHOOSE]);
+    expect(r.user.values()).toEqual({ ...UNSET, "kinetic.appearance.uiScale": 1.5 });
     expect(r.user.isMemoryOnly).toBe(true);
     // never missing: the broken file is still there, and its copy too
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe("{ not json");
@@ -853,16 +860,16 @@ describe("the backup of each settings file", () => {
   it("no backup: defaults and the reset notice, as before", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
-    expect(r.user.values()).toEqual({});
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" }), CHOOSE]);
+    expect(r.user.values()).toEqual(UNSET);
   });
 
   it("a corrupt file never overwrites the backup, and a corrupt backup isn't used", async () => {
     writeFileSync(join(dir, "settings.json.backup"), "{ also broken");
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
-    expect(r.user.values()).toEqual({});
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" }), CHOOSE]);
+    expect(r.user.values()).toEqual(UNSET);
     expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe("{ also broken");
   });
 

@@ -15,7 +15,7 @@ The shapes below are shared by every agent-facing surface: `kinetic apply` and `
 
 ## What the user lets agents do
 
-The user sets what agents may do in Settings > Agents, by category: "Agent Edits" (`kinetic apply`) and "Agent Exports" (`kinetic export`), each Allowed (the default), Ask First or Blocked. Reading is never refused. Every agent path asks one gate, `agentAccess` in `apps/desktop/src/shared/agent-access.ts`, before it acts; the app's own UI never does ([settings](settings.md#what-agents-may-do-the-agents-section)).
+The user sets what agents may do in Settings > Agents, by category: "Agent Edits" (`kinetic apply`, and `kinetic settings set` or `reset` of a project setting) and "Agent Exports" (`kinetic export`), each Allowed (the default), Ask First or Blocked. Reading is never refused. A refused command prints one JSON shape, whatever refuses it ([apply](../generated/cli.md#apply)). Every agent path asks one gate, `agentAccess` in `apps/desktop/src/shared/agent-access.ts`, before it acts; the app's own UI never does ([settings](settings.md#what-agents-may-do-the-agents-section)).
 
 - **Say who you are:** give `--as <name>` to `kinetic export` as to `kinetic apply`. `apply` is always an agent's write; `export` is checked only with a name, so one without it counts as the user's own.
 - **Refused, nothing is read or written**, with one of three codes: `agentAccess.ask` (ask the user: they do it themselves or set it to Allowed; a yes in the chat is not enough), `agentAccess.blocked` (tell the user, don't work around it) and `agentAccess.unreadable` (Kinetic can't tell what the user chose: the message says why). There is no option that skips it.

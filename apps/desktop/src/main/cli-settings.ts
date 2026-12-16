@@ -12,12 +12,11 @@ import {
   setSetting,
 } from "./agent-settings.js";
 
-/** What the command prints: `json` (its own fields) or `text`, and whether it was refused. */
-export interface SettingsOutput {
-  ok: boolean;
-  json: Record<string, unknown>;
-  text: string;
-}
+/** What the command prints: `json` (its own fields), or the `refusal`, and either as `text`. */
+export type SettingsOutput = { text: string } & (
+  | { ok: true; json: Record<string, unknown> }
+  | { ok: false; refusal: SettingsRefusal }
+);
 
 /** A typed value: text and choices as they are, anything else as JSON (text that isn't JSON stays
     text, which the setting's schema then refuses). */
@@ -52,7 +51,7 @@ const refusalText = (r: SettingsRefusal) =>
 
 const refused = ({ refusal }: Refused): SettingsOutput => ({
   ok: false,
-  json: { refused: refusal },
+  refusal,
   text: refusalText(refusal),
 });
 

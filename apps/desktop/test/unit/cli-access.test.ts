@@ -3,9 +3,18 @@
  * can't run without the gate. Every command of the table is run against a profile that blocks every
  * category.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Diagnostics } from "../../src/diagnostics/index.js";
 import { CLI_COMMANDS, type CliCommand } from "../../src/main/cli-commands.js";
@@ -13,6 +22,23 @@ import { AGENT_ACCESS_SETTINGS } from "../../src/shared/agent-access.js";
 
 const at = vi.hoisted(() => ({ dir: "" }));
 vi.mock("electron", () => ({ app: { getPath: () => at.dir } }));
+/** A project setting agents may change: Kinetic has none of its own yet. */
+const PROJECT = "acme.video.grain";
+vi.mock("../../src/shared/settings/core.js", async (original) => {
+  const core = await original<typeof import("../../src/shared/settings/core.js")>();
+  const { defineSetting } = await import("../../src/shared/settings/define.js");
+  const grain = defineSetting({
+    id: "acme.video.grain",
+    section: "video",
+    scope: "project",
+    kind: { type: "number", min: 0, max: 10, step: 1 },
+    default: 0,
+    title: "Grain",
+    agent: "allowed",
+    since: "0.0.0",
+  });
+  return { ...core, coreSettings: (l: string[]) => [...core.coreSettings(l), grain] };
+});
 vi.mock("../../src/main/render-host.js", () => ({
   RenderHost: { start: () => Promise.reject(new Error("the command ran")) },
   RenderBlockedError: class extends Error {},
@@ -83,7 +109,14 @@ describe("a command's access, enforced where it starts", () => {
         ok: false,
         problems: [],
         clipErrors: [],
-        refused: { code: "agentAccess.blocked", message, index: null, type: null, at: "" },
+        refused: {
+          code: "agentAccess.blocked",
+          message,
+          fix: expect.any(String),
+          index: null,
+          type: null,
+          at: "",
+        },
         error: message,
       });
       printed = "";
@@ -109,4 +142,86 @@ describe("a command's access, enforced where it starts", () => {
       expect(printed).not.toContain("agentAccess");
     },
   );
+});
+
+describe("kinetic settings, whose set and reset of a project setting write project.json", () => {
+  const project = () => join(at.dir, "project", "project.json");
+  const settings = (...args: string[]) => {
+    printed = "";
+    const more = ["--project", join(at.dir, "project"), "--json"];
+    return runCli(["settings", ...args, ...more], diag);
+  };
+  const TEXT = `${JSON.stringify(exampleProject(), null, 2)}\n`;
+  const code = () => JSON.parse(printed).refused?.code ?? "ran";
+  beforeEach(() => writeFileSync(project(), TEXT));
+  const writes = [
+    ["set", PROJECT, "4"],
+    ["reset", PROJECT],
+  ];
+
+  it.each(["blocked", "ask"])("follow Agent Edits: %s refuses them", async (value) => {
+    store(value);
+    for (const args of writes) {
+      expect(await settings(...args)).toBe(1);
+      expect(code()).toBe(`agentAccess.${value}`);
+    }
+    expect(readFileSync(project(), "utf8")).toBe(TEXT);
+    expect(existsSync(join(at.dir, "project", ".kinetic"))).toBe(false);
+  });
+
+  it("go on when it is allowed", async () => {
+    store("allowed");
+    for (const args of writes) {
+      expect(await settings(...args)).toBe(0);
+      expect(code()).toBe("ran");
+    }
+  });
+
+  it("list, get and the other scopes are not held to it; a setting's own level still is", async () => {
+    store("blocked");
+    for (const args of [
+      ["list"],
+      ["get", PROJECT],
+      ["set", "kinetic.output.runsKept", "5"],
+      ["set", "kinetic.preview.safeZones.lastSet", '"reels"'],
+    ]) {
+      expect(await settings(...args), args.join(" ")).toBe(0);
+      expect(code()).toBe("ran");
+    }
+    expect(await settings("set", "kinetic.agents.editing", "allowed")).toBe(1);
+    expect(code()).toBe("setting.blocked");
+  });
+
+  it("its notes name the setting and the refusals", () => {
+    const notes = CLI_COMMANDS.find((c) => c.name === "settings")?.notes.join("\n");
+    for (const word of ['"Agent Edits"', "agentAccess.ask", "agentAccess.blocked"])
+      expect(notes).toContain(word);
+  });
+});
+
+describe("a refused command's JSON", () => {
+  it("has one shape, whoever refuses: the gate, an operation or a setting", async () => {
+    store("allowed");
+    const dir = join(at.dir, "project");
+    writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
+    writeFileSync(join(at.dir, "batch.json"), '[{"type":"nope","payload":{}}]');
+    const shapes: string[][] = [];
+    const refused = async (...args: string[]) => {
+      printed = "";
+      expect(await runCli([...args, "--json"], diag)).toBe(1);
+      const line = JSON.parse(printed);
+      expect(line).toMatchObject({ type: "error", ok: false, problems: [], clipErrors: [] });
+      expect(line.error).toBe(line.refused.message);
+      expect(line.refused).toMatchObject({ code: expect.any(String), at: expect.any(String) });
+      expect(line.refused).toHaveProperty("index");
+      expect(line.refused).toHaveProperty("type");
+      shapes.push(Object.keys(line).sort());
+    };
+    await refused("apply", dir, join(at.dir, "batch.json"));
+    await refused("settings", "get", "nope");
+    await refused("settings", "set", "kinetic.agents.editing", "allowed");
+    store("blocked");
+    await refused("apply", dir, join(at.dir, "batch.json"));
+    expect(new Set(shapes.map(String)).size).toBe(1);
+  });
 });

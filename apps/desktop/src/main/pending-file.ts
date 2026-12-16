@@ -40,6 +40,9 @@ export interface FileStamp {
 /** A pending file: its id, the locked file's stamp when the lock began, and the changes. */
 export interface PendingRecord {
   id: string;
+  /** An earlier pending file was damaged: changes it held are lost, so the values under these may
+      not be the user's last (`StandIn`, keyed-file.ts). */
+  lost?: true;
   base?: FileStamp;
   changes: PendingChanges;
 }
@@ -80,6 +83,7 @@ export function parsePending(json: unknown): PendingRecord | undefined {
   if (json.base !== undefined && !isStamp(json.base)) return undefined;
   return {
     id: json.id,
+    ...(json.lost === true ? { lost: true } : {}),
     ...(json.base ? { base: { mtimeMs: json.base.mtimeMs, size: json.base.size } } : {}),
     changes: { set: { ...json.set }, removed: [...(json.removed as string[])] },
   };
@@ -104,7 +108,8 @@ export const newRecord = (base: FileStamp | undefined): PendingRecord => ({
 
 /**
  * The pending changes left beside `file`, or undefined when there are none. One that can't be
- * read as pending changes is moved to `<file>.pending.corrupt` (never applied).
+ * read as pending changes is kept as `<file>.pending.corrupt` (never applied), and a record in its
+ * place says that changes were lost, until it is applied.
  */
 export async function readPending(file: string, io: FileIo): Promise<PendingRecord | undefined> {
   const path = `${file}${PENDING_SUFFIX}`;
@@ -121,13 +126,14 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
     // not JSON: below
   }
   if (pending) return pending;
+  const record: PendingRecord = { ...newRecord(undefined), lost: true };
   try {
     await writeNewFile(numberedName(path, ".corrupt", 2), bytes, io);
-    await io.rm(path);
+    await writePending(file, record, io);
   } catch {
-    // left where it is; still never applied
+    return undefined; // left where it is, for the next start; still never applied
   }
-  return undefined;
+  return record;
 }
 
 /** `record` with the pending changes on top (pending wins per key). */
@@ -163,6 +169,7 @@ export function addToPending(
 const pendingJson = (r: PendingRecord) => ({
   version: 1,
   id: r.id,
+  ...(r.lost ? { lost: true } : {}),
   ...(r.base ? { base: r.base } : {}),
   set: r.changes.set,
   removed: r.changes.removed,

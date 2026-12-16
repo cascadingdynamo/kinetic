@@ -210,6 +210,11 @@ export const appSettings = {
     slot: "toast",
     note: "Warning toast at start: stored settings were invalid; each uses its default and the stored value is kept. {count}: how many settings.",
   },
+  "settings.notice.agentsChoose": {
+    text: "Choose again what agents can do in Settings > Agents",
+    slot: "toast",
+    note: "Warning toast: at least one row of Settings, Agents has no usable choice, because Kinetic repaired or couldn't read the settings file and can't tell what the user chose, or the file holds a value it doesn't know. AI agents can't do what those rows cover until the user chooses again. Settings and Agents are the names of the window and its section.",
+  },
   "settings.notice.saveFailed": {
     text: "Couldn't save settings; unsaved changes revert on restart",
     slot: "toast",

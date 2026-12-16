@@ -157,7 +157,7 @@ describe("the gate", () => {
         expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
         expect(r.message).toContain(`"${titleOf(c)}"`);
         expect(r.message).toContain("Settings > Agents");
-        expect(r.message).toMatch(/user/);
+        expect((r as { fix?: string }).fix).toMatch(/user/);
       }
     },
   );

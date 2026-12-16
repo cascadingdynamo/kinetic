@@ -26,7 +26,7 @@ import {
 } from "@kinetic/project";
 import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { agentAccess } from "../shared/agent-access.js";
+import { type AccessRefusal, agentAccess } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
@@ -112,9 +112,23 @@ async function report(problems: Problem[], clipErrors: ClipError[] = []): Promis
   if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
 }
 
+/** Where a refusal that isn't one call's fault is. */
+const NO_CALL = { index: null, type: null, at: "" };
+
+/** The one JSON shape of a refused command, whoever refuses it. */
+const refusedLine = (refusal: Refusal): string =>
+  JSON.stringify({
+    type: "error",
+    ok: false,
+    problems: [],
+    clipErrors: [],
+    refused: { ...NO_CALL, ...refusal },
+    error: refusal.message,
+  });
+
 /** Why the user's settings don't let an agent run `command` with these options, or null when they
     do, or when no agent runs it. */
-async function accessRefusal(command: string, o: Options): Promise<Refusal | null> {
+async function accessRefusal(command: string, o: Options): Promise<AccessRefusal | null> {
   const access = findCommand(command)?.access;
   if (!access || (access.onlyWith && o[access.onlyWith] === undefined)) return null;
   const answer = agentAccess(access.category, await storedUserSettings(app.getPath("userData")));
@@ -417,7 +431,7 @@ class Cli {
     const read = readBatch(text);
     const total = "calls" in read ? read.calls.length : read.total;
     const refused = async (refusal: ApplyRefusal) => {
-      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
+      if (o.json) await out(refusedLine(refusal));
       else await err(formatRefusal(refusal, total));
       return EXIT.problems;
     };
@@ -520,9 +534,14 @@ class Cli {
       ...(typeof o.project === "string" ? { projectDir: userPath(o.project) } : {}),
       ...(typeof o.as === "string" ? { agent: o.as } : {}),
     });
-    if (o.json) await out(JSON.stringify({ ok: r.ok, problems: [], clipErrors: [], ...r.json }));
-    else await (r.ok ? out : err)(r.text);
-    return r.ok ? EXIT.ok : EXIT.problems;
+    if (!r.ok) {
+      await (o.json ? out(refusedLine(r.refusal)) : err(r.text));
+      return EXIT.problems;
+    }
+    await out(
+      o.json ? JSON.stringify({ ok: true, problems: [], clipErrors: [], ...r.json }) : r.text,
+    );
+    return EXIT.ok;
   }
 
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
@@ -610,10 +629,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
     // the one place access is enforced: a command only declares it (cli-commands.ts)
     const refusal = await accessRefusal(parsed.command, o);
     if (refusal) {
-      const refused = { ...refusal, index: null, type: null, at: "" };
-      const line = { type: "error", ok: false, problems: [], clipErrors: [], refused };
-      if (json) await out(JSON.stringify({ ...line, error: refusal.message }));
-      else await err(formatRefusal(refused, 0));
+      if (json) await out(refusedLine(refusal));
+      else await err(formatRefusal({ ...refusal, ...NO_CALL }, 0));
       return EXIT.problems;
     }
     switch (parsed.command) {

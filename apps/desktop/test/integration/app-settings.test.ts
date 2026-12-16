@@ -1842,8 +1842,10 @@ describe("a choice whose stored value can't be used", () => {
     const reset = `!!document.querySelector('${row("kinetic.agents.editing")} [data-reset]')`;
     const values = () => JSON.parse(readFileSync(file, "utf8")).values as Record<string, unknown>;
     try {
-      for (const how of ["pick", "reset"]) {
-        writeFileSync(file, JSON.stringify({ version: 2, values: { [ID]: "nonsense" } }));
+      // the last: a damaged file, which Kinetic replaces at its start
+      for (const how of ["pick", "reset", "damaged"]) {
+        const bad = JSON.stringify({ version: 2, values: { [ID]: "nonsense" } });
+        writeFileSync(file, how === "damaged" ? "{" : bad);
         app = await launchApp({ size: [1280, 800], userDataDir: dir });
         await app.ui(`(window.__kineticTest.openSettings({ settingId: "${ID}" }), 0)`);
         await until(app, SETTINGS_OPEN);
@@ -1865,7 +1867,9 @@ describe("a choice whose stored value can't be used", () => {
           })()`);
         await until(s, `${chosen} === "allowed" && !${reset}`);
         await app.whenSettled();
-        expect(values()).toEqual({});
+        expect(values()).toEqual(
+          how === "damaged" ? { "kinetic.agents.exporting": "choose again" } : {},
+        );
         await app.quit();
         app = undefined;
       }

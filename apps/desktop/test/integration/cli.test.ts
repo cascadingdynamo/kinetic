@@ -731,6 +731,7 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
           refused: {
             code: `agentAccess.${code}`,
             message: expect.stringContaining('"Agent Edits"'),
+            fix: expect.any(String),
             index: null,
             type: null,
             at: "",
@@ -772,6 +773,7 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
         refused: {
           code: `agentAccess.${code}`,
           message: expect.stringContaining('"Agent Exports"'),
+          fix: expect.any(String),
           index: null,
           type: null,
           at: "",
