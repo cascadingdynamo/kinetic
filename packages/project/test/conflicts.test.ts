@@ -172,7 +172,7 @@ describe("the request's own values (review fixes)", () => {
     if (!f) throw new Error("not followed");
     const planned = touchedValues(now, run(now, f.calls));
     expect(conflictRefusal(changed, planned, now, REV)).toBeNull();
-    // the clip's whole or its start, written, still conflicts
+    // the clip's whole, written, still conflicts (its start passes: the move is followed)
     expect(conflictRefusal(changed, [{ clip: "title", path: [] }], now, REV)).not.toBeNull();
   });
 
