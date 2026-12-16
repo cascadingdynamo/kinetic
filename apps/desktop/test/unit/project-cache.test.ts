@@ -58,11 +58,16 @@ describe("the project's cache folder", () => {
     const unchecked = async () => Buffer.from(over);
     expect((await readCache({ readFile: unchecked }, dir, name))?.byteLength).toBeUndefined();
     // The file grows after the directory entry was checked.
-    const grow = async (...args: Parameters<typeof REAL_IO.readFile>) => {
+    const grow = vi.fn(async (...args: Parameters<typeof REAL_IO.readFile>) => {
       writeFileSync(args[0], over);
       return REAL_IO.readFile(...args);
-    };
+    });
     expect(await readCache({ readFile: grow }, dir, name)).toBeNull();
+    // The limit goes with the read, and the open file itself is refused: nothing is buffered.
+    expect(grow).toHaveBeenCalledWith(expect.any(String), full.length);
+    await expect(
+      REAL_IO.readFile(join(dir, ".kinetic", "cache", name), full.length),
+    ).rejects.toThrow("within the size limit");
   });
 
   it("sweeps abandoned legacy partials but keeps unrelated files", async () => {
