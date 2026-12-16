@@ -1,175 +1,183 @@
 # The MCP server (#400; settles #210 and #350)
 
-Status: **proposed, waiting for the owner.** No server code exists or starts before approval.
-Plan: `docs/superpowers/plans/2026-12-15-mcp-server.md`. Decision record:
-`docs/decisions/0017-agent-tool-registry.md`. Facts about MCP and its clients were checked on
-2026-12-15; the links are in [Sources](#sources).
+Status: **proposed, waiting for the owner** (revised after an independent review, 2026-12-15). No
+server code exists or starts before approval. Plan:
+`docs/superpowers/plans/2026-12-15-mcp-server.md`. Decision record:
+`docs/decisions/0017-agent-tool-registry.md`. What was checked, and what wasn't: [Sources](#sources).
 
 ## Summary
 
-`kinetic mcp` starts a small program that an AI client (Claude Code, for example) runs in the
-background and talks to directly. It opens no window and no network port. It works with the app
-open or closed, and its edits appear in an open app's History as that agent's, one row per request.
+`kinetic mcp` lets an AI app such as Claude Code work in a Kinetic project directly, with Kinetic
+open or closed. It runs unseen, on your computer only. The agent's changes show up in History under
+its name, one entry for each thing you asked for.
 
-The agent gets **eight tools**, not one per operation: `find`, `learn`, `edit`, `check`, `look`,
-`export`, `list_settings` and `set_setting`. They run the code the app and the `kinetic` commands
-already run. `edit` takes a batch of operations and refuses to overwrite what you changed.
+The agent gets eight tools: find things, learn how something is done, edit, check, look at frames,
+export, and list or change settings. They use the code the app and the `kinetic` commands use.
 
-Three things are new:
-
-- **Every read gets its own id.** That closes the rare overwrite in #399, for the CLI too.
-- **An agent can only write what it has been shown.** Short answers save tokens, but an agent that
-  saw half a project could overwrite a change in the other half without knowing. It is refused, and
-  the refusal shows it the values.
-- **Asking you works without an AI panel.** At "Ask first", your AI client shows the question. If it
-  can't, the agent is refused and told what you can do.
+- **Your changes are protected.** An edit that would replace something you changed since the agent
+  last saw it is refused.
+- **You can be asked first** without an AI panel in Kinetic: your AI app shows the question.
+- **The biggest risk is Windows.** The plain way to connect may not work there, so it is tested
+  before anything else is built.
 
 ## Decisions for you
 
-Saying "accept all" takes every recommendation.
+"Accept all" means every recommendation here and every item in the list below it.
 
-| # | Question | Recommended | Alternative, and what changes |
+| # | Question | Recommended, and its cost | Alternative, and what changes |
 |---|---|---|---|
-| D1 | How does the server run? | Its own hidden process, started by the AI client, writing through the same files and lock as `kinetic apply` | Inside the running app: the agent could see your selection and playhead, but it needs the app open and a channel into it. Adds a second way to write, and #124 becomes a requirement |
-| D2 | How many tools? | Eight workflow tools | One per operation (27): familiar names, but a much longer list for the agent to carry, and more calls for one change |
-| D3 | Does every read get its own id (#399)? | Yes, for the CLI and MCP | Keep the content hash: nothing to build, and the rare overwrite stays |
-| D4 | What may an agent write after a partial read? | Only values it was shown; otherwise refused, with the values | Allow it: fewer calls, but it can overwrite a change it never saw |
-| D5 | Two edits of one request at once (#398)? | The server runs them one after another, and the app learns to follow several writes in a row | Only tell agents not to: no code, and History can still lose the request's name |
-| D6 | How do you approve an "Ask first" action? | A form in your AI client, for that one action. No form possible: refused | Wait for the in-app cards (#23): until then "Ask first" would mean "refused" everywhere |
-| D7 | Which folders can it reach? | Only those named when it starts (by default, the project folder it starts in) | Any folder on the machine: less setup, much wider reach |
-| D8 | Technique folders (#350)? | v1 finds and reads them as text through `learn`. The trial decides the format; Agent Skills (`SKILL.md`) is the first candidate | Fix the format now: faster, but it goes against #350's "leave it open until that trial" |
-| D9 | Friction capture (#74)? | Only in a development mode, off by default, stored locally | Always on with a switch to turn it off: more data, but it records ordinary users |
-| D10 | When do the paid evals run? | By hand, and before a release that changes a tool. Measure one baseline, then you set the spending cap | On every release: catches more, costs more. **I have no cost figure yet** |
-| D11 | Which MCP versions? | The current one (2026-07-28) and older ones, through the official SDK 2.x | Only the current one: simpler to test, but older clients can't connect |
+| D1 | How does it run? | As its own hidden program beside the app. It can't see what you have selected. **Windows may need a small extra program** that passes messages between the AI app and Kinetic. We test that first; if needed, it is one more file to build, ship and keep safe | Inside the open app: the agent could see your selection, but Kinetic must be open, and every system needs that message channel |
+| D2 | How many tools? | Eight, each for a whole job. The agent looks up the details of an edit when it needs them | One for each kind of edit, 27 now: nothing to look up, but a long list in every conversation and more steps per change |
+| D3 | How does Kinetic know what an agent has seen (#399)? | Each look at the project gets its own number, which the agent hands back with its edits. Forgetting it costs a refused call. Commands get the number too, but the rare gap closes only for agents that use it | Kinetic keeps track alone: nothing to hand back, but two calls sent together, or two helpers of one agent, could replace your change unnoticed |
+| D4 | What may an agent replace? | Anything except what someone else changed since the agent last saw it. It may replace an older value it never looked at; Undo takes that back | Only what it has looked at: safer for old values, but ordinary edits need an extra call |
+| D5 | What if an agent sends two edits at once (#398)? | Kinetic runs them one after the other, and History keeps the agent's name on both. Changes how the app records outside edits, so it needs careful review | Only tell agents not to: nothing to build, but History can still lose the name |
+| D6 | How are you asked? | Your AI app shows a question that covers one action. Some apps wait only 60 to 90 seconds. If yours can't ask, the action is refused | Wait for cards inside Kinetic (#23): until then Ask First would always refuse |
+| D7 | Which folders can it reach? | Only project folders named in the setup text you paste into your AI app. You add a line for each new project | Any folder: no setup per project, but any project on your computer is in reach |
+| D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
+| D9 | Should Kinetic record where agents struggle (#74)? | Only in a mode for developers, off by default, kept on your computer. You learn nothing from ordinary use | Always on with an off switch: more to learn from, but it records everyone |
+| D10 | When do we run tests that cost money? | By hand, and before a release that changes a tool. One first run shows the cost, then you set a limit. **I have no cost figure yet** | Before every release: catches more, costs more |
+| D11 | Which AI apps can connect? | Current ones and older ones. More combinations to test | Current ones only: less testing, but apps that haven't updated can't connect |
+| D12 | How much goes in the first release? | All eight tools, with a simpler `look`. **You asked for these, and they come in the release after:** comparing before and after, a view that follows a moving clip, showing one clip alone (#210), and the friction report (#74) | Everything at once: nothing waits, but the first release grows by two tasks and comes later |
 
-**Please also confirm** what #103 and #104 are being built on now:
+**Please also confirm.** These hold unless you say otherwise:
 
-- **Categories:** Editing (allowed), Exporting (allowed) and Files Outside the Project (ask first).
-  Publishing and Spending Money are added with the first feature that does either, so no row in
-  Settings does nothing.
-- **Values:** Allowed, Ask First or Blocked, stored per user. An agent can never change them. A stored
-  value that can't be read counts as Blocked.
-- **Later:** a project that tightens access, and per-action overrides, wait until a category holds
-  more than one action.
-- **On the command line** there is no one to ask, so Ask First is a refusal that says what the user
-  can do.
-- **It is a guard rail, not a security boundary.** An agent that can run commands or edit files on
-  your machine can change a project without Kinetic. The settings guide and Settings must not
-  suggest otherwise.
+1. **Fewer access rows than #103 named.** It named five: editing, exporting, publishing, files outside
+   the project, and spending money, plus finer choices per action. Settings starts with **Edit
+   Projects** and **Export Videos**, both Allowed by default. **Files Outside the Project** comes with
+   this server, Ask First by default. The other two come with the first feature that publishes or
+   spends, and finer choices when a row covers more than one action.
+2. **An agent can never change these rows.** If Kinetic can't read your choice, it refuses the agent.
+3. **Reading is never asked about.** An agent can read everything in the folders you name, and your AI
+   app sends what it reads to its AI provider.
+4. **In the command line, Ask First always refuses,** trial runs included. There is no one to ask.
+5. **Your AI app can be set to answer Kinetic's questions by itself.** Kinetic can't tell.
+6. **This guides agents; it doesn't lock them out.** One that can run commands or edit files can
+   change a project without Kinetic.
+7. **No undo tool.** Undo stays yours. An agent corrects itself with another edit.
+8. **No tool for writing component code.** Agents that can edit files do that as today. Others can only
+   use the components a project already has.
 
 ## Goals
 
 - An unfamiliar agent can find its way in a project, change it, see the result and export it, without
   asking the user a fact Kinetic knows (`docs/guide/ax.md`).
-- One rule, one place: the server adds no second write path, conflict rule, refusal shape or access
-  rule.
+- One rule, one place: no second write path, conflict rule, refusal shape or access rule.
 - The checklist in #210 is held by guards on the tool registry, so later tools inherit it.
 
 ## Non-goals
 
 - Agent drafts (#401) and the "try to break it" review (#78): after the server.
-- The in-app AI panel and its cards (#23), and knowing your selection or playhead (see D1).
-- **Creating a project:** waits for `kinetic new` (#229).
-- **Writing component code:** agents that have file tools use them in the project's `components`
-  folder. A client without file tools can't write components in v1.
-- **An undo tool:** History is yours. An agent corrects itself with another edit.
-- Remote use, accounts and any network transport.
+- The in-app AI panel and its cards (#23), and knowing your selection or playhead (D1).
+- Creating a project: waits for `kinetic new` (#229).
+- Remote use and accounts.
 
 ## Anti-goals
 
-- An agent overwriting a value the user changed and the agent was never shown, with no refusal.
-- An agent raising its own access, or an approval being used for anything but the action shown.
+- Replacing a value the user changed and the agent hasn't seen, with no refusal.
+- An agent raising its own access, or one approval used twice or for anything but the action shown.
 - A failed edit answered with an old picture that looks like success.
-- Text inside a project being presented to the agent as Kinetic's own instructions.
+- Text inside a project presented to the agent as Kinetic's own instructions.
 
 ## What exists
 
-- `applyCalls` (`apps/desktop/src/main/cli-apply.ts`): the checked, locked, all-or-nothing write,
-  with the request ledger, dry run, snapshot and the note that names the agent.
-- Revisions and ledgers (`revisions.ts`, `agent-requests.ts`), and the pure conflict rule
+- `applyCalls` (`apps/desktop/src/main/cli-apply.ts`): the checked, locked, all-or-nothing write, with
+  request ledger, dry run, snapshot and the note that names the agent. Branch `fix/apply-race`
+  (6b8da962) also checks a write without a base from the command's own first read. Build on that.
+- Revisions and ledgers (`revisions.ts`, `agent-requests.ts`); the pure conflict rule
   (`packages/project/src/conflicts.ts`).
-- `RenderHost` (`render-host.ts`): `inspect`, `renderFrame` (a PNG, clip errors and every clip's
-  bounds) and `exportMp4` (progress, cancel, safe partial files), in a hidden window.
-- Every public operation's `about`: summary, when to use, units, example and refusals.
-- `Refusal`, `ChangeResult`, `ChangeBy` (`docs/guide/ax.md`).
-- `agentAccessOf` on every setting, declared and enforced from #103 on.
+- Access (branch `feat/agent-access`, 5f181589): `agentAccess(category, stored)`, the settings
+  `kinetic.agents.editing` and `kinetic.agents.exporting`, and the codes `agentAccess.ask`,
+  `.blocked` and `.unreadable`. Neither branch was merged when this was written.
+- `RenderHost` (`render-host.ts`): `inspect`, `renderFrame` (a PNG, clip errors, every clip's bounds)
+  and `exportMp4` (progress, cancel, safe partial files), in a hidden window.
+- Every public operation's `about`, and the shared `Refusal`, `ChangeResult` and `ChangeBy`.
 
 ## 1. How the server runs
 
-- **Command:** `kinetic mcp [<folder>...]`, in the CLI's existing Electron process mode. No window, no
+- **Command:** `kinetic mcp <folder>...`, in the CLI's existing Electron mode: no window and no
   single-instance lock, so it runs beside the app and beside other servers.
-- **Transport:** stdio only. The MCP security guidance recommends it for local servers because it
-  limits access to the client that started it. There is no listening port.
-- **Start and end:** the client starts it and ends it by closing its input. It also ends on SIGTERM.
-  An edit that has started writing ends whole; an export stops and removes its partial file.
-- **SDK:** `@modelcontextprotocol/server` 2.x (2.5.0 today). It takes zod 4, which Kinetic already
-  uses, and serves current and older clients from the same code. The older
-  `@modelcontextprotocol/sdk` 1.x stops at protocol 2025-11-25 and brings web-server packages we
-  don't need.
-- **No protocol session.** The 2026-07-28 protocol has none, and tells servers to hand out their own
-  handles as ordinary arguments. Read ids (section 3) are that.
-- **Rendering starts on first need** and is kept for the server's life. Every call loads the project
-  folder fresh, so an answer is never from an older file.
-- **The app open or closed:** the same code path. The app already watches the file and reads the
-  agent's note. In an open app the edit is one live History entry; in a closed one, the snapshot
-  taken before the write is the way back.
+- **Transport:** stdio, which the MCP security guidance recommends for local servers. No network port.
+- **End:** the client closes the server's input; SIGTERM also works. An edit that has started writing
+  ends whole. An export stops and removes its partial file.
+- **SDK:** `@modelcontextprotocol/server` 2.x (2.5.0 today). It takes zod 4, as Kinetic does, and
+  serves current and older clients. The older 1.x package stops at protocol 2025-11-25.
+- **Fresh reads:** every call loads the project from disk. The hidden render window starts on first
+  need and is kept.
+- **The app open or closed:** one code path. An open app shows the edit as that agent's History entry;
+  otherwise the snapshot taken before the write is the way back.
 - **Standard output carries only the protocol.** Logs go to standard error and diagnostics.
-- **Setup:** `kinetic mcp --config` prints the block to paste into a client, with this install's own
-  path. Packaged Windows and Linux builds must each prove a full exchange in the release smoke test
-  (trial T4). There is no Mac release to set up from yet.
+
+### Windows
+
+Nothing in Kinetic reads standard input today. Electron is a GUI program on Windows, and its
+maintainers [said in 2016](https://github.com/electron/electron/issues/4218) that only console
+programs get standard input there. Later reports agree, up to 2021. I found no test with our version
+(45), so this is **the first thing built** (T4): a packaged Windows app, piped input, one full
+exchange, then the client closes the input.
+
+If it fails, the fallback is a small console program, shipped with the Windows app, that the client
+starts. It starts Kinetic and passes messages over a named pipe only the same user can open. It holds
+no rules and adds no way to write. The costs: a second program to build, ship and test, unsigned like
+the installer; a local channel to secure; and two processes that must end together. Other systems
+don't use it. If neither works, Windows waits and the owner decides.
 
 ### Which projects
 
-The folders given at start are the only ones the tools reach, after resolving links. With none
-given, the starting folder is used if it is a project. `project` is optional in every tool while
-only one project is reachable, and otherwise names the folder. MCP "roots" are not used: the current
-protocol deprecates them in favour of server configuration.
+The folders in the command are the only ones the tools reach, after resolving links. At least one is
+required, because clients differ in which folder they start a server from. `kinetic mcp --config
+<folder>` prints the setup block with this install's path and **that project folder written out**.
+`project` is optional in every tool while one project is reachable. MCP "roots" are deprecated and not
+used.
 
 ### Who the agent is
 
-The client's own name (`clientInfo`) becomes `agent:<name>`, made to fit `AGENT_NAME`, or
-`agent:mcp` without one. It is a label for History, never a permission: the protocol says servers
-shouldn't rely on it. The server adds a short random part to each request id, so two sessions that
-both choose `r1` never share a ledger.
+The client's own name becomes `agent:<name>`, made to fit `AGENT_NAME`, or `agent:mcp` without one. It
+labels History and is never a permission. The server adds a random part to each request id, so two
+sessions that both choose `r1` stay apart.
 
 ## 2. The tools
 
-Common rules:
-
-- Times in and out are **whole frames**, named so (`from_frame`). Results also show seconds for
-  reading. `edit` takes frames only; friendlier units wait for trial T1.
+- Times in and out are **whole frames**, named so (`from_frame`). `find` and `look` also show seconds.
 - An item is described as people do, `"Title, 0:02–0:05, Text track"`, with its id beside it. Inputs
   that name a clip or track take the id or the exact name. Two matches are refused, listing each with
   its track and time.
-- **Budgets**, the numbers to start with: a default answer is at most 8,000 characters (about 2,000
-  tokens), a `detailed` one 32,000. A cut answer says how many items are missing and which argument
-  narrows it. A tool's description is at most 4,000 characters, because Claude Code cuts at 4,096 when
-  it loads tools upfront.
-- A refusal is an ordinary result marked `isError`, holding the shared `Refusal`. Never a stack trace.
-- Each tool has strict input and output schemas. Results carry structured data and a short text form,
-  except `look`: an open report says a client drops the picture when both are present (trial T2).
+- **Budgets to start with** (T5 settles them): a default answer is at most 8,000 characters, about
+  2,000 tokens; a `detailed` one 32,000; a tool description 4,000. A cut answer says how many items are
+  missing and which argument narrows it.
+- Schemas are strict. Results carry structured data and a short text form, except `look` (T2).
 
-| Tool | Purpose | Category | Read-only | Destructive |
+| Tool | Purpose | Access row | Read-only | Destructive |
 |---|---|---|---|---|
-| `find` | What is in the project | none (reading) | yes | no |
-| `learn` | How to do something in Kinetic | none (reading) | yes | no |
-| `edit` | Change the project | Editing | no | yes |
-| `check` | What is wrong with the project | none (reading) | yes | no |
-| `look` | See frames | none (reading) | yes | no |
-| `export` | Make the video file | Exporting | no | yes |
-| `list_settings` | What settings there are | none (reading) | yes | no |
+| `find` | What is in the project | none | yes | no |
+| `learn` | How to do something in Kinetic | none | yes | no |
+| `edit` | Change the project | Edit Projects | no | yes |
+| `check` | What is wrong with the project | none | yes | no |
+| `look` | See frames | none | yes | no |
+| `export` | Make the video file | Export Videos | no | yes |
+| `list_settings` | What settings there are | none | yes | no |
 | `set_setting` | Change one setting | the setting's own level | no | yes |
 
-"Destructive" here is MCP's hint that a tool can replace existing things. It is a hint to the
-client, not our gate. All are marked as not reaching the outside world.
+"Destructive" is MCP's hint that a tool can replace things. It isn't our gate.
+
+### Refusals
+
+- **Our wrapper checks every tool's input.** Left to itself, the SDK answers a bad argument with its
+  own text, without code, fix or example. So the SDK gets the strict schema to publish and passes the
+  arguments through, and the wrapper checks them. (2.5.0's source allows this: it calls only the
+  schema's own `validate`.)
+- **The whole refusal is in the text:** code, cause, field, fix, example. It is marked `isError` and
+  stays under 8,000 characters, because Claude Code cuts error text above about 11,000. It lists at
+  most 20 values and says how many more there are.
+- **The words fit the tool.** The conflict rule's "use its revision as your base" is for the command
+  line. Here it says: "Call find for clip "Title", then edit with the new read_id." The rule gives the
+  facts and each surface its own fix.
 
 ### `find`
 
-In: `project?`, `query?` (name, text or component), `from_frame?`, `to_frame?`, `track?`,
-`kind?` (clip, track, asset, component), `response_format?` (`concise` or `detailed`), `cursor?`.
-With no filter it gives the overview: size, frame rate, length, tracks, counts and the first clips.
-
-Out: `read_id`, `items`, `more?` (how many are missing, how to narrow).
+In: `project?`, `query?` (name, text or component), `from_frame?`, `to_frame?`, `track?`, `kind?`
+(clip, track, asset, component), `changed_by_others?`, `response_format?` (`concise` or `detailed`),
+`cursor?`. With no filter it gives the overview: size, frame rate, length, tracks, counts and the
+first clips. Out: `read_id`, `items`, `more?`.
 
 ```json
 { "query": "title", "response_format": "detailed" }
@@ -177,16 +185,22 @@ Out: `read_id`, `items`, `more?` (how many are missing, how to narrow).
 ```json
 { "read_id": "rd_7f3a91c2",
   "items": [{ "id": "title", "name": "Title", "where": "Title, 0:00–0:03, Text track",
-              "from_frame": 0, "to_frame": 90, "component": "Text",
-              "props": { "text": "Hello" }, "keyframes": { "size": [0, 12] } }] }
+    "from_frame": 0, "to_frame": 89, "component": "Text", "source": "built-in",
+    "props": { "text": "Hello", "size": { "keys": [
+      { "at_frame": 0, "value": 80, "easing": "easeOutQuad" }, { "at_frame": 12, "value": 120 }] } } }] }
 ```
+
+`detailed` gives every key with its value and **how it moves to the next one**, the component's source
+file, and the props that can be edited. `changed_by_others: true` gives exactly what someone else
+changed and this agent hasn't seen: the one call to make after a conflict.
+
+On the command line, `kinetic inspect` already gives the whole project. It has no filters; a filtered
+form is **not planned** until a trial needs one.
 
 ### `learn`
 
-In: `topic?` (an operation, component, modifier, guide or technique), `query?`, `cursor?`. With
-nothing it gives a short index. Out: `title`, `summary`, `body`, `example?`, `source` (`kinetic` or
-`project`). The content comes from what is already generated: operations' `about`, component and
-modifier words, and the agent workflow.
+In: `topic?` (an operation, component, modifier, guide or technique), `query?`, `cursor?`. Nothing
+gives a short index. Out: `title`, `summary`, `body`, `example?`, `source` (`kinetic` or `project`).
 
 ```json
 { "topic": "operation:moveClip" }
@@ -197,19 +211,17 @@ modifier words, and the agent workflow.
   "example": { "type": "moveClip", "payload": { "clip": "title", "from": 30 } } }
 ```
 
-It exists because the full schemas of 27 operations would sit in every conversation. `edit` lists
-the operation names; a wrong payload is refused with a valid example. Trial T1 compares this with
-putting all schemas in `edit`.
+It reads what the generated docs are made from. `edit` lists the operation names, and a wrong payload
+is refused with a valid example. T1 compares this with putting all 27 schemas in `edit`. The command
+line gets `kinetic learn`.
 
 ### `edit`
 
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
-Out: the shared `ChangeResult`, and `read_id?`.
+Out: the shared `ChangeResult`.
 
-- `request_id` is required: one id for everything done for one user message, so it is one row in
-  History and one Undo.
-- **The agent always gives the `read_id` of its latest read.** It never has to work out when to leave
-  it out, as `--base` asks today (section 3).
+- `read_id`: from the agent's latest `find`. An edit gives no new one.
+- `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
 
 ```json
 { "read_id": "rd_7f3a91c2", "request_id": "bigger-title", "label": "Make the title bigger",
@@ -222,54 +234,51 @@ Out: the shared `ChangeResult`, and `read_id?`.
 
 ### `check`
 
-In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (each with its fix where one is
-known) and `muted`. With a range it also draws those frames and reports clips that fail to draw.
-Without one it draws nothing, as `kinetic validate`, and says so.
+In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (with a fix where one is known),
+`muted`. With a range it also draws those frames and reports clips that fail. Without one it draws
+nothing, as `kinetic validate`, and says so.
 
 ```json
 { "from_frame": 0, "to_frame": 89 }
 ```
 ```json
-{ "ok": false, "drawn_frames": 90, "problems": [{ "code": "draw-threw", "clip": { "id": "bars", "name": "Bars" },
-  "frame": 42, "message": "values is empty" }] }
+{ "ok": false, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
+  "clip": { "id": "bars", "name": "Bars" }, "at_frame": 42, "message": "values is empty" }] }
 ```
 
-It reports whether Kinetic can play the project, not whether it looks right. Its description says
-that, and points to `look`.
+It says whether Kinetic can play the project, not whether it looks right, and points to `look`.
 
 ### `look`
 
-The part of #233 that v1 needs: **stills and strips**. In: `project?`, and one of `frames` (up to
-16), or a range (`from_frame`, `to_frame`, `every_frames`), or `at: "changes"` (the frames before, at
-and after each clip edge and key in a range). Options: `crop` (a fixed box, or a clip to follow),
-`only_clips` or `hide_clips` (for this picture only, never written), `safe_zone`, and `before`
-(a `read_id`, to draw the same frames of the older project beside the new).
+In: `project?`, and one of `frames` (up to 16), a range (`from_frame`, `to_frame`, `every_frames`), or
+`at: "changes"` (the frames before, at and after each cut and key in a range). Options: `crop` (a fixed
+box) and `safe_zone`.
 
-Out: one labelled picture (a strip when there are several frames), then text: each frame's number and
-time, the `read_id` and a hash of the component code drawn, clip errors on any drawn frame, the
-bounds of each clip, and, with `safe_zone`, the clips that leave it. Safe zones stay suggestions,
-never problems (owner, 2026-12-02).
+Out: one labelled picture, a strip when there are several frames, then text: the exact frames drawn,
+their times, a hash of the component code, clip errors, each clip's bounds, and the clips that leave
+the safe zone. Safe zones stay suggestions, never problems (owner, 2026-12-02).
 
 ```json
-{ "from_frame": 324, "to_frame": 338, "every_frames": 1, "crop": { "follow_clip": "pianist" } }
+{ "from_frame": 324, "to_frame": 338, "every_frames": 1, "crop": { "x": 400, "y": 200, "width": 640, "height": 640 } }
 ```
 ```text
 [picture: 15 cells, each labelled with its frame and time]
-Frames 324–338 (0:10.8–0:11.3), following "Pianist". No clip errors. read_id rd_91bc04de
+Frames 324–338 (0:10.8–0:11.3), cropped. No clip errors. Component code 91bc04de.
 ```
 
 - A failed render returns the error and no picture.
-- `before` covers project.json only. Component code and assets are drawn as they are now, and the
-  result says so. A full comparison needs revisions that cover them, which is **left open**.
-- Not in v1: a playable loop, other frame sizes side by side, declared contact points, and audio
-  analysis (#14). They stay in #233.
+- The command line gets the same strip as `kinetic contact-sheet` (#233).
+- **In the release after** (D12): the same frames before and after an edit, a crop that follows a clip,
+  that crop with the full frame inset, and showing or hiding chosen clips without changing the project.
+  "Before" will cover project.json only: component code and assets are drawn as they are now, and the
+  answer says so. Revisions that cover them too are **open**.
+- **Not planned here:** a loop that plays at normal speed, other frame sizes side by side, contact
+  points, audio analysis. They stay in #233, #2 and #14.
 
 ### `export`
 
 In: `project?`, `out_file` (relative to the project folder), `overwrite?`. Out: `file`, `seconds`,
-`problems`, `clip_errors`. It reports progress, and cancelling the call stops it. An existing file is
-refused unless `overwrite` is true. A path outside the project folder needs Files Outside the Project
-as well as Exporting.
+`problems`, `clip_errors`. It reports progress, and cancelling the call stops it.
 
 ```json
 { "out_file": "exports/draft-2.mp4" }
@@ -278,109 +287,142 @@ as well as Exporting.
 { "file": "exports/draft-2.mp4", "seconds": 32, "problems": [], "clip_errors": [] }
 ```
 
-### `list_settings` and `set_setting`
-
-In section 5.
+- **It writes only names that end in `.mp4`,** and **never a file the project uses**, even with
+  `overwrite`. A video in the project can be an asset, so this is checked against the resolved files.
+- Any other existing file is refused unless `overwrite` is true.
+- Outside the project folder it also needs Files Outside the Project.
 
 ### Resources and prompts
 
-None in v1. Clients differ in how, and whether, the agent itself can reach resources; a tool call
-works everywhere. Technique folders may later be offered through the official Skills extension, which
-is built on resources (section 7). A prompt would only repeat what the user can type.
+None in v1. Clients differ in whether the agent itself can reach resources; a tool works everywhere.
+The server's `instructions` (at most 4,000 characters) give the workflow: find, edit, look, and what to
+do on a conflict.
 
-The server's `instructions` (at most 4,000 characters) give the workflow: find, edit, look, and what
-to do on a conflict.
+## 3. Reads, edits and requests
 
-## 3. Reads, revisions and requests
+### The rule (D4)
 
-### Read ids (#399)
+**An edit is refused only where it would replace a value that someone else changed since this agent last
+saw it.** A value the agent never saw, and that nobody changed since its first `find`, may be written.
+The cost: an agent can replace an older value it never looked at. Undo takes it back. This is the rule
+`kinetic apply` has, with "last saw" made exact for reads that show only part of a project.
 
-A revision is a hash, so two reads of the same bytes look alike. Now each read gets its own id:
+### Why the agent passes `read_id`
 
-- `kinetic inspect` prints `<revision>-<6 hex>`. `--base` takes it, and still takes a bare revision,
-  which behaves as today.
-- The server hands out `rd_<8 hex>` and remembers, in memory, its project, its revision and what it
-  showed. After a server restart an old id is unknown and refused `conflict.baseUnknown`, so the
-  agent reads again.
-- The request ledger keeps the read ids it was started from. One it has **not** seen is a new read and
-  starts the request over, as a new `--base` does today. One it has seen goes on with the request.
+The server adds reads up by itself. The agent passes only the newest id it has. Without any id, the
+server would have to guess what an agent knew when it wrote an edit, and it would guess wrong
+unnoticed when a `find` and an `edit` are sent together, when two subagents share the server, or after
+a restart. With one, every mistake is safe: an old id can only cause an extra refusal, and a missing or
+unknown one is refused with what to call. That makes it the version an unfamiliar agent can't get
+dangerously wrong.
 
-In the #399 sequence the second read has a new id, so the user's restored text counts as changed
-since that read, and the step is refused.
+### How reads add up
 
-### What a read covers (D4)
+The server keeps one record per project, in memory: what others changed that this agent hasn't seen.
 
-A read that shows part of a project moves the base forward for all of it. Without more, this happens:
-the agent reads clip B; the user changes B; the agent reads only clip A and then edits B. The newest
-read is current, so nothing conflicts, and the user's change is lost.
+| Case | What happens |
+|---|---|
+| Several finds | They add up. Each clears only the values it showed |
+| Several requests in one server | They share the record. A new request needs no new `find` |
+| Pages of one find | All share one id and show the project as it was at the first page. Only pages delivered count |
+| Values shown | `concise` shows name, place, timing and component; `detailed` also every value. One cut short wasn't shown |
+| Edits by this server | Known to the agent. An edit's answer needs no reading back |
+| A change put back | Still unseen until shown, as today |
+| An older `read_id` | Finds made after it don't count |
+| `look`, `check`, `learn`, a dry run, a refusal | Never count as reading. Sending a refused edit again is refused again |
+| An edit before any `find`, or after a restart | Refused `conflict.baseUnknown`: call `find` |
+| Undo by the user | Someone else's change, so it must be seen first |
 
-So a read id records what it showed (a clip's timing, or all its values), and:
+**Values that aren't simple:**
 
-1. A new read clears others' changes only where it showed them. Elsewhere they stay theirs.
-2. A write over an existing value that no read in use has shown is refused `conflict.notRead`. The
-   refusal gives up to 20 current values and a new `read_id` that covers them, so one more call is
-   enough. Past 20 it says which `find` to make.
-3. Adding something new needs no earlier read of it. A key added to an animated value needs that
-   value to have been shown.
+- **Order and place:** a track's order is seen when a `find` lists the whole track; a clip's place when
+  the clip is listed.
+- **A clip someone moved:** edits inside it follow the move, as today, until a `find` shows its new
+  timing. Moving, trimming or splitting it is refused.
+- **More than 256 changed values:** today that counts as the whole project. The server's record has no
+  such limit, so each clip can still be cleared by seeing it; only the list in the refusal is cut.
+- **A project replaced by something Kinetic can't compare:** every edit is refused until the next
+  `find`, which starts the record again and says that everything read before is out of date.
+- **A changed frame rate:** refuses every edit that holds frames until a `find` shows the new rate.
+  Every `find` shows it. Clip timings it rewrote stay unseen until shown.
+- **Edits that touch many clips** (closing a gap, changing the frame rate): refused if any one of those
+  clips has an unseen change it would replace. `changed_by_others` shows them all in one call.
 
-The comparison is pure code beside the conflict rule. `kinetic inspect` shows the whole project, so
-the CLI is unaffected.
+**Subagents** that share a server count as one agent. If one saw your change and the other didn't, the
+second is protected only while it passes an id from before the first one's read. Two of them can also
+replace each other's work. The instructions say to give each its own clips, and to call `find` first.
+
+### On the command line (#399, #402)
+
+- `kinetic inspect`, and `kinetic apply` where it gives a revision to go on from, print
+  `<revision>-<6 hex>`. `--base` takes it.
+- An id the request doesn't know is a new read and starts it over, **even if that step is refused**,
+  which fixes #402. One it knows goes on with the request.
+- `refusedAt` is used only for a bare revision, where it guesses that the project was read again. With
+  a read id there is nothing to guess: **an id already seen is the same read**, also when its revision
+  equals `refusedAt`, so it goes on and is refused again.
+- A bare revision is still taken and behaves as today, **so #399 stays possible for agents that pass
+  one**. It is closed for agents that pass the new id and for everything through the server.
 
 ### Parallel calls (#398)
 
-- The server runs edits of one project **in the order they arrive**, one at a time. Reads and renders
-  are not held up. The write lock still covers other processes.
-- **The app follows several writes in a row.** Today one note names the last write, so two writes
-  before the app looks lose the agent's name. Notes become a short chain (the newest 32), each from
-  one state to the next. The app walks the chain from the state it knew, using the kept revisions,
-  and records each step. If a link or a revision is missing it records one outside edit, as today.
-- A dry run compares project.json again under the lock before it writes the ledger.
+- The server runs edits of one project in the order they arrive. Reads and renders aren't held up. The
+  write lock still covers other processes.
+- Today one note names only the last write. Notes become a chain of the newest 32. The app walks it from
+  the state it knew and records each step with its agent and request.
+- **Every agent write keeps the revision it started from and the one it leaves.** Today it does so only
+  for some writes, which would leave gaps. If a link or revision is missing, the app records one
+  outside edit, as now.
+- A dry run compares project.json again, under the lock, before it writes the ledger.
 
-### Stopping a request
+### Stopping
 
-The user stops the agent in its own client; the cancelled call writes nothing more, and a write that
-has started ends whole. Undo Agent Change takes back what landed. After that, a step that touches an
-undone value is refused, as now. A Stop button in Kinetic needs the panel (#23).
+The user stops the agent in its own client. The cancelled call writes nothing more, and Undo Agent
+Change takes back what landed. A Stop button in Kinetic needs the panel (#23).
 
 ## 4. Access and approval (#103)
 
-One gate, shared with the CLI, runs before a tool's handler. A tool names one category from Kinetic's
-fixed list, or none when it only reads. `set_setting` uses the setting's own level.
+`agentAccess` answers for the CLI and the server, before a tool runs.
 
 | Level | What happens |
 |---|---|
 | Allowed | The tool runs |
-| Ask First, the call says its client can show a form | The client shows one form. The tool runs only if the user picks Allow Once |
-| Ask First, no form | Refused `access.needsApproval`: what it wanted to do, and that the user can do it themselves or change the level in Settings |
-| Blocked | Refused `access.blocked`. The refusal tells the agent not to look for another way |
+| Ask First, and the client says it can show a form | It shows one. The tool runs only on Allow Once |
+| Ask First, no form | Refused `agentAccess.ask` |
+| Blocked | Refused `agentAccess.blocked` |
+| The choice can't be read | Refused `agentAccess.unreadable` |
 
-**The form** says what will happen in one or two sentences built by Kinetic, such as "Claude Code
-wants to write /Users/you/Desktop/draft.mp4, outside the project." It has one required choice, Allow
-Once or Don't Allow. Text from the agent or the project is quoted and shortened. For an edit it names
-the counts from the dry run ("change 3 clips, remove 1").
-
-- **One approval, one action.** The approval is signed and tied to the exact arguments and the
-  project's current revision, and it expires after 10 minutes. If the project changed meanwhile, it
-  asks again. There is no "always": that is a setting.
-- Anything but Allow Once is a no, including a closed form or an empty answer.
-- **Can a form appear?** Claude Code says on each connection that it can, and shows a dialog in an
-  interactive session. It warns that saying so doesn't promise a person sees it, and unattended runs
-  have no one to answer. Those end as a no.
-- The user's own client may answer forms automatically (Claude Code has a hook for it). That is the
-  user's choice, and one more reason this is a guard rail.
-- **Later (#23):** the in-app card is a second way to show the same prepared question. The gate and
-  the approval don't change.
+- **Files Outside the Project** (`kinetic.agents.outsideFiles`, Ask First) is a new category, built with
+  `export`. It also covers `kinetic export --as`, so an agent that exports elsewhere that way today is
+  refused until you allow it.
+- **The wording in Settings changes when forms exist.** Today each row says Ask First "stops the agent
+  and tells it to ask you first". It will say your AI app asks you, or the agent is stopped if it can't.
+- **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
+  remove 1 in Moon Mail.") and one required choice, Allow Once or Don't Allow. Text from the agent or
+  the project is quoted and shortened. One action that needs two rows is asked once.
+- **The counts come from a preview inside Kinetic that is never returned to the agent.** Under Ask
+  First a dry run is refused, as on the command line. An edit that would be refused anyway is refused
+  without asking you.
+- **One approval, one action.** The signed state holds a one-time id, the exact arguments and the
+  project's revision, and lasts 10 minutes. The id is marked used before the action starts, and used
+  ids are remembered until they expire, so an approved export can't be replayed. Another argument, a
+  changed project or a used id asks again.
+- **Our handler checks the state,** not the SDK's hook, which answers a bad state with a protocol error
+  the agent can't act on.
+- **Time:** Anthropic says to plan for 60 seconds in Claude Code on the web and 90 in chat. A late
+  answer may never arrive, so nothing has happened and the agent is told the question went unanswered.
+- Anything but Allow Once is a no: closed, empty, or the wrong type. Unattended runs have no one to ask.
+- **Later (#23):** a card in Kinetic shows the same prepared question.
 
 ## 5. Settings (#104)
 
 The same functions as `kinetic settings`, generated from the registry.
 
 - `list_settings`: in `query?` or `setting_id?`, `cursor?`. Out, per setting: id, title, what it does,
-  scope, type and range, value, default, and the agent's access. Blocked settings are not listed or
+  scope, type and range, value, default, and the agent's access. Blocked ones are neither listed nor
   readable; a line says how many are hidden.
-- `set_setting`: in `setting_id`, and `value` or `reset: true`; for a project setting also `read_id`
-  and `request_id`, because that is an operation in History. Out: old and new value, and whether it
-  needs a restart.
+- `set_setting`: in `setting_id`, and `value` or `reset: true`; for a project setting also `read_id` and
+  `request_id`, because that is an edit, and it follows Edit Projects too.
 
 ```json
 { "setting_id": "kinetic.editing.timeFormat", "value": "frames" }
@@ -392,123 +434,107 @@ The same functions as `kinetic settings`, generated from the registry.
 
 ## 6. Safe zones (#88)
 
-Yes, the server needs them: `look` reports clips that leave a zone with the app closed. Moving the
-pure core to `packages/project` comes first. v1 offers the built-in zones only. Your own sets live
-in a user folder and need a confined reader, which is **left open** in #8.
+`look` reports clips that leave a zone, so the pure core moves to `packages/project` first. v1 offers the
+built-in zones. Your own sets need a confined reader of your user folder: **open**, in #8.
 
 ## 7. Technique folders (#350)
 
-- **Where v1 looks:** the folders that ship with Kinetic, and `techniques/` in the project. A folder is
-  listed when it has a readable index file. Nothing is downloaded.
-- **What v1 does:** `learn` lists name, summary and source, then returns one file at a time, as text
-  or an example project's path. The CLI gets the same through `kinetic learn`.
-- **Reading never grants running.** A folder's scripts are text. Its example changes nothing until the
-  agent makes an ordinary `edit`, under the ordinary gate. Component code in it runs only once it is
-  in the project, in the same sandbox as any component.
-- **The format stays open** until trial T3. The first candidate is an Agent Skills folder (`SKILL.md`
-  plus files): clients already know it, and MCP now has an official extension that serves it. If it
-  wins, the server can offer the same folders through that extension.
-- **What a folder should be able to hold** (from #350 and its review notes): a preview, the editable
-  project, notes on timing and controls, a revision exercise, saved frame lists and crops for `look`,
-  review questions, and examples of failure. Named points and contact checks wait for #2.
-- **Creators must be able to revise the result** (#351): T3 scores how well the next human edit
-  survives an agent's revision. **Reusable motion** (#352) is a different thing, saved from a project
-  rather than taught. It gets its own design and can reuse `learn` for discovery.
+- **Where v1 looks:** folders that ship with Kinetic, and `techniques/` in the project. Nothing is
+  downloaded.
+- **What it reads:** a folder with a `SKILL.md` file, laid out as
+  [Agent Skills](https://agentskills.io/specification) are. **This is provisional and can change after
+  T3**; until then no folder ships, and the guide says so.
+- **What it does:** `learn` lists name and summary, then gives one file at a time as text.
+- **Reading never grants running.** Scripts are text. A folder's example changes nothing until the agent
+  makes an ordinary `edit`. Its component code runs only once it is in the project, in the same sandbox
+  as any component.
+- **What a folder may hold:** a preview, the editable project, notes on timing and controls, a revision
+  exercise, frame lists and crops for `look`, review questions, examples of failure.
+- **Creators must be able to revise the result** (#351): T3 scores how well the next human edit survives.
+  **Reusable motion** (#352) is saved from a project, not taught. It gets its own design.
 
-## 8. Friction (#74)
+## 8. Friction (#74), in the release after
 
 - **Development mode only:** `kinetic mcp --dev`. Outside it nothing is recorded and no extra tool
-  exists, so there is nothing to opt out of. Later, a plugin loaded from a local folder is in this
-  mode for its own tools.
-- **Recorded, locally:** tool, refusal code, rejected field names, retries after a refusal, time, and
-  calls until the first success. Never values, project text or paths.
-- **`report_friction`** (tool, kind, a note of at most 500 characters) exists only in this mode, and
-  refusals mention it there.
-- **`kinetic friction`** prints the report grouped by tool and Kinetic version, as text to copy.
-  Drafting an issue on a plugin's repository waits for plugins.
+  exists. Later, a plugin loaded from a local folder is in this mode for its own tools.
+- **Recorded, locally:** tool, refusal code, rejected field names, retries, time, and calls until the
+  first success. Never values, project text or paths.
+- **`report_friction`** (tool, kind, a note of at most 500 characters) exists only in this mode.
+- **`kinetic friction`** prints the report by tool and version, to copy. Drafting an issue on a plugin's
+  repository waits for plugins.
 
 ## 9. Ending the app (#124)
 
-The server is a separate process, so quitting Kinetic doesn't stop it and v1 doesn't need the app's
-agent-stop step. What matters is that nothing is lost: both write whole files under one lock and read
-the file again inside it. The plan tests an agent's write landing while the app quits. #124 stays
-open for the first agent that runs **inside** the app.
+The server is a separate process: quitting Kinetic doesn't stop it, and v1 doesn't need the app's
+agent-stop step. Both write whole files under one lock and read the file again inside it. The plan tests
+an agent's write landing while the app quits. #124 stays open for the first agent that runs inside it.
 
 ## 10. Tools from extensions
 
-- One registry (ADR 0017). An extension's tool is named `<owner>.<name>`, picks a category from the
-  fixed list, and passes the same guards.
-- What agents use from an extension is manifest data or code that runs without the window, and it
-  behaves the same with the app open or closed. Its page code only shows and starts things.
-- **v1 opens no door for them:** there is no plugin format yet (ADR 0007). The registry takes an owner
-  from the start, so the door needs no redesign.
-- Dots are allowed in MCP tool names. Claude Code replaces them with `_` in the names it shows to
-  Claude, at least for plugin servers, so the registry also refuses two names that differ only there.
+One registry (ADR 0017). An extension's tool is named `<owner>.<name>`, picks one of Kinetic's
+categories and passes the same guards. What agents use from an extension is data or code that runs
+without the window. **v1 opens no door for them**: there is no plugin format yet (ADR 0007). Claude Code
+replaces dots in some tool names with `_`, so two names that differ only there are refused.
 
 ## 11. Security and trust
 
-- **Project text is data.** Names, text, code and technique files can come from someone else. Results
-  carry them in named fields, never in tool descriptions or server instructions. `learn` marks what
-  came from the project. This reduces prompt injection; it can't rule it out.
-- **Paths:** checked after resolving links, against the allowed folders, for every read and write.
-- **Approval answers and read ids come from the client** and are checked as untrusted input.
+- **Project text is data.** Results carry it in named fields, never in tool descriptions or server
+  instructions, and `learn` marks what came from the project. This reduces prompt injection; it can't
+  rule it out.
+- **Paths** are checked after resolving links, for every read and write.
+- **Approval answers, signed state and read ids come from the client** and are checked as untrusted.
 - **Component code** runs where it does today: the render sandbox, with no network or file access.
-- **No port, no account, nothing sent out.** Your AI client does send what it reads to its model. The
-  setup guide says that plainly.
-- **What this doesn't stop** is stated once, above: an agent with a shell doesn't need Kinetic.
+- **Nothing leaves through Kinetic:** no port, no account. On Windows there may be a channel on this
+  computer only (section 1).
 
 ## 12. Evals
 
-Realistic tasks with results a program can check, run with a real model. Each scores success, calls,
-tokens, refusals and questions asked. A fifth of the tasks is held out and never used for tuning.
+Realistic tasks whose results a program can check. Each scores success, calls, tokens, refusals and
+questions asked. A fifth is held out and never used for tuning.
 
-- **First one to build** (from #210): an unfamiliar cycling clip with one planted fault, and an
-  unchanged control. Find the first bad contact, fix it in one undoable edit, show the same frames
-  before and after. The two-aspect-ratio part waits, because `look` can't change the frame size.
-- Others: a conflict with a user's change, an edit after a partial read, a project of 500 clips,
-  changing a setting, a blocked export, and an instruction hidden in a clip's text.
-- A reviewer still judges whether motion looks right. Missed visual faults are counted apart from
-  mechanical failures.
-
-**Trials**, for questions only a run can answer:
+- **Each tool's task is written with the tool** and checked without a model. Paid runs come later (D10).
+- **Projects:** the shipped Example, the 500-clip fixture, and small ones made for a task. The Feature
+  Showcase (#145, #146) joins when it ships.
+- **The first one** (from #210): an unfamiliar cycling clip with one planted fault, and an unchanged
+  control. Find the first bad contact, fix it in one undoable edit, show the same frames before and
+  after. In the first release "before" is the agent's own earlier strip. The second aspect ratio waits:
+  `look` can't change the frame size.
+- Others: a conflict, an edit after a partial read, 500 clips, a setting, a blocked export, and an
+  instruction hidden in a clip's text.
+- A reviewer still judges whether motion looks right. Missed visual faults are counted apart.
 
 | Trial | Question | Decides |
 |---|---|---|
-| T1 | `learn` plus refusals, or every operation's schema in `edit`? Frames only, or seconds too? | `edit`'s input |
-| T2 | Which picture size and strip layout can a model read? Does a client drop a picture beside structured data? | `look`'s output |
-| T3 | Does a technique folder help, and in which format? | #350's manifest |
-| T4 | Does a packaged Windows and Linux build speak clean stdio when started by a client? | Packaging |
-| T5 | Structured data or Markdown, and the budgets | Result format |
+| T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? | `edit`'s input |
+| T2 | Which picture size and layout can a model read? Is a picture kept beside structured data? | `look`'s output |
+| T3 | Does a technique folder help, and in which format? | #350's format |
+| T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? | D1 on Windows |
+| T5 | Structured data or Markdown; the budgets | Result format |
 
 ## 13. Guards
 
-From the owner's comment on #210. All but the last run in `npm run check:fast`.
+From the owner's comment on #210. The first six run in `npm run check:fast`.
 
 | # | Guard | How |
 |---|---|---|
-| 1 | Tool coverage | Registering needs a purpose, a category (or "reads only") and at least one eval task. No two tools share a purpose and a resource |
-| 2 | Schema lint | Every parameter described; numbers name their unit (`_frame`, `_seconds`); bare `id`, `user`, `from` refused; schemas strict. `calls[].payload` is exempt: operations have their own check (`aboutProblems`) |
-| 3 | Response budget | Every tool's default call on a 500-clip project stays in budget, and a cut answer says how to narrow. Pictures and exports are stubbed |
-| 4 | Names beside ids | An output schema with an id and no name beside it is refused. `read_id`, `request_id` and cursors are exempt |
-| 5 | Errors | Every refusal has a code, a cause and a fix or example, and no stack trace (the existing `refusalLint`, over the tools' real refusals) |
-| 6 | Annotations | Read-only and destructive hints are set and agree with the category |
-| 7 | Eval regression | On demand and before a release that changes a tool (D10). **Not** in `check:fast`: it costs money |
+| 1 | Tool coverage | A purpose, a category (or "reads only") and an eval task. No two tools share a purpose and a resource |
+| 2 | Schema lint | Every parameter described; numbers name their unit; bare `id`, `user`, `from` refused; strict. `calls[].payload` is exempt: operations have `aboutProblems` |
+| 3 | Response budget | Every tool's default call on 500 clips stays in budget, and a cut answer says how to narrow. Drawing is stubbed |
+| 4 | Names beside ids | An id in an output needs a name beside it. `read_id`, `request_id` and cursors are exempt |
+| 5 | Errors | Every refusal, bad arguments included, has a code, a cause and a fix or example, fits the text limit and has no stack trace |
+| 6 | Annotations | Both hints are set and agree with the category |
+| 7 | Eval regression | Fails a run when scores, tokens or errors get worse than a threshold. **The threshold is open:** one baseline can't show how much scores vary by chance. The plan proposes one after three baseline runs, and you decide |
 
 ## 14. Delivery
 
-The plan has the tasks. After #103 and #104:
-
-1. **Safer writes, useful without MCP:** read ids, chained notes.
-2. **The registry and its guards,** then a server with `find`, `learn` and `check`.
-3. **Writing:** coverage, `edit`, the approval form, settings.
-4. **Seeing and exporting:** safe-zone core, `look`, `export`.
-5. **Measuring:** friction, evals, trials, packaged builds, guide.
-
-Steps 1 and 2 can ship alone. `edit` never ships without coverage and the gate.
+After #103 and #104: **Windows input** (T4); **safer writes** that help without MCP; **a reading server**
+with its registry and guards; **writing**, with the rule, `edit`, approval and settings; **seeing and
+exporting**; **measuring and shipping**. The release after brings what D12 names and T3. `edit` never
+ships without the rule and the gate.
 
 ## Coverage
 
-Every point raised, and where it is answered. "Open" means this spec doesn't settle it.
+Every point raised. "Open" means this spec doesn't settle it. "Next release" means D12.
 
 ### #210, the checklist
 
@@ -516,31 +542,37 @@ Every point raised, and where it is answered. "Open" means this spec doesn't set
 |---|---|
 | Few workflow tools, one atomic `edit` | §2, D2 |
 | Names over ids | §2; guard 4 |
-| Context budget, filters, `response_format`, narrowing hints | §2; guard 3. The numbers are a start, settled by T5 |
-| Actionable errors with a fix or example | §2; guard 5 |
-| Descriptions with units, clear names, strict schemas | §2; guard 2 |
+| Context budget, filters, `response_format`, narrowing hints | §2; guard 3. Numbers settled by T5 |
+| Actionable errors | §2, Refusals; guard 5 |
+| Descriptions, units, clear names, strict schemas | §2; guard 2 |
 | Annotations tied to #103 | §2 table; guard 6 |
-| Evals from day one, held-out set, metrics | §12 |
-| Namespacing and JSON or Markdown settled by evals | T5 |
+| Evals from day one, held-out set, metrics | §12. Tasks from day one, paid runs later |
+| Evals on the showcase and template projects (#145, #146) | §12. **Partly open:** the Example is used; the Feature Showcase is parked |
+| Namespacing, JSON or Markdown | T5. Names follow §10 |
 
 ### #210, the comments
 
 | Point | Answer |
 |---|---|
 | Seven guards at one registry | §13, ADR 0017 |
-| Eval trigger and budget are the owner's | D10. **Open: the cap**, until a baseline is measured |
+| Guard 7: trigger and budget are the owner's | D10. **Open: the spending limit and the threshold** |
 | Extension tools: one registry, `<owner>.<name>`, fixed categories | §10 |
-| Agent-facing contributions are data or headless code; the line in ADR 0007 | §10. The line is in the plan's first task, after approval |
-| Same behaviour with the app open or closed; the right name in History | §1, §3 |
-| Uses the shared Refusal, ChangeResult and `agent:<name>` | §2 |
-| Include #350, #351, #352; folders work from the CLI; reading doesn't grant running | §7 |
-| Moon Mail: "find the beat" (clips, keys, ambiguous names) | `find`. **Partly open:** motion inside a component has no keys to find |
-| Moon Mail: look at motion, cuts, crops, isolation, exact frames | `look`. **Open:** a normal-speed loop |
-| Moon Mail: declared relationships (contact points) | **Open**, needs #2 |
-| Moon Mail: compare sizes and shots | **Open**, stays in #233. Same-size frames can be compared |
-| Moon Mail: pin reads to project, components and assets | **Partly open:** project.json is pinned, component code only identified, assets not |
-| Moon Mail: expected revision, show what changed, nearest free frame, no old render | §3, existing refusals, `look` |
-| Moon Mail: temporary visibility without changing the project | `look`'s `only_clips`, `hide_clips` |
+| Agent-facing contributions are data or headless code; the line in ADR 0007 | §10; the plan's first task adds the line |
+| Same behaviour with the app open or closed | §1 |
+| Edits land as `agent:<name>` or `extension:<owner>` | §1. The second waits for plugins |
+| Shared Refusal, ChangeResult, agent names | §2 |
+| Include #350, #351, #352; folders work from the CLI; reading doesn't grant running | §7; `kinetic learn` |
+| Discovery, preview and one reversible edit with an existing project | `learn`, `find`, `edit`. A preview is a file path in v1 |
+| Moon Mail: find the beat | `find`, interpolation, source and editable props included. **Open:** motion inside a component has no keys |
+| Moon Mail: strip, range, fixed crop, cuts, exact frames | `look` |
+| Moon Mail: following crop, full-frame inset, isolation, comparison | Next release |
+| Moon Mail: normal-speed loop | **Open**, #233 |
+| Moon Mail: declared relationships, layer order across frames | **Open**, needs #2 |
+| Moon Mail: sizes and shots side by side | **Open**, #233 |
+| Moon Mail: pin reads to project, components and assets | **Partly open:** project.json is pinned, component code only identified, assets neither |
+| Moon Mail: expected revision, what changed, nearest free frame, no old render | §3, existing refusals, `look` |
+| Moon Mail: temporary visibility | Next release |
+| Moon Mail: CLI and MCP use the same material | `kinetic learn`, `kinetic contact-sheet`. `find`'s filters are MCP only |
 | Moon Mail: the first evaluation | §12, without its second aspect ratio |
 
 ### #350
@@ -548,52 +580,60 @@ Every point raised, and where it is answered. "Open" means this spec doesn't set
 | Point | Answer |
 |---|---|
 | Short index first, details when needed | §7, `learn` |
-| Preview, project, notes, exercise, failures in the folder | §7 lists them; the format waits for T3 |
-| Works across clients, models and the CLI | §7 |
+| Preview, project, source, assets, notes, exercise | §7 |
+| Inspect intermediate frames and cuts | `look` |
+| Review at playback speed | **Open**, #233. Until then the agent or user plays an export |
+| Compare preview with export | **Open.** `look` and export share the renderer, but no tool compares a frame with the finished video |
+| Discover summaries, fetch on demand; works across clients and from the CLI | §7 |
 | Existing operations and permissions; reading never authorizes | §7, §4 |
-| Personal direction kept apart from techniques | `learn` never writes to a folder. **Open:** where personal direction lives |
+| Personal direction kept apart from techniques | `learn` writes nothing. **Open:** where personal direction lives |
 | Compatible version, capabilities and licence in the index | **Open**, part of T3 |
 | First evaluation, with and without the folder | T3 |
-| Motion strip, isolation | `look` |
-| Attachment overlay, scenery sweep | **Open**, with #2 and #233 |
+| Motion strip; frame lists, crops and review prompts | `look`; §7, as text |
+| Isolation | Next release |
+| Attachment overlay, scenery sweep | **Open**, #2 and #233 |
+| Lighting and weight | A reviewer judges it from `look` |
 
-#350 asked for a direction with its manifest left open, so it can close on approval once T3 has an
-issue of its own. The plan's first task opens it.
+#210 and #350 can close once every open point above has an issue. The plan's first task sees to that.
 
 ### #400
 
 | Point | Answer |
 |---|---|
 | Tool shape (#210) | §2, §13 |
-| Techniques (#350) | §7 |
-| Permissions and approvals (#103, #23) | §4 |
+| Techniques (#350) | §7, provisional format |
+| Agent permissions (#103) | §4. Two categories are built on a branch, the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
+| Approvals as inline cards (#23) | **Not in v1:** a form in the AI client instead. §4 |
 | Settings tools (#104) | §5 |
-| Feedback (#74) | §8 |
+| Feedback (#74) | §8, next release |
 | Safe-zone core (#88) | §6 |
-| Read ids and parallel calls (#399, #398) | §3 |
+| Read ids (#399) | §3. **Stays possible** for a bare revision on the command line |
+| Parallel calls (#398) | §3 |
 
 ## Sources
 
 Checked 2026-12-15:
 
-- Protocol: [changes in 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
-  (no sessions, server-minted handles, roots deprecated),
-  [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) (names, annotations,
-  structured output), [elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation),
+- Protocol 2026-07-28: [changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog) (no
+  sessions, server-minted handles, roots deprecated),
+  [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools),
+  [elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation),
   [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio),
   [security](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices).
-- SDK: [asking for input](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/servers/input-required.md)
-  (signed state, older clients), [stdio](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/serving/stdio.md);
-  versions and dependencies from the npm registry.
-- Claude: [Claude Code and MCP](https://code.claude.com/docs/en/mcp) (forms, output limits, name
-  rules), [elicitation in Claude](https://claude.com/docs/connectors/building/elicitation).
-- [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) and
-  [which clients support which extensions](https://modelcontextprotocol.io/extensions/client-matrix).
+- SDK: [asking for input](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/servers/input-required.md),
+  [stdio](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/serving/stdio.md), and
+  the source of the published 2.5.0 package.
+- Claude: [Claude Code and MCP](https://code.claude.com/docs/en/mcp) (forms, automatic answers, output
+  limits), [forms in Claude](https://claude.com/docs/connectors/building/elicitation) (time limits).
+- Electron: [#4218](https://github.com/electron/electron/issues/4218), closed in 2016.
 
 **Not confirmed:**
 
-- Forms in clients other than Claude's. The server decides from what each call declares, so this
+- Whether Electron 45 on Windows gets piped input (T4).
+- Whether clients other than Claude's show forms. The server decides from what each call says, so this
   changes what users see, not what is safe.
-- The [report](https://claudeissues.com/issue/54737-bug-mcp-tool-results-image-content-blocks-dropped-when-structuredcontent-is-also)
-  that a picture is dropped beside structured data (T2). I saw it listed, not its current state.
-- Clean stdio from the packaged Windows app (T4).
+- How long Claude Code in a terminal waits for an answer. The limits above are for the web and chat.
+- Whether a picture beside structured data reaches the model. Claude Code dropped it in
+  [#54737](https://github.com/anthropics/claude-code/issues/54737), closed 2026-05-02. A bot had marked
+  it a duplicate, and I found no proof of a fix (T2).
+- Whether our own input checks work with every client. I read the SDK's source and ran nothing.

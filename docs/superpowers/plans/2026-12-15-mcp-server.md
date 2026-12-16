@@ -1,191 +1,289 @@
 # MCP Server Implementation Plan (#400, #210)
 
-> **DO NOT START.** This plan waits for the owner to approve the spec, and then for #103 (agent access) and #104 (settings tools) to be merged. An answer that differs from a recommendation changes the tasks named beside it below.
+> **DO NOT START.** This plan waits for the owner to approve the spec, and then for #103 (agent access, branch `feat/agent-access`), #104 (settings tools) and the apply fix (branch `fix/apply-race`) to be merged.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. Review depth follows each task's risk tier (CLAUDE.md, Plans).
 
 **Goal:** `kinetic mcp` lets an agent find its way in a project, change it, see it and export it, under the same rules as the app and the CLI.
 
-**Architecture:** A new CLI command runs an MCP server over stdio in the existing Electron CLI mode. Its tools come from one registry (ADR 0017) whose entries are linted when registered. Handlers call the existing code: `applyCalls`, `RenderHost`, the settings functions from #104 and the gate from #103. Read ids and what each read showed feed the existing conflict rule.
+**Architecture:** A new CLI command runs an MCP server over stdio in the existing Electron CLI mode. Its tools come from one registry (ADR 0017), and one wrapper checks input, asks the access gate and shapes refusals. Handlers call the existing code: `applyCalls`, `RenderHost`, the settings functions from #104. A record of what each read showed feeds the existing conflict rule.
 
 **Tech Stack:** TypeScript, zod 4, `@modelcontextprotocol/server` 2.x (new dependency), Electron, vitest.
 
-**Spec:** `docs/superpowers/specs/2026-12-15-mcp-server-design.md`. Decision numbers (D1 to D11) and trials (T1 to T5) are the spec's.
+**Spec:** `docs/superpowers/specs/2026-12-15-mcp-server-design.md`. Decision numbers (D1 to D12) and trials (T1 to T5) are the spec's.
 
-**Decisions and the tasks they change:** D1: 5. D2: 4, 6, 8, 11. D3: 2, 7. D4: 7. D5: 3, 8. D6: 9. D7: 5. D8: 6, 16. D9: 13. D10: 14. D11: 5.
+**Decisions and the tasks they change:** D1: 2, 6. D2: 5, 7, 8, 10. D3: 3, 7, 9. D4: 9. D5: 4, 10. D6: 11. D7: 6. D8: 8, 20. D9: 19. D10: 16. D11: 6. D12: 18, 19.
 
 ## Global Constraints
 
 - Conventional Commits; never skip the hook. The failing test comes first.
 - Standard output carries only the protocol. Nothing under the server may `console.log`.
 - A handler holds no conflict, access or validation rule of its own.
-- Paths in this plan are proposals until the task starts: #103 and #104 may have moved things. Read the current code first.
-- Look up the MCP SDK's current documentation before using it (spec, Sources).
-- Full `npm run check` after Tasks 3, 6, 9, 12 and 15.
+- Paths here are proposals until the task starts. Read the current code first, and look up the MCP SDK's current documentation.
+- **Each tool's task also writes its eval task** (`evals/mcp/tasks/`): the project, the request and a result a program can check. No model runs before Task 16.
+- Full `npm run check` after Tasks 4, 7, 10, 13, 15 and 17.
 - Tool descriptions, refusals and the approval form are read by people too: `docs/guide/copy.md`.
 
 ## Review Focus
 
-1. The user changes a value the agent was never shown; the agent reads something else, then writes the first value: refused, never overwritten (Task 7).
-2. An approval is replayed with other arguments, after the project changed, or after ten minutes: asked again, never run (Task 9).
-3. The client answers the form with nothing, a wrong type or a cancel: a no (Task 9).
-4. Two edits of one request arrive together: both land, in order, as one History entry by that agent (Tasks 3, 8).
-5. A path reaches outside the allowed folders through a link, `..` or another drive: refused for reading and writing (Tasks 5, 12).
-6. The client closes the input during an edit or an export: the file is whole or unchanged, and no partial video is left (Tasks 8, 12).
+1. The user changes a value; the agent finds something else, then writes the first value: refused, never replaced (Task 9).
+2. An approved export is sent again, or with other arguments: never runs twice (Task 11).
+3. The client answers the form with nothing, a wrong type, a cancel, or too late: a no (Task 11).
+4. Two edits of one request arrive together: both land, in order, as one History entry by that agent (Tasks 4, 10).
+5. A path reaches outside through a link, `..` or another drive, or an export names an asset: refused (Tasks 6, 12).
+6. The client closes the input during an edit or an export: the file is whole or unchanged, and no partial video is left (Tasks 10, 12).
 
 ---
 
-## Step 1: Safer writes
+## Step 1: The risk first
 
 ### Task 1: Record the approval
 
 **Risk:** Low. Docs and issues only.
 
-**Files:** Modify `docs/decisions/0017-agent-tool-registry.md`, `docs/decisions/0007-extension-api.md`, the spec's status line, `ROADMAP.md`.
+**Files:** Modify ADR 0017, `docs/decisions/0007-extension-api.md`, the spec's status line, `ROADMAP.md`.
 
-- [ ] **Step 1:** Record the owner's answers in the spec. Set ADR 0017 to accepted, with any change.
+- [ ] **Step 1:** Record the owner's answers in the spec, the confirm list included. Set ADR 0017 to accepted, with any change.
 - [ ] **Step 2:** Add to ADR 0007, under Next doors: "agent-facing contributions are data or headless code; page code only shows and starts (ADR 0017)".
-- [ ] **Step 3:** Open an issue for the technique folder trial (T3) and one for each point the spec's coverage tables leave open that has no issue. Only then close #210 and #350, linking the tables.
-- [ ] **Step 4:** Run `npm run docs:check`; expected: passes. Commit `docs: accept the mcp server design`.
+- [ ] **Step 3:** Open an issue that tracks building the server, in the MCP milestone, with this plan's tasks. Put #103, #104 and #233 in relation to it.
+- [ ] **Step 4:** Open an issue for T3, and one for each point the coverage tables call open that has none. Only then close #210 and #350, linking the tables.
+- [ ] **Step 5:** Run `npm run docs:check`; expected: passes. Commit `docs: accept the mcp server design`.
 
-### Task 2: Read ids (#399)
+### Task 2: Spike: does packaged Windows get its input? (T4)
+
+**Risk:** High. If it fails, the server can't work on Windows as designed.
+
+**Files:** Throwaway code on its own branch, never merged. Record: `docs/superpowers/spikes/<date>-mcp-windows-stdin.md`.
+
+- [ ] **Step 1:** Make a minimal build: the app's CLI mode answers one request read from standard input and ends when the input closes. No SDK.
+- [ ] **Step 2:** Package it for Windows and install it. From a separate program, start the installed `.exe` with piped input and output, send one request, read the answer, close the input. Expected for a pass: the answer is the only output, and the process is gone within 5 seconds. Run it 20 times, and once with the app open.
+- [ ] **Step 3:** Do the same with the AppImage and the `.deb`.
+- [ ] **Step 4:** If Windows fails, try in this order and record each: reading the input handle directly; Kinetic's own `.exe` in Electron's Node mode as the go-between; a small console program with a named pipe. For the last, prove that another user can't open the pipe and that both processes end together.
+- [ ] **Step 5:** Report the result, the fallback and its real cost to the owner. **Nothing in Step 3 of this plan or later starts before that answer.** Commit the record: `docs: record the mcp windows input spike`.
+
+## Step 2: Safer writes
+
+### Task 3: Read ids on the command line (#399, #402)
 
 **Risk:** High. It decides which of the user's changes an agent may write over, and changes the stored ledger.
 
-**Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, the `inspect` command and `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`.
+**Files:** Modify `apps/desktop/src/main/revisions.ts`, `agent-requests.ts`, `cli-apply.ts`, `cli.ts`, `cli-commands.ts`, `docs/guide/ax.md`. Test: `revisions.test.ts`, `agent-requests.test.ts`, `cli-apply.test.ts` in `apps/desktop/test/unit/`. Builds on `fix/apply-race`.
 
-**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<6 hex>`), `parseBase(text): { revision, read? } | null`, and an optional `reads` list on `RequestLedger`.
+**Interfaces:** Produces `newReadId(revision): string` (`<revision>-<6 hex>`) and `parseBase(text): { revision, read? } | null`. `known` in `RequestLedger` holds read ids as well as revisions.
 
-- [ ] **Step 1: Failing tests:** the exact sequence in #399 is refused on its last step; a read id seen before goes on with its request; a new one starts it over; a bare revision behaves as today; a ledger written before this change still reads; a malformed id is `conflict.baseUnknown`; a refused step whose read was new still counts that read as new next time (the case in #402).
+- [ ] **Step 1: Failing tests:**
+  - the exact sequence in #399, with read ids, is refused on its last step; with bare revisions it behaves as today (the known gap, named in the test)
+  - the sequence in #402 lands at 60, or is refused: a new id whose step was refused still starts the request over
+  - an id already seen goes on with the request, also when its revision equals `refusedAt`, and is refused again
+  - `refusedAt` still makes a bare revision a new read
+  - a write without a base is still checked from the command's own first read
+  - a ledger written before this change still reads; a malformed id is `conflict.baseUnknown`
 - [ ] **Step 2:** Run them; expected: fail.
 - [ ] **Step 3:** Implement. Keep the revision file named by its revision, so two reads share one file.
-- [ ] **Step 4:** Run them, then regenerate the docs. Commit `fix(desktop): give each agent read its own id`.
+- [ ] **Step 4:** Run them, then regenerate the docs. Say in `docs/guide/ax.md` that the gap stays for bare revisions. Commit `fix(desktop): give each agent read its own id`.
 
-### Task 3: Several agent writes in a row (#398)
+### Task 4: Several agent writes in a row (#398)
 
 **Risk:** High. It changes how the app attributes outside changes, under the write lock.
 
 **Files:** Modify `apps/desktop/src/main/agent-write.ts`, `project-session.ts`, `cli-apply.ts`. Test: their unit tests, and one integration test with the app open.
 
-**Interfaces:** Produces a note file holding up to 32 links `{ id, agent, label, request, before, after }`, and a function giving the chain from a known state to the current one, or null.
+**Interfaces:** Produces a note file holding up to 32 links `{ id, by, label, request, before, after }`, and a function giving the links from a known state to the current one, or null.
 
-- [ ] **Step 1: Failing tests:** two writes before the app looks become two changes with their agent and request; a missing link or revision gives one outside edit, as today; a person's save in the middle isn't credited to the agent; an old single note still reads; an undone change told by its note once isn't told again; a dry run racing a real step leaves the ledger as the real step wrote it.
+- [ ] **Step 1: Failing tests:**
+  - **every agent write keeps the revision before and after it:** with and without a base, with a request, and when others changed something (today that case keeps none)
+  - two writes before the app looks become two changes with their agent and request
+  - a missing link or a pruned revision gives one outside edit, as today
+  - a person's save in the middle isn't credited to the agent
+  - an old single note still reads, and no link is told twice
+  - a dry run racing a real step leaves the ledger as the real step wrote it
 - [ ] **Step 2:** Run them; expected: fail.
 - [ ] **Step 3:** Implement. The dry run compares project.json under the lock before writing the ledger.
 - [ ] **Step 4:** Run them and the full check. Commit `fix(desktop): keep every agent write in a run of writes`.
 
-## Step 2: The registry and a reading server
+## Step 3: The registry and a reading server
 
-### Task 4: The tool registry and guards 1, 2, 4 and 6
+### Task 5: The tool registry and guards 1, 2, 4 and 6
 
 **Risk:** Medium. Every later tool, extensions' included, depends on these checks refusing the right things.
 
-**Files:** Create `apps/desktop/src/main/mcp/registry.ts`, `apps/desktop/src/main/mcp/tool-lint.ts`. Test: `apps/desktop/test/unit/mcp-registry.test.ts`.
+**Files:** Create `apps/desktop/src/main/mcp/registry.ts`, `tool-lint.ts`, and the eval task format in `evals/mcp/`. Test: `apps/desktop/test/unit/mcp-registry.test.ts`.
 
-**Interfaces:** Produces `defineTool({ name, owner, purpose, resource, access, description, input, output, hints, evals, run })`, `registerTool(tool)`, `listTools()` in a fixed order, and `toolProblems(tool): string[]`.
+**Interfaces:** Produces `defineTool({ name, owner, purpose, resource, access, description, input, output, hints, evals, run })`, `registerTool(tool)`, `listTools()` in a fixed order, and `toolProblems(tool): string[]`. `access` is an `AgentAccessCategory`, `"reads"`, or a function of the input (for `set_setting`).
 
-- [ ] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
+- [ ] **Step 1: Failing tests,** one bad tool for each rule: no purpose, unknown category, no eval task or one that doesn't load, same purpose and resource as another, undescribed parameter, number without a unit, bare `id`, loose schema, an id with no name in the output, hints that disagree with the category, names that differ only by `.` and `_`, an extension tool without its owner. Also: the listed exemptions pass.
 - [ ] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run. Commit `feat(desktop): add the agent tool registry`.
 
-### Task 5: `kinetic mcp`
+### Task 6: `kinetic mcp` and the wrapper
 
 **Risk:** High. A new long-lived process, a new dependency and the boundary that confines paths.
 
-**Files:** Create `apps/desktop/src/main/mcp/server.ts`, `apps/desktop/src/main/mcp/projects.ts`. Modify `cli-commands.ts`, `cli.ts`, `apps/desktop/package.json`. Test: `mcp-projects.test.ts` (unit), `mcp-server.test.ts` (integration).
+**Files:** Create `apps/desktop/src/main/mcp/server.ts`, `run-tool.ts`, `projects.ts`. Modify `cli-commands.ts`, `cli.ts`, `apps/desktop/package.json`; on Windows, what Task 2 decided. Test: `mcp-projects.test.ts`, `mcp-run-tool.test.ts` (unit), `mcp-server.test.ts` (integration).
 
-**Interfaces:** Produces `resolveProject(allowed, given?)` and `confine(root, path)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; and `kinetic mcp --config`.
+**Interfaces:** Produces `resolveProject(allowed, given?)` and `confine(root, path)`, each giving a path or a `Refusal`; `agentOfClient(name?)`; `runTool(tool, rawInput, context)`; and `kinetic mcp --config <folder>`.
 
-- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; one allowed project needs no argument, several do; odd client names become a valid agent name.
-- [ ] **Step 2: Failing integration tests,** over a real child process: a current and an older client both list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
-- [ ] **Step 3:** Implement with the SDK's stdio server. Register with the SDK only from `listTools()`.
-- [ ] **Step 4:** Check the installed app's size before and after the dependency, and report it.
-- [ ] **Step 5:** Run the tests; regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
+- [ ] **Step 1: Failing unit tests:** links, `..`, another drive and a missing folder are refused; no folder at all is a usage error; one project needs no argument, several do; odd client names become a valid agent name; `--config` prints the project's full path, spaces and quotes included.
+- [ ] **Step 2: Failing wrapper tests:** a missing, unknown and wrong-type argument each give a refusal with code, field and example, never the SDK's text; the whole refusal is in the text and under 8,000 characters with 300 conflicts; a handler that throws gives a refusal with no stack.
+- [ ] **Step 3: Failing integration tests,** over a real child process: the published schema is the strict one; a current and an older client list the same tools; every line on standard output is protocol, also when a component logs or a render fails; closing the input ends the process; it runs while the app has the project open.
+- [ ] **Step 4:** Implement with the SDK's stdio server, registering only from `listTools()`. Give the SDK a schema object that publishes the strict schema and passes the input through.
+- [ ] **Step 5:** Report the installed app's size before and after the dependency. Regenerate the CLI doc. Commit `feat(desktop): add the kinetic mcp command`.
 
-### Task 6: `find`, `learn`, `check`, and guards 3 and 5
+### Task 7: `find`
 
-**Risk:** Medium. It only reads, but every agent relies on these answers.
+**Risk:** Medium. It only reads, but every other tool relies on its answers and ids.
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, `learn.ts`, `check.ts`, `apps/desktop/src/main/techniques.ts`, and a 500-clip fixture builder in `apps/desktop/test/helpers/`. Modify the CLI for `kinetic learn`. Test: a unit test each; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
+**Files:** Create `apps/desktop/src/main/mcp/tools/find.ts`, and a 500-clip fixture builder in `apps/desktop/test/helpers/`. Test: `mcp-find.test.ts`; `apps/desktop/test/contract/mcp-tools.contract.test.ts`.
 
-**Interfaces:** Produces `resolveItem(doc, text)`, shared by later tools: one item, or a refusal listing the matches. `find` hands out read ids with what they showed, for Task 7.
+**Interfaces:** Produces `resolveItem(doc, text)`: one item, or a refusal listing the matches. Each answer gives a `read_id` and the list of values it showed in full, for Task 9.
 
-- [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; every page of a long answer together gives every item once; a cut answer says how many are missing and which argument narrows it; `check` without a range says it drew nothing; an unreadable technique folder is skipped with a reason; a link out of a technique folder isn't followed; a script in one is returned as text and never run.
-- [ ] **Step 2: Failing contract tests:** every registered tool's default call on 500 clips stays in budget (renders and exports stubbed); every refusal of every tool passes `refusalLint`.
-- [ ] **Step 3:** Implement. `learn` reads the registries the generated docs use, not the Markdown files.
-- [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents find, learn and check`.
+- [ ] **Step 1: Failing tests:** two clips with one name are listed with track and time; the pages of a long answer together give every item once, all with one id, also when the project changes between pages; a cut answer says how many are missing and which argument narrows it; a value cut short isn't in the list of values shown; `detailed` gives each key's value and easing, the component's source and its editable props.
+- [ ] **Step 2: Failing contract tests (guards 3 and 5),** for every registered tool: the default call on 500 clips stays in budget, and every refusal passes `refusalLint`.
+- [ ] **Step 3:** Implement. **Step 4:** Run the full check. Commit `feat(desktop): let agents find things in a project`.
 
-## Step 3: Writing
+### Task 8: `learn` and `check`
 
-### Task 7: What a read covers (D4)
+**Risk:** Medium. They only read, but technique folders hold other people's files.
+
+**Files:** Create `apps/desktop/src/main/mcp/tools/learn.ts`, `check.ts`, `apps/desktop/src/main/techniques.ts`. Modify the CLI for `kinetic learn`. Test: a unit test each.
+
+- [ ] **Step 1: Failing tests:** every public operation, component and modifier is a topic; a technique without a readable `SKILL.md` is skipped with a reason; a link out of a technique folder isn't followed; a script in one is returned as text and never run; project content is marked as the project's; `kinetic learn` gives the same text; `check` without a range says it drew nothing, and with one names the clip and frame that failed.
+- [ ] **Step 2:** Implement. `learn` reads the registries the generated docs use, not the Markdown files. The technique format lives in one file, so T3 can change it.
+- [ ] **Step 3:** Run. Commit `feat(desktop): let agents learn and check`.
+
+## Step 4: Writing
+
+### Task 9: What the agent has seen (D3, D4)
 
 **Risk:** High. It is what stops a partial read from hiding the user's change.
 
-**Files:** Create `packages/project/src/coverage.ts`. Modify `packages/project/src/conflicts.ts`, `apps/desktop/src/main/agent-requests.ts`, `cli-apply.ts`. Test: `packages/project/test/coverage.test.ts`, `agent-requests.test.ts`.
+**Files:** Create `apps/desktop/src/main/mcp/seen.ts`, with its pure part beside the conflict rule in `packages/project/src/`. Modify `conflicts.ts` (the fix text is given by the caller; the limit of 256 is the caller's), `cli-apply.ts` (takes what others changed, in place of a base). Test: `packages/project/test/seen.test.ts`, `mcp-seen.test.ts`, `conflicts.test.ts`.
 
-**Interfaces:** Produces `covers(shown, touched): Touched[]` (what wasn't shown), and an optional `shown` on the read passed to `applyCalls`. Without it, everything counts as shown, so the CLI is unchanged.
+**Interfaces:** Produces a record per project with `found(read, shown)`, `wrote(before, after)`, `outside(before, after)` and `unseen(readId): Touched[] | Refusal`.
 
-- [ ] **Step 1: Failing tests:** the sequence in the spec, section 3, is refused `conflict.notRead` with the current value and a new read id, and one retry goes through; a value changed by the user and not shown by the new read stays the user's; adding a clip needs no read of it; a key on an animated value that wasn't shown is refused; values the request wrote itself count as shown; more than 20 unshown values name the `find` to make; a user's change between that refusal and the retry is still refused.
-- [ ] **Step 2:** Run; expected: fail. **Step 3:** Implement. **Step 4:** Run, and update `docs/guide/ax.md`. Commit `feat(project): refuse agent writes to values it was not shown`.
+- [ ] **Step 1: Failing tests, how reads add up:**
+  - finds clip B; the user changes B; finds only clip A; edits B: refused with B's current value
+  - a value never shown and never changed since the first find is written
+  - two finds that each show one of two changed values together clear both, also across two requests
+  - an older id: finds made after it don't count
+  - a page not delivered doesn't count; a change between pages is still unseen
+  - a `concise` answer clears timing but not a changed prop; a value cut short isn't cleared
+  - `look`, `check`, `learn`, a dry run and the refusal itself clear nothing: the same edit sent again is refused again
+  - no id, an unknown id and an id from before a restart are refused with what to call
+  - this server's own edits are known, also to another request; another process's with the same agent name aren't
+  - a value changed and put back is unseen; so is what Undo took back
+  - two subagents: one that passes an id from before the other's find stays protected
+- [ ] **Step 2: Failing tests, values that aren't simple:**
+  - an order is cleared only by a find that lists the whole track, a place by one that lists the clip
+  - a clip moved by the user: a key edit follows it before a find shows the new timing and not after; a move, trim and split are refused
+  - 300 changed values: an edit of an untouched clip passes, and seeing one changed clip clears that clip
+  - a project that can't be compared refuses every edit until a find, whose answer says so
+  - a changed frame rate refuses an edit with frames and passes a text edit; the next find clears the rate, not the rewritten timings
+  - closing a gap and changing the frame rate are refused when one clip they would move has an unseen change, and pass after one `changed_by_others` find
+- [ ] **Step 3:** Run; expected: fail. **Step 4:** Implement. `kinetic apply` keeps its rule and its words.
+- [ ] **Step 5:** Run, and update `docs/guide/ax.md`. Commit `feat(desktop): track what an agent has seen`.
 
-### Task 8: `edit`
+### Task 10: `edit`
 
 **Risk:** High. It writes the user's project.
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `apps/desktop/src/main/mcp/project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
+**Files:** Create `apps/desktop/src/main/mcp/tools/edit.ts`, `project-queue.ts`. Test: `mcp-edit.test.ts` (unit and integration).
 
-- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives for the same calls.
-- [ ] **Step 2:** Implement over `applyCalls`. Until Task 9 lands it refuses unless Editing is Allowed.
+- [ ] **Step 1: Failing tests:** one request of several calls is one History entry with the app open, and Undo Agent Change takes it all back; two edits sent together land in order; a failed one doesn't block the next; a cancelled one that is waiting writes nothing, one that has started ends whole; closing the input does the same; two servers using the same request id stay apart; the result equals what `kinetic apply` gives; a `find` and an `edit` sent together can't hide a user's change; a conflict says to call `find`, never "use its revision".
+- [ ] **Step 2:** Implement over `applyCalls`. Until Task 11 lands, Ask First refuses.
 - [ ] **Step 3:** Test an edit landing while the app saves and quits (spec, section 9): both changes are in the file.
-- [ ] **Step 4:** Run. Commit `feat(desktop): let agents edit through mcp`.
+- [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents edit through mcp`.
 
-### Task 9: The gate and the approval form
+### Task 11: The approval form
 
 **Risk:** High. It is the user's only say over an Ask First action.
 
-**Files:** Create `apps/desktop/src/main/mcp/approval.ts`. Modify the server, and #103's gate if it needs to return a question. Test: `mcp-approval.test.ts` (unit and integration).
+**Files:** Create `apps/desktop/src/main/mcp/approval.ts`. Modify `run-tool.ts`, the Settings descriptions in `app-settings.ts`, `docs/guide/settings.md`, `docs/guide/ax.md`. Test: `mcp-approval.test.ts` (unit and integration).
 
-**Interfaces:** Consumes #103's gate. Produces a prepared question `{ text, action, expires }` that the in-app card (#23) can show later.
+**Interfaces:** Consumes `agentAccess`. Produces a prepared question `{ text, action, expires }` that the in-app card (#23) can show later.
 
-- [ ] **Step 1: Failing tests:** each level for each category; a client that declares no form gets `access.needsApproval`; Allow Once runs exactly once; other arguments, a changed project, a changed signature and an expired approval ask again; decline, cancel, empty and wrong type are a no; a setting changed to Blocked while the form is open refuses; an unreadable stored level is Blocked; agent and project text in the form is quoted and shortened; an older client gets the same form.
-- [ ] **Step 2:** Implement with the SDK's signed state, using a key made at start and never stored.
-- [ ] **Step 3:** Try it by hand in Claude Code, in a normal and an unattended run. Record what appeared.
-- [ ] **Step 4:** Run the full check. Commit `feat(desktop): ask before an agent acts outside its access`.
+- [ ] **Step 1: Failing tests, the gate:** each level for each category; a client that declares no form gets `agentAccess.ask`; an unreadable choice gets `agentAccess.unreadable`; a row changed to Blocked while the form is open refuses; a dry run under Ask First is refused and gives no counts; an edit that would be refused anyway never asks.
+- [ ] **Step 2: Failing tests, one use:** Allow Once runs once; **the same approved export sent again asks again and writes nothing**, also when both copies arrive together, and after the first one failed; other arguments, a changed project, a changed signature, an expired state and one from before a restart ask again, as a refusal or a new form, never a protocol error.
+- [ ] **Step 3: Failing tests, answers:** decline, cancel, empty, wrong type and no answer are a no; text from the agent and the project is quoted and shortened; an older client gets the same form.
+- [ ] **Step 4:** Implement. Check the signed state in our own code, not through the SDK's hook. The key is made at start and never stored.
+- [ ] **Step 5:** Try it by hand in Claude Code: a normal run, an unattended run, and one left unanswered. Record what appeared and how long it waited.
+- [ ] **Step 6:** Change the Settings wording to what Ask First now does. Run. Commit `feat(desktop): ask the user before an ask first action`.
 
-### Task 10: `list_settings` and `set_setting`
+### Task 12: Files Outside the Project, and `export`
+
+**Risk:** High. It writes files, possibly over the user's own and outside the project.
+
+**Files:** Modify `apps/desktop/src/shared/agent-access.ts` and its strings, `cli.ts`, `docs/guide/settings.md`. Create `apps/desktop/src/main/mcp/tools/export.ts`. Test: `agent-access.test.ts`, `mcp-export.test.ts`.
+
+- [ ] **Step 1: Failing tests, the category:** `kinetic.agents.outsideFiles` is Ask First by default and blocked to agents; a path outside by `..` or by link needs it; `kinetic export --as` needs it too, and an export without `--as` doesn't; one form covers both rows.
+- [ ] **Step 2: Failing tests, the target:** a name that doesn't end in `.mp4` is refused with a valid one; **a video the project uses is refused even with `overwrite`**, also by another spelling or a link; another existing file is refused without `overwrite`; cancelling or closing the input leaves no partial file; a clip that fails to draw is reported with the finished file.
+- [ ] **Step 3:** Implement over `exportMp4`. **Step 4:** Run. Commit the category and the tool apart: `feat(desktop): let the user decide about files outside the project`, `feat(desktop): let agents export through mcp`.
+
+### Task 13: `list_settings` and `set_setting`
 
 **Risk:** Medium. It writes user settings, through checks #104 already tests.
 
 **Files:** Create `apps/desktop/src/main/mcp/tools/settings.ts`. Test: `mcp-settings.test.ts`.
 
-- [ ] **Step 1: Failing tests:** a blocked setting is neither listed nor readable nor writable, and the answer counts the hidden ones; every `kinetic.agent.access` setting is refused; an ask setting asks; a project setting is one undoable entry; a refused value names what is accepted; the answers match `kinetic settings`.
-- [ ] **Step 2:** Implement over #104's functions. **Step 3:** Run. Commit `feat(desktop): give agents the settings tools`.
+- [ ] **Step 1: Failing tests:** a blocked setting is neither listed, readable nor writable, and the answer counts the hidden ones; every `kinetic.agents` setting is refused; an ask setting asks; a project setting is one undoable entry and follows Edit Projects; a refused value names what is accepted; the answers match `kinetic settings`.
+- [ ] **Step 2:** Implement over #104's functions. **Step 3:** Run the full check. Commit `feat(desktop): give agents the settings tools`.
 
-## Step 4: Seeing and exporting
+## Step 5: Seeing
 
-### Task 11: The safe-zone core (#88), `look`, and T2
+### Task 14: Move the safe-zone core (#88)
+
+**Risk:** Low. A move with no change in behaviour, held by its existing tests.
+
+**Files:** Move the pure parts of `apps/desktop/src/shared/safe-zones/` to `packages/project/src/safe-zones/`, with their tests.
+
+- [ ] **Step 1:** Move it. The user's own sets stay in desktop. **Step 2:** Run the moved tests and `npm run arch`. Commit `refactor(project): move the safe-zone core`.
+
+### Task 15: T2, then `look`
 
 **Risk:** Medium. A wrong frame or label misleads every visual decision, but nothing is written.
 
-**Files:** Move the pure parts of `apps/desktop/src/shared/safe-zones/` to `packages/project/src/safe-zones/`. Create `apps/desktop/src/main/mcp/tools/look.ts`, `apps/desktop/src/main/frame-strip.ts`. Test: the moved tests, `frame-strip.test.ts`, `mcp-look.test.ts`, one golden strip.
+**Files:** Create `apps/desktop/src/main/frame-strip.ts`, `apps/desktop/src/main/mcp/tools/look.ts`. Modify the CLI for `kinetic contact-sheet`. Test: `frame-strip.test.ts`, `mcp-look.test.ts`, one golden strip.
 
-- [ ] **Step 1:** Move the core in its own commit, with no change in behaviour: `refactor(project): move the safe-zone core`.
-- [ ] **Step 2: Run T2 first:** three picture sizes and two strip layouts, with and without structured data, in Claude Code and one other client. Record the result in the spec; it fixes the output.
-- [ ] **Step 3: Failing tests:** each cell matches `kinetic render-frame` for its frame; the frames named are the frames drawn; `at: "changes"` gives the frame before, at and after a cut; hiding a clip leaves project.json byte for byte; a failed render gives an error and no picture; a throwing clip is named even when one frame in the strip fails; `before` says that component code is today's; a clip outside the safe zone is a note, never a problem.
-- [ ] **Step 4:** Implement over one kept `RenderHost`, and test that it recovers after a component hangs.
-- [ ] **Step 5:** Run. Commit `feat(desktop): let agents see frames`.
+- [ ] **Step 1: Run T2 first:** three picture sizes and two layouts, with and without structured data, in Claude Code and one other client. Record it in the spec; it fixes the output. If it costs money, ask the owner first.
+- [ ] **Step 2: Failing tests:** each cell matches `kinetic render-frame`; the frames named are the frames drawn; `at: "changes"` gives the frame before, at and after a cut; a failed render gives an error and no picture; a throwing clip is named even when one frame fails; a clip outside the safe zone is a note, never a problem; `kinetic contact-sheet` gives the same picture.
+- [ ] **Step 3:** Implement over one kept `RenderHost`, and test that it recovers after a component hangs.
+- [ ] **Step 4:** Run the full check. Commit `feat(desktop): let agents see frames`.
 
-### Task 12: `export`
+## Step 6: Measuring and shipping
 
-**Risk:** High. It writes files, possibly over the user's own and outside the project.
+### Task 16: Run the evals, and guard 7
 
-**Files:** Create `apps/desktop/src/main/mcp/tools/export.ts`. Test: `mcp-export.test.ts`.
+**Risk:** Medium. It spends money, and a wrong score would steer later design.
 
-- [ ] **Step 1: Failing tests:** an existing file is refused without `overwrite`; a path outside the project, by `..` or by link, needs Files Outside the Project too; project.json, a component or an asset can never be the target; cancelling or closing the input leaves no partial file; a clip that fails to draw is reported with the finished file.
-- [ ] **Step 2:** Implement over `exportMp4`. **Step 3:** Run the full check. Commit `feat(desktop): let agents export`.
+**Files:** Create the runner and scorer in `evals/mcp/`, and an `eval:mcp` script in `package.json`. Test: a unit test for the scorer, with no model.
 
-## Step 5: Measuring and shipping
+- [ ] **Step 1:** Add the planted-fault task with its control, and those in the spec, section 12, that no tool's task covers. Hold out a fifth.
+- [ ] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
+- [ ] **Step 3:** The runner prints the expected cost and stops at a limit. **Ask the owner before the first paid run.**
+- [ ] **Step 4:** Run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
+- [ ] **Step 5:** Run T1 and T5. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
 
-### Task 13: Friction capture (#74)
+### Task 17: Packaged builds and the guide
+
+**Risk:** High. It is the only proof that a person who installs Kinetic can use any of this.
+
+**Files:** Modify `scripts/package/`, `.github/workflows/release.yml`. Create `docs/guide/mcp.md`, linked in `docs/README.md` and `docs/doc-map.json`. Modify `docs/guide/ax.md`, `CLAUDE.md` (the registry's row in Extension points), `ROADMAP.md`.
+
+- [ ] **Step 1:** On the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, list the tools, make one edit and close the input. Make that part of the release smoke test.
+- [ ] **Step 2:** Write the guide: set up a client, what each level does, what the confirm list in the spec says about reading, automatic answers and guiding agents, and that the technique format can change.
+- [ ] **Step 3:** Follow the guide from scratch on Windows and on Linux. Run the full check. Commit `docs: add the mcp guide`.
+
+## The release after
+
+### Task 18: `look`: before and after, following, isolation
+
+**Risk:** Medium. A comparison that isn't like for like would look like proof.
+
+**Files:** Modify `frame-strip.ts`, `tools/look.ts`. Test: `frame-strip.test.ts`, `mcp-look.test.ts`.
+
+- [ ] **Step 1: Failing tests:** `before` draws the project as that `read_id` saw it and says that component code and assets are today's; a following crop keeps the clip in frame, with the full frame inset; showing or hiding clips leaves project.json byte for byte; an id whose project is no longer kept is refused, never drawn from something else.
+- [ ] **Step 2:** Implement. **Step 3:** Run. Commit `feat(desktop): let agents compare frames`.
+
+### Task 19: Friction capture (#74)
 
 **Risk:** Medium. It records how people's agents work, so what it must not record matters more than what it does.
 
@@ -194,35 +292,12 @@
 - [ ] **Step 1: Failing tests:** without `--dev` no file is written and `report_friction` isn't listed; a project whose names, text and paths are marker words leaves none of them in the log; a retry after a refusal is counted; the log has a size limit.
 - [ ] **Step 2:** Implement. **Step 3:** Run. Commit `feat(desktop): record agent friction in development mode`.
 
-### Task 14: Evals and guard 7
-
-**Risk:** Medium. It spends money, and a wrong score would steer later design.
-
-**Files:** Create `evals/mcp/` (tasks, fixtures, scorer, runner), and an `eval:mcp` script in `package.json`. Test: a unit test for the scorer, with no model.
-
-- [ ] **Step 1:** Build the planted-fault task first, with its unchanged control, then the others in the spec, section 12. Keep a fifth held out in its own folder.
-- [ ] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
-- [ ] **Step 3:** The runner prints the expected cost and stops at a cap. **Ask the owner before the first paid run.**
-- [ ] **Step 4:** Run one baseline. Report its cost and scores to the owner, who sets the cap (D10).
-- [ ] **Step 5:** Run T1 and T5. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
-
-### Task 15: Packaged builds and the guide
-
-**Risk:** High. It is the only proof that a person who installs Kinetic can use any of this.
-
-**Files:** Modify `scripts/package/` and the release smoke tests. Create `docs/guide/mcp.md`, linked in `docs/README.md` and `docs/doc-map.json`. Modify `docs/guide/ax.md`, `CLAUDE.md` (the registry's row in Extension points), `ROADMAP.md`.
-
-- [ ] **Step 1: T4:** on the packaged Windows app, the AppImage and the `.deb`, start the server as a client would, list the tools, make one edit and close the input. If Windows standard output isn't clean, stop and bring the owner the options before shipping there.
-- [ ] **Step 2:** Make that exchange part of the release smoke test.
-- [ ] **Step 3:** Write the guide: set up a client, what each level does, that access is a guard rail and not a security boundary, that your AI client sends what it reads to its model.
-- [ ] **Step 4:** Follow the guide from scratch on one machine. Run the full check. Commit `docs: add the mcp guide`.
-
-### Task 16: The technique folder trial (T3)
+### Task 20: The technique folder trial (T3)
 
 **Risk:** Medium. Its result fixes a format that others will write to.
 
-**Files:** One example folder under `examples/`, the trial's record beside the evals. The manifest decision goes in its own ADR.
+**Files:** One example folder under `examples/`, the trial's record beside the evals. The format decision goes in its own ADR.
 
-- [ ] **Step 1:** Write one technique in two formats: Agent Skills, and a plain index with files.
-- [ ] **Step 2:** Run the same brief without a folder and with each, then one human revision and one agent revision after it (#351). Same cost rule as Task 14.
-- [ ] **Step 3:** Report to the owner with rendered results side by side. They choose the format. Not a blocker for releasing the server.
+- [ ] **Step 1:** Write one technique as a `SKILL.md` folder and as a plain index with files.
+- [ ] **Step 2:** Run the same brief without a folder and with each, then one human revision and one agent revision after it (#351). Ask the owner before paid runs.
+- [ ] **Step 3:** Report with the rendered results side by side. The owner chooses the format. If it isn't `SKILL.md`, change `techniques.ts` and the guide.
