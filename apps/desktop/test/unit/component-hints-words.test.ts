@@ -4,24 +4,22 @@
  * check. Its words pass the copy lint as console text (a Live Checks row, a CLI line).
  */
 import { literalHintMessage } from "@kinetic/project";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { lintEntry } from "../../src/shared/strings/lint.js";
 
-describe("the make-it-a-prop finding passes the copy lint", () => {
-  const cases = [
-    { kind: "color", literal: '"#ff5a36"' },
-    { kind: "text", literal: '"LIVE"' },
-    { kind: "number", literal: "140" },
-  ] as const;
-  for (const c of cases) {
-    it(`for a ${c.kind}`, () => {
-      const text = literalHintMessage("LowerThirdWithLogo", c);
-      const found = lintEntry(
-        `hints.${c.kind}`,
-        { text, slot: "console", note: "A Live Checks row and a kinetic validate line." },
-        { optOuts: {} },
-      );
-      expect(found.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
-    });
-  }
+const values = [
+  { kind: "color", literal: '"#ff5a36"', line: 4 },
+  { kind: "text", literal: '"LIVE"', line: 7 },
+  { kind: "number", literal: "140", line: 9 },
+  { kind: "number", literal: "24", line: 12 },
+] as const;
+
+it.each([1, 2, 4])("the make-it-a-prop finding about %i values passes the copy lint", (count) => {
+  const text = literalHintMessage("LowerThirdWithLogo", values.slice(0, count));
+  const found = lintEntry(
+    "hints.message",
+    { text, slot: "console", note: "A Live Checks row and a kinetic validate line." },
+    { optOuts: {} },
+  );
+  expect(found.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
 });

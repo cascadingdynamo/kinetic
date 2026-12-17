@@ -1,30 +1,30 @@
 /**
- * The "make it a prop" hint (M3 spec §13): a fixed color, drawn text or number written into a
- * component's `draw` is a value each clip can't change. Each one becomes a suggestion-level
- * problem (`literal-in-draw`) naming the literal, the component and the prop to make.
+ * The "make it a prop" hint (M3 spec §13): a fixed value written into a component's code is one
+ * each clip can't change. One suggestion per file (`literal-in-draw`) counts them, names the first
+ * few and says how to keep one on purpose (#467).
  *
- * Light on purpose, tuned with real agent use. What is left out, and why:
- * - The arithmetic of drawing, not settings: 0, 1, 2 (either sign) and simple fractions (halves
- *   and quarters up to 2, `1 / 3`, `3 / 4`); numbers inside a `Math.*()` call and a Math constant's
- *   divisor or multiplier (`Math.PI / 180`, `Math.PI / 4`); numbers written in hex, binary, octal
- *   or with an exponent (`0x1f`, `1e-3`: no one writes a tunable value that way); a unit factor
- *   (100, 180, 255, 360, 1000) multiplied or divided by something (percent, degrees, a color
- *   channel, milliseconds); tiny epsilons (under 0.01) and near-1 clamps (between 0.99 and 1).
- * - Strings other than colors and the text given to `fillText` / `strokeText` (canvas modes such
- *   as "center", easing names, comparisons): not values a person tunes.
- * - Comments; literals inside `p.*()` calls (prop defaults), `for (...)` headers, index brackets
- *   (`a[3]`), `.random(...)` seeds and template literals with `${...}` in them, colors too: one
- *   computed channel (`hsl(${h}, 80%, 50%)`, `rgba(255, 90, 54, ${a})`) makes a color the code
- *   sets, not a fixed one. A template with nothing computed (`#123456` in backticks) is a string.
- * - Fully transparent colors ("transparent", `rgba(0,0,0,0)`, `#0000`): a technical end point.
- * - Anything outside `draw`: a named constant at the module's top level is the deliberate way to
- *   keep a fixed value (the Example project's components do so).
- * Each literal is reported once per component, at its first place.
+ * Only what someone would plausibly change is named, told by what the code does with it. The rest
+ * of a drawing's numbers only place a detail, and naming those buried the ones that matter:
+ * - A duration or a speed: a number the clock (`time.frame`, `time.clipFrame`, or a name for one)
+ *   is divided or multiplied by.
+ * - A count: how often a loop that counts by one or an `Array.from` repeats, from 10 on. Fewer is a
+ *   part of the drawing (four legs, five planks), and a loop in steps ends at a place (`x < 1920`).
+ * - A main size, and any of the above by name: `fontSize = 120`, `speed = 3`. `width`, `height`
+ *   and `radius` only as the whole name: `doorWidth` is a detail of something.
+ * - A color that is assigned (`fillStyle = "#fff"`, `accent = "red"`), not one of the many given
+ *   to a gradient or a drawing helper; never a transparent or a computed one.
+ * - Text given to `fillText` or `strokeText`.
+ * Left out of these are the plain numbers (0, 1, 2, halves and quarters), unit factors (100, 180,
+ * 255, 360, 1000), hex and exponent forms, and what is nearly 0 or 1.
+ *
+ * It reads the whole file, not only `draw`: a value counts the same in a helper, so moving code
+ * changes nothing. Outside every bracket is the file's top level, where a named constant is the
+ * deliberate way to keep a fixed value. Each literal counts once per file, at its first place.
  *
  * A small lexer, not a parser: it never runs or builds the code, so it works on files that don't
  * build too (they get no hints: `bundleComponents` asks only after a clean build).
  */
-import type { Problem } from "./problems.js";
+import { firstPlaces, type Problem } from "./problems.js";
 
 type TokKind = "num" | "str" | "tpl" | "id" | "punct";
 
@@ -207,59 +207,28 @@ function closing(toks: Tok[], open: number): number {
   return -1;
 }
 
-interface ComponentCode {
-  name: string | undefined;
-  /** Token range of the draw body, inside its braces. */
-  body: [number, number] | undefined;
-}
-
-/** Finds `defineComponent(...)`'s `name` and `draw` body in the tokens. */
-function findComponent(toks: Tok[]): ComponentCode {
+/** `defineComponent(...)`'s `name`. */
+function componentName(toks: Tok[]): string | undefined {
   const call = toks.findIndex(
     (t, k) =>
       t.kind === "id" &&
       t.text === "defineComponent" &&
       (toks[k + 1]?.text === "(" || toks[k + 1]?.text === "<"),
   );
-  if (call === -1) return { name: undefined, body: undefined };
+  if (call === -1) return undefined;
   let k = call + 1;
   if (toks[k]?.text === "<") k = closing(toks, k) + 1;
-  if (k === 0 || toks[k]?.text !== "(" || toks[k + 1]?.text !== "{") {
-    return { name: undefined, body: undefined };
-  }
-  const objOpen = k + 1;
-  const objClose = closing(toks, objOpen);
-  let name: string | undefined;
-  let body: [number, number] | undefined;
+  if (k === 0 || toks[k]?.text !== "(" || toks[k + 1]?.text !== "{") return undefined;
+  const end = closing(toks, k + 1);
   let depth = 0;
-  for (let j = objOpen; j < objClose; j++) {
+  for (let j = k + 1; j < end; j++) {
     const t = toks[j] as Tok;
     if (t.kind === "punct" && "([{".includes(t.text)) depth++;
     else if (t.kind === "punct" && ")]}".includes(t.text)) depth--;
-    if (depth !== 1 || t.kind !== "id") continue;
-    const after = toks[j + 1];
-    if (t.text === "name" && after?.text === ":" && toks[j + 2]?.kind === "str") {
-      name = toks[j + 2]?.value;
-    }
-    if (t.text !== "draw" || body) continue;
-    // draw(...) { }, draw: function (...) { }, draw: (...) => { }
-    let p = j + 1;
-    if (after?.text === ":") {
-      p = j + 2;
-      if (toks[p]?.text === "function") p++;
-    }
-    if (toks[p]?.text !== "(") continue;
-    let q = closing(toks, p) + 1;
-    if (toks[q]?.text === ":") {
-      // a return type: skip to the body's brace or the arrow
-      while (q < objClose && toks[q]?.text !== "{" && toks[q]?.text !== "=>") q++;
-    }
-    if (toks[q]?.text === "=>") q++;
-    if (toks[q]?.text !== "{") continue;
-    const end = closing(toks, q);
-    if (end !== -1) body = [q + 1, end];
+    else if (depth === 1 && t.text === "name" && toks[j + 1]?.text === ":")
+      return toks[j + 2]?.kind === "str" ? toks[j + 2]?.value : undefined;
   }
-  return { name, body };
+  return undefined;
 }
 
 const NAMED_COLORS = new Set(
@@ -321,44 +290,218 @@ function isTiny(text: string): boolean {
   return (n > 0 && n < 0.01) || (n > 0.99 && n < 1);
 }
 
-/** `Math.PI`, `Math.E` and the other Math constants, as the tokens from `at`. */
-const isMathConstant = (toks: Tok[], at: number) =>
-  toks[at - 2]?.text === "Math" &&
-  toks[at - 1]?.text === "." &&
-  /^[A-Z][A-Z0-9_]*$/.test(toks[at]?.text ?? "");
-
-const MUL_DIV = new Set(["*", "/", "*=", "/="]);
-
-/** The token at `k` is multiplied or divided by what is next to it (either side). */
-const isFactor = (toks: Tok[], k: number) =>
-  MUL_DIV.has(toks[k - 1]?.text ?? "") || MUL_DIV.has(toks[k + 1]?.text ?? "");
-
 /** Percent, degrees (half and whole turns), a color channel's 0-255, milliseconds. */
 const UNIT_FACTORS = new Set([100, 180, 255, 360, 1000]);
 
-/**
- * Whether the number at `k` converts rather than sets: a Math constant's divisor or multiplier
- * (`Math.PI / 180`, `2.5 * Math.PI`), or a unit factor multiplied or divided by anything.
- */
-function isConversion(toks: Tok[], k: number): boolean {
-  if (MUL_DIV.has(toks[k - 1]?.text ?? "") && isMathConstant(toks, k - 2)) return true;
-  if (MUL_DIV.has(toks[k + 1]?.text ?? "") && isMathConstant(toks, k + 4)) return true;
-  return isFactor(toks, k) && UNIT_FACTORS.has(Number((toks[k] as Tok).text));
+const isSetting = (text: string) =>
+  !isPlainNumber(text) && !NOTATION.test(text) && !isTiny(text) && !UNIT_FACTORS.has(Number(text));
+
+/** The last word of a name that says it holds a duration, a speed, a count or a size. */
+const SETTING_WORD =
+  /^(?:duration|delay|frames|seconds|stagger|interval|period|speed|rate|velocity|count|total|size|scale)$/;
+/** Names of a size that say it only alone: `doorWidth` is a detail of something. */
+const SETTING_NAME = /^(?:width|height|radius)$/;
+
+const namesSetting = (name: string) =>
+  SETTING_NAME.test(name) ||
+  SETTING_WORD.test(
+    name
+      .split(/[_$]|(?<=[a-z0-9])(?=[A-Z])/)
+      .at(-1)
+      ?.toLowerCase() ?? "",
+  );
+
+/** The `=` that sets what the value at `k` is a part of, with no bracket between; else -1. */
+function setAt(toks: Tok[], k: number): number {
+  for (let j = k - 1; j >= 0; j--) {
+    const { kind, text } = toks[j] as Tok;
+    if (text === "=") return j;
+    if (kind === "punct" && /^[;,()[\]{}]$|^=>$/.test(text)) return -1;
+  }
+  return -1;
 }
 
-/** `n / d` with whole numbers 1 ≤ n < d ≤ 4 (one third, three quarters). */
-function inSimpleFraction(toks: Tok[], k: number): boolean {
-  const small = (t: Tok | undefined) =>
-    t?.kind === "num" && /^[1-4]$/.test(t.text) ? Number(t.text) : undefined;
-  const me = small(toks[k]);
-  if (me === undefined) return false;
-  const d = toks[k + 1]?.text === "/" ? small(toks[k + 2]) : undefined;
-  if (d !== undefined && me < d) return true;
-  const n = toks[k - 1]?.text === "/" ? small(toks[k - 2]) : undefined;
-  return n !== undefined && n < me;
+/** The name that the value at `k` is given to: `size = 4`, `size: number = 4`, `size = -4`,
+    `size = big ? 4 : 3`. */
+function assignedTo(toks: Tok[], k: number): string | undefined {
+  const before = toks[k - 1]?.text === "-" ? k - 2 : k - 1;
+  const eq = /^[?:]$/.test(toks[before]?.text ?? "") ? setAt(toks, before) : before;
+  if (toks[eq]?.text !== "=") return undefined;
+  const name = toks[eq - 2]?.text === ":" ? toks[eq - 3] : toks[eq - 1];
+  return name?.kind === "id" ? name.text : undefined;
 }
 
-type Frame = { quiet: boolean; textArgOf: boolean; argIndex: number };
+/** How often something repeats: `i < 24` in the header of a `for` that counts by one (`counts`),
+    `{ length: 24 }`. */
+const isCount = (toks: Tok[], k: number, counts: boolean) =>
+  Number((toks[k] as Tok).text) >= 10 &&
+  ((counts && /^<=?$/.test(toks[k - 1]?.text ?? "")) ||
+    (toks[k - 1]?.text === ":" && toks[k - 2]?.text === "length"));
+
+const CLOCK = /^(?:frame|clipFrame)$/;
+
+/** The token after the clock at `k`, or after the `/ time.fps` that makes seconds of it. */
+function afterClock(toks: Tok[], k: number): number {
+  if (toks[k + 1]?.text !== "/") return k + 1;
+  let j = k + 2;
+  while (toks[j + 1]?.text === ".") j += 2;
+  return toks[j]?.text === "fps" ? j + 1 : k + 1;
+}
+
+/** Whether `k` is the name in `Math.max` or `Math.min`, which only keep the clock in bounds. */
+const isBound = (toks: Tok[], k: number) =>
+  /^(?:max|min)$/.test(toks[k]?.text ?? "") && toks[k - 2]?.text === "Math";
+
+/** Whether the clock that ends before `k` is still a time at the end of what it is in: something may
+    be added to it, but dividing or comparing it makes another value of it. */
+function staysTime(toks: Tok[], k: number): boolean {
+  if (/^[*/%([]$/.test(toks[k]?.text ?? "")) return false;
+  for (let j = k; j < toks.length; j++) {
+    const { kind, text } = toks[j] as Tok;
+    if (text === "(" || text === "[") {
+      j = closing(toks, j);
+      if (j === -1) return false;
+    } else if (kind === "punct" && !/^[.+*/%-]$/.test(text)) return /^[;,)}]$/.test(text);
+  }
+  return true;
+}
+
+/** For each token, the bracket it is in (-1: none), and for each bracket, where it closes. */
+function nesting(toks: Tok[]): { inside: number[]; end: Map<number, number> } {
+  const open = [-1];
+  const end = new Map([[-1, toks.length]]);
+  const inside = toks.map((t, k) => {
+    if (t.kind === "punct" && ")]}".includes(t.text) && open.length > 1)
+      end.set(open.pop() as number, k);
+    const at = open.at(-1) as number;
+    if (t.kind === "punct" && "([{".includes(t.text)) open.push(k);
+    return at;
+  });
+  return { inside, end };
+}
+
+/** Where each name is given a value or is a parameter. */
+function declarations(toks: Tok[], { inside, end }: ReturnType<typeof nesting>) {
+  const textAt = (k: number) => toks[k]?.text ?? "";
+  const isParams = (open: number) => {
+    const after = textAt((end.get(open) ?? toks.length) + 1);
+    const named = toks[open - 1]?.kind === "id";
+    return (
+      textAt(open) === "(" &&
+      (textAt(open - 1) === "function" ||
+        textAt(open - 2) === "function" ||
+        after === "=>" ||
+        (after === ":" && !named) ||
+        (after === "{" && named && !/^(?:if|for|while|switch)$/.test(textAt(open - 1))))
+    );
+  };
+  /** The brackets in which a name is a new one: parameters and `{ a } =`, those inside them too. */
+  const binds = new Map([[-1, false]]);
+  const found = new Map<string, number[]>();
+  toks.forEach((t, k) => {
+    const at = inside[k] as number;
+    if (end.has(k))
+      binds.set(
+        k,
+        binds.get(at) === true || isParams(k) || textAt((end.get(k) as number) + 1) === "=",
+      );
+    if (t.kind !== "id") return;
+    if (
+      binds.get(at) ||
+      /^(?:=|=>)$/.test(textAt(k + 1)) ||
+      /^(?:const|let|var)$/.test(textAt(k - 1))
+    )
+      found.set(t.text, [...(found.get(t.text) ?? []), k]);
+  });
+  return found;
+}
+
+/** Whether the token at an index is the clock. */
+type IsClock = (k: number) => boolean;
+
+/** What this file calls the clock: `frame`, `clipFrame`, `f` (Kinetic's own examples' name) and
+    each name it gives one of them (`now = time.clipFrame - 10`, `t = time.frame / time.fps`,
+    `since = Math.max(0, time.frame - 5)`, `{ frame: n } = time`), that one only in the brackets
+    that declare it, and not if the name is declared again in them (a helper's own `t`).
+    shortcut: a helper's parameter of another name isn't known; follow the calls if that matters. */
+function clocks(toks: Tok[]): IsClock {
+  const textAt = (k: number) => toks[k]?.text ?? "";
+  const nested = nesting(toks);
+  const declared = declarations(toks, nested);
+  /** The brackets in which each name is the clock. */
+  const scopes = new Map<string, [from: number, to: number][]>();
+  /** The name at `k` is the clock in the bracket `from`. */
+  const add = (k: number, from: number) => {
+    const to = nested.end.get(from) ?? toks.length;
+    const name = textAt(k);
+    if (!declared.get(name)?.every((d) => d === k || d < from || d > to)) return;
+    scopes.set(name, [...(scopes.get(name) ?? []), [from, to]]);
+  };
+  const isClock: IsClock = (k) => {
+    const t = toks[k];
+    if (t?.kind !== "id") return false;
+    if (CLOCK.test(t.text) || t.text === "f") return true;
+    if (textAt(k - 1) === ".") return false;
+    return scopes.get(t.text)?.some(([from, to]) => from < k && k < to) === true;
+  };
+  toks.forEach((t, k) => {
+    if (!isClock(k) || (t.text === "f" && textAt(k - 1) === ".")) return;
+    if (CLOCK.test(t.text) && textAt(k + 1) === ":" && /^[{,]$/.test(textAt(k - 1))) {
+      const end = toks.findIndex((x, n) => n > k && x.text === "}");
+      const name = toks[k + 2];
+      if (name?.kind === "id" && /^[,}]$/.test(textAt(k + 3)) && textAt(end + 1) === "=")
+        add(k + 2, nested.inside[nested.inside[k] as number] ?? -1);
+      return;
+    }
+    if (!staysTime(toks, afterClock(toks, k))) return;
+    let j = k - 1;
+    // one of several values, until the bracket that holds them turns out to be a bound's
+    let listed = false;
+    for (; j >= 0; j--) {
+      const { kind, text } = toks[j] as Tok;
+      if (kind === "id" || kind === "num" || /^[.+-]$/.test(text)) continue;
+      if (text === ",") listed = true;
+      else if (text === "(" && isBound(toks, j - 1)) {
+        if (!staysTime(toks, closing(toks, j) + 1)) return;
+        listed = false;
+      } else break;
+    }
+    const name = textAt(j) === "=" && !listed ? toks[j - 1] : undefined;
+    if (name?.kind === "id") add(j - 1, nested.inside[j - 1] as number);
+  });
+  return isClock;
+}
+
+/** Whether the clock is multiplied or divided by the number at `k`, alone or in brackets:
+    `f / 12`, `0.3 * time.frame`, `(f - start) / 12`, `Math.max(0, f - 5) / 12`. */
+function scalesClock(toks: Tok[], k: number, isClock: IsClock): boolean {
+  if (toks[k - 1]?.text === "*" || toks[k - 1]?.text === "/") {
+    if (isClock(k - 2)) return true;
+    // a bracket's own level only, and not a call: `wave(f) * 3` scales something else
+    let depth = 0;
+    let found = false;
+    for (let j = k - 2; j >= 0; j--) {
+      const { text } = toks[j] as Tok;
+      if (text === ")") depth++;
+      else if (text === "(") depth--;
+      if (depth === 0) {
+        const called = toks[j - 1];
+        const plain = called?.kind !== "id" || REGEX_AFTER_WORDS.has(called.text);
+        if (found && (plain || isBound(toks, j - 1))) return true;
+        break;
+      }
+      found ||= depth === 1 && isClock(j) && /^[-+)]$/.test(toks[afterClock(toks, j)]?.text ?? "");
+    }
+  }
+  if (toks[k + 1]?.text !== "*") return false;
+  // `3 * time.clipFrame`: to the end of the member's path
+  let j = k + 2;
+  while (toks[j + 1]?.text === ".") j += 2;
+  return isClock(j);
+}
+
+/** Whether the color at `k` is what a name or a style is set to, a choice between two too. */
+const isAssigned = (toks: Tok[], k: number) => toks[setAt(toks, k) - 1]?.kind === "id";
 
 export type LiteralKind = "color" | "text" | "number";
 
@@ -370,115 +513,99 @@ export interface LiteralHint {
   column: number;
 }
 
-/** The literals in a component's `draw` that look like settings, and the component's name. */
+/** The fixed values of a file that look like settings, and its component's name. */
 export function drawLiterals(source: string): {
   component: string | undefined;
   hints: LiteralHint[];
 } {
   const toks = lex(source);
-  const { name, body } = findComponent(toks);
-  if (!body) return { component: name, hints: [] };
-  const hints: LiteralHint[] = [];
-  const seen = new Set<string>();
-  const stack: Frame[] = [];
-  const quiet = () => stack.some((f) => f.quiet);
-  const hint = (kind: LiteralKind, t: Tok) => {
-    const key = `${kind}:${t.text}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    hints.push({ kind, literal: t.text, line: t.line, column: t.column });
-  };
-  for (let k = body[0]; k < body[1]; k++) {
-    const t = toks[k] as Tok;
+  const isClock = clocks(toks);
+  const hints = new Map<string, LiteralHint>();
+  /** Each open bracket: whether it is the header of a `for` that counts by one. */
+  const open: boolean[] = [];
+  toks.forEach((t, k) => {
     const prev = toks[k - 1];
-    if (t.kind === "punct" && "([{".includes(t.text)) {
-      const callee = prev?.kind === "id" ? prev.text : "";
-      const owner =
-        toks[k - 3]?.kind === "id" && toks[k - 2]?.text === "." ? toks[k - 3]?.text : "";
-      const isIndex =
-        t.text === "[" &&
-        ((prev?.kind === "id" && !REGEX_AFTER_WORDS.has(prev.text)) ||
-          prev?.text === ")" ||
-          prev?.text === "]" ||
-          prev?.text === "?.");
-      const isFor = t.text === "(" && callee === "for";
-      const isProp = t.text === "(" && owner === "p" && toks[k - 2]?.text === ".";
-      const isSeed = t.text === "(" && callee === "random" && toks[k - 2]?.text === ".";
-      const isMath = t.text === "(" && owner === "Math" && toks[k - 2]?.text === ".";
-      const isDrawnText =
-        t.text === "(" &&
-        (callee === "fillText" || callee === "strokeText") &&
-        toks[k - 2]?.text === ".";
-      stack.push({
-        quiet: isIndex || isFor || isProp || isSeed || isMath,
-        textArgOf: isDrawnText,
-        argIndex: 0,
-      });
-      continue;
+    if (t.kind === "punct") {
+      if ("([{".includes(t.text))
+        open.push(
+          t.text === "(" &&
+            prev?.text === "for" &&
+            toks.slice(k, closing(toks, k)).some((x) => x.text === "++"),
+        );
+      else if (")]}".includes(t.text)) open.pop();
+      return;
     }
-    if (t.kind === "punct" && ")]}".includes(t.text)) {
-      stack.pop();
-      continue;
-    }
-    const top = stack[stack.length - 1];
-    if (t.kind === "punct" && t.text === "," && top) {
-      top.argIndex++;
-      continue;
-    }
-    if (quiet()) continue;
+    if (open.length === 0) return;
+    let kind: LiteralKind | undefined;
+    if (t.inTpl > 0) return;
     if (t.kind === "num") {
-      if (t.inTpl > 0 || isPlainNumber(t.text) || inSimpleFraction(toks, k)) continue;
-      if (NOTATION.test(t.text) || isTiny(t.text) || isConversion(toks, k)) continue;
-      hint("number", t);
+      const name = assignedTo(toks, k);
+      if (
+        isSetting(t.text) &&
+        ((name !== undefined && namesSetting(name)) ||
+          isCount(toks, k, open.at(-1) === true) ||
+          scalesClock(toks, k, isClock))
+      )
+        kind = "number";
     } else if (t.kind === "str" || (t.kind === "tpl" && !t.subst)) {
-      if (t.inTpl > 0) continue;
-      const value = t.value ?? "";
-      if (isColor(value)) hint("color", t);
+      if (isColor(t.value ?? "")) kind = isAssigned(toks, k) ? "color" : undefined;
       else if (
-        top?.textArgOf &&
-        top.argIndex === 0 &&
         prev?.text === "(" &&
+        /^(?:fill|stroke)Text$/.test(toks[k - 2]?.text ?? "") &&
+        toks[k - 3]?.text === "." &&
         toks[k + 1]?.text === "," &&
-        value.trim() !== ""
-      ) {
-        hint("text", t);
-      }
+        t.value?.trim()
+      )
+        kind = "text";
     }
-    // a template with `${...}` in it is never "the fixed color": a computed channel (the hue of
-    // `hsl(${h}, 80%, 50%)`, the alpha of `rgba(255, 90, 54, ${a})`) makes it a color the code sets
-  }
-  return { component: name, hints };
+    const key = `${kind}:${t.text}`;
+    if (kind && !hints.has(key))
+      hints.set(key, { kind, literal: t.text, line: t.line, column: t.column });
+  });
+  return { component: componentName(toks), hints: [...hints.values()] };
 }
 
-const PROP_MAKER: Record<LiteralKind, string> = {
-  color: "p.color()",
-  text: "p.text()",
-  number: "p.number()",
-};
+const MAX_LITERAL = 40;
+const short = (text: string) =>
+  text.length <= MAX_LITERAL
+    ? text
+    : `${text.slice(0, MAX_LITERAL - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
-/** The finding's words: the literal, the component, the fix and what it gives. */
+/** The one line about a file's fixed values: how many, the first few, and what to do with them. */
 export function literalHintMessage(
-  component: string,
-  h: Pick<LiteralHint, "kind" | "literal">,
+  name: string,
+  hints: readonly Pick<LiteralHint, "literal" | "line">[],
 ): string {
-  return `${component}'s draw uses the fixed ${h.kind} ${h.literal}. Make it a prop with ${PROP_MAKER[h.kind]} so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes`;
+  const one = hints.length === 1;
+  const listed = firstPlaces(hints.map((h) => `${short(h.literal)} (line ${h.line})`));
+  return `${name} has ${hints.length} fixed value${one ? "" : "s"} clips can't change: ${listed}. Make ${one ? "it" : "each"} a prop, or keep it as a named constant at the top of the file`;
 }
 
 /**
- * The "make it a prop" problems of one component file (`file` as the problems name it, such as
- * `components/Title.ts`). The component is named by its `name`, else by the file's own name.
+ * The "make it a prop" suggestion about one code file (`file` as the problems name it, such as
+ * `components/Title.ts`), or none. It is about the component's `name`, else the file's own name; a
+ * file the components share (`components/lib/draw.ts`) by its place in the components folder.
  */
 export function componentHints(source: string, file: string): Problem[] {
   const { component, hints } = drawLiterals(source);
-  const fallback = (file.split("/").pop() ?? file).replace(/\.[^.]+$/, "");
-  const name = component ?? fallback;
-  return hints.map((h) => ({
-    severity: "suggestion",
-    code: "literal-in-draw",
-    message: literalHintMessage(name, h),
-    path: [],
-    file,
-    line: h.line,
-    column: h.column,
-  }));
+  const [first] = hints;
+  if (!first) return [];
+  const inFolder = file.replace(/^components\//, "");
+  const name = component ?? (inFolder.includes("/") ? inFolder : inFolder.replace(/\.[^.]+$/, ""));
+  return [
+    {
+      severity: "suggestion",
+      code: "literal-in-draw",
+      message: literalHintMessage(name, hints),
+      path: [],
+      file,
+      line: first.line,
+      column: first.column,
+      places: hints.map(({ kind, literal, line, column }) => ({
+        what: `${kind} ${short(literal)}`,
+        line,
+        column,
+      })),
+    },
+  ];
 }

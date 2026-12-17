@@ -12,11 +12,18 @@ import {
 } from "@kinetic/engine";
 import type { z } from "zod";
 import { assetUses } from "./asset-uses.js";
+import { hiddenCuts } from "./hidden-cuts.js";
 import { eachKeyframeId } from "./keyframe-ids.js";
 import { migrate } from "./migrate.js";
 import { MUTED_CLIP_GONE } from "./muted.js";
-import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
-import { CURRENT_SCHEMA_VERSION, type Modifier, type Project, projectSchema } from "./schema.js";
+import { firstPlaces, hasErrors, type Problem, type ProblemCode } from "./problems.js";
+import {
+  CURRENT_SCHEMA_VERSION,
+  type Modifier,
+  type Project,
+  projectSchema,
+  type VisualClip,
+} from "./schema.js";
 
 type Path = (string | number)[];
 
@@ -354,12 +361,14 @@ function validateOnce(
     text: string | ((place: string | undefined) => string),
     path: Path,
     clipId?: string,
+    at?: Problem["places"],
   ): void => {
     const place = clipId !== undefined ? places?.get(clipId) : undefined;
     const message = typeof text === "function" ? text(place) : place ? `${place}. ${text}` : text;
     const pr: Problem = { severity, code, message, path };
     if (clipId !== undefined && !place) pr.clipId = clipId;
     if (file !== undefined) pr.file = file;
+    if (at !== undefined) pr.places = at;
     problems.push(pr);
   };
 
@@ -503,6 +512,17 @@ function validateOnce(
       checkTransform(vc.transform, [...cp, "transform"], c.id);
       checkProps(vc, cp, c.id);
       checkModifiers(vc.modifiers, [...cp, "modifiers"], c.id);
+      const cuts = hiddenCuts(c as VisualClip, project.settings.fps);
+      if (cuts.length > 0)
+        add(
+          "suggestion",
+          "hidden-cuts",
+          (place) =>
+            `${place ?? `Clip "${c.name ?? c.id}"`} seems to hide ${cuts.length} cuts: several of its values jump at once at ${firstPlaces(cuts.map((f) => `frame ${f}`))}. Give each shot its own clip, so it can be made longer, moved or swapped`,
+          cp,
+          c.id,
+          cuts.map((f) => ({ what: `frame ${f}` })),
+        );
     });
   });
 

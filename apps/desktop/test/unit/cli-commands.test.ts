@@ -177,6 +177,22 @@ describe("formatProblems", () => {
     );
   });
 
+  it("says how to see all the places of a suggestion that names only the first few", () => {
+    const of = (count: number) =>
+      formatProblems([
+        {
+          severity: "suggestion",
+          code: "literal-in-draw",
+          message: "Card has some",
+          path: [],
+          file: "components/Card.ts",
+          places: Array.from({ length: count }, (_, i) => ({ what: `number ${i}` })),
+        },
+      ]);
+    expect(of(3)).toContain("Card has some (literal-in-draw)");
+    expect(of(4)).toContain("Card has some. All of them: --json (literal-in-draw)");
+  });
+
   it("puts suggestions after a file's errors", () => {
     const problems: Problem[] = [
       {

@@ -1,308 +1,282 @@
 import { describe, expect, it } from "vitest";
 import { componentHints, drawLiterals } from "../src/index.js";
 
-/** A component file whose draw body is `body`, with `props` in its props object. */
-const component = (body: string, props = "") => `import { defineComponent, p } from "kinetic";
+/** A component file whose draw body is `body`, with `helpers` after it. */
+const component = (body: string, helpers = "") => `import { defineComponent, p } from "kinetic";
 
 const LEFT = 96;
+const SPEED = 3;
+const COLORS = { sky: "#88aaff", size: 12 };
 
 export default defineComponent<{ title: string; items: { label: string }[] }>({
   name: "Card",
   props: {
     title: p.text({ default: "Hello" }),
     color: p.color({ default: "#ff5a36" }),
-    size: p.number({ min: 0, max: 400, default: 120 }),${props}
+    size: p.number({ min: 0, max: 400, default: 120 }),
   },
   draw(ctx, props, time, h) {
 ${body}
   },
 });
-`;
+${helpers}`;
 
-const literals = (body: string, props = "") =>
-  drawLiterals(component(body, props)).hints.map((h) => `${h.kind} ${h.literal}`);
+const literals = (body: string, helpers?: string) =>
+  drawLiterals(component(body, helpers)).hints.map((h) => `${h.kind} ${h.literal}`);
 
-describe("drawLiterals: what is a hint", () => {
-  it("flags colors, drawn text and numbers other than the plain ones", () => {
+describe("drawLiterals: the numbers someone would change", () => {
+  it("a duration or a speed: what the clock is divided or multiplied by", () => {
     expect(
-      literals(`    ctx.fillStyle = "#ff0000";
-    ctx.fillText("LIVE", 40, 0);
-    ctx.translate(0, -140 * time.progress);`),
-    ).toEqual(['color "#ff0000"', 'text "LIVE"', "number 40", "number 140"]);
+      literals(`    const a = h.ease("easeOutCubic", time.clipFrame / 18);
+    const b = Math.min(1, (time.frame - props.start) / 24);
+    const c = Math.sin(time.clipFrame * 0.08) * 6;
+    const d = 0.3 * time.frame;`),
+    ).toEqual(["number 18", "number 24", "number 0.08", "number 0.3"]);
   });
 
-  it("knows every color form, named colors too, but not transparent ones", () => {
+  it("under another name for the clock too", () => {
+    expect(
+      literals(`    const now = time.clipFrame - props.start;
+    const a = now / 15;
+    const b = (now - 4) * 7;`),
+    ).toEqual(["number 15", "number 7"]);
+  });
+
+  it("under a name for the clock in seconds, taken out of time, or kept from going below 0", () => {
+    expect(
+      literals(`    const t = time.frame / time.fps;
+    const y = Math.sin(t * 6);
+    const { frame: n, fps } = time;
+    const a = n / 18;
+    const s = n / fps, b = s * 7;
+    const since = Math.max(0, time.frame - 5);
+    const c = since / 14;
+    const d = Math.max(0, time.frame - 5) / 16;`),
+    ).toEqual(["number 6", "number 18", "number 7", "number 14", "number 16"]);
+  });
+
+  it("not under a name for how far something is, or for another value beside the clock", () => {
+    expect(
+      literals(`    const part = Math.max(0, time.frame - 5) / props.length;
+    const x = part * 40;
+    const seen = wave(time.frame), other = on ? frame : m;
+    const y = seen * 30 + m * 50;
+    const age = time.frame - i * 4;
+    const kick = age < 0 ? 0 : wave(age), late = age - 5 > 0;
+    const z = kick * 16 + late * 17;`),
+    ).toEqual([]);
+  });
+
+  it("a name for the clock only where it is declared, and not where a helper has the same one", () => {
+    const helper = "function outBounce(t) { return 7.5625 * t * t; }";
+    const named = "    const t = time.frame / time.fps;";
+    expect(literals(`${named}\n    const y = outBounce(t * 6);`, helper)).toEqual(["number 6"]);
+    expect(literals(`${named}\n    dots.forEach((d, i) => line(t * 6, i));`)).toEqual(["number 6"]);
+    expect(literals(`${named}\n    line(o.t * 7);`)).toEqual([]);
+    for (const inner of [
+      "const ease = (t: number): number => 7.5625 * t;",
+      "const ease = t => 7.5625 * t;",
+      "const ease = ({ t }) => { return 7.5625 * t; };",
+      "function ease(t) { return 7.5625 * t; }",
+      "for (const t of props.items) line(t * 7);",
+      "if (on) { const n = 1, t = props.x; line(t * 7); }",
+      "if (on) { const { t } = props; line(t * 7); }",
+    ])
+      expect(literals(`${named}\n    ${inner}`), inner).toEqual([]);
+  });
+
+  it("a count: a loop or a list that repeats 10 times or more", () => {
+    expect(
+      literals(`    for (let i = 0; i < 85; i++) star(i);
+    const dots = Array.from({ length: 24 }, (_, i) => i);
+    for (let leg = 0; leg < 4; leg++) line(leg);`),
+    ).toEqual(["number 85", "number 24"]);
+  });
+
+  it("not where a loop that goes in steps ends: that is a place", () => {
+    expect(literals("    for (let x = 0; x < 1920; x += 40) line(x);")).toEqual([]);
+  });
+
+  it("a size that is one of two", () => {
+    expect(
+      literals(`    const size = props.items.length > 3 ? 120 : 80;
+    const gap = big ? 30 : 20;
+    const speed = { slow: 3 };`),
+    ).toEqual(["number 120", "number 80"]);
+  });
+
+  it("a size, a duration, a speed or a count by its name", () => {
+    expect(
+      literals(`    const fontSize = 120;
+    const fadeFrames: number = 14;
+    let wind_speed = -3;
+    const starCount = 7;
+    const radius = 240;`),
+    ).toEqual(["number 120", "number 14", "number 3", "number 7", "number 240"]);
+  });
+
+  it("not what places a detail of a drawing", () => {
+    expect(
+      literals(`    ctx.translate(960, 540);
+    ctx.ellipse(941, 815, 443, 59, 0, 0, Math.PI * 2);
+    const doorWidth = 22, gap = 17, x = 103 + i * 925;
+    ctx.lineWidth = 7;
+    ctx.scale(time.width / 1920, time.height / 1080);
+    const squash = 1 - 0.16 * Math.sin(t * Math.PI);
+    if (time.frame > 90) return;`),
+    ).toEqual([]);
+  });
+
+  it("not plain numbers, units and what is nearly 0 or 1", () => {
+    expect(
+      literals(`    const ms = (time.frame / time.fps) * 1000;
+    const half = time.clipFrame / 2 + time.clipFrame * 0.25 + time.frame * 360;
+    const speed = 0x1f, rate = 1e3, scale = 0.999, size = 1;`),
+    ).toEqual([]);
+  });
+
+  it("not a function's answer that the clock only goes into", () => {
+    expect(literals("    const y = wave(time.frame) * 40 + (wave(f) + x) * 30;")).toEqual([]);
+  });
+});
+
+describe("drawLiterals: colors and text", () => {
+  it("a color that is assigned, in every form, also one of two", () => {
     expect(
       literals(`    ctx.fillStyle = "#fff";
-    ctx.fillStyle = 'rgba(255, 90, 54, 0.5)';
-    ctx.fillStyle = "hsl(10 50% 50%)";
-    ctx.fillStyle = "white";
-    ctx.fillStyle = \`#123456\`;
-    ctx.fillStyle = "transparent";
-    ctx.fillStyle = "rgba(0,0,0,0)";
-    ctx.fillStyle = "#00000000";`),
+    ctx.strokeStyle = 'rgba(255, 90, 54, 0.5)';
+    ctx.shadowColor = \`#123456\`;
+    const accent = "hsl(10 50% 50%)";
+    ctx.fillStyle = props.on ? "white" : "tomato";`),
     ).toEqual([
       'color "#fff"',
       "color 'rgba(255, 90, 54, 0.5)'",
+      "color `#123456`",
       'color "hsl(10 50% 50%)"',
       'color "white"',
-      "color `#123456`",
+      'color "tomato"',
     ]);
   });
 
-  it("a color template with any channel computed is not a fixed color (N3)", () => {
+  it("not a transparent or computed color, nor the many given to gradients and helpers", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
-    const alpha = "`rgba(255, 90, 54, ${props.alpha})`";
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
-    const hex = "`#ff5a${props.blue}`";
-    // a template with nothing computed is a written color like a string
-    const plain = "`#123456`";
+    const computed = "`rgba(255, 90, 54, ${props.alpha})`";
     expect(
-      literals(
-        `    ctx.fillStyle = ${alpha};\n    ctx.strokeStyle = ${hex};\n    ctx.shadowColor = ${plain};`,
-      ),
-    ).toEqual([`color ${plain}`]);
-  });
-
-  it("leaves 0, 1, 2, -1 and simple fractions alone", () => {
-    expect(
-      literals(`    const a = 0 + 1 - 2 + -1 + -2 + 0.5 + .25 + 0.75 + 1.5 + 1e0;
-    const b = 1 / 3 + 2 / 3 + 3 / 4 + time.width / 2;`),
+      literals(`    ctx.fillStyle = "transparent";
+    ctx.fillStyle = "rgba(0,0,0,0)";
+    ctx.fillStyle = "#00000000";
+    ctx.fillStyle = ${computed};
+    glow.addColorStop(0, "#ffcc00");
+    dot(40, 30, 8, "#ff331093");
+    const gloss = ["#658900", "#83a100"];`),
     ).toEqual([]);
   });
 
-  it("flags numbers that only look plain", () => {
-    expect(literals("    const a = 0.3 + 3 + 1 / 5 + 2.5;")).toEqual([
-      "number 0.3",
-      "number 3",
-      "number 5",
-      "number 2.5",
-    ]);
-  });
-
-  it("an array after a keyword is values, not an index", () => {
-    expect(literals("    const [a] = (() => { return [12, 0]; })();")).toEqual(["number 12"]);
-  });
-
-  it("reports each literal once per component, at its first place", () => {
-    const { hints } = drawLiterals(
-      component("    ctx.fillRect(0, 0, 50, 50);\n    ctx.lineWidth = 50;"),
-    );
-    expect(hints).toEqual([{ kind: "number", literal: "50", line: 13, column: 24 }]);
-  });
-});
-
-describe("drawLiterals: false positives it leaves alone", () => {
-  it("nothing inside p.*() calls: the props object and a p call in draw", () => {
+  it("drawn text, but no other string and no text that is worked out", () => {
     expect(
-      literals(
-        "    const x = p.number({ default: 42 });",
-        '\n    tint: p.color({ default: "red" }),',
-      ),
-    ).toEqual([]);
-  });
-
-  it("array indices and loop bounds", () => {
-    expect(
-      literals(`    const first = props.items[3];
-    const deep = rows[0][5]?.[7];
-    for (let i = 0; i < 12; i += 3) ctx.fillRect(i, 0, 1, 1);`),
-    ).toEqual([]);
-  });
-
-  it("comments, regular expressions and strings that aren't colors or drawn text", () => {
-    expect(
-      literals(`    // fill with "#ff0000" at 40 px
-    /* ctx.fillText("LIVE", 0, 0); 99 */
-    ctx.textAlign = "center";
-    const e = h.ease("easeOutCubic", time.progress);
-    if (props.mode === "bottom-up") return;
-    const r = /#fff 40/.test(props.title);
-    ctx.font = "bold";`),
-    ).toEqual([]);
-  });
-
-  it("template literals: their text and the code inside them", () => {
-    const src =
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
-      '    ctx.font = `330px "${h.font(props.font)}"`;\n    ctx.fillText(`${Math.round(props.v * 100)}%`, 0, 0);';
-    expect(literals(src)).toEqual([]);
-  });
-
-  it("drawn text that isn't a literal, and a literal that isn't the drawn text", () => {
-    expect(
-      literals(`    ctx.fillText(props.title, 0, 0);
-    ctx.fillText(String(props.n), 0, 0);
+      literals(`    ctx.fillText("LIVE", 40, 0);
+    ctx.fillText(props.title, 0, 0);
     ctx.fillText(props.title + "!", 0, 0);
     ctx.fillText(" ", 0, 0);
-    ctx.measureText("Wide");`),
-    ).toEqual([]);
-  });
-
-  it("random seeds", () => {
-    expect(literals("    const j = time.random(since + 100) * 2 - 1;")).toEqual([]);
-  });
-
-  it("anything outside draw, such as a named constant at the top", () => {
-    expect(literals("    ctx.fillRect(LEFT, 0, 1, 1);")).toEqual([]);
-  });
-
-  it("a file without a component, or without a draw it can find", () => {
-    expect(drawLiterals("export const x = 40;").hints).toEqual([]);
-    expect(drawLiterals('defineComponent({ name: "A", draw: drawIt });').hints).toEqual([]);
+    ctx.measureText("Wide");
+    ctx.textAlign = "center";`),
+    ).toEqual(['text "LIVE"']);
   });
 });
 
-describe("drawLiterals: the shapes of draw", () => {
-  it("draw as a method with types, a function and an arrow", () => {
-    const shapes = [
-      "draw(ctx: CanvasRenderingContext2D, props: P): void { ctx.lineWidth = 7; }",
-      "draw: function (ctx) { ctx.lineWidth = 7; }",
-      "draw: (ctx) => { ctx.lineWidth = 7; }",
-    ];
-    for (const d of shapes) {
-      const src = `defineComponent({ name: "A", props: { w: p.number({ default: 9 }) }, ${d} });`;
-      expect(
-        drawLiterals(src).hints.map((h) => h.literal),
-        d,
-      ).toEqual(["7"]);
-    }
+describe("drawLiterals: where a value is", () => {
+  const body = `    const size = 64;
+    ctx.fillStyle = "#ff0000";
+    for (let i = 0; i < 30; i++) ctx.fillText("LIVE", i, time.clipFrame / 12);`;
+  const all = ["number 64", 'color "#ff0000"', "number 30", 'text "LIVE"', "number 12"];
+
+  it("counts the same in draw, in a helper it calls, and in a file that is no component", () => {
+    const helper = `(ctx, props, time) {\n${body}\n}`;
+    expect(literals(body)).toEqual(all);
+    expect(literals("    paint(ctx, props, time);", `function paint${helper}`)).toEqual(all);
+    expect(drawLiterals(`export function paint${helper}`)).toMatchObject({
+      component: undefined,
+      hints: all.map((x) => ({ literal: x.slice(x.indexOf(" ") + 1) })),
+    });
   });
 
-  it("a nested object with its own draw key is not the component's draw", () => {
-    const src = `defineComponent({ name: "A", props: { x: { draw() { return 9; } } }, draw(ctx) { ctx.lineWidth = 7; } });`;
-    expect(drawLiterals(src).hints.map((h) => h.literal)).toEqual(["7"]);
+  it("not at the file's top level, where a constant has a name on purpose", () => {
+    expect(literals("    ctx.fillRect(LEFT, time.frame / SPEED, 1, 1);")).toEqual([]);
+    expect(drawLiterals('export const size = 40;\nexport const ink = "#140e2b";').hints).toEqual(
+      [],
+    );
+  });
+
+  it("not in comments, regular expressions and templates", () => {
+    const template =
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
+      "ctx.font = `${time.frame * 12}px x`;";
+    expect(
+      literals(`    // const size = 40
+    /* ctx.fillText("LIVE", 0, 0); */
+    const r = /size = 40/.test(props.title);
+    ${template}`),
+    ).toEqual([]);
+  });
+
+  it("each once, at its first place", () => {
+    const { hints } = drawLiterals("{\n  const size = 50;\n  const speed = 50;\n}");
+    expect(hints).toEqual([{ kind: "number", literal: "50", line: 2, column: 16 }]);
   });
 });
 
 describe("componentHints", () => {
-  it("gives suggestion-level problems naming the literal, the component and the fix", () => {
-    const problems = componentHints(
-      component('    ctx.fillStyle = "#ff0000";\n    ctx.fillText("LIVE", 40, 0);'),
-      "components/Card.ts",
+  const places = (n: number) =>
+    Array.from({ length: n }, (_, i) => `    const a${i}Size = ${i + 3};`).join("\n");
+
+  it("gives one suggestion for a file: the count, the first few, every place and the fix", () => {
+    const source = component(
+      `${places(3)}\n    ctx.fillStyle = "#ff0000";\n    ctx.fillText("LIVE", 0, 0);`,
     );
-    expect(problems).toEqual([
+    const first = source.split("\n").findIndex((l) => l.includes("a0Size")) + 1;
+    expect(componentHints(source, "components/Card.ts")).toEqual([
       {
         severity: "suggestion",
         code: "literal-in-draw",
-        message:
-          'Card\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
+        message: `Card has 5 fixed values clips can't change: 3 (line ${first}), 4 (line ${first + 1}), 5 (line ${first + 2}) and 2 more. Make each a prop, or keep it as a named constant at the top of the file`,
         path: [],
         file: "components/Card.ts",
-        line: 13,
-        column: 21,
+        line: first,
+        column: 20,
+        places: [
+          { what: "number 3", line: first, column: 20 },
+          { what: "number 4", line: first + 1, column: 20 },
+          { what: "number 5", line: first + 2, column: 20 },
+          { what: 'color "#ff0000"', line: first + 3, column: 21 },
+          { what: 'text "LIVE"', line: first + 4, column: 18 },
+        ],
       },
-      expect.objectContaining({
-        message:
-          'Card\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
-        line: 14,
-        column: 18,
-      }),
-      expect.objectContaining({
-        message:
-          "Card's draw uses the fixed number 40. Make it a prop with p.number() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes",
-      }),
     ]);
   });
 
-  it("names the component by its file when it has no name", () => {
+  it("says one or two of them as such, and nothing about none", () => {
+    const message = (n: number) =>
+      componentHints(component(places(n)), "components/Card.ts")[0]?.message;
+    expect(message(0)).toBeUndefined();
+    expect(message(1)).toMatch(
+      /^Card has 1 fixed value clips can't change: 3 \(line \d+\)\. Make it a prop, or keep it /,
+    );
+    expect(message(2)).toMatch(/: 3 \(line \d+\) and 4 \(line \d+\)\. Make each/);
+  });
+
+  it("names a file without a component's name by itself, a shared one by its place", () => {
+    const name = (file: string) =>
+      componentHints("function f() { const size = 7; }", file)[0]?.message.split(" has ")[0];
+    expect(name("components/Glow.ts")).toBe("Glow");
+    expect(name("components/lib/draw.ts")).toBe("lib/draw.ts");
+  });
+
+  it("cuts a long text short", () => {
     const [p] = componentHints(
-      "defineComponent({ draw(ctx) { ctx.lineWidth = 7; } });",
-      "components/Glow.ts",
+      component(`    ctx.fillText("${"long ".repeat(50)}", 0, 0);`),
+      "components/Card.ts",
     );
-    expect(p?.message).toMatch(/^Glow's draw/);
-  });
-});
-
-describe("drawLiterals: the arithmetic of drawing is left alone (review I3)", () => {
-  /** A realistic draw (the review's probe): before these cuts it gave 12 hints. */
-  const realistic = `import { defineComponent, p } from "kinetic";
-const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
-export default defineComponent({
-  props: { color: p.color("#ff5a36"), label: p.text("Hi"), size: p.number(48) },
-  draw(ctx, props, env) {
-    const t = Math.min(1, env.frame / env.fps);
-    const deg = props.angle * Math.PI / 180;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 0.25;
-    ctx.fillStyle = props.color;
-    ctx.font = \`bold \${props.size}px Inter\`;
-    ctx.textAlign = "center";
-    const c = Math.round(255 * t);
-    ctx.fillStyle = \`rgb(\${c}, \${c}, \${c})\`;
-    ctx.fillText(props.label, 0, 0);
-    const ms = env.frame / env.fps * 1000;
-    const pct = Math.round(t * 100);
-    ctx.fillText(\`\${pct}%\`, 0, 0);
-    ctx.rotate(deg + Math.PI / 4);
-    const e = easeOutCubic(t) * 1e-3;
-    if (t > 0.999) ctx.fillStyle = "white";
-    ctx.strokeStyle = "rgba(0,0,0,0.35)";
-    ctx.setLineDash([4, 4]);
-    const h = 0x1f;
-    ctx.scale(-1, 1);
-    const r = props.size * 0.6;
-    ctx.fillText(props.label.toUpperCase() + " — ", 0, 0);
-  },
-  bounds(props) { return { x: 0, y: 0, w: 100, h: 100 }; },
-});`;
-
-  it("keeps only what a person would tune in a realistic draw", () => {
-    expect(drawLiterals(realistic).hints.map((h) => `${h.kind} ${h.literal}`)).toEqual([
-      'color "white"',
-      'color "rgba(0,0,0,0.35)"',
-      "number 4",
-      "number 0.6",
-    ]);
-  });
-
-  it("numbers inside a Math call", () => {
-    expect(
-      literals("    const a = Math.round(255 * t) + Math.max(12, props.size) + Math.pow(t, 3);"),
-    ).toEqual([]);
-  });
-
-  it("a Math constant's divisor or multiplier", () => {
-    expect(
-      literals(
-        "    const r = props.size * Math.PI / 180 + Math.PI / 4 + 3 * Math.PI + Math.E * 5;",
-      ),
-    ).toEqual([]);
-  });
-
-  it("hex, binary, octal and exponent forms", () => {
-    expect(literals("    const a = 0x1f + 0b101 + 0o17 + 1e-3 + 2.5e3;")).toEqual([]);
-  });
-
-  it("unit conversions: 100, 180, 255, 360 and 1000 multiplied or divided", () => {
-    expect(
-      literals(`    const ms = (time.frame / time.fps) * 1000;
-    const pct = t * 100;
-    const turn = deg / 360;
-    let v = c / 255;
-    v *= 180;`),
-    ).toEqual([]);
-    // the same numbers on their own are settings
-    expect(literals("    ctx.lineWidth = 100;\n    ctx.translate(360, 0);")).toEqual([
-      "number 100",
-      "number 360",
-    ]);
-  });
-
-  it("tiny epsilons and near-1 clamps, but not a plain fraction near them", () => {
-    expect(
-      literals("    if (t > 0.999 || d < 0.001 || x > 0.995) return;\n    const e = 0.005;"),
-    ).toEqual([]);
-    expect(literals("    const a = 0.95 + 0.01;")).toEqual(["number 0.95", "number 0.01"]);
-  });
-
-  it("a color template with every channel or only the hue computed is not a fixed color", () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
-    const computed = "`rgb(${c}, ${c}, ${c})`";
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
-    const partly = "`hsl(${h}, 50%, 40%)`";
-    expect(literals(`    ctx.fillStyle = ${computed};\n    ctx.strokeStyle = ${partly};`)).toEqual(
-      [],
-    );
+    expect(p?.places?.[0]?.what.length).toBeLessThan(50);
+    expect(p?.message.length).toBeLessThan(250);
   });
 });
