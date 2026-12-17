@@ -104,7 +104,10 @@ export interface ToolContext {
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
-  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;
+  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "strip" | "componentTable">>;
+  /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
+      `picture`. */
+  show(png: Uint8Array): void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
       reads, and when `access` gave null. */
   can: Readonly<Partial<Powers>>;
@@ -131,6 +134,9 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   output: O;
   /** MCP's hints to the client. Not the gate. */
   hints: { readOnly: boolean; destructive: boolean };
+  /** It answers with a picture (`context.show`). Its answer then follows only as text, because a
+      client may drop the picture when the same comes as structured data (the MCP design, T2). */
+  picture?: true;
   /** An input it takes: shown with every refused one. */
   example: z.input<I>;
   /** Its eval tasks, by name (`evals/mcp/load-task.ts`). */

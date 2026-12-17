@@ -103,6 +103,7 @@ function serve(
       renderer: async () => ({
         inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
+        strip: () => Promise.reject(new Error("not here")),
         componentTable,
       }),
       gate,
@@ -111,7 +112,8 @@ function serve(
         throw e;
       },
     }).finally(() => turn?.end());
-    const text = answer.content[0]?.text ?? "";
+    const [first] = answer.content;
+    const text = first?.type === "text" ? first.text : "";
     return { ok: answer.isError !== true, text, data: answer.structuredContent as never };
   };
 }
