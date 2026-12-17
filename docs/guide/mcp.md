@@ -78,7 +78,7 @@ Three questions can come up. Only the last one is Kinetic's.
 |---|---|---|
 | May it edit this file? | ChatGPT or Codex | The agent edits a file itself, such as a component, outside the chat's folder |
 | May Kinetic run the tool `edit` or `export`? | ChatGPT or Codex | Each change to the project and each video made through Kinetic, as `edit` can delete and `export` can replace a video it made. Reading, checking and looking don't ask |
-| "… wants to change 1 clip in …", or to make a video | Kinetic | Only when that row is on [Ask First](#choose-what-agents-may-do). For a video outside the project's folder it is, until you change it. Also before an agent changes one of Kinetic's settings that asks first |
+| "… wants to change 1 clip (…) in …", or to make a video | Kinetic | Only when that row is on [Ask First](#choose-what-agents-may-do). For a video outside the project's folder it is, until you change it. Also before an agent changes one of Kinetic's settings that asks first |
 
 That is how it is with the app's usual settings. With **Approve for me**, another AI answers the app's own questions for you.
 
@@ -148,8 +148,10 @@ The question says who wants to do what, in Kinetic's words. In Claude Code it lo
 
 ```text
 MCP server "kinetic" requests your input
-"claude-code" wants to change 1 clip in "Moon Mail".
+"claude-code" wants to change 1 clip ("Badge") in "Moon Mail".
 ```
+
+It names up to three clips for each thing done to them, as they are called before the change, and counts the rest.
 
 - **Allow Once** lets that one action through, once. In Claude Code press the right arrow key to see the two choices, pick one, then choose **Accept**.
 - **Don't Allow** changes nothing. Closing the question does the same.

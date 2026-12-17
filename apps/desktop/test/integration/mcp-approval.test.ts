@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => place.remove());
 
 const FORM = {
-  message: '"test client" wants to change 1 clip in "my project".',
+  message: '"test client" wants to change 1 clip ("c1") in "my project".',
   requestedSchema: {
     type: "object",
     properties: { choice: { type: "string", enum: ["Allow Once", "Don't Allow"] } },

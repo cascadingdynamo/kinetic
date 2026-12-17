@@ -537,9 +537,10 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
 - **The wording in Settings changes when forms exist.** Today each row says "Ask First has the agent ask
   you, and stops it until you choose Allowed here." With a form that is only half true: you can also
   allow one action in your AI app. Without one it stays true, and on the command line always.
-- **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
-  remove 1 in Moon Mail.") and one required choice, Allow Once or Don't Allow. Text from the agent or
-  the project is quoted and shortened. One action that needs two rows is asked once.
+- **The form** has one or two sentences built by Kinetic (`"claude-code" wants to change 1 clip
+  ("Badge") in "Moon Mail".`) and one required choice, Allow Once or Don't Allow. Text from the agent or
+  the project is quoted and shortened. It names up to three clips for each of change, add and remove,
+  by their names before the edit, then "and N more" (#451). One action that needs two rows is asked once.
 - **The counts come from a preview inside Kinetic that is never returned to the agent.** Under Ask
   First a dry run is refused, as on the command line. An edit that would be refused anyway is refused
   without asking you.
