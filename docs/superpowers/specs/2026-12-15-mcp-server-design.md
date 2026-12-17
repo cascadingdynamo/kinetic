@@ -287,7 +287,7 @@ something was written. A `note` says why nothing was written.
 
 ### `check`
 
-In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (with a fix where one is known),
+In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, with a range `complete` and `checked` (its first and last frame), `problems` (with a fix where one is known),
 `muted`. With a range it also draws those frames and reports clips that fail; after 30 s it stops and gives `next_from_frame`. Without one it draws
 nothing, as `kinetic validate`, and says so.
 
@@ -295,7 +295,8 @@ nothing, as `kinetic validate`, and says so.
 { "from_frame": 0, "to_frame": 89 }
 ```
 ```json
-{ "ok": false, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
+{ "ok": false, "complete": true, "note": "Drawn: frames 0 to 89.",
+  "checked": { "from_frame": 0, "to_frame": 89 }, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
   "clip": { "id": "bars", "name": "Bars" }, "at_frame": 42, "message": "values is empty" }] }
 ```
 
