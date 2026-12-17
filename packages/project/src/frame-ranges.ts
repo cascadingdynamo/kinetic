@@ -7,9 +7,9 @@
  * - A visual clip's value: the frames the clip covers before and after (both, so a move checks
  *   where it left too). Its name, colour label and group draw nothing.
  * - A track added or removed: its visual clips' frames; its name or lock draw nothing; anything
- *   else of a visual track (hidden): its clips' frames. A track's place in the order: the project.
- * - Settings (size, frame rate, length, background), a top-level order, the whole document: the
- *   project.
+ *   else of a visual track (hidden): its clips' frames. The tracks' order: the frames where clips
+ *   of two tracks that changed places overlap.
+ * - Settings (size, frame rate, length, background), the whole document: the project.
  * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back.
  * - Prefs and muted checks: nothing.
  *
@@ -27,11 +27,11 @@ export interface FrameRange {
 }
 
 export interface TouchedScope {
-  /** Something every frame may show (settings, layer order, the whole document). */
+  /** Something every frame may show (settings, the whole document). */
   project: boolean;
   /** Something no frame shows but the project holds (an asset, an audio clip): read it back. */
   read: boolean;
-  /** The frames the change can show on, merged and in order. */
+  /** The frames the change can show on, merged and in order. With `project`, those it names. */
   ranges: FrameRange[];
 }
 
@@ -89,6 +89,41 @@ export function mergeRanges(ranges: readonly FrameRange[], last = Infinity): Fra
   return out;
 }
 
+/** The frames in both `a` and `b`, each as `mergeRanges` gives them. */
+function common(a: readonly FrameRange[], b: readonly FrameRange[]): FrameRange[] {
+  const out: FrameRange[] = [];
+  for (let i = 0, j = 0; ; ) {
+    const [x, y] = [a[i], b[j]];
+    if (!x || !y) return out;
+    const both = { from: Math.max(x.from, y.from), to: Math.min(x.to, y.to) };
+    if (both.from <= both.to) out.push(both);
+    if (x.to < y.to) i++;
+    else j++;
+  }
+}
+
+/** The frames where clips of two visual tracks that changed places overlap. */
+function reordered(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  clips: ReadonlyMap<string, Placed>,
+): FrameRange[] {
+  const placeOf = new Map(
+    (Array.isArray(before.tracks) ? before.tracks : []).map((t, i) => [isObj(t) && t.id, i]),
+  );
+  const tracks = (Array.isArray(after.tracks) ? after.tracks : []).flatMap((t) => {
+    const was = isObj(t) ? placeOf.get(t.id) : undefined;
+    if (was === undefined || t.kind !== "visual" || !Array.isArray(t.clips)) return [];
+    const spans = t.clips.flatMap(
+      (c: unknown) => (isObj(c) && clips.get(c.id as string)?.span) || [],
+    );
+    return [{ was, spans: mergeRanges(spans) }];
+  });
+  return tracks.flatMap((t, i) =>
+    tracks.slice(i + 1).flatMap((over) => (over.was < t.was ? common(t.spans, over.spans) : [])),
+  );
+}
+
 /** Where the change from `before` to `after`, which touched `touched`, can show. */
 export function touchedScope(
   before: ProjectDoc,
@@ -133,8 +168,11 @@ export function touchedScope(
     }
     if (head === undefined || head === "settings") project = true;
     else if (head === "tracks") {
-      if (id === "#order") project = true;
-      else if (id === undefined) project = true;
+      if (id === "#order") {
+        // what a clip that changed itself covers is there too
+        ranges.push(...reordered(before, after, now));
+        read = true;
+      } else if (id === undefined) project = true;
       else if (member === undefined) trackFrames(id);
       else if (member === "clips" || TRACK_META.has(member)) continue;
       else trackFrames(id);
@@ -142,5 +180,5 @@ export function touchedScope(
   }
   const length = projectLength(after);
   const last = length > 0 ? length - 1 : Infinity;
-  return { project, read, ranges: project ? [] : mergeRanges(ranges, last) };
+  return { project, read, ranges: mergeRanges(ranges, last) };
 }

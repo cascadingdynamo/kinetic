@@ -75,6 +75,7 @@ const shipping = (name: string, languages: string[], read: boolean) =>
   script(
     name,
     `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
+if [ "$1" = mcp ]; then exec node ${JSON.stringify(join(root, "scripts/test/fake-mcp.mjs"))} "$@"; fi
 d="$PROFILE"
 lang="$(jq -r '.values["kinetic.appearance.language"] // "en"' "$d/settings.json" 2>/dev/null || echo en)"
 keys="\${KINETIC_SMOKE_KEYS:-[]}"
@@ -172,6 +173,16 @@ describe.runIf(enabled)("smoke.sh", () => {
     expect(r.stderr).not.toContain("smoke FAIL");
     expect(r.stdout).toContain("language: de read from the package");
     expect(r.status).toBe(0);
+  });
+
+  it("starts the server as an AI app does, last of all, and fails when that does", () => {
+    const good = runSmoke("true", {}, withGerman(false));
+    expect(good.stdout).toContain("read and wrote a project, ended cleanly");
+    expect(good.status).toBe(0);
+    const bad = runSmoke("true", { FAKE_MODE: "writes nothing" }, withGerman(false));
+    expect(bad.stderr).toContain("the mcp check exited 1");
+    expect(bad.stderr).toContain("project.json holds size 300, not 160");
+    expect(bad.status).toBe(1);
   });
 
   it("asks only for keys with plain text: no placeholders, no quoting", () => {

@@ -23,18 +23,22 @@ import {
   changedWords,
   everyValue,
   isRefusal,
+  MAX_REFUSAL_LENGTH,
   type OperationCall,
   type OperationContext,
   type ProjectDoc,
   type Refusal,
   type Touched,
+  touchesOverlap,
   unfollowed,
   validateProject,
   withoutShown,
 } from "@kinetic/project";
+import { agentOf } from "../../shared/change-by.js";
+import { readAgentNotes } from "../agent-write.js";
 import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-apply.js";
 import { writeDocumentOf } from "../project-write.js";
-import { keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
+import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
 import { MAX_UNSEEN } from "./budgets.js";
 import { cut } from "./items.js";
 import type { Chain, Reads } from "./tool.js";
@@ -107,19 +111,32 @@ export class ProjectReads implements Reads {
   async snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,
-  ): Promise<{ loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | Refused> {
+  ): Promise<
+    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean } | Refused
+  > {
     const root = await this.rootOf(readId);
     if (isRefusal(root)) return root as Refused;
+    // also one whose state is gone, but not what no server gave
+    const restarted =
+      (root === "expired" && READ_ID.test(readId ?? "")) ||
+      (typeof root === "object" && "doc" in root);
     for (;;) {
       const { seq } = this;
       const loaded = await load();
       // another call moved on meanwhile: these bytes may be from before
       if (seq !== this.seq) continue;
       const read = loaded.bytes !== null && this.adopt(loaded.bytes);
-      if (!read) return { loaded, chain: null, unseen: { changed: [], unshown: [] }, known: false };
+      if (!read)
+        return {
+          loaded,
+          chain: null,
+          unseen: { changed: [], unshown: [] },
+          known: false,
+          restarted,
+        };
       const known = typeof root === "object" && "chain" in root && root.chain.seq >= this.reaches;
       const chain = this.open(root);
-      return { loaded, chain, unseen: this.unseenFor(chain), known };
+      return { loaded, chain, unseen: this.unseenFor(chain), known, restarted };
     }
   }
 
@@ -178,18 +195,28 @@ export class ProjectReads implements Reads {
       mine = undefined;
     };
     let ours: Refusal | undefined;
+    let found: Buffer | undefined;
     let r: ApplyResult | undefined;
     try {
       r = await apply({
         unseen: (now) => {
           // asked again: the try before this one never landed, so nothing on disk is this server's
           notLanded();
+          found = now.bytes;
           const unseen = chain && this.unseenAt(chain, now);
           if (!unseen) ours = expired(readId ?? "");
           return unseen ?? (ours as Refusal);
         },
         refusal: (conflicts, refresh) => {
-          ours = refresh ? notShown(conflicts) : changedSince(conflicts);
+          // what others changed while this server ran is a change; the rest it has only never shown
+          const never =
+            refresh || chain?.earlier
+              ? conflicts.filter((c) => !touchesOverlap([c], this.origin.changed))
+              : [];
+          ours =
+            refresh || never.length > 0
+              ? notShown(conflicts, never.length)
+              : changedSince(conflicts);
           return ours;
         },
         writing: ({ bytes, next }) => {
@@ -205,7 +232,39 @@ export class ProjectReads implements Reads {
       this.adopt(mine.next);
       this.pending = undefined;
     }
-    return ours && !r.ok && r.refusal.code === ours.code ? refuse(ours) : r;
+    if (!ours || r.ok || r.refusal.code !== ours.code) return r;
+    return refuse(found ? await this.withWriter(ours, found) : ours);
+  }
+
+  /** `refusal` with who wrote most of its values last, where History's notes lead there from `bytes`
+      and it only names values never shown. */
+  private async withWriter(refusal: Refusal, bytes: Buffer): Promise<Refusal> {
+    const { conflicts = [], message } = refusal;
+    if (message !== neverShown(conflicts)) return refusal;
+    const wrote = new Map<string, number>();
+    let left = conflicts;
+    let after = bytes;
+    for (const note of (await readAgentNotes(this.dir)).reverse()) {
+      if (left.length === 0) break;
+      // another save in between: what is older than that can't be told
+      if (note.after !== hashOf(after)) break;
+      const before = await readRevision(this.dir, note.before.slice(0, 16));
+      const docs = [before && writeDocumentOf(before), writeDocumentOf(after)];
+      const changed = docs[0] && docs[1] && changedBetween(docs[0], docs[1]);
+      if (!before || !changed) break;
+      const older = left.filter((c) => !touchesOverlap([c], changed));
+      const name = agentOf(note.by) as string;
+      wrote.set(name, (wrote.get(name) ?? 0) + left.length - older.length);
+      left = older;
+      after = before;
+    }
+    const [most] = [...wrote].sort((a, b) => b[1] - a[1]);
+    if (!most || most[1] === 0) return refusal;
+    const [name, n] = most;
+    const all = conflicts.length === 1 ? "it" : "them";
+    const which = n === conflicts.length ? all : `${n} of them`;
+    const said = `${message} "${cut(name, 40)}" wrote ${which} last.`;
+    return said.length > MAX_REFUSAL_LENGTH ? refusal : { ...refusal, message: said };
   }
 
   private async read(): Promise<{ bytes: Buffer | null }> {
@@ -257,7 +316,7 @@ export class ProjectReads implements Reads {
           const since = other && changedBetween(other, doc);
           changed = changed && since && addChanged(changed, unfollowed(since));
         }
-        if (changed) return { ...nothing, changed, state, unshown: [] };
+        if (changed) return { ...nothing, changed, state, unshown: [], earlier: true };
       }
     }
     return { ...nothing, unshown: everyValue(doc) };
@@ -439,7 +498,7 @@ const MISSING: Refusal = {
 };
 const expired = (readId: string): Refusal => ({
   code: "read.expired",
-  message: `Kinetic no longer knows what "${cut(readId, 40)}" has seen, so this edit can't be checked.`,
+  message: `Kinetic no longer knows what "${cut(readId, 40)}" has seen, as after a restart of its server, so this edit can't be checked.`,
   field: "read_id",
 });
 const changedSince = (conflicts: Conflict[]): Refusal => ({
@@ -447,9 +506,18 @@ const changedSince = (conflicts: Conflict[]): Refusal => ({
   message: changedWords(conflicts),
   conflicts,
 });
-const notShown = (conflicts: Conflict[]): Refusal => ({
+const neverShown = (conflicts: readonly Conflict[]) =>
+  changedWords(
+    conflicts,
+    `${conflicts.length === 1 ? "was" : "were"} never shown to you, as far as this server knows`,
+  );
+/** `never`: how many of them nobody is known to have changed. */
+const notShown = (conflicts: Conflict[], never: number): Refusal => ({
   code: "read.refresh",
-  message: changedWords(conflicts, "may have changed"),
+  message:
+    never === conflicts.length
+      ? neverShown(conflicts)
+      : changedWords(conflicts, "changed or, as far as this server knows, were never shown to you"),
   conflicts,
 });
 

@@ -430,6 +430,13 @@ describe("narrowing", () => {
     expect(answer.note).toContain("Nothing matches");
   });
 
+  it("sends to the guide for a component that isn't there", async () => {
+    const guide = expect.stringContaining("guide:components");
+    expect(await refused({ item: "Ring", kind: "component" })).toMatchObject({ fix: guide });
+    expect((await page({ query: "Ring", kind: "component" })).answer.note).toEqual(guide);
+    expect(await refused({ item: "Ring", kind: "clip" })).not.toMatchObject({ fix: guide });
+  });
+
   it("starts the render window only for what needs the components", async () => {
     await page({ kind: "clip" });
     await page({ track: "t1" });
