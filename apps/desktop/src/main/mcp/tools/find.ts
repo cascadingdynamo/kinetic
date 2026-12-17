@@ -331,14 +331,16 @@ function narrowed(
   if (!isRefusal(one)) return [one];
   const there = matching(all, item);
   if (one.code !== "item.notFound" || there.length === 0) return one;
+  const used = (["kind", "query", ...OF_CLIPS] as const).filter((k) => given[k] !== undefined);
   // those that leave it out by themselves
-  const others = (["kind", "query", ...OF_CLIPS] as const).filter((k) => {
-    if (given[k] === undefined) return false;
+  const atFault = used.filter((k) => {
     const alone: ItemKind[] =
       k === "kind" ? kinds.slice() : k === "query" ? there.map((i) => i.kind) : ["clip"];
     const left = narrowed(all, { [k]: given[k] }, alone);
     return isRefusal(left) || !there.some((i) => left.includes(i));
   });
+  // or together, when each leaves out another item of that name; `values_at_frames` takes any clip
+  const others = atFault.length > 0 ? atFault : used.filter((k) => k !== "values_at_frames");
   return {
     code: "find.leftOut",
     message: `"${cut(item, 60)}" is there, but other arguments leave it out. Give \`item\` without them.`,

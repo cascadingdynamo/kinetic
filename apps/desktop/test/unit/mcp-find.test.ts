@@ -549,6 +549,30 @@ describe("naming one item", () => {
     expect(await refused({ item: "b", kind: "track" })).toMatchObject({ code: "find.leftOut" });
   });
 
+  it("names every argument when each leaves out another item of that name", async () => {
+    const titled = (id: string, from: number, duration: number) =>
+      clip(id, from, { name: "Title", duration });
+    const fix = async (more: object) => {
+      const r = await refused({ item: "Title", ...more });
+      expect(r.code).toBe("find.leftOut");
+      return r.fix;
+    };
+    write(doc([visual("t1", "Main", [titled("a", 20, 60), titled("b", 300, 60)])]));
+    const range = "Call find again without `from_frame`, `to_frame`.";
+    expect(await fix({ from_frame: 100, to_frame: 200 })).toBe(range);
+    // that one isn't at fault: both are clips
+    expect(await fix({ from_frame: 100, to_frame: 200, values_at_frames: [150] })).toBe(range);
+    write(
+      doc([
+        visual("t1", "Main", [titled("a", 20, 60)]),
+        visual("t2", "Extra", [titled("b", 300, 60)]),
+      ]),
+    );
+    expect(await fix({ track: "t1", from_frame: 200 })).toBe(
+      "Call find again without `track`, `from_frame`.",
+    );
+  });
+
   it("offers what is close to a name that isn't there, also a very long one", async () => {
     writeManyClips(dir);
     const r = await refused({ item: "Title 13x" });
