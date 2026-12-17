@@ -147,6 +147,8 @@ A component draws in a worker, the same frame always the same way. Not here, use
 
 Told, not enforced: seconds, state between frames. This list should only shrink.
 
+`check` draws its range in one go and keeps such state, as an export does, so with it the answer depends on where drawing starts. An error that only shows when drawing starts in the middle can be missed by `check` and appear in `look`. After a clip froze, or with `next_from_frame`, drawing starts anew, and a clip may be reported that an export wouldn't report.
+
 ## Plugins (later)
 
 Plugins will ship their own AX through the manifest: docs, workflows, how to verify their results and eval tasks, within a per-plugin up-front budget, held to the same checks as the built-ins.

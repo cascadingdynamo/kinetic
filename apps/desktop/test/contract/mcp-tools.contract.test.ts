@@ -85,6 +85,10 @@ const context = (dir = base): CallContext => ({
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
       return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
     },
+    checkFrames: async () => {
+      if (dir.endsWith("stalls"))
+        throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+    },
     strip: async () => new Uint8Array(),
     componentTable: () => null,
   }),
