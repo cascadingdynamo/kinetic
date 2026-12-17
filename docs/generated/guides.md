@@ -8,7 +8,7 @@ How to write a component of the project's own.
 
 A component is one TypeScript file in the project: the props a clip can set, and a `draw` that paints a frame.
 
-Make one clip per shot, so that each can be retimed and swapped. Shots may share a component: what differs, such as when someone walks by, is a prop, with a few keys in each clip. What overlaps or casts shadows in a shot stays in one component.
+Make one clip per shot (what the video shows between two cuts), so that each can be retimed and swapped. Shots may share a component: what differs, such as when someone walks by, is a prop, with a few keys in each clip. Parts of a shot that pass in front of and behind each other stay in one component; a text on top can be a clip on a higher track.
 
 ## The file
 
@@ -61,18 +61,16 @@ export default defineComponent({
 
 ## props
 
-Each is a call:
-
 - `p.number`, `p.int`: `{ default, min, max, step, unit }`. `p.color`: `{ default: "#rrggbb" }`, or `#rrggbbaa`. `p.text`: `{ default, multiline }`. `p.boolean`: `{ default }`. `p.select`: `{ options: ["a", "b"], default }`.
 - `p.asset({ kind: "image" })` or `"font"`: the id of one of the project's assets. It has no default, and without its asset the clip fails to draw.
 - `p.list(p.number())`, `p.object({ label: p.text(), value: p.number() })`: several values in one.
-- All take `title` and `description` (one sentence), which the user sees. A number's `unit` is one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count. With `frames` it keeps its time when the project's fps changes.
-- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number with keys, like `fear`. A `Back` easing can go past `min` and `max`.
-- Make every color, text, size and timing that a clip may change a prop: `check` suggests it for one inside `draw`. One that never changes is a constant at the top of the file.
+- All take `title` and `description` (one sentence) for the user. A number's `unit` is one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count. With `frames` it keeps its time when the project's fps changes.
+- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. A `Back` easing can go past `min` and `max`.
+- Make every color, text, size and timing that a clip may change a prop (`check` suggests it). One that never changes is a constant at the top of the file.
 
 ## draw(ctx, props, time, h)
 
-`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks (the first is at the bottom) are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there, without props (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:
+`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks (the first is at the bottom) are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:
 
 | Field | Meaning |
 |---|---|
@@ -85,7 +83,7 @@ Each is a call:
 | height | Frame height in pixels. |
 | random | `random(n)`: a number in [0, 1), the same for the same clip and `n` on every render. Seeded by the clip's `seed`, else its id; the second half of a split keeps the first half's seed. |
 
-SVG paths (`Path2D`), glows (`ctx.shadowBlur` with `shadowColor`) and `ctx.filter = "blur(30px)"` work too.
+`Path2D`, `ctx.shadowBlur` and `ctx.filter = "blur(30px)"` work too.
 
 Time everything from `clipFrame`, an exit from `clipDuration - clipFrame`, and nothing from `frame`, as the clip may move: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.
 
@@ -103,7 +101,7 @@ Time everything from `clipFrame`, an exit from `clipDuration - clipFrame`, and n
 
 Frames are drawn in any order, so `draw` works all out from `props` and `time`, and keeps nothing:
 
-- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip when `draw` calls them. Nothing stops them at the top of a file, but don't: the picture would differ each time. For chance, use `time.random(n)` in `draw`, with another `n` for each value.
+- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip when `draw` calls them. At the top of a file all but `fetch` work, but don't: the picture would differ each time. For chance, use `time.random(n)` in `draw`, with another `n` for each value.
 - `draw` isn't `async` and returns nothing. All clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.
 - Use only the project's fonts (`guide:fonts`).
 
@@ -118,18 +116,16 @@ Optional, beside `draw`: `{ x, y, width, height }`, the content's box before the
 - Shared code goes in files in `components/lib`, imported by a relative path.
 - npm packages come from the project's `node_modules`. Node's own modules aren't there.
 
-A project can't have modifiers of its own.
-
 ## Then use it
 
 1. Call check: it names what doesn't build.
-2. Put it on a visual track with edit, as one of its `calls`:
+2. Put it on a visual track with edit, as one of its `calls`. A key's `frame` is a frame of the video, not of the clip, which starts at 100 here:
 
 ```json
-{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Face","from":0,"duration":90,"props":{"fear":{"keyframes":[{"frame":30,"value":1,"easing":"easeInOutCubic"},{"frame":60,"value":0}]}}}}}
+{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Face","from":100,"duration":90,"props":{"fear":{"keyframes":[{"frame":130,"value":1,"easing":"easeInOutCubic"},{"frame":160,"value":0}]}}}}}
 ```
 
-3. Call check with the clip's frames: only that finds errors inside `draw`. Then call look.
+3. Call check with the clip's frames, then look: only drawing shows errors in `draw`.
 
 # guide:transform
 
@@ -158,16 +154,16 @@ Set a value that doesn't move with edit, as one of its `calls`:
 {"type":"setProp","payload":{"clip":"<clip id>","path":["transform","scale"],"value":0.5}}
 ```
 
-To move it, start from its last key: set that value, make it one key with `setAnimated`, then add each earlier key with `setKeyframe`, with the `easing` with which it moves to the next. `setAnimated` gives its key no easing, so the last is the one to make with it. All can be `calls` of one edit. A key's `frame` is a frame of the video, not of the clip. From 600 pixels left of its place to its place, in 30 frames:
+To move it, start from its last key: set that value, make it one key with `setAnimated`, then add each earlier key with `setKeyframe`, with the `easing` with which it moves to the next. `setAnimated` gives its key no easing, so the last is the one to make with it. All can be `calls` of one edit. A key's `frame` is a frame of the video, not of the clip. From 600 pixels left of its place to its place, in the first 30 frames of a clip that starts at 100:
 
 ```json
 {"type":"setProp","payload":{"clip":"<clip id>","path":["transform","x"],"value":0}}
 ```
 ```json
-{"type":"setAnimated","payload":{"clip":"<clip id>","path":["transform","x"],"animated":true,"frame":30}}
+{"type":"setAnimated","payload":{"clip":"<clip id>","path":["transform","x"],"animated":true,"frame":130}}
 ```
 ```json
-{"type":"setKeyframe","payload":{"clip":"<clip id>","path":["transform","x"],"frame":0,"value":-600,"easing":"easeOutCubic"}}
+{"type":"setKeyframe","payload":{"clip":"<clip id>","path":["transform","x"],"frame":100,"value":-600,"easing":"easeOutCubic"}}
 ```
 
 A value that has keys already refuses the first two: only add or change keys, or first make it static with `setAnimated` and `animated` false.

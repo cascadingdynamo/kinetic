@@ -426,7 +426,7 @@ it("a Blank project gets a component and text from what learn says alone", async
     ...fonts,
   ]);
 
-  const checked = await server.call("check", { from_frame: 0, to_frame: 60 });
+  const checked = await server.call("check", { from_frame: 100, to_frame: 160 });
   expect(checked.result?.structuredContent).toMatchObject({ ok: true, problems: [] });
   const colours = async (frame: number) => {
     const { png, told } = await lookWith(server, { frames: [frame] });
@@ -438,14 +438,13 @@ it("a Blank project gets a component and text from what learn says alone", async
     };
   };
   // the one number moves every part: scared, then calm
-  const [scared, calm] = [await colours(30), await colours(80)];
+  const [scared, calm] = [await colours(130), await colours(180)];
   expect(scared.ink).toBeGreaterThan(calm.ink * 2);
   expect(calm.ink).toBeGreaterThan(100);
 
-  // half the size in both directions is a quarter of the pixels; the text covers some, and the
-  // frame cuts the big face
+  // half the size in both directions is a quarter of the pixels; the frame cuts the big face
   await change(await calls("guide:transform", "", face.created[0]?.id));
-  const small = await colours(80);
+  const small = await colours(180);
   expect(small.skin).toBeGreaterThan(1000);
   expect(small.skin).toBeLessThan(calm.skin / 2);
 });

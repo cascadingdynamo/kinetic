@@ -26,6 +26,7 @@ import {
   type ProjectDoc,
   projectSchema,
   publicOperationTypes,
+  type VisualClip,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
@@ -313,9 +314,11 @@ describe("the guides for a first project", () => {
   });
 
   it("its example builds, with nothing to suggest", async () => {
-    const source = /```ts\n([\s\S]*?)```/.exec(await body("guide:components"))?.[1] ?? "";
+    const text = await body("guide:components");
+    const source = /```ts\n([\s\S]*?)```/.exec(text)?.[1] ?? "";
     expect(source.split("\n").length).toBeLessThan(70);
-    put("components/Face.ts", source);
+    // where the guide says: a file anywhere else isn't found
+    put((/`(\S*<Name>\.ts)`/.exec(text)?.[1] ?? "").replace("<Name>", "Face"), source);
     const { code, problems } = await bundleComponents(project);
     expect(problems).toEqual([]);
     expect(code).toContain('"Face"');
@@ -341,17 +344,30 @@ describe("the guides for a first project", () => {
     const blank = JSON.parse(blankProjectText(1920, 1080));
     expect(run(blank, callsOf(guides[1])).assets).toHaveLength(1);
     const first = run(blank, callsOf(guides[0]));
-    const id = first.tracks[0]?.clips[0]?.id ?? "";
+    const shown = first.tracks[0]?.clips[0];
+    const { id, from, duration, props } = shown as VisualClip;
+    // a key's frame is one of the video: the example's are in its clip, and wouldn't be if counted
+    // from the clip's start
+    expect(guides[0]).toContain("A key's `frame` is a frame of the video, not of the clip");
+    const frames = (props.fear as { keyframes: { frame: number }[] }).keyframes.map((k) => k.frame);
+    for (const frame of frames) {
+      expect(frame).toBeGreaterThanOrEqual(from);
+      expect(frame).toBeLessThan(from + duration);
+      expect(from + frame).toBeGreaterThanOrEqual(from + duration);
+    }
     const calls = callsOf(guides[2], id);
     expect(calls.map((c) => c.type)).toEqual(["setProp", "setProp", "setAnimated", "setKeyframe"]);
-    const moved = run(first as unknown as ProjectDoc, calls).tracks[0]?.clips[0];
-    expect(moved).toMatchObject({
+    const after = run(first as unknown as ProjectDoc, calls);
+    // "a value that has keys already refuses the first two"
+    for (const call of calls.slice(1, 3))
+      expect(() => run(after as unknown as ProjectDoc, [call])).toThrow();
+    expect(after.tracks[0]?.clips[0]).toMatchObject({
       transform: {
         scale: 0.5,
         x: {
           keyframes: [
-            { frame: 0, value: -600, easing: "easeOutCubic" },
-            { frame: 30, value: 0 },
+            { frame: 100, value: -600, easing: "easeOutCubic" },
+            { frame: 130, value: 0 },
           ],
         },
       },
