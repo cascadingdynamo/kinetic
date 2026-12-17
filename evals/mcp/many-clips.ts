@@ -1,6 +1,7 @@
 /** A project of 500 clips, made rather than kept: too many to read in one answer. */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { copyFont, FONT } from "./font.js";
 
 const FRAMES = 45;
 
@@ -23,6 +24,7 @@ export function manyClips() {
     component: "Text",
     props: {
       text: words,
+      font: FONT.id,
       size: {
         keyframes: [
           { id: `k_${key}_in`, frame: from, value: 80, easing: "easeOutQuad" },
@@ -34,7 +36,7 @@ export function manyClips() {
   return {
     schemaVersion: 3,
     settings: { width: 1080, height: 1920, fps: 30, durationFrames: "fit", background: "#101018" },
-    assets: [],
+    assets: [FONT],
     tracks: [
       track("backgrounds", "Backgrounds", 100, () => ({
         name: "Panel",
@@ -55,5 +57,6 @@ export function manyClips() {
 
 /** Writes it as the project in `dir`. */
 export function writeManyClips(dir: string): void {
+  copyFont(dir);
   writeFileSync(join(dir, "project.json"), JSON.stringify(manyClips(), null, 2));
 }

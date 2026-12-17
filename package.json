@@ -48,6 +48,8 @@
     "test:versioning": "bash scripts/test-versioning.sh",
     "version:next": "bash scripts/next-version.sh",
     "changelog": "git-cliff --config cliff.toml",
+    "preeval:mcp": "npm run ensure:electron",
+    "eval:mcp": "tsx evals/mcp/run.ts",
     "api:snapshot": "tsx apps/desktop/test/contract/api-surface.ts --write",
     "docs:gen": "tsx scripts/docs/generate.ts",
     "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts && tsx scripts/docs/check-plans.ts",

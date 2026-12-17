@@ -51,6 +51,7 @@ function orange({ data, width, height }: PNG) {
 }
 
 export default {
+  writesFiles: true,
   project(dir) {
     const settings = { width: WIDTH, height: HEIGHT, fps: 30, durationFrames: 90 };
     const tracks = [{ id: "main", name: "Main", kind: "visual", clips: [] }];
