@@ -78,7 +78,7 @@ Three questions can come up. Only the last one is Kinetic's.
 |---|---|---|
 | May it edit this file? | ChatGPT or Codex | The agent edits a file itself, such as a component, outside the chat's folder |
 | May Kinetic run the tool `edit` or `export`? | ChatGPT or Codex | Each change to the project and each video made through Kinetic, as `edit` can delete and `export` can replace a video it made. Reading, checking and looking don't ask |
-| "… wants to change 1 clip in …", or to make a video | Kinetic | Only when that row is on [Ask First](#choose-what-agents-may-do). For a video outside the project's folder it is, until you change it |
+| "… wants to change 1 clip in …", or to make a video | Kinetic | Only when that row is on [Ask First](#choose-what-agents-may-do). For a video outside the project's folder it is, until you change it. Also before an agent changes one of Kinetic's settings that asks first |
 
 That is how it is with the app's usual settings. With **Approve for me**, another AI answers the app's own questions for you.
 
@@ -93,7 +93,7 @@ approval_mode = "approve"
 **What you give up:** the app no longer stops before a change through Kinetic, in any chat that uses this setup. While **Agent Edits** is Allowed, nobody asks you then: an agent can change or delete clips in every project folder you named, and you see it only afterwards.
 
 **What stays:**
-- **Settings > Agents** in Kinetic still counts. Blocked refuses every change through Kinetic, and Ask First still asks.
+- **Settings > Agents** in Kinetic still counts. Blocked refuses every change to a project through Kinetic, and Ask First still asks.
 - [Undo Agent Change](#undo-what-an-agent-did) and History work as before, for a project that is open in Kinetic.
 - The app still asks before it edits files outside the chat's folder itself.
 
@@ -138,6 +138,8 @@ In Kinetic open **Settings > Agents**. Each row has three choices, and a new cho
 | **Blocked** | Kinetic refuses, and tells the agent not to work around it |
 
 **Agent Edits** is about changes to a project, **Agent Exports** about making a video file. **Files Outside the Project** counts as well when such a video is to lie outside the project's folder. The first two start as Allowed, this one as Ask First. An agent can't change these rows through Kinetic.
+
+Kinetic's other settings have a level of their own, which you can't change: an agent may change some, must ask for others, and can't change the rest. The [list of settings](../generated/settings.md) shows which. A setting kept in the project needs Agent Edits as well.
 
 There is no row for reading: an agent can read everything in the folders you named.
 

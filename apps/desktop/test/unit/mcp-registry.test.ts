@@ -38,6 +38,8 @@ const all = (change: Partial<Record<keyof Tool, unknown>>) =>
 const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
   all(change)
     .replace(/^.*example is not an input.*\n?/m, "")
+    // beside the real one, which is registered
+    .replace(/^.*its name is the same as "set_setting".*\n?/m, "")
     .trimEnd();
 const input = (shape: z.ZodRawShape) => problems({ input: z.strictObject(shape) });
 const output = (shape: z.ZodRawShape) => problems({ output: z.strictObject(shape) });
