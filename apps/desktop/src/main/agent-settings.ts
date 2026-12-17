@@ -570,6 +570,7 @@ async function write(
   const { def, store, was, asks } = r;
   // the yes was about the value there was: another one, stored while the write waited, stays
   const keeps = (found: Values) => {
+    o.signal?.throwIfAborted();
     const { bad, ...now } = valueIn(def, found);
     if (bad) return storedUnusable(def);
     return o.approval && asks && !isDeepStrictEqual(now, was) ? asks : null;

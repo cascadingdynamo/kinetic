@@ -606,11 +606,8 @@ describe("set_setting", () => {
     expect(readFileSync(file, "utf8")).toBe(bad);
   });
 
-  it("asks again about what the holder of the lock stored while an approved write waited", async () => {
-    store({ [PRESETS]: presets(2) });
-    const input = { setting_id: PRESETS, value: presets(3) };
-    const asked = await set(input);
-    expect(question(asked)).toContain("from 2 presets to 3 presets");
+  /** Resolves once an approval is used: right before its write waits for the lock. */
+  const approvalUsed = (): Promise<void> => {
     const used = Promise.withResolvers<void>();
     const read = server.approvals.read.bind(server.approvals);
     vi.spyOn(server.approvals, "read").mockImplementation((...given) => {
@@ -623,15 +620,40 @@ describe("set_setting", () => {
         };
       return approval;
     });
+    return used.promise;
+  };
+
+  it("asks again about what the holder of the lock stored while an approved write waited", async () => {
+    store({ [PRESETS]: presets(2) });
+    const input = { setting_id: PRESETS, value: presets(3) };
+    const asked = await set(input);
+    expect(question(asked)).toContain("from 2 presets to 3 presets");
+    const used = approvalUsed();
     const { answer } = await withWriteLock(join(root, "profile"), async () => {
       const answer = set(input, { asked });
-      await used.promise;
+      await used;
       store({ [PRESETS]: [...presets(2), preset("Newer")] });
       return { answer };
     });
     expect(question(await answer)).toContain("from 3 presets to 3 presets");
     expect(question(await answer)).toContain("This removes 1 and adds 1.");
     expect(stored().values[PRESETS]).toContainEqual(preset("Newer"));
+  });
+
+  it("stops an approved write to the app's settings that waits for the lock", async () => {
+    store({ [PRESETS]: presets(2) });
+    const input = { setting_id: PRESETS, value: presets(3) };
+    const asked = await set(input);
+    const stop = new AbortController();
+    const used = approvalUsed();
+    const { answer } = await withWriteLock(join(root, "profile"), async () => {
+      const answer = set(input, { asked, signal: stop.signal });
+      await used;
+      stop.abort();
+      return { answer };
+    });
+    expect(code(await answer)).toBe("call.stopped");
+    expect(stored().values[PRESETS]).toEqual(presets(2));
   });
 
   it("stops a write that waits for the lock once its call is stopped", async () => {
