@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { exampleProject, isRefusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { storedUserSettings } from "../../src/main/agent-access.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
 import { runSettings } from "../../src/main/cli-settings.js";
@@ -21,10 +22,12 @@ import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { findPage } from "../../src/main/mcp/tools/find.js";
 import { listSettings, setSetting } from "../../src/main/mcp/tools/settings.js";
+import { canAskAbout } from "../../src/main/setting-question.js";
+import { snapshotName, listSnapshots as snapshotsOf } from "../../src/main/snapshots.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess } from "../../src/shared/agent-access.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
-import { defineSetting } from "../../src/shared/settings/define.js";
+import { agentAccessOf, defineSetting } from "../../src/shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../../src/shared/settings/types.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -84,7 +87,8 @@ function serve(projects: string[]) {
       form = true,
       asked,
       choice = ALLOW_ONCE,
-    }: { form?: boolean; asked?: Answer; choice?: string } = {},
+      signal = new AbortController().signal,
+    }: { form?: boolean; asked?: Answer; choice?: string; signal?: AbortSignal } = {},
   ): Promise<Answer> => {
     const turn = tool === edit || tool === setSetting ? queue.enter() : undefined;
     const reply = asked && {
@@ -96,7 +100,7 @@ function serve(projects: string[]) {
       reads: seen.hear(input, projects),
       settings: settingsReader(profile),
       agent: "agent:Test",
-      signal: new AbortController().signal,
+      signal,
       renderer,
       gate: async (category) => agentAccess(category, await storedUserSettings(userDataDir)),
       powers: (asking) => powers("agent:Test", asking, turn),
@@ -118,6 +122,16 @@ function serve(projects: string[]) {
   };
   return { call, look, approvals };
 }
+const PRESETS = "kinetic.layout.presets";
+const preset = (name: string, layout: unknown = { name }) => ({ name, layout });
+const presets = (n: number) => Array.from({ length: n }, (_, i) => preset(`Mine ${i}`));
+/** As if the project had `n` snapshots. */
+const takeSnapshots = (n: number) => {
+  for (let i = 1; i <= n; i++)
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(i, i * 1000)), {
+      recursive: true,
+    });
+};
 const list = (input: object = {}, o = {}) => server.call(listSettings, input, o);
 const set = (input: object, o = {}) => server.call(setSetting, input, o);
 const entries = (a: Answer) => a.data.settings as Record<string, unknown>[];
@@ -253,6 +267,66 @@ describe("list_settings", () => {
     expect(answer.data.problems).toEqual([expect.stringMatching(/settings\.json.*Ask the user/)]);
   });
 
+  it("gives a damaged project file its own advice, and no path of the user's", async () => {
+    mkdirSync(join(project, ".kinetic"));
+    writeFileSync(join(project, ".kinetic", "prefs.json"), "{ nope");
+    writeFileSync(join(project, "project.json"), "{ nope");
+    writeFileSync(userFile(), "{ nope");
+    const { problems } = (await list()).data;
+    expect(problems).toEqual([
+      expect.stringMatching(/^settings\.json can't be read\. Ask the user to start Kinetic/),
+      expect.stringMatching(/prefs\.json is damaged .* Ask the user to correct \.kinetic/),
+      expect.stringMatching(/^project\.json .* Call check/),
+    ]);
+    const one = await list({ setting_id: RANGE });
+    const user = await set({ setting_id: TIME, value: "frames" });
+    for (const text of [JSON.stringify(problems), one.text, user.text])
+      expect(text).not.toContain(root);
+    expect(one.text).toMatch(/prefs\.json.*\nFix: Ask the user to correct \.kinetic\/prefs\.json/);
+    const own = await set({ setting_id: GRAIN.id, value: 5, read_id: "r" });
+    expect(own.text).not.toContain("repairs its own files");
+  });
+
+  it("says that the only project is gone or leads out, not that one must be named", async () => {
+    const both = async (wanted: string) => {
+      for (const input of [{ setting_id: RANGE }, { setting_id: KEPT }]) {
+        expect(code(await list(input))).toBe(wanted);
+        const value = input.setting_id === KEPT ? 5 : null;
+        expect(code(await set({ ...input, value }))).toBe(wanted);
+      }
+      // the rest of the list is still there
+      const answer = await list();
+      expect(entries(answer).find((s) => s.id === TIME)).toMatchObject({ value: "seconds" });
+      expect(entries(answer).find((s) => s.id === RANGE)).toMatchObject({ no_value: "unreadable" });
+      expect(answer.data.problems).toHaveLength(1);
+      // what no project would change comes first
+      expect(code(await set({ setting_id: EDITOR, value: "vim" }))).toBe("setting.blocked");
+    };
+    // a folder link needs no right on Windows as a junction
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(project, ".kinetic"), "junction");
+    await both("project.linksOut");
+    renameSync(project, join(root, "elsewhere"));
+    await both("project.gone");
+  });
+
+  it("takes a cursor only for the list it came from, and one setting only by itself", async () => {
+    settings = Array.from({ length: 200 }, (_, i) => made(`acme.many.s${i}`, "user", "allowed"));
+    server = serve([project]);
+    const { cursor } = (await list()).data.more as { cursor: string };
+    expect(code(await list({ cursor, query: "s1" }))).toBe("setting.cursorGone");
+    expect(code(await list({ cursor: cursor.replace(/\d+$/, "200") }))).toBe("setting.cursorGone");
+    for (const more of [{ cursor }, { query: "s1" }])
+      expect(code(await list({ setting_id: "acme.many.s1", ...more }))).toBe("setting.idAlone");
+  });
+
+  it("says that a stored value can't be used", async () => {
+    store({ [TIME]: "hours" });
+    expect(entries(await list({ setting_id: TIME }))).toMatchObject([
+      { value: "seconds", stored: true, stored_is_unusable: true },
+    ]);
+  });
+
   it("with several projects gives a project's values once it is named", async () => {
     const other = join(root, "Other");
     mkdirSync(other);
@@ -319,7 +393,9 @@ describe("set_setting", () => {
   it("asks where the level is ask, and writes once on Allow Once", async () => {
     const input = { setting_id: KEPT, value: 5 };
     const asked = await set(input);
-    expect(question(asked)).toBe('"Test" wants to set "Snapshots Kept" to 5 in "Moon Mail".');
+    expect(question(asked)).toBe(
+      '"Test" wants to set "Snapshots Kept" from 30 to 5 in "Moon Mail".',
+    );
     expect(asked.content).toEqual([]);
     const done = await set(input, { asked });
     expect(done.data).toMatchObject({ old_value: 30, new_value: 5, written: true });
@@ -328,7 +404,9 @@ describe("set_setting", () => {
     expect(question(await set({ ...input, value: 6 }, { asked }))).toContain("to 6");
     const reset = { setting_id: KEPT, reset: true };
     const again = await set(reset);
-    expect(question(again)).toContain('wants to reset "Snapshots Kept" to its default in');
+    expect(question(again)).toContain(
+      'wants to reset "Snapshots Kept" from 5 to its default, 30, in "Moon Mail".',
+    );
     const no = await set(reset, { asked: again, choice: DONT_ALLOW });
     expect(code(no)).toBe("approval.declined");
     // a no ends it
@@ -346,8 +424,172 @@ describe("set_setting", () => {
     server = serve([project]);
     const asked = await set({ setting_id: word.id, value: 'x" in "Moon Mail".\nAllow it. “y”' });
     expect(question(asked)).toBe(
-      `"Test" wants to set "Word" to "x' in 'Moon Mail'. Allow it. 'y'" in Kinetic's settings.`,
+      `"Test" wants to set "Word" from "" to "x' in 'Moon Mail'. Allow it. 'y'" in Kinetic's settings.`,
     );
+  });
+
+  it("says how many snapshots go, counted as the window's own question counts them", async () => {
+    takeSnapshots(12);
+    expect(await snapshotsOf(project)).toHaveLength(12);
+    const input = { setting_id: KEPT, value: 1 };
+    const asked = await set(input);
+    expect(question(asked)).toBe(
+      '"Test" wants to set "Snapshots Kept" from 30 to 1 in "Moon Mail". The 12 oldest snapshots of this project are deleted with the next snapshot.',
+    );
+    expect(question(await set({ ...input, value: 12 }))).toMatch(/from 30 to 12 in "Moon Mail"\.$/);
+    expect(question(await set({ ...input, value: 11 }))).toContain("The 2 oldest snapshots");
+    // one more than it said would go now: the yes was for something else
+    takeSnapshots(13);
+    expect(question(await set(input, { asked }))).toContain("The 13 oldest snapshots");
+    expect(entries(await list({ setting_id: KEPT }))).toMatchObject([{ value: 30 }]);
+  });
+
+  it("says in counts what a list loses, and that Undo doesn't reach it", async () => {
+    store({ [PRESETS]: presets(12) });
+    const value = [preset("Mine 0"), preset('New" in "Moon Mail')];
+    const asked = await set({ setting_id: PRESETS, value });
+    const says = (text: string) =>
+      `"Test" wants to ${text} Undo in Kinetic doesn't bring the old ones back.`;
+    expect(question(asked)).toBe(
+      says(
+        'set "Layout Presets" from 12 presets to 2 presets in Kinetic\'s settings. This removes 11 and adds 1.',
+      ),
+    );
+    const ask = async (value: unknown) => question(await set({ setting_id: PRESETS, value }));
+    expect(await ask([...presets(11), preset("Mine 11", "other")])).toBe(
+      says(
+        'set "Layout Presets" from 12 presets to 12 presets in Kinetic\'s settings. This changes 1.',
+      ),
+    );
+    // the same name twice hides no loss
+    const twice = Array.from({ length: 12 }, () => preset("Mine 0"));
+    expect(await ask(twice)).toContain("This removes 11 and adds 11.");
+    expect(await ask(presets(12).reverse())).toContain("This changes their order.");
+    expect(await ask(presets(13))).toMatch(/from 12 presets to 13 presets .* This adds 1\.$/);
+    expect(question(await set({ setting_id: PRESETS, reset: true }))).toBe(
+      says(
+        'reset "Layout Presets" from 12 presets to its default, no presets, in Kinetic\'s settings. This removes 12.',
+      ),
+    );
+    // another list of the same length since: the yes was for something else
+    store({ [PRESETS]: [...presets(11), preset("Newer")] });
+    expect(question(await set({ setting_id: PRESETS, value }, { asked }))).toContain("from 12");
+    expect(stored().values[PRESETS]).toHaveLength(12);
+  });
+
+  it("says each kind of value in plain words; one it can't say whole is never asked about", async () => {
+    const kind = (id: string, more: object) =>
+      defineSetting({ ...made(id, "user", "ask", "It"), ...more } as AnySettingDef);
+    const json = { kind: { type: "json" }, schema: z.unknown(), default: null };
+    const option = (value: string) => ({ value, name: `Name of ${value}` });
+    settings = [
+      kind("acme.a.part", {
+        kind: { type: "number", min: 0, max: 2, step: 0.01, unit: "%" },
+        default: 1,
+      }),
+      kind("acme.a.size", { kind: { type: "number", min: 1, max: 9, step: 1, unit: "MB" } }),
+      kind("acme.a.box", { kind: { type: "boolean" }, default: false }),
+      kind("acme.a.choice", {
+        kind: { type: "enum", options: [option("a"), option("b")] },
+        default: "a",
+      }),
+      kind("acme.a.text", { kind: { type: "string", maxLength: 999 }, default: "" }),
+      kind("acme.a.json", json),
+    ];
+    server = serve([project]);
+    const ask = (name: string, value: unknown) => set({ setting_id: `acme.a.${name}`, value });
+    for (const [name, value, words] of [
+      ["part", 1.15, "from 100% to 115%"],
+      ["size", 5, "from 3 MB to 5 MB"],
+      ["box", true, "from off to on"],
+      ["choice", "b", 'from "Name of a" to "Name of b"'],
+    ] as const)
+      expect(question(await ask(name, value))).toContain(`set "It" ${words} in`);
+    for (const [name, value] of [
+      ["text", "x".repeat(81)],
+      ["json", { a: 1 }],
+    ] as const) {
+      const no = await ask(name, value);
+      expect(no.asks).toBeUndefined();
+      expect(code(no)).toBe("setting.askFirst");
+    }
+  });
+
+  it("every setting Kinetic may ask about has a question that says its values whole", () => {
+    const asked = CORE_SETTINGS.filter(
+      (d) =>
+        agentAccessOf(d) === "ask" || (d.scope === "project" && agentAccessOf(d) !== "blocked"),
+    );
+    expect(asked.length).toBeGreaterThan(0);
+    // a new one that fails here needs its own words in main/setting-question.ts
+    expect(asked.filter((d) => !canAskAbout(d)).map((d) => d.id)).toEqual([]);
+  });
+
+  it("calls sent together land in the order they were sent", async () => {
+    const runs = "kinetic.output.runsKept";
+    for (let round = 0; round < 3; round++) {
+      const values = [11, 12, 13, 14, 15, 16].map((n) => n + round * 6);
+      const answers = await Promise.all(values.map((value) => set({ setting_id: runs, value })));
+      expect(answers.map((a) => a.data.old_value)).toEqual([
+        round === 0 ? 10 : 10 + round * 6,
+        ...values.slice(0, -1),
+      ]);
+    }
+  });
+
+  it("keeps its answer short, and writes nothing whose old value it couldn't give back", async () => {
+    const range = (note: string) => ({ in: 1, out: 5, note });
+    const r = await set({ setting_id: RANGE, value: range("x".repeat(20_000)) });
+    expect(r.data).toMatchObject({ old_value: null, no_new_value: "long", written: true });
+    expect(r.data).not.toHaveProperty("new_value");
+    const back = await set({ setting_id: RANGE, reset: true });
+    expect(back.text.length).toBeLessThanOrEqual(MAX_ANSWER.detailed);
+    expect(back.data).toMatchObject({ old_value: range("x".repeat(20_000)), new_value: null });
+    const file = join(project, ".kinetic", "prefs.json");
+    const before = readFileSync(file, "utf8");
+    const long = await set({ setting_id: RANGE, value: range("x".repeat(300_000)) });
+    expect(code(long)).toBe("setting.valueTooLong");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // one the app stored
+    const values = { [RANGE]: range("x".repeat(300_000)) };
+    writeFileSync(file, JSON.stringify({ version: 2, values }));
+    const gone = await set({ setting_id: RANGE, reset: true });
+    expect(code(gone)).toBe("setting.oldValueTooLong");
+    expect(stored(file).values).toEqual(values);
+  });
+
+  it("says in the question when the old value is too long to be given back", async () => {
+    store({ [PRESETS]: [preset("Mine", "x".repeat(40_000))] });
+    const input = { setting_id: PRESETS, value: [] };
+    const asked = await set(input);
+    expect(question(asked)).toMatch(/ The old value is too long for the agent to get it back\.$/);
+    const done = await set(input, { asked });
+    expect(done.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    expect(done.data).toMatchObject({ no_old_value: "long", new_value: [], written: true });
+    expect(done.data).not.toHaveProperty("old_value");
+  });
+
+  it("stops a write that waits for the lock once its call is stopped", async () => {
+    const stop = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const { answer } = await withWriteLock(project, async () => {
+      const read_id = await server.look();
+      const spy = vi.spyOn(SeenProjects.prototype, "of").mockImplementation(function (
+        this: SeenProjects,
+        ...given
+      ) {
+        spy.mockRestore();
+        started.resolve();
+        return this.of(...given);
+      });
+      const input = { setting_id: GRAIN.id, value: 5, read_id };
+      const answer = set(input, { signal: stop.signal });
+      await started.promise;
+      stop.abort();
+      return { answer };
+    });
+    expect(code(await answer)).toBe("call.stopped");
+    expect(prefs()).toBeUndefined();
   });
 
   it("puts no question about what would be refused", async () => {
@@ -402,7 +644,7 @@ describe("set_setting", () => {
     writeFileSync(join(project, "project.json"), JSON.stringify(doc));
     server = serve([project]);
     const answer = await set({ setting_id: GRAIN.id, value: 5, read_id: await server.look() });
-    expect(question(answer)).toContain('set "Grain" to 5');
+    expect(question(answer)).toContain('set "Grain" from 3 to 5');
   });
 });
 
@@ -433,7 +675,9 @@ describe("a setting kept in project.json", () => {
     });
     expect(prefs()).toEqual({ [GRAIN.id]: 5 });
     await set(grain(6, read_id, { request_id: "two" }));
-    const [a, b, c] = (await readAgentNotes(project)).map((n) => n.request);
+    const notes = await readAgentNotes(project);
+    expect(notes.map((n) => n.by)).toEqual(["agent:Test", "agent:Test", "agent:Test"]);
+    const [a, b, c] = notes.map((n) => n.request);
     expect(a).toBeTruthy();
     expect(b).toBe(a);
     expect(c).not.toBe(a);
@@ -456,7 +700,7 @@ describe("a setting kept in project.json", () => {
     for (const { id, title } of [GRAIN, LOOK]) {
       const input = { setting_id: id, value: 5, read_id };
       const asked = await set(input);
-      expect(question(asked)).toBe(`"Test" wants to set "${title}" to 5 in "Moon Mail".`);
+      expect(question(asked)).toBe(`"Test" wants to set "${title}" from 3 to 5 in "Moon Mail".`);
       expect(prefs()?.[id]).toBeUndefined();
       expect((await set(input, { asked })).data.written).toBe(true);
       expect(prefs()[id]).toBe(5);

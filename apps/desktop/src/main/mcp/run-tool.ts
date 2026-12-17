@@ -11,8 +11,9 @@ import {
   AGENT_ACCESS_CATEGORIES,
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
-import { type Approvals, type Question, quote, type Reply, refusedAnswer } from "./approval.js";
+import { type Approvals, type Question, type Reply, refusedAnswer } from "./approval.js";
 import { MAX_REFUSAL } from "./budgets.js";
+import { quote } from "./quote.js";
 import {
   type Action,
   type Asked,
@@ -79,6 +80,9 @@ const FIXES: Readonly<Record<string, string>> = {
   "setting.busy": "Nothing was written. Try again in a minute.",
   "setting.fileNotReady": "Ask the user to start Kinetic once. Then try again.",
   "setting.fileUnusable": REPAIR,
+  "setting.prefsUnusable":
+    "Ask the user to correct .kinetic/prefs.json in the project, or to move it aside to start from the defaults. Then try again.",
+  "setting.projectUnusable": SEE_PROBLEMS,
   "setting.writeFailed": "Tell the user what the system reported. Then try again.",
   "project.write.noProject": "Ask the user: this server's project folder must hold project.json.",
   "project.write.unreadable": SEE_PROBLEMS,

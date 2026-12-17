@@ -10,16 +10,10 @@ import { fileURLToPath } from "node:url";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import {
-  ALLOW_ONCE,
-  Approvals,
-  DONT_ALLOW,
-  quote,
-  quotePath,
-  type Reply,
-} from "../../src/main/mcp/approval.js";
+import { ALLOW_ONCE, Approvals, DONT_ALLOW, type Reply } from "../../src/main/mcp/approval.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
+import { quote, quotePath } from "../../src/main/mcp/quote.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type Asked, defineTool, type Tool } from "../../src/main/mcp/tool.js";

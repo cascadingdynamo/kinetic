@@ -169,7 +169,9 @@ describe("a newer client", () => {
       ...ASKS,
       inputRequests: {
         approval: {
-          params: { message: '"test client" wants to set "Snapshots Kept" to 5 in "my project".' },
+          params: {
+            message: '"test client" wants to set "Snapshots Kept" from 30 to 5 in "my project".',
+          },
         },
       },
     });

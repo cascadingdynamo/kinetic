@@ -43,6 +43,8 @@ describe("kinetic mcp", () => {
       "export",
       "find",
       "learn",
+      "list_settings",
+      "set_setting",
       "windows",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({

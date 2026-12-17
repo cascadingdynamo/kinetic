@@ -6,7 +6,7 @@
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, MAX_OLD_VALUE } from "../budgets.js";
 import { cut } from "../items.js";
 import { fixFor } from "../run-tool.js";
 import { defineTool, SET_SETTING, type SettingsReader } from "../tool.js";
@@ -128,15 +128,22 @@ export const listSettings = defineTool({
     const found = await project(given.project);
     if (isRefusal(found) && given.project !== undefined) return found;
     const dir = typeof found === "string" ? found : undefined;
+    const wrong = isRefusal(found) && found.code !== "project.needed" ? found : null;
     if (given.setting_id !== undefined) {
       const r = await settings.get(given.setting_id, dir);
-      return r.ok ? { settings: [whole(r.setting)] } : r.refusal;
+      if (r.ok) return { settings: [whole(r.setting)] };
+      return (r.refusal.code === "setting.needsProject" && wrong) || r.refusal;
     }
     const { settings: all, unreadable } = await settings.list(dir);
     const words = (query ?? "").toLowerCase().split(/\s+/);
     const list = all
       .filter((s) => words.every((w) => `${s.id} ${s.title}`.toLowerCase().includes(w)))
-      .map((s) => shown(s, MAX_LISTED_VALUE));
+      .map((s) =>
+        shown(
+          wrong && s.noValue === "needsProject" ? { ...s, noValue: "unreadable" } : s,
+          MAX_LISTED_VALUE,
+        ),
+      );
     // the cursor says where to go on, and in which list
     const id = revisionOf(Buffer.from(JSON.stringify(list.map((s) => s.id))));
     const [, of, from] = /^cur_([0-9a-f]{16})_(\d{1,9})$/.exec(cursor ?? "") ?? [];
@@ -148,8 +155,11 @@ export const listSettings = defineTool({
         field: "cursor",
         fix: "Call list_settings again without `cursor`, then go on from the cursor it gives.",
       };
-    const problems = unreadable.map((r) =>
-      cut(`${r.message} ${fixFor(r.code, { input: listInput }) ?? ""}`.trim(), 700),
+    const problems = [...unreadable, ...(wrong ? [wrong] : [])].map((r) =>
+      cut(
+        `${r.message} ${fixFor(r.code, { input: listInput }) ?? ("fix" in r ? r.fix : "")}`.trim(),
+        700,
+      ),
     );
     const head = problems.length > 0 ? { problems } : {};
     let used = sizeOf(head) + MORE;
@@ -204,9 +214,11 @@ const setInput = z.strictObject({
 
 const setOutput = z.strictObject({
   setting: z.strictObject({ id: z.string(), name: z.string() }),
-  old_value: z.unknown(),
+  old_value: z.unknown().optional(),
+  no_old_value: z.literal("long").optional(),
   old_was_default: z.boolean(),
-  new_value: z.unknown(),
+  new_value: z.unknown().optional(),
+  no_new_value: z.literal("long").optional(),
   written: z.boolean(),
   restart: z.boolean(),
   note: z.string().optional(),
@@ -225,7 +237,7 @@ export const setSetting = defineTool({
     '- Read it first with list_settings: {"setting_id":"kinetic.editing.timeFormat"} says what it does and which values it takes.',
     "- Give `value`, or `reset: true`.",
     "- Where `access` is `ask`, Kinetic asks first, and refuses when your app can't show its question. Where it is `blocked`, this tool changes nothing.",
-    "- The answer has `old_value`: tell the user what it was. Undo in Kinetic doesn't bring it back, except for a setting with the scope `project`. To put it back, set it again, or reset it when `old_was_default` is true.",
+    "- The answer has `old_value`: tell the user what it was. Undo in Kinetic doesn't bring it back, except for a setting with the scope `project`. To put it back, set it again, or reset it when `old_was_default` is true. `no_old_value` and `no_new_value` say `long` where one was too long to give.",
     "- `restart` is true when the change waits until Kinetic is started again. `note` says when it shows.",
   ].join("\n"),
   input: setInput,
@@ -250,9 +262,13 @@ export const setSetting = defineTool({
     if (isRefusal(r)) return r;
     return {
       setting: { id: r.setting.id, name: r.setting.title },
-      old_value: r.before.value,
+      ...(sizeOf(r.before.value) > MAX_OLD_VALUE
+        ? { no_old_value: "long" as const }
+        : { old_value: r.before.value }),
       old_was_default: !r.before.stored,
-      new_value: r.setting.value,
+      ...(sizeOf(r.setting.value) > MAX_LISTED_VALUE
+        ? { no_new_value: "long" as const }
+        : { new_value: r.setting.value }),
       written: r.written,
       restart: r.restart,
       ...(r.note ? { note: r.note } : {}),

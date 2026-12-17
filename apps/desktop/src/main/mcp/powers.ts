@@ -22,10 +22,12 @@ import { loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { revisionOf } from "../revision-of.js";
-import { quote, quotePath } from "./approval.js";
+import { questionAbout } from "../setting-question.js";
+import { MAX_OLD_VALUE } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import { isObj, type Obj } from "./items.js";
 import { confine, resolveProject } from "./projects.js";
+import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers, SettingsReader } from "./tool.js";
 
@@ -39,13 +41,18 @@ export const settingsReader = (profile: Profile): SettingsReader => {
   return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
 };
 
-/** A setting's value as Kinetic's sentence may hold it. */
-const valueText = (value: unknown): string =>
-  typeof value === "string"
-    ? quote(value)
-    : typeof value === "object" && value !== null
-      ? quote(JSON.stringify(value))
-      : String(value);
+const isLong = (value: unknown) => JSON.stringify(value).length > MAX_OLD_VALUE;
+const VALUE_TOO_LONG = {
+  code: "setting.valueTooLong",
+  message: `The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
+  field: "value",
+  fix: "Nothing was changed. Give a shorter value.",
+};
+const oldValueTooLong = (id: string) => ({
+  code: "setting.oldValueTooLong",
+  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change "${id}".`,
+  fix: "Nothing was changed. Ask the user to change it in Kinetic.",
+});
 
 const OUTDATED: Refusal & { fix: string } = {
   code: "approval.outdated",
@@ -199,10 +206,16 @@ export function powersOf(
       const scope = profile.settings.find((d) => d.id === id)?.scope;
       const inProject = scope === "project" || scope === "project-local";
       const edits = scope === "project";
-      if (edits) await turn?.wait(signal);
+      await turn?.wait(signal);
       const project = inProject ? await resolveProject(projects, given) : undefined;
       // none named: what the setting's own level says comes first
       if (typeof project === "object" && given !== undefined) return project;
+      const told = (r: Refusal) =>
+        r.code === "setting.needsProject" &&
+        typeof project === "object" &&
+        project.code !== "project.needed"
+          ? project
+          : r;
       const options: AgentSettingsOptions = {
         ...profile,
         agent: agentOf(agent) as string,
@@ -224,21 +237,35 @@ export function powersOf(
       ): Promise<SettingWritten | { ok: false; refusal: Refusal }> => {
         const check = await checkSetting(id, change, o);
         if (!check.ok) return check;
-        const { asks } = check;
-        if (!asks || o.approval) {
-          const r = await (change ? setSetting(id, change.value, o) : resetSetting(id, o));
+        const { asks, def, was } = check;
+        if (change && isLong(change.value)) return { ok: false, refusal: VALUE_TOO_LONG };
+        // the answer is the only way back, but for a default and for what Undo reaches
+        const lost = was.stored && !edits && isLong(was.value);
+        if (lost && !asks) return { ok: false, refusal: oldValueTooLong(id) };
+        const write = (more: Pick<AgentSettingsOptions, "says">) =>
+          change
+            ? setSetting(id, change.value, { ...o, ...more })
+            : resetSetting(id, { ...o, ...more });
+        if (!asks) return write({});
+        const says = await questionAbout({
+          def,
+          was: was.value,
+          change,
+          lost,
+          ...(typeof project === "string" ? { project } : {}),
+        });
+        if (says === null) return { ok: false, refusal: asks.refusal };
+        if (o.approval) {
+          const r = await write({ says });
           // an approval of something else, or a late or used one: asked again
-          if (r.ok || r.refusal.code !== asks?.refusal.code) return r;
+          if (r.ok || r.refusal.code !== asks.refusal.code) return r;
         }
-        const where =
-          inProject && o.projectDir ? quote(basename(o.projectDir)) : "Kinetic's settings";
-        const what = change ? `set ${quote(asks.title)} to ${valueText(change.value)}` : "";
-        const wants = `${what || `reset ${quote(asks.title)} to its default`} in ${where}`;
-        return { ok: false, refusal: own?.question({ wants, exact: asks.exact }) ?? asks.refusal };
+        const question = { wants: says, exact: { ...asks.exact, says } };
+        return { ok: false, refusal: own?.question(question) ?? asks.refusal };
       };
       if (!edits || typeof project !== "string") {
         const r = await run(options);
-        return r.ok ? r : r.refusal;
+        return r.ok ? r : told(r.refusal);
       }
       // what would be refused whatever the agent has seen, before it is sent to look
       const first = await checkSetting(id, change, options);

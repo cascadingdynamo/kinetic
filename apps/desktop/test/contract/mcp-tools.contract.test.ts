@@ -12,7 +12,7 @@ import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
-import { MAX_ANSWER, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
+import { MAX_ANSWER, MAX_OLD_VALUE, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
@@ -21,6 +21,9 @@ import type { Tool } from "../../src/main/mcp/tool.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+
+/** Valid, as a play range keeps what it doesn't know, and too long to give back. */
+const LONG_RANGE = { in: 0, out: 9, note: "x".repeat(MAX_OLD_VALUE) };
 
 /** Every refusal a tool has of its own, by a call that gets it on the 500 clips. */
 const REFUSALS: Record<string, Record<string, object>> = {
@@ -48,6 +51,11 @@ const REFUSALS: Record<string, Record<string, object>> = {
   },
   set_setting: {
     "setting.valueOrReset": { setting_id: "kinetic.editing.timeFormat" },
+    "setting.valueTooLong": {
+      setting_id: "kinetic.preview.playRange",
+      value: LONG_RANGE,
+    },
+    "setting.oldValueTooLong": { setting_id: "kinetic.preview.playRange", reset: true },
   },
   // its refusals are the operations' and the server's: mcp-edit.test.ts
   edit: {},
@@ -69,6 +77,11 @@ beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
   mkdirSync(join(base, "techniques", "empty"), { recursive: true });
+  mkdirSync(join(base, ".kinetic"), { recursive: true });
+  writeFileSync(
+    join(base, ".kinetic", "prefs.json"),
+    JSON.stringify({ version: 2, values: { "kinetic.preview.playRange": LONG_RANGE } }),
+  );
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 

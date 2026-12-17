@@ -265,6 +265,22 @@ describe("one approval (an Allow Once over MCP)", () => {
     expect(await setSetting(KEPT, 5, { ...o, approval })).toMatchObject({ written: true });
   });
 
+  it("covers one setting of two alike, the value it was asked about, and the words asked", async () => {
+    const [one, two] = ["Output", "System"].map((x) => `kinetic.output.reportInclude${x}`) as [
+      string,
+      string,
+    ];
+    const refused = async (id: string, value: unknown, more: object) =>
+      expect(refusal(await setSetting(id, value, { ...o, ...more })).code).toBe("setting.askFirst");
+    const approval = await yesTo(one, { value: true });
+    await refused(two, true, { approval });
+    await refused(one, true, { approval, says: "something else" });
+    expect(await setSetting(one, true, { ...o, approval })).toMatchObject({ written: true });
+    const late = await yesTo(one, { value: false });
+    store(keyed({}));
+    await refused(one, false, { approval: late });
+  });
+
   it.each([
     ["blocked", "agentAccess.blocked"],
     ["nonsense", "agentAccess.unreadable"],
@@ -383,10 +399,10 @@ describe("one approval (an Allow Once over MCP)", () => {
     rmSync(appFile("settings.json.pending"));
     store(keyed({}));
     writeFileSync(join(o.projectDir, "project.json"), "{ nope");
-    expect(await code(ASK.id, { value: 5 })).toBe("setting.fileUnusable");
-    expect(await checkSetting(UI_SCALE, { value: 1.5 }, { ...o, userDataDir: root })).toEqual({
-      ok: true,
-    });
+    expect(await code(ASK.id, { value: 5 })).toBe("setting.projectUnusable");
+    const free = await checkSetting(UI_SCALE, { value: 1.5 }, { ...o, userDataDir: root });
+    expect(free).toMatchObject({ ok: true, was: { value: 1, stored: false } });
+    expect(free).not.toHaveProperty("asks");
   });
 
   it("an edit of project.json that its write would refuse is refused before it is asked", async () => {
@@ -617,7 +633,7 @@ describe("files the app has yet to look after are never written", () => {
     const prefs = join(o.projectDir, ".kinetic", "prefs.json");
     mkdirSync(join(o.projectDir, ".kinetic"));
     writeFileSync(prefs, "{ nope");
-    expect(refusal(await setSetting(RANGE, null, o)).code).toBe("setting.fileUnusable");
+    expect(refusal(await setSetting(RANGE, null, o)).code).toBe("setting.prefsUnusable");
     expect(readFileSync(prefs, "utf8")).toBe("{ nope");
   });
 });

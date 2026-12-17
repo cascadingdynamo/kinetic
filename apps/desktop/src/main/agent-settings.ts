@@ -57,6 +57,8 @@ export interface AgentSettingsOptions {
   /** One Allow Once: makes Ask First a yes for the one change it was about, once. It opens nothing
       that is Blocked. */
   approval?: Approval;
+  /** The question the approval answers: the yes is for these words, and what they say of now. */
+  says?: string;
   /** For a project setting, as `applyCalls` takes them: the request the write belongs to in
       History, and the check that it replaces nothing the agent hasn't seen. */
   request?: string;
@@ -216,7 +218,7 @@ async function openAppFile(
   if (read !== "ok" && read !== "missing")
     return refuse({
       code: "setting.fileUnusable",
-      message: `${name} in ${dir} can't be read.`,
+      message: `${name} can't be read.`,
       fix: "Start Kinetic: it repairs the file from its backup. Then try again.",
     });
   return {
@@ -241,7 +243,7 @@ async function projectText(dir: string, io: FileIo): Promise<{ text: string } | 
   } catch (e) {
     return refuse({
       code: "setting.notAProject",
-      message: `${dir} has no project.json that can be read (${reasonOf(e)}).`,
+      message: `The project folder has no project.json that can be read (${reasonOf(e)}).`,
       field: "project",
       fix: "Give the project folder: the one that holds project.json.",
     });
@@ -252,8 +254,8 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
   const { prefs, notice } = await ProjectLocalPrefs.load(dir, o.io);
   if (notice)
     return refuse({
-      code: "setting.fileUnusable",
-      message: `.kinetic/prefs.json in ${dir} is damaged or can't be read.`,
+      code: "setting.prefsUnusable",
+      message: "The project's .kinetic/prefs.json is damaged or can't be read.",
       fix: "Fix the file, or move it aside to start from the defaults, then try again.",
     });
   return {
@@ -280,8 +282,8 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
   const values = valuesIn(text);
   if (values === undefined)
     return refuse({
-      code: "setting.fileUnusable",
-      message: `project.json in ${dir} can't be read as a project.`,
+      code: "setting.projectUnusable",
+      message: "project.json can't be read as a project.",
       fix: `Run \`kinetic validate ${dir}\` to see what is wrong, fix it, then try again.`,
     });
   const run = async (
@@ -470,11 +472,19 @@ async function levels(
   return own ? { asks: own } : {};
 }
 
-/** What an approval is for: this very change, in this project when it is one's setting. */
-const exactOf = (def: AnySettingDef, change: SettingChange, o: AgentSettingsOptions) => ({
+/** What an approval is for: this very change of the value there is now, in this project when it is
+    one's setting. */
+const exactOf = (
+  def: AnySettingDef,
+  change: SettingChange,
+  { value, stored }: ValueBefore,
+  o: AgentSettingsOptions,
+) => ({
   setting: def.id,
   change,
+  was: { value, stored },
   ...(def.scope === "project" || def.scope === "project-local" ? { project: o.projectDir } : {}),
+  ...(o.says === undefined ? {} : { says: o.says }),
 });
 
 /** The setting `id` and where it is kept, once nothing but a question stands in the way of
@@ -499,7 +509,8 @@ async function ready(
 
 /**
  * Whether `change` may be made, writing nothing: a refusal no yes would lift, or else what has to
- * be asked first (`asks`), if anything. `exact` is what its approval must be for; `refusal` is the
+ * be asked first (`asks`), if anything. `was` is the value there is now. `exact` is what its
+ * approval must be for, with the question as `says` when the write is given one; `refusal` is the
  * answer where nobody can be asked.
  */
 export async function checkSetting(
@@ -507,20 +518,23 @@ export async function checkSetting(
   change: SettingChange,
   o: AgentSettingsOptions,
 ): Promise<
-  | { ok: true; asks?: { refusal: SettingsRefusal; title: string; scope: Scope; exact: unknown } }
+  | {
+      ok: true;
+      def: AnySettingDef;
+      was: ValueBefore;
+      asks?: { refusal: SettingsRefusal; exact: object };
+    }
   | Refused
 > {
   const r = await ready(id, change, o, true);
   if ("refusal" in r) return r;
   const { def, store, asks: refusal } = r;
-  if (!refusal) return { ok: true };
+  const { value, stored } = valueIn(def, store.values);
+  const now = { ok: true, def, was: { value, stored } } as const;
+  if (!refusal) return now;
   const no = await store.refuses?.(id, change?.value);
   if (no) return refuse(no);
-  const { scope } = def;
-  return {
-    ok: true,
-    asks: { refusal, title: english(def.title), scope, exact: exactOf(def, change, o) },
-  };
+  return { ...now, asks: { refusal, exact: exactOf(def, change, now.was, o) } };
 }
 
 async function write(
@@ -531,13 +545,14 @@ async function write(
   const r = await ready(id, change, o, o.approval !== undefined);
   if ("refusal" in r) return r;
   const { def, store } = r;
+  const was = valueIn(def, store.values);
   // the approval has one use, and a write may ask again: for each of its tries
   let approved = false;
   const may = async () => {
     const { no = await o.allowed?.(), asks } = await levels(def, o);
     o.signal?.throwIfAborted();
     if (no || !asks) return no ?? null;
-    approved ||= o.approval?.use(exactOf(def, change, o)) === true;
+    approved ||= o.approval?.use(exactOf(def, change, was, o)) === true;
     return approved ? null : asks;
   };
   const no = await may();

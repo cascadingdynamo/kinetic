@@ -32,6 +32,9 @@ export const PLAY_RANGE_ID = "kinetic.preview.playRange";
 /** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
 export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
+/** The saved layout presets (user). */
+export const LAYOUT_PRESETS_ID = "kinetic.layout.presets";
+
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
@@ -166,7 +169,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: "0.29.0",
   }),
   defineSetting({
-    id: "kinetic.layout.presets",
+    id: LAYOUT_PRESETS_ID,
     section: "layout",
     scope: "user",
     kind: { type: "json" },
