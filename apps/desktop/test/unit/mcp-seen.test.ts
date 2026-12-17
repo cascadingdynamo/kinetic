@@ -608,6 +608,24 @@ describe("after a restart", () => {
       expect(await noteOf({ changed_by_others: true, read_id: id })).toBeUndefined();
     });
 
+    it.each<[string, Call[], string]>([
+      ["a moved clip", [move("b", 70)], "1 value"],
+      ["a moved clip with keys", [move("c", 130)], "1 value"],
+      ["a moved clip with a new text", [move("b", 70), set("b", "x")], "2 values"],
+      ["an added clip", [add("e", 60)], "1 value"],
+      ["a removed clip", [{ type: "removeClip", payload: { clip: "b" } }], "1 value"],
+      [
+        "a clip on another track",
+        [{ type: "moveClip", payload: { clip: "b", track: "t2" } }],
+        "1 value",
+      ],
+    ])("counts %s as what was changed (#507)", async (_, calls, count) => {
+      const id = await a.find();
+      await passes(id, calls);
+      a.restart();
+      expect(await noteOf({ ...only("a"), read_id: id })).toContain(`and ${count} changed`);
+    });
+
     it("find does for an id whose state is gone", async () => {
       expect(await noteOf({ ...only("a"), read_id: await goneId() })).toMatch(
         /earlier run.*nothing counts as seen/,

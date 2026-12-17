@@ -16,6 +16,7 @@ import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import { rangeOf } from "../../src/main/mcp/tools/check.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
 import { input as lookInput } from "../../src/main/mcp/tools/look.js";
@@ -353,6 +354,22 @@ describe("the answer is true and complete", () => {
     });
     expect(lookInput.safeParse(verify.ranges?.[0]).success).toBe(true);
   });
+
+  it.each([0, 100])(
+    "names frame 0, which look and check take, once the last clip is gone from %i (#507)",
+    async (from) => {
+      many(1);
+      save((d) => {
+        for (const t of d.tracks.slice(1)) t.clips = [];
+        d.tracks[0].clips[0].from = from;
+        d.settings.durationFrames = "fit";
+      });
+      const { verify } = await run([clip("removeClip", { clip: "c1" })]);
+      expect(verify).toEqual({ kind: "frames", ranges: [{ from_frame: 0, to_frame: 0 }] });
+      const now = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+      expect(rangeOf(verify.ranges?.[0] ?? {}, now)).toEqual({ first: 0, last: 0 });
+    },
+  );
 });
 
 describe("a component that was swapped", () => {

@@ -3,14 +3,10 @@
  * those frames and gives the clips that fail. It says whether Kinetic can play the project, never
  * whether it looks right.
  */
-import {
-  BUILTIN_COMPONENTS,
-  BUILTIN_MODIFIERS,
-  type ClipError,
-  projectLength,
-} from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
 import {
   hasErrors,
+  lastFrame,
   type Problem,
   type Project,
   type Refusal,
@@ -112,8 +108,7 @@ export function rangeOf(
   json: unknown,
 ): Range | null | (Refusal & { fix: string }) {
   if (from_frame === undefined && to_frame === undefined) return null;
-  // a project of length 0 still has frame 0: its background
-  const end = Math.max(projectLength(json), 1) - 1;
+  const end = lastFrame(json);
   const [first, last] = [from_frame ?? 0, to_frame ?? end];
   if (first <= last && last <= end) return { first, last };
   const field = first > end || (first > last && to_frame !== undefined) ? "from_frame" : "to_frame";

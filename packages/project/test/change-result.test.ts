@@ -164,6 +164,25 @@ describe("changeResult", () => {
     expect(order("a", "b", "s", "c", "d")).toEqual({ kind: "read" });
   });
 
+  it.each([
+    ["a hidden track", { hidden: true }, {}],
+    ["a clip that is off", {}, { enabled: false }],
+  ])("layer order: %s draws nothing, so it names no frames (#507)", (_, track, clip) => {
+    const layer = (id: string, more: object, own: object) => ({
+      id,
+      name: id,
+      kind: "visual",
+      ...more,
+      clips: [{ id: `${id}1`, component: "Rect", from: 0, duration: 50, props: {}, ...own }],
+    });
+    const tracks = [layer("a", {}, {}), layer("b", track, clip)];
+    const before = { ...exampleProject(), tracks };
+    const calls = [{ type: "reorderTracks", payload: { order: ["b", "a"] } }];
+    const r = applyBatch(before, calls, ctx());
+    if ("problem" in r) throw new Error(r.problem);
+    expect(changeResult(before, r.doc, calls, ctx()).verify).toEqual({ kind: "read" });
+  });
+
   it("an asset added: read the project back", () => {
     const r = resultOf([
       { type: "addAsset", payload: { asset: { type: "image", path: "images/b.png" } } },
@@ -225,6 +244,41 @@ describe("touchedScope", () => {
         { from: 280, to: 299 },
       ],
     });
+  });
+
+  it("names the new last frame when the project got shorter than every frame touched (#507)", () => {
+    const before = exampleProject();
+    const clip = (id: string, from: number) => ({
+      id,
+      component: "Rect",
+      from,
+      duration: 50,
+      props: {},
+    });
+    const track = { id: "a", name: "a", kind: "visual", clips: [clip("a1", 0), clip("a2", 100)] };
+    const fit = {
+      ...before,
+      settings: { ...(before.settings as object), durationFrames: "fit" },
+      tracks: [track],
+    };
+    const calls = [{ type: "removeClip", payload: { clip: "a2" } }];
+    const r = applyBatch(fit, calls, ctx());
+    if ("problem" in r) throw new Error(r.problem);
+    expect(changeResult(fit, r.doc, calls, ctx()).verify).toEqual({
+      kind: "frames",
+      ranges: [{ from: 49, to: 49 }],
+    });
+  });
+
+  it("names no frame for a clip past the end of a project with a set length (#507)", () => {
+    const clip = { id: "late", component: "Rect", from: 400, duration: 30, props: {} };
+    const add = { type: "addClip", payload: { track: "main", clip } };
+    const edit = {
+      type: "setProp",
+      payload: { clip: "late", path: ["props", "fill"], value: "#00ff88" },
+    };
+    for (const calls of [[add], [add, edit]])
+      expect(resultOf(calls).verify).toEqual({ kind: "none" });
   });
 
   it("an audio clip draws no frame: read", () => {
