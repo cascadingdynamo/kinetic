@@ -72,8 +72,9 @@ const logLines = async () => {
   return readFileSync(logger.file, "utf8").split("\n").filter(Boolean);
 };
 
-async function register() {
+async function register(testHooks = false) {
   const h = registerBridgeHandlers({
+    testHooks,
     settings: new SettingsService(await SettingsStores.load(home, {})),
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
@@ -183,25 +184,59 @@ describe("diagnostics events from the page and its worker are cut to a size", ()
   }
 });
 
+describe("binary data in a worker's log line counts its bytes, never its items", () => {
+  const keys = vi.spyOn(Object, "keys");
+  afterEach(() => keys.mockClear());
+  it("a 50 MB typed array is too large, a small one says its size; neither is enumerated", async () => {
+    const { DIAGNOSTICS_WORKER_CHANNEL } = await import("../../src/diagnostics/index.js");
+    const data = { big: new Uint8Array(50 * 1024 * 1024), small: new Float32Array(4) };
+    for (const d of [{ small: data.small }, { big: data.big, after: "x" }])
+      (listeners.get(DIAGNOSTICS_WORKER_CHANNEL) as Handler)(ui, {
+        type: "log",
+        payload: { proc: "worker", level: "info", msg: "x", data: d },
+      });
+    expect(Math.max(...keys.mock.results.map((r) => (r.value as unknown[]).length))).toBeLessThan(
+      100,
+    );
+    const [small, big] = (await logLines()).map((l) => JSON.parse(l).data);
+    expect(small).toEqual({ small: "[Float32Array: 16 bytes]" });
+    expect(big).toEqual({ big: "[Too large]" });
+  });
+});
+
 describe("dispose", () => {
   it("removes every handler and listener it registered, so they can be registered again", async () => {
+    // test hooks on too: every registration runs, in whatever form it is written
+    for (const hooks of [false, true]) {
+      dispose();
+      expect([...handlers.keys()]).toEqual([]);
+      expect([...listeners.keys()]).toEqual([]);
+      const again = await register(hooks);
+      dispose = () => again.dispose();
+      expect(handlers.size).toBeGreaterThan(50);
+    }
+    expect(handlers.has("project:testRegisterTemplates")).toBe(true);
     dispose();
     expect([...handlers.keys()]).toEqual([]);
     expect([...listeners.keys()]).toEqual([]);
-    const again = await register();
-    dispose = () => again.dispose();
-    expect(handlers.size).toBeGreaterThan(50);
+    dispose = () => {};
   });
 });
 
 describe("guard: no channel is registered past the list dispose removes", () => {
-  it("ipc.ts calls ipcMain.handle and ipcMain.on only in its recording wrappers", () => {
+  it("ipc.ts names ipcMain only in its recording wrappers and dispose", () => {
     const code = readFileSync(join(__dirname, "../../src/main/ipc.ts"), "utf8")
       .split("\n")
       .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
       .join("\n");
-    expect(code.match(/ipcMain\.handle\(/g)).toHaveLength(1);
-    expect(code.match(/ipcMain\.on\(/g)).toHaveLength(1);
-    expect(code).not.toMatch(/ipcMain\.(once|handleOnce)\(/);
+    // every mention, so `ipcMain.handle.call`, `ipcMain["on"]` or an alias shows up too
+    expect(code.match(/\bipcMain\b(\.\w+)?./g)).toEqual([
+      "ipcMain,",
+      "ipcMain.handle>",
+      "ipcMain.handle(",
+      "ipcMain.on(",
+      "ipcMain.removeHandler(",
+      "ipcMain.removeAllListeners(",
+    ]);
   });
 });

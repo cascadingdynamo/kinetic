@@ -106,3 +106,17 @@ it("a reply built from shared references fails its job, never walked (#78)", asy
   expect(shared.reads()).toBeLessThan(1000);
   expect(error).toMatchObject({ message: "The render worker sent a reply too large to use" });
 });
+
+it("typed arrays in a reply count what JSON would write of them (#78)", async () => {
+  page.message = "x";
+  const many = structuredClone(Array(1000).fill(new Uint8Array(1e6)));
+  page.extra = { problems: [{ code: "x", message: "y", junk: many }] };
+  const error = await host.renderFrame(project, 0).catch((e: unknown) => e);
+  expect(error).toMatchObject({ message: "The render worker sent a reply too large to use" });
+});
+
+it("a frame's PNG counts its bytes, so a large picture still arrives", async () => {
+  const png = new Uint8Array(8 * 1024 * 1024);
+  page.extra = { type: "frame", png, clipErrors: [], bounds: {} };
+  expect((await host.renderFrame(project, 0)).png.byteLength).toBe(png.byteLength);
+});

@@ -4,7 +4,7 @@
  * Seeded: `KINETIC_FUZZ=large` runs many more values.
  */
 import { jsonBytes, seededRandom } from "@kinetic/engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const RUNS = process.env.KINETIC_FUZZ === "large" ? 20_000 : 500;
 const written = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
@@ -33,6 +33,84 @@ function value(r: () => number, depth = 0): unknown {
         o[pick(["k", "é", '"', "__proto_", `${i}`])] = value(r, depth + 1);
       return o;
     }
+  }
+}
+
+const TYPED = [
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  Float16Array,
+  Float32Array,
+  Float64Array,
+] as const;
+
+/** Values of every kind structured clone carries, shared ones included, sent through it. */
+function kinds(r: () => number, depth = 0): unknown {
+  const pick = <T>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)] as T;
+  const typed = () => {
+    const T = pick(TYPED);
+    const a = new T(Math.floor(r() * 40));
+    const extremes = [0, -1, 1e-45, -3.4e38, 65504, -2.2250738585072014e-308, Number.NaN, 255];
+    for (let i = 0; i < a.length; i++) a[i] = r() < 0.5 ? pick(extremes) : (r() - 0.5) * 2 ** 40;
+    return a;
+  };
+  const make = (): unknown => {
+    switch (Math.floor(r() * (depth > 3 ? 15 : 18))) {
+      case 0:
+        return typed();
+      case 1:
+        return new DataView(new ArrayBuffer(Math.floor(r() * 64)));
+      case 2:
+        return new ArrayBuffer(Math.floor(r() * 64));
+      case 3:
+        return pick([new Date(r() * 2 ** 44), new Date(Number.NaN), new Date(-8.64e15)]);
+      case 4:
+        return new Map([[pick(["k", 1]), "v"]]);
+      case 5:
+        return new Set([1, "a"]);
+      case 6:
+        return pick([/a+/giu, /x/]);
+      case 7:
+        return pick([new Error("e"), new TypeError("t", { cause: 1 })]);
+      case 8:
+        return new Blob(["blob"]);
+      case 9:
+        return pick([new BigInt64Array(3), new BigUint64Array(1), 12n]);
+      case 10:
+        // boxed primitives
+        return pick([Object(1.5), Object("s\u0001é"), Object(false), Object(-0), Object(7n)]);
+      case 11:
+        return value(r, depth + 1);
+      case 12:
+        return pick([Number.NaN, Number.POSITIVE_INFINITY, undefined, null, "x"]);
+      case 13:
+        return pick([new Uint8Array(0), new Float64Array(1)]);
+      case 14:
+        return new Uint8Array(new ArrayBuffer(16), 4, 4);
+      case 15: {
+        const shared = kinds(r, depth + 1);
+        return Array.from({ length: Math.floor(r() * 5) }, () =>
+          r() < 0.5 ? shared : kinds(r, depth + 1),
+        );
+      }
+      default: {
+        const o: Record<string, unknown> = {};
+        for (let i = Math.floor(r() * 5); i > 0; i--)
+          o[pick(["k", "é", `${i}`])] = kinds(r, depth + 1);
+        return o;
+      }
+    }
+  };
+  const v = make();
+  try {
+    return structuredClone(v);
+  } catch {
+    return v;
   }
 }
 
@@ -74,6 +152,35 @@ describe("jsonBytes", () => {
     expect(jsonBytes(counted(7, 1000), 1e15)).toBeGreaterThan(1e21 / 1e15);
     expect(reads).toBeLessThan(60 * 2 + 7 * 1000 + 100);
     expect(jsonBytes(shared(20), 1e9)).toBe(written(shared(20)));
+  });
+
+  it(`${RUNS} seeded values of every kind structured clone carries: never under what JSON writes`, () => {
+    for (let i = 0; i < RUNS; i++) {
+      let n = 0;
+      const r = () => seededRandom("json-bytes-kinds", i * 1000 + n++);
+      const v = kinds(r);
+      let bytes: number;
+      try {
+        bytes = written(v);
+      } catch {
+        bytes = Number.POSITIVE_INFINITY; // a BigInt: JSON can't write it, so it is over any cap
+      }
+      const measured = jsonBytes(v, 1e9);
+      if (bytes === Number.POSITIVE_INFINITY) expect(measured, `seed ${i}`).toBe(1e9 + 1);
+      else expect(measured, `seed ${i}`).toBeGreaterThanOrEqual(Math.min(bytes, 1e9 + 1));
+    }
+  });
+
+  it("1000 references to one 1 MB typed array are over 32 MiB, its items never read", () => {
+    const many = structuredClone(Array(1000).fill(new Uint8Array(1e6)));
+    const values = vi.spyOn(Object, "values");
+    expect(jsonBytes(many, 32 * 1024 * 1024)).toBe(32 * 1024 * 1024 + 1);
+    expect(jsonBytes(new Uint8Array(1e6), 1e9)).toBeGreaterThanOrEqual(
+      written(new Uint8Array(1e6)),
+    );
+    expect(jsonBytes([new Date()], 1e9)).toBe(written([new Date()]));
+    expect(Math.max(0, ...values.mock.results.map((r) => (r.value as unknown[]).length))).toBe(0);
+    values.mockRestore();
   });
 
   it("a cycle is over any cap", () => {

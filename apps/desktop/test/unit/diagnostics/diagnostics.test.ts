@@ -20,7 +20,9 @@ import {
   redactPaths,
   resolveAppVersion,
 } from "../../../src/diagnostics/index.js";
+import { KEPT_REPORTS, MAX_REPORT_BYTES } from "../../../src/diagnostics/prune.js";
 import { SINK_TIMEOUT_MS } from "../../../src/diagnostics/sinks.js";
+import { HostDiagnosticsRelay } from "../../../src/main/host-diagnostics.js";
 
 let dir: string;
 const saved = process.env.KINETIC_DIAGNOSTICS_DIR;
@@ -122,6 +124,62 @@ describe("crash reports", () => {
       "kind",
       "proc",
     ]);
+  });
+
+  it("a worker flooding log lines and crashes outside any job writes small reports (#78)", async () => {
+    const d = init();
+    let now = 0;
+    const relay = new HostDiagnosticsRelay(d, undefined, () => now);
+    const big = "\u0001".repeat(21000);
+    for (let minute = 0; minute < 3; minute++) {
+      now = minute * 61000;
+      for (let i = 0; i < 200; i++)
+        relay.accept(
+          { type: "log", payload: { proc: "worker", level: "info", msg: "x", data: { s: big } } },
+          () => false,
+        );
+      for (let i = 0; i < 5; i++)
+        relay.accept(
+          {
+            type: "crash",
+            payload: { proc: "worker", kind: "exception", message: `m${minute}-${i}` },
+          },
+          () => false,
+        );
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    const reports = readdirSync(join(dir, "crashes"));
+    expect(reports).toHaveLength(15);
+    for (const id of reports) {
+      const text = readFileSync(join(dir, "crashes", id, "report.json"));
+      expect(text.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
+      // the newest lines are kept, as many as fit
+      expect(JSON.parse(text.toString()).logTail.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("a crash with a huge message still writes a report within the size", async () => {
+    const d = init();
+    const id = basename(
+      await d.reportCrash({
+        kind: "exception",
+        proc: "cli",
+        message: "m".repeat(5e6),
+        stack: "s".repeat(5e6),
+      }),
+    );
+    const text = readFileSync(join(dir, "crashes", id, "report.json"));
+    expect(text.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
+    expect(JSON.parse(text.toString()).message).toMatch(/^m+…$/);
+  });
+
+  it("the crashes folder keeps at most KEPT_REPORTS reports while a run writes them", async () => {
+    const d = init();
+    for (let i = 0; i < KEPT_REPORTS + 5; i++)
+      await d.reportCrash({ kind: "exception", proc: "cli", message: `m${i}` });
+    expect(readdirSync(join(dir, "crashes"))).toHaveLength(KEPT_REPORTS);
+    const newest = (await d.listReports())[0];
+    expect(newest?.message).toBe(`m${KEPT_REPORTS + 4}`);
   });
 
   it("limits logTail to 200 events", async () => {
@@ -265,7 +323,7 @@ describe("hostile data and failing providers", () => {
     expect(r.details.url).toBe("http://x.test/a");
     expect(r.details.m).toEqual({ k: 1 });
     expect(r.details.s).toEqual([1, 2]);
-    expect(r.details.b.type).toBe("Buffer");
+    expect(r.details.b).toBe("[Uint8Array: 2 bytes]"); // binary: its size, never its bytes
   });
 
   it("an id collision regenerates the id and never overwrites", async () => {

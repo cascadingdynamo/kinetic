@@ -9,6 +9,7 @@ export const SANITIZE_BUDGET = 64 * 1024;
 
 /**
  * Makes any value JSON-safe: BigInt/functions/symbols become strings, cycles become "[Circular]",
+ * binary data (a typed array, DataView or ArrayBuffer) its kind and size, counted as its bytes,
  * and whatever is past the budget (`SANITIZE_BUDGET`, shared by the whole walk) "[Too large]".
  * Never throws.
  */
@@ -42,6 +43,12 @@ function clean(value: unknown, ancestors: object[], depth: number, budget: Budge
         if (value instanceof Error) return { name: value.name, message: value.message };
         if (value instanceof Date)
           return Number.isNaN(value.getTime()) ? null : value.toISOString();
+        if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+          // its bytes, never its items: a typed array's keys don't exist until enumerated (#78)
+          budget.left -= value.byteLength;
+          if (budget.left < 0) return "[Too large]";
+          return `[${Object.prototype.toString.call(value).slice(8, -1)}: ${value.byteLength} bytes]`;
+        }
         const next = [...ancestors, value];
         if (value instanceof Map) {
           return clean(

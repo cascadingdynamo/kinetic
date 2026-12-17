@@ -18,6 +18,8 @@ export interface LogEvent {
 }
 
 const TAIL_SIZE = 200;
+/** The most the tail's lines take (characters as written), so a report stays small (#78). */
+const TAIL_CHARS = 256 * 1024;
 const OPS_SIZE = 50;
 /** The longest line written (characters); a longer event keeps its message, cut, and loses its
     data (#78: a worker can post anything). */
@@ -29,7 +31,8 @@ export const MAX_LOG_FILE = 32 * 1024 * 1024;
 export class SessionLogger {
   private buffer: string[] = [];
   private chain: Promise<void> = Promise.resolve();
-  private tail: LogEvent[] = [];
+  private tail: { e: LogEvent; chars: number }[] = [];
+  private tailChars = 0;
   private ops: unknown[] = [];
   /** Characters given to the file so far (`MAX_LOG_FILE`). */
   private written = 0;
@@ -86,8 +89,11 @@ export class SessionLogger {
       };
       line = `${JSON.stringify(safe)}\n`;
     }
-    this.tail.push(safe);
-    if (this.tail.length > TAIL_SIZE) this.tail.shift();
+    this.tail.push({ e: safe, chars: line.length });
+    this.tailChars += line.length;
+    // a line is at most MAX_LINE, under TAIL_CHARS: the newest always stays
+    while (this.tail.length > TAIL_SIZE || this.tailChars > TAIL_CHARS)
+      this.tailChars -= (this.tail.shift() as { chars: number }).chars;
     if (this.problem !== undefined || this.written >= MAX_LOG_FILE) return;
     this.written += line.length;
     if (this.written >= MAX_LOG_FILE) {
@@ -110,7 +116,7 @@ export class SessionLogger {
   }
 
   logTail(): LogEvent[] {
-    return [...this.tail];
+    return this.tail.map((t) => t.e);
   }
 
   private drain(): Promise<void> {

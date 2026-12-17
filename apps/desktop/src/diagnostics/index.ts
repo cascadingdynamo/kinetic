@@ -29,7 +29,7 @@ import {
 } from "./crash-report.js";
 import { type LogEvent, type LogLevel, SessionLogger } from "./logger.js";
 import { diagnosticsDir, loadElectron } from "./paths.js";
-import { KEPT_REPORTS, pruneReports, pruneSessions } from "./prune.js";
+import { KEPT_REPORTS, MAX_REPORT_BYTES, pruneReports, pruneSessions } from "./prune.js";
 import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
@@ -163,7 +163,27 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         ...(outputTail !== undefined ? { outputTail } : {}),
         ...(c.nativeDump !== undefined ? { nativeDump: String(c.nativeDump) } : {}),
       });
+      /** Without the optional sections, message and stack cut: always small. */
+      const slim = (r: CrashReport): CrashReport => {
+        const { outputTail: _o, details: _d, ...core } = r;
+        const cut = (s: string) => (s.length > 8000 ? `${s.slice(0, 8000)}…` : s);
+        return {
+          ...core,
+          message: cut(r.message),
+          ...(r.stack !== undefined ? { stack: cut(r.stack) } : {}),
+          recentOperations: [],
+          logTail: [],
+        };
+      };
+      const bytes = (r: CrashReport) => Buffer.byteLength(JSON.stringify(r, null, 2)) + 1;
       let report = build();
+      // a worker can fill the log tail and crash again and again (#78): the oldest lines go
+      // until the report fits, then everything optional
+      while (report.logTail.length > 0 && bytes(report) > MAX_REPORT_BYTES)
+        report = { ...report, logTail: report.logTail.slice(Math.ceil(report.logTail.length / 2)) };
+      if (bytes(report) > MAX_REPORT_BYTES) report = slim(report);
+      // written folders count too, not only at the start: room for this one
+      pruneReports(crashesDir, KEPT_REPORTS - 1);
       let dir: string;
       try {
         dir = writeReportSync(crashesDir, report);
@@ -171,11 +191,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         // EEXIST: id collision, regenerate once and never overwrite. Anything else: retry slimmed down.
         id = makeId();
         report = { ...report, id };
-        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
-          report = { ...report, recentOperations: [], logTail: [] };
-          delete report.outputTail;
-          delete report.details;
-        }
+        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") report = slim(report);
         dir = writeReportSync(crashesDir, report);
       }
       logger.flushSync();

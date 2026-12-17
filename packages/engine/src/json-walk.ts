@@ -129,14 +129,35 @@ function utf8Length(s: string): number {
 /** The bytes of a string as JSON writes it, quotes and escapes included. */
 const stringBytes = (s: string): number => utf8Length(JSON.stringify(s));
 
+/** The most characters JSON writes for one item of a typed array, by its kind (floats: 24). */
+const ITEM_CHARS: Record<string, number> = {
+  Int8Array: 4,
+  Uint8Array: 3,
+  Uint8ClampedArray: 3,
+  Int16Array: 6,
+  Uint16Array: 5,
+  Int32Array: 11,
+  Uint32Array: 10,
+};
+
+/** At least what JSON writes for a typed array of `n` items: `{"0":…,"1":…}`, keys and all. */
+function typedBytes(n: number, item: number): number {
+  let keys = 0;
+  for (let from = 0, digits = 1; from < n; from = from * 10 || 10, digits++)
+    keys += (Math.min(n, from * 10 || 10) - from) * digits;
+  return 2 + keys + n * (2 + 1 + item) + Math.max(0, n - 1);
+}
+
 /**
  * The UTF-8 bytes of `JSON.stringify(v)` for a plain JSON value, measured without writing it out,
  * or `cap + 1` as soon as it is over `cap`. A value received over IPC keeps its shared references,
  * so a few hundred bytes can stand for billions once written out: each object is measured once
  * and its size reused wherever it appears again, so the time is linear in the value as received,
- * never in its written length. Anything JSON can't write (a cycle counts as over `cap`; a Date,
- * Map, typed array or class instance as an empty object, not walked) is an estimate only: the
- * plain JSON check refuses such a value anyway. A loop, not recursion.
+ * never in its written length. For any other value structured clone carries it is never less than
+ * what JSON writes: a typed array counts its most per item, without reading them; a Date and a
+ * boxed primitive what they write; a Map, Set, RegExp, Error, Blob, DataView or ArrayBuffer their
+ * own members (none, once cloned). What JSON can't write, or writes by code of its own, counts as
+ * over `cap`: a BigInt, a cycle, a `toJSON` other than a Date's. A loop, not recursion.
  */
 export function jsonBytes(v: unknown, cap: number): number {
   const over = cap + 1;
@@ -144,6 +165,7 @@ export function jsonBytes(v: unknown, cap: number): number {
     if (typeof x === "string") return x.length > cap ? over : stringBytes(x);
     if (typeof x === "number") return Number.isFinite(x) ? String(x).length : 4;
     if (typeof x === "boolean") return x ? 4 : 5;
+    if (typeof x === "bigint") return over;
     return 4; // null, and what JSON writes as null in a list
   };
   interface Frame {
@@ -159,9 +181,17 @@ export function jsonBytes(v: unknown, cap: number): number {
     const known = size.get(x);
     if (known !== undefined) return known;
     if (above.has(x)) return over;
+    if (ArrayBuffer.isView(x) && !(x instanceof DataView)) {
+      const kind = (x as unknown as { [Symbol.toStringTag]: string })[Symbol.toStringTag];
+      if (kind.startsWith("Big")) return over;
+      return typedBytes((x as unknown as ArrayLike<number>).length, ITEM_CHARS[kind] ?? 24);
+    }
+    if (x instanceof BigInt) return over;
+    if (x instanceof String) return leaf(String(x));
+    if (x instanceof Number || x instanceof Boolean) return leaf(x.valueOf());
+    if (typeof (x as { toJSON?: unknown }).toJSON === "function")
+      return x instanceof Date ? leaf(x.toJSON()) : over;
     const list = Array.isArray(x);
-    const proto = Object.getPrototypeOf(x);
-    if (!list && proto !== Object.prototype && proto !== null) return 2;
     const members: ArrayLike<unknown> = list ? x : Object.values(x);
     // brackets and commas, then each key with its colon
     let total = 2 + Math.max(0, members.length - 1);

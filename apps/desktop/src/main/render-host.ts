@@ -268,8 +268,11 @@ export class RenderHost {
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
       if (!current()) return;
       // from component code, keeping its shared references: measured before anything walks it
-      // (#78); its frames' bytes are not walked
-      if (jsonBytes(msg, MAX_REPLY_BYTES) > MAX_REPLY_BYTES) this.tooLarge(msg);
+      // (#78); a frame's PNG counts its bytes, anything else what JSON would write of it
+      const png = "png" in msg && msg.png instanceof Uint8Array ? msg.png : undefined;
+      const rest = png ? { ...msg, png: null } : msg;
+      if (jsonBytes(rest, MAX_REPLY_BYTES) + (png?.byteLength ?? 0) > MAX_REPLY_BYTES)
+        this.tooLarge(msg);
       else this.onReply(msg);
     });
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
