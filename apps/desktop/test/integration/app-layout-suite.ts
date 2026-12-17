@@ -27,6 +27,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { layoutSettled } from "./layout-settled.js";
+import { chooseMenuItem, closeMenu, openMenu } from "./menu-bar.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -86,12 +87,8 @@ async function settledRect(a: AppHarness, id: string): Promise<Rect> {
   return { x: r.x, y: r.y, w: r.width, h: r.height };
 }
 
-async function openMenuBar(a: AppHarness, title: string) {
-  await a.ui(
-    `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(title)}).click()`,
-  );
-  await until(a, "!!document.querySelector('[role=menu]')");
-}
+const barLabels = async (a: AppHarness, title: string) =>
+  (await openMenu(a, title)).map((i) => i.label);
 async function menuLabels(a: AppHarness): Promise<string[]> {
   return (await a.ui(
     // the label, not the check an on/off item (Window's Full Screen) draws
@@ -318,8 +315,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         `document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-close button').click()`,
       );
       await until(a, `!${L}.openPanels().includes("checks")`);
-      await openMenuBar(a, "Window");
-      expect(await menuLabels(a)).toEqual(
+      expect(await barLabels(a, "Window")).toEqual(
         expect.arrayContaining([
           "Show Preview",
           "Show Live Checks",
@@ -327,7 +323,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
           "Show Timeline",
         ]),
       );
-      await clickMenuItem(a, "Show Live Checks");
+      await chooseMenuItem(a, "Window", "Show Live Checks");
       await until(a, `${L}.openPanels().includes("checks")`);
       expect(await a.ui(groupRect("checks"))).not.toBeNull();
     });
@@ -1124,9 +1120,8 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       await a.ui(
         "void (window.__off = window.__kineticTest.registerPanel({id:'t.late', title:'Late', component: () => null, defaultPlacement:'right'}))",
       );
-      await openMenuBar(a, "Window");
-      expect(await menuLabels(a)).toContain("Show Late");
-      press(a, "Escape");
+      expect(await barLabels(a, "Window")).toContain("Show Late");
+      await closeMenu(a);
       press(a, "K", ["control"]);
       await until(a, "!!document.querySelector('[data-palette]')");
       typeText(a, "show late");
@@ -1180,8 +1175,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
     it("Save current layout as preset 'Mine' → it appears in the Layout menu and restores after relaunch", async () => {
       const a = await start(tmpUserData());
       await a.ui(`${L}.closePanel("inspector")`);
-      await openMenuBar(a, "Layout");
-      await clickMenuItem(a, "Save Layout Preset…");
+      await chooseMenuItem(a, "Layout", "Save Layout Preset…");
       await until(a, "document.activeElement?.tagName === 'INPUT'");
       typeText(a, "Mine");
       press(a, "Enter");
@@ -1190,14 +1184,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         a,
         `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? []).then(p => p.some(x => x.name === 'Mine'))`,
       );
-      await openMenuBar(a, "Layout");
-      expect(await menuLabels(a)).toContain("“Mine” Layout");
-      press(a, "Escape");
+      expect(await barLabels(a, "Layout")).toContain("“Mine” Layout");
+      await closeMenu(a);
 
       // E24: the same name again turns Save into Replace and shows the hint, in place: the button
       // keeps its width and the hint its line, so nothing in the dialog moves
-      await openMenuBar(a, "Layout");
-      await clickMenuItem(a, "Save Layout Preset…");
+      await chooseMenuItem(a, "Layout", "Save Layout Preset…");
       await until(a, "document.activeElement?.tagName === 'INPUT'");
       const SAVE = "document.querySelector('[data-save-button]')";
       const NOTE = "document.querySelector('[data-save-preset] .k-field-error--line')";
@@ -1231,8 +1223,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const b = await relaunch(a);
       await b.ui(`${L}.reset()`);
       expect(await b.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
-      await openMenuBar(b, "Layout");
-      await clickMenuItem(b, "“Mine” Layout");
+      await chooseMenuItem(b, "Layout", "“Mine” Layout");
       await until(b, `!${L}.openPanels().includes("inspector")`);
       expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
       expect(await presets(b)).toHaveLength(1);

@@ -24,6 +24,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { FIRST_CONTROL } from "./menu-bar.js";
 import { px } from "./png-measure.js";
 
 let app: AppHarness | undefined;
@@ -532,7 +533,7 @@ describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and q
   it("a blocked window sends its focus to the question, and gets its own back after (F2)", async () => {
     app = await launchApp({ size: [1000, 700] });
     // a control in main, reached by the keyboard
-    await tabInto(app, ".k-menubar");
+    await tabInto(app, FIRST_CONTROL);
     await app.ui("window.__mark = document.activeElement; true");
     await openFocused(app, "test.one");
     const w = app.win("test.one");

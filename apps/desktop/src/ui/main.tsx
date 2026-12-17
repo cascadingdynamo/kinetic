@@ -56,6 +56,7 @@ import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
+import { systemMenu } from "./shell/system-menu.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { closeBlocked, holdCloseWhileUnsaved, questionHeld } from "./shell/unsaved-ending.js";
 import { exposeSmokeTexts } from "./smoke-texts.js";
@@ -143,6 +144,8 @@ exposeForTests("__kineticTest", {
       while the ending runs. */
   onEnding,
   confirmEdit,
+  /** What the Mac's menu bar should hold now, for a test that waits until it does. */
+  systemMenu,
   /** Opens the Settings window on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** Loads the stored language again, as the page does at start: a test of what follows a

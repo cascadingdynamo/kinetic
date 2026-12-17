@@ -21,6 +21,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { FIRST_CONTROL, focusBeforeContent, MENU_ROW } from "./menu-bar.js";
 import { openSettingsWindow, SETTINGS_OPEN } from "./settings-window.js";
 
 /** Where the open tooltip is drawn, against `control` (a page expression for the element it
@@ -134,30 +135,27 @@ describe("look", () => {
 
   it("focus ring visible", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
-    press(app, "Tab");
-    await vi.waitFor(
-      async () => expect(await app?.ui("document.activeElement?.tagName")).toBe("BUTTON"),
-      { timeout: INPUT_WAIT_MS },
-    );
+    await tabInto(app, FIRST_CONTROL);
+    expect(await app.ui("document.activeElement?.tagName")).toBe("BUTTON");
     const ring = (await app.ui(
       "(() => { const s = getComputedStyle(document.activeElement); return [s.outlineStyle, s.outlineWidth]; })()",
     )) as [string, string];
     expect(ring).toEqual(["solid", "2px"]);
   });
 
-  it("the shell frame has a menu bar slot, a dock area, a status bar and toasts", async () => {
+  it("the shell frame has a menu bar slot (not on a Mac), a dock area, a status bar and toasts", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     const parts = await app.ui(
       "['.k-menubar', '.k-dock', '.k-statusbar', '.k-toasts'].map(s => !!document.querySelector(s))",
     );
-    expect(parts).toEqual([true, true, true, true]);
+    expect(parts).toEqual([MENU_ROW, true, true, true]);
   });
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the last menu bar button, then Tab moves on to the start screen's "New Project…"
-    // button, as a keyboard user would.
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    // Focus what comes before the start screen (the last menu bar button), then Tab moves on to
+    // its "New Project…" button, as a keyboard user would.
+    await focusBeforeContent(app);
     press(app, "Tab");
     await vi.waitFor(
       async () =>
@@ -633,7 +631,8 @@ describe("palette contrast", () => {
   });
 });
 
-describe("menu highlight", () => {
+// the row's own menus: on a Mac the system draws them
+describe.skipIf(!MENU_ROW)("menu highlight", () => {
   const FIRST = `(() => { const b = document.querySelector('[role=menu] [role=menuitem]');
     return b ? { focused: document.activeElement === b, bg: getComputedStyle(b).backgroundColor } : null; })()`;
   // A fresh userData folder per launch (the harness's default), so no real profile leaks in. The
@@ -1025,7 +1024,7 @@ describe.each([
 
   it("a tab reached with the keyboard shows a solid 2 px accent ring inside its own box", async () => {
     const a = await start();
-    await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await focusBeforeContent(a);
     await tabInto(a, "[data-dock]");
     const r = (await a.ui(`(() => {
       const t = document.activeElement;
@@ -1138,7 +1137,7 @@ describe.each([
     // move away, then reach a tab with the keyboard (the focus ring and the close reveal)
     a.input({ type: "mouseMove", x: 1, y: 1 });
     // input-read: the move only takes the pointer away; this sets the focus and reads nothing
-    await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await focusBeforeContent(a);
     await tabInto(a, "[data-dock]");
     expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);
     await a.settle();
@@ -1438,10 +1437,12 @@ describe.each([
 
   it("a mouse click on a tab leaves the focus where it was", async () => {
     const a = await start();
-    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    await a.ui(`document.querySelector(${JSON.stringify(FIRST_CONTROL)}).focus()`);
     await clickOn(a, { js: "[...document.querySelectorAll('[data-dock] .dv-tab')].at(-1)" });
     await a.settle();
-    expect(await a.ui("document.activeElement?.classList.contains('k-menubar-btn')")).toBe(true);
+    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(FIRST_CONTROL)})`)).toBe(
+      true,
+    );
   });
 });
 
@@ -1467,14 +1468,18 @@ describe.skipIf(!shots)("look review screenshots", () => {
   it("a tab's focus ring, a menu and a dialog", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await focusBeforeContent(app);
     await tabInto(app, "[data-dock]");
     await save(app, "tab-focus.png");
-    await app.ui("document.querySelector('.k-menubar-btn').focus()");
-    press(app, "Space");
-    await app.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", { label: "menu" });
-    await save(app, "menu.png");
-    press(app, "Escape");
+    if (MENU_ROW) {
+      await app.ui("document.querySelector('.k-menubar-btn').focus()");
+      press(app, "Space");
+      await app.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", {
+        label: "menu",
+      });
+      await save(app, "menu.png");
+      press(app, "Escape");
+    }
     // Settings is its own window: on a private display only (extra-windows.ts)
     if (realExtraWindows()) await save(await openSettingsWindow(app), "settings-window.png");
   });

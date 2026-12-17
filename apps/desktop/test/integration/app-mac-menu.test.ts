@@ -5,11 +5,16 @@
  * chosen in an open menu (`chosenInMenu`, app-menu.ts), so a key never runs a command twice.
  */
 import { execFileSync } from "node:child_process";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { migrateText } from "@kinetic/project";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
-import { type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import { type AppHarness, INPUT_WAIT_MS, launchApp, newProfileDir } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import type { MacMenuEvent } from "./mac-menu-probe.js";
+import { menuTitles } from "./menu-bar.js";
 
 /** macOS's numbers for the keys pressed here (they are places on the keyboard). */
 const KEY = { z: 6, y: 16, j: 38, k: 40, a: 0, b: 11, left: 123, down: 125, space: 49, return: 36 };
@@ -187,5 +192,89 @@ describe.runIf(process.platform === "darwin" && realExtraWindows())("a native me
     pressKey(KEY.z, CMD);
     await app.waitFor(`${done} === "false"`, { label: "Cmd+Z undid the change" });
     expect(clicks(await heard("undo"), "AppUndo")).toEqual([]);
+  });
+});
+
+/* With the app's own menu: Close Window is the red button, so it asks and saves as that does. */
+describe.runIf(process.platform === "darwin" && realExtraWindows())("Cmd+W", () => {
+  const KEY_W = 13;
+  const cmdW = () => pressKey(KEY_W, CMD);
+  let app: AppHarness | undefined;
+  const ends: (() => void)[] = [];
+  afterEach(async () => {
+    await app?.quit("cleanup");
+    app = undefined;
+    for (const end of ends.splice(0).reverse()) end();
+  });
+
+  /** The app in front, its own menus in the menu bar. */
+  const launch = async (o: Partial<Parameters<typeof launchApp>[0]> = {}) => {
+    const a = await launchApp({ size: [1000, 700], mode: "shown", ...o });
+    app = a;
+    await a.whenSettled();
+    expect(await menuTitles(a)).toContain("File");
+    await a.macMenu("front");
+    return a;
+  };
+  const ASKING = "!!document.querySelector('[data-confirm-ok]')";
+  const cancel = async (a: AppHarness) => {
+    await a.ui("document.querySelector('[data-confirm-cancel]').click()");
+    await a.waitFor(`!${ASKING}`, { label: "the question closed" });
+  };
+
+  it("keeps the window while a question is open", async () => {
+    const a = await launch();
+    await a.ui(
+      'void window.__kineticTest.confirm({ title: "Keep working?", action: "Keep" }); true',
+    );
+    await a.waitFor(ASKING, { label: "the question open" });
+    cmdW();
+    await a.waitFor("window.__kineticWindows.closeBlocked.length > 0", {
+      label: "the close was held",
+    });
+    expect(await a.ui(ASKING)).toBe(true);
+    await cancel(a);
+  });
+
+  it("asks about an unsaved edit, and Cancel keeps it", async () => {
+    const project = copyExample();
+    ends.push(() => removeExampleCopy(project));
+    const file = join(project, "project.json");
+    const now = migrateText(readFileSync(file, "utf8"));
+    if ("problem" in now) throw new Error(now.problem.message);
+    writeFileSync(file, now.text);
+    const a = await launch({ folder: project });
+    chmodSync(file, 0o444);
+    ends.push(() => chmodSync(file, 0o644));
+    const H = "window.__kineticTest.history";
+    await a.ui(
+      `${H}.applyBatch([{ type: "setProjectPref", payload: { id: "test.close.n", value: 7 } }], { by: "you" })`,
+    );
+    await a.whenSettled();
+    expect(await a.ui(`${H}.unsavedCount()`)).toBe(1);
+    cmdW();
+    await a.waitFor(
+      `[...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes("Quit without saving changes?"))`,
+      { label: "the quit question" },
+    );
+    await cancel(a);
+    expect(await a.ui(`${H}.unsavedCount()`)).toBe(1);
+  });
+
+  it("saves what only the ending can write, and the app quits", async () => {
+    const dir = newProfileDir();
+    ends.push(() => removeTestDir(dir));
+    const a = await launch({ userDataDir: dir });
+    // the autosave is held, so only the ending's page save can write this
+    await a.ui(
+      '(window.__kineticLayout.holdAutosave(true), window.__kineticLayout.closePanel("inspector"))',
+    );
+    await a.endsBy(async () => cmdW());
+    app = undefined;
+    const saved = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
+      layout?: { panels?: Record<string, unknown> };
+    };
+    expect(saved.layout?.panels).toBeDefined();
+    expect(saved.layout?.panels?.inspector).toBeUndefined();
   });
 });

@@ -26,7 +26,7 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
-import type { EditCommand } from "./app-harness.js";
+import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { type MacMenuOp, macMenu } from "./mac-menu-probe.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
@@ -52,6 +52,7 @@ type Cmd =
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "macMenu"; op: MacMenuOp }
+  | { id: number; cmd: "menuBar"; choose?: string }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
@@ -408,6 +409,31 @@ trackMainWork(mainWork, ipcMain, StateStore);
 const snapshotWork = workTracker();
 trackSnapshots(snapshotWork, ProjectSnapshots);
 const letGoOfSnapshots = snapshotWaits(ProjectSnapshots);
+
+/** The Mac's menu bar as the app drew it (main/app-menu.ts): the commands' items, without macOS's
+    own (roles). `choose`: picks that command's item first, as a click in its open menu does. */
+function menuBar(choose?: string): NativeMenu[] {
+  const menu = Menu.getApplicationMenu();
+  if (choose !== undefined) {
+    const item = menu?.getMenuItemById(choose);
+    if (!menu || !item?.enabled || !item.visible)
+      throw new Error(`menuBar: can't choose ${choose}`);
+    menu.emit("menu-will-show");
+    item.click();
+    menu.emit("menu-will-close");
+  }
+  return (menu?.items ?? []).map((m) => ({
+    title: m.label.replaceAll("&&", "&"),
+    items: (m.submenu?.items ?? [])
+      .filter((i) => i.id && !i.role && i.type !== "separator")
+      .map((i) => ({
+        id: i.id,
+        label: i.label.replaceAll("&&", "&"),
+        off: !i.enabled,
+        ...(i.type === "checkbox" ? { checked: i.checked } : {}),
+      })),
+  }));
+}
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -931,6 +957,8 @@ startWindowApp({
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "macMenu":
         return macMenu(app.window, c.op);
+      case "menuBar":
+        return menuBar(c.choose);
       case "holdWrites":
         if (c.on && !writesHeld) {
           let release: () => void = () => {};

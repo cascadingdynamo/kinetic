@@ -382,6 +382,12 @@ export interface FrameStats {
   peakMainMb: number;
 }
 
+/** One menu of the Mac's menu bar: its commands' items. */
+export interface NativeMenu {
+  title: string;
+  items: { id: string; label: string; off: boolean; checked?: boolean }[];
+}
+
 export interface AppHarness {
   /**
    * How long the page took to draw its first frame, from the app's start (ms), or null for a
@@ -493,6 +499,9 @@ export interface AppHarness {
   nativeMenu(): Promise<boolean>;
   /** The probe menu of app-mac-menu.test.ts (mac-menu-probe.ts). */
   macMenu(op: MacMenuOp): Promise<unknown>;
+  /** The menus in the Mac's menu bar, without macOS's own items; `choose` picks the command's item
+      first, as a click in the open menu does. Tests use menu-bar.ts. */
+  menuBar(choose?: string): Promise<NativeMenu[]>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
@@ -548,9 +557,9 @@ export interface AppHarness {
   /** Closes the window with no question open, as its close button does, and waits for the app
       to quit by itself (the last window gone quits it). */
   closeToQuit(): Promise<void>;
-  /** Runs `js` in the page (an act that should end the app: a question's Quit button) and waits
-      for the app to exit by itself. */
-  endsBy(js: string): Promise<void>;
+  /** Runs `act`, page code or a function (an act that should end the app: a question's Quit
+      button), and waits for the app to exit by itself. */
+  endsBy(act: string | (() => Promise<unknown>)): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** One extra window, by key (ADR 0016). */
@@ -776,6 +785,10 @@ export async function launchApp(o: {
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     macMenu: (op) => order.readOther(() => driver.call({ cmd: "macMenu", op })),
+    menuBar: (choose) =>
+      order.readOther(() =>
+        driver.call<NativeMenu[]>({ cmd: "menuBar", ...(choose !== undefined ? { choose } : {}) }),
+      ),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
@@ -857,8 +870,8 @@ export async function launchApp(o: {
     async closeToQuit() {
       await driver.closeToQuit();
     },
-    async endsBy(js) {
-      await driver.endsBy(() => evalUi(js));
+    async endsBy(act) {
+      await driver.endsBy(typeof act === "string" ? () => evalUi(act) : act);
     },
     async kill() {
       await driver.kill();

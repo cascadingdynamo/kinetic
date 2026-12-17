@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { chooseMenuItem } from "./menu-bar.js";
 import { browseWait } from "./snapshot-timing.js";
 
 const apps: AppHarness[] = [];
@@ -37,13 +38,7 @@ const STACKED = `(() => { const g = document.querySelector('[data-dock] .k-tab[d
   return g ? [...g.querySelectorAll('.k-tab')].length : 0; })()`;
 
 async function closeProject(a: AppHarness) {
-  await a.ui(
-    "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",
-  );
-  await a.waitFor("!!document.querySelector('[role=menu]')");
-  await a.ui(
-    "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close Project')).click()",
-  );
+  await chooseMenuItem(a, "File", "Close Project");
   // the close waits for the opening copy
   await a.waitFor(START, browseWait("the project closed"));
 }

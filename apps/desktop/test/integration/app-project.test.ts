@@ -18,6 +18,7 @@ import {
   press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { chooseMenuItem } from "./menu-bar.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** This file's copy of the example (the app writes .kinetic/ into what it opens). */
@@ -117,13 +118,7 @@ describe("opening a project", () => {
     // the close waits for the opening copy: on the slow disk, longer than the waits below
     await app.snapshotsTaken();
     // Through the File menu, as a user would.
-    await app.ui(
-      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",
-    );
-    await until(app, "!!document.querySelector('[role=menu]')");
-    await app.ui(
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close Project')).click()",
-    );
+    await chooseMenuItem(app, "File", "Close Project");
     await until(app, START);
     expect(await app.title()).toBe("Kinetic");
     await app.quit();

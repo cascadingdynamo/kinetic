@@ -13,6 +13,7 @@ import { copyExample } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { type AppHarness, INPUT_WAIT_MS, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { closeMenu, openMenu } from "./menu-bar.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -179,16 +180,9 @@ describe("a project from a newer Kinetic", () => {
     expect([...problems, ...workerProblems]).toEqual([]);
 
     // Undo is off in the Edit menu
-    await a.ui(
-      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'Edit').click()",
-    );
-    await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
-    const undoOff = await a.ui(
-      "(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find(b => b.firstChild.textContent === 'Undo'); return b.getAttribute('aria-disabled') === 'true' || b.disabled === true; })()",
-    );
-    expect(undoOff).toBe(true);
-    press(a, "Escape");
-    await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
+    const undo = (await openMenu(a, "Edit")).find((i) => i.label === "Undo");
+    expect(undo?.off).toBe(true);
+    await closeMenu(a);
 
     // a change is refused with the notice's words, and the file stays as it was
     await a.ui(

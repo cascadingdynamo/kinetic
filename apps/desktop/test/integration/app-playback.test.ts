@@ -20,6 +20,7 @@ import {
   press,
   tabInto,
 } from "./app-harness.js";
+import { MENU_ROW } from "./menu-bar.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -195,30 +196,34 @@ describe("playback", () => {
     });
   });
 
-  it("after picking a menu item with the mouse, Space plays and opens no menu", async () => {
-    const a = await open();
-    await click(
-      a,
-      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View')",
-    );
-    await vi.waitFor(
-      async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
-      { timeout: INPUT_WAIT_MS },
-    );
-    await click(
-      a,
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom Preview to Fit'))",
-    );
-    await vi.waitFor(
-      async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),
-      { timeout: INPUT_WAIT_MS },
-    );
-    press(a, "Space");
-    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
-      timeout: INPUT_WAIT_MS,
-    });
-    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false);
-  });
+  // the row's own: no focus moves in the window when a Mac's menu bar is used
+  it.skipIf(!MENU_ROW)(
+    "after picking a menu item with the mouse, Space plays and opens no menu",
+    async () => {
+      const a = await open();
+      await click(
+        a,
+        "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View')",
+      );
+      await vi.waitFor(
+        async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
+        { timeout: INPUT_WAIT_MS },
+      );
+      await click(
+        a,
+        "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom Preview to Fit'))",
+      );
+      await vi.waitFor(
+        async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),
+        { timeout: INPUT_WAIT_MS },
+      );
+      press(a, "Space");
+      await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
+        timeout: INPUT_WAIT_MS,
+      });
+      expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+    },
+  );
 
   it("F shows preview full screen, Esc exits", async () => {
     const a = await open();
