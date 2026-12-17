@@ -103,6 +103,7 @@ function serve(
       renderer: async () => ({
         inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
+        checkFrames: () => Promise.reject(new Error("not here")),
         strip: () => Promise.reject(new Error("not here")),
         componentTable,
       }),

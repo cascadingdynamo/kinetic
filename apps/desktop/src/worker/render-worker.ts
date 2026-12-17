@@ -388,6 +388,25 @@ function bitmap(frame: number, skip: Skip): void {
   post({ type: "bitmap", frame, bitmap: bmp, clipErrors, clips }, [bmp]);
 }
 
+const { port1, port2 } = new MessageChannel();
+/** Ends this turn of the event loop, so that what a draw left behind (a rejected promise) is heard.
+    Not a timer: browsers hold nested ones back for 4 ms. */
+const nextTurn = () =>
+  new Promise<void>((resolve) => {
+    port1.onmessage = () => resolve();
+    port2.postMessage(null);
+  });
+
+/** Nothing reads the canvas: every clip error comes from running the clip's code, none from pixels. */
+async function check(first: number, last: number, skip: Skip): Promise<void> {
+  const l = requireLoaded();
+  for (let frame = first; frame <= last; frame++) {
+    const clipErrors = drawFrame(l, frame, skip);
+    await nextTurn();
+    post({ type: "checked", frame, clipErrors });
+  }
+}
+
 async function exportMp4(skip: Skip): Promise<void> {
   const l = requireLoaded();
   const { width, height, fps } = l.project.settings;
@@ -432,6 +451,12 @@ scope.addEventListener("message", (e) => {
         bitmap(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
       else if (m.type === "export")
         await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
+      else if (m.type === "check")
+        await check(m.first, m.last, {
+          ids: new Set(m.skip),
+          frameTimeoutMs: m.frameTimeoutMs,
+          until,
+        });
     } catch (err) {
       post({
         type: "fatal",

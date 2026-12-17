@@ -164,32 +164,37 @@ async function draw(
   const errors: ClipError[] = [];
   const renderer = await context.renderer();
   let next = first;
-  while (next <= last && (next === first || Date.now() < until)) {
+  try {
+    await renderer.checkFrames(
+      loaded,
+      { first, last, until },
+      (frame, found) => {
+        errors.push(...found);
+        next = frame + 1;
+      },
+      signal,
+      LOAD,
+    );
+  } catch (e) {
     context.signal.throwIfAborted();
-    try {
-      errors.push(...(await renderer.renderFrame(loaded, next, signal, LOAD)).clipErrors);
-    } catch (e) {
-      context.signal.throwIfAborted();
-      if (!signal.aborted) throw e;
-      // the clips that froze in it: the render window won't wait for them again
-      for (const clipId of (e as { stopped?: string[] }).stopped ?? [])
-        errors.push({
-          clipId,
-          component: "",
-          frame: next,
-          kind: "timed-out",
-          message: "draw() took too long and was stopped",
-        });
-      const unfinished: Found = {
-        severity: "error",
-        code: "frame-unfinished",
-        message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
-        at_frame: next,
-        fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
-      };
-      return { errors, next, unfinished };
-    }
-    next++;
+    if (!signal.aborted) throw e;
+    // the clips that froze in it: the render window won't wait for them again
+    for (const clipId of (e as { stopped?: string[] }).stopped ?? [])
+      errors.push({
+        clipId,
+        component: "",
+        frame: next,
+        kind: "timed-out",
+        message: "draw() took too long and was stopped",
+      });
+    const unfinished: Found = {
+      severity: "error",
+      code: "frame-unfinished",
+      message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
+      at_frame: next,
+      fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
+    };
+    return { errors, next, unfinished };
   }
   return { errors, next };
 }

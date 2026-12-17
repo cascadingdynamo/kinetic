@@ -430,6 +430,43 @@ throw new Error("no such thing");`,
   });
 });
 
+describe("RenderHost.checkFrames", () => {
+  type Checked = { ok: boolean; frames: [number, ClipErr[]][]; error?: { name: string } };
+  const broken = () =>
+    makeProject({
+      components: {
+        Throws: component(
+          "Throws",
+          "draw(_c, _p, t) { if (t.frame > 4) throw new Error('no ' + t.frame); }",
+        ),
+        Freeze: component("Freeze", "draw(_c, _p, t) { while (t.frame === 6) {} }"),
+      },
+      clips: [[clip("throws", "Throws")], [clip("freezes", "Freeze")]],
+    });
+
+  it("finds what drawing each frame on its own finds, past a clip that freezes", async () => {
+    const [checked, drawn] = [broken(), broken()];
+    const r = await d.call<Checked>({ cmd: "check", dir: checked, first: 3, last: 9 });
+    const each: Checked["frames"] = [];
+    for (let frame = 3; frame <= 9; frame++) {
+      const one = await d.call<RenderResult>({ cmd: "render", dir: drawn, frame });
+      each.push([frame, one.clipErrors]);
+    }
+    expect(r).toEqual({ ok: true, frames: each });
+    expect(each.map(([, errors]) => errors.length)).toEqual([0, 0, 1, 2, 2, 2, 2]);
+  });
+
+  it("stops when it is aborted, and the next job runs", async () => {
+    const dir = makeProject({ clips: [[clip("bar", "Rect")]] });
+    const r = await d.call<Checked>({ cmd: "check", dir, first: 0, last: 1e6, abortAt: 3 });
+    expect(r).toMatchObject({ ok: false, error: { name: "AbortError" } });
+    expect(r.frames.map(([frame]) => frame)).toEqual([0, 1, 2, 3]);
+    expect(await d.call<Checked>({ cmd: "check", dir, first: 0, last: 1 })).toMatchObject({
+      ok: true,
+    });
+  });
+});
+
 describe("RenderHost.componentTable (the operations' component table)", () => {
   it("is published after each load: the project's components with their props", async () => {
     const dir = makeProject({
