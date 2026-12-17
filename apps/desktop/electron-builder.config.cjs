@@ -86,14 +86,15 @@ module.exports = {
     repo: "kinetic",
     releaseType: "release",
   },
-  // Built only on a Mac (npm run package there), for its own chip. Not released yet (ADR 0008).
+  // Built only on a Mac (npm run package there), for its own chip; a release carries the
+  // Apple silicon one (ADR 0008).
   mac: {
     target: ["dmg"],
     category: "public.app-category.video",
     // in Contents/Resources: a file loose in Contents breaks the app's code signature
     extraResources: LICENCES,
-    // shortcut: an ad-hoc signature runs only on the Mac that built it; a release needs a
-    // Developer ID identity, hardened runtime and notarization
+    // shortcut: signed only ad hoc, so macOS blocks a downloaded copy until the user allows it
+    // (docs/guide/packaging.md); other users need a Developer ID, hardened runtime, notarization
     identity: "-",
     hardenedRuntime: false,
   },

@@ -11,7 +11,7 @@ Early development: not yet usable as an app. What is done and what comes next: [
 An open-source, programmable motion graphics editor built for humans and AI agents.
 
 ## Install
-Download Kinetic for Windows or Linux from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases). Which file to pick and how to install it: [docs/guide/packaging.md](docs/guide/packaging.md). On macOS, build the app yourself with `npm ci` and `npm run package` ([macOS](docs/guide/packaging.md#macos)).
+Download Kinetic for Windows, Linux or macOS (Apple silicon) from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases). Which file to pick and how to install it: [docs/guide/packaging.md](docs/guide/packaging.md).
 
 ## Run it
 - `npm ci` installs everything and activates the git hooks.

@@ -23,6 +23,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
+import { readWithRetry } from "./keyed-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import {
@@ -472,7 +473,7 @@ export class ProjectSession {
     return whileNoWrite(this.dir, this.io, async () => {
       const look = async () => ({
         // the load reports one that can't be read
-        bytes: await this.io.readFile(join(this.dir, "project.json")).catch(() => null),
+        bytes: await readWithRetry(this.io, join(this.dir, "project.json")).catch(() => null),
         notes: await readAgentNotes(this.dir, this.io),
       });
       let { bytes, notes } = await look();

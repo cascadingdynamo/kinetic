@@ -8,6 +8,8 @@ name: Release
 # Windows) -> publish. A failure leaves
 # the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
 # merging again computes the same version and replaces the draft.
+# Last, start-mac starts release-mac.yml, which adds the Mac app to the published release in a run
+# of its own: nothing here ever waits for a Mac.
 # Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` and the two dry-run smoke
 # jobs run,
 # with read-only tokens; the files are kept as a short-lived workflow artifact and smoke-tested
@@ -325,3 +327,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.draft.outputs.version }}
         run: gh release edit "v$VERSION" --draft=false --latest
+
+  # The Mac app comes later, from its own workflow: GitHub's Macs can take hours, or never come.
+  # workflow_dispatch is the one way this token can start another workflow. If it can't, the
+  # release stands as it is (continue-on-error) and release-mac.yml can be started by hand.
+  start-mac:
+    needs: [draft, publish]
+    if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write # start release-mac.yml
+    steps:
+      - name: Start the Mac build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.draft.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh workflow run release-mac.yml --ref main --raw-field "tag=v$VERSION" || {
+            echo "::warning::v$VERSION has no Mac file: its build could not be started. Start it by hand: gh workflow run release-mac.yml -f tag=v$VERSION"
+            exit 1
+          }

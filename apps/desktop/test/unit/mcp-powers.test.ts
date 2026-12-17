@@ -131,8 +131,8 @@ describe("editing", () => {
         asked = resolve;
       });
       const waiting = edit({
-        allowed: async () => {
-          const answer = await allowed();
+        allowed: async (action) => {
+          const answer = await allowed(action);
           asked();
           return answer;
         },

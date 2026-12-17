@@ -2,8 +2,8 @@ name: macOS
 # The app and its dev tooling on macOS (Apple silicon): check:fast and a real export through
 # Electron on one runner, then every integration test of the real window on four. On the runner
 # the app's extra windows are real windows (extra-windows.ts), so the tests a developer's Mac
-# skips (they would show windows on its screen) run here. No release carries a Mac app yet
-# (ADR 0008). Same triggers as the Windows workflow: pull requests that change the app, its
+# skips (they would show windows on its screen) run here. The Mac app a release carries is built
+# by release-mac.yml. Same triggers as the Windows workflow: pull requests that change the app, its
 # packages, its tests or the tooling.
 on:
   pull_request:

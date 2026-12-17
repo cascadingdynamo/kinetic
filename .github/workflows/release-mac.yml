@@ -1,0 +1,104 @@
+name: Release Mac app
+# Adds Kinetic-<version>-mac-arm64.dmg (Apple silicon) to a release that is already published
+# (ADR 0008). release.yml's start-mac job starts it with the release's tag. A run of its own, so a
+# missing Mac never holds up or fails a release; if GitHub drops the job, start it again by hand
+# with the same tag (docs/guide/packaging.md).
+# Without a tag it is a dry run: a numbered build, smoke-tested and kept for 3 days as a workflow
+# artifact, with a read-only token. It never touches a release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release to add the Mac app to, such as v1.2.3. Empty is a dry run.
+        required: false
+        type: string
+permissions: {}
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      # Exactly the release's commit; for a dry run, the branch the run was started on.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Build the Mac app
+        env:
+          TAG: ${{ inputs.tag }}
+          RUN: ${{ github.run_number }}
+        run: bash scripts/package/build-mac.sh "$TAG" "$RUN"
+      - name: Copy it out of the disk image, start it and export with it
+        run: bash scripts/package/smoke-mac.sh apps/desktop/release/out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kinetic-mac
+          path: apps/desktop/release/out/Kinetic-*-mac-arm64.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  # Apart from the build, so nothing that builds or runs the app holds a token that can write.
+  upload:
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two runs for one release take turns here; builds never wait for each other.
+    concurrency:
+      group: release-mac-upload-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # add the file to the release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: kinetic-mac
+          path: ${{ runner.temp }}/pkg
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: bash scripts/package/upload-mac.sh "$TAG" "$RUNNER_TEMP/pkg"
+
+  # A run that fails or is dropped tells nobody, so it gets an issue, assigned to the owner or
+  # GitHub would tell nobody about that either. always(): the job must run after a failed,
+  # dropped or skipped one.
+  report-missing:
+    needs: [build, upload]
+    if: always() && inputs.tag != '' && needs.upload.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
+          TITLE="Mac build failed for $TAG"
+          OPEN="$(gh issue list --state open --limit 1000 --json title --jq '.[].title')"
+          if grep -Fxq -- "$TITLE" <<<"$OPEN"; then
+            echo "An issue for $TAG is already open."
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --assignee "$OWNER" --body "The Mac build for $TAG did not add its file: $RUN_URL
+
+          Start it again: \`gh workflow run release-mac.yml -f tag=$TAG\`, or Actions > Release Mac app > Run workflow. Close this once the release has its Mac file."
