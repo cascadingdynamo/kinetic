@@ -125,9 +125,9 @@ export const appSettings = {
     note: "Settings row label, Agents: whether an AI agent may change a project through Kinetic's commands (Kinetic can't control what it does to files itself). Its choices are Allowed, Ask First and Blocked.",
   },
   "settings.agents.editing.description": {
-    text: "Whether agents can change projects through Kinetic. Ask First stops the agent until you choose Allowed here.",
+    text: "Whether agents can change projects through Kinetic. Ask First needs a yes in your AI app's form, or Allowed here.",
     slot: "description",
-    note: "Tooltip of Agent Edits in Settings. With Ask First the agent's change is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
+    note: "Tooltip of Agent Edits in Settings. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one change) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's change is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
   },
   "settings.agents.exporting.title": {
     text: "Agent Exports",
@@ -135,9 +135,9 @@ export const appSettings = {
     note: "Settings row label, Agents: whether an AI agent may export a project as a video file through Kinetic's commands. Its choices are Allowed, Ask First and Blocked.",
   },
   "settings.agents.exporting.description": {
-    text: "Whether agents can export videos through Kinetic. Ask First stops the agent until you choose Allowed here.",
+    text: "Whether agents can export videos through Kinetic. Ask First needs a yes in your AI app's form, or Allowed here.",
     slot: "description",
-    note: "Tooltip of Agent Exports in Settings. With Ask First the agent's export is refused and the agent is told to ask the user; Kinetic itself shows no question, and a yes in the chat changes nothing: the user chooses Allowed here.",
+    note: "Tooltip of Agent Exports in Settings. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one export) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's export is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
   },
   "settings.agents.access.allowed": {
     text: "Allowed",
