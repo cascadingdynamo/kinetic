@@ -264,7 +264,8 @@ line gets `kinetic learn`.
 ### `edit`
 
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
-Out: the shared `ChangeResult`.
+Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
+`would_apply` stands in place of `applied`, and there is no `verify`. A `note` says why nothing was written.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
@@ -279,7 +280,7 @@ Out: the shared `ChangeResult`.
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
-{ "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
+{ "saved": true, "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
   "verify": { "kind": "frames", "ranges": [{ "from": 0, "to": 89 }] }, "warnings": [] }
 ```
 

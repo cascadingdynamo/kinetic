@@ -2345,7 +2345,7 @@ describe("the text output", () => {
     ]);
   });
 
-  it("says how to check the change, and a dry run says nothing was written", () => {
+  it("says how to check the change, and of a dry run only that nothing was written", () => {
     const frames = result({
       verify: {
         kind: "frames",
@@ -2366,9 +2366,7 @@ describe("the text output", () => {
         wouldWrite: true,
         result: result({ applied: 2, verify: { kind: "project" } }),
       }),
-    ).toBe(
-      "Dry run: 2 changes would apply to p/project.json; nothing was written.\nTo check it, render frames across the project (kinetic render-frame).",
-    );
+    ).toBe("Dry run: 2 changes would apply to p/project.json; nothing was written.");
     expect(
       formatApplied("p/project.json", 1, {
         ok: true,
