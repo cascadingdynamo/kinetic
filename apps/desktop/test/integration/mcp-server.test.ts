@@ -72,8 +72,9 @@ describe("kinetic mcp", () => {
         required: ["text"],
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true, destructiveHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     });
+    for (const t of listed) expect(t).toMatchObject({ annotations: { openWorldHint: false } });
 
     const current = await place.serve();
     const _meta = {

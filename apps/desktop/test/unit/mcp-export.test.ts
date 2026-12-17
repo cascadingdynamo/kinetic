@@ -7,10 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
-import { wayOut } from "../../src/main/mcp/projects.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
+import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -86,6 +86,18 @@ it("passes on how far it is to a client that asked", async () => {
   await call({ out_file: "a.mp4" }, {}, { progress });
   expect(progress).toHaveBeenCalledWith(3, 30);
   expect((await call({ out_file: "b.mp4" })).data).toBeDefined();
+});
+
+it("warns of the sound it leaves out, and only then", async () => {
+  // the example has one sound
+  expect((await call({ out_file: "a.mp4" })).data).toMatchObject({
+    file: "a.mp4",
+    warnings: [expect.stringContaining("1 audio clip is left out")],
+  });
+  const doc = exampleProject();
+  const tracks = (doc.tracks as { kind: string }[]).filter((t) => t.kind !== "audio");
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, tracks }));
+  expect((await call({ out_file: "b.mp4" })).data).toMatchObject({ warnings: [] });
 });
 
 it("names the clips that weren't drawn, within the budget", async () => {

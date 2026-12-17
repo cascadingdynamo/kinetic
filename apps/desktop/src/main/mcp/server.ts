@@ -20,14 +20,15 @@ import { agentAccess } from "../../shared/agent-access.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
+import { wayOut } from "../way-out.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
 import { powersOf, settingsReader } from "./powers.js";
-import { agentOfClient, resolveProject, wayOut } from "./projects.js";
+import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
-import { SET_SETTING } from "./tool.js";
+import { annotationsOf, SET_SETTING } from "./tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -154,10 +155,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           inputSchema: published(tool.input, "input"),
           // a tool that declares one must give structured data
           ...(tool.picture ? {} : { outputSchema: published(tool.output, "output") }),
-          annotations: {
-            readOnlyHint: tool.hints.readOnly,
-            destructiveHint: tool.hints.destructive,
-          },
+          annotations: annotationsOf(tool),
         },
         (input: unknown, ctx) => {
           const { envelope, inputResponses } = ctx.mcpReq;

@@ -206,6 +206,7 @@ describe("exporting", () => {
     const { signal } = new AbortController();
     expect(await exported({ signal })).toEqual({
       seconds: 1,
+      warnings: [],
       problems: [],
       clipErrors: [],
     });
@@ -238,7 +239,7 @@ describe("exporting", () => {
 describe("the file an export may write", () => {
   const OUTSIDE = { categories: ["exporting", "outsideFiles"] } as const;
   const VIDEO = Buffer.from("a new video");
-  const SAVED = { seconds: 1, problems: [], clipErrors: [] };
+  const SAVED = { seconds: 1, warnings: [], problems: [], clipErrors: [] };
   /** What happens while the video renders. */
   let meanwhile = async () => {};
   beforeEach(() => {
