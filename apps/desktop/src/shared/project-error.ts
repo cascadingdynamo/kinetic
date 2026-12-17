@@ -28,9 +28,9 @@ export class ProjectError extends Error {
   }
 }
 
-/** Why a project didn't open: the folder is gone, has no project.json, can't be read, or its
-    files have errors. The start screen says it in the window's language (E16). */
-export type OpenCause = "missing" | "noProjectJson" | "unreadable" | "errors";
+/** Why a project didn't open: the folder is gone, has no project.json, can't be read, its files
+    have errors, or the open project is still saving, so it was kept. The start screen says it in the window's language (E16). */
+export type OpenCause = "missing" | "noProjectJson" | "unreadable" | "errors" | "stillSaving";
 
 /** A failure's message as main threw it: without Electron's wrapper and the thrown class's
     name (#322). Every reader of a failed call's message goes through it. */

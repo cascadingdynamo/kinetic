@@ -320,7 +320,7 @@ export const errorsAndWrites = {
   "project.unsaved.stillSaving": {
     text: "Project kept open: last changes still being saved",
     slot: "toast",
-    note: "Toast when the user closes the project (or opens another) and its last changes are still on their way to a slow disk after 15 seconds: nothing was closed or lost.",
+    note: "Toast when the user closes the project (or opens another) and its last changes, or the backup copy made of them, are still on their way to a slow disk: nothing was closed or lost.",
   },
   "project.unsaved.body": {
     text: "{count, plural, one {# change isn't in project.json. To keep it, choose “Cancel”, then “Retry Save”.} other {# changes aren't in project.json. To keep them, choose “Cancel”, then “Retry Save”.}}",

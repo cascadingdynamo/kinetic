@@ -6,7 +6,7 @@
  * can take it back. The project session and the file write are faked; the handlers are real.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -750,8 +750,8 @@ describe("snapshots of the open project (plan Task 21)", () => {
       release.resolve();
     };
   };
-  const copied = (name: string, file: string) =>
-    readFileSync(join(project, ".kinetic", "snapshots", name, file), "utf8");
+  const copied = (name: string, file: string, dir = project) =>
+    readFileSync(join(dir, ".kinetic", "snapshots", name, file), "utf8");
 
   it.each(["close", "switch", "reopen", "ending"])(
     "%s drains a slow opening snapshot before releasing its folder (#283)",
@@ -931,6 +931,128 @@ describe("snapshots of the open project (plan Task 21)", () => {
     }
     expect(await call("project:waveformKey", "tone", payload.sessionId)).toEqual({ hash: "abc" });
     expect(await listSnapshots(project)).toHaveLength(1);
+  });
+
+  it.each(["opened", "refused"])(
+    "a switch that waits for the old project copies the new one as it was read (%s, #283)",
+    async (how) => {
+      const release = await openHeld();
+      holdCopy = undefined; // only the open project's copy stays held
+      if (how === "refused") closeWaitMs = 400;
+      mkdirSync(join(home, "components"));
+      writeFileSync(join(home, "project.json"), "{}");
+      writeFileSync(join(home, "components/Title.ts"), "original");
+      const switching = call("project:open", home);
+      try {
+        await vi.waitFor(async () => expect(await listSnapshots(home)).toHaveLength(1));
+        writeFileSync(join(home, "components/Title.ts"), "changed outside");
+        if (how === "refused")
+          expect(await switching).toMatchObject({ ok: false, cause: "stillSaving" });
+      } finally {
+        closeWaitMs = undefined;
+        release();
+        await switching;
+        await snapshotsTaken();
+      }
+      const names = await listSnapshots(home);
+      expect(names).toHaveLength(1);
+      expect(copied(names[0] as string, "components/Title.ts", home)).toBe("original");
+      expect(await listSnapshots(project)).toHaveLength(1);
+    },
+  );
+
+  it.each(["invalid", "gone", "superseded"])(
+    "a candidate that isn't opened (%s) is let go once its copy has ended, and a quit waits for it (#283)",
+    async (how) => {
+      writeFileSync(join(home, "project.json"), "{}");
+      await call("project:open", project);
+      await snapshotsTaken();
+      const write = call("project:applyBatch", [set(1)], { by: "you" });
+      await writeStarted(1);
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      holdCopy = () => {
+        started.resolve();
+        return release.promise;
+      };
+      let answered = false;
+      let ended = false;
+      const switching = call("project:open", home).finally(() => {
+        answered = true;
+      });
+      await started.promise;
+      if (how === "superseded")
+        expect(await call("project:open", MISSING)).toMatchObject({ ok: false });
+      else
+        watcher({
+          dir: home,
+          reason: how === "gone" ? how : "reload",
+          load: null,
+          changed: [],
+          problems: [],
+        });
+      writes[0]?.finish();
+      await write;
+      const ending = finishSnapshots().then(() => {
+        ended = true;
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      const early = { answered, ended };
+      holdCopy = undefined;
+      release.resolve();
+      expect(await switching).toMatchObject({ ok: how === "superseded" });
+      await ending;
+      expect(early).toEqual({ answered: false, ended: false });
+      expect(readdirSync(join(home, ".kinetic/snapshots"))).toHaveLength(1); // no half copy
+      const payload = sent.find((m) => m.channel === "project:payload")?.data;
+      const { sessionId } = payload as { sessionId: number };
+      expect(await call("project:waveformKey", "tone", sessionId)).toEqual({ hash: "abc" });
+    },
+  );
+
+  it("a switch never waits for the new project's own copy (#283)", async () => {
+    await call("project:open", project);
+    await snapshotsTaken();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    holdCopy = () => {
+      started.resolve();
+      return release.promise;
+    };
+    writeFileSync(join(home, "project.json"), "{}");
+    closeWaitMs = 400;
+    try {
+      const switching = call("project:open", home);
+      await started.promise;
+      expect(await switching).toEqual({ ok: true });
+    } finally {
+      closeWaitMs = undefined;
+      holdCopy = undefined;
+      release.resolve();
+      await snapshotsTaken();
+    }
+  });
+
+  it("an opening copy that failed before its project was installed is still said (#283)", async () => {
+    await call("project:open", project);
+    await snapshotsTaken();
+    const write = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const failed = Promise.withResolvers<void>();
+    holdCopy = async () => {
+      failed.resolve();
+      throw new Error("disk full");
+    };
+    writeFileSync(join(home, "project.json"), "{}");
+    const switching = call("project:open", home);
+    await failed.promise;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(outputLines()).toEqual([]); // the open project's copy is fine
+    holdCopy = undefined;
+    writes[0]?.finish();
+    await write;
+    expect(await switching).toEqual({ ok: true });
+    expect(outputLines()).toHaveLength(1);
   });
 
   it("a restart takes an edit made while the copy finishes, and waits for it (#283)", async () => {

@@ -369,7 +369,7 @@ describe("the restart prompt and badge", () => {
       await app.whenSettled();
       expect(await app.restarts()).toEqual([]);
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
-        "Couldn't save before restarting, so Kinetic is still running",
+        "Couldn't finish saving, so Kinetic didn't restart",
       );
       // with Settings closed, main's own notice of the failed write still shows (owner ruling)
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
@@ -417,7 +417,7 @@ describe("the restart prompt and badge", () => {
         expect(await s.ui(PROMPT)).toBe(true);
         await clickOn(s, "[data-confirm-ok]");
         await s.waitFor(
-          "document.querySelector('[data-settings-said]')?.textContent?.startsWith(\"Couldn't save before restarting\")",
+          "document.querySelector('[data-settings-said]')?.textContent?.startsWith(\"Couldn't finish saving\")",
           { label: "the footer says the restart failed" },
         );
         await app.whenSettled();
@@ -536,7 +536,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
       await clickOn(s, "[data-confirm-ok]");
       await app.whenSettled();
       // the restart ended (relaunch and exit), or it failed and said why
-      const FAILED = "Couldn't save before restarting, so Kinetic is still running";
+      const FAILED = "Couldn't finish saving, so Kinetic didn't restart";
       const a = app;
       await expect
         .poll(

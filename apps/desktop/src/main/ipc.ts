@@ -630,14 +630,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const code = codeWrites;
       const drained = () => seen === projectWrites && code === codeWrites;
       await Promise.all([seen, code]);
-      if (!drained()) continue;
       // Restart still accepts edits while a backup is finishing.
       if (active) await active.whenIdle();
       if (drained()) return;
     }
   }
-  function finishSnapshots() {
-    return writesDone(snapshots ?? browser?.store);
+  /** Every open's copy, also of a project that then wasn't installed. */
+  let openCopies: Promise<void> = Promise.resolve();
+  async function finishSnapshots(): Promise<void> {
+    await Promise.all([writesDone(snapshots ?? browser?.store), openCopies]);
   }
   /** True once `work` has ended, false at the bound. */
   async function inTime(work: Promise<unknown>): Promise<boolean> {
@@ -661,7 +662,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (mode === "leave" && !snapshots && !browser) return true;
     if (mode === "leave") leaving++;
     try {
-      return await inTime(finishSnapshots());
+      // a close or switch lets only the open project's folder go: never held up by another's disk
+      return await inTime(
+        mode === "leave" ? writesDone(snapshots ?? browser?.store) : finishSnapshots(),
+      );
     } finally {
       if (mode === "leave") leaving--;
     }
@@ -776,19 +780,41 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // project already has them (the remembered safe-zone set, never None and then the set).
     // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
     const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
-    if (mine === latest && !wc.isDestroyed() && !(await releaseSnapshots())) {
+    const current = () => mine === latest && !wc.isDestroyed();
+    if (!current()) {
       next.close();
-      return { ok: false, project: true, dir, message: stillSaving };
+      return { ok: true };
     }
-    if (mine !== latest || wc.isDestroyed()) {
+    let copyFailed = undefined as Parameters<typeof snapshotFailed> | undefined;
+    const snaps: ProjectSnapshots = new ProjectSnapshots(next.dir, {
+      ...(services.io ? { io: services.io } : {}),
+      ...(services.now ? { now: services.now } : {}),
+      kept: () => snapshotsKeptOf(loaded.prefs.values()),
+      // a snapshot still running when its project closed says nothing about the open one
+      onFailure: (reason, why) => {
+        if (snapshots === snaps) snapshotFailed(reason, why);
+        else copyFailed = [reason, why]; // told once it is the open project
+      },
+    });
+    // Before the wait for the old project: another program may change this one's components
+    // meanwhile. Of the bytes the open read, so a save just after the open is not in it.
+    void snaps.take("open", next.openedBytes ?? undefined);
+    openCopies = openCopies.then(() => snaps.whenIdle());
+    const freed = await releaseSnapshots();
+    // Watches start before prefs and the previous project's snapshot have landed.
+    // Install the latest good revision as one open, never a stale first payload.
+    if (!freed || !current() || !payload.load) {
+      const answer: OpenResult = !freed
+        ? { ok: false, project: true, dir, cause: "stillSaving", message: stillSaving }
+        : current()
+          ? refuseCandidate(payload)
+          : { ok: true };
       next.close();
       // its outside saves belong to no history: never told, their undo never issued
       early.length = 0;
-      return { ok: true };
+      await inTime(snaps.whenIdle()); // the folder is let go with no copy under way
+      return answer;
     }
-    // Watches start before prefs and the previous project's snapshot have landed.
-    // Install the latest good revision as one open, never a stale first payload.
-    if (!payload.load) return refuseCandidate(payload);
     payload = { ...payload, changed: [], reason: "open" };
     opened = true;
     session?.close();
@@ -800,20 +826,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
     local = Promise.resolve(loaded.prefs);
-    const snaps: ProjectSnapshots = new ProjectSnapshots(next.dir, {
-      ...(services.io ? { io: services.io } : {}),
-      ...(services.now ? { now: services.now } : {}),
-      kept: () => snapshotsKeptOf(loaded.prefs.values()),
-      // a snapshot still running when its project closed says nothing about the open one
-      onFailure: (reason, why) => {
-        if (snapshots === snaps) snapshotFailed(reason, why);
-      },
-    });
+    // its opening copy is never waited for: the project is open whether or not it can be taken
     snapshots = snaps;
+    if (copyFailed) snapshotFailed(...copyFailed);
     browser = new SnapshotSession(next.dir, snaps, next, services.io);
-    // never waited for: the project is open whether or not it can be taken; of the bytes the
-    // open read, so a save just after the open is not in the open's snapshot
-    void snapshots.take("open", next.openedBytes ?? undefined);
     lastPayload = payload;
     wc.send("project:payload", {
       ...payload,

@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
-import { type OpenCause, ProjectError } from "../shared/project-error.js";
+import { isProjectError, type OpenCause, ProjectError } from "../shared/project-error.js";
 import {
   currentLocale,
   subscribeLocale,
@@ -146,6 +146,7 @@ function failOpen(
   dir?: string,
 ): void {
   const path = r.dir ?? dir;
+  if (r.cause === "stillSaving") actionToast(t("project.unsaved.stillSaving"));
   if (r.project && (slot === "recent" || useStore.getState().project === null)) {
     setStartFailure({
       // Resolve the wording at render time. A language switch keeps the path and reason.
@@ -322,7 +323,11 @@ export async function closeProject(): Promise<void> {
   return duringSwitch(async () => {
     if (!(await leaveProject())) return;
     latestOpen++;
-    const closed = await window.kinetic.project.close();
+    const closed = await window.kinetic.project.close().catch((e: unknown) => {
+      // main's one expected refusal: it is still saving, and the project stays open
+      if (isProjectError(e)) actionToast(t("project.unsaved.stillSaving"));
+      throw e;
+    });
     // A later open can install a new session or fail while the close answer is in flight.
     if (closed === null || closed !== useStore.getState().project?.sessionId) return;
     clearHistory();
