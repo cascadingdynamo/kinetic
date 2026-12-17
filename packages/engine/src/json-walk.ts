@@ -4,6 +4,8 @@
  * overflow the stack (#263).
  */
 
+import { pathText } from "./quote.js";
+
 type Obj = Record<string, unknown>;
 
 /** Sets an own member, even one named `__proto__`, as JSON.parse does. */
@@ -106,7 +108,7 @@ export function tooDeepProblem(
   const at = tooDeepAt(v, max);
   if (at === null) return null;
   // the first few steps say where it starts; the rest would only repeat
-  const shown = at.length > 6 ? [...at.slice(0, 6), "…"] : at;
-  const where = at.length > 0 ? ` (at ${shown.join(".")})` : "";
+  const where =
+    at.length > 0 ? ` (at ${pathText(at.slice(0, 6))}${at.length > 6 ? ".…" : ""})` : "";
   return `${what} is nested too deep (over ${max} levels)${where}`;
 }

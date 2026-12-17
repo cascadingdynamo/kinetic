@@ -117,7 +117,7 @@ describe("the overview", () => {
         kind: "clip",
         id: "title",
         name: "Title",
-        where: "Title, 0:02–0:05, Words track",
+        where: '"Title", 0:02–0:05, "Words" track',
         track_id: "t1",
         track_name: "Words",
         from_frame: 60,
@@ -491,8 +491,8 @@ describe("naming one item", () => {
       code: "item.ambiguous",
       field: "item",
       accepted: [
-        { kind: "clip", id: "a", where: "Title, 0:00–0:03, Main track" },
-        { kind: "clip", id: "b", where: "Title, 0:10.8–0:13.8, Extra track" },
+        { kind: "clip", id: "a", where: '"Title", 0:00–0:03, "Main" track' },
+        { kind: "clip", id: "b", where: '"Title", 0:10.8–0:13.8, "Extra" track' },
       ],
     });
     expect(names(await page({ item: "Title", track: "Extra" }))).toEqual(["b"]);
@@ -561,7 +561,7 @@ describe("naming one item", () => {
     expect(r).toMatchObject({
       code: "find.leftOut",
       field: "item",
-      accepted: [{ kind: "clip", id: "b", where: "Title, 0:10.8–0:13.8, Extra track" }],
+      accepted: [{ kind: "clip", id: "b", where: '"Title", 0:10.8–0:13.8, "Extra" track' }],
     });
     expect(r.fix).toMatch(/`track`.*`to_frame`/);
     expect(await refused({ item: "b", query: "zebra" })).toMatchObject({ code: "find.leftOut" });

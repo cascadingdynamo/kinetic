@@ -14,7 +14,11 @@ import {
   type ClipError,
   exportWarnings,
   FIT_TO_CLIPS,
+  named,
+  noHiddenBreaks,
+  oneLine,
   projectLength,
+  quoted,
 } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -81,8 +85,9 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
     stream.write(text, () => res());
   });
 }
-const out = (text: string) => write(process.stdout, `${text}\n`);
-const err = (text: string) => write(process.stderr, `${text}\n`);
+// no line breaks but the ones Kinetic writes: JSON and the project's text keep theirs escaped
+const out = (text: string) => write(process.stdout, `${noHiddenBreaks(text)}\n`);
+const err = (text: string) => write(process.stderr, `${noHiddenBreaks(text)}\n`);
 
 /** Kinetic's settings, with the languages this build has, as the app reads them. */
 const settingsHere = async () =>
@@ -315,7 +320,11 @@ class Cli {
     const refuse = async (refusal: Refusal & { fix?: string }) => {
       const { message, accepted, fix } = refusal;
       const near = (Array.isArray(accepted) ? accepted : []) as { id: string; where: string }[];
-      const lines = [`error: ${message}`, ...near.map((n) => `  ${n.id}  (${n.where})`), fix];
+      const lines = [
+        `error: ${oneLine(message)}`,
+        ...near.map((n) => `  ${oneLine(n.id)}  (${oneLine(n.where)})`),
+        fix && oneLine(fix),
+      ];
       // why no components loaded: a refusal alone can't say
       const why = Object.keys(components).length === 0 ? problems : [];
       if (o.json) await out(refusedLine(refusal, why));
@@ -441,7 +450,7 @@ class Cli {
           ...("hidden" in t && t.hidden ? ["hidden"] : []),
           ...("muted" in t && t.muted ? ["muted"] : []),
         ];
-        lines.push(`  ${t.id} "${t.name}" (${states.join(", ")})`);
+        lines.push(`  ${named(t.id)} ${quoted(t.name)} (${states.join(", ")})`);
         for (const c of t.clips) {
           const what = "component" in c ? c.component : `audio ${c.asset}`;
           lines.push(
@@ -465,7 +474,7 @@ class Cli {
       lines.push(`  ${name} (${c.source}${used.has(name) ? ", used" : ""})`);
       for (const [prop, d] of Object.entries(c.props)) lines.push(`    ${propInfoLine(prop, d)}`);
     }
-    await out(lines.join("\n"));
+    await out(lines.map(oneLine).join("\n"));
     await report(problems);
     return code;
   }
@@ -612,7 +621,7 @@ class Cli {
               error: message,
             }),
           );
-        } else await err(message);
+        } else await err(oneLine(message));
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
@@ -738,7 +747,7 @@ class Cli {
         );
       else {
         if (refusal) await err(formatRefusal(refusal, total));
-        await err(message);
+        await err(oneLine(message));
       }
       return STOP_EXIT[stoppedBy];
     }
@@ -792,7 +801,7 @@ class Cli {
     const r = await lessonOf(pos.topic === undefined ? {} : { topic: pos.topic }, project);
     if (isRefusal(r)) {
       const near = (r.accepted as string[] | undefined) ?? [];
-      await (o.json ? out(refusedLine(r)) : err([r.message, ...near].join("\n  ")));
+      await (o.json ? out(refusedLine(r)) : err([r.message, ...near].map(oneLine).join("\n  ")));
       return EXIT.problems;
     }
     await out(
@@ -899,7 +908,7 @@ async function fail(json: boolean, message: string, code: number, usage?: string
   if (json) {
     await out(JSON.stringify({ ok: false, problems: [], clipErrors: [], error: message }));
   } else {
-    await err(`error: ${message}`);
+    await err(`error: ${oneLine(message)}`);
     if (usage) await err(`\n${usage}`);
   }
   return code;
@@ -1032,5 +1041,5 @@ function trackStateLine(t: TrackState): string {
       ? ["locked by the user: changes to its clips are refused; ask the user before unlocking it"]
       : []),
   ];
-  return `track ${t.id} "${t.name}" is ${what.join("; ")}`;
+  return `track ${named(t.id)} ${quoted(t.name)} is ${what.join("; ")}`;
 }

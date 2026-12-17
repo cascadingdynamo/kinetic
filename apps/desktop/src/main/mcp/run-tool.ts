@@ -3,7 +3,7 @@
  * answer. Nothing here throws: whatever goes wrong is a refusal whose whole text says the code, the
  * cause, the argument and what to do, in words that fit this server and not the command line.
  */
-import { oneLine } from "@kinetic/engine";
+import { noHiddenBreaks, oneLine, pathText } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import type { z } from "zod";
 import {
@@ -143,6 +143,9 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
     given as data under Kinetic's sentence, never in it. */
 type ToolRefusal = Refusal & { fix?: string; wrong?: readonly string[] };
 
+/** `v` as JSON on one line. */
+const jsonLine = (v: unknown): string => noHiddenBreaks(JSON.stringify(v) ?? "");
+
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
 export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   const { code } = refusal;
@@ -155,13 +158,11 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
     `Refused (${oneLine(cut(code, 100))}): ${oneLine(cut(message, 2000))}`,
     ...(field === undefined ? [] : [`Argument: ${oneLine(cut(field, 200))}`]),
     `Fix: ${oneLine(cut(fixFor(code, tool) ?? own, 700))}`,
-    ...(code.startsWith("arguments.") ? [`Example: ${JSON.stringify(tool.example)}`] : []),
+    ...(code.startsWith("arguments.") ? [`Example: ${jsonLine(tool.example)}`] : []),
   ].join("\n");
   const list = (title: string, values: readonly unknown[]) => {
     const more = (n: number) => `\n- and ${n} more`;
-    const lines = values
-      .slice(0, MAX_LISTED)
-      .map((v) => `\n- ${cut(JSON.stringify(v) ?? "", 500)}`);
+    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(jsonLine(v), 500)}`);
     let added = `\n${title}:`;
     let n = 0;
     const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
@@ -221,7 +222,7 @@ function wanted(issue: z.core.$ZodIssue): string {
 function ways(errors: readonly z.core.$ZodIssue[][]): string {
   const all = errors.flatMap(([issue]) => {
     if (!issue) return [];
-    const at = issue.path.map(String).join(".");
+    const at = pathText(issue.path);
     return [at ? `an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
   });
   const last = all.pop() ?? "";
@@ -231,7 +232,7 @@ function ways(errors: readonly z.core.$ZodIssue[][]): string {
 /** Why the input isn't one the tool takes: every fault in the message, the first one's code. */
 function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
   const faults = error.issues.map((issue): Refusal => {
-    const at = issue.path.map(String).join(".");
+    const at = pathText(issue.path);
     if (issue.code === "unrecognized_keys") {
       const key = issue.keys[0] as string;
       return {
@@ -323,7 +324,7 @@ export async function runTool(
     if (!input.success)
       return refused(
         { ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX },
-        input.error.issues.map((issue) => issue.path.map(String).join(".")),
+        input.error.issues.map((issue) => pathText(issue.path)),
       );
     const category = categoryOf(tool, input.data as never);
     let can = {};
@@ -415,7 +416,7 @@ export async function runTool(
     const output = tool.output.safeParse(result);
     if (!output.success) throw output.error;
     return {
-      content: [...pictures, { type: "text", text: JSON.stringify(output.data) }],
+      content: [...pictures, { type: "text", text: jsonLine(output.data) }],
       ...(tool.picture ? {} : { structuredContent: output.data }),
     };
   } catch (error) {

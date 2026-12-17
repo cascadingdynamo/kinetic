@@ -7,6 +7,7 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   type ClipError,
+  pathText,
   projectLength,
   quoted,
 } from "@kinetic/engine";
@@ -144,7 +145,7 @@ const cantDraw = (problems: readonly Problem[]): Refused => {
   const errors = problems.filter((p) => p.severity === "error");
   // a missing picture, say, is an error too, but stops no drawing
   const first = errors.find((p) => p.code === "component-build") ?? errors[0];
-  const place = first?.path.length ? `${first.path.join(".")}: ` : "";
+  const place = first?.path.length ? `${pathText(first.path)}: ` : "";
   const why = `${place}${first?.message ?? "It has errors."}`;
   return {
     code: "look.cantDraw",

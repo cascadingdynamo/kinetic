@@ -5,21 +5,17 @@
  * own instance for the preview (ui/preview/worker-client.ts), drawing with the same drawFrame.
  */
 import {
-  BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   boundsEnv,
   type ClipError,
-  type ComponentDef,
   type ComponentRegistry,
   clipBounds,
   createLayerPool,
-  defineComponent,
   EASING_NAMES,
   ease,
   type LayerPool,
   p,
   projectLength,
-  propProblem,
   quoted,
   type RenderAssets,
   renderFrame,
@@ -27,6 +23,7 @@ import {
   withSandbox,
 } from "@kinetic/engine";
 import { type Problem, type Project, validateProject } from "@kinetic/project";
+import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
@@ -80,29 +77,6 @@ scope.addEventListener("unhandledrejection", (e) => {
   });
 });
 
-/** What the bundle's defineComponent returns for a definition it rejects (see loadComponents). */
-interface InvalidComponent {
-  invalidComponent: { name: string; message: string };
-}
-
-function isInvalidComponent(v: unknown): v is InvalidComponent {
-  return typeof (v as Partial<InvalidComponent> | null)?.invalidComponent?.message === "string";
-}
-
-/**
- * defineComponent for component bundles: a rejected definition (bad name, a prop that is not
- * p.*()) must not stop the whole bundle from loading, so it becomes a marker that loadComponents
- * reports as a problem, and only that component is left out.
- */
-function defineComponentInBundle(def: Parameters<typeof defineComponent>[0]): unknown {
-  try {
-    return defineComponent(def);
-  } catch (e) {
-    const name = typeof def?.name === "string" ? def.name : "?";
-    return { invalidComponent: { name, message: messageOf(e) } } satisfies InvalidComponent;
-  }
-}
-
 /** The `kinetic` module that component bundles import. */
 Object.defineProperty(globalThis, "__KINETIC__", {
   value: Object.freeze({
@@ -130,35 +104,7 @@ let loaded: Loaded | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-/** Why `v` is not a usable component (re-checked: the export may not come from defineComponent). */
-function componentProblem(v: unknown): string | undefined {
-  const o = v as { name?: unknown; draw?: unknown; props?: unknown; bounds?: unknown } | null;
-  if (
-    typeof o?.name !== "string" ||
-    typeof o.draw !== "function" ||
-    typeof o.props !== "object" ||
-    o.props === null
-  ) {
-    return "A component file's default export is not a defineComponent(...) result";
-  }
-  if (o.bounds !== undefined && typeof o.bounds !== "function") {
-    return `Component ${quoted(o.name)}: bounds must be a function`;
-  }
-  for (const [key, pd] of Object.entries(o.props)) {
-    const why = propProblem(key, pd);
-    if (why) return `Component ${quoted(o.name)}: ${why}`;
-  }
-  return undefined;
-}
-
 async function loadComponents(code: string, problems: Problem[]) {
-  // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
-  const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
-  const sources = new Map<string, string>();
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
@@ -169,52 +115,13 @@ async function loadComponents(code: string, problems: Problem[]) {
       () => import(/* @vite-ignore */ url) as Promise<{ default?: unknown; files?: unknown }>,
     );
   } catch (e) {
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: `Component code failed to load: ${quoted(messageOf(e))}`,
-      path: [],
-    });
-    return { components: registry, locateError, sources };
+    problems.push(loadFailed(e));
+    mod = {};
   } finally {
     URL.revokeObjectURL(url);
     post({ type: "loading" });
   }
-  const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
-  const files = Array.isArray(mod.files) ? (mod.files as unknown[]) : [];
-  for (const [i, exported] of defs.entries()) {
-    const file = typeof files[i] === "string" ? { file: files[i] as string } : {};
-    const why = isInvalidComponent(exported)
-      ? exported.invalidComponent.message
-      : componentProblem(exported);
-    if (why !== undefined) {
-      problems.push({
-        severity: "error",
-        code: "component-build",
-        message: `${why}; the component was left out, its clips draw placeholders`,
-        path: [],
-        ...file,
-      });
-      continue;
-    }
-    const def = exported as ComponentDef<unknown>;
-    const previous = sources.get(def.name);
-    if (previous || BUILTIN_COMPONENTS.has(def.name)) {
-      problems.push({
-        severity: "warning",
-        code: "component-build",
-        message: previous
-          ? `Component ${quoted(def.name)} replaces the export from ${previous}. Rename one component to use both.`
-          : `Project component ${quoted(def.name)} replaces the built-in component of the same name`,
-        ...file,
-        path: [],
-      });
-    }
-    registry.set(def.name, def);
-    if (file.file) sources.set(def.name, file.file);
-    else sources.delete(def.name);
-  }
-  return { components: registry, locateError, sources };
+  return { ...componentsOf(mod, problems), locateError };
 }
 
 async function loadAssets(

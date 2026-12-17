@@ -41,7 +41,7 @@
 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, pathText } from "@kinetic/engine";
 import {
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
@@ -694,7 +694,7 @@ function changeOf(
       ? undefined
       : addedError(was.json, now.json, returnsTo === undefined ? judgedBy : undefined);
   if (added) {
-    const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
+    const reason = `This change adds an error to project.json: ${added.message} (at ${pathText(added.path) || "the top"})`;
     return {
       ...refuse({ key: "project.write.refused" }, reason),
       refusal: { code: "project.write.addsError", message: reason },

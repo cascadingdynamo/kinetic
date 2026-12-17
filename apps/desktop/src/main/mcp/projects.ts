@@ -8,7 +8,7 @@ import path from "node:path";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
 import { isInside } from "../library.js";
-import { quote } from "./quote.js";
+import { quote, quotePath } from "./quote.js";
 
 /** A seam for tests: Windows paths on any computer. */
 interface Paths {
@@ -78,7 +78,7 @@ export async function resolveProject(
   if ((await leadsTo(project, o)) !== project)
     return {
       code: "project.gone",
-      message: `The project folder ${project} is gone, or leads to another place since the server started.`,
+      message: `The project folder ${quotePath(project)} is gone, or leads to another place since the server started.`,
       fix: "Ask the user to put the folder back, or to start the server again with the right one.",
     };
   // the command line follows these links; what an agent does stays in the folder the user named
@@ -86,7 +86,7 @@ export async function resolveProject(
     if (typeof (await confine(project, name, "project", o)) !== "string")
       return {
         code: "project.linksOut",
-        message: `${name} in ${project} is a link that doesn't lead to a place inside the project folder.`,
+        message: `${name} in ${quotePath(project)} is a link that doesn't lead to a place inside the project folder.`,
         fix: "Tell the user: these tools work only on a project whose own files are in its folder.",
       };
   return project;

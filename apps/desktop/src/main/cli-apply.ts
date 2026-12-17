@@ -23,7 +23,7 @@
  */
 
 import { join } from "node:path";
-import { quoted } from "@kinetic/engine";
+import { oneLine, pathText, quoted } from "@kinetic/engine";
 import {
   baseOlderRefusal,
   baseUnknownRefusal,
@@ -187,7 +187,7 @@ function exampleOf(type: string): OperationCall | undefined {
 /** A batch that would be accepted, for a batch file of the wrong shape. */
 const BATCH_EXAMPLE = (): OperationCall[] => [exampleOf("moveClip") as OperationCall];
 
-const pathText = (path: readonly PropertyKey[]) =>
+const batchPlace = (path: readonly PropertyKey[]) =>
   path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
 
 const whole = (
@@ -302,7 +302,7 @@ export function readCalls(
       const r = schemaRefusal(type, parsed.error);
       // the place is said by `at`: the message lists the issues only
       const message = r.message.replace(`Bad ${type} payload: `, "");
-      return refuse(`.payload${pathText(parsed.error.issues[0]?.path ?? [])}`, { ...r, message });
+      return refuse(`.payload${batchPlace(parsed.error.issues[0]?.path ?? [])}`, { ...r, message });
     }
     const call = { type, payload: item.payload };
     const unknown = unknownMember(call);
@@ -930,20 +930,20 @@ function refusalOf(
 export function formatRefusal(r: ApplyRefusal, total: number): string {
   const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
   const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
-  const lines = [`${where}${r.message}${r.errno ? ` (${r.errno})` : ""}`];
+  const lines = [`${where}${oneLine(r.message)}${r.errno ? ` (${r.errno})` : ""}`];
   // each value changed since the agent's read
-  for (const c of r.conflicts ?? []) lines.push(`  ${conflictText(c)}`);
+  for (const c of r.conflicts ?? []) lines.push(`  ${oneLine(conflictText(c))}`);
   // an example call or batch; candidates are already named in the message
   if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
     lines.push(`Accepted, for example: ${JSON.stringify(r.accepted)}`);
-  if (r.fix) lines.push(r.fix);
+  if (r.fix) lines.push(oneLine(r.fix));
   lines.push("Nothing was written.");
   return lines.join("\n");
 }
 
 /** A value changed since the agent's read, as a line: `clip "title" props.text, now "User"`. */
 function conflictText(c: NonNullable<Refusal["conflicts"]>[number]): string {
-  const path = c.path.join(".");
+  const path = pathText(c.path);
   const what =
     c.clip === undefined ? path || "the whole project" : `clip ${quoted(c.clip)} ${path}`;
   if (!("now" in c)) return what.trimEnd();

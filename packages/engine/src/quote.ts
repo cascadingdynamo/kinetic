@@ -31,3 +31,19 @@ export const quoted = (text: unknown): string => `"${plain(String(text))}"`;
 
 /** Kinetic's own sentence on one line: whatever got into it unquoted can't start a line. */
 export const oneLine = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
+
+/** An id or key as Kinetic's sentence names it: bare when it is a plain word (letters, digits, `_`,
+    `-`, `$`), else `quoted`, so it can't write words of its own. */
+export const named = (key: PropertyKey): string =>
+  typeof key === "number" || /^[\w$-]+$/.test(String(key)) ? String(key) : quoted(String(key));
+
+/** A path of keys as Kinetic's sentence names it, `tracks.0.clips`, each key `named`. */
+export const pathText = (path: readonly PropertyKey[]): string => path.map(named).join(".");
+
+/** `text` with the line breaks JSON leaves as they are (U+0085, U+2028, U+2029) written as JSON
+    escapes, so no reader breaks a line there: for JSON, and for any text that leaves for a reader. */
+export const noHiddenBreaks = (text: string): string =>
+  text.replace(
+    /[\u0085\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );

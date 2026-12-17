@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseColor } from "./color.js";
 import { EASING_NAMES } from "./easing.js";
-import { quoted } from "./quote.js";
+import { pathText, quoted } from "./quote.js";
 import { isUnitWord, UNIT_WORDS, type UnitWord } from "./units.js";
 
 export type PropKind =
@@ -278,7 +278,7 @@ const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
  */
 export function propDefProblem(v: unknown): string | undefined {
   const r = checkPropDef(v, []) ?? checkWords(v as PropDef, []);
-  return r && (r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why);
+  return r && (r.path.length > 0 ? `${pathText(r.path)}: ${r.why}` : r.why);
 }
 
 /**
@@ -288,7 +288,7 @@ export function propDefProblem(v: unknown): string | undefined {
  */
 export function propProblem(key: string, v: unknown): string | undefined {
   const at = (r: { path: string[]; why: string }) =>
-    r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why;
+    r.path.length > 0 ? `${pathText(r.path)}: ${r.why}` : r.why;
   const bad = checkPropDef(v, []);
   if (bad) return `prop ${quoted(key)} is not a prop definition (${at(bad)})`;
   const word = checkWords(v as PropDef, []);
@@ -313,7 +313,7 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
   if (typeof v === "function") {
     const name = (v as { name?: unknown }).name;
     return fail(
-      typeof name === "string" && name !== ""
+      typeof name === "string" && /^\w+$/.test(name)
         ? `did you write p.${name} instead of p.${name}()?`
         : "got a function; call it, like p.text()",
     );

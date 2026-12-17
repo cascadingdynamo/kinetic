@@ -188,7 +188,7 @@ export function itemsOf(
           kind: "clip",
           id,
           name: short,
-          where: `${cut(name, 60)}, ${clock(clip.from, fps)}–${clock(end, fps)}, ${cut(track.name || track.id, 60)} track`,
+          where: `${quoted(cut(name, 60))}, ${clock(clip.from, fps)}–${clock(end, fps)}, ${quoted(cut(track.name || track.id, 60))} track`,
           track_id: trackId,
           track_name: trackName,
           from_frame: clip.from,
@@ -342,7 +342,7 @@ export function unseenItems(
 
 /** Where an item is, for telling two of one name apart. */
 const whereOf = ({ kind, short }: Item) =>
-  typeof short.where === "string" ? short.where : `${cut(short.name, 60)}, ${kind}`;
+  typeof short.where === "string" ? short.where : `${quoted(cut(short.name, 60))}, ${kind}`;
 export const named = (item: Item) => ({
   kind: item.kind,
   id: item.short.id,

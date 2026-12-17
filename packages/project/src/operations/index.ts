@@ -1,4 +1,10 @@
-import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import {
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  pathText,
+  tooDeepAt,
+  tooDeepProblem,
+} from "@kinetic/engine";
 import { holdsUnwritableNumber } from "../plain-json.js";
 import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
@@ -414,7 +420,7 @@ function undoProblem(
   if (reason !== null) return reasonText(reason);
   const broken = resultProblem(op, after, parsed.data, back, ctx);
   if (broken !== null) return reasonText(broken);
-  const where = differs !== null && differs.length > 0 ? ` (at ${differs.join(".")})` : "";
+  const where = differs !== null && differs.length > 0 ? ` (at ${pathText(differs)})` : "";
   return `it wouldn't give back the project as it was${where}`;
 }
 

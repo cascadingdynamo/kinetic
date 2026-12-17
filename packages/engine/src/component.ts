@@ -138,6 +138,12 @@ export interface ComponentDef<P> {
 // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
 export type ComponentRegistry = ReadonlyMap<string, ComponentDef<any>>;
 
+/** What `defineComponent` throws for a definition it rejects: its message is Kinetic's own sentence,
+    unlike an error the definition's own code throws. */
+export class ComponentDefError extends Error {
+  override name = "ComponentDefError";
+}
+
 export function defineComponent<P>(def: {
   name: string;
   props: Record<string, PropDef>;
@@ -145,22 +151,24 @@ export function defineComponent<P>(def: {
   bounds?: BoundsFn<P>;
 }): ComponentDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
-    throw new Error(
+    throw new ComponentDefError(
       `Component name ${quoted(def.name)} must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`,
     );
   }
   if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
-    throw new Error(`Component ${quoted(def.name)}: props must be an object of p.*() definitions`);
+    throw new ComponentDefError(
+      `Component ${quoted(def.name)}: props must be an object of p.*() definitions`,
+    );
   }
   for (const [key, pd] of Object.entries(def.props)) {
     const why = propProblem(key, pd);
-    if (why) throw new Error(`Component ${quoted(def.name)}: ${why}`);
+    if (why) throw new ComponentDefError(`Component ${quoted(def.name)}: ${why}`);
   }
   if (typeof def.draw !== "function") {
-    throw new Error(`Component ${quoted(def.name)}: draw must be a function`);
+    throw new ComponentDefError(`Component ${quoted(def.name)}: draw must be a function`);
   }
   if (def.bounds !== undefined && typeof def.bounds !== "function") {
-    throw new Error(`Component ${quoted(def.name)}: bounds must be a function`);
+    throw new ComponentDefError(`Component ${quoted(def.name)}: bounds must be a function`);
   }
   return def.bounds
     ? { name: def.name, props: def.props, draw: def.draw, bounds: def.bounds }

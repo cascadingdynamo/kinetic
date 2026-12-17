@@ -4,7 +4,7 @@
  * docs generator and unit tests can import it. Adding a command: add it here, handle it in cli.ts,
  * run `npm run docs:gen`.
  */
-import { NO_SOUND_YET } from "@kinetic/engine";
+import { NO_SOUND_YET, named, oneLine, quoted } from "@kinetic/engine";
 import { MAX_NAMED_PLACES, type Problem } from "@kinetic/project";
 import type { AgentAccessCategory } from "../shared/agent-access.js";
 
@@ -584,7 +584,11 @@ export function cliMarkdown(): string {
 }
 
 function jsonPath(path: (string | number)[]): string {
-  return path.map((k, i) => (typeof k === "number" ? `[${k}]` : i === 0 ? k : `.${k}`)).join("");
+  return path
+    .map((k, i) =>
+      typeof k === "number" ? `[${k}]` : named(k) !== k ? `[${named(k)}]` : i === 0 ? k : `.${k}`,
+    )
+    .join("");
 }
 
 /** Human-readable problems, grouped by file (project.json when a problem names none). */
@@ -598,16 +602,21 @@ export function formatProblems(problems: Problem[]): string {
   const rank = (p: Problem) => RANK[p.severity];
   const lines: string[] = [];
   for (const file of [...byFile.keys()].sort()) {
-    lines.push(file);
+    // a file of the project's is named as it is, or quoted when it isn't a plain path
+    const name = /^[\w$./@+-]+$/.test(file) ? file : quoted(file);
+    lines.push(name);
     for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
-      const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
+      const loc = p.line !== undefined ? `${name}:${p.line}:${p.column ?? 1}` : name;
       const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
       // a muted one is listed too, marked with its reason (#15): agents see it and respect it
-      const target = p.clipId !== undefined ? `clip ${p.clipId}` : `file ${file}`;
+      const target = p.clipId !== undefined ? `clip ${named(p.clipId)}` : `file ${name}`;
       const muted = p.muted ? `, muted for ${target}: ${p.muted.reason}` : "";
       const all = (p.places?.length ?? 0) > MAX_NAMED_PLACES ? ". All of them: --json" : "";
+      // one line each: a problem's message may hold the project's text
       lines.push(
-        `  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message}${all} (${p.code}${muted})`,
+        oneLine(
+          `  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message}${all} (${p.code}${muted})`,
+        ),
       );
     }
   }

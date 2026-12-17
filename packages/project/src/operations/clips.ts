@@ -4,7 +4,7 @@
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
  * unique, integer frames ≥ 0, keys in order (a locked track is the shared rule in `rules.ts`).
  */
-import { BUILTIN_COMPONENTS, type PropDef, quoted } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, type PropDef, pathText, quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { eachKeyframeId } from "../keyframe-ids.js";
 import { type ClipSpan, nearestFreeStart, trimRoom } from "../placement.js";
@@ -547,6 +547,6 @@ export function clipResultProblem(
   const had = new Set(clipErrors(before, sources, ctx).map((x) => `${x.code}\0${x.message}`));
   const added = now.find((x) => !had.has(`${x.code}\0${x.message}`));
   if (!added) return null;
-  const where = added.inner.join(".");
+  const where = pathText(added.inner);
   return `Clip ${quoted(added.clip)}: ${added.message}${where ? ` (at ${where})` : ""}`;
 }

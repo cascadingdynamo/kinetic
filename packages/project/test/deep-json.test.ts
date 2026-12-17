@@ -71,7 +71,7 @@ describe("every entry point refuses a value nested too deep, plainly (#263)", ()
         severity: "error",
         file: "project.json",
         message: expect.stringMatching(
-          /^project\.json is nested too deep .*\(at prefs\.acme\.a\.b\.0/,
+          /^project\.json is nested too deep .*\(at prefs\."acme\.a\.b"\.0/,
         ),
       },
     });

@@ -6,6 +6,7 @@ export {
   type BoundsEnv,
   type BoundsFn,
   type ComponentDef,
+  ComponentDefError,
   type ComponentRegistry,
   DRAW_HELPER_WORDS,
   DRAW_TIME_FIELDS,
@@ -77,7 +78,7 @@ export {
   propProblem,
   propValueSchema,
 } from "./props.js";
-export { oneLine, plain, quoted } from "./quote.js";
+export { named, noHiddenBreaks, oneLine, pathText, plain, quoted } from "./quote.js";
 export { seededRandom } from "./random.js";
 export {
   type ClipError,

@@ -20,7 +20,7 @@
  * them inherits it.
  */
 
-import { quoted } from "@kinetic/engine";
+import { pathText, quoted } from "@kinetic/engine";
 import type { z } from "zod";
 
 export interface Refusal {
@@ -73,14 +73,14 @@ export const reasonText = (r: string | Refusal): string => (typeof r === "string
 export function schemaRefusal(type: string, err: z.ZodError): Refusal {
   const parts = err.issues.map((i) => {
     const path = i.path.map(String);
-    const where = path.join(".");
+    const where = pathText(path);
     const last = path.at(-1);
     if (where === "") return i.message;
     if (last !== undefined && i.message.startsWith(`${last} `))
       return `${where}${i.message.slice(last.length)}`;
     return `${where}: ${i.message}`;
   });
-  const first = err.issues[0]?.path.map(String).join(".");
+  const first = err.issues[0] && pathText(err.issues[0].path);
   return {
     code: `${type}.badPayload`,
     message: `Bad ${type} payload: ${parts.length > 0 ? parts.join("; ") : "wrong shape"}`,

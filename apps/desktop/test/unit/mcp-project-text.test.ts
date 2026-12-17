@@ -2,19 +2,31 @@
  * Project text never becomes Kinetic's own words (docs/guide/ax.md, Refusals): every tool, on
  * projects that hold a line break and a quote in one field each, as an agent calls it. Inside a
  * sentence of Kinetic's the text is quoted, so it can't close the quote nor start a line; anywhere
- * else it is data, in a `- ` list or a JSON value. Each field once, then KINETIC_QUOTE_RUNS random
- * projects with several at once (KINETIC_QUOTE_FIRST: the first seed).
+ * else it is data, in a `- ` list or a JSON value. Each named field once, every key and string of
+ * project.json once, real component code (bundled and run, no window), then KINETIC_QUOTE_RUNS
+ * random projects with several at once (KINETIC_QUOTE_FIRST: the first seed). `kinetic apply` and
+ * `kinetic validate` give the same projects' refusals and problems one line each.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS, quoted } from "@kinetic/engine";
+import { EASING_NAMES, ease, p } from "@kinetic/engine";
+import { createOperationContext, type Problem } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { bundleComponents } from "../../src/main/bundle-components.js";
+import { applyCalls, formatRefusal } from "../../src/main/cli-apply.js";
+import { formatProblems } from "../../src/main/cli-commands.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
+import { resolveProject } from "../../src/main/mcp/projects.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, refusalText, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import {
+  componentsOf,
+  defineComponentInBundle,
+  loadFailed,
+} from "../../src/worker/component-load.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -51,18 +63,92 @@ const FIELDS: Record<string, (d: Doc) => void> = {
   fps: (d) => (d.settings.fps = MARK),
   unknownTop: (d) => (d[MARK] = 1),
   schemaVersion: (d) => (d.schemaVersion = MARK),
-  // the render host's own refusal: what the worker says of a component that throws as it loads
-  renderBlocked: () => {},
+  // a key of a value nested deeper than project.json may be: the refusal says where
+  deepKey: (d) => {
+    let deep: Doc = 1;
+    for (let i = 0; i < 1001; i++) deep = [deep];
+    d.extra = { [MARK]: deep };
+  },
 };
 
-/** What a render that can't start throws: the render worker's words for a component that throws
-    as it loads (render-worker.ts), and the render host's. */
-const LOAD_FAILED = `Component code failed to load: ${quoted(MARK)}`;
-const blockedError = () =>
-  Object.assign(new Error(`The project cannot be rendered: ${LOAD_FAILED}`), {
-    name: "RenderBlockedError",
-    problems: [{ severity: "error", code: "component-build", message: LOAD_FAILED, path: [] }],
+/** Each key and each string of the project, as a field of its own (`key:` or `value:` and where). */
+for (const [path, isKey] of stringsOf(manyClipsShort())) {
+  // one of each: the second clip, key or text track says nothing the first didn't
+  if (/\/(clips|keyframes)\/1\/|^tracks\/2\//.test(`${path.join("/")}/`)) continue;
+  // in a mix, a key renamed before may have taken the place away
+  const at = (d: Doc) => path.slice(0, -1).reduce((o: Doc, k) => o?.[k], d) ?? {};
+  const last = path.at(-1) as string | number;
+  FIELDS[`${isKey ? "key" : "value"}:${path.join("/")}`] = isKey
+    ? (d) => {
+        const o = at(d);
+        o[MARK] = o[last];
+        delete o[last];
+      }
+    : (d) => {
+        at(d)[last] = MARK;
+      };
+}
+
+function manyClipsShort(): Doc {
+  const doc = manyClips();
+  for (const t of doc.tracks) t.clips = t.clips.slice(0, 2);
+  return doc;
+}
+
+function stringsOf(v: unknown, path: (string | number)[] = []): [(string | number)[], boolean][] {
+  if (typeof v === "string") return [[path, false]];
+  if (!v || typeof v !== "object") return [];
+  return Object.entries(v).flatMap(([k, x]) => {
+    const at = [...path, Array.isArray(v) ? Number(k) : k];
+    return [
+      ...(Array.isArray(v) ? [] : [[at, true] as [(string | number)[], boolean]]),
+      ...stringsOf(x, at),
+    ];
   });
+}
+
+/** Component code that puts the mark where Kinetic's own checks name it. */
+const CODE: Record<string, string> = {
+  // the worker's words for a component that throws as it loads
+  throws: `throw new Error(${JSON.stringify(MARK)});`,
+  propShapeKey: `export default defineComponent({ name: "Shape", props: { a: p.object({ ${JSON.stringify(MARK)}: 5 }) }, draw() {} });`,
+  propKey: `export default defineComponent({ name: "Key", props: { ${JSON.stringify(MARK)}: 5 }, draw() {} });`,
+  functionName: `const f = () => 1; Object.defineProperty(f, "name", { value: ${JSON.stringify(MARK)} });
+export default defineComponent({ name: "Fn", props: { a: f }, draw() {} });`,
+  componentName: `export default defineComponent({ name: ${JSON.stringify(MARK)}, props: {}, draw() {} });`,
+  getterThrows: `export default defineComponent({ get name() { throw new Error(${JSON.stringify(MARK)}); }, props: {}, draw() {} });`,
+  // an export made to look like a rejected definition: its message would be Kinetic's sentence
+  forgedInvalid: `export default { invalidComponent: { name: "X", message: ${JSON.stringify(MARK)} } };`,
+};
+const CODE_FILE: Record<string, string> = { fileName: `${MARK}.ts` };
+
+/** What the render worker makes of `dir`'s components: the real bundle, run here. */
+async function loadedComponents(dir: string): Promise<{ problems: Problem[]; components: Doc }> {
+  const { code, problems } = await bundleComponents(dir);
+  if (code === null)
+    return { problems, components: describeComponents(componentsOf({}, []).components) };
+  const g = globalThis as unknown as { __KINETIC__?: unknown };
+  g.__KINETIC__ = { defineComponent: defineComponentInBundle, p, ease, EASING_NAMES, loading() {} };
+  let mod: { default?: unknown; files?: unknown } = {};
+  try {
+    mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+  } catch (e) {
+    problems.push(loadFailed(e));
+  } finally {
+    delete g.__KINETIC__;
+  }
+  const { components, sources } = componentsOf(mod, problems);
+  return { problems, components: describeComponents(components, sources) };
+}
+
+/** What a render that can't start throws: the render host's words (render-host.ts). */
+const blockedError = (problems: Problem[]) =>
+  Object.assign(
+    new Error(
+      `The project cannot be rendered: ${problems.find((x) => x.severity === "error")?.message}`,
+    ),
+    { name: "RenderBlockedError", problems },
+  );
 
 let base: string;
 beforeAll(() => {
@@ -70,23 +156,35 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-function projectWith(name: string, fields: readonly string[]): string {
-  const dir = join(base, name);
+let made = 0;
+function projectWith(fields: readonly string[]): string {
+  const dir = join(base, `p${made++}`);
   mkdirSync(dir);
   writeManyClips(dir);
   const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
   for (const t of doc.tracks) t.clips = t.clips.slice(0, 3);
   for (const f of fields) FIELDS[f]?.(doc);
   writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+  const code = fields.filter((f) => f in CODE || f in CODE_FILE);
+  if (code.length) mkdirSync(join(dir, "components"));
+  for (const f of code)
+    writeFileSync(
+      join(dir, "components", CODE_FILE[f] ?? `${f}.ts`),
+      `import { defineComponent, p } from "kinetic";\nvoid p;\n${CODE[f] ?? CODE.componentName}\n`,
+    );
   return dir;
 }
 
 const seen = new SeenProjects();
-const context = (dir: string, blocked: boolean): CallContext => {
+const context = (
+  dir: string,
+  { problems, components }: Awaited<ReturnType<typeof loadedComponents>>,
+): CallContext => {
   const profile = { userDataDir: join(base, "profile"), settings: [] };
+  const blocked = problems.some((x) => x.severity === "error");
   const fail = async () => {
-    if (blocked) throw blockedError();
-    return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    if (blocked) throw blockedError(problems);
+    return { png: new Uint8Array(), problems, clipErrors: [], bounds: {} };
   };
   return {
     project: async () => dir,
@@ -97,10 +195,7 @@ const context = (dir: string, blocked: boolean): CallContext => {
     signal: AbortSignal.timeout(60_000),
     renderer: async () =>
       ({
-        inspect: async () => {
-          if (blocked) throw blockedError();
-          return { problems: [], components: describeComponents(BUILTIN_COMPONENTS) };
-        },
+        inspect: async () => ({ problems, components }),
         renderFrame: fail,
         checkFrames: async () => {},
         strip: async () => (await fail()).png,
@@ -113,7 +208,7 @@ const context = (dir: string, blocked: boolean): CallContext => {
         async () =>
           ({
             exportMp4: async () => {
-              throw blockedError();
+              throw blockedError(blocked ? problems : [loadFailed(new Error(MARK))]);
             },
           }) as never,
         seen,
@@ -127,7 +222,7 @@ const context = (dir: string, blocked: boolean): CallContext => {
 
 const tool = (name: string) => listTools().find((t) => t.name === name) as Tool;
 const textOf = (a: Awaited<ReturnType<typeof runTool>>) =>
-  a.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+  a.content.flatMap((c) => ("text" in c ? [c.text] : [])).join("\n");
 
 /** Each place in `line` where the project's text is, outside Kinetic's quotes. */
 const unquoted = (line: string): number[] =>
@@ -135,10 +230,18 @@ const unquoted = (line: string): number[] =>
     .map((m) => m.index)
     .filter((at) => (line.slice(0, at).match(/"/g)?.length ?? 0) % 2 === 0);
 
+/** Whatever an agent's reader takes for a line break. */
+const LINES = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+
+/** Members of an answer that hold the project's own text as data, whole; `values`, `props`: a
+    clip's values by prop name. */
+const DATA = /^(name|id|component|text|path|file|\w+_id|\w+_name)$/;
+const DATA_HOLDERS = /^(values|props)$/;
+
 /** What is wrong with `text` as an agent reads it; nothing when the rule holds. */
 function faults(text: string, refused: boolean): string[] {
   if (refused) {
-    const lines = text.split("\n");
+    const lines = text.split(LINES);
     const own = lines.filter((l) => !l.startsWith("- ") && !/^[A-Z][\w ]*:$/.test(l));
     const out = own
       .filter((l) => !/^(Refused \(|Argument: |Fix: |Example: )/.test(l))
@@ -148,19 +251,21 @@ function faults(text: string, refused: boolean): string[] {
     return out;
   }
   const out: string[] = [];
+  if (LINES.test(text)) out.push("a line break in the answer's own text");
+  // every string of the answer: the project's text whole as data, or quoted in Kinetic's words
   const walk = (v: unknown, key: string) => {
     if (typeof v === "string") {
-      // Kinetic's own sentences in an answer; everything else there is the project's data
-      if (/^(note|fix|message|why)$/.test(key) && unquoted(v).length) out.push(`${key}: ${v}`);
-    } else if (v && typeof v === "object")
+      if (!DATA.test(key) && unquoted(v).length) out.push(`${key}: ${v}`);
+    } else if (v && typeof v === "object" && !DATA_HOLDERS.test(key))
       for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
   };
   walk(JSON.parse(text), "");
   return out;
 }
 
-async function callsOn(dir: string, blocked: boolean): Promise<string[]> {
-  const ctx = context(dir, blocked);
+async function callsOn(dir: string): Promise<string[]> {
+  const loaded = await loadedComponents(dir);
+  const ctx = context(dir, loaded);
   const read = (await runTool(tool("find"), { response_format: "detailed" }, ctx)).structuredContent
     ?.read_id;
   const edit = (type: string, payload: object): [string, object] => [
@@ -192,14 +297,26 @@ async function callsOn(dir: string, blocked: boolean): Promise<string[]> {
     for (const f of faults(text, answer.isError === true))
       out.push(`${name} ${JSON.stringify(input).slice(0, 60)}: ${f}`);
   }
+  // the command line: `kinetic validate` lists the problems, `kinetic apply` refuses
+  for (const line of formatProblems(loaded.problems).split(LINES))
+    if (unquoted(line).length) out.push(`kinetic validate: ${line}`);
+  const ctxOf = createOperationContext(new Map(Object.entries(loaded.components)) as never);
+  const r = await applyCalls(dir, [{ type: "updateSettings", payload: { fps: 60 } }], ctxOf).catch(
+    () => null,
+  );
+  if (r && !r.ok)
+    for (const line of formatRefusal(r.refusal, 1).split(LINES))
+      if (unquoted(line).length) out.push(`kinetic apply: ${line}`);
   return out;
 }
 
 describe("project text in what an agent reads", () => {
-  it.each(Object.keys(FIELDS))("in %s, stays the project's", async (field) => {
-    const dir = projectWith(field, [field]);
-    expect(await callsOn(dir, field === "renderBlocked")).toEqual([]);
-  });
+  it.each([...Object.keys(FIELDS), ...Object.keys(CODE), ...Object.keys(CODE_FILE)])(
+    "in %s, stays the project's",
+    async (field) => {
+      expect(await callsOn(projectWith([field]))).toEqual([]);
+    },
+  );
 
   it.each(Array.from({ length: RUNS }, (_, i) => FIRST + i))(
     "in several fields at once, seed %i",
@@ -209,10 +326,9 @@ describe("project text in what an agent reads", () => {
         s = (s * 1103515245 + 12345) % 2 ** 31;
         return s / 2 ** 31;
       };
-      const names = Object.keys(FIELDS);
-      const fields = names.filter(() => random() < 0.25);
-      const dir = projectWith(`seed-${seed}`, fields);
-      expect(await callsOn(dir, random() < 0.3), `seed ${seed}: ${fields}`).toEqual([]);
+      const names = [...Object.keys(FIELDS), ...Object.keys(CODE), ...Object.keys(CODE_FILE)];
+      const fields = names.filter(() => random() < 0.1);
+      expect(await callsOn(projectWith(fields)), `seed ${seed}: ${fields}`).toEqual([]);
     },
   );
 });
@@ -224,39 +340,74 @@ it("keeps each part of a refusal on one line, whatever a builder let in", () => 
     field: `item.${MARK}`,
     fix: `Do this.${MARK}`,
   });
-  expect(text.split("\n").map((l) => l.split(" ")[0])).toEqual(["Refused", "Argument:", "Fix:"]);
+  expect(text.split(LINES).map((l) => l.split(" ")[0])).toEqual(["Refused", "Argument:", "Fix:"]);
 });
 
-/** The files that write Kinetic's sentences for agents: a value in them goes through `quoted`. */
+it("names a project folder that is gone in quotes", async () => {
+  const gone = join(base, MARK);
+  const r = await resolveProject([gone]);
+  expect(typeof r === "string" ? r : r.message).not.toMatch(LINES);
+  expect(unquoted(typeof r === "string" ? r : r.message)).toEqual([]);
+});
+
+/** The files that write Kinetic's sentences for agents: a value in them goes through `quoted`, a
+    path of keys through `pathText`. */
 const WRITERS = [
   "packages/engine/src",
   "packages/project/src",
   "apps/desktop/src/main/mcp",
+  "apps/desktop/src/main/cli.ts",
   "apps/desktop/src/main/cli-apply.ts",
+  "apps/desktop/src/main/cli-commands.ts",
   "apps/desktop/src/main/project-folder.ts",
   "apps/desktop/src/main/project-write.ts",
   "apps/desktop/src/main/agent-settings.ts",
   "apps/desktop/src/main/render-host.ts",
   "apps/desktop/src/worker/render-worker.ts",
+  "apps/desktop/src/worker/component-load.ts",
 ];
 
 /** A canvas font names its family between quotes. shortcut: safe-zones may import only zod (its own
     test), so its messages on the user's zone files aren't quoted; use quoted once that rule allows. */
-const SKIP = /^(builtins|safe-zones)\//;
+const SKIP = /^(builtins|safe-zones)\/|(^|\/)quote\.ts$/;
 
-it("no sentence for agents puts a value between plain quotes", () => {
+/** Files whose dotted paths are keys to compare or look up, never words in a sentence. */
+const DATA_JOINS = /(^|\/)(frame-values|problem-place|friction|conflicts|check)\.ts$/;
+
+/** What `text`, the file `name` (a path from the repo root, either separator) of WRITERS, does
+    against the rule; a CRLF file reads as an LF one. */
+function sourceFaults(name: string, text: string): string[] {
+  const file = name.replaceAll("\\", "/");
+  if (SKIP.test(file.replace(/^.*?\/src\//, ""))) return [];
+  return text.split(/\r?\n/).flatMap((line, i) => {
+    const at = `${file}:${i + 1}: ${line.trim()}`;
+    if (/"\$\{[^}]*\}"/.test(line)) return [`${at} (use quoted)`];
+    if (/\.join\("\."\)/.test(line) && !DATA_JOINS.test(file)) return [`${at} (use pathText)`];
+    return [];
+  });
+}
+
+it("reads a file the same with CRLF lines and backslash paths", () => {
+  const text = 'a\r\nconst m = `Clip "${id}"`;\r\nconst w = path.join(".");\r\n';
+  expect(sourceFaults("packages\\project\\src\\x.ts", text)).toEqual([
+    'packages/project/src/x.ts:2: const m = `Clip "${id}"`; (use quoted)',
+    'packages/project/src/x.ts:3: const w = path.join("."); (use pathText)',
+  ]);
+  expect(sourceFaults("packages\\engine\\src\\builtins\\text.ts", text)).toEqual([]);
+  expect(sourceFaults("packages/project/src/conflicts.ts", text)).toHaveLength(1);
+});
+
+it("no sentence for agents puts a value between plain quotes or joins keys bare", () => {
   const root = join(__dirname, "../../../..");
   const files = WRITERS.flatMap((w) =>
     w.endsWith(".ts")
       ? [w]
       : readdirSync(join(root, w), { recursive: true, encoding: "utf8" })
-          .filter((f) => f.endsWith(".ts") && !f.endsWith("quote.ts") && !SKIP.test(f))
+          .filter((f) => f.endsWith(".ts"))
           .map((f) => `${w}/${f}`),
   );
-  const found = files.flatMap((f) =>
-    readFileSync(join(root, f), "utf8")
-      .split("\n")
-      .flatMap((line, i) => (/"\$\{[^}]*\}"/.test(line) ? [`${f}:${i + 1}: ${line.trim()}`] : [])),
+  const found = files.flatMap((f) => sourceFaults(f, readFileSync(join(root, f), "utf8")));
+  expect(found, "quoted() or pathText() from @kinetic/engine, quote() in the MCP server").toEqual(
+    [],
   );
-  expect(found, "use quoted() from @kinetic/project, or quote() in the MCP server").toEqual([]);
 });

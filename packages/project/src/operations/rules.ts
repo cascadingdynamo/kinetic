@@ -4,6 +4,8 @@
  * path Kinetic writes stays inside the project folder, and a change adds no validation error the
  * document didn't have.
  */
+
+import { pathText } from "@kinetic/engine";
 import { assetPathProblem } from "../asset-path.js";
 import { validateProject } from "../validate.js";
 import { cachedCheck } from "./check-cache.js";
@@ -91,7 +93,7 @@ export function documentResultProblem(
   const had = new Set(errorsOf(before, ctx).map(key));
   const added = now.find((x) => !had.has(key(x)));
   if (!added) return null;
-  const where = added.path.join(".");
+  const where = pathText(added.path);
   return `${added.message}${where ? ` (at ${where})` : ""}`;
 }
 
