@@ -352,6 +352,45 @@ describe("inspect", () => {
     expect(text).toContain(`Revision: ${revisionOf(bytes)}-`);
     expect(text).not.toContain(revision);
   });
+
+  it("gives a clip's values at frames, for a component of the project too (#499)", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "values-"));
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    const keyframes = [
+      { id: "k1", frame: 0, value: 0 },
+      { id: "k2", frame: 10, value: 100 },
+    ];
+    const clip = { id: "b", component: "Badge", from: 0, duration: 20, props: {} };
+    doc.tracks = [
+      { id: "t", name: "T", kind: "visual", clips: [{ ...clip, transform: { x: { keyframes } } }] },
+    ];
+    writeFileSync(file, JSON.stringify(doc));
+    const { components } = json(await cli("inspect", dir, "--json")) as {
+      components: Record<string, { props: Record<string, { default: unknown }> }>;
+    };
+    const defaults = Object.fromEntries(
+      Object.entries(components.Badge?.props ?? {}).map(([k, p]) => [k, p.default]),
+    );
+    const r = await cli(
+      "inspect",
+      dir,
+      "--clip",
+      "b",
+      "--from",
+      "0",
+      "--to",
+      "10",
+      "--every",
+      "5",
+      "--json",
+    );
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    const { frames } = json(r) as { frames: { props: object; transform: { x: number } }[] };
+    expect(frames.map((f) => f.transform.x)).toEqual([0, 50, 100]);
+    for (const f of frames) expect(f.props).toEqual(defaults);
+  });
 });
 
 describe("track toggles (#55)", () => {

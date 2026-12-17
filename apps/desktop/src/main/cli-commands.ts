@@ -79,15 +79,30 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "inspect",
-    usage: "inspect <dir> [--json]",
+    usage:
+      "inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]",
     summary: "Summarize a project: settings, tracks, clips and every component's props.",
     notes: [
       "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. Each track shows its toggles: `locked` (its clips refuse every change), and `hidden` on a visual track or `muted` on an audio one (not drawn or heard, in the Preview and the export); setTrackMeta changes them. Solo is the app's view on one computer and never shows here. JSON fields: `settings`, `tracks`, `components`.",
       "The first line, `Revision: <revision>` (JSON: `revision`), names this read of project.json: 16 hex digits of a hash of its bytes, then `-` and 15 hex digits of this read's own, so two reads of the same bytes differ; null when it could not be read. Give it whole as `--base`. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.",
+      "`--clip` gives the values one clip is drawn with instead, frame by frame: every prop and transform value after keyframes and easing, worked out by the code that draws, so a script never needs that maths. Without `--frames` or a range it is every frame the clip is drawn at, at most 10,000 in one run. A frame outside the clip or past the video's end is refused (exit 1). A disabled clip or one on a hidden track has values too, and `not_on_screen` says why it isn't seen. **Motion written inside a component's code isn't in them**: they are what the code is given.",
+      "JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.",
     ],
     positionals: [DIR],
-    options: [JSON_OPTION],
-    exitCodes: PROBLEM_EXITS,
+    options: [
+      { name: "clip", value: "id", description: "The values of this clip: its id or exact name." },
+      { name: "frames", value: "n,n,...", description: "With --clip: at these frames." },
+      { name: "from", value: "n", description: "With --clip: the first frame of a range." },
+      { name: "to", value: "n", description: "With --clip: the range's last frame, included." },
+      { name: "every", value: "n", description: "With --clip: every n-th frame of the range." },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "no errors"],
+      [EXIT.problems, "the project has errors, or the clip has no such values"],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
   },
   {
     name: "learn",

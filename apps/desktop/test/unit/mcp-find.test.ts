@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, resolveFrame } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
@@ -683,6 +683,184 @@ describe("detailed", () => {
     const all = await pages({ response_format: "detailed", kind: "clip" });
     expect(items(all).map((i) => i.id)).toEqual(["a", "long", "z"]);
     expect(whole(all, "text")).toHaveLength(70_000);
+  });
+});
+
+describe("a clip's values at frames", () => {
+  const EASED = clip("title", 30, {
+    name: "Title",
+    props: {
+      text: "Hello",
+      size: {
+        keyframes: [
+          { id: "k1", frame: 30, value: 80, easing: "easeOutQuad" },
+          { id: "k2", frame: 42, value: 120, easing: { cubicBezier: [0.3, 0, 0.2, 1.4] } },
+          { id: "k3", frame: 60, value: 90 },
+        ],
+      },
+    },
+    transform: {
+      x: {
+        keyframes: [
+          { id: "x1", frame: 30, value: 0, easing: "easeInOutCubic" },
+          { id: "x2", frame: 60, value: 500 },
+        ],
+      },
+    },
+    modifiers: [
+      { id: "off", type: "Blur", enabled: false, props: {} },
+      {
+        id: "glow",
+        type: "Shadow",
+        props: {
+          blur: {
+            keyframes: [
+              { id: "b1", frame: 30, value: 0 },
+              { id: "b2", frame: 60, value: 30 },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  type Values = {
+    kind: string;
+    at_frames: number[];
+    props?: object;
+    transform?: object;
+    modifiers?: { id: string; name: string; props: object }[];
+    not_valid?: string[];
+    not_on_screen?: string[];
+  };
+  const valuesIn = (all: FoundPage[]) => items(all) as unknown as Values[];
+  /** Everything the answer says of one frame, put together. */
+  const at = (all: FoundPage[], frame: number) => {
+    const of = valuesIn(all).filter((i) => i.at_frames.includes(frame));
+    return {
+      props: Object.assign({}, ...of.map((i) => i.props)),
+      transform: Object.assign({}, ...of.map((i) => i.transform)),
+      modifiers: of.flatMap((i) => i.modifiers ?? []),
+    };
+  };
+
+  it("are the values that are drawn, for every frame", async () => {
+    const project = doc([visual("t1", "Main", [EASED])]);
+    write(project);
+    const frames = Array.from({ length: 90 }, (_, i) => 30 + i);
+    const all = await pages({ item: "Title", values_at_frames: frames });
+    for (const p of all) expect(sizeOf(p)).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    for (const frame of frames) {
+      const [drawn] = resolveFrame(project as never, BUILTIN_COMPONENTS, frame).items;
+      const { props, transform, modifiers } = at(all, frame);
+      expect({ props, transform }, `${frame}`).toEqual({
+        props: drawn?.props,
+        transform: drawn?.transform,
+      });
+      expect(modifiers).toEqual([
+        { id: "glow", name: "Shadow", props: drawn?.modifiers?.[0]?.props },
+      ]);
+    }
+  });
+
+  it("come once when they are the same at every frame, those without keys and defaults too", async () => {
+    write(doc([visual("t1", "Main", [EASED])]));
+    const [same, ...each] = valuesIn([
+      await page({ item: "title", values_at_frames: [30, 36, 30, 60] }),
+    ]);
+    expect(same).toMatchObject({ kind: "values", at_frames: [30, 36, 60] });
+    expect(same?.props).toMatchObject({ text: "Hello", align: expect.any(String) });
+    expect(same?.transform).toMatchObject({ opacity: 1 });
+    expect(each.map((i) => i.at_frames)).toEqual([[30], [36], [60]]);
+    expect(each[1]?.props).toEqual({ size: 110 });
+    expect(each[1]?.transform).toEqual({ x: expect.closeTo(16) });
+  });
+
+  it("never count as having seen the keys they come from", async () => {
+    write(doc([visual("t1", "Main", [EASED])]));
+    const { shown, answer } = await page({ item: "title", values_at_frames: [30] });
+    expect(shown.filter((s) => "clip" in s && s.clip)).toEqual([]);
+    expect(answer.note).toContain("inside a component's code");
+  });
+
+  it("come for a clip that isn't drawn too, with why it isn't", async () => {
+    const track = visual("t1", "Main", [{ ...EASED, enabled: false }], { hidden: true });
+    write(doc([track]));
+    const [all] = valuesIn([await page({ item: "title", values_at_frames: [42] })]);
+    expect(all).toMatchObject({
+      props: { size: 120 },
+      not_on_screen: ["disabled", "track_hidden"],
+    });
+  });
+
+  it("say which value isn't valid, so that its default is drawn", async () => {
+    const props = { size: "big" };
+    const modifiers = [
+      { id: "m0", type: "Nothing", props: {} },
+      { id: "m1", type: "Shadow", props: {} },
+    ];
+    write(doc([visual("t1", "Main", [clip("a", 0, { props, modifiers })])]));
+    const [all] = valuesIn([await page({ item: "a", values_at_frames: [0] })]);
+    expect(all?.not_valid).toEqual(["props.size", "modifiers.m0"]);
+    expect(all?.modifiers?.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("work for a component of the project", async () => {
+    const badge = { ...clip("b", 0), component: "Badge" };
+    write(doc([visual("t1", "Main", [badge])]));
+    const [all] = valuesIn([await page({ item: "b", values_at_frames: [3] })]);
+    expect(all?.props).toEqual({ size: 10 });
+  });
+
+  it("page a text too long for one answer, with the frames each part is for", async () => {
+    const text = "word ".repeat(5000);
+    const long = { ...EASED, props: { ...EASED.props, text } };
+    write(doc([visual("t1", "Main", [long])]));
+    const all = await pages({ item: "title", values_at_frames: [30, 36] });
+    for (const p of all) {
+      expect(sizeOf(p)).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      for (const r of p.answer.rest ?? []) expect(r.at_frames).toEqual([30, 36]);
+    }
+    const parts = all.flatMap((p) => p.answer.rest ?? []);
+    expect(parts.map((r) => r.text).join("")).toBe(text);
+    expect(valuesIn(all).map((i) => i.at_frames)).toEqual([[30, 36], [30], [36]]);
+    // the same list again beside the cursor is the same find
+    const first = await page({ item: "title", values_at_frames: [30, 36] });
+    const again = { values_at_frames: [30, 36], cursor: first.answer.more?.cursor };
+    expect(isRefusal(await ask(again))).toBe(false);
+  });
+
+  it("refuse what has none, with what to give", async () => {
+    const tracks = [
+      visual("t1", "Main", [
+        clip("a", 280),
+        clip("late", 300),
+        { ...clip("x", 0), component: "Gone" },
+      ]),
+      {
+        id: "t2",
+        name: "Music",
+        kind: "audio",
+        clips: [{ id: "s", asset: "m", from: 0, duration: 9 }],
+      },
+    ];
+    write(doc(tracks, { assets: [{ id: "m", type: "audio", path: "m.mp3" }] }));
+    const why = async (input: object) => {
+      const { code, message } = await refused({ values_at_frames: [280], ...input });
+      return `${code}: ${message}`;
+    };
+    // a frame past the video's end isn't drawn either
+    expect(await why({ item: "a", values_at_frames: [280, 300] })).toBe(
+      'values.badFrame: Frame 300 isn\'t one "a" is drawn at: use frames 280 to 299.',
+    );
+    expect(await why({ item: "late" })).toMatch(/^values\.none: .*last frame \(299\)/);
+    expect(await why({ item: "s" })).toMatch(/^values\.none: .*only sound/);
+    expect(await why({ item: "x", values_at_frames: [0] })).toMatch(/^values\.none: .*"Gone"/);
+    expect(await why({})).toMatch(/^find\.whichClip/);
+    expect(await why({ item: "a", changed_by_others: true })).toMatch(/^find\.whichClip/);
+    expect(await why({ item: "a", kind: "track" })).toMatch(/^find\.clipsOnly/);
+    expect((await refused({ item: "t1", values_at_frames: [0] })).fix).toContain(
+      "without `values_at_frames`",
+    );
   });
 });
 
