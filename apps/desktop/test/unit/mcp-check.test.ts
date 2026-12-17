@@ -58,6 +58,8 @@ beforeEach(() => {
 
 interface Answer {
   ok: boolean;
+  complete?: boolean;
+  checked?: { from_frame: number; to_frame: number };
   drawn_frames: number;
   note: string;
   next_from_frame?: number;
@@ -94,6 +96,8 @@ describe("without a range", () => {
     const answer = await told();
     expect(answer).toMatchObject({ ok: true, drawn_frames: 0, problems: [], muted: [] });
     expect(answer.note).toMatch(/^No frame was drawn/);
+    // nothing was asked for that could be complete: true would read as "every frame is fine"
+    for (const key of ["complete", "checked"]) expect(answer).not.toHaveProperty(key);
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
 
@@ -140,7 +144,8 @@ describe("without a range", () => {
     expect(await told()).toMatchObject({ ok: false, problems: [{ code: "json-syntax" }] });
     expect(host.inspect).not.toHaveBeenCalled();
     const answer = await told({ from_frame: 0, to_frame: 5 });
-    expect(answer).toMatchObject({ ok: false, drawn_frames: 0 });
+    expect(answer).toMatchObject({ ok: false, complete: false, drawn_frames: 0 });
+    expect(answer).not.toHaveProperty("checked");
     expect(answer.note).toMatch(/^No frame was drawn/);
   });
 
@@ -168,7 +173,12 @@ describe("with a range", () => {
       if (clip) clip.name = "Badge A";
     });
     const answer = await told({ from_frame: 5, to_frame: 20 });
-    expect(answer).toMatchObject({ ok: false, drawn_frames: 16 });
+    expect(answer).toMatchObject({
+      ok: false,
+      complete: true,
+      checked: { from_frame: 5, to_frame: 20 },
+      drawn_frames: 16,
+    });
     expect(answer.next_from_frame).toBeUndefined();
     expect(answer.problems).toEqual([
       {
@@ -267,15 +277,25 @@ describe("with a range", () => {
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
 
-  it("stops in time, and says where to go on", async () => {
+  it("stops in time, and says first that it isn't complete and where to go on (#517)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     host.draw.mockImplementation(async () => {
       vi.setSystemTime(Date.now() + MAX_DRAW_MS / 4);
       return [];
     });
     const answer = await told({ from_frame: 3 });
-    expect(answer).toMatchObject({ drawn_frames: 4, next_from_frame: 7 });
-    expect(answer.note).toMatch(/Frames 3 to 6 were drawn.*not frame 7 to 29/);
+    expect(answer).toMatchObject({
+      ok: true,
+      complete: false,
+      checked: { from_frame: 3, to_frame: 6 },
+      drawn_frames: 4,
+      next_from_frame: 7,
+    });
+    // an app may show no more than the start
+    expect(Object.keys(answer).slice(0, 3)).toEqual(["ok", "complete", "note"]);
+    expect(answer.note).toBe(
+      "Not complete: `ok` doesn't cover frames 7 to 29. Drawn: frames 3 to 6. Go on with from_frame 7 and to_frame 29.",
+    );
   });
 
   it("draws one frame however long the loading took", async () => {
@@ -285,7 +305,13 @@ describe("with a range", () => {
       return { problems: [], components: {} };
     });
     const answer = await told({ from_frame: 3 });
-    expect(answer).toMatchObject({ ok: true, drawn_frames: 1, next_from_frame: 4 });
+    expect(answer).toMatchObject({
+      ok: true,
+      complete: false,
+      checked: { from_frame: 3, to_frame: 3 },
+      next_from_frame: 4,
+    });
+    expect(answer.note).toContain("Drawn: frame 3.");
   });
 
   it("says so when only the last frame wasn't drawn", async () => {
@@ -296,7 +322,7 @@ describe("with a range", () => {
     });
     const answer = await told({ from_frame: 0, to_frame: 2 });
     expect(answer).toMatchObject({ drawn_frames: 2, next_from_frame: 2 });
-    expect(answer.note).toMatch(/not frame 2 to 2/);
+    expect(answer.note).toMatch(/^Not complete: `ok` doesn't cover frame 2\./);
   });
 
   it("gives each component file less time to load than a render or an export does", async () => {
@@ -351,8 +377,9 @@ describe("in the time a call has", () => {
       return [];
     });
     const answer = await told({ from_frame: 0, to_frame: 9 });
-    expect(answer).toMatchObject({ ok: false, drawn_frames: 2, next_from_frame: 2 });
-    expect(answer.note).toMatch(/Frames 0 to 1 were drawn, not frame 2 to 9/);
+    expect(answer).toMatchObject({ ok: false, complete: false, next_from_frame: 2 });
+    expect(answer.checked).toEqual({ from_frame: 0, to_frame: 1 });
+    expect(answer.note).toMatch(/^Not complete: `ok` doesn't cover frames 2 to 9\./);
     expect(answer.problems).toMatchObject([
       { code: "timed-out", clip: { id: "c1" }, at_frame: 2, fix: expect.any(String) },
       {
@@ -367,7 +394,8 @@ describe("in the time a call has", () => {
   it("isn't ok either when nothing froze and the frame was only slow", async () => {
     host.draw.mockImplementation((_, signal) => stoppedBy(signal));
     const answer = await told({ from_frame: 4, to_frame: 9 });
-    expect(answer).toMatchObject({ ok: false, drawn_frames: 0, next_from_frame: 4 });
+    expect(answer).toMatchObject({ ok: false, complete: false, next_from_frame: 4 });
+    expect(answer).not.toHaveProperty("checked");
     expect(answer.problems).toMatchObject([{ code: "frame-unfinished", at_frame: 4 }]);
     expect(answer.note).toMatch(/^No frame was drawn/);
   });
@@ -375,8 +403,11 @@ describe("in the time a call has", () => {
   it("counts the loading, and says when that alone was too long", async () => {
     host.inspect.mockImplementationOnce((_, signal) => stoppedBy(signal));
     const answer = await told({ from_frame: 0 });
-    expect(answer).toMatchObject({ ok: false, drawn_frames: 0 });
+    expect(answer).toMatchObject({ ok: false, complete: false, drawn_frames: 0 });
     expect(answer.problems).toMatchObject([{ code: "load-unfinished" }]);
+    // then the check without a range isn't complete either
+    host.inspect.mockImplementationOnce((_, signal) => stoppedBy(signal));
+    expect(await told()).toMatchObject({ ok: false, complete: false });
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
 });
