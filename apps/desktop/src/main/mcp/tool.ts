@@ -103,7 +103,8 @@ export interface Reads {
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;
-  /** Whether `file` (from the project in `dir`, or in full) lies outside it, links followed. */
+  /** Whether `file` (from the project in `dir`, or in full) lies outside it: told without a look at
+      what is there (`wayOut`). */
   isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;

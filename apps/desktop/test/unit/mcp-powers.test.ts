@@ -389,7 +389,6 @@ describe("the file an export may write", () => {
           overwrite: true,
           made: new Map([[file, as]]),
           json: {},
-          platform: process.platform,
         });
       expect(await look(now)).toEqual({ file, as: "replace" });
       expect(await look({ ...now, [key]: now[key] + 1n } as typeof now)).toMatchObject({
@@ -408,9 +407,8 @@ describe("the file an export may write", () => {
         return [];
       },
     };
-    const { platform } = process;
     expect(
-      await exportFile(project, "a.mp4", { outside: false, overwrite: true, made, json, platform }),
+      await exportFile(project, "a.mp4", { outside: false, overwrite: true, made, json }),
     ).toMatchObject({ code: "export.notYours" });
     expect(read("a.mp4")).toBe("cut by you");
   });

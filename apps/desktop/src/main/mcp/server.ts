@@ -22,7 +22,7 @@ import type { RenderHost } from "../render-host.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
 import { powersOf } from "./powers.js";
-import { agentOfClient, isOutside, resolveProject } from "./projects.js";
+import { agentOfClient, resolveProject, wayOut } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
@@ -180,7 +180,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           };
           const context: Omit<CallContext, "powers"> = {
             project: (given) => resolveProject(projects, given),
-            isOutside,
+            isOutside: async (dir, file) => (await wayOut(dir, file)) !== null,
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
             agent,
