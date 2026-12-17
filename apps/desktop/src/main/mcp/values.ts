@@ -2,7 +2,7 @@
  * A clip's values at frames: every prop and transform value after keyframes and easing, for `find`
  * and `kinetic inspect --clip`. `resolveFrame`, which draws the video, works them out; nothing here does.
  */
-import { projectLength, resolveFrame } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, projectLength, resolveFrame } from "@kinetic/engine";
 import type { Project, Refusal } from "@kinetic/project";
 import { componentTable } from "../../shared/component-table.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
@@ -73,6 +73,13 @@ export function valuesAt(
     track?.kind === "visual"
       ? track.clips.find((c) => c.id === item.id && c.from === item.clip?.first)
       : undefined;
+  // the built-in ones are always among them, once they load
+  if (Object.keys(components).length === 0)
+    return {
+      code: "values.none",
+      message: `Kinetic can't load this project's components, so it can't work out the values of "${cut(item.name, 60)}": correct the components first.`,
+      fix: "Call `check`: it says what is wrong.",
+    };
   const table = componentTable(components);
   if (track?.kind !== "visual" || !clip || !table.has(clip.component))
     return {
@@ -92,7 +99,7 @@ export function valuesAt(
     const bad = new Set(drawn.propIssues);
     // the drawing code leaves out those that are off or of no known type
     const on = (clip.modifiers ?? []).filter(
-      (m) => m.enabled !== false && !bad.has(`modifiers.${m.id}`),
+      (m) => m.enabled !== false && BUILTIN_MODIFIERS.has(m.type),
     );
     return {
       at_frame: frame,
@@ -137,6 +144,10 @@ export function valueItems(item: Item, values: readonly FrameValues[]): Item[] {
     const text = JSON.stringify(m.value);
     return perFrame.every((of) => JSON.stringify(of[i]?.value) === text);
   });
+  // modifiers apply in their order, which only all of them together show
+  const isModifier = (i: number) => first[i]?.path[0] === "modifiers";
+  if (same.some((s, i) => !s && isModifier(i)))
+    for (const i of same.keys()) if (isModifier(i)) same[i] = false;
   const moving = same.includes(false)
     ? perFrame.map((of, n) =>
         itemAt(

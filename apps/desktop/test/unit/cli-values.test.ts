@@ -7,16 +7,21 @@ import type { Diagnostics } from "../../src/diagnostics/index.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
+const host = vi.hoisted(() => ({ problems: null as object[] | null }));
 vi.mock("electron", () => ({ app: { getPath: () => "" } }));
+class RenderBlockedError extends Error {}
 vi.mock("../../src/main/render-host.js", () => ({
   RenderHost: {
     start: async () => ({
       gaveUp: false,
       close: async () => {},
-      inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
+      inspect: async () => {
+        if (host.problems) throw Object.assign(new RenderBlockedError(), host);
+        return { problems: [], components: describeComponents(BUILTIN_COMPONENTS) };
+      },
     }),
   },
-  RenderBlockedError: class extends Error {},
+  RenderBlockedError,
   NothingToExportError: class extends Error {},
 }));
 const { runCli } = await import("../../src/main/cli.js");
@@ -52,6 +57,7 @@ let dir = "";
 let stdout = "";
 let stderr = "";
 beforeEach(() => {
+  host.problems = null;
   dir = realTempDir("kinetic-cli-values-");
   mkdirSync(join(dir, "components"));
   writeFileSync(join(dir, "project.json"), JSON.stringify(PROJECT));
@@ -135,4 +141,29 @@ it("refuses what doesn't fit, in the command's own words", async () => {
     expect(await run(...wrong), wrong.join(" ")).toBe(2);
   const diag = { log: () => {} } as unknown as Diagnostics;
   expect(await runCli(["inspect", dir, "--frames", "12"], diag)).toBe(2);
+});
+
+it("says that the project's components don't load, with the problems", async () => {
+  const message = "Unexpected token";
+  host.problems = [{ severity: "error", code: "component-build", message, path: [] }];
+  expect(await run("title", "--json")).toBe(1);
+  const said = JSON.parse(stdout);
+  expect(said).toMatchObject({ ok: false, refused: { code: "values.none" } });
+  expect(said.problems).toMatchObject([{ message }]);
+  expect(said.error).toContain("can't load this project's components");
+  expect(await run("title")).toBe(1);
+  expect(stdout + stderr).toContain(message);
+  expect(stderr).toContain("kinetic validate");
+});
+
+it("takes at most 10,000 frames, listed or as a range", async () => {
+  const doc = structuredClone(PROJECT);
+  doc.settings.durationFrames = 20_000;
+  Object.assign(doc.tracks[0]?.clips[0] ?? {}, { duration: 15_000 });
+  writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+  const listed = Array.from({ length: 10_001 }, (_, i) => 10 + i).join();
+  for (const range of [["--frames", listed], []]) {
+    expect(await run("title", ...range)).toBe(2);
+    expect(stderr).toContain("at most 10000");
+  }
 });

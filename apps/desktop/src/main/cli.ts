@@ -202,11 +202,11 @@ function wholeNumbers(o: Options, name: string, count: number): number[] | undef
 const MAX_VALUE_FRAMES = 10_000;
 
 /** The one JSON shape of a refused command, whoever refuses it. */
-const refusedLine = (refusal: Refusal): string =>
+const refusedLine = (refusal: Refusal, problems: Problem[] = []): string =>
   JSON.stringify({
     type: "error",
     ok: false,
-    problems: [],
+    problems,
     clipErrors: [],
     refused: { ...NO_CALL, ...refusal },
     error: refusal.message,
@@ -298,8 +298,20 @@ class Cli {
       const { message, accepted, fix } = refusal;
       const near = (Array.isArray(accepted) ? accepted : []) as { id: string; where: string }[];
       const lines = [`error: ${message}`, ...near.map((n) => `  ${n.id}  (${n.where})`), fix];
-      await (o.json ? out(refusedLine(refusal)) : err(plain(lines.filter(Boolean).join("\n"))));
+      // why no components loaded: a refusal alone can't say
+      const why = Object.keys(components).length === 0 ? problems : [];
+      if (o.json) await out(refusedLine(refusal, why));
+      else {
+        await err(plain(lines.filter(Boolean).join("\n")));
+        await report(why);
+      }
       return EXIT.problems;
+    };
+    const atMost = (count: number) => {
+      if (count > MAX_VALUE_FRAMES)
+        throw new UsageError(
+          `that is ${count} frames, and at most ${MAX_VALUE_FRAMES} fit: give fewer, or a range with --every`,
+        );
     };
     const clips = itemsOf(project).filter((i) => i.kind === "clip");
     const clip = resolveItem(clips, String(o.clip), "--clip");
@@ -316,16 +328,15 @@ class Cli {
     const range = framesWithValues(project, clip);
     if ("code" in range) return refuse(sheetRefusal(range));
     const [first, last, step] = [from ?? range.first, to ?? range.last, every ?? 1];
+    const chosen = listed && [...new Set(listed)];
+    atMost(chosen?.length ?? 0);
     // the ends first: a step may skip one that is outside
-    const ends = valuesAt(project, components, clip, listed ? [...new Set(listed)] : [first, last]);
+    const ends = valuesAt(project, components, clip, chosen ?? [first, last]);
     if (isRefusal(ends)) return refuse(sheetRefusal(ends));
-    const count = Math.floor((last - first) / step) + 1;
-    if (!listed && count > MAX_VALUE_FRAMES)
-      throw new UsageError(
-        `that is ${count} frames, and at most ${MAX_VALUE_FRAMES} fit: give a shorter range or --every`,
-      );
-    const stepped = Array.from({ length: listed ? 0 : count }, (_, i) => first + i * step);
-    const values = listed ? ends : valuesAt(project, components, clip, stepped);
+    const count = chosen ? 0 : Math.floor((last - first) / step) + 1;
+    atMost(count);
+    const stepped = Array.from({ length: count }, (_, i) => first + i * step);
+    const values = chosen ? ends : valuesAt(project, components, clip, stepped);
     if (isRefusal(values)) return refuse(sheetRefusal(values));
     const code = exitFor(problems);
     if (o.json) {

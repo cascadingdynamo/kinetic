@@ -537,6 +537,15 @@ describe("naming one item", () => {
     });
     expect(r.fix).toMatch(/`track`.*`to_frame`/);
     expect(await refused({ item: "b", query: "zebra" })).toMatchObject({ code: "find.leftOut" });
+    // only those that do leave it out
+    const query = "zebra";
+    for (const more of [{ values_at_frames: [400] }, { from_frame: 3 }, { kind: "clip" }])
+      expect((await refused({ item: "b", query, ...more })).fix).toBe(
+        "Call find again without `query`.",
+      );
+    expect((await refused({ item: "t1", values_at_frames: [3] })).fix).toBe(
+      "Call find again without `values_at_frames`.",
+    );
     expect(await refused({ item: "b", kind: "track" })).toMatchObject({ code: "find.leftOut" });
   });
 
@@ -802,6 +811,38 @@ describe("a clip's values at frames", () => {
     const [all] = valuesIn([await page({ item: "a", values_at_frames: [0] })]);
     expect(all?.not_valid).toEqual(["props.size", "modifiers.m0"]);
     expect(all?.modifiers?.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("give every modifier on each frame when one of them moves: they apply in order", async () => {
+    const [, glow] = (EASED as { modifiers?: object[] }).modifiers ?? [];
+    const still = (id: string) => ({ id, type: "Blur", props: {} });
+    const modifiers = [still("first"), glow, still("last")];
+    write(doc([visual("t1", "Main", [{ ...EASED, modifiers }])]));
+    const [same, ...each] = valuesIn([await page({ item: "title", values_at_frames: [30, 36] })]);
+    expect(same).not.toHaveProperty("modifiers");
+    for (const i of each) expect(i.modifiers?.map((m) => m.id)).toEqual(["first", "glow", "last"]);
+  });
+
+  it("give each modifier its own id, however like a value's name it is", async () => {
+    const modifiers = [
+      { id: "x", type: "Shadow", props: { blur: "much" } },
+      { id: "x.blur", type: "Blur", props: {} },
+    ];
+    write(doc([visual("t1", "Main", [clip("a", 0, { modifiers })])]));
+    const [all] = valuesIn([await page({ item: "a", values_at_frames: [0] })]);
+    expect(all?.modifiers?.map((m) => [m.id, m.name])).toEqual([
+      ["x", "Shadow"],
+      ["x.blur", "Blur"],
+    ]);
+  });
+
+  it("say that the components don't load, not that this one is at fault", async () => {
+    write(doc([visual("t1", "Main", [EASED])]));
+    renderer.mockRejectedValueOnce(new Error("blocked"));
+    const { code, message } = await refused({ item: "title", values_at_frames: [30] });
+    expect(code).toBe("values.none");
+    expect(message).toMatch(/can't load this project's components/);
+    expect(message).not.toContain("another clip");
   });
 
   it("work for a component of the project", async () => {
