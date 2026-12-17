@@ -44,6 +44,13 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** The first line of `stack` that names a place in the code; "" when none does. */
+export const firstFrame = (stack: string | undefined): string =>
+  stack
+    ?.split("\n")
+    .find((l) => /^\s+at /.test(l))
+    ?.trim() ?? "";
+
 /**
  * Labels an event from the preview worker as proc "worker", whatever it claims. Component code
  * runs in the worker and can post anything; it must never pass for the UI page (whose crashes
@@ -126,12 +133,7 @@ export class HostDiagnosticsRelay {
       if (pl.stack !== undefined && typeof pl.stack !== "string") return;
       const message = clip(pl.message, MAX_MESSAGE);
       const stack = typeof pl.stack === "string" ? clip(pl.stack, MAX_STACK) : undefined;
-      const firstFrame =
-        stack
-          ?.split("\n")
-          .find((l) => /^\s+at /.test(l))
-          ?.trim() ?? "";
-      const key = `${proc}\u0000${pl.kind}\u0000${message}\u0000${firstFrame}`;
+      const key = `${proc}\u0000${pl.kind}\u0000${message}\u0000${firstFrame(stack)}`;
       const b = this.bucket(id);
       const seen = b.crashes.get(key);
       if (seen) {

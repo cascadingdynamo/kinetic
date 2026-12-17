@@ -211,6 +211,10 @@ describe("kinetic mcp", () => {
     expect(boom.result?.isError).toBe(true);
     expect(textOf(boom)).toContain("tool.failed");
     expect(textOf(boom)).not.toContain("boom in a tool");
+    // the same error again: the same answer, and still one report (#424)
+    expect(textOf(await server.call("boom"))).toBe(textOf(boom));
+    const reports = readdirSync(join(place.base, "diagnostics", "crashes"));
+    expect(reports.filter((name) => name !== "native")).toHaveLength(1);
     expect((await server.call("echo", { text: "still here" })).result).toMatchObject({
       structuredContent: { text: "still here", agent: "agent:test client" },
     });

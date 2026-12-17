@@ -1,0 +1,96 @@
+/**
+ * Failures the render window reports, from its reply to the crash report of a running server (#424).
+ * With a stand-in for Electron; the real window: integration/render-host.test.ts.
+ */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FailedCalls } from "../../src/main/failed-calls.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
+import { RenderHost } from "../../src/main/render-host.js";
+import { type HostJob, type HostReply, REPLY_CHANNEL } from "../../src/worker/protocol.js";
+
+const page = vi.hoisted(() => ({
+  says: (_: unknown) => {},
+  message: "",
+}));
+
+vi.mock("electron", () => {
+  class BrowserWindow {
+    webContents = {
+      on: () => {},
+      setWindowOpenHandler: () => {},
+      isDestroyed: () => false,
+      ipc: {
+        on: (channel: string, f: (e: unknown, msg: unknown) => void) => {
+          if (channel === REPLY_CHANNEL) page.says = (msg) => f({}, msg);
+        },
+      },
+      send: (_channel: string, job: HostJob) =>
+        page.says({ type: "fatal", jobId: job.jobId, message: page.message } satisfies HostReply),
+    };
+    loadURL = async () => page.says({ type: "ready" } satisfies HostReply);
+    isDestroyed = () => false;
+    destroy = () => {};
+  }
+  const session = {
+    protocol: { handle: () => {} },
+    webRequest: { onBeforeRequest: () => {} },
+    setPermissionRequestHandler: () => {},
+  };
+  return {
+    app: { isReady: () => true, whenReady: async () => {} },
+    BrowserWindow,
+    powerMonitor: { on: () => {}, off: () => {} },
+    protocol: { registerSchemesAsPrivileged: () => {} },
+    session: { fromPartition: () => session },
+  };
+});
+
+const project = {
+  dir: "p",
+  json: {},
+  componentCode: "",
+  problems: [],
+  assetFiles: new Map(),
+} as unknown as LoadedProject;
+const reportCrash = vi.fn(async (_: { message: string }) => "crashes/id");
+let host: RenderHost;
+let failed: FailedCalls;
+beforeEach(async () => {
+  reportCrash.mockClear();
+  const diagnostics = { log: vi.fn(), reportCrash };
+  failed = new FailedCalls(diagnostics);
+  host = await RenderHost.start({ diagnostics: diagnostics as never });
+});
+afterEach(() => host.close());
+
+/** The messages that got a report, after a look failed with each of `messages`. */
+async function reported(...messages: string[]) {
+  for (const message of messages) {
+    page.message = message;
+    const error = await host.renderFrame(project, 0).catch((e: unknown) => e);
+    expect(error).toMatchObject({ message });
+    failed.report("look", error);
+  }
+  return reportCrash.mock.calls.map(([crash]) => crash.message);
+}
+
+it("each cause gets its own report", async () => {
+  const causes = [
+    "rendering made no progress for 30000 ms while loading the project",
+    "rendering made no progress for 30000 ms while encoding the PNG",
+    "render worker failed to start: unknown error",
+    "Cannot read properties of undefined (reading 'width')",
+    "OffscreenCanvas 2D context unavailable",
+  ];
+  expect(await reported(...causes, ...causes)).toEqual(causes);
+});
+
+it("one cause whose message holds a number, a path or a temporary name gets one report", async () => {
+  const same = (n: number) => [
+    `no picture of frame ${n}`,
+    `can't read /tmp/kinetic-${"abc"[n]}xQ/image.png`,
+    `can't open C:\\Temp\\${"abc"[n]}xQ\\image.png`,
+    `can't load blob:kinetic-host://host/${"abc"[n]}f-0${n}`,
+  ];
+  expect(await reported(...same(0), ...same(1), ...same(2))).toEqual(same(0));
+});

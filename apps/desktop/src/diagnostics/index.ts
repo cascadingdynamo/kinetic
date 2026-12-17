@@ -29,7 +29,7 @@ import {
 } from "./crash-report.js";
 import { type LogEvent, type LogLevel, SessionLogger } from "./logger.js";
 import { diagnosticsDir, loadElectron } from "./paths.js";
-import { pruneSessions } from "./prune.js";
+import { KEPT_REPORTS, pruneReports, pruneSessions } from "./prune.js";
 import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
@@ -38,6 +38,7 @@ export { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "./channel.js";
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
 export { fileStamp, resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel, ProcName } from "./logger.js";
+export { WINDOW_PROCS } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
 export {
   checkCopyOptions,
@@ -88,6 +89,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
   mkdirSync(logsDir, { recursive: true });
   mkdirSync(crashesDir, { recursive: true });
   pruneSessions(logsDir, o.keepSessions ?? 20);
+  pruneReports(crashesDir, KEPT_REPORTS);
 
   const logger = new SessionLogger(join(logsDir, `${fileStamp()}-${process.pid}.jsonl`), o.proc);
   const sinks: DiagnosticsSink[] = [];

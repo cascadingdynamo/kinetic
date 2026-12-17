@@ -3,6 +3,7 @@
  * own stdio server. It lists only what is in the registry and runs each call through `runTool`.
  */
 import { Socket } from "node:net";
+import { availableParallelism, loadavg } from "node:os";
 import { type Readable, Writable } from "node:stream";
 import {
   type CallToolResult,
@@ -19,6 +20,7 @@ import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { storedUserSettings } from "../agent-access.js";
+import { FailedCalls } from "../failed-calls.js";
 import type { RenderHost } from "../render-host.js";
 import { wayOut } from "../way-out.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
@@ -134,6 +136,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const approvals = new Approvals();
   const seen = new SeenProjects(projects.length > 1);
   const edits = new EditQueue();
+  const failed = new FailedCalls(diagnostics);
   const powers = powersOf(projects, o.renderHost, seen, o);
   const settings = settingsReader(o);
 
@@ -199,6 +202,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             agent,
             signal,
             ...(progressToken === undefined ? {} : { progress }),
+            // Windows has no such number and always gives 0
+            busy: () => (loadavg()[0] ?? 0) > availableParallelism(),
             renderer: async () => {
               const host = await o.renderHost();
               return {
@@ -214,18 +219,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             form: showsForms(can as ClientCapabilities | undefined)
               ? { approvals, ...(answered ? { reply } : {}) }
               : undefined,
-            report: (e) => {
-              const error = e instanceof Error ? e : new Error(String(e));
-              void diagnostics
-                .reportCrash({
-                  kind: "exception",
-                  proc: "cli",
-                  message: error.message,
-                  ...(error.stack ? { stack: error.stack } : {}),
-                  details: { command: "mcp", tool: tool.name },
-                })
-                .catch(() => {});
-            },
+            report: (e) => failed.report(tool.name, e),
           };
           // nothing is awaited before this, so edits keep the order they came in; and nothing may
           // come between it and the call, as a place that isn't given back holds up every later edit
@@ -291,6 +285,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const done = Promise.allSettled([...running, flushed]).then(() => friction?.settled());
   await Promise.race([done, late]);
   clearTimeout(timer);
+  failed.end();
   for (const off of handlers) off();
   return stoppedBy ?? fault;
 }

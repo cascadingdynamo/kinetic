@@ -247,7 +247,7 @@ class Run {
     );
   }
 
-  private checked({ frame, clipErrors }: Extract<FromWorker, { type: "checked" }>): void {
+  private checked({ frame, clipErrors, cost }: Extract<FromWorker, { type: "checked" }>): void {
     const { job } = this;
     if (job.type !== "check") return;
     this.stallGuard("drawing the next frame");
@@ -260,6 +260,7 @@ class Run {
       frame,
       clipErrors: this.clipErrors(clipErrors),
       ended,
+      ...(cost ? { cost } : {}),
     });
     // a clip stopped on this frame is one that stays disabled on the next
     this.watchdogErrors.length = 0;

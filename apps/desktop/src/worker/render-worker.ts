@@ -33,6 +33,7 @@ import {
   type ClipBoundsMap,
   type ClipGeometry,
   type DiagMessage,
+  type DrawCost,
   disabledMessage,
   type FromWorker,
   type LoadAsset,
@@ -322,19 +323,23 @@ interface Skip {
  * Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze, and
  * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error. With
  * `measurements` (Preview clips or single-frame boxes), each clip that drew without an error
- * has its bounds measured right after it, inside the same watchdog window.
+ * has its bounds measured right after it, inside the same watchdog window. `cost` gets the time
+ * that drawing took, without the bounds.
  */
 function drawFrame(
   l: Loaded,
   frame: number,
   s: Skip,
   measurements?: ClipGeometry[] | ClipBoundsMap,
+  cost?: DrawCost,
 ): ClipError[] {
+  const started = performance.now();
   const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
   const opts = { locateError: l.locateError, skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
   const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
+  if (cost) cost.ms = performance.now() - started;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
   const env = measurements ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
   for (const item of list.items) {
@@ -349,7 +354,13 @@ function drawFrame(
     } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
     }
+    const before = performance.now();
     const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, opts);
+    if (cost) {
+      const ms = performance.now() - before;
+      cost.ms += ms;
+      cost.clips.push([item.clipId, ms]);
+    }
     errors.push(...r.errors);
     const def = l.components.get(item.component);
     if (measurements && env && def && !skip.has(item.clipId) && r.errors.length === 0) {
@@ -397,16 +408,23 @@ const nextTurn = () =>
     port2.postMessage(null);
   });
 
+/** The first frames a worker draws say little about the others: its code isn't compiled for speed yet, and
+    components fill their caches. */
+const WARM_UP_FRAMES = 10;
+
 /** Clip errors come from running the clip's code, so no frame's pixels are read. But only a read
     tells that the canvas is larger than one can be: the first frame is made a picture, as `render` does. */
 async function check(first: number, last: number, skip: Skip): Promise<void> {
   const l = requireLoaded();
   for (let frame = first; frame <= last; frame++) {
     // the boxes aren't used, but a bounds() that never ends is an error as well
-    const clipErrors = drawFrame(l, frame, skip, {});
+    const cost: DrawCost = { ms: 0, clips: [] };
+    const clipErrors = drawFrame(l, frame, skip, {}, cost);
+    if (cost.ms <= 1000 / l.project.settings.fps) cost.clips = [];
     if (frame === first) await l.canvas.convertToBlob({ type: "image/png" });
     await nextTurn();
-    post({ type: "checked", frame, clipErrors });
+    if (frame - first < WARM_UP_FRAMES) cost.warmUp = true;
+    post({ type: "checked", frame, clipErrors, cost });
   }
 }
 

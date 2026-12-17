@@ -1,7 +1,7 @@
 /**
  * `check`: what is wrong with the project, as `kinetic validate` finds it. With a range it also draws
- * those frames and gives the clips that fail. It says whether Kinetic can play the project, never
- * whether it looks right.
+ * those frames and gives the clips that fail. It says whether Kinetic can draw the project, never
+ * how smoothly it plays or whether it looks right.
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
 import {
@@ -13,6 +13,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { z } from "zod";
+import type { DrawCost } from "../../../worker/protocol.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
@@ -26,6 +27,9 @@ export const MAX_DRAW_MS = 25_000;
 
 /** One component file's own code while it loads: a frozen one is named well within the call. */
 export const LOAD = { loadTimeoutMs: 10_000 };
+
+/** Fewer timed frames than this say nothing: at 20, two slow ones are needed to be told. */
+const MIN_TIMED = 20;
 
 const frame = z.int().min(0).optional();
 const input = z.strictObject({
@@ -62,6 +66,16 @@ const output = z.strictObject({
   checked: z.strictObject({ from_frame: z.int(), to_frame: z.int() }).optional(),
   drawn_frames: z.int(),
   next_from_frame: z.int().optional(),
+  slow_drawing: z
+    .strictObject({
+      frame_budget_ms: z.number(),
+      median_ms: z.number(),
+      p95_ms: z.number().optional(),
+      worst_ms: z.number(),
+      clips: z.array(z.strictObject({ id: z.string(), name: z.string(), ms: z.number() })),
+      note: z.string(),
+    })
+    .optional(),
   problems: z.array(problem),
   problems_left: z.int().optional(),
   muted: z.array(problem),
@@ -158,20 +172,22 @@ async function inspected(
 async function draw(
   loaded: LoadedProject,
   { first, last }: Range,
-  context: Pick<ToolContext, "renderer" | "signal">,
+  context: Pick<ToolContext, "renderer" | "signal" | "busy">,
   { signal, until }: Limit,
   clip: ReturnType<typeof clipOf>,
-): Promise<{ failed: Found[]; next: number; unfinished?: Found }> {
+): Promise<{ failed: Found[]; next: number; costs: DrawCost[]; unfinished?: Found }> {
   // grouped frame by frame: a long range can have too many errors, of any length, to keep
   const faults: Faults = new Map();
   let failed: Found[] = [];
+  const costs: DrawCost[] = [];
   const renderer = await context.renderer();
   let next = first;
   try {
     await renderer.checkFrames(
       loaded,
       { first, last, until },
-      (frame, found) => {
+      (frame, found, cost) => {
+        if (cost && !context.busy?.()) costs.push(cost);
         failed = failuresOf(found, clip, faults);
         next = frame + 1;
       },
@@ -197,9 +213,51 @@ async function draw(
       at_frame: next,
       fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
     };
-    return { failed, next, unfinished };
+    return { failed, next, costs, unfinished };
   }
-  return { failed, next };
+  return { failed, next, costs };
+}
+
+const tenth = (ms: number) => Math.round(ms * 10) / 10;
+
+/** What drawing takes when more than one frame in 20 takes longer than it has; else nothing. With
+    too few frames for that, only when drawing them used up the call (`ranOut`). Silence isn't
+    "fast": most painting isn't timed, and neither is a busy computer or a short range. */
+function slowDrawing(
+  all: readonly DrawCost[],
+  ranOut: boolean,
+  fps: number,
+  clip: ReturnType<typeof clipOf>,
+): z.output<typeof output>["slow_drawing"] {
+  const warm = all.filter((c) => !c.warmUp);
+  const few = warm.length < MIN_TIMED;
+  // not the loading: half of the call or more went into these few frames, so warming up is no excuse
+  const usedUp = ranOut && all.reduce((sum, c) => sum + c.ms, 0) >= MAX_DRAW_MS / 2;
+  if (few && !usedUp) return undefined;
+  const costs = few ? all : warm;
+  const budget = 1000 / fps;
+  const sorted = costs.map((c) => c.ms).sort((a, b) => a - b);
+  const at = (part: number) => sorted[Math.ceil(sorted.length * part) - 1] as number;
+  if (at(few ? 0.5 : 0.95) <= budget) return undefined;
+  const slow = costs.filter((c) => c.ms > budget);
+  const sums = new Map<string, number>();
+  for (const [id, ms] of slow.flatMap((c) => c.clips)) sums.set(id, (sums.get(id) ?? 0) + ms);
+  return {
+    frame_budget_ms: tenth(budget),
+    median_ms: tenth(at(0.5)),
+    ...(few ? {} : { p95_ms: tenth(at(0.95)) }),
+    worst_ms: tenth(at(1)),
+    clips: [...sums]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([id, sum]) => ({ ...clip(id), ms: tenth(sum / slow.length) })),
+    note: [
+      ...(few
+        ? [`The call's time ran out after ${all.length} frames, too few for a 95th percentile.`]
+        : []),
+      "Playing may drop frames; an export only takes longer. Most painting, such as blur, isn't counted, so the slowest clip may be missing here. Measured on this computer just now, without a window: a hint, not a benchmark. Check the range again before you act on it.",
+    ].join(" "),
+  };
 }
 
 const place = (p: { file?: string; line?: number; column?: number }) => ({
@@ -304,6 +362,8 @@ function answerOf(
               : `Not complete: \`ok\` doesn't cover ${span(left, range.last)}. Drawn: ${span(checked.first, checked.last)}. ${onward}`,
     ...(hidden ? ["Clips on a hidden track aren't drawn, so they weren't checked."] : []),
   ].join(" ");
+  const slow =
+    drawn && project && slowDrawing(drawn.costs, left !== undefined, project.settings.fps, clip);
   const answer: z.output<typeof output> = {
     ok: !hasErrors(problems) && failed.length === 0 && !unfinished && !drawn?.unfinished,
     // left out where nothing was to be drawn: true would read as "every frame is fine"
@@ -312,6 +372,7 @@ function answerOf(
     ...(checked ? { checked: { from_frame: checked.first, to_frame: checked.last } } : {}),
     drawn_frames: frames,
     ...(left === undefined ? {} : { next_from_frame: left }),
+    ...(slow ? { slow_drawing: slow } : {}),
     problems: [],
     muted: [],
   };
@@ -345,10 +406,11 @@ export const check = defineTool({
     "- `ok` is true when no error was found in what was checked. Warnings and suggestions don't change it.",
     "- `complete` is false while frames of your range weren't checked: `ok` doesn't cover those. A long range can take more than one call: go on from `next_from_frame` until `complete` is true, and call the range fine only if `ok` was true each time. Without a range there is no `complete`, unless loading didn't finish.",
     "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
+    "- `slow_drawing` is there only when more than 1 frame in 20 took longer to draw than it has at the project's frame rate, or so slow that the call's time ran out; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for a range under 30 frames or on a busy computer.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
     "",
-    "It says whether Kinetic can play the project, not whether it looks right: for that, use look.",
+    "It says whether Kinetic can draw the project, not how smoothly it plays or whether it looks right: for looks, use look.",
   ].join("\n"),
   input,
   output,

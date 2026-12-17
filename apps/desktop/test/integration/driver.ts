@@ -8,7 +8,7 @@ import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { startApp } from "../../src/main/start.js";
-import type { HostReply } from "../../src/worker/protocol.js";
+import type { DrawCost, HostReply } from "../../src/worker/protocol.js";
 import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
 
 type Cmd =
@@ -95,18 +95,20 @@ app.whenReady().then(async () => {
       }
       case "check": {
         const frames: [number, ClipError[]][] = [];
+        const costs: [number, DrawCost][] = [];
         const ac = new AbortController();
         try {
           await host.checkFrames(
             await loadProjectFolder(c.dir),
             { first: c.first, last: c.last, until: Number.POSITIVE_INFINITY },
-            (frame, clipErrors) => {
+            (frame, clipErrors, cost) => {
               frames.push([frame, clipErrors]);
+              if (cost) costs.push([frame, cost]);
               if (frame === c.abortAt) ac.abort();
             },
             ac.signal,
           );
-          return { ok: true, frames };
+          return { ok: true, frames, costs };
         } catch (e) {
           return { ok: false, frames, error: errInfo(e) };
         }

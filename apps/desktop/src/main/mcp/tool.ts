@@ -157,6 +157,8 @@ export interface ToolContext {
   /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
       `picture`. */
   show(png: Uint8Array): void;
+  /** More programs want to run than the computer has cores, so a time measured now says little. */
+  busy?: () => boolean;
   /** Tells the client how far the call is; none when it didn't ask to be told. */
   progress?: (done: number, total: number) => void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
