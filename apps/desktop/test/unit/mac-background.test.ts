@@ -56,12 +56,14 @@ it("opens one window for all that comes at once, with the last folder", () => {
 
 it("opens the user's normal Kinetic, not one on the profile of the server", () => {
   vi.stubEnv("KINETIC_USER_DATA", "p");
+  vi.stubEnv("KINETIC_DIAGNOSTICS_DIR", "d");
   vi.stubEnv("HOME", "/Users/me");
   heard("activate")();
   expect(opened()).toEqual([["-n", APP]]);
   const env = execFile.mock.calls[0]?.[2].env;
   expect(env).toMatchObject({ HOME: "/Users/me" });
   expect(env).not.toHaveProperty("KINETIC_USER_DATA");
+  expect(env).not.toHaveProperty("KINETIC_DIAGNOSTICS_DIR");
 });
 
 it("opens nothing from source, where the bundle is Electron's", () => {

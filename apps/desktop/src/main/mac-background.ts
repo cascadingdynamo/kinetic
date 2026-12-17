@@ -42,8 +42,8 @@ function start(): void {
   const bundle = dirname(dirname(dirname(process.execPath)));
   const args = ["-n", bundle, ...(next?.folder ? ["--args", next.folder] : [])];
   next = undefined;
-  // `open` passes its variables on, and the server's profile isn't the user's
-  const { KINETIC_USER_DATA: _, ...env } = process.env;
+  // `open` passes its variables on, and the server's profile and log folder aren't the user's
+  const { KINETIC_USER_DATA: _, KINETIC_DIAGNOSTICS_DIR: __, ...env } = process.env;
   execFile("/usr/bin/open", args, { env }, (e) => {
     if (e) process.stderr.write(`kinetic: could not open the window: ${e.message}\n`);
   });
