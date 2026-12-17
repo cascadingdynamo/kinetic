@@ -24,6 +24,7 @@ const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
 const host = {
   inspect: vi.fn(),
   renderFrame: vi.fn(frameOf),
+  checkFrames: vi.fn(),
   strip: vi.fn(async (_: unknown, _strip: StripPicture, _signal?: AbortSignal) => PNG),
   componentTable: () => null,
 };

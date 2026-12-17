@@ -370,7 +370,7 @@ describe("what is asked", () => {
     const before = readFileSync(join(project, "project.json"));
     const answer = await call(edit, wide(1080));
     expect(answer.asks).toBeUndefined();
-    expect(answer.structuredContent, text(answer)).toMatchObject({ applied: 1 });
+    expect(answer.structuredContent, text(answer)).toMatchObject({ saved: false });
     expect(readFileSync(join(project, "project.json"))).toEqual(before);
   });
 

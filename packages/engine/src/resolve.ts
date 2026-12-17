@@ -1,4 +1,4 @@
-import type { ComponentRegistry, DrawTime } from "./component.js";
+import type { DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
 import { type LengthSetting, projectLength } from "./length.js";
 import type { ModifierRegistry } from "./modifiers/define.js";
@@ -162,10 +162,11 @@ export function contentTime(
   return { clipFrame, clipDuration, progress: clipFrame / clipDuration };
 }
 
-/** Pure: what is on screen at `frame`, in draw order (track 0 first). */
+/** Pure: what is on screen at `frame`, in draw order (track 0 first). `components`: a registry, or
+    only the props each declares. */
 export function resolveFrame(
   project: ResolvableProject,
-  components: ComponentRegistry,
+  components: ReadonlyMap<string, { props: Record<string, PropDef> }>,
   frame: number,
   modifierDefs: ModifierRegistry = BUILTIN_MODIFIERS,
 ): DrawList {

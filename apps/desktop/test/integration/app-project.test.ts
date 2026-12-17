@@ -114,6 +114,8 @@ describe("opening a project", () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
     await until(app, `!${START}`);
+    // the close waits for the opening copy: on the slow disk, longer than the waits below
+    await app.snapshotsTaken();
     // Through the File menu, as a user would.
     await app.ui(
       "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",
@@ -167,9 +169,9 @@ describe("a project that won't open, with the start screen up", () => {
     await a.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
     await until(a, `!${START}`);
     await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    // No test-side wait between Close and rename, also on slow storage (#283).
+    await a.moveFolder(dir, `${dir}-renamed`, "closed");
     await until(a, `${START} && !!${row}`);
-    // The opening snapshot may still hold the folder on Windows.
-    await a.moveFolder(dir, `${dir}-renamed`);
   }
 
   it("a moved recent keeps its place, announces once and can be located without a duplicate", async () => {
