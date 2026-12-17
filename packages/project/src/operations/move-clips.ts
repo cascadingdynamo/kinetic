@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { type MoveGroup, nearestFreeDelta } from "../placement.js";
 import {
@@ -49,7 +50,7 @@ function trackProblem(doc: ProjectDoc, p: MoveClipsPayload, id: string, ti: numb
   const to = ti + (p.tracks ?? 0);
   if (to >= 0 && to < all.length) {
     const t = all[to];
-    const name = isObj(t) && typeof t.id === "string" ? `"${t.id}"` : `${to + 1}`;
+    const name = isObj(t) && typeof t.id === "string" ? quoted(t.id) : `${to + 1}`;
     return {
       code: "moveClips.unreadableTrack",
       message: `Track ${name} can't hold clips: its kind is not visual or audio. Fix it in project.json, or move the clips by another number of tracks.`,
@@ -61,7 +62,7 @@ function trackProblem(doc: ProjectDoc, p: MoveClipsPayload, id: string, ti: numb
   const hi = all.length - 1 - Math.max(...places);
   return {
     code: "moveClips.noTrack",
-    message: `Clip "${id}" is on track ${ti + 1} of ${all.length}: there is no track ${Math.abs(to - ti)} ${to > ti ? "below" : "above"} it. tracks may be ${lo} to ${hi}.`,
+    message: `Clip ${quoted(id)} is on track ${ti + 1} of ${all.length}: there is no track ${Math.abs(to - ti)} ${to > ti ? "below" : "above"} it. tracks may be ${lo} to ${hi}.`,
     field: "tracks",
     accepted: { lo, hi },
   };
@@ -185,7 +186,7 @@ export const moveClips: Operation<MoveClipsPayload> = {
       if (seen.has(id))
         return {
           code: "moveClips.repeated",
-          message: `Clip "${id}" is named twice in clips: name each clip once`,
+          message: `Clip ${quoted(id)} is named twice in clips: name each clip once`,
           field: `clips.${i}`,
         };
       seen.add(id);

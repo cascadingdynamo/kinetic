@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { isPlainJson } from "../plain-json.js";
 import { sameDocument } from "./self-check.js";
@@ -174,7 +175,7 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
 
   validate(doc, { id, value }) {
     if (!isSettingId(id))
-      return `The pref id "${id}" is not <owner>.<section>.<name>, like "myext.view.zoom"`;
+      return `The pref id ${quoted(id)} is not <owner>.<section>.<name>, like "myext.view.zoom"`;
     if (doc.prefs !== undefined && !isObject(doc.prefs))
       return "prefs in project.json is not an object";
     return valueProblem(id, value);

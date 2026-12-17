@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseColor } from "./color.js";
 import { EASING_NAMES } from "./easing.js";
+import { quoted } from "./quote.js";
 import { isUnitWord, UNIT_WORDS, type UnitWord } from "./units.js";
 
 export type PropKind =
@@ -289,9 +290,9 @@ export function propProblem(key: string, v: unknown): string | undefined {
   const at = (r: { path: string[]; why: string }) =>
     r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why;
   const bad = checkPropDef(v, []);
-  if (bad) return `prop "${key}" is not a prop definition (${at(bad)})`;
+  if (bad) return `prop ${quoted(key)} is not a prop definition (${at(bad)})`;
   const word = checkWords(v as PropDef, []);
-  return word && `prop "${key}": ${at(word)}`;
+  return word && `prop ${quoted(key)}: ${at(word)}`;
 }
 
 /** The first wrong word in a well-formed `def`, nested lists and objects included. */
@@ -358,7 +359,7 @@ function metaProblem(kind: PropKind, meta: PropMeta): string | undefined {
     if (kind !== "number" && kind !== "int")
       return `only a number prop has a unit (this one is ${kind})`;
     if (!isUnitWord(meta.unit))
-      return `unit "${String(meta.unit)}" is not one of: ${UNIT_WORDS.join(", ")}`;
+      return `unit ${quoted(String(meta.unit))} is not one of: ${UNIT_WORDS.join(", ")}`;
   }
   return undefined;
 }

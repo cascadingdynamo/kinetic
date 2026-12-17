@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
@@ -80,7 +81,7 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
       );
     const user = userOf(doc, p.asset, ctx);
     if (user !== undefined)
-      return `Asset "${p.asset}" is used by clip "${user}". Change or remove that clip first.`;
+      return `Asset ${quoted(p.asset)} is used by clip ${quoted(user)}. Change or remove that clip first.`;
     return null;
   },
 

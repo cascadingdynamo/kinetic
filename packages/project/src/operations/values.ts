@@ -16,6 +16,7 @@ import {
   PROP_KIND_TRAITS,
   type PropDef,
   p,
+  quoted,
   TRANSFORM_KEYS,
   type TransformKey,
 } from "@kinetic/engine";
@@ -54,7 +55,7 @@ export const pathField = z
   .superRefine((path, c) => {
     const bad = path.find((s) => RESERVED_NAMES.has(s));
     if (bad !== undefined)
-      c.addIssue({ code: "custom", message: `"${bad}" can't be a name in a value's path` });
+      c.addIssue({ code: "custom", message: `${quoted(bad)} can't be a name in a value's path` });
   });
 
 /** Where a value is: its clip, the object that holds it (absent: a clip without a transform). */
@@ -87,28 +88,28 @@ interface ValueHome {
 function valueHome(clip: Obj, trackKind: unknown, path: readonly string[]): ValueHome | string {
   const clipId = String(clip.id);
   if (trackKind !== "visual")
-    return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
+    return `Clip ${quoted(clipId)} is an audio clip: it has no props, transform or modifiers`;
   if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
   const reserved = path.find((s) => RESERVED_NAMES.has(s));
-  if (reserved !== undefined) return `"${reserved}" can't be a name in a value's path`;
+  if (reserved !== undefined) return `${quoted(reserved)} can't be a name in a value's path`;
   const name = path[path.length - 1] as string;
   if (path[0] === "props") {
-    if (!isObj(clip.props)) return `Clip "${clipId}" has no props object`;
-    return { container: clip.props, label: `"${name}"` };
+    if (!isObj(clip.props)) return `Clip ${quoted(clipId)} has no props object`;
+    return { container: clip.props, label: quoted(name) };
   }
   if (path[0] === "transform") {
     if (!(TRANSFORM_KEYS as readonly string[]).includes(name))
-      return `"${name}" is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
+      return `${quoted(name)} is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
     if (clip.transform !== undefined && !isObj(clip.transform))
-      return `Clip "${clipId}" has a transform that is not an object`;
+      return `Clip ${quoted(clipId)} has a transform that is not an object`;
     return { container: clip.transform as Obj | undefined, label: `"transform.${name}"` };
   }
   const id = path[1];
   const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];
   const modifier = mods.find((m): m is Obj => isObj(m) && m.id === id);
-  if (!modifier) return `Clip "${clipId}" has no modifier "${id}"`;
-  if (!isObj(modifier.props)) return `Modifier "${id}" has no props object`;
-  return { container: modifier.props, label: `"${String(modifier.type)}.${name}"`, modifier };
+  if (!modifier) return `Clip ${quoted(clipId)} has no modifier ${quoted(id)}`;
+  if (!isObj(modifier.props)) return `Modifier ${quoted(id)} has no props object`;
+  return { container: modifier.props, label: quoted(`${String(modifier.type)}.${name}`), modifier };
 }
 
 /**
@@ -162,7 +163,7 @@ type DefLookup =
 
 /** The props there are, those closest to `wanted` when there are many. */
 const propsOf = (defs: Record<string, PropDef>, wanted: string): string =>
-  `Props: ${[...closest(Object.keys(defs), wanted)].join(", ") || "none"}.`;
+  `Props: ${[...closest(Object.keys(defs), wanted)].map(quoted).join(", ") || "none"}.`;
 
 /** What `lookupDef` reads of a value: where it is, and its clip and modifier. */
 type DefQuery = Pick<ValueAt, "path" | "name" | "modifier"> & { at: { clip: Obj } };
@@ -176,10 +177,10 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
   if (v.modifier) {
     const type = String(v.modifier.type);
     const md = ctx.modifiers.get(type);
-    if (!md) return { unknown: `Kinetic doesn't know the modifier "${type}"` };
+    if (!md) return { unknown: `Kinetic doesn't know the modifier ${quoted(type)}` };
     if (!Object.hasOwn(md.props, v.name))
       return {
-        undeclared: `Modifier "${type}" has no prop "${v.name}". ${propsOf(md.props, v.name)}`,
+        undeclared: `Modifier ${quoted(type)} has no prop ${quoted(v.name)}. ${propsOf(md.props, v.name)}`,
       };
     const def = md.props[v.name] as PropDef;
     return { def, fallback: def.default };
@@ -189,13 +190,13 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
   const builtin = BUILTIN_COMPONENTS.get(component);
   if (!builtin && ctx.components === null)
     return {
-      unknown: `Kinetic can't check the props of "${component}" because the project's components didn't compile. Fix the component errors, then try again.`,
+      unknown: `Kinetic can't check the props of ${quoted(component)} because the project's components didn't compile. Fix the component errors, then try again.`,
     };
   const known = builtin ?? ctx.components?.get(component);
-  if (!known) return { unknown: `Kinetic doesn't know the component "${component}"` };
+  if (!known) return { unknown: `Kinetic doesn't know the component ${quoted(component)}` };
   if (!Object.hasOwn(known.props, v.name))
     return {
-      undeclared: `Component "${component}" has no prop "${v.name}". ${propsOf(known.props, v.name)} Add the prop to the component first.`,
+      undeclared: `Component ${quoted(component)} has no prop ${quoted(v.name)}. ${propsOf(known.props, v.name)} Add the prop to the component first.`,
     };
   const def = known.props[v.name] as PropDef;
   return { def, fallback: def.default };

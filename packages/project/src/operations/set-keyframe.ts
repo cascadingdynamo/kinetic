@@ -1,4 +1,4 @@
-import { EASING_NAMES, type Easing } from "@kinetic/engine";
+import { EASING_NAMES, type Easing, quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, type Obj, takenIds } from "./clips.js";
@@ -94,7 +94,7 @@ export const setKeyframe: Operation<SetKeyframePayload> = {
       return noKey(v.label, p.key, keys);
     const other = keys.find((k) => k.frame === p.frame && k.id !== p.key);
     if (other)
-      return `${v.label} already has a key at frame ${p.frame} ("${String(other.id)}"): change that key instead`;
+      return `${v.label} already has a key at frame ${p.frame} (${quoted(String(other.id))}): change that key instead`;
     return easingProblem(p.easing) ?? staticValueProblem(d.def, v.label, p.value);
   },
 

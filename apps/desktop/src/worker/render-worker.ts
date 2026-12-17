@@ -20,6 +20,7 @@ import {
   p,
   projectLength,
   propProblem,
+  quoted,
   type RenderAssets,
   renderFrame,
   resolveFrame,
@@ -145,11 +146,11 @@ function componentProblem(v: unknown): string | undefined {
     return "A component file's default export is not a defineComponent(...) result";
   }
   if (o.bounds !== undefined && typeof o.bounds !== "function") {
-    return `Component "${o.name}": bounds must be a function`;
+    return `Component ${quoted(o.name)}: bounds must be a function`;
   }
   for (const [key, pd] of Object.entries(o.props)) {
     const why = propProblem(key, pd);
-    if (why) return `Component "${o.name}": ${why}`;
+    if (why) return `Component ${quoted(o.name)}: ${why}`;
   }
   return undefined;
 }
@@ -171,7 +172,7 @@ async function loadComponents(code: string, problems: Problem[]) {
     problems.push({
       severity: "error",
       code: "component-build",
-      message: `Component code failed to load: ${messageOf(e)}`,
+      message: `Component code failed to load: ${quoted(messageOf(e))}`,
       path: [],
     });
     return { components: registry, locateError, sources };
@@ -203,8 +204,8 @@ async function loadComponents(code: string, problems: Problem[]) {
         severity: "warning",
         code: "component-build",
         message: previous
-          ? `Component "${def.name}" replaces the export from ${previous}. Rename one component to use both.`
-          : `Project component "${def.name}" replaces the built-in component of the same name`,
+          ? `Component ${quoted(def.name)} replaces the export from ${previous}. Rename one component to use both.`
+          : `Project component ${quoted(def.name)} replaces the built-in component of the same name`,
         ...file,
         path: [],
       });
@@ -229,7 +230,7 @@ async function loadAssets(
     problems.push({
       severity: "error",
       code: "missing-asset-file",
-      message: `Asset "${a.id}" could not be loaded as ${what}: ${messageOf(e)}`,
+      message: `Asset ${quoted(a.id)} could not be loaded as ${what}: ${quoted(messageOf(e))}`,
       path: ["assets", indexOf(a.id), "path"],
     });
   for (const a of assets) {
@@ -269,7 +270,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     problems.push({
       severity: "error",
       code: "component-build",
-      message: `The project could not be validated against its components: ${messageOf(e)}`,
+      message: `The project could not be validated against its components: ${quoted(messageOf(e))}`,
       path: [],
     });
   }
@@ -298,7 +299,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     problems.push({
       severity: "error",
       code: "component-build",
-      message: `A component's props could not be described: ${messageOf(e)}`,
+      message: `A component's props could not be described: ${quoted(messageOf(e))}`,
       path: [],
     });
   }

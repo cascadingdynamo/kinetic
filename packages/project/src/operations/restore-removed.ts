@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { addClip } from "./add-clip.js";
 import { addTrack } from "./add-track.js";
@@ -22,7 +23,7 @@ export interface RestoreRemovedPayload {
 
 function inner(p: RestoreRemovedPayload): { op: Operation<unknown>; payload: unknown } | string {
   const op = PUTS_BACK.get(p.call.type);
-  if (!op) return `The call must be addClip, addTrack or replaceClips, not "${p.call.type}"`;
+  if (!op) return `The call must be addClip, addTrack or replaceClips, not ${quoted(p.call.type)}`;
   const parsed = op.schema.safeParse(p.call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "The call has the wrong shape";
   return { op, payload: parsed.data };

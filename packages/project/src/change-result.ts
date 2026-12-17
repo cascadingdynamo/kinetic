@@ -12,6 +12,8 @@
  *   rename under setClipMeta's "frames" draws nothing) and names the frames.
  * - `warnings`: validation warnings the change added (not those that were there).
  */
+
+import { quoted } from "@kinetic/engine";
 import { type FrameRange, touchedScope } from "./frame-ranges.js";
 import { registryOf } from "./operations/clips.js";
 import type { OperationContext } from "./operations/context.js";
@@ -95,7 +97,7 @@ function warningsOf(doc: ProjectDoc, ctx: OperationContext): string[] {
       (p) =>
         p.severity === "warning" || (p.code === "unknown-component" && ctx.components !== null),
     )
-    .map((p) => (p.clipId !== undefined ? `Clip "${p.clipId}": ${p.message}` : p.message));
+    .map((p) => (p.clipId !== undefined ? `Clip ${quoted(p.clipId)}: ${p.message}` : p.message));
 }
 
 /**

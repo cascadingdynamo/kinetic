@@ -292,9 +292,9 @@ describe("what fails", () => {
     host.renderFrame.mockRejectedValueOnce(
       Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
     );
-    expect(await refused({})).toMatch(/look\.cantDraw.*No such thing\./);
+    expect(await refused({})).toMatch(/look\.cantDraw[\s\S]*\n- "No such thing\./);
     write(30, [{ id: "c1", duration: "long" }]);
-    expect(await refused({})).toMatch(/look\.cantDraw.*tracks\.0\.clips\.0\.duration/);
+    expect(await refused({})).toMatch(/look\.cantDraw[\s\S]*\n- "tracks\.0\.clips\.0\.duration/);
     writeFileSync(join(project, "project.json"), "{");
     expect(await refused({})).toContain("look.cantDraw");
   });
@@ -323,13 +323,13 @@ describe("what fails", () => {
       expect(host.renderFrame).toHaveBeenCalledTimes(2);
       expect(answer.not_drawn_frames).toEqual([2, 3, 4]);
       expect(answer.frozen_clips).toEqual([{ id: "c1", name: "Badge A" }]);
-      expect(answer.note).toMatch(/2, 3, 4.*"Badge A" \(c1\)/);
+      expect(answer.note).toMatch(/2, 3, 4.*"Badge A" \("c1"\)/);
       expect(answer.note).not.toContain("Every clip could be drawn");
     });
 
     it("gives no picture when the first frame isn't ready, and says why", async () => {
       host.renderFrame.mockImplementationOnce(freezing("c1"));
-      expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \(c1\)/);
+      expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \("c1"\)/);
       host.renderFrame.mockImplementationOnce(freezing());
       expect(await refused({})).toMatch(/look\.stalled.*[Ll]oading the components/);
     });
@@ -367,7 +367,7 @@ describe("what fails", () => {
       said("suggestion", "Try."),
     ]);
     expect((await told({ frames: [0] })).note).toContain(
-      "The project has 2 errors or warnings, first: Failed to load: at load. Use `check` for all.",
+      'The project has 2 errors or warnings, first: "Failed to load: at load". Use `check` for all.',
     );
     give([said("suggestion", "Try."), said("warning", "Odd.", { muted: { reason: "fine" } })]);
     expect((await told({ frames: [0] })).note).not.toContain("The project has");
@@ -576,7 +576,7 @@ describe("before and after", () => {
     expect(note).toMatch(
       /Before has an error or warning that After doesn't have.*size must be at most 100/,
     );
-    expect(note).toMatch(/The project has an error or warning, first: on both sides/);
+    expect(note).toMatch(/The project has an error or warning, first: "on both sides/);
     problemsOf([both]);
     expect((await answered({ before, frames: [3] })).note).not.toContain("Before has");
     // what changed in the code can show on both sides, so nothing says that it doesn't
@@ -686,7 +686,7 @@ describe("before and after", () => {
       throw Object.assign(new Error("blocked"), { name: "RenderBlockedError", problems });
     });
     const alone = await refused({ frames: [3] });
-    expect(alone).toMatch(/look\.cantDraw.*Expected identifier/);
+    expect(alone).toMatch(/look\.cantDraw[\s\S]*\n- "Expected identifier/);
     expect(await refused({ before, frames: [3] })).toBe(alone);
   });
 
@@ -729,7 +729,7 @@ describe("before and after", () => {
     // a clip that froze is what to correct
     one();
     stopping("c1");
-    expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" (c1)');
+    expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" ("c1")');
   });
 
   it("says so when nothing changed: two equal pictures are no proof of an edit", async () => {

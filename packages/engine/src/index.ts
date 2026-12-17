@@ -77,6 +77,7 @@ export {
   propProblem,
   propValueSchema,
 } from "./props.js";
+export { oneLine, plain, quoted } from "./quote.js";
 export { seededRandom } from "./random.js";
 export {
   type ClipError,

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { quoted } from "@kinetic/engine";
 import { type Problem, parseProjectText } from "@kinetic/project";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
@@ -111,7 +112,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "schema",
-        message: `asset path must stay inside the project folder: ${a.path} (asset "${a.id}")`,
+        message: `asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
       });
       continue;
@@ -127,7 +128,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         loaded.problems.push({
           severity: "error",
           code: "unreadable-asset-file",
-          message: `Kinetic can't read ${a.path}: ${reason} (asset "${a.id}")`,
+          message: `Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
           path: ["assets", a.index, "path"],
         });
         continue;
@@ -137,7 +138,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "missing-asset-file",
-        message: `Asset "${a.id}" file not found: ${a.path}`,
+        message: `Asset ${quoted(a.id)} file not found: ${quoted(a.path)}`,
         path: ["assets", a.index, "path"],
       });
       continue;
@@ -146,7 +147,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "schema",
-        message: `asset path must stay inside the project folder: ${a.path} (asset "${a.id}")`,
+        message: `asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
       });
       continue;

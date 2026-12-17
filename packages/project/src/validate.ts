@@ -8,6 +8,7 @@ import {
   type PropDef,
   p,
   propValueSchema,
+  quoted,
   TRANSFORM_KEYS,
 } from "@kinetic/engine";
 import type { z } from "zod";
@@ -408,7 +409,7 @@ function validateOnce(
   // Rules pass: ids.
   const seen = new Set<string>();
   const checkId = (idv: string, path: Path, clipId?: string): void => {
-    if (seen.has(idv)) add("error", "duplicate-id", `Duplicate id "${idv}"`, path, clipId);
+    if (seen.has(idv)) add("error", "duplicate-id", `Duplicate id ${quoted(idv)}`, path, clipId);
     seen.add(idv);
   };
   project.assets.forEach((a, i) => {
@@ -461,7 +462,7 @@ function validateOnce(
           (place) =>
             place
               ? `${place} overlaps an earlier clip`
-              : `Clip "${c.id}" overlaps an earlier clip on ${places?.get(t.id) ?? `track "${t.id}"`}`,
+              : `Clip ${quoted(c.id)} overlaps an earlier clip on ${places?.get(t.id) ?? `track ${quoted(t.id)}`}`,
           ["tracks", ti, "clips", ci],
           c.id,
         );
@@ -476,7 +477,7 @@ function validateOnce(
           "warning",
           "clip-out-of-range",
           (place) =>
-            `${place ?? `Clip "${c.id}"`} ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
+            `${place ?? `Clip ${quoted(c.id)}`} ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
           cp,
           c.id,
         );
@@ -488,7 +489,8 @@ function validateOnce(
           add(
             "error",
             "unknown-asset",
-            (place) => `${place ?? `Audio clip "${c.id}"`} uses unknown asset "${ac.asset}"`,
+            (place) =>
+              `${place ?? `Audio clip ${quoted(c.id)}`} uses unknown asset ${quoted(ac.asset)}`,
             [...cp, "asset"],
             c.id,
           );
@@ -496,7 +498,7 @@ function validateOnce(
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${asset.id}" is ${asset.type}, not audio`,
+            `Asset ${quoted(asset.id)} is ${asset.type}, not audio`,
             [...cp, "asset"],
             c.id,
           );
@@ -518,7 +520,7 @@ function validateOnce(
           "suggestion",
           "hidden-cuts",
           (place) =>
-            `${place ?? `Clip "${c.name ?? c.id}"`} seems to hide ${cuts.length} cuts: several of its values jump at once at ${firstPlaces(cuts.map((f) => `frame ${f}`))}. Give each shot its own clip, so it can be made longer, moved or swapped`,
+            `${place ?? `Clip ${quoted(c.name ?? c.id)}`} seems to hide ${cuts.length} cuts: several of its values jump at once at ${firstPlaces(cuts.map((f) => `frame ${f}`))}. Give each shot its own clip, so it can be made longer, moved or swapped`,
           cp,
           c.id,
           cuts.map((f) => ({ what: `frame ${f}` })),
@@ -532,7 +534,7 @@ function validateOnce(
       add(
         "warning",
         "group-single-clip",
-        `Group "${group}" has only this clip. Give another clip the same group, or remove it.`,
+        `Group ${quoted(group)} has only this clip. Give another clip the same group, or remove it.`,
         only.path,
         only.clipId,
       );
@@ -545,7 +547,7 @@ function validateOnce(
   project.checks?.muted?.forEach((m, i) => {
     if (clipIds.has(m.clip)) return;
     const g = goneMutes.get(m.clip) ?? { checks: [], at: i };
-    g.checks.push(`"${m.check}"`);
+    g.checks.push(quoted(m.check));
     goneMutes.set(m.clip, g);
   });
   for (const [clip, g] of goneMutes) {
@@ -556,7 +558,7 @@ function validateOnce(
     add(
       "warning",
       MUTED_CLIP_GONE,
-      `${what} for clip "${clip}", which is not in the project`,
+      `${what} for clip ${quoted(clip)}, which is not in the project`,
       ["checks", "muted", g.at, "clip"],
       clip,
     );
@@ -577,7 +579,7 @@ function validateOnce(
         add("error", "invalid-prop", 'A keyframe "id" must be a non-empty string', idPath, clipId);
       } else {
         if (keyframeIds.has(kid))
-          add("error", "duplicate-id", `Duplicate keyframe id "${kid}"`, idPath, clipId);
+          add("error", "duplicate-id", `Duplicate keyframe id ${quoted(kid)}`, idPath, clipId);
         keyframeIds.add(kid);
       }
     });
@@ -619,13 +621,13 @@ function validateOnce(
         const keyframe = inKeyframes && issue.path.length === 2 && issue.path[0] === "keyframes";
         for (const key of issue.keys) {
           if (wrapper) {
-            const msg = `Unknown key "${key}" next to "keyframes"${didYouMean(key, KEYFRAMES_KEYS)}`;
+            const msg = `Unknown key ${quoted(key)} next to "keyframes"${didYouMean(key, KEYFRAMES_KEYS)}`;
             add("error", "invalid-prop", msg, [...ip, key], clipId);
           } else if (keyframe) {
-            const msg = `Unknown keyframe key "${key}"${didYouMean(key, KEYFRAME_KEYS)}`;
+            const msg = `Unknown keyframe key ${quoted(key)}${didYouMean(key, KEYFRAME_KEYS)}`;
             add("error", "invalid-prop", msg, [...ip, key], clipId);
           } else {
-            add("warning", "unknown-prop", `Unknown key "${key}"`, [...ip, key], clipId);
+            add("warning", "unknown-prop", `Unknown key ${quoted(key)}`, [...ip, key], clipId);
           }
         }
         return;
@@ -649,7 +651,7 @@ function validateOnce(
     for (const [key, value] of Object.entries(tr)) {
       const path = [...base, key];
       if (!(TRANSFORM_KEYS as readonly string[]).includes(key)) {
-        add("warning", "unknown-prop", `Unknown transform key "${key}"`, path, clipId);
+        add("warning", "unknown-prop", `Unknown transform key ${quoted(key)}`, path, clipId);
         continue;
       }
       const r = numberAnimatable.safeParse(value);
@@ -667,7 +669,7 @@ function validateOnce(
         add(
           "error",
           "duplicate-id",
-          `Duplicate modifier id "${m.id}" in this clip`,
+          `Duplicate modifier id ${quoted(m.id)} in this clip`,
           [...mp, "id"],
           clipId,
         );
@@ -676,7 +678,13 @@ function validateOnce(
         checkKeyframes(value, [...mp, "props", key], clipId);
       const def = modifiers.get(m.type);
       if (!def) {
-        add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
+        add(
+          "error",
+          "unknown-modifier",
+          `Unknown modifier ${quoted(m.type)}`,
+          [...mp, "type"],
+          clipId,
+        );
         return;
       }
       checkValues(m.type, def.props, m.props, [...mp, "props"], clipId);
@@ -695,7 +703,7 @@ function validateOnce(
       add(
         "error",
         "unknown-component",
-        `Unknown component "${c.component}"`,
+        `Unknown component ${quoted(c.component)}`,
         [...cp, "component"],
         clipId,
       );
@@ -734,7 +742,7 @@ function validateOnce(
       const path = [...base, key];
       const pd: PropDef | undefined = Object.hasOwn(defs, key) ? defs[key] : undefined;
       if (!pd) {
-        add("warning", "unknown-prop", `"${owner}" has no prop "${key}"`, path, clipId);
+        add("warning", "unknown-prop", `${quoted(owner)} has no prop ${quoted(key)}`, path, clipId);
         continue;
       }
       const r = propValueSchema(pd).safeParse(value);
@@ -745,12 +753,13 @@ function validateOnce(
       for (const use of assetUses(pd, value, path)) {
         const asset = assetById.get(use.id);
         const want = use.def.meta.assetKind;
-        if (!asset) add("error", "unknown-asset", `Unknown asset "${use.id}"`, use.path, clipId);
+        if (!asset)
+          add("error", "unknown-asset", `Unknown asset ${quoted(use.id)}`, use.path, clipId);
         else if (want && asset.type !== want)
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${use.id}" is ${asset.type}, expected ${want}`,
+            `Asset ${quoted(use.id)} is ${asset.type}, expected ${want}`,
             use.path,
             clipId,
           );
@@ -773,7 +782,7 @@ function didYouMean(key: string, allowed: readonly string[]): string {
       bestDistance = d;
     }
   }
-  return best === undefined ? "" : ` (did you mean "${best}"?)`;
+  return best === undefined ? "" : ` (did you mean ${quoted(best)}?)`;
 }
 
 function editDistance(a: string, b: string): number {

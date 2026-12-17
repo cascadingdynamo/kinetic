@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { changedValues, type Touched } from "../touched.js";
 import { isObj, type Obj } from "./clips.js";
@@ -71,7 +72,7 @@ export function withValue(
 }
 
 export const valueLabel = (v: TimingValue) =>
-  [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.path].join(".");
+  [...(v.clip ? [`clip ${quoted(v.clip)}`] : []), ...v.path].join(".");
 
 /**
  * Internal (the undo and redo of a frame rate change, #107): puts back each value the rescale

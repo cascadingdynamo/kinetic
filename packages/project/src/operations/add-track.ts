@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
@@ -53,7 +54,7 @@ export const addTrack: Operation<AddTrackPayload> = {
     if (typeof t.name !== "string") return "A track needs a name (text)";
     if (t.id !== undefined) {
       if (typeof t.id !== "string" || t.id === "") return "A track id must be a non-empty string";
-      if (takenIds(doc).has(t.id)) return `The id "${t.id}" is already used in this project`;
+      if (takenIds(doc).has(t.id)) return `The id ${quoted(t.id)} is already used in this project`;
     }
     if (t.clips !== undefined && !Array.isArray(t.clips)) return "A track's clips must be a list";
     // its undo would remove clips under a lock, which the lock rule refuses

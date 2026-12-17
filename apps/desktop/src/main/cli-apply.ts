@@ -23,6 +23,7 @@
  */
 
 import { join } from "node:path";
+import { quoted } from "@kinetic/engine";
 import {
   baseOlderRefusal,
   baseUnknownRefusal,
@@ -281,14 +282,14 @@ export function readCalls(
         ".type",
         {
           code: "operation.unknown",
-          message: `There is no operation "${type}". Use one of: ${pub.join(", ")}`,
+          message: `There is no operation ${quoted(type)}. Use one of: ${pub.join(", ")}`,
         },
         BATCH_EXAMPLE()[0],
       );
     if (op.internal === true)
       return refuse(".type", {
         code: "operation.internal",
-        message: `"${type}" is internal to Kinetic (its own undo steps and outside edits): an agent can't run it. Use the public operations: ${pub.join(", ")}`,
+        message: `${quoted(type)} is internal to Kinetic (its own undo steps and outside edits): an agent can't run it. Use the public operations: ${pub.join(", ")}`,
       });
     if (!isObject(item.payload))
       return refuse(".payload", {
@@ -943,7 +944,8 @@ export function formatRefusal(r: ApplyRefusal, total: number): string {
 /** A value changed since the agent's read, as a line: `clip "title" props.text, now "User"`. */
 function conflictText(c: NonNullable<Refusal["conflicts"]>[number]): string {
   const path = c.path.join(".");
-  const what = c.clip === undefined ? path || "the whole project" : `clip "${c.clip}" ${path}`;
+  const what =
+    c.clip === undefined ? path || "the whole project" : `clip ${quoted(c.clip)} ${path}`;
   if (!("now" in c)) return what.trimEnd();
   const now = c.now === undefined ? "gone" : (JSON.stringify(c.now) ?? String(c.now));
   return `${what.trimEnd()}, now ${now.length > 80 ? `${now.slice(0, 79)}…` : now}`;

@@ -1,4 +1,4 @@
-import { NO_SOUND_YET } from "@kinetic/engine";
+import { NO_SOUND_YET, quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { clipResultProblem, findClip, idField, isObj, noClip } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
@@ -68,12 +68,12 @@ export const setAudioClip: Operation<SetAudioClipPayload> = {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     if (at.track.kind !== "audio")
-      return `Clip "${p.clip}" is not an audio clip: give the id of a clip on an audio track`;
+      return `Clip ${quoted(p.clip)} is not an audio clip: give the id of a clip on an audio track`;
     const all = audioAssets(doc);
     if (p.asset !== undefined && !all.includes(p.asset))
       return all.length > 0
-        ? `"${p.asset}" is not an audio asset of the project. Use one of: ${all.join(", ")}`
-        : `"${p.asset}" is not an audio asset of the project. Add the sound with addAsset first`;
+        ? `${quoted(p.asset)} is not an audio asset of the project. Use one of: ${all.map(quoted).join(", ")}`
+        : `${quoted(p.asset)} is not an audio asset of the project. Add the sound with addAsset first`;
     return null;
   },
 

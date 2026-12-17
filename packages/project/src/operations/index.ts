@@ -95,6 +95,9 @@ export {
   VERIFY_KINDS,
   type VerifyKind,
 } from "./types.js";
+
+import { quoted } from "@kinetic/engine";
+
 export { unknownMember } from "./unknown-member.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { FPS_RANGE, type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
@@ -122,7 +125,7 @@ function applyOnce(
     if (!op)
       return refused({
         code: "operation.unknown",
-        message: `There is no operation "${call.type}"`,
+        message: `There is no operation ${quoted(call.type)}`,
       });
     // a payload nested too deep would overflow the walks after it (#263)
     const deep = tooDeepProblem(call.payload, "The payload", MAX_PAYLOAD_DEPTH);
@@ -395,7 +398,7 @@ function undoProblem(
   ctx: OperationContext,
 ): string | null {
   const op = getOperation(call.type);
-  if (!op) return `unknown operation "${call.type}"`;
+  if (!op) return `unknown operation ${quoted(call.type)}`;
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
   let back: ProjectDoc;

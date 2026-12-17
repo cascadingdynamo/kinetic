@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
@@ -59,7 +60,7 @@ export const addAsset: Operation<AddAssetPayload> = {
     if (typeof a.path !== "string" || a.path === "") return "An asset needs a path (text)";
     if (a.id !== undefined) {
       if (typeof a.id !== "string" || a.id === "") return "An asset id must be a non-empty string";
-      if (takenIds(doc).has(a.id)) return `The id "${a.id}" is already used in this project`;
+      if (takenIds(doc).has(a.id)) return `The id ${quoted(a.id)} is already used in this project`;
     }
     const n = doc.assets.length;
     if (p.index !== undefined && p.index > n)

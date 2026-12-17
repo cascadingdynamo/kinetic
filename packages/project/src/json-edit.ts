@@ -11,6 +11,8 @@
  * stop an edit here. (The value being written is printed recursively; `setProjectPref` caps its
  * depth at 100. `applyOperationToText` compares documents without recursion too.)
  */
+
+import { quoted } from "@kinetic/engine";
 import { isWritableJson } from "./plain-json.js";
 
 export type EditResult = { text: string } | { problem: string };
@@ -410,16 +412,16 @@ function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string 
       span = { start: item.start, end: item.end };
       continue;
     }
-    if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
+    if (text[span.start] !== "{") return { problem: `No object at ${quoted(step)}` };
     let obj: ObjectSpan;
     if (span.start === b.rootOpen) obj = scanObject(text, b.rootOpen, step);
     else {
       obj = scanObject(text, span.start);
       const dup = duplicateKey(obj);
-      if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+      if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
     }
     const m = obj.members.find((x) => x.key === step);
-    if (!m) return { problem: `No object at "${step}"` };
+    if (!m) return { problem: `No object at ${quoted(step)}` };
     span = { start: m.valueStart, end: m.valueEnd };
     b.spans?.set(pathKey(path.slice(0, n + 1)), span);
   }
@@ -439,10 +441,10 @@ function objectAt(text: string, b: Batch, path: JsonPath): ObjectSpan | { proble
   const at = walk(text, b, path);
   if ("problem" in at) return at;
   if (text[at.start] !== "{")
-    return { problem: `No object at "${String(path.at(-1) ?? "the top")}"` };
+    return { problem: `No object at ${quoted(String(path.at(-1) ?? "the top"))}` };
   const obj = scanObject(text, at.start);
   const dup = duplicateKey(obj);
-  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+  if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
   return obj;
 }
 
@@ -845,7 +847,7 @@ function applyAll(
   // once per batch: the file's style, and no key twice at the top (edits never add one)
   const root = scanObject(text, rootOpen);
   const dup = duplicateKey(root);
-  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+  if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
   const b: Batch = {
     rootOpen,
     style: fileStyle(text, root),

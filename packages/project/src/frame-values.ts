@@ -23,6 +23,7 @@
  * modifiers' are read; a component whose props aren't known (they failed to compile) is left.
  */
 import type { ModifierRegistry, PropDef } from "@kinetic/engine";
+import { quoted } from "@kinetic/engine";
 import type { z } from "zod";
 import { FRAME_MARKS } from "./frame-marks.js";
 import type { Refusal } from "./operations/refusal.js";
@@ -137,7 +138,7 @@ const roundHalfUp = (x: number) => Math.floor(x + 0.5);
 /** A clip as a refusal people read names it: by its name, else by what it is and where it
     starts (never by its id). */
 function clipWords(c: Obj): string {
-  if (typeof c.name === "string" && c.name !== "") return `the clip "${c.name}"`;
+  if (typeof c.name === "string" && c.name !== "") return `the clip ${quoted(c.name)}`;
   const what = typeof c.component === "string" ? c.component : "sound";
   return `the ${what} clip at frame ${String(c.from)}`;
 }

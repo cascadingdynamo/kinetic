@@ -1,7 +1,7 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { clipResultProblem, findClip, idField, noClip } from "./clips.js";
 import { applyMembers, restoreMembersCall } from "./members.js";
-
 import type { Operation } from "./types.js";
 
 export interface SetClipGroupPayload {
@@ -42,7 +42,7 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
   validate(doc, p) {
     const seen = new Set<string>();
     for (const id of p.clips) {
-      if (seen.has(id)) return `Clip "${id}" is named twice: name each clip once`;
+      if (seen.has(id)) return `Clip ${quoted(id)} is named twice: name each clip once`;
       seen.add(id);
       if (!findClip(doc, id)) return noClip(doc, id, "clips");
     }

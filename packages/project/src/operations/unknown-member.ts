@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import {
   audioClipSchema,
   audioTrackSchema,
@@ -66,7 +67,7 @@ export function unknownMember({ type, payload }: OperationCall): Refusal | null 
   const name = found.name.length > 40 ? `${found.name.slice(0, 39)}…` : found.name;
   return {
     code: `${type}.badPayload`,
-    message: `There is no "${name}" in ${found.what}. Give only: ${found.members.join(", ")}.`,
+    message: `There is no ${quoted(name)} in ${found.what}. Give only: ${found.members.join(", ")}.`,
     field: found.at.slice(0, 200),
   };
 }

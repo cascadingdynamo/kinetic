@@ -10,6 +10,7 @@ import { techniqueFile, techniquesOf } from "../../techniques.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
 import { piece } from "../pages.js";
+import { quote } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { KINETIC_TOPICS, WRITE_COMPONENT } from "../topics.js";
 
@@ -108,7 +109,7 @@ async function index(query: string | undefined, project: string | null): Promise
 
 const unknown = (topic: string, names: readonly string[]): Refused => ({
   code: "learn.unknownTopic",
-  message: `There is no topic "${cut(topic, 100)}". Use one of the names learn lists.`,
+  message: `There is no topic ${quote(topic, 100)}. Use one of the names learn lists.`,
   field: "topic",
   accepted: [...closest(names, topic)],
   fix: topic.startsWith("component:")
@@ -122,7 +123,7 @@ async function technique(topic: string, project: string | null): Promise<Lesson 
   const one = found.find((t) => t.folder === folder);
   const unreadable = (why: string): Refused => ({
     code: "learn.unreadable",
-    message: `"${cut(topic, 100)}" can't be shown: ${why}. Give another topic or file.`,
+    message: `${quote(topic, 100)} can't be shown: ${why}. Give another topic or file.`,
     field: "topic",
     fix: "Use what the technique's `files` list has, or go on without it.",
   });
@@ -183,7 +184,7 @@ function page(all: Lesson, cursor: string | undefined): z.output<typeof output> 
   if (cursor !== undefined && (of !== id || start >= (body ?? topics ?? []).length))
     return {
       code: "learn.cursorGone",
-      message: `"${cut(cursor, 60)}" doesn't fit this topic as it is now. Use learn without it first.`,
+      message: `${quote(cursor, 60)} doesn't fit this topic as it is now. Use learn without it first.`,
       field: "cursor",
       fix: "Call learn again without `cursor`, then go on from the cursor it gives.",
     };

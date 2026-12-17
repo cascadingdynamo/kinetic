@@ -1,9 +1,10 @@
 import type { ease } from "./easing.js";
 import { type PropDef, propProblem } from "./props.js";
+import { quoted } from "./quote.js";
 
 /** What a clip without its font or image is told, where it is checked and where it is drawn. */
 export const noAssetSet = (kind: string, prop?: string): string =>
-  `No ${kind} is set${prop === undefined ? "" : ` in "${prop}"`}: set one of the project's ${kind} assets, or add the ${kind} file to them first`;
+  `No ${kind} is set${prop === undefined ? "" : ` in ${quoted(prop)}`}: set one of the project's ${kind} assets, or add the ${kind} file to them first`;
 
 export class MissingAssetError extends Error {
   constructor(
@@ -144,20 +145,22 @@ export function defineComponent<P>(def: {
   bounds?: BoundsFn<P>;
 }): ComponentDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
-    throw new Error(`Component name "${def.name}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
+    throw new Error(
+      `Component name ${quoted(def.name)} must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`,
+    );
   }
   if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
-    throw new Error(`Component "${def.name}": props must be an object of p.*() definitions`);
+    throw new Error(`Component ${quoted(def.name)}: props must be an object of p.*() definitions`);
   }
   for (const [key, pd] of Object.entries(def.props)) {
     const why = propProblem(key, pd);
-    if (why) throw new Error(`Component "${def.name}": ${why}`);
+    if (why) throw new Error(`Component ${quoted(def.name)}: ${why}`);
   }
   if (typeof def.draw !== "function") {
-    throw new Error(`Component "${def.name}": draw must be a function`);
+    throw new Error(`Component ${quoted(def.name)}: draw must be a function`);
   }
   if (def.bounds !== undefined && typeof def.bounds !== "function") {
-    throw new Error(`Component "${def.name}": bounds must be a function`);
+    throw new Error(`Component ${quoted(def.name)}: bounds must be a function`);
   }
   return def.bounds
     ? { name: def.name, props: def.props, draw: def.draw, bounds: def.bounds }

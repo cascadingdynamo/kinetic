@@ -9,6 +9,7 @@ import type { LayerPool, PooledLayer } from "./layers.js";
 import type { ModifierDef, ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { defaultProps } from "./props.js";
+import { quoted } from "./quote.js";
 import { seededRandom } from "./random.js";
 import type { DrawItem, DrawList } from "./resolve.js";
 import { ImpureCallError, impureHits, lastImpureError, withSandbox } from "./sandbox.js";
@@ -252,7 +253,7 @@ function runApply(
   const frozen = deepFreeze(structuredClone(props));
   const size = Object.freeze({ width: target.list.width, height: target.list.height });
   const ret: unknown = withSandbox(() => def.apply(target.guarded, src, frozen, size));
-  rejectThenable(ret, `Modifier "${def.type}"`);
+  rejectThenable(ret, `Modifier ${quoted(def.type)}`);
 }
 
 /**

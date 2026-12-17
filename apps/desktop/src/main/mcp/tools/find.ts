@@ -8,6 +8,7 @@ import {
   BUILTIN_MODIFIERS,
   FIT_TO_CLIPS,
   projectLength,
+  quoted,
 } from "@kinetic/engine";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -40,6 +41,7 @@ import {
   unseenItems,
 } from "../items.js";
 import { type Page, pagesOf } from "../pages.js";
+import { quote } from "../quote.js";
 import { readerOf, type Told } from "../shown.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
@@ -264,7 +266,7 @@ async function nextPage(
   if (!find || !page)
     return {
       code: "find.cursorGone",
-      message: `Kinetic no longer has "${cut(cursor ?? "", 60)}": it keeps the ${KEPT_FINDS} finds used last. Use find without it first.`,
+      message: `Kinetic no longer has ${quote(cursor ?? "", 60)}: it keeps the ${KEPT_FINDS} finds used last. Use find without it first.`,
       field: "cursor",
       fix: "Call find again without `cursor`, with your newest `read_id`, then go on from the cursor it gives.",
     };
@@ -277,7 +279,7 @@ async function nextPage(
   if (other !== undefined)
     return {
       code: "find.cursorElse",
-      message: `The cursor is from a find with another "${other}": give the cursor alone.`,
+      message: `The cursor is from a find with another ${quoted(other)}: give the cursor alone.`,
       field: other,
       fix: `Call find with only \`cursor\`, or leave it out to start a new find.`,
     };
@@ -346,7 +348,7 @@ function narrowed(
   const others = atFault.length > 0 ? atFault : used.filter((k) => k !== "values_at_frames");
   return {
     code: "find.leftOut",
-    message: `"${cut(item, 60)}" is there, but other arguments leave it out. Give \`item\` without them.`,
+    message: `${quote(item, 60)} is there, but other arguments leave it out. Give \`item\` without them.`,
     field: "item",
     accepted: there.map(named),
     fix: `Call find again without ${others.map((k) => `\`${k}\``).join(", ")}.`,
@@ -432,7 +434,7 @@ export async function findPage(
   if (ofClips !== undefined && kind !== undefined && kind !== "clip")
     return {
       code: "find.clipsOnly",
-      message: `"${ofClips}" narrows clips, not items of kind "${kind}": leave one of them out.`,
+      message: `${quoted(ofClips)} narrows clips, not items of kind ${quoted(kind)}: leave one of them out.`,
       field: "kind",
       accepted: ["clip"],
     };

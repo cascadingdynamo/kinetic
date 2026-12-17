@@ -62,7 +62,7 @@ describe("a missing clip or track names the candidates", () => {
     const r = run({ type: "removeClip", payload: { clip: "titel" } });
     expect(r.refusal).toMatchObject({ code: "clip.notFound", field: "clip" });
     expect(r.problem).toBe(
-      'There is no clip "titel". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.',
+      'There is no clip "titel". Clips on track "Background": "bg"; on track "Main": "title", "box"; on track "Locked": "mark"; on track "Music": "song".',
     );
     expect(r.refusal.accepted).toEqual(["bg", "title", "box", "mark", "song"]);
   });
@@ -73,7 +73,7 @@ describe("a missing clip or track names the candidates", () => {
     for (let i = 0; i < 30; i++)
       main.clips.push({ id: `extra${i}`, component: "Rect", from: 500 + i * 10, duration: 5 });
     const r = run({ type: "removeClip", payload: { clip: "titel" } }, doc);
-    expect(r.problem).toMatch(/^There is no clip "titel"\. Clips on .*track Main: title/);
+    expect(r.problem).toMatch(/^There is no clip "titel"\. Clips on .*track "Main": "title"/);
     expect((r.refusal.accepted as string[]).length).toBeLessThanOrEqual(8);
     expect(r.problem.length).toBeLessThanOrEqual(200);
   });
@@ -82,7 +82,7 @@ describe("a missing clip or track names the candidates", () => {
     const r = run({ type: "removeTrack", payload: { track: "mian" } });
     expect(r.refusal).toMatchObject({ code: "track.notFound", field: "track" });
     expect(r.problem).toBe(
-      'There is no track "mian". Tracks: background (Background), main (Main), locked (Locked), audio (Music).',
+      'There is no track "mian". Tracks: "background" ("Background"), "main" ("Main"), "locked" ("Locked"), "audio" ("Music").',
     );
   });
 });

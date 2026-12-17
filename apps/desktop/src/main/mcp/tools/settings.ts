@@ -8,6 +8,7 @@ import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER, MAX_OLD_VALUE } from "../budgets.js";
 import { cut } from "../items.js";
+import { quote } from "../quote.js";
 import { fixFor } from "../run-tool.js";
 import { defineTool, SET_SETTING, type SettingsReader } from "../tool.js";
 
@@ -151,7 +152,7 @@ export const listSettings = defineTool({
     if (cursor !== undefined && (of !== id || start >= list.length))
       return {
         code: "setting.cursorGone",
-        message: `"${cut(cursor, 60)}" doesn't fit this list. Use list_settings without it first.`,
+        message: `${quote(cursor, 60)} doesn't fit this list. Use list_settings without it first.`,
         field: "cursor",
         fix: "Call list_settings again without `cursor`, then go on from the cursor it gives.",
       };

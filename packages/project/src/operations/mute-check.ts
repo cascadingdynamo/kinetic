@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { withCheckList } from "./clip-mutes.js";
 import { findClip, idField, isObj, noClip, type Obj } from "./clips.js";
@@ -60,7 +61,7 @@ export function targetProblem(p: MuteTargetPayload): string | null {
 
 /** "clip "c1"" or "file "components/Title.ts"", for refusals. */
 export const targetWords = (p: MuteTargetPayload) =>
-  p.clip !== undefined ? `clip "${p.clip}"` : `file "${p.file}"`;
+  p.clip !== undefined ? `clip ${quoted(p.clip)}` : `file ${quoted(p.file)}`;
 
 export const targetFields = {
   check: z.string().min(1, { error: "check must be a check id" }),
@@ -124,7 +125,7 @@ export const muteCheck: Operation<MuteCheckPayload> = {
     if (typeof m === "string") return m;
     if (p.clip !== undefined && !findClip(doc, p.clip)) return noClip(doc, p.clip);
     if (m.list.some((x) => isEntry(x, p)))
-      return `Check "${p.check}" is already muted for ${targetWords(p)}: unmuteCheck it first to give a new reason`;
+      return `Check ${quoted(p.check)} is already muted for ${targetWords(p)}: unmuteCheck it first to give a new reason`;
     return null;
   },
 

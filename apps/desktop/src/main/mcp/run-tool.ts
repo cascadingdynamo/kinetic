@@ -3,6 +3,7 @@
  * answer. Nothing here throws: whatever goes wrong is a refusal whose whole text says the code, the
  * cause, the argument and what to do, in words that fit this server and not the command line.
  */
+import { oneLine } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import type { z } from "zod";
 import {
@@ -138,8 +139,8 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
     : undefined;
 };
 
-/** A tool's refusal. `wrong`: what is wrong in a file, which may hold the file's own words, so it
-    is given as data beside Kinetic's sentence. */
+/** A tool's refusal. `wrong`: what is wrong in the project, which may hold its own words, so it is
+    given as data under Kinetic's sentence, never in it. */
 type ToolRefusal = Refusal & { fix?: string; wrong?: readonly string[] };
 
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
@@ -149,10 +150,11 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   const message = refusal.message.replace(/\n\s+at [\s\S]*/, "");
   const own = refusal.fix !== undefined && !COMMAND_LINE.test(refusal.fix) ? refusal.fix : ANY_FIX;
   const field = fieldIn(tool, refusal);
+  // each on one line: text a builder let in unquoted can't start a line of Kinetic's
   let text = [
-    `Refused (${cut(code, 100)}): ${cut(message, 2000)}`,
-    ...(field === undefined ? [] : [`Argument: ${cut(field, 200)}`]),
-    `Fix: ${cut(fixFor(code, tool) ?? own, 700)}`,
+    `Refused (${oneLine(cut(code, 100))}): ${oneLine(cut(message, 2000))}`,
+    ...(field === undefined ? [] : [`Argument: ${oneLine(cut(field, 200))}`]),
+    `Fix: ${oneLine(cut(fixFor(code, tool) ?? own, 700))}`,
     ...(code.startsWith("arguments.") ? [`Example: ${JSON.stringify(tool.example)}`] : []),
   ].join("\n");
   const list = (title: string, values: readonly unknown[]) => {
@@ -179,7 +181,7 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   return text;
 }
 
-const quoted = (name: string) => `"${cut(name, 100)}"`;
+const quoted = (name: string) => quote(name, 100);
 
 /** The value at `path` in what the agent sent. */
 const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
@@ -421,7 +423,7 @@ export async function runTool(
     report(error);
     return refused({
       code: "tool.failed",
-      message: `An error inside Kinetic stopped "${tool.name}"; its details are in Kinetic's diagnostics.`,
+      message: `An error inside Kinetic stopped ${quoted(tool.name)}; its details are in Kinetic's diagnostics.`,
       fix: `${changed()} If the same call fails again, tell the user.`,
     } satisfies AccessRefusal);
   } finally {

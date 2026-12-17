@@ -19,6 +19,8 @@
  * `<type>.refused`. The shared helpers below give the full shape, so every operation that uses
  * them inherits it.
  */
+
+import { quoted } from "@kinetic/engine";
 import type { z } from "zod";
 
 export interface Refusal {
@@ -119,11 +121,12 @@ export function notFound(
   const shown = names.filter((n) => keep.has(n));
   const plural = o.plural ?? `${what}s`;
   const subject =
-    o.subject ?? (o.owner ? `${o.owner} has no ${what} "${id}".` : `There is no ${what} "${id}".`);
+    o.subject ??
+    (o.owner ? `${o.owner} has no ${what} ${quoted(id)}.` : `There is no ${what} ${quoted(id)}.`);
   const list =
     shown.length === 0
       ? `There are no ${plural}.`
-      : `${plural.charAt(0).toUpperCase()}${plural.slice(1)}: ${shown.join(", ")}.`;
+      : `${plural.charAt(0).toUpperCase()}${plural.slice(1)}: ${shown.map(quoted).join(", ")}.`;
   return { code, message: `${subject} ${list}`, field: o.field, accepted: shown };
 }
 
@@ -159,7 +162,7 @@ export function refusalLint(
   const field = r.field?.split(".")[0];
   const fieldOk = field !== undefined && fields.includes(field);
   if (r.field !== undefined && !fieldOk && fields.length > 0)
-    hard.push(`its field "${r.field}" is not a member of the payload`);
+    hard.push(`its field ${quoted(r.field)} is not a member of the payload`);
   const defaults: RefusalRule[] = [];
   if (r.message.length > MAX_REFUSAL_LENGTH) defaults.push("length");
   const names =

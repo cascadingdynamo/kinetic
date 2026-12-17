@@ -18,6 +18,7 @@
  */
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { quoted } from "@kinetic/engine";
 import { closest, createOperationContext, parseProjectText } from "@kinetic/project";
 import { z } from "zod";
 import { agentAccess } from "../shared/agent-access.js";
@@ -155,7 +156,7 @@ function find(id: string, o: AgentSettingsOptions): { def: AnySettingDef } | Ref
   if (def) return { def };
   return refuse({
     code: "setting.unknown",
-    message: `There is no setting "${id.slice(0, 100)}". Use one of the ids in \`accepted\`, or list them all.`,
+    message: `There is no setting ${quoted(id.slice(0, 100))}. Use one of the ids in \`accepted\`, or list them all.`,
     field: "id",
     accepted: nearIds(id, o.settings),
     fix: "List the settings to see every id, then use one of them.",

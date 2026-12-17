@@ -8,6 +8,7 @@ import {
   BUILTIN_MODIFIERS,
   type ClipError,
   projectLength,
+  quoted,
 } from "@kinetic/engine";
 import {
   BUILTIN_APPS,
@@ -32,6 +33,7 @@ import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { clock, cut } from "../items.js";
+import { quote } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { clipOf, failuresOf, LOAD, MAX_CALL_MS, problem, rangeOf } from "./check.js";
 
@@ -127,7 +129,7 @@ const output = z.strictObject({
   left_out: z.int().optional(),
 });
 type Told = z.output<typeof output>;
-type Refused = Refusal & { fix?: string };
+type Refused = Refusal & { fix?: string; wrong?: readonly string[] };
 
 /** What was seen: the picture, what an agent is told with it, and the same as the command line
     reports it. */
@@ -146,7 +148,8 @@ const cantDraw = (problems: readonly Problem[]): Refused => {
   const why = `${place}${first?.message ?? "It has errors."}`;
   return {
     code: "look.cantDraw",
-    message: `The project can't be drawn until its errors are corrected. One of them: ${cut(why, 300)}`,
+    message: "The project can't be drawn until its errors are corrected: fix the one below first.",
+    wrong: [cut(why, 300)],
     fix: "Correct what is wrong, with `check` for the whole list. Then look again.",
   };
 };
@@ -328,7 +331,7 @@ function wrongText(who: string, unlike: string, told: readonly Problem[], then: 
   const first = told.find((p) => p.severity === "error") ?? told[0];
   if (!first) return "";
   const count = told.length === 1 ? "an error or warning" : `${told.length} errors or warnings`;
-  return `${who} ${count}${unlike}, first: ${cut(first.message, 200).replace(/\.$/, "")}. ${then}`;
+  return `${who} ${count}${unlike}, first: ${quote(first.message.replace(/\.$/, ""), 200)}. ${then}`;
 }
 
 const wrongWith = ({ loaded }: Side, drawn: readonly Frame[]): Wrong => ({
@@ -342,7 +345,7 @@ const frozenText = (clips: readonly { id: string; name: string }[]) =>
     ? "Loading the components or drawing what is on screen there is slow: make it lighter. "
     : `The drawing of these clips never ended: ${clips
         .slice(0, 3)
-        .map((c) => `"${c.name}" (${c.id})`)
+        .map((c) => `${quoted(c.name)} (${quoted(c.id)})`)
         .join(
           ", ",
         )}${clips.length > 3 ? ` and ${clips.length - 3} more` : ""}. Correct them first. `;
@@ -408,7 +411,7 @@ function badChoice(given: Input, sides: readonly Side[]): Refused | null {
     if (missing !== undefined)
       return {
         code: "look.noClip",
-        message: `There is no clip "${cut(missing, 60)}" here: give the id of one that shows something.`,
+        message: `There is no clip ${quote(missing, 60)} here: give the id of one that shows something.`,
         field,
         fix: "Give the id of a clip as find lists it, not its name.",
       };
@@ -431,7 +434,7 @@ function notAlike(before: Project, now: Project): Refused | null {
 const list = (names: readonly { id: string; name: string }[]) =>
   `${names
     .slice(0, 5)
-    .map((c) => `"${c.name}"`)
+    .map((c) => quoted(c.name))
     .join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 
 /** Says which clips were left out, so that the picture isn't taken for the video. */
@@ -491,9 +494,9 @@ function followText(
     return seen ? [] : [frame];
   });
   if (out.length === drawn.length)
-    return `"${name}" is outside the frame on all of these, so it isn't in the view: \`boxes\` say where it is.`;
+    return `${quoted(name)} is outside the frame on all of these, so it isn't in the view: \`boxes\` say where it is.`;
   return [
-    `The view follows "${name}"${corner ? ", with the whole frame in a corner of each cell" : ""}. It hides how the clip moves: \`boxes\` say where it is.`,
+    `The view follows ${quoted(name)}${corner ? ", with the whole frame in a corner of each cell" : ""}. It hides how the clip moves: \`boxes\` say where it is.`,
     out.length > 0 ? `It is outside the frame, so not in the view, on: ${out.join(", ")}.` : "",
   ]
     .filter(Boolean)
@@ -600,8 +603,8 @@ export async function lookAt(
     return {
       code: "look.notThere",
       message: inVideo
-        ? `"${named(follow_clip).name}" isn't on screen on these frames: give frames from ${plays.first} to ${plays.last}.`
-        : `"${named(follow_clip).name}" ${plays ? "starts after the video's last frame" : "is hidden"}, so it can't be followed: use a clip that shows.`,
+        ? `${quoted(named(follow_clip).name)} isn't on screen on these frames: give frames from ${plays.first} to ${plays.last}.`
+        : `${quoted(named(follow_clip).name)} ${plays ? "starts after the video's last frame" : "is hidden"}, so it can't be followed: use a clip that shows.`,
       field: "follow_clip",
       fix: inVideo
         ? "Leave out the frames to see those it is on, or leave out `follow_clip`."
@@ -663,7 +666,7 @@ export async function lookAt(
     if (lost)
       return {
         code: "look.cantFollow",
-        message: `Kinetic doesn't know where "${named(follow_clip).name}" is on frame ${lost.frame}: its component has no bounds, or it failed. Use \`crop\` instead.`,
+        message: `Kinetic doesn't know where ${quoted(named(follow_clip).name)} is on frame ${lost.frame}: its component has no bounds, or it failed. Use \`crop\` instead.`,
         field: "follow_clip",
         fix: "Look without `follow_clip`: `clip_errors` says whether it failed. `crop` shows a part you choose.",
       };

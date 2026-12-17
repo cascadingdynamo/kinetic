@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { isWritableJson } from "../plain-json.js";
 import { isSettingId, prefsOf, prefUndo } from "./set-project-pref.js";
@@ -36,7 +37,7 @@ export const restorePref: Operation<RestorePrefPayload> = {
   }) as z.ZodType<RestorePrefPayload>,
 
   validate(doc, p) {
-    if (!isSettingId(p.id)) return `The pref id "${p.id}" is not <owner>.<section>.<name>`;
+    if (!isSettingId(p.id)) return `The pref id ${quoted(p.id)} is not <owner>.<section>.<name>`;
     if (doc.prefs !== undefined && prefsOf(doc) === undefined)
       return "prefs in project.json is not an object";
     if (p.value !== undefined && !isWritableJson(p.value))

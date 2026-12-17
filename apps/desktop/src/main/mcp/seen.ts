@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted } from "@kinetic/engine";
 import {
   addChanged,
   type Conflict,
@@ -40,7 +40,7 @@ import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-
 import { writeDocumentOf } from "../project-write.js";
 import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
 import { MAX_UNSEEN } from "./budgets.js";
-import { cut } from "./items.js";
+import { quote } from "./quote.js";
 import type { Chain, Reads } from "./tool.js";
 import { type FindInput, shownBy } from "./tools/find.js";
 
@@ -152,7 +152,7 @@ export class ProjectReads implements Reads {
     if (bytes && revisionOf(bytes) === at) return bytes;
     return {
       code: "look.beforeGone",
-      message: `Kinetic doesn't have the project any more as "${cut(readId, 40)}" saw it: use the read_id of a newer find.`,
+      message: `Kinetic doesn't have the project any more as ${quote(readId, 40)} saw it: use the read_id of a newer find.`,
       field: "before",
       fix: "Look without `before`. To compare after your next edit, call find first and give the read_id you get from it.",
     };
@@ -281,7 +281,7 @@ export class ProjectReads implements Reads {
     const [name, n] = most;
     const all = conflicts.length === 1 ? "it" : "them";
     const which = n === conflicts.length ? all : `${n} of them`;
-    const said = `${message} "${cut(name, 40)}" wrote ${which} last.`;
+    const said = `${message} ${quote(name, 40)} wrote ${which} last.`;
     return said.length > MAX_REFUSAL_LENGTH ? refusal : { ...refusal, message: said };
   }
 
@@ -302,7 +302,7 @@ export class ProjectReads implements Reads {
     if (other !== undefined)
       return {
         code: "read.otherProject",
-        message: `"${readId}" is from this server's project "${cut(basename(other), 60)}": use one from this project.`,
+        message: `${quoted(readId)} is from this server's project ${quote(basename(other), 60)}: use one from this project.`,
         field: "read_id",
         fix: "Give the read_id of your last find in this project. If there is none, call find without it.",
       };
@@ -518,7 +518,7 @@ const MISSING: Refusal = {
 };
 const expired = (readId: string): Refusal => ({
   code: "read.expired",
-  message: `Kinetic no longer knows what "${cut(readId, 40)}" has seen, as after a restart of its server, so this edit can't be checked.`,
+  message: `Kinetic no longer knows what ${quote(readId, 40)} has seen, as after a restart of its server, so this edit can't be checked.`,
   field: "read_id",
 });
 const changedSince = (conflicts: Conflict[]): Refusal => ({

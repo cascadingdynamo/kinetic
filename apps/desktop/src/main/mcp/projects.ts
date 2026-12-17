@@ -8,6 +8,7 @@ import path from "node:path";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
 import { isInside } from "../library.js";
+import { quote } from "./quote.js";
 
 /** A seam for tests: Windows paths on any computer. */
 interface Paths {
@@ -102,7 +103,7 @@ export async function isOutside(dir: string, file: string): Promise<boolean> {
 
 export const outsideRefusal = (given: string, field: string): AccessRefusal & { fix: string } => ({
   code: "path.outside",
-  message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
+  message: `${quote(given, 200)} is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
   field,
   fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
 });
@@ -121,7 +122,7 @@ export async function confine(
   const refusal = outsideRefusal(given, field);
   const unusable = (why: string): AccessRefusal => ({
     code: "path.unusable",
-    message: `"${given.slice(0, 200)}" can't be used: ${why}.`,
+    message: `${quote(given, 200)} can't be used: ${why}.`,
     field,
     fix: `Give \`${field}\` as another path inside the project folder, such as "exports/draft.mp4".`,
   });

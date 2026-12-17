@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { idField, isObj } from "./clips.js";
 import type { Operation, ProjectDoc } from "./types.js";
@@ -39,7 +40,7 @@ export const reorderTracks: Operation<ReorderTracksPayload> = {
       p.order.length !== ids.length ||
       p.order.some((id) => !want.has(id))
     )
-      return `order must name every track once (${ids.join(", ")})`;
+      return `order must name every track once (${ids.map(quoted).join(", ")})`;
     return null;
   },
 

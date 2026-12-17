@@ -68,7 +68,7 @@ describe("an asset", () => {
     };
   };
   const refused = (path: string, id = "a0") =>
-    `schema: asset path must stay inside the project folder: ${path} (asset "${id}")`;
+    `schema: asset path must stay inside the project folder: "${path}" (asset "${id}")`;
 
   it("is refused for a link that leads outside, and the place isn't looked at", async () => {
     write(join(outside, "there.png"));
@@ -112,7 +112,7 @@ describe("an asset", () => {
       paths.push("round.png", "dangling.png");
     }
     expect((await load(paths)).said).toEqual(
-      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: ${p}`),
+      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: "${p}"`),
     );
   });
 

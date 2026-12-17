@@ -6,6 +6,7 @@
  * one place that diffs a base: `kinetic apply` uses it now, the MCP server later.
  */
 import type { PropDef } from "@kinetic/engine";
+import { quoted } from "@kinetic/engine";
 import { countsFrames, FRAME_FIELD_PATHS } from "./frame-values.js";
 import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
 import { registryOf } from "./operations/clips.js";
@@ -197,8 +198,8 @@ function place(c: Value): string {
   // cut so the longest message stays under MAX_REFUSAL_LENGTH
   const path = cut((keys > 0 ? c.path.slice(0, keys) : c.path).join("."), 28);
   const clip = c.clip === undefined ? "" : cut(c.clip, 20);
-  if (c.clip === undefined) return path === "" ? "the project" : `"${path}"`;
-  return path === "" ? `clip "${clip}"` : `${key}"${path}" of clip "${clip}"`;
+  if (c.clip === undefined) return path === "" ? "the project" : quoted(path);
+  return path === "" ? `clip ${quoted(clip)}` : `${key}${quoted(path)} of clip ${quoted(clip)}`;
 }
 
 /** No value to show: an order or a place ("#order", "#place"), or the whole project. */
@@ -237,7 +238,7 @@ export function movedWarning(moved: ReadonlyMap<string, number> = new Map()): st
   if (moved.size === 0) return null;
   const each = [...moved].map(
     ([clip, d]) =>
-      `clip "${cut(clip, 20)}" moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"}`,
+      `clip ${quoted(cut(clip, 20))} moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"}`,
   );
   const more = each.length - NAMED;
   const names = `${each.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more moved` : ""}`;
@@ -403,8 +404,8 @@ export function followMoves(
 export function baseUnknownRefusal(base: string, request?: string): Refusal {
   const what =
     request === undefined
-      ? `Revision "${cut(base, 20)}" is not one Kinetic kept`
-      : `Kinetic keeps no base for request "${cut(request, 20)}"`;
+      ? `Revision ${quoted(cut(base, 20))} is not one Kinetic kept`
+      : `Kinetic keeps no base for request ${quoted(cut(request, 20))}`;
   return {
     code: "conflict.baseUnknown",
     message: `${what}, so your write can't be checked. ${READ_AGAIN}`,
@@ -416,6 +417,6 @@ export function baseUnknownRefusal(base: string, request?: string): Refusal {
 export function baseOlderRefusal(request: string): Refusal {
   return {
     code: "conflict.baseUnknown",
-    message: `This read may be from before the last step of request "${cut(request, 20)}", so your write can't be checked. ${READ_AGAIN}`,
+    message: `This read may be from before the last step of request ${quoted(cut(request, 20))}, so your write can't be checked. ${READ_AGAIN}`,
   };
 }

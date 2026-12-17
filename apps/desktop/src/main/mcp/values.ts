@@ -6,7 +6,8 @@ import { BUILTIN_MODIFIERS, resolveFrame } from "@kinetic/engine";
 import { lastFrame, type Project, type Refusal } from "@kinetic/project";
 import { componentTable } from "../../shared/component-table.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
-import { cut, type Item, type ItemValue } from "./items.js";
+import type { Item, ItemValue } from "./items.js";
+import { quote } from "./quote.js";
 
 /** What these values leave out (#416), said with each answer. */
 export const NOT_IN_VALUES =
@@ -38,13 +39,13 @@ export function framesWithValues(
   const track = project.tracks.find((t) => t.id === clip?.track);
   if (!clip || track?.kind !== "visual")
     return none(
-      `"${cut(name, 60)}" is only sound, with no values to work out: use a clip that is drawn.`,
+      `${quote(name, 60)} is only sound, with no values to work out: use a clip that is drawn.`,
       "Give a clip that has a `component`.",
     );
   const end = lastFrame(project);
   if (clip.first > end)
     return none(
-      `"${cut(name, 60)}" starts after the video's last frame (${end}): use a clip that starts before it.`,
+      `${quote(name, 60)} starts after the video's last frame (${end}): use a clip that starts before it.`,
       "Make the video longer or move the clip, or give another clip.",
     );
   return { first: clip.first, last: Math.min(clip.last, end) };
@@ -64,7 +65,7 @@ export function valuesAt(
   if (beyond !== undefined)
     return {
       code: "values.badFrame",
-      message: `Frame ${beyond} isn't one "${cut(item.name, 60)}" is drawn at: use frames ${range.first} to ${range.last}.`,
+      message: `Frame ${beyond} isn't one ${quote(item.name, 60)} is drawn at: use frames ${range.first} to ${range.last}.`,
       field: "values_at_frames",
       fix: `Give \`values_at_frames\` only frames from ${range.first} to ${range.last}.`,
     };
@@ -77,14 +78,14 @@ export function valuesAt(
   if (Object.keys(components).length === 0)
     return {
       code: "values.none",
-      message: `Kinetic can't load this project's components, so it can't work out the values of "${cut(item.name, 60)}": correct the components first.`,
+      message: `Kinetic can't load this project's components, so it can't work out the values of ${quote(item.name, 60)}: correct the components first.`,
       fix: "Call `check`: it says what is wrong.",
     };
   const table = componentTable(components);
   if (track?.kind !== "visual" || !clip || !table.has(clip.component))
     return {
       code: "values.none",
-      message: `The component "${cut(clip?.component ?? "", 60)}" can't be read, so its props aren't known: use a clip whose component builds.`,
+      message: `The component ${quote(clip?.component ?? "", 60)} can't be read, so its props aren't known: use a clip whose component builds.`,
       field: "item",
       fix: "Call `check`: it says what is wrong with the component.",
     };

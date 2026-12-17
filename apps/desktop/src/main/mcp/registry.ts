@@ -2,6 +2,9 @@
  * Every tool an agent can use (ADR 0017): the MCP server lists only what is here. A tool file
  * imports `defineTool` from `tool.ts`, never this file, which imports the tools.
  */
+
+import { quoted } from "@kinetic/engine";
+
 import type { Tool } from "./tool.js";
 import { lintTool } from "./tool-lint.js";
 import { check } from "./tools/check.js";
@@ -26,14 +29,14 @@ export function toolProblems(tool: Tool): string[] {
     if (other === tool) continue;
     if (asClientsSee(other.name) === asClientsSee(tool.name))
       out.push(
-        `Tool "${tool.name}": its name is the same as "${other.name}" to a client that replaces "." with "_": choose another name`,
+        `Tool ${quoted(tool.name)}: its name is the same as ${quoted(other.name)} to a client that replaces "." with "_": choose another name`,
       );
     if (
       words(other.purpose) === words(tool.purpose) &&
       words(other.resource) === words(tool.resource)
     )
       out.push(
-        `Tool "${tool.name}": "${other.name}" has the same purpose and resource: extend that tool, or say in purpose what only this one does`,
+        `Tool ${quoted(tool.name)}: ${quoted(other.name)} has the same purpose and resource: extend that tool, or say in purpose what only this one does`,
       );
   }
   return out;
@@ -42,7 +45,7 @@ export function toolProblems(tool: Tool): string[] {
 /** Adds a tool, frozen as it was checked. Throws if it breaks a rule (`toolProblems`). */
 export function registerTool(tool: Tool): void {
   const problems = toolProblems(tool);
-  if (tools.has(tool.name)) problems.push(`Tool "${tool.name}" is already registered`);
+  if (tools.has(tool.name)) problems.push(`Tool ${quoted(tool.name)} is already registered`);
   if (problems.length > 0) throw new Error(problems.join("; "));
   Object.freeze(tool.hints);
   Object.freeze(tool.evals);

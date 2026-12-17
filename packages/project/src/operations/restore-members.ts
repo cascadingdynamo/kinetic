@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { isWritableJson } from "../plain-json.js";
 import { isObj } from "./clips.js";
@@ -79,12 +80,12 @@ export const restoreMembers: Operation<RestoreMembersPayload> = {
       let obj = t.obj;
       for (const m of part.members) {
         if (!RESTORABLE[kind].includes(m.name))
-          return `"${m.name}" can't be restored on ${KIND_NAME[kind]}`;
+          return `${quoted(m.name)} can't be restored on ${KIND_NAME[kind]}`;
         if (m.value !== undefined && !isWritableJson(m.value))
-          return `The value of "${m.name}" is not plain JSON`;
+          return `The value of ${quoted(m.name)} is not plain JSON`;
         const others = Object.keys(obj).filter((k) => k !== m.name).length;
         if (m.value !== undefined && m.index > others)
-          return `index ${m.index} is past the end of the members beside "${m.name}" (${others})`;
+          return `index ${m.index} is past the end of the members beside ${quoted(m.name)} (${others})`;
         obj = withMembers(obj, [m as MemberChange]);
       }
       if (!isObj(obj)) return "The target is not an object";

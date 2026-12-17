@@ -12,6 +12,7 @@ import {
   BUILTIN_MODIFIERS,
   exportWarnings,
   projectLength,
+  quoted,
 } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -76,7 +77,7 @@ const VALUE_TOO_LONG = {
 };
 const oldValueTooLong = (id: string) => ({
   code: "setting.oldValueTooLong",
-  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change "${id}".`,
+  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change ${quoted(id)}.`,
   fix: "Nothing was changed. Ask the user to change it in Kinetic.",
 });
 

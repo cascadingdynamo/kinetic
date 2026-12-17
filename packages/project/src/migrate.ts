@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { type Member, type ObjectSpan, readJsonText, type TextEdit } from "./json-edit.js";
 import { sameDocument } from "./operations/self-check.js";
 import { parseProjectText } from "./parse.js";
@@ -164,7 +165,7 @@ function renamingLevel(from: 1 | 2, problems: Problem[]): ColliderLevel {
       const pr: Problem = {
         severity: "warning",
         code: from === 1 ? "renamed-v1-key" : "renamed-v2-key",
-        message: `Renamed "${key}" to "${to}" when upgrading to format ${from + 1}, which uses "${key}" for something else`,
+        message: `Renamed ${quoted(key)} to ${quoted(to)} when upgrading to format ${from + 1}, which uses ${quoted(key)} for something else`,
         path: [...path, key],
       };
       if (clipId !== undefined) pr.clipId = clipId;

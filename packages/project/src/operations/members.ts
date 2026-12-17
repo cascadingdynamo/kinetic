@@ -6,6 +6,8 @@
  * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
  * `"settings"` or `"project"` (the document itself).
  */
+
+import { quoted } from "@kinetic/engine";
 import { z } from "zod";
 import {
   findClip,
@@ -56,8 +58,8 @@ export function findModifier(
     const ids = list.flatMap((m) => (isObj(m) && typeof m.id === "string" ? [m.id] : []));
     return {
       code: "modifier.notFound",
-      message: `Clip "${clipId}" has no modifier "${id}". ${
-        ids.length === 0 ? "It has no modifiers." : `Its modifiers: ${ids.join(", ")}.`
+      message: `Clip ${quoted(clipId)} has no modifier ${quoted(id)}. ${
+        ids.length === 0 ? "It has no modifiers." : `Its modifiers: ${ids.map(quoted).join(", ")}.`
       }`,
       field: "modifier",
       accepted: ids,

@@ -4,7 +4,7 @@
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
  * unique, integer frames ≥ 0, keys in order (a locked track is the shared rule in `rules.ts`).
  */
-import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, type PropDef, quoted } from "@kinetic/engine";
 import { z } from "zod";
 import { eachKeyframeId } from "../keyframe-ids.js";
 import { type ClipSpan, nearestFreeStart, trimRoom } from "../placement.js";
@@ -102,10 +102,10 @@ export function noClip(doc: ProjectDoc, id: string, field = "clip"): Refusal {
   const list =
     groups.length === 0
       ? "The project has no clips."
-      : `Clips ${groups.map((g) => `on track ${trackName(g.t)}: ${g.ids.join(", ")}`).join("; ")}.`;
+      : `Clips ${groups.map((g) => `on track ${quoted(trackName(g.t))}: ${g.ids.map(quoted).join(", ")}`).join("; ")}.`;
   return {
     code: "clip.notFound",
-    message: `There is no clip "${id}". ${list}`,
+    message: `There is no clip ${quoted(id)}. ${list}`,
     field,
     accepted: groups.flatMap((g) => g.ids),
   };
@@ -119,10 +119,11 @@ export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
     id,
   );
   const shown = all.filter((t) => keep.has(t.id));
-  const named = (t: Track) => (trackName(t) === t.id ? t.id : `${t.id} (${trackName(t)})`);
+  const named = (t: Track) =>
+    trackName(t) === t.id ? quoted(t.id) : `${quoted(t.id)} (${quoted(trackName(t))})`;
   return {
     code: "track.notFound",
-    message: `There is no track "${id}". ${
+    message: `There is no track ${quoted(id)}. ${
       shown.length === 0 ? "The project has no tracks." : `Tracks: ${shown.map(named).join(", ")}.`
     }`,
     field,
@@ -141,7 +142,7 @@ export function lockedProblem(t: Track): Refusal | null {
   return t.locked === true
     ? {
         code: "track.locked",
-        message: `Track "${trackName(t)}" is locked, so its clips can't change. Ask the user before unlocking it.`,
+        message: `Track ${quoted(trackName(t))} is locked, so its clips can't change. Ask the user before unlocking it.`,
         track: t.id,
       }
     : null;
@@ -323,7 +324,7 @@ export function clipRulesProblem(
 ): Reason {
   const ids = new Set<string>();
   const keyIds = new Set<string>();
-  const taken = (id: string) => `The id "${id}" is already used in this project`;
+  const taken = (id: string) => `The id ${quoted(id)} is already used in this project`;
   if (Array.isArray(doc.assets))
     for (const a of doc.assets) {
       if (!isObj(a) || typeof a.id !== "string") continue;
@@ -337,7 +338,7 @@ export function clipRulesProblem(
     if (ids.has(t.id)) return taken(t.id);
     ids.add(t.id);
     for (const c of t.clips) {
-      if (!isObj(c)) return `A clip on track "${t.id}" is not an object`;
+      if (!isObj(c)) return `A clip on track ${quoted(t.id)} is not an object`;
       if (typeof c.id === "string") {
         if (ids.has(c.id)) return taken(c.id);
         ids.add(c.id);
@@ -348,7 +349,7 @@ export function clipRulesProblem(
       if (t.kind !== "audio")
         eachKeyframeId(c, (id) => {
           if (typeof id !== "string" || id === "") return;
-          if (keyIds.has(id)) keyProblem ??= `The keyframe id "${id}" is already used`;
+          if (keyIds.has(id)) keyProblem ??= `The keyframe id ${quoted(id)} is already used`;
           keyIds.add(id);
         });
       if (mine)
@@ -356,12 +357,12 @@ export function clipRulesProblem(
           let prev = Number.NEGATIVE_INFINITY;
           for (const k of v.keyframes) {
             if (typeof k.id !== "string" || k.id === "")
-              keyProblem ??= `A key of clip "${String(c.id)}" has no id`;
+              keyProblem ??= `A key of clip ${quoted(String(c.id))} has no id`;
             const f = k.frame;
             if (typeof f !== "number" || !Number.isInteger(f))
-              keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
+              keyProblem ??= `A key of clip ${quoted(String(c.id))} is not at a whole frame`;
             else if (f <= prev)
-              keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
+              keyProblem ??= `The keys of clip ${quoted(String(c.id))} are not in frame order`;
             if (typeof f === "number") prev = f;
           }
         });
@@ -373,14 +374,14 @@ export function clipRulesProblem(
         const wrongKind =
           t.kind === "visual" ? "asset" in c && !("component" in c) : "component" in c;
         if (wrongKind)
-          return `Clip "${String(c.id)}" is ${other} clip and track "${trackName(t)}" is ${t.kind === "visual" ? "a visual" : "an audio"} track`;
-        return `Clip "${String(c.id)}": ${issueText(r.error)}`;
+          return `Clip ${quoted(String(c.id))} is ${other} clip and track ${quoted(trackName(t))} is ${t.kind === "visual" ? "a visual" : "an audio"} track`;
+        return `Clip ${quoted(String(c.id))}: ${issueText(r.error)}`;
       }
       if (t.kind === "audio") {
         const a = assets.get(c.asset);
         if (!a)
-          return `Clip "${String(c.id)}" uses asset "${String(c.asset)}", which is not in the project`;
-        if (a.type !== "audio") return `Asset "${String(c.asset)}" is not audio`;
+          return `Clip ${quoted(String(c.id))} uses asset ${quoted(String(c.asset))}, which is not in the project`;
+        if (a.type !== "audio") return `Asset ${quoted(String(c.asset))} is not audio`;
       }
     }
     if (!tracks.has(t.id)) continue;
@@ -404,7 +405,7 @@ export function clipRulesProblem(
         return {
           code: "clip.overlap",
           overlap: { moved: moved.id, other: other.id, track: trackName(t) },
-          message: `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}". ${fix.says}`,
+          message: `Clip ${quoted(moved.id)} would overlap clip ${quoted(other.id)} on track ${quoted(trackName(t))}. ${fix.says}`,
           ...(fix.field !== undefined ? { field: fix.field } : {}),
           accepted: fix.accepted,
         };
@@ -431,7 +432,7 @@ export function startOrderIndex(clips: readonly Obj[], from: number): number {
 
 /** The index past the end of a track's clips, as a refusal. */
 export const indexProblem = (index: number, t: Track, length: number): string =>
-  `index ${index} is past the end of track "${trackName(t)}" (${length} clips)`;
+  `index ${index} is past the end of track ${quoted(trackName(t))} (${length} clips)`;
 
 /**
  * The components validation knows: the table when there is one, then the built-ins, which win a
@@ -547,5 +548,5 @@ export function clipResultProblem(
   const added = now.find((x) => !had.has(`${x.code}\0${x.message}`));
   if (!added) return null;
   const where = added.inner.join(".");
-  return `Clip "${added.clip}": ${added.message}${where ? ` (at ${where})` : ""}`;
+  return `Clip ${quoted(added.clip)}: ${added.message}${where ? ` (at ${where})` : ""}`;
 }

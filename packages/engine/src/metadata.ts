@@ -9,6 +9,7 @@
 import type { ComponentDef } from "./component.js";
 import type { ModifierDef } from "./modifiers/define.js";
 import type { PropDef } from "./props.js";
+import { quoted } from "./quote.js";
 import { measuresTimeInSeconds, UNIT_WORDS } from "./units.js";
 
 const SECONDS = "measures time in seconds: Kinetic's time is whole frames";
@@ -20,7 +21,7 @@ const SECONDS = "measures time in seconds: Kinetic's time is whole frames";
 export function propMetadataProblems(owner: string, props: Record<string, PropDef>): string[] {
   const out: string[] = [];
   const walk = (path: string, d: PropDef): void => {
-    const at = `${owner}: prop "${path}"`;
+    const at = `${owner}: prop ${quoted(path)}`;
     if (!d.meta.title) out.push(`${at} has no title`);
     if (!d.meta.description) out.push(`${at} has no description`);
     if ((d.kind === "number" || d.kind === "int") && !d.meta.unit)
@@ -39,12 +40,12 @@ export function propMetadataProblems(owner: string, props: Record<string, PropDe
 
 // biome-ignore lint/suspicious/noExplicitAny: any component, whatever its props
 export function componentMetadataProblems(def: ComponentDef<any>): string[] {
-  return propMetadataProblems(`Component "${def.name}"`, def.props);
+  return propMetadataProblems(`Component ${quoted(def.name)}`, def.props);
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: any modifier, whatever its props
 export function modifierMetadataProblems(def: ModifierDef<any>): string[] {
-  const owner = `Modifier "${def.type}"`;
+  const owner = `Modifier ${quoted(def.type)}`;
   const out = measuresTimeInSeconds(def.summary) ? [`${owner}: its summary ${SECONDS}`] : [];
   return [...out, ...propMetadataProblems(owner, def.props)];
 }

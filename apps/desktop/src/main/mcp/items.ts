@@ -5,7 +5,7 @@
  * Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
 
-import { projectLength } from "@kinetic/engine";
+import { projectLength, quoted } from "@kinetic/engine";
 import {
   type AudioClip,
   closest,
@@ -394,7 +394,7 @@ export function resolveItem(
   if (only !== undefined)
     return {
       code: "item.ambiguous",
-      message: `"${cut(text, 60)}" is ${found.length} items: give the one you mean.`,
+      message: `${quoted(cut(text, 60))} is ${found.length} items: give the one you mean.`,
       field,
       accepted: found.map(named),
       fix: apart(found, text, field, narrow),
@@ -404,7 +404,7 @@ export function resolveItem(
   const close = items.filter((i) => keep.has(near(i.id)) || keep.has(near(i.name))).slice(0, 8);
   return {
     code: "item.notFound",
-    message: `Nothing here has the id or exact name "${cut(text, 60)}". Use one that find lists.`,
+    message: `Nothing here has the id or exact name ${quoted(cut(text, 60))}. Use one that find lists.`,
     field,
     ...(close.length > 0 ? { accepted: close.map(named) } : {}),
     fix: `${close.length > 0 ? "Give one of the ids listed, which are the closest, or search" : "Search"} with find's \`query\`.`,
