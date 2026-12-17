@@ -13,21 +13,44 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
-import { exampleProject } from "@kinetic/project";
+import { join, win32 } from "node:path";
+import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
-import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
-import { isOutside } from "../../src/main/mcp/projects.js";
+import { notAsAsked } from "../../src/main/mcp/export-file.js";
+import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
+import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
+/** Every path the disk was asked about, by whatever way. */
+const touched = vi.hoisted(() => [] as string[]);
+/** Runs right before the disk is asked. */
+const disk = vi.hoisted(() => ({ before: (_name: string, _path: string) => {} }));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<Record<string, unknown>>();
+  const recorded = Object.fromEntries(
+    Object.entries(real).map(([name, value]) => [
+      name,
+      typeof value === "function"
+        ? (...given: unknown[]) => {
+            disk.before(name, String(given[0]));
+            touched.push(String(given[0]));
+            return value(...given);
+          }
+        : value,
+    ]),
+  );
+  return { ...recorded, default: recorded };
+});
+
 const EXPORTS = "kinetic.agents.exporting";
 const OUTSIDE = "kinetic.agents.outsideFiles";
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const VIDEO = Buffer.from("a new video");
 
 let base: string;
@@ -48,8 +71,8 @@ beforeEach(() => {
   writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
   values = { [EXPORTS]: "ask" };
   approvals = new Approvals();
-  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects());
-  starting = drawing = () => {};
+  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
+  starting = drawing = disk.before = () => {};
   exportMp4.mockReset().mockImplementation(async (_project, out, _told, signal, beforeRename) => {
     await starting();
     const claimed = await claimPartial(out, beforeRename ? { beforeRename } : {});
@@ -70,10 +93,11 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 const call = (input: object, reply?: Reply, o: Partial<CallContext> = {}) =>
   runTool(exportTool, input, {
     project: async () => dir,
-    isOutside,
+    isOutside: async (of, file) => (await wayOut(of, file)) !== null,
     reads: () => Promise.reject(new Error("not here")) as never,
     agent: "agent:Test Client",
     signal: new AbortController().signal,
+    settings: settingsReader(NO_SETTINGS),
     renderer: () => Promise.reject(new Error("not here")),
     gate: async (asked) => agentAccess(asked, { values }),
     powers: (asked) => powers("agent:Test Client", asked),
@@ -197,7 +221,7 @@ describe("one question for all an export needs", () => {
       [{ out_file: "there.mp4", overwrite: true }, "export.notYours"],
       [{ out_file: "asset.mp4", overwrite: true }, "export.inUse"],
       [{ out_file: ".kinetic/a.mp4" }, "export."],
-      [{ out_file: "../gone/a.mp4" }, "export.noFolder"],
+      [{ out_file: "../a.mov" }, "export.notMp4"],
     ] as const) {
       const answer = await call(input);
       expect(answer.asks, input.out_file).toBeUndefined();
@@ -211,7 +235,7 @@ describe("one question for all an export needs", () => {
     const good = read("project.json");
     save((doc) => {
       doc.tracks = [];
-      delete doc.settings.durationFrames;
+      doc.settings.durationFrames = "fit";
     });
     const empty = await call(A);
     expect(empty.asks).toBeUndefined();
@@ -222,6 +246,157 @@ describe("one question for all an export needs", () => {
     const broken = await call(A);
     expect(broken.asks).toBeUndefined();
     expect(text(broken)).toContain("export.blocked");
+  });
+
+  it.each<[string, (doc: Record<string, unknown>) => unknown]>([
+    [
+      "a length that is no number",
+      (doc) => Object.assign(doc.settings as object, { durationFrames: "long" }),
+    ],
+    ["a newer Kinetic's format", (doc) => Object.assign(doc, { schemaVersion: 99 })],
+    [
+      "only settings",
+      (doc) => {
+        for (const key of Object.keys(doc)) if (key !== "settings") delete doc[key];
+      },
+    ],
+  ])("nor about one that can't be drawn: %s", async (_, change) => {
+    save(change);
+    for (const out_file of ["a.mp4", "../Movies/a.mp4"]) {
+      const answer = await call({ out_file });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("export.blocked");
+    }
+  });
+});
+
+describe("nothing outside the project is looked at before a yes", () => {
+  /** What was asked of the disk about anything but the project. */
+  const outside = () => touched.filter((p) => p !== dir && !p.startsWith(join(dir, "/")));
+  const rows = [
+    ["a folder beside it", "../Movies/a.mp4"],
+    ["another drive", "/Volumes/Other/a.mp4"],
+  ] as const;
+
+  it.each(rows)("%s", async (_, out_file) => {
+    for (const form of [undefined, { approvals }]) {
+      touched.length = 0;
+      const answer = await call({ out_file, overwrite: true }, undefined, { form });
+      expect(answer.asks === undefined).toBe(form === undefined);
+      if (form) expect(touched).not.toEqual([]);
+      expect(outside()).toEqual([]);
+    }
+  });
+
+  it("a network path, and another drive, on Windows", async () => {
+    powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS, "win32");
+    const win = { path: win32, readlink: (p: string) => Promise.reject(new Error(p)) };
+    for (const [out_file, folder] of [
+      ["\\\\evil.example\\share\\a.mp4", "\\\\evil.example\\share\\"],
+      ["D:\\Movies\\a.mp4", "D:\\Movies"],
+    ] as const) {
+      touched.length = 0;
+      const answer = await call({ out_file }, undefined, {
+        isOutside: async (of, file) => (await wayOut(of, file, win)) !== null,
+      });
+      expect(question(answer)).toContain(`"a.mp4" in "${folder}", a folder outside the project`);
+      expect(outside()).toEqual([]);
+    }
+  });
+
+  it("where a link in the project leads", async () => {
+    if (process.platform === "win32") return;
+    symlinkSync(join(base, "Movies"), join(dir, "safe"));
+    touched.length = 0;
+    expect(question(await call({ out_file: "safe/a.mp4" }))).toContain(join(base, "Movies"));
+    expect(outside()).toEqual([]);
+  });
+
+  it("an asset that project.json puts there, also when the export stays inside", async () => {
+    put("../Movies/x.png");
+    for (const path of ["../Movies/x.png", join(base, "Movies", "x.png"), "/Volumes/evil/x.png"]) {
+      save((doc) => {
+        doc.assets = [{ id: "v", type: "image", path }];
+      });
+      for (const row of ["ask", "allowed"]) {
+        values = { [EXPORTS]: row };
+        touched.length = 0;
+        await call({ out_file: "d.mp4" });
+        expect(touched).toContain(join(dir, "project.json"));
+        expect(outside(), `${path} ${row}`).toEqual([]);
+        rmSync(join(dir, "d.mp4"), { force: true });
+      }
+    }
+  });
+
+  it("a folder that becomes a link outside after it was judged is refused, not asked about", async () => {
+    if (process.platform === "win32") return;
+    disk.before = (name, path) => {
+      if (name !== "realpath" || path !== join(dir, "out", "a.mp4")) return;
+      disk.before = () => {};
+      renameSync(join(dir, "out"), join(dir, "old"));
+      symlinkSync(join(base, "Movies"), join(dir, "out"));
+    };
+    // it was a link when the settings were read
+    const answer = await call({ out_file: "out/a.mp4" }, undefined, {
+      isOutside: async () => true,
+    });
+    expect(answer.asks).toBeUndefined();
+    expect(text(answer)).toContain("path.outside");
+  });
+
+  it("the answer is the same for what is there and what isn't", async () => {
+    put("../Movies/there.mp4");
+    const said = async (out_file: string, form: object | undefined) => {
+      const answer = await call({ out_file }, undefined, { form } as Partial<CallContext>);
+      return (form ? question(answer) : text(answer)).replaceAll(/there|gone|Movies|None/g, "x");
+    };
+    for (const form of [undefined, { approvals }]) {
+      const there = await said("../Movies/there.mp4", form);
+      expect(await said("../Movies/gone.mp4", form)).toBe(there);
+      expect(await said("../None/gone.mp4", form)).toBe(there);
+    }
+  });
+
+  it("after the yes a missing folder and a file of the user's are refused", async () => {
+    put("../Movies/there.mp4");
+    for (const [out_file, code] of [
+      ["../None/a.mp4", "export.noFolder"],
+      ["../Movies/there.mp4", "export.exists"],
+    ] as const)
+      expect(text(await agreed({ out_file }))).toContain(code);
+    expect(exportMp4).not.toHaveBeenCalled();
+  });
+
+  it("a yes to a path that turns out to lead elsewhere writes nothing, and the real one asks", async () => {
+    if (process.platform === "win32") return;
+    symlinkSync(join(base, "Movies"), join(base, "Safe"));
+    const answer = await agreed({ out_file: "../Safe/a.mp4" });
+    expect(text(answer)).toContain("approval.notAsAsked");
+    expect(text(answer)).toContain(join(base, "Movies", "a.mp4"));
+    expect(refusalLint(notAsAsked("a.mp4", "b.mp4"), ["out_file"]).hard).toEqual([]);
+    expect(exportMp4).not.toHaveBeenCalled();
+    expect(readdirSync(join(base, "Movies"))).toEqual([]);
+    const real = { out_file: join(base, "Movies", "a.mp4") };
+    expect((await agreed(real)).isError).toBeUndefined();
+    // nobody was asked about a path when the user allows them all
+    values = { [OUTSIDE]: "allowed" };
+    expect((await call({ out_file: "../Safe/b.mp4" })).isError).toBeUndefined();
+  });
+
+  it("a video that another export put there since the question is never replaced on it", async () => {
+    const input = { out_file: "../Movies/a.mp4", overwrite: true };
+    const reply = yes(await call(input));
+    let looks = 0;
+    const gate: CallContext["gate"] = async (asked) => {
+      const answer = agentAccess(asked, { values });
+      // after the yes was used, before the file is looked at
+      if (++looks === 3) await made("../Movies/a.mp4");
+      return answer;
+    };
+    const answer = await call(input, reply, { gate });
+    expect(text(answer)).toContain("approval.notAsAsked");
+    expect(exportMp4).not.toHaveBeenCalled();
   });
 });
 

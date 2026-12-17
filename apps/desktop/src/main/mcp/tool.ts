@@ -7,8 +7,10 @@
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { RenderHost } from "../render-host.js";
+import type { Approval } from "./approval.js";
 
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
@@ -37,6 +39,14 @@ export interface Asked {
   allowed(action: Action): Promise<Refusal | null>;
   /** Aborts when the call is stopped, and when it ends. */
   signal: AbortSignal;
+  /** Only for `set_setting`, whose setting decides: no category is asked before it. */
+  setting?: {
+    /** The one Allow Once the call came with: what makes the write checks it itself. */
+    approval: Approval | null;
+    /** Puts Kinetic's question, once what the approval must be for is known, and gives what the
+        power returns meanwhile; null when the client can show none. */
+    question(what: { wants: string; exact: unknown }): Refusal | null;
+  };
 }
 
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
@@ -61,7 +71,29 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     dir: string,
     outFile: string,
     o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
-  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
+  ): Promise<
+    | Refusal
+    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+  >;
+  /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
+      in project.json, the editing category allow. That one is an edit: after the edits before it,
+      and only with what the agent has seen. `project`: as the input names it. */
+  setting(
+    id: string,
+    change: SettingChange,
+    o: {
+      project: string | undefined;
+      readId: string | undefined;
+      request: string | undefined;
+    },
+  ): Promise<Refusal | SettingWritten>;
+}
+
+/** Kinetic's settings as agents may read them (agent-settings.ts): `dir` for those kept per
+    project. */
+export interface SettingsReader {
+  list(dir?: string): ReturnType<typeof listSettings>;
+  get(id: string, dir?: string): ReturnType<typeof getSetting>;
 }
 
 /** One chain of reads, as it was at `seq`. */
@@ -74,6 +106,9 @@ export interface Chain extends Unseen {
   /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
       older session. */
   rootless: boolean;
+  /** Started from an id of an earlier server: `changed` also holds what is only different from what
+      that one showed. */
+  earlier?: true;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
@@ -83,13 +118,15 @@ export interface Reads {
   /**
    * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
    * of that very read. `chain` is null when project.json can't be read as a project; `known` is
-   * false for an id the server doesn't have. A refusal for another project's id.
+   * false for an id the server doesn't have, and `restarted` true for one of an earlier server.
+   * A refusal for another project's id.
    */
   snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,
   ): Promise<
-    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
+    | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
+    | (Refusal & { fix: string })
   >;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
@@ -100,23 +137,27 @@ export interface Reads {
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;
-  /** Whether `file` (from the project in `dir`, or in full) lies outside it, links followed. */
+  /** Whether `file` (from the project in `dir`, or in full) lies outside it: told without a look at
+      what is there (`wayOut`). */
   isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
+  settings: SettingsReader;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
-  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "strip" | "componentTable">>;
+  renderer(): Promise<
+    Pick<RenderHost, "inspect" | "renderFrame" | "checkFrames" | "strip" | "componentTable">
+  >;
   /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
       `picture`. */
   show(png: Uint8Array): void;
   /** Tells the client how far the call is; none when it didn't ask to be told. */
   progress?: (done: number, total: number) => void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
-      reads, and when `access` gave null. */
+      reads; only `setting` when `access` gave null. */
   can: Readonly<Partial<Powers>>;
 }
 
@@ -158,6 +199,15 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
 }
 
 export type Tool = ToolDeclaration<z.ZodObject, z.ZodObject>;
+
+/** What the server tells a client of `tool`, for its own questions. Never the gate. */
+export const annotationsOf = ({ hints }: Pick<Tool, "hints">) => ({
+  readOnlyHint: hints.readOnly,
+  destructiveHint: hints.destructive,
+  // a client takes true when it is left out. No tool reaches past the user's own folders, and the
+  // render window blocks the network; one that does needs a hint of its own
+  openWorldHint: false,
+});
 
 /** Types `run` and `access` by the tool's own schemas. The rules are checked by `registerTool`. */
 export function defineTool<I extends z.ZodObject, O extends z.ZodObject>(

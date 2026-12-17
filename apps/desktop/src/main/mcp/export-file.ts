@@ -56,28 +56,19 @@ const realOf = (path: string) =>
 
 /** `given` with another number, for a file that isn't there yet. `file`: where `given` leads. */
 async function freeName(given: string, file: string): Promise<string> {
+  // as it was written: on Windows `join` would turn its slashes round
+  const folder = given.slice(0, given.lastIndexOf(basename(given)));
   const stem = basename(given, extname(given));
   for (let n = 2; ; n++) {
     const name = `${stem}-${n}.mp4`;
-    if (!(await statsOf(join(dirname(file), name)))) return join(dirname(given), name);
+    if (!(await statsOf(join(dirname(file), name)))) return folder + name;
   }
 }
 
-/** The real path of the file `given` (from `project`, or in full) when an export may write it, and
-    whether as a new file. */
-export async function exportFile(
-  project: string,
-  given: string,
-  o: {
-    /** The user allows files outside the project. */
-    outside: boolean;
-    overwrite: boolean;
-    made: Made;
-    json: unknown;
-    platform: NodeJS.Platform;
-  },
-): Promise<{ file: string; as: "new" | "replace" } | Refused> {
-  const field = "out_file";
+const field = "out_file";
+
+/** Why `given` can't be a video's name, told without a look at the disk; else null. */
+export function badName(given: string, platform: NodeJS.Platform): Refused | null {
   if (given.includes("\0"))
     return {
       code: "export.badName",
@@ -86,7 +77,7 @@ export async function exportFile(
       accepted: ["draft.mp4"],
       fix: `Give \`${field}\` without that character.`,
     };
-  if (o.platform === "win32" && oddOnWindows(given))
+  if (platform === "win32" && oddOnWindows(given))
     return {
       code: "export.badName",
       message: `"${given.slice(0, 200)}" has a name that Windows takes for something else.`,
@@ -104,6 +95,22 @@ export async function exportFile(
       fix: `Give \`${field}\` as a name that ends in .mp4.`,
     };
   }
+  return null;
+}
+
+/** The real path of the file `given` (from `project`, or in full; no `badName`) when an export may
+    write it, and whether as a new file. It looks at what is there, also outside the project. */
+export async function exportFile(
+  project: string,
+  given: string,
+  o: {
+    /** The path was found to leave the project, and the user allows that. */
+    outside: boolean;
+    overwrite: boolean;
+    made: Made;
+    json: unknown;
+  },
+): Promise<{ file: string; as: "new" | "replace" } | Refused> {
   let file = await confine(project, given, field);
   if (isRefusal(file)) {
     if (!o.outside || file.code !== "path.outside") return file;
@@ -154,6 +161,15 @@ export async function exportFile(
     fix: `Give \`${field}\` another name, such as the one listed${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
   };
 }
+
+/** For a yes to a path outside the project that turned out to be `file`, or to replace a video. */
+export const notAsAsked = (given: string, file: string): Refused => ({
+  code: "approval.notAsAsked",
+  message: `"${given.slice(0, 200)}" isn't what Kinetic's question said: it leads to another place, or a video is there now. Nothing was exported.`,
+  field,
+  accepted: [file],
+  fix: `Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
+});
 
 export const NOTHING_TO_EXPORT: Refused = {
   code: "export.nothing",

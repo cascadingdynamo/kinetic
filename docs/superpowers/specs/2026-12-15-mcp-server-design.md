@@ -118,7 +118,7 @@ Every recommendation here and every item in the list below it is accepted.
   `apps/desktop/src/main/agent-settings.ts`, which `kinetic settings` runs on. They print nothing and
   take no command-line text, so the server can call them. Their refusals are `setting.unknown`,
   `.blocked`, `.askFirst`, `.badValue`, `.needsProject`, `.notAProject`, `.busy`, `.fileNotReady`,
-  `.fileUnusable` and `.writeFailed`, each with a `fix`.
+  `.fileUnusable`, `.prefsUnusable`, `.projectUnusable`, `.storedUnusable` and `.writeFailed`, each with a `fix`.
 - `RenderHost` (`render-host.ts`): `inspect`, `renderFrame` (a PNG, clip errors, every clip's bounds)
   and `exportMp4` (progress, cancel, safe partial files), in a hidden window.
 - Every public operation's `about`, and the shared `Refusal`, `ChangeResult` and `ChangeBy`.
@@ -217,7 +217,7 @@ sessions that both choose `r1` stay apart.
 
 In: `project?`, `query?` (name, text or component), `item?` (one item, by id or exact name), `from_frame?`, `to_frame?`, `track?`, `kind?`
 (clip, track, asset, component), `changed_by_others?`, `response_format?` (`concise` or `detailed`),
-`cursor?`, `read_id?` (the last one the agent got, to continue from). With no filter it gives the
+`values_at_frames?` (with `item`, a clip), `cursor?`, `read_id?` (the last one the agent got, to continue from). With no filter it gives the
 overview: size, frame rate, length, tracks, counts and the first clips. Out: `read_id`, `items`, `more?`.
 
 ```json
@@ -239,8 +239,12 @@ range narrow it. It is
 the call to make after a conflict, and takes several pages when much changed. A value too long for one
 answer is paged on its own, so every value can be seen.
 
-On the command line, `kinetic inspect` already gives the whole project. It has no filters; a filtered
-form is **not planned** until a trial needs one.
+`values_at_frames` gives what a clip is drawn with at those frames: every prop and transform value after
+keys and easing, worked out by the code that draws (#499). Motion inside a component's code isn't in
+them (#416).
+
+On the command line, `kinetic inspect` already gives the whole project, and with `--clip` one clip's
+values at frames. It has no filters; a filtered form is **not planned** until a trial needs one.
 
 ### `learn`
 
@@ -264,7 +268,9 @@ line gets `kinetic learn`.
 ### `edit`
 
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
-Out: the shared `ChangeResult`.
+Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
+`would_apply` stands in place of `applied`, and there is no `verify`. `applied` is there only when
+something was written. A `note` says why nothing was written.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
@@ -279,13 +285,13 @@ Out: the shared `ChangeResult`.
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
-{ "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
-  "verify": { "kind": "frames", "ranges": [{ "from": 0, "to": 89 }] }, "warnings": [] }
+{ "saved": true, "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
+  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] }, "warnings": [] }
 ```
 
 ### `check`
 
-In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (with a fix where one is known),
+In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, with a range `complete` and `checked` (its first and last frame), `problems` (with a fix where one is known),
 `muted`. With a range it also draws those frames and reports clips that fail; after 30 s it stops and gives `next_from_frame`. Without one it draws
 nothing, as `kinetic validate`, and says so.
 
@@ -293,7 +299,8 @@ nothing, as `kinetic validate`, and says so.
 { "from_frame": 0, "to_frame": 89 }
 ```
 ```json
-{ "ok": false, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
+{ "ok": false, "complete": true, "note": "Drawn: frames 0 to 89.",
+  "checked": { "from_frame": 0, "to_frame": 89 }, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
   "clip": { "id": "bars", "name": "Bars" }, "at_frame": 42, "message": "values is empty" }] }
 ```
 

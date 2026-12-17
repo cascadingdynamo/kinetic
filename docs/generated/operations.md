@@ -10,6 +10,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Give a new clip, track, asset or modifier an id that nothing else in the project has. Every one is refused an id that is taken, except that a new clip isn't refused the id of a modifier or a key: don't give it one. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.
 - A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.
 - An easing is a name (`linear`, `hold`, `easeInQuad`, `easeOutQuad`, `easeInOutQuad`, `easeInCubic`, `easeOutCubic`, `easeInOutCubic`, `easeInBack`, `easeOutBack`, `easeInOutBack`) or { "cubicBezier": [x1, y1, x2, y2] }.
+- Exports have no sound yet: audio clips are kept in the project, but a video is made without them.
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
@@ -44,6 +45,11 @@ Every example and refusal below runs on this project (a check proves each exampl
       "id": "inter",
       "type": "font",
       "path": "fonts/Inter-Bold.ttf"
+    },
+    {
+      "id": "heading",
+      "type": "font",
+      "path": "fonts/Heading.ttf"
     }
   ],
   "tracks": [
@@ -76,6 +82,7 @@ Every example and refusal below runs on this project (a check proves each exampl
           "duration": 90,
           "props": {
             "text": "Hello",
+            "font": "heading",
             "size": {
               "keyframes": [
                 {
@@ -470,7 +477,7 @@ Sets an audio clip's volume (0 to 2, 1 as recorded) or the audio asset it plays.
 
 When to use it: To make an audio clip louder or quieter, or to play another sound in its place. To move or trim it use moveClip or trimClip.
 
-To check the result (verify `read`): Sound isn't in the frames: read the clip back, or export and listen.
+To check the result (verify `read`): Sound isn't in the frames: read the clip back. Exports have no sound yet.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -564,7 +571,7 @@ Puts the tracks in a new layer order (the first is drawn at the bottom). Undo pu
 
 When to use it: To change which track draws on top of which. To move one clip to another track use moveClip.
 
-To check the result (verify `project`): Layer order can change any frame where clips overlap: render across the project.
+To check the result (verify `frames`): Render the frames where clips of the tracks that changed places overlap: no other can look different.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -748,7 +755,7 @@ Example:
 Refused, for example, when:
 
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
-- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter.`
+- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter, heading.`
 
 ## updateSettings
 

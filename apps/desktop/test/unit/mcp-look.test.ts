@@ -7,6 +7,7 @@ import type { Bounds, ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { look } from "../../src/main/mcp/tools/look.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
@@ -24,6 +25,7 @@ const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
 const host = {
   inspect: vi.fn(),
   renderFrame: vi.fn(frameOf),
+  checkFrames: vi.fn(),
   strip: vi.fn(async (_: unknown, _strip: StripPicture, _signal?: AbortSignal) => PNG),
   componentTable: () => null,
 };
@@ -64,6 +66,7 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
     reads: () => {
       throw new Error("look opened the record of what was seen");
     },
+    settings: settingsReader({ userDataDir: "/none", settings: [] }),
     agent: "agent:test",
     signal,
     renderer: async () => host,

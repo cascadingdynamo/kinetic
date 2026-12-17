@@ -380,6 +380,7 @@ describe.runIf(process.platform === "darwin")("smoke-mac.sh", () => {
       exe,
       `#!/bin/bash
 if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit ${o.exportCode ?? 0}; fi
+if [ "$1" = mcp ]; then exec node ${JSON.stringify(join(root, "scripts/test/fake-mcp.mjs"))} "$@"; fi
 printf '{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"opened"}\\n' "$KINETIC_USER_DATA"
 `,
     );
@@ -412,10 +413,10 @@ cp -R "$last/." "$2"
     });
   };
 
-  it("copies the app out of the image, starts it and exports with it", () => {
+  it("copies the app out of the image, starts it, exports and uses the MCP server with it", () => {
     const r = smoke(image());
     expect(r.stderr).not.toContain("FAIL");
-    expect(r.stdout).toContain("export written");
+    expect(r.stdout).toContain("export written, mcp server used");
     expect(r.status).toBe(0);
   });
 

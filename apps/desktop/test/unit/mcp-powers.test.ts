@@ -43,11 +43,13 @@ beforeEach(() => {
   host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
 const NO: Refusal = { code: "agentAccess.blocked", message: "No." };
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const powers = (o: Partial<Asked> = {}) =>
   powersOf(
     [project],
     async () => host,
     seen,
+    NO_SETTINGS,
   )("agent:test", {
     categories: [],
     allowed: async () => null,
@@ -204,6 +206,7 @@ describe("exporting", () => {
     const { signal } = new AbortController();
     expect(await exported({ signal })).toEqual({
       seconds: 1,
+      warnings: [],
       problems: [],
       clipErrors: [],
     });
@@ -236,7 +239,7 @@ describe("exporting", () => {
 describe("the file an export may write", () => {
   const OUTSIDE = { categories: ["exporting", "outsideFiles"] } as const;
   const VIDEO = Buffer.from("a new video");
-  const SAVED = { seconds: 1, problems: [], clipErrors: [] };
+  const SAVED = { seconds: 1, warnings: [], problems: [], clipErrors: [] };
   /** What happens while the video renders. */
   let meanwhile = async () => {};
   beforeEach(() => {
@@ -256,7 +259,7 @@ describe("the file an export may write", () => {
     });
   });
   const server = (platform = process.platform) =>
-    powersOf([project], async () => host, seen, platform);
+    powersOf([project], async () => host, seen, NO_SETTINGS, platform);
   type Server = ReturnType<typeof server>;
   let its: Server;
   beforeEach(() => {
@@ -307,7 +310,9 @@ describe("the file an export may write", () => {
     linkSync(join(project, "assets/Clip é.mp4"), join(project, "hard.mp4"));
     const spellings = ["assets/Clip é.mp4", "assets/../assets/Clip é.mp4", "hard.mp4"];
     uses("assets/Clip é.mp4");
-    for (const name of [...spellings, "ASSETS/CLIP É.MP4", "assets/Clip e\u0301.mp4"])
+    // a folder of its own where letter case counts, as on Linux
+    if (existsSync(join(project, "ASSETS"))) spellings.push("ASSETS/CLIP É.MP4");
+    for (const name of [...spellings, "assets/CLIP É.MP4", "assets/Clip e\u0301.mp4"])
       expect(await save(name, { overwrite: true }), name).toMatchObject({ code: "export.inUse" });
     // one that is missing would be taken for the project's own
     uses("assets/lost.mp4");
@@ -388,7 +393,6 @@ describe("the file an export may write", () => {
           overwrite: true,
           made: new Map([[file, as]]),
           json: {},
-          platform: process.platform,
         });
       expect(await look(now)).toEqual({ file, as: "replace" });
       expect(await look({ ...now, [key]: now[key] + 1n } as typeof now)).toMatchObject({
@@ -407,9 +411,8 @@ describe("the file an export may write", () => {
         return [];
       },
     };
-    const { platform } = process;
     expect(
-      await exportFile(project, "a.mp4", { outside: false, overwrite: true, made, json, platform }),
+      await exportFile(project, "a.mp4", { outside: false, overwrite: true, made, json }),
     ).toMatchObject({ code: "export.notYours" });
     expect(read("a.mp4")).toBe("cut by you");
   });
@@ -429,6 +432,7 @@ describe("the file an export may write", () => {
           return host;
         },
         seen,
+        NO_SETTINGS,
       );
       host.exportMp4.mockImplementationOnce(async (_project, out) => {
         writeFileSync(out, VIDEO);

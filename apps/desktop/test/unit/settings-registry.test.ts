@@ -323,7 +323,7 @@ describe("the core settings", () => {
       ["kinetic.editing.timeFormat", "user", "enum", "seconds", "live", "allowed"],
       ["kinetic.codeEditor.tabPosition", "user", "enum", "top", "live", "allowed"],
       ["kinetic.layout.presets", "user", "json", [], "live", "ask"],
-      ["kinetic.output.runsKept", "user", "number", 10, "restart", "allowed"],
+      ["kinetic.output.runsKept", "user", "number", 10, "restart", "ask"],
       ["kinetic.output.runSizeMb", "user", "number", 2, "restart", "allowed"],
       ["kinetic.output.reportIncludeOutput", "user", "boolean", true, "live", "ask"],
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],

@@ -5,7 +5,14 @@
  * only what that program changed, and nothing is lost. Run under load by
  * `test:integration:stress` (the reloads then land anywhere among the writes).
  */
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOperationContext, migrateText } from "@kinetic/project";
@@ -13,9 +20,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
 import { applyCalls } from "../../src/main/cli-apply.js";
 import { keepRevision } from "../../src/main/revisions.js";
+import { listSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
+import { type AppHarness, launchApp, OPEN_WAIT_MS, slowWritesMs } from "./app-harness.js";
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 
@@ -31,7 +39,10 @@ const OWN = "test.own.n";
 
 /** A copy of hello-short (upgraded to the current format, with the app's pref), opened in a fresh window;
     its project.json path, document and bytes as opened. */
-async function openCopy(size?: [number, number]): Promise<{
+async function openCopy(
+  size?: [number, number],
+  beforeOpen?: (a: AppHarness) => Promise<void>,
+): Promise<{
   file: string;
   doc: { prefs: Record<string, number> };
   original: Buffer;
@@ -51,6 +62,7 @@ async function openCopy(size?: [number, number]): Promise<{
   const original = readFileSync(file);
   app = await launchApp({ size: size ?? [1280, 800] });
   if (size) await verifyEditingSize(app, size);
+  await beforeOpen?.(app);
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -318,6 +330,89 @@ describe("outside edits", () => {
       await a.ui("window.__kineticTest.history.undo('others')");
       await a.whenSettled();
       expect(readFileSync(file).equals(original)).toBe(true);
+    },
+  );
+});
+
+describe("the project ends while writes are under way (#283)", () => {
+  const steps = (agent: string, n: number) => ({
+    ids: Array.from({ length: n }, (_, i) => `test.${agent}.step${i}`),
+    async run(dir: string) {
+      for (const [i, id] of this.ids.entries()) {
+        const call = { type: "setProjectPref", payload: { id, value: i } };
+        const r = await applyCalls(dir, [call], createOperationContext(), {}, undefined, { agent });
+        if (!r.ok) throw new Error(`${id} was not written: ${JSON.stringify(r.refusal)}`);
+      }
+    },
+  });
+  const leftovers = (dir: string) => [
+    ...readdirSync(join(dir, ".kinetic")).filter((n) => n === "write.lock"),
+    ...readdirSync(join(dir, ".kinetic", "snapshots")).filter((n) => n.startsWith(".")),
+  ];
+
+  it("a quit right after the open waits for the opening copy", async () => {
+    const { file, original, a } = await openCopy(undefined, (app) =>
+      app.holdWrites(true, "snapshots"),
+    );
+    const dir = join(file, "..");
+    // the harness fails a normal-speed quit this late, once the app has exited: expected here
+    const quitting = a.quit().catch((e: unknown) => {
+      if (!String(e).includes("outlived the shown bound")) throw e;
+    });
+    // the shown bound has passed with the copy half made: the quit waits on, hidden
+    await expect
+      .poll(async () => (await a.endingNotes()).join("\n"), { timeout: OPEN_WAIT_MS })
+      .toContain("outlived the shown bound");
+    await a.holdWrites(false);
+    await quitting;
+    app = undefined;
+    expect(leftovers(dir)).toEqual([]);
+    const copies = await listSnapshots(dir);
+    expect(copies).toHaveLength(1);
+    const copy = join(dir, ".kinetic", "snapshots", copies[0] ?? "", "project.json");
+    expect(readFileSync(copy)).toEqual(original);
+  });
+
+  it("a cleanup quit leaves the opening copy unfinished (the harness's own, not the app's)", async () => {
+    const { file, a } = await openCopy(undefined, (app) => app.holdWrites(true, "snapshots"));
+    app = undefined;
+    // the copy is held for good: a quit that waited for it would fail at its bound
+    await a.quit("cleanup");
+    expect(await listSnapshots(join(file, ".."))).toEqual([]);
+  });
+
+  it.each(["close", "quit"])(
+    "%s keeps your last edits and an agent's, and leaves no lock or half copy",
+    async (how) => {
+      const { file, a } = await openCopy();
+      const dir = join(file, "..");
+      // one write each for a quit: the page sends a second edit only after the first is answered,
+      // and more than that outlasts the ending's shown bound on the slow disk
+      const agent = steps("agent", how === "close" ? 8 : 1);
+      const agentDone = agent.run(dir);
+      // unanswered as the project ends
+      const mine = how === "close" ? [1, 2] : [1];
+      await a.ui(`(() => {
+        for (const n of ${JSON.stringify(mine)})
+          void window.__kineticTest.history.applyBatch([{ type: "setProjectPref",
+            payload: { id: "test.mine.n" + n, value: n } }], { by: "you" });
+        return 0;
+      })()`);
+      if (how === "close") {
+        const open = () => a.ui("!!window.__kineticPreview.store.getState().project");
+        // on the slow disk a close may answer that it is still saving: asked again, as a user would
+        for (let i = 0; i < 4 && (await open()); i++)
+          await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+        expect(await open()).toBe(false);
+      } else {
+        app = undefined;
+        await a.quit();
+      }
+      await agentDone;
+      const { prefs } = JSON.parse(readFileSync(file, "utf8"));
+      for (const n of mine) expect(prefs[`test.mine.n${n}`]).toBe(n);
+      for (const [i, id] of agent.ids.entries()) expect(prefs[id]).toBe(i);
+      expect(leftovers(dir)).toEqual([]);
     },
   );
 });

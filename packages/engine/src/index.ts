@@ -7,12 +7,14 @@ export {
   type BoundsFn,
   type ComponentDef,
   type ComponentRegistry,
+  DRAW_HELPER_WORDS,
   DRAW_TIME_FIELDS,
   type DrawFn,
   type DrawHelpers,
   type DrawTime,
   defineComponent,
   MissingAssetError,
+  noAssetSet,
   type TextStyle,
 } from "./component.js";
 export {
@@ -23,6 +25,7 @@ export {
   clipModifierSections,
 } from "./content-sections.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
+export { exportWarnings, NO_SOUND_YET } from "./export-sound.js";
 export {
   copyJson,
   MAX_JSON_DEPTH,
@@ -98,6 +101,7 @@ export {
   applyTransform,
   defaultTransform,
   inverseTransformMatrix,
+  TRANSFORM_FIELDS,
   TRANSFORM_KEYS,
   type Transform,
   type TransformKey,

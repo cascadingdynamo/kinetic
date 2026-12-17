@@ -12,6 +12,7 @@ import { basename, delimiter, extname, isAbsolute, join, relative, resolve, sep 
 import { CODE_EXTENSIONS } from "../shared/code-files.js";
 import { CodedError } from "../shared/coded-error.js";
 import { readCodeFile } from "./code-files.js";
+import { wayOut } from "./way-out.js";
 import {
   EditorLaunchError,
   findWindowsProgram,
@@ -97,28 +98,20 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
       "Couldn't open this file: its name isn't valid",
     );
   }
+  const outside = () =>
+    new CodedError("outside", { file }, "Couldn't open this file: it's outside the project folder");
   const root = await realpath(dir);
+  const full = resolve(root, file);
+  // before anything looks at the file itself; links that never end are a missing file
+  const out = await wayOut(root, file, { also: resolve(dir) });
+  if (out !== null && (out !== full || !inside(root, full))) throw outside();
   let real: string;
   try {
-    real = await realpath(resolve(root, file));
+    real = await realpath(full);
   } catch {
-    // Missing: still say "outside" when it plainly points out of the project.
-    if (!inside(root, resolve(root, file))) {
-      throw new CodedError(
-        "outside",
-        { file },
-        "Couldn't open this file: it's outside the project folder",
-      );
-    }
     throw new CodedError("missing", { file }, "Couldn't open this file: it doesn't exist");
   }
-  if (!inside(root, real)) {
-    throw new CodedError(
-      "outside",
-      { file },
-      "Couldn't open this file: it's outside the project folder",
-    );
-  }
+  if (!inside(root, real)) throw outside();
   if (!(await stat(real)).isFile())
     throw new CodedError("notFile", { file }, "Couldn't open this: it isn't a file");
   return real;

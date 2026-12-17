@@ -1,4 +1,4 @@
-import type { ComponentRegistry, DrawTime } from "./component.js";
+import type { DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
 import { type LengthSetting, projectLength } from "./length.js";
 import type { ModifierRegistry } from "./modifiers/define.js";
@@ -62,8 +62,8 @@ export interface ResolvableProject {
  * The audio clips an audio mix plays: those on audio tracks that are not muted, minus disabled
  * clips. (Locked tracks still play: a lock is an editing rule.)
  *
- * Kinetic has no audio export yet, so nothing calls this today. It is the required entry point
- * for that mix (and any audio preview): build the mix from this list, never from
+ * Kinetic has no audio export yet: export-sound.ts counts what one leaves out. It is the required
+ * entry point for that mix (and any audio preview): build the mix from this list, never from
  * `project.tracks` directly, so muted tracks and disabled clips stay silent.
  */
 export function audibleAudioClips(project: {
@@ -162,10 +162,11 @@ export function contentTime(
   return { clipFrame, clipDuration, progress: clipFrame / clipDuration };
 }
 
-/** Pure: what is on screen at `frame`, in draw order (track 0 first). */
+/** Pure: what is on screen at `frame`, in draw order (track 0 first). `components`: a registry, or
+    only the props each declares. */
 export function resolveFrame(
   project: ResolvableProject,
-  components: ComponentRegistry,
+  components: ReadonlyMap<string, { props: Record<string, PropDef> }>,
   frame: number,
   modifierDefs: ModifierRegistry = BUILTIN_MODIFIERS,
 ): DrawList {

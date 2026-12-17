@@ -9,6 +9,8 @@ import { cut, type Item, type ItemValue } from "./items.js";
 export interface Rest {
   id: string;
   name: string;
+  /** Of a clip's values at frames: the frames. */
+  at_frames?: number[];
   path: string[];
   value?: unknown;
   /** `as: "json"`: the value's JSON is in pieces, to be joined before it is read. */
@@ -46,7 +48,9 @@ function assemble(item: Item, values: readonly ItemValue[], follows: boolean) {
   return {
     ...item.short,
     ...map(own),
-    ...(item.kind === "clip" || item.kind === "component" ? { props: map(inGroup("props")) } : {}),
+    ...(["clip", "component", "values"].includes(item.kind)
+      ? { props: map(inGroup("props")) }
+      : {}),
     ...Object.fromEntries(Object.entries(groups).filter(([, g]) => Object.keys(g).length > 0)),
     ...(modifiers.length > 0 ? { modifiers } : {}),
     ...(follows ? { rest_follows: true } : {}),
@@ -129,6 +133,7 @@ export function pagesOf(items: readonly Item[], room: number, detailed: boolean)
       const head = {
         id: item.short.id,
         name: item.short.name,
+        ...(item.short.at_frames ? { at_frames: item.short.at_frames as number[] } : {}),
         path: value.path.map((p) => cut(p, MAX_MEMBER)),
       };
       const plain: Rest = { ...head, value: value.value };

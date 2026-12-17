@@ -51,7 +51,9 @@ describe("kinetic mcp", () => {
       "export",
       "find",
       "learn",
+      "list_settings",
       "look",
+      "set_setting",
       "windows",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({
@@ -61,8 +63,9 @@ describe("kinetic mcp", () => {
         required: ["text"],
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true, destructiveHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     });
+    for (const t of listed) expect(t).toMatchObject({ annotations: { openWorldHint: false } });
 
     const current = await place.serve();
     const _meta = {
@@ -252,6 +255,24 @@ describe("kinetic mcp", () => {
       expect(done.result?.isError, textOf(done)).toBeUndefined();
     expect(place.size()).toBe(129);
     expect((await readAgentNotes(place.project)).length).toBe(30);
+  });
+
+  it("stores settings sent together in their order, though they are no edits", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const setting_id = "kinetic.output.runSizeMb";
+    for (const values of [
+      [11, 12, 13],
+      [21, 22, 23],
+      [31, 32, 33],
+      [41, 42, 43],
+    ]) {
+      const sent = values.map((value) => server.call("set_setting", { setting_id, value }));
+      for (const done of await Promise.all(sent))
+        expect(done.result?.isError, textOf(done)).toBeUndefined();
+      const file = readFileSync(join(place.profile, "settings.json"), "utf8");
+      expect(JSON.parse(file).values[setting_id]).toBe(values.at(-1));
+    }
   });
 
   it("keeps that order whichever way each names the project", async () => {
@@ -505,6 +526,18 @@ describe("kinetic mcp", () => {
     expect(gone.stderr).toContain("there is no folder");
   });
 });
+
+it.runIf(process.platform === "linux")(
+  "says what to do when its setup names a screen that is gone",
+  async () => {
+    const { command, args, env } = await place.setup();
+    const { WAYLAND_DISPLAY: _, ...left } = env ?? {};
+    const gone = { DISPLAY: ":4242", XAUTHORITY: join(place.base, "gone") };
+    const server = new Peer(command, args, { ...clientEnv(), ...left, ...gone });
+    await server.end();
+    expect(server.stderr).toContain("kinetic mcp <folder> --config");
+  },
+);
 
 describe("the go-between", () => {
   /** Starts it as on Windows, with `script` (run by plain Node) in Kinetic's place. */

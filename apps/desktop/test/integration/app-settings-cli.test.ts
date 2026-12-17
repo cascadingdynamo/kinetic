@@ -17,14 +17,15 @@ import { removeTestDir, runCli } from "./electron-harness.js";
 let app: AppHarness | undefined;
 const temps: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 const UI_SCALE = "kinetic.appearance.uiScale";
 const ROWS = "kinetic.appearance.paletteRows";
-const RUNS = "kinetic.output.runsKept";
+const RUNS = "kinetic.output.runSizeMb";
+const RULER = "kinetic.preview.scrubBar.show";
 const RANGE = "kinetic.preview.playRange";
 const ZONES = "kinetic.preview.safeZones.lastSet";
 const EDITOR = "kinetic.editing.editorCommand";
@@ -79,7 +80,7 @@ describe("kinetic settings on its own", () => {
     });
     expect(await settings(dir, "reset", RUNS)).toMatchObject({ code: 0, json: { written: true } });
     expect(await settings(dir, "get", RUNS)).toMatchObject({
-      json: { setting: { value: 10, stored: false } },
+      json: { setting: { value: 2, stored: false } },
     });
     expect(await settings(dir, "set", RUNS)).toMatchObject({ code: 2, json: { ok: false } });
   }, 120_000);
@@ -102,7 +103,7 @@ describe("kinetic settings while the app is open", () => {
     let running = true;
     const commands = Promise.all([
       settings(dir, "set", RUNS, "7"),
-      settings(dir, "set", "kinetic.output.runSizeMb", "3"),
+      settings(dir, "set", RULER, "true"),
     ]).finally(() => {
       running = false;
     });
@@ -110,7 +111,7 @@ describe("kinetic settings while the app is open", () => {
     const [one, two] = await commands;
     expect([one.code, two.code]).toEqual([0, 0]);
     await setInApp(a, ROWS, 12);
-    const all = { [ROWS]: 12, [UI_SCALE]: 1.25, [RUNS]: 7, "kinetic.output.runSizeMb": 3 };
+    const all = { [ROWS]: 12, [UI_SCALE]: 1.25, [RUNS]: 7, [RULER]: true };
     await a.whenSettled();
     expect(valuesIn(dir, "settings.json")).toEqual(all);
     await a.quit();

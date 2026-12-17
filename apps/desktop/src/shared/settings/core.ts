@@ -32,6 +32,12 @@ export const PLAY_RANGE_ID = "kinetic.preview.playRange";
 /** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
 export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
+/** Runs Kept: how many runs of the app keep their Output log (user; read when a run starts). */
+export const RUNS_KEPT_ID = "kinetic.output.runsKept";
+
+/** The saved layout presets (user). */
+export const LAYOUT_PRESETS_ID = "kinetic.layout.presets";
+
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
@@ -166,7 +172,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: "0.29.0",
   }),
   defineSetting({
-    id: "kinetic.layout.presets",
+    id: LAYOUT_PRESETS_ID,
     section: "layout",
     scope: "user",
     kind: { type: "json" },
@@ -178,7 +184,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
   defineSetting({
-    id: "kinetic.output.runsKept",
+    id: RUNS_KEPT_ID,
     section: "output",
     scope: "user",
     kind: { type: "number", min: 1, max: 100, step: 1 },
@@ -188,7 +194,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     // read when a run starts (main/output-log.ts): from the next launch
     applies: "restart",
     appliesIn: "main",
-    agent: "allowed",
+    // fewer deletes the older logs for good at the next start
+    agent: "ask",
     since: SINCE,
   }),
   defineSetting({

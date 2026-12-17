@@ -91,13 +91,21 @@ export async function resolveProject(
   return project;
 }
 
-/** Whether `file` lies outside the project folder `dir`, links followed. Not when there is no such
+/** For the command line: whether `file` lies outside the project folder `dir`, links followed, so
+    it looks at what is outside (`wayOut` doesn't). Not when there is no such
     folder: nothing can come from it. */
 export async function isOutside(dir: string, file: string): Promise<boolean> {
   const root = await leadsTo(dir, REAL);
   const inside = root === undefined ? "" : await confine(root, file, "");
   return typeof inside !== "string" && inside.code === "path.outside";
 }
+
+export const outsideRefusal = (given: string, field: string): AccessRefusal & { fix: string } => ({
+  code: "path.outside",
+  message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
+  field,
+  fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
+});
 
 /**
  * The real path of `given` (from `root`, or in full) when it lies inside `root`, a folder from
@@ -110,12 +118,7 @@ export async function confine(
   field: string,
   o: Paths = REAL,
 ): Promise<string | AccessRefusal> {
-  const refusal: AccessRefusal = {
-    code: "path.outside",
-    message: `"${given.slice(0, 200)}" is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
-    field,
-    fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
-  };
+  const refusal = outsideRefusal(given, field);
   const unusable = (why: string): AccessRefusal => ({
     code: "path.unusable",
     message: `"${given.slice(0, 200)}" can't be used: ${why}.`,

@@ -249,13 +249,16 @@ const TIMING = new Set(["from", "duration"]);
 const READ_AGAIN = "Read the project again; use that read as your base.";
 
 /** What a refusal says of `conflicts`: the first, what it is now, and how many there are. */
-export function changedWords(conflicts: readonly Conflict[], what = "changed"): string {
+export function changedWords(
+  conflicts: readonly Conflict[],
+  what = "changed since your read",
+): string {
   const [first] = conflicts;
   if (first === undefined) return "";
-  const lead = `${place(first)} ${what} since your read${nowText(first)}`;
+  const lead = `${place(first)} ${what}${nowText(first)}`;
   return conflicts.length === 1
     ? `${lead.charAt(0).toUpperCase()}${lead.slice(1)}.`
-    : `${conflicts.length} values you write ${what} since your read; first ${place(first)}${nowText(first)}.`;
+    : `${conflicts.length} values you write ${what}; first ${place(first)}${nowText(first)}.`;
 }
 
 /** The values of `changed` that a planned write (`planned`) would replace, or that say what the

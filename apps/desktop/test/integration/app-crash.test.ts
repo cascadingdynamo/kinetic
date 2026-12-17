@@ -38,7 +38,7 @@ const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const apps: AppHarness[] = [];
 const temps: string[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit().catch(() => {});
+  for (const a of apps.splice(0)) await a.quit("cleanup").catch(() => {});
   for (const d of temps.splice(0)) removeTestDir(d);
 });
 

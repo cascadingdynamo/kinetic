@@ -15,6 +15,8 @@
 #    the package).
 # 2. Exports apps/desktop/test/fixtures/ok, copied to a folder named "Ünï cödé proj", to an MP4:
 #    exit 0, a final {"type":"done","ok":true} line, and a file over 0 bytes.
+# 3. Starts `kinetic mcp` as an AI app does, from the setup block `--config` prints, and reads and
+#    changes a project through it (smoke-mcp.mjs says what is checked).
 # Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
 # with a fresh profile (XDG_CONFIG_HOME; on a Mac KINETIC_USER_DATA), and under xvfb-run when it
 # is installed (CI); without xvfb-run, and on a Mac, it uses the current display.
@@ -44,7 +46,9 @@ done
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture="$repo/apps/desktop/test/fixtures/ok"
-command -v jq >/dev/null || { echo "smoke: jq is required" >&2; exit 2; }
+for tool in jq node; do
+  command -v "$tool" >/dev/null || { echo "smoke: $tool is required" >&2; exit 2; }
+done
 
 mac=""
 if [[ "$OSTYPE" = darwin* ]]; then
@@ -182,4 +186,10 @@ printf '%s' "$last" | jq -e '.type == "done" and .ok == true' >/dev/null ||
 [ -s "$mp4" ] || fail "no MP4 at $mp4"
 bytes="$(wc -c <"$mp4" | tr -d " ")"
 echo "export: $bytes bytes"
-echo "smoke ok ($label): sandbox $want, export written"
+
+# 3. The MCP server, as an AI app starts it.
+mkdir -p "$work/profile-mcp"
+run mcp 180 "$work/profile-mcp" -- node "$repo/scripts/package/smoke-mcp.mjs" "$work/mcp" "$@"
+cat "$work/mcp.out"
+[ "$code" -eq 0 ] || fail "the mcp check exited $code"
+echo "smoke ok ($label): sandbox $want, export written, mcp server used"

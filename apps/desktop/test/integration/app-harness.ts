@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, beforeAll, expect } from "vitest";
+import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
@@ -221,13 +222,6 @@ export const INPUT_WAIT_MS = 10_000;
  * loaded machine. Like INPUT_WAIT_MS, it only decides how long a real failure takes to report.
  */
 export const OPEN_WAIT_MS = 20_000;
-
-/**
- * The file steps a snapshot of a project like the examples takes, one after another (about 35:
- * the .kinetic folders, a look, size and read of each component, a folder look and write of
- * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
- */
-export const SNAPSHOT_STEPS = 50;
 
 export { slowWritesMs } from "../helpers/test-timeouts.js";
 
@@ -494,7 +488,7 @@ export interface AppHarness {
   slowIoMs(): Promise<number>;
   /**
    * Resolves once every project snapshot asked for so far has ended (the open's own runs on after
-   * the open, and after its project closed; `whenSettled()` does not wait for it). Before a test
+   * the open; `whenSettled()` does not wait for it). Before a test
    * reads the snapshots folder or moves the project's folder (on Windows, open files hold it).
    * Bound: OPEN_WAIT_MS (what an open writes) plus, in the slow-disk mode, `SNAPSHOT_STEPS` slowed
    * steps.
@@ -506,13 +500,15 @@ export interface AppHarness {
    * snapshots (`snapshotsTaken()`), since on Windows a file the app still has open inside the
    * folder makes the rename fail with EPERM (#310: the open's snapshot, still copying into
    * `<project>/.kinetic/snapshots/`). The one way an integration test moves a folder
-   * (scripts/test/no-bare-folder-move.test.ts).
+   * (scripts/test/no-bare-folder-move.test.ts). After a real close the app itself must
+   * have drained its snapshots: rename immediately and check without waiting (#283).
    */
-  moveFolder(from: string, to: string): Promise<void>;
+  moveFolder(from: string, to: string, state?: "closed"): Promise<void>;
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
-      test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
+      test that holds a write at quit. `file` (settings.json, say): only that file's writes;
+      "snapshots": the files of a project snapshot being made. */
   holdWrites(on: boolean, file?: string): Promise<void>;
   /** A second launch hands `folder` over now (main's `second-instance` event, sent by the driver). */
   launchArrives(folder?: string): Promise<void>;
@@ -556,8 +552,8 @@ export interface AppHarness {
       window's timers run in that page, ADR 0016). */
   mainThrottling(): Promise<boolean>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
-      hides it first, when it was shown). */
-  quit(): Promise<QuitAnswer>;
+      hides it first, when it was shown). "cleanup": see `Driver.quit`. */
+  quit(how?: "cleanup"): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -777,7 +773,13 @@ export async function launchApp(o: {
         OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
       await driver.call({ cmd: "snapshotsTaken", timeoutMs });
     },
-    async moveFolder(from, to) {
+    async moveFolder(from, to, state) {
+      if (state === "closed") {
+        renameSync(from, to);
+        if (await driver.call<number>({ cmd: "snapshotCount" }))
+          throw new Error("Snapshot still running after Close Project");
+        return;
+      }
       await harness.whenSettled();
       await harness.snapshotsTaken();
       renameSync(from, to);
@@ -847,8 +849,8 @@ export async function launchApp(o: {
     async kill() {
       await driver.kill();
     },
-    async quit() {
-      return await driver.quit();
+    async quit(how) {
+      return await driver.quit(how);
     },
     win(key) {
       const step = <T>(op: Record<string, unknown>) =>
@@ -937,7 +939,7 @@ export async function launchApp(o: {
     // the caller never gets the harness, so nothing else would quit this app; a quit that
     // fails is a note after the launch's own error, never in its place
     const notes: string[] = [];
-    await harness.quit().catch((q: unknown) => {
+    await harness.quit("cleanup").catch((q: unknown) => {
       notes.push(q instanceof Error ? q.message : String(q));
     });
     throw e instanceof Error ? withNotes(e, notes) : e;

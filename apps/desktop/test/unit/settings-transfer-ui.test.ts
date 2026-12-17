@@ -605,7 +605,7 @@ describe("Restart Kinetic Afterwards that fails after an import", () => {
     const now = said as Said | null;
     const f = now?.f;
     expect(f?.kind === "done" && [f.text, f.tone, f.undo?.label]).toEqual([
-      "Couldn't save before restarting, so Kinetic is still running",
+      "Couldn't finish saving, so Kinetic didn't restart",
       "warn",
       "Undo",
     ]);

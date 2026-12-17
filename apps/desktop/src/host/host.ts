@@ -78,6 +78,8 @@ class Run {
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
   private reported = 0;
+  /** A `check`: the first frame not checked yet. */
+  private next = 0;
   private ended = false;
 
   constructor(
@@ -85,6 +87,7 @@ class Run {
     private readonly onEnd: () => void,
   ) {
     this.skip = new Set(job.skip);
+    if (job.type === "check") this.next = job.first;
   }
 
   start(): void {
@@ -172,7 +175,7 @@ class Run {
         else this.loadGuard(m.file);
         return;
       case "loaded":
-        this.stallGuard(this.job.type === "render" ? "starting the frame" : "starting the encoder");
+        this.stallGuard(this.job.type === "export" ? "starting the encoder" : "starting the frame");
         if (this.problems === undefined) {
           this.problems = m.problems;
           this.reply({ type: "loaded", jobId, problems: m.problems, components: m.components });
@@ -182,22 +185,22 @@ class Run {
           this.end();
           return;
         }
-        this.worker?.postMessage(
-          this.job.type === "render"
-            ? {
-                type: "render",
-                frame: this.job.frame,
-                skip: [...this.skip],
-                frameTimeoutMs: this.job.frameTimeoutMs,
-              }
-            : { type: "export", skip: [...this.skip], frameTimeoutMs: this.job.frameTimeoutMs },
-        );
+        this.draw(this.job);
         return;
       case "drawing":
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
         return;
       case "drew":
-        this.stallGuard(this.job.type === "render" ? "encoding the PNG" : "encoding a frame");
+        this.stallGuard(
+          this.job.type === "render"
+            ? "encoding the PNG"
+            : this.job.type === "check"
+              ? "finishing a frame"
+              : "encoding a frame",
+        );
+        return;
+      case "checked":
+        this.checked(m);
         return;
       case "progress":
         this.stallGuard("rendering the next frame or finishing the file");
@@ -230,6 +233,38 @@ class Run {
         this.fatal(m.message, m.blocked === true);
         return;
     }
+  }
+
+  /** Tells the worker what to draw, once it has the project. */
+  private draw(job: Exclude<Job, { type: "inspect" }>): void {
+    const how = { skip: [...this.skip], frameTimeoutMs: job.frameTimeoutMs };
+    this.worker?.postMessage(
+      job.type === "render"
+        ? { type: "render", frame: job.frame, ...how }
+        : job.type === "check"
+          ? { type: "check", first: this.next, last: job.last, ...how }
+          : { type: "export", ...how },
+    );
+  }
+
+  private checked({ frame, clipErrors }: Extract<FromWorker, { type: "checked" }>): void {
+    const { job } = this;
+    if (job.type !== "check") return;
+    this.stallGuard("drawing the next frame");
+    this.next = frame + 1;
+    // asked here, where no component code runs
+    const ended = frame >= job.last || Date.now() >= job.until;
+    this.reply({
+      type: "checked",
+      jobId: job.jobId,
+      frame,
+      clipErrors: this.clipErrors(clipErrors),
+      ended,
+    });
+    // a clip stopped on this frame is one that stays disabled on the next
+    this.watchdogErrors.length = 0;
+    this.newSkips.clear();
+    if (ended) this.end();
   }
 
   private clipErrors(fromWorker: ClipError[]): ClipError[] {
