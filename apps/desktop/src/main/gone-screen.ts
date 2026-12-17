@@ -4,7 +4,9 @@
  * this says it first. Linux only.
  */
 import { existsSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { posix } from "node:path";
+
+const { join, resolve } = posix;
 
 /** What to tell the user when the screen that `env` names isn't there; undefined when it is, or when
     that can't be looked up. A hint only: the server still tries to start. */
