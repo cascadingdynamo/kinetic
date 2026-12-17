@@ -48,7 +48,8 @@ describe("kinetic mcp", () => {
     expect(await session("--dev")).toContain("report_friction");
     expect(recorded()).toEqual(["mcp-friction.jsonl"]);
     const log = readFileSync(join(place.profile, "mcp-friction.jsonl"), "utf8");
-    expect(log.trim().split("\n")).toHaveLength(2);
+    // each entry has a line break before it too
+    expect(log.split("\n").filter(Boolean)).toHaveLength(2);
     expect(log).not.toMatch(/nonsense|my project/);
     const printed = new Peer(electron, [DRIVER, "friction"], place.env());
     expect(await printed.end(), printed.stderr).toBe(0);
