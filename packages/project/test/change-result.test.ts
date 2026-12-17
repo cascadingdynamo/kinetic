@@ -246,6 +246,41 @@ describe("touchedScope", () => {
     });
   });
 
+  it("names the new last frame when the project got shorter than every frame touched (#507)", () => {
+    const before = exampleProject();
+    const clip = (id: string, from: number) => ({
+      id,
+      component: "Rect",
+      from,
+      duration: 50,
+      props: {},
+    });
+    const track = { id: "a", name: "a", kind: "visual", clips: [clip("a1", 0), clip("a2", 100)] };
+    const fit = {
+      ...before,
+      settings: { ...(before.settings as object), durationFrames: "fit" },
+      tracks: [track],
+    };
+    const calls = [{ type: "removeClip", payload: { clip: "a2" } }];
+    const r = applyBatch(fit, calls, ctx());
+    if ("problem" in r) throw new Error(r.problem);
+    expect(changeResult(fit, r.doc, calls, ctx()).verify).toEqual({
+      kind: "frames",
+      ranges: [{ from: 49, to: 49 }],
+    });
+  });
+
+  it("names no frame for a clip past the end of a project with a set length (#507)", () => {
+    const clip = { id: "late", component: "Rect", from: 400, duration: 30, props: {} };
+    const add = { type: "addClip", payload: { track: "main", clip } };
+    const edit = {
+      type: "setProp",
+      payload: { clip: "late", path: ["props", "fill"], value: "#00ff88" },
+    };
+    for (const calls of [[add], [add, edit]])
+      expect(resultOf(calls).verify).toEqual({ kind: "none" });
+  });
+
   it("an audio clip draws no frame: read", () => {
     const before = exampleProject();
     const after = structuredClone(before) as typeof before;

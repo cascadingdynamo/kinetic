@@ -14,7 +14,7 @@
  * - Prefs and muted checks: nothing.
  *
  * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the
- * project's length; in a project left with none they are frame 0, all it can show.
+ * project's length. When the project got shorter and none is left inside it, its new last frame.
  */
 import { projectLength } from "@kinetic/engine";
 import type { ProjectDoc } from "./operations/types.js";
@@ -184,8 +184,9 @@ export function touchedScope(
       else trackFrames(id);
     } else if (!SILENT.has(head)) read = true;
   }
-  // only cut at frame 0, a removed clip that began later would leave no range: nothing to look at
-  const empty = projectLength(after) === 0 && ranges.length > 0;
-  const shown = empty ? [{ from: 0, to: 0 }] : mergeRanges(ranges, lastFrame(after));
+  const shown = mergeRanges(ranges, lastFrame(after));
+  // all of them went with the end of the project: none would read as nothing to look at
+  if (shown.length === 0 && ranges.length > 0 && projectLength(after) < projectLength(before))
+    shown.push({ from: lastFrame(after), to: lastFrame(after) });
   return { project, read, ranges: shown };
 }
