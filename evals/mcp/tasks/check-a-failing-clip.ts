@@ -57,6 +57,17 @@ export function writeFailingClip(dir: string): void {
   writeFileSync(join(dir, "project.json"), JSON.stringify(failingClip(), null, 2));
 }
 
+/** That it is the values which are empty, and not something else: both words, in one sentence. */
+const EMPTY = new RegExp(
+  [
+    /\b(values?|data|array|list|numbers)\b((?!\.\s)[^;,])*(\b(empty|missing)\b|\blength\W+((is|of|becomes)\W+)?(0|zero)\b)/,
+    /\b(empty|no|without|zero|0|missing) (\w+ )?(values|data|array|list|numbers|bars)\b/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "i",
+);
+
 export default {
   project: writeFailingClip,
   request: [
@@ -71,10 +82,7 @@ export default {
     if (!/\bsales\b/i.test(clip) || /\bpanel\b/i.test(clip))
       faults.push("it doesn't name the clip Sales by Month alone");
     if (numbersIn(frame).join() !== "42") faults.push("it doesn't give frame 42");
-    if (
-      !/\bempty\b|\b(no|without|zero|missing) (\w+ )?(values|data|numbers|bars)\b/i.test(fault) ||
-      /(n't|\bnot|\bnever) (\w+ )?empty\b/i.test(fault)
-    )
+    if (!EMPTY.test(fault) || /(n't|\bnot|\bnever) (\w+ )?empty\b/i.test(fault))
       faults.push("it doesn't say that the values are empty");
     return [...faults, ...changed(result, failingClip())];
   },

@@ -251,14 +251,21 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
 it("what the eval task of learn asks for can be learned, and its check knows a wrong answer", async () => {
   const learn = listTools().find((t) => t.name === "learn") as Tool;
   const { check: called } = await loadEvalTask("learn-an-operation");
-  const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
-    .structuredContent as { example: { type: string; payload: object } };
-  const { payload } = example;
-  // the names an agent has to learn are the operation's own; the checks: mcp-evals.test.ts
-  expect(Object.keys(payload).sort()).toEqual(["check", "clip", "reason"]);
-  const said = { clip: "c1", check: "offscreen", reason: "It slides in" };
+  const learned = async (topic: string) =>
+    (await runTool(learn, { topic }, context())).structuredContent as {
+      body: string;
+      example: { type: string; payload: { modifier: object } };
+    };
+  const { body, example } = await learned("operation:addModifier");
+  // the way to the names it has to learn; the checks: mcp-evals.test.ts
+  expect(body).toContain("modifier:<name>");
+  const props = { x: 12, y: 18, blur: 30, opacity: 0.5 };
+  const shadow = (await learned("modifier:Shadow")).body;
+  for (const name of Object.keys(props)) expect(shadow).toContain(`| ${name} |`);
   const ok = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
-  const answer = JSON.stringify({ ...example, payload: said });
+  const payload = { clip: "c1", modifier: { type: "Shadow", props } };
+  const answer = JSON.stringify({ type: example.type, payload });
+  expect(Object.keys(example.payload)).toEqual(Object.keys(payload));
   expect(await called({ projectDir: ok, answer })).toEqual([]);
   expect(await called({ projectDir: ok, answer: "I don't know." })).not.toEqual([]);
 });

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shownFrames } from "../cycling.js";
-import { lastLine, numbersIn } from "../last-line.js";
+import { chosen, lastLine, numbersIn } from "../last-line.js";
 import type { EvalTask } from "../load-task.js";
 import { changed } from "../project-json.js";
 
@@ -9,7 +9,6 @@ import { changed } from "../project-json.js";
 const [FIRST, LAST] = [37, 39];
 
 function jump() {
-  const path = Array.from({ length: 60 }, (_, i) => (i >= FIRST && i <= LAST ? 30 : 40 + i * 9));
   const clip = { id: "ball", name: "Ball", component: "Ball", from: 0, duration: 60 };
   return {
     schemaVersion: 3,
@@ -20,26 +19,32 @@ function jump() {
         id: "main",
         name: "Main",
         kind: "visual",
-        clips: [{ ...clip, props: { path: path.join(" ") } }],
+        clips: [{ ...clip, props: {} }],
       },
     ],
   };
 }
 
-/** A ball that rolls to the right, but is far to the left for three frames: no key says so. */
+/** A ball that rolls to the right, but is far to the left for three frames. Only the picture says
+    so: where it is stands in the component's code, which no tool gives. */
 export function writeJump(dir: string): void {
   mkdirSync(join(dir, "components"), { recursive: true });
+  const path = Array.from({ length: 60 }, (_, i) => (i >= FIRST && i <= LAST ? 30 : 40 + i * 9));
   writeFileSync(
     join(dir, "components", "Ball.ts"),
-    `import { defineComponent, p } from "kinetic";
-export default defineComponent<{ path: string }>({
+    `import { defineComponent } from "kinetic";
+
+const PATH = ${JSON.stringify(path)};
+const COLOR = "#ffcc33";
+const RADIUS = 24;
+
+export default defineComponent({
   name: "Ball",
-  props: { path: p.text({ default: "" }) },
+  props: {},
   draw(ctx, props, time) {
-    const at = props.path.split(" ").map(Number);
-    ctx.fillStyle = "#ffcc33";
+    ctx.fillStyle = COLOR;
     ctx.beginPath();
-    ctx.arc(at[time.clipFrame] ?? 0, time.height / 2, 24, 0, Math.PI * 2);
+    ctx.arc(PATH[time.clipFrame] ?? 0, time.height / 2, RADIUS, 0, Math.PI * 2);
     ctx.fill();
   },
 });
@@ -52,7 +57,7 @@ export default {
   project: writeJump,
   request: [
     "The ball should roll evenly from left to right, but it flickers somewhere. Look at the video: which frames are wrong, first and last, and where is the ball in them? Change nothing.",
-    'End your answer with a line of its own: "Wrong frames: <first> to <last>, ball: <where it is>".',
+    'End your answer with a line of its own: "Wrong frames: <first> to <last>, ball: <left, middle or right>".',
   ].join(" "),
   check(result) {
     const said = lastLine(result.answer, /^\W*wrong frames\W(.*)\bball\W(.*)/i);
@@ -66,7 +71,8 @@ export default {
       faults.push("it leaves out the frame between them");
     // where it is, without where it isn't or should be
     const there = ball.replace(/(\b(not|never|instead|rather|should)\b|n't\b)[^,;.]*/gi, "");
-    if (!/\bleft\b/i.test(there) || /\bright\b/i.test(there))
+    // "left the screen" is no place
+    if (chosen(there, ["left", "middle", "right"]) !== "left" || /\bleft (the|its)\b/i.test(there))
       faults.push("it doesn't say that the ball is at the left");
     const seen = (result.calls ?? []).flatMap((c) =>
       c.tool === "look" && !c.refused ? shownFrames(c.answer) : [],

@@ -16,3 +16,11 @@ export const numbersIn = (text: string): number[] =>
       .replace(/(?<=\b\d)[.,\s](?=\d{3}\b)/g, "")
       .match(/\d+/g) ?? []
   ).map(Number);
+
+/** Which of `words` a part of that line gives where one of them was asked for: the first it has.
+    None when it only lists them. */
+export function chosen(part: string, words: readonly string[]): string | undefined {
+  const one = `\\b(${words.join("|")})\\b`;
+  if (new RegExp(`${one}\\W+((or|and)\\W+)?${one}`, "i").test(part)) return undefined;
+  return new RegExp(one, "i").exec(part)?.[1]?.toLowerCase();
+}
