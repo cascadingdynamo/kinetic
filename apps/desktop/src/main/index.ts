@@ -8,6 +8,7 @@
 import "./this-launch.js"; // before anything else: see there
 import { app } from "electron";
 import { runCli, usageFailure } from "./cli.js";
+import { hintGoneScreen } from "./gone-screen.js";
 import { testHooksEnabled } from "./launch-args.js";
 import "./render-host.js";
 import { startApp } from "./start.js";
@@ -23,6 +24,8 @@ if (launch.mode === "window") {
     app.exit(1);
   });
 } else {
+  // here, not in the command: without a screen Electron ends before it is ready
+  hintGoneScreen(args);
   let diagnostics: ReturnType<typeof startApp> | undefined;
   try {
     diagnostics = startApp();

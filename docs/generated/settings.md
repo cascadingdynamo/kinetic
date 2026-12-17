@@ -49,12 +49,13 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 |---|---|---|---|---|---|---|---|
 | Agent Edits | `kinetic.agents.editing` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
 | Agent Exports | `kinetic.agents.exporting` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
+| Files Outside the Project | `kinetic.agents.outsideFiles` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Ask First (`ask`) | live |  | blocked |
 
 ## Output (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
 |---|---|---|---|---|---|---|---|
-| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart |  | allowed |
+| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart |  | ask |
 | Run Size Limit | `kinetic.output.runSizeMb` | user | number, 1 MB–50 MB, step 1 MB | 2 MB | restart |  | allowed |
 | Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live |  | ask |
 | Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live |  | ask |

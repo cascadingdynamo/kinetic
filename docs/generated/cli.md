@@ -35,7 +35,7 @@ Tracks with a toggle on are listed after the problems as `note:` lines (a hidden
 ## inspect
 
 ```
-kinetic inspect <dir> [--json]
+kinetic inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]
 ```
 
 Summarize a project: settings, tracks, clips and every component's props.
@@ -44,15 +44,24 @@ Clips are listed with `from` and `to` in frames (`to` is exclusive) and in secon
 
 The first line, `Revision: <revision>` (JSON: `revision`), names this read of project.json: 16 hex digits of a hash of its bytes, then `-` and 15 hex digits of this read's own, so two reads of the same bytes differ; null when it could not be read. Give it whole as `--base`. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.
 
+`--clip` gives the values one clip is drawn with instead, frame by frame: every prop and transform value after keyframes and easing, worked out by the code that draws, so a script never needs that maths. Without `--frames` or a range it is every frame the clip is drawn at, at most 10,000 in one run. A frame outside the clip or past the video's end is refused (exit 1). A disabled clip or one on a hidden track has values too, and `not_on_screen` says why it isn't seen. **Motion written inside a component's code isn't in them**: they are what the code is given.
+
+JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
+| `--clip <id>` | no | The values of this clip: its id or exact name. |
+| `--frames <n,n,...>` | no | With --clip: at these frames. |
+| `--from <n>` | no | With --clip: the first frame of a range. |
+| `--to <n>` | no | With --clip: the range's last frame, included. |
+| `--every <n>` | no | With --clip: every n-th frame of the range. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | no errors |
-| 1 | the project has errors |
+| 1 | the project has errors, or the clip has no such values |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 
@@ -155,7 +164,7 @@ The file is written as `<out>.partial` and renamed when complete. As with render
 
 An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).
 
-An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).
+An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents, and a file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside): the stricter of the two decides. Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -192,7 +201,7 @@ The write is the one the app makes: project.json is read fresh, only the changed
 
 `--dry-run` works the change out as the write would (the same checks and refusals) and never changes project.json or takes a snapshot. In a request under way, the read you give it and its refusal are kept as a real write's are (in the request's record in `.kinetic`, under the write lock). The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.
 
-JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip's id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, or as read when nothing was written, in the form `inspect` gives, when you have seen all of it: the `--base` of a next write, also the text output's last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output's line before "Nothing was written.").
+JSON fields: first `written` (false when the batch changed nothing, and in a dry run), and with `--dry-run` also `dryRun` and `wouldWrite`. Then the change (with `--dry-run`, the one the write would make): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip's id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project", "why", "ranges" }` when every frame can change (`ranges`, the frames known to, only when there are any) or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, or as read when nothing was written, in the form `inspect` gives, when you have seen all of it: the `--base` of a next write, also the text output's last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output's line before "Nothing was written.").
 
 Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
 
@@ -234,7 +243,7 @@ A `project` setting is kept in project.json, so `set` and `reset` of one also fo
 
 It is safe while Kinetic is open: a change to a `user` or `machine` setting shows there at once, and neither ever writes over the other's values. A `project-local` one shows once the project is opened again. A setting that needs a restart says so (`restart`).
 
-JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal has the shape of [apply](#apply)'s, always with a `fix`: `refused` is `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.
+JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `before` (the value in use until then, and whether it was `stored`), `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal has the shape of [apply](#apply)'s, always with a `fix`: `refused` is `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.prefsUnusable`, `setting.projectUnusable`, `setting.storedUnusable` (the stored value can't be used: only the user replaces it), `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -262,7 +271,7 @@ Serve projects to an AI app, over MCP on standard input and output.
 
 An AI app (an MCP client) starts this; it opens no window and no network port. The folders given are the only projects its tools reach, after resolving links, and at least one is required. It runs beside the open app and beside other servers, and reads a project from disk for each call. It ends when the client closes its input, or on SIGTERM, SIGINT or SIGHUP: what is running is stopped, an edit that has started writing ends whole, and an export that is stopped leaves no file.
 
-`--config` prints the setup block for those folders and exits: JSON with `mcpServers`, as most clients take it, holding this install's own path, the folders in full and the variables the client has to set. A client passes on few variables by itself, so the block carries `KINETIC_USER_DATA` when it is set and, on Linux, what reaches the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `XDG_SESSION_TYPE`) and `XDG_CONFIG_HOME`, as they are now: print it again when the server stops starting after a new login. On Windows it starts a small go-between inside Kinetic (`ELECTRON_RUN_AS_NODE`), because Electron closes its own standard input there.
+`--config` prints the setup block for those folders and exits: JSON with `mcpServers`, as most clients take it, holding this install's own path, the folders in full and the variables the client has to set. A client passes on few variables by itself, so the block carries `KINETIC_USER_DATA` when it is set and, on Linux, what reaches the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `XDG_SESSION_TYPE`) and `XDG_CONFIG_HOME`, as they are now: print it again when the server stops starting after a new login (it says on standard error when it can't find the screen named). On Windows it starts a small go-between inside Kinetic (`ELECTRON_RUN_AS_NODE`), because Electron closes its own standard input there.
 
 The tools follow Settings > Agents, read again at each call. The client's name is shown in History as the agent's; it is a label and never a permission.
 

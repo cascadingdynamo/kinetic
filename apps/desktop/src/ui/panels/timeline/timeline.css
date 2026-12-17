@@ -1,6 +1,6 @@
 /* The Timeline panel (TimelinePanel.tsx; look picks T1 A, T2 A, T4 A): the ruler row over a
    header column and the lanes. Every place in the lanes is the scene's numbers (scene.ts) times
-   --k-geom-px; no state changes a size, and both rows keep the same scrollbar gutter so the
+   --k-geom-px; no state changes a size, and both rows keep the same room for a scrollbar so the
    ruler and the lanes are the same width. */
 .k-tl {
   display: flex;
@@ -14,8 +14,9 @@
   display: grid;
   flex: none;
   grid-template-columns: var(--k-tl-head-w) var(--k-line-w) minmax(0, 1fr);
-  overflow-y: hidden;
-  scrollbar-gutter: stable;
+  /* clip, not hidden: never a scroller (#478), so the lanes' gutter is padding here */
+  overflow: clip;
+  padding-right: var(--k-scrollbar);
   border-bottom: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel-2);
 }

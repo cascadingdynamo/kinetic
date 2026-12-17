@@ -3,6 +3,7 @@
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
 import "./no-dock.js";
+import type { ClipError } from "@kinetic/engine";
 import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -13,6 +14,7 @@ import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
 type Cmd =
   | { id: number; cmd: "render"; dir: string; frame: number }
   | { id: number; cmd: "render-stopped"; dir: string; frame: number; afterMs: number }
+  | { id: number; cmd: "check"; dir: string; first: number; last: number; abortAt?: number }
   | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
@@ -89,6 +91,24 @@ app.whenReady().then(async () => {
         } catch (e) {
           const { stopped } = e as { stopped?: string[] };
           return { ok: false, ms: Date.now() - started, error: errInfo(e), stopped };
+        }
+      }
+      case "check": {
+        const frames: [number, ClipError[]][] = [];
+        const ac = new AbortController();
+        try {
+          await host.checkFrames(
+            await loadProjectFolder(c.dir),
+            { first: c.first, last: c.last, until: Number.POSITIVE_INFINITY },
+            (frame, clipErrors) => {
+              frames.push([frame, clipErrors]);
+              if (frame === c.abortAt) ac.abort();
+            },
+            ac.signal,
+          );
+          return { ok: true, frames };
+        } catch (e) {
+          return { ok: false, frames, error: errInfo(e) };
         }
       }
       case "export": {

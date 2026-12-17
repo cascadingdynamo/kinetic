@@ -10,10 +10,11 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Diagnostics } from "../../src/diagnostics/index.js";
@@ -95,13 +96,16 @@ const run = (c: CliCommand, ...extra: string[]) =>
 
 describe("a command's access, enforced where it starts", () => {
   const gated = CLI_COMMANDS.filter((c) => c.access);
+  /** What makes it an agent's run. */
+  const asAgent = (c: CliCommand) =>
+    c.access?.some((a) => a.onlyWith === "as") ? ["--as", "Claude"] : [];
 
   it.each(gated)(
     "$name is refused while the user blocks it, before it does anything",
     async (c) => {
       store("blocked");
       const before = readdirSync(at.dir);
-      const as = c.access?.onlyWith ? [`--${c.access.onlyWith}`, "Claude"] : [];
+      const as = asAgent(c);
       expect(await run(c, ...as, "--json")).toBe(1);
       const message = expect.stringContaining("Settings > Agents");
       expect(JSON.parse(printed)).toEqual({
@@ -129,12 +133,12 @@ describe("a command's access, enforced where it starts", () => {
 
   it.each(gated)("$name goes on when the user allows it", async (c) => {
     store("allowed");
-    const as = c.access?.onlyWith ? [`--${c.access.onlyWith}`, "Claude"] : [];
+    const as = asAgent(c);
     await run(c, ...as, "--json");
     expect(printed).not.toContain("agentAccess");
   });
 
-  it.each(CLI_COMMANDS.filter((c) => !c.access || c.access.onlyWith))(
+  it.each(CLI_COMMANDS.filter((c) => !c.access || c.access.every((a) => a.onlyWith)))(
     "$name without an agent's access is never refused",
     async (c) => {
       store("blocked");
@@ -142,6 +146,68 @@ describe("a command's access, enforced where it starts", () => {
       expect(printed).not.toContain("agentAccess");
     },
   );
+});
+
+describe("a command with two rows: kinetic export", () => {
+  const EXPORTS = "kinetic.agents.exporting";
+  const OUTSIDE = "kinetic.agents.outsideFiles";
+  const levels = (values: Record<string, string>) =>
+    writeFileSync(join(at.dir, "settings.json"), JSON.stringify({ version: 2, values }));
+  /** The refusal's code, or "ran", for a video at `out`. */
+  const to = async (out: string, ...extra: string[]) => {
+    printed = "";
+    const project = join(at.dir, "project");
+    await runCli(["export", project, "--out", out, ...extra, "--json"], diag);
+    return JSON.parse(printed.trim().split("\n").at(-1) as string).refused?.code ?? "ran";
+  };
+  const as = ["--as", "Claude"];
+  const inside = () => join(at.dir, "project", "a.mp4");
+  beforeEach(() => mkdirSync(join(at.dir, "elsewhere")));
+
+  it("Files Outside the Project is asked for a video outside, however the path says it", async () => {
+    levels({});
+    const project = join(at.dir, "project");
+    // a junction: Windows lets everyone make one
+    symlinkSync(join(at.dir, "elsewhere"), join(project, "link"), "junction");
+    for (const out of [
+      join(at.dir, "a.mp4"),
+      `${project}/../a.mp4`,
+      relative(process.cwd(), join(at.dir, "a.mp4")),
+      join(project, "link", "a.mp4"),
+      // a folder whose name only begins like the project's
+      join(at.dir, "project-2", "a.mp4"),
+    ]) {
+      expect(await to(out, ...as), out).toBe("agentAccess.ask");
+      expect(printed).toContain("Files Outside the Project");
+      expect(printed).not.toContain("Agent Exports");
+      // the user's own
+      expect(await to(out), out).toBe("ran");
+    }
+  });
+
+  it("and not for one inside, also when the project is named by a link to it", async () => {
+    levels({ [OUTSIDE]: "blocked" });
+    const link = join(at.dir, "shortcut");
+    symlinkSync(join(at.dir, "project"), link, "junction");
+    for (const out of [inside(), join(link, "a.mp4"), join(at.dir, "project", "new", "a.mp4")])
+      expect(await to(out, ...as), out).toBe("ran");
+  });
+
+  it("needs both rows, and neither stands in for the other", async () => {
+    const out = join(at.dir, "a.mp4");
+    for (const [exporting, outside, code] of [
+      ["allowed", "allowed", "ran"],
+      ["blocked", "allowed", "agentAccess.blocked"],
+      ["allowed", "blocked", "agentAccess.blocked"],
+      ["ask", "blocked", "agentAccess.blocked"],
+      ["ask", "allowed", "agentAccess.ask"],
+    ] as const) {
+      levels({ [EXPORTS]: exporting, [OUTSIDE]: outside });
+      expect(await to(out, ...as), `${exporting}, ${outside}`).toBe(code);
+    }
+    levels({ [EXPORTS]: "blocked", [OUTSIDE]: "allowed" });
+    expect(await to(inside(), ...as)).toBe("agentAccess.blocked");
+  });
 });
 
 describe("kinetic settings, whose set and reset of a project setting write project.json", () => {
@@ -182,7 +248,7 @@ describe("kinetic settings, whose set and reset of a project setting write proje
     for (const args of [
       ["list"],
       ["get", PROJECT],
-      ["set", "kinetic.output.runsKept", "5"],
+      ["set", "kinetic.output.runSizeMb", "5"],
       ["set", "kinetic.preview.safeZones.lastSet", '"reels"'],
     ]) {
       expect(await settings(...args), args.join(" ")).toBe(0);

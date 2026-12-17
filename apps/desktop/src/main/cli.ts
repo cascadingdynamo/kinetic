@@ -28,7 +28,11 @@ import {
 } from "@kinetic/project";
 import { app } from "electron";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
-import { type AccessRefusal, agentAccess } from "../shared/agent-access.js";
+import {
+  type AccessRefusal,
+  type AgentAccessCategory,
+  agentAccess,
+} from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
@@ -53,10 +57,12 @@ import { runSettings } from "./cli-settings.js";
 import { KeptHost } from "./kept-host.js";
 import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
-import { resolveProjects, setupBlock } from "./mcp/projects.js";
+import { itemsOf, resolveItem } from "./mcp/items.js";
+import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
+import { framesWithValues, NOT_IN_VALUES, valuesAt } from "./mcp/values.js";
 import { whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
@@ -75,6 +81,10 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
 }
 const out = (text: string) => write(process.stdout, `${text}\n`);
 const err = (text: string) => write(process.stderr, `${text}\n`);
+
+/** Kinetic's settings, with the languages this build has, as the app reads them. */
+const settingsHere = async () =>
+  coreSettings(await listLocales(localesDirFor(dirname(fileURLToPath(import.meta.url)), {})));
 
 /** The project as far as it can be read without its components (for settings and clip lists). */
 function structure(p: LoadedProject): Project | null {
@@ -158,8 +168,10 @@ async function writePicture(loaded: LoadedProject, outFile: string, png: Uint8Ar
 /** Where a refusal that isn't one call's fault is. */
 const NO_CALL = { index: null, type: null, at: "" };
 
-/** What `contact-sheet` calls the names in the texts of the `look` tool. */
+/** What the command line calls the names in the texts of the `look` and `find` tools. */
 const SHEET_NAMES: Record<string, string> = {
+  item: "--clip",
+  values_at_frames: "--frames",
   frames: "--frames",
   from_frame: "--from",
   to_frame: "--to",
@@ -170,16 +182,39 @@ const SHEET_NAMES: Record<string, string> = {
   clip_errors: "the clips that failed",
   check: "kinetic validate",
 };
-/** A text of the `look` tool as `contact-sheet` says it. */
+/** A text of a tool as the command line says it. */
 const sheetText = (text: string) =>
   text.replace(/`(\w+)`/g, (whole, name: string) => SHEET_NAMES[name] ?? whole);
 
+/** A tool's refusal as the command line says it. */
+const sheetRefusal = (refusal: Refusal & { fix?: string }) => ({
+  ...refusal,
+  message: zoneText(sheetText(refusal.message)),
+  ...(refusal.field ? { field: SHEET_NAMES[refusal.field] ?? refusal.field } : {}),
+  ...(refusal.fix ? { fix: sheetText(refusal.fix) } : {}),
+});
+
+/** An option's whole numbers: one, or `count` of them (0: any number) with commas between. */
+function wholeNumbers(o: Options, name: string, count: number): number[] | undefined {
+  const given = o[name];
+  if (given === undefined) return undefined;
+  const all = String(given).split(",");
+  if (all.some((n) => !/^\d{1,15}$/.test(n)) || (count > 0 && all.length !== count))
+    throw new UsageError(
+      `--${name} must be ${count === 1 ? "a whole number" : `${count > 0 ? `${count} ` : ""}whole numbers with commas between them`}`,
+    );
+  return all.map(Number);
+}
+
+/** The most frames `inspect --clip` gives at once: all of them are in memory. */
+const MAX_VALUE_FRAMES = 10_000;
+
 /** The one JSON shape of a refused command, whoever refuses it. */
-const refusedLine = (refusal: Refusal): string =>
+const refusedLine = (refusal: Refusal, problems: Problem[] = []): string =>
   JSON.stringify({
     type: "error",
     ok: false,
-    problems: [],
+    problems,
     clipErrors: [],
     refused: { ...NO_CALL, ...refusal },
     error: refusal.message,
@@ -187,10 +222,18 @@ const refusedLine = (refusal: Refusal): string =>
 
 /** Why the user's settings don't let an agent run `command` with these options, or null when they
     do, or when no agent runs it. */
-async function accessRefusal(command: string, o: Options): Promise<AccessRefusal | null> {
-  const access = findCommand(command)?.access;
-  if (!access || (access.onlyWith && o[access.onlyWith] === undefined)) return null;
-  const answer = agentAccess(access.category, await storedUserSettings(app.getPath("userData")));
+async function accessRefusal(
+  command: string,
+  pos: Record<string, string>,
+  o: Options,
+): Promise<AccessRefusal | null> {
+  const outside = (dir: string, file: string) => isOutside(userPath(dir), userPath(file));
+  const categories: AgentAccessCategory[] = [];
+  for (const { category, onlyWith, when } of findCommand(command)?.access ?? [])
+    if ((!onlyWith || o[onlyWith] !== undefined) && (!when || (await when(pos, o, outside))))
+      categories.push(category);
+  if (categories.length === 0) return null;
+  const answer = agentAccess(categories, await storedUserSettings(app.getPath("userData")));
   return answer.access === "allowed" ? null : answer.refusal;
 }
 
@@ -254,8 +297,83 @@ class Cli {
     return code;
   }
 
+  /** What a clip is drawn with at frames (`inspect --clip`). */
+  private async clipValues(dir: string, o: Options): Promise<number> {
+    const listed = wholeNumbers(o, "frames", 0);
+    const [from, to, every] = ["from", "to", "every"].map((n) => wholeNumbers(o, n, 1)?.[0]);
+    if (listed && [from, to, every].some((n) => n !== undefined))
+      throw new UsageError("give --frames or a range (--from, --to, --every), not both");
+    if (every === 0) throw new UsageError("--every must be at least 1");
+    if (from !== undefined && to !== undefined && from > to)
+      throw new UsageError(`--from (${from}) must not be after --to (${to})`);
+    const { loaded, problems, components } = await this.inspectProject(dir);
+    const project = structure(loaded);
+    if (!project) return this.blocked(problems, o);
+
+    const refuse = async (refusal: Refusal & { fix?: string }) => {
+      const { message, accepted, fix } = refusal;
+      const near = (Array.isArray(accepted) ? accepted : []) as { id: string; where: string }[];
+      const lines = [`error: ${message}`, ...near.map((n) => `  ${n.id}  (${n.where})`), fix];
+      // why no components loaded: a refusal alone can't say
+      const why = Object.keys(components).length === 0 ? problems : [];
+      if (o.json) await out(refusedLine(refusal, why));
+      else {
+        await err(plain(lines.filter(Boolean).join("\n")));
+        await report(why);
+      }
+      return EXIT.problems;
+    };
+    const atMost = (count: number) => {
+      if (count > MAX_VALUE_FRAMES)
+        throw new UsageError(
+          `that is ${count} frames, and at most ${MAX_VALUE_FRAMES} fit: give fewer, or a range with --every`,
+        );
+    };
+    const clips = itemsOf(project).filter((i) => i.kind === "clip");
+    const clip = resolveItem(clips, String(o.clip), "--clip");
+    if (isRefusal(clip))
+      return refuse(
+        clip.code === "item.notFound"
+          ? {
+              ...clip,
+              message: `No clip has the id or exact name ${JSON.stringify(o.clip)}. Use one that inspect lists.`,
+              fix: "`kinetic inspect <dir>` without --clip lists every clip.",
+            }
+          : clip,
+      );
+    const range = framesWithValues(project, clip);
+    if ("code" in range) return refuse(sheetRefusal(range));
+    const [first, last, step] = [from ?? range.first, to ?? range.last, every ?? 1];
+    const chosen = listed && [...new Set(listed)];
+    atMost(chosen?.length ?? 0);
+    // the ends first: a step may skip one that is outside
+    const ends = valuesAt(project, components, clip, chosen ?? [first, last]);
+    if (isRefusal(ends)) return refuse(sheetRefusal(ends));
+    const count = chosen ? 0 : Math.floor((last - first) / step) + 1;
+    atMost(count);
+    const stepped = Array.from({ length: count }, (_, i) => first + i * step);
+    const values = chosen ? ends : valuesAt(project, components, clip, stepped);
+    if (isRefusal(values)) return refuse(sheetRefusal(values));
+    const code = exitFor(problems);
+    if (o.json) {
+      const told = { clip: clip.short, frames: values, note: NOT_IN_VALUES };
+      await out(JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors: [], ...told }));
+      return code;
+    }
+    const why = clip.short.not_on_screen as string[] | undefined;
+    if (why) await out(`note: it isn't on screen: ${why.join(", ")}`);
+    for (const { at_frame, ...rest } of values)
+      await out(plain(`frame ${at_frame}: ${JSON.stringify(rest)}`));
+    await out(`note: ${NOT_IN_VALUES}`);
+    await report(problems);
+    return code;
+  }
+
   async inspect(pos: Record<string, string>, o: Options): Promise<number> {
     const dir = pos.dir as string;
+    if (o.clip !== undefined) return this.clipValues(dir, o);
+    const alone = ["frames", "from", "to", "every"].find((n) => o[n] !== undefined);
+    if (alone) throw new UsageError(`--${alone} needs --clip`);
     const readAt = Date.now();
     const { loaded, problems, components } = await this.inspectProject(dir);
     const project = structure(loaded);
@@ -390,17 +508,7 @@ class Cli {
   }
 
   async contactSheet(pos: Record<string, string>, o: Options): Promise<number> {
-    /** An option's whole numbers: one, or `count` of them (0: any number) with commas between. */
-    const numbers = (name: string, count: number) => {
-      const given = o[name];
-      if (given === undefined) return undefined;
-      const all = String(given).split(",");
-      if (all.some((n) => !/^\d{1,15}$/.test(n)) || (count > 0 && all.length !== count))
-        throw new UsageError(
-          `--${name} must be ${count === 1 ? "a whole number" : `${count > 0 ? `${count} ` : ""}whole numbers with commas between them`}`,
-        );
-      return all.map(Number);
-    };
+    const numbers = (name: string, count: number) => wholeNumbers(o, name, count);
     const [x, y, width, height] = numbers("crop", 4) ?? [];
     const given = lookInput.safeParse({
       frames: numbers("frames", 0),
@@ -428,13 +536,7 @@ class Cli {
       signal: new AbortController().signal,
     });
     if (isRefusal(seen)) {
-      const { message, field, fix } = seen;
-      const refusal = {
-        ...seen,
-        message: zoneText(sheetText(message)),
-        ...(field ? { field: SHEET_NAMES[field] ?? field } : {}),
-        ...(fix ? { fix: sheetText(fix) } : {}),
-      };
+      const refusal = sheetRefusal(seen);
       await (o.json
         ? out(refusedLine(refusal))
         : err(`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
@@ -642,11 +744,12 @@ class Cli {
         JSON.stringify({
           ok: true,
           ...base,
+          // before what reads as done
+          written: r.written,
+          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // the shared ChangeResult: applied, changed, created, verify, warnings
           ...r.result,
           ...(read.label ? { label: read.label } : {}),
-          written: r.written,
-          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
           // the --base of a next write that builds on this one; null when it can't be one
@@ -660,11 +763,9 @@ class Cli {
   async settings(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
       throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
-    // the languages this build has, as the app reads them
-    const locales = await listLocales(localesDirFor(dirname(fileURLToPath(import.meta.url)), {}));
     const r = await runSettings(pos, {
       userDataDir: app.getPath("userData"),
-      settings: coreSettings(locales),
+      settings: await settingsHere(),
       ...(typeof o.project === "string" ? { projectDir: userPath(o.project) } : {}),
       ...(typeof o.as === "string" ? { agent: o.as } : {}),
     });
@@ -715,6 +816,7 @@ class Cli {
     const end = await serveMcp({
       projects,
       userDataDir: app.getPath("userData"),
+      settings: await settingsHere(),
       diagnostics: this.diag,
       renderHost: () => this.renderHost(),
       stopSignals: STOP_SIGNALS,
@@ -806,7 +908,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
   diag.log("info", "cli command", { command: parsed.command });
   try {
     // the one place access is enforced: a command only declares it (cli-commands.ts)
-    const refusal = await accessRefusal(parsed.command, o);
+    const refusal = await accessRefusal(parsed.command, pos, o);
     if (refusal) {
       if (json) await out(refusedLine(refusal));
       else await err(formatRefusal({ ...refusal, ...NO_CALL }, 0));

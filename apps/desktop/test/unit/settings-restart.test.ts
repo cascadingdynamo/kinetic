@@ -334,7 +334,7 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
     expect(toasts).toEqual([]);
     say?.();
     expect(toasts.map((a) => a.slice(0, 2))).toContainEqual([
-      "Couldn't save before restarting, so Kinetic is still running",
+      "Couldn't finish saving, so Kinetic didn't restart",
       "warn",
     ]);
   });

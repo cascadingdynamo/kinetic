@@ -38,6 +38,8 @@ const all = (change: Partial<Record<keyof Tool, unknown>>) =>
 const problems = (change: Partial<Record<keyof Tool, unknown>>) =>
   all(change)
     .replace(/^.*example is not an input.*\n?/m, "")
+    // beside the real one, which is registered
+    .replace(/^.*its name is the same as "set_setting".*\n?/m, "")
     .trimEnd();
 const input = (shape: z.ZodRawShape) => problems({ input: z.strictObject(shape) });
 const output = (shape: z.ZodRawShape) => problems({ output: z.strictObject(shape) });
@@ -230,6 +232,22 @@ describe("guard 2: the input", () => {
       problems({ ...edit, input: z.strictObject({ ...loose, calls }) }),
       "a payload elsewhere",
     ).toContain('"payload');
+  });
+});
+
+describe("a second category", () => {
+  const also = { category: "outsideFiles", when: async () => true };
+  const EXPORTS = { ...WRITES, access: "exporting" };
+  it("comes only after a first one that has a power, and is another", () => {
+    expect(problems({ ...EXPORTS, also })).toBe("");
+    expect(problems({ ...WRITES, access: "outsideFiles" })).toContain(
+      '"outsideFiles" is not one of',
+    );
+    expect(problems({ also })).toContain("also");
+    const reads = { name: "set_setting", access: () => null };
+    expect(problems({ ...WRITES, ...reads, also })).toContain("also");
+    expect(problems({ ...EXPORTS, also: { ...also, category: "exporting" } })).toContain("also");
+    expect(problems({ ...EXPORTS, also: { ...also, category: "publishing" } })).toContain("also");
   });
 });
 

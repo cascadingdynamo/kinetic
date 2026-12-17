@@ -67,6 +67,7 @@ import {
   smokeExit,
   smokeKeysFromEnv,
 } from "./smoke.js";
+import { SNAPSHOT_STEPS } from "./snapshots.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
@@ -284,14 +285,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           },
           exit: (code) => app.exit(code),
         };
-  let writesDone: () => Promise<void> = async () => {};
+  let writesDone: (phase: "prepare" | "settle") => Promise<void> = async () => {};
   /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
   let quitEnding = false;
   // the one ending (`endRun`, strict) between the prepare and the relaunch: nothing else saves
   const restart = createRestart({
     prepare: async () => {
       // the project writes asked for land first; the open project becomes the last project
-      await writesDone();
+      await writesDone("prepare");
       await settings.state.update({ lastProject: reopen });
       diagnostics.log("info", "Restarting", { by: plan().by });
     },
@@ -299,7 +300,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // an edit that arrived during the ending lands before the exit (project.json is written by
     // it); a launch that came meanwhile turns the restart back (#147): the app runs on
     settle: async () => {
-      await writesDone();
+      await writesDone("settle");
       if (later.turnedBack()) throw new TurnedBackError();
     },
     relaunch: () => {
@@ -315,8 +316,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // New Project creates under way: the ending waits for them briefly, then removes their build
   // folders (templates/creates-in-flight.ts)
   const creates = new CreatesInFlight();
+  /** What the slow-disk mode adds to a snapshot (nothing on a real disk): a close and a restart
+      wait for one under way. */
+  const snapshotMs = SNAPSHOT_STEPS * slowMs;
   handlers = registerBridgeHandlers({
     creates,
+    snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
     settings,
     settingsAtStart,
     restart: async (open) => {
@@ -530,10 +535,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       waits: [
         () => settings.whenWritten(),
         whenPrefsWritten,
+        bridge.finishSnapshots,
         () => endingWork.writes(lateAfterMs ?? boundMs),
       ],
       log: endingLog,
-      boundMs,
+      boundMs: strict ? boundMs + snapshotMs : boundMs,
       ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
       strict,
       // what is under way, and the slow steps that came before it (the ending's timeline)

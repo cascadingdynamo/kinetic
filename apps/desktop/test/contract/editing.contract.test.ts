@@ -736,6 +736,7 @@ describe("api.project.get", () => {
       asset: null,
       props: {
         text: "Hello",
+        font: "heading",
         size: {
           keyframes: [
             { id: "k_in", frame: 0, value: 48, easing: "easeOutCubic" },

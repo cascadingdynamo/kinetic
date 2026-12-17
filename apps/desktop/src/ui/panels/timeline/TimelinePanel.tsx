@@ -13,16 +13,17 @@
  * - The ruler is the kit Scrubber through the time area's window (the Viewport's view on x), so
  *   its ticks are the lanes' frames; the playhead is the same one the Preview's scrub bar moves.
  * - The time area pans and zooms with the kit Viewport on x (Ctrl+wheel or a pinch zooms around
- *   the pointer, Shift+wheel or a sideways scroll pans, the middle button drags); the page scrolls
- *   the tracks up and down. Only what shows is drawn (`scene.ts`).
+ *   the pointer, Shift+wheel or a sideways scroll pans, the middle button drags; a wheel over
+ *   the ruler does the same); the page scrolls the tracks up and down. Only what shows is drawn
+ *   (`scene.ts`).
  * - A click selects what is under the pointer (`hitTest`, then `selectionAfterClick`: Shift adds,
  *   Ctrl toggles; an empty lane picks its track, below the lanes clears). The keyboard selects a
  *   focused clip with Enter or Space. A clip of a group selects its group; a second click (or
  *   Enter) on it, its group then being the whole selection, selects it alone. With more than one clip selected, the corner shows a count.
  *
  * Nothing moves when the selection, the playhead or a badge changes: the corner's badge slot, the
- * header's slots and the ruler's row keep their room, and both scrolling parts keep a stable
- * scrollbar gutter so the ruler and the lanes stay the same width.
+ * header's slots and the ruler's row keep their room. Only the lanes' part scrolls, with a stable
+ * scrollbar gutter; the ruler's row never does, and pads that much so both stay the same width.
  */
 import "../panel.css";
 import "./timeline.css";
@@ -201,6 +202,14 @@ function TimelineBody() {
     setRefit((n) => n + 1);
     fit();
   }, [fit]);
+  // a swipe or a wheel over the ruler moves the lanes, as over them
+  const ruler = useRef<HTMLDivElement>(null);
+  const { onWheel } = vp;
+  useLayoutEffect(() => {
+    const el = ruler.current;
+    el?.addEventListener("wheel", onWheel, { passive: false });
+    return () => el?.removeEventListener("wheel", onWheel);
+  }, [onWheel]);
   // The part of the lanes the page shows (their width is the Viewport's box).
   const body = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState({ h: 0, top: 0 });
@@ -464,7 +473,9 @@ function TimelineBody() {
           </BadgeSlot>
         </div>
         <span className="k-tl-divider" aria-hidden="true" />
-        <Ruler frames={frames} fps={fps} scale={vp.scale} offset={vp.offset.x} />
+        <div ref={ruler}>
+          <Ruler frames={frames} fps={fps} scale={vp.scale} offset={vp.offset.x} />
+        </div>
       </div>
       <Announce>{announcement ?? ""}</Announce>
       {menu && (

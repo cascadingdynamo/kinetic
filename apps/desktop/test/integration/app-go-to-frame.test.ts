@@ -21,7 +21,7 @@ import { hitAreas } from "./hit-areas.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 

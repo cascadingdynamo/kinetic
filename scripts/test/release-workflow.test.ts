@@ -525,6 +525,9 @@ describe("release workflow", () => {
     expect(ps1).toContain("KINETIC_SMOKE");
     expect(ps1).toContain("settingsWindow");
     expect(ps1).toContain("/S");
+    // the MCP server, as installed and from a folder with a difficult name; a failure ends the script
+    expect(ps1).toContain("foreach ($program in @($exe, (Join-Path $odd 'Kinetic.exe')))");
+    expect(ps1).toMatch(/smoke-mcp\.mjs[^\n]*\r?\n\s*if \(\$LASTEXITCODE -ne 0\) \{ Fail /);
     // the launch's handle is taken at once, so its exit code is still there after WaitForExit
     // (review-t7 I1 point 4): .NET reads it through the handle the process object holds
     expect(ps1).toMatch(/\$p = Start-Process [^\n]*-PassThru\r?\n\$null = \$p\.Handle[^\n]*\r?\n/);

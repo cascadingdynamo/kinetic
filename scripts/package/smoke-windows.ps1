@@ -1,5 +1,5 @@
 # Smoke-tests the Windows installer, as scripts/package/smoke.sh does the Linux packages (its
-# step 1). The release workflow runs it on windows-latest before it publishes the draft.
+# steps 1 and 3). The release workflow runs it on windows-latest before it publishes the draft.
 #
 # Usage: scripts/package/smoke-windows.ps1 -Dir <folder with one *-windows-x64-setup.exe>
 #
@@ -10,6 +10,10 @@
 #    "userData":<this run's profile>,"settingsWindow":"opened"}: the app started, kept Chromium's
 #    sandbox, opened Settings in its own window and saw it drawn (#120). Exit 0 alone proves
 #    nothing: a second instance also exits 0, silently.
+# 3. Starts `kinetic mcp` as an AI app does, from the setup block `--config` prints, and reads and
+#    changes a project through it (smoke-mcp.mjs): once as installed, and once from a copy in a
+#    folder with spaces and letters beyond ASCII. Only this shows that the go-between works where it
+#    was packed: it needs Electron's Node mode (the RunAsNode fuse) and its own place in app.asar.
 # A launch that outlives 120 s is ended and fails. A failure prints the launch's stdout and
 # stderr and the end of every session log and crash report in the profile.
 param([Parameter(Mandatory = $true)][string]$Dir)
@@ -28,7 +32,7 @@ function Show-Output {
       Get-Content $f -Tail 20 | Write-Host
     }
   }
-  foreach ($f in Get-ChildItem -Path $profileDir -Recurse -File -ErrorAction SilentlyContinue |
+  foreach ($f in Get-ChildItem -Path (Join-Path $work 'profile') -Recurse -File -ErrorAction SilentlyContinue |
       Where-Object { $_.FullName -match '\\diagnostics\\(logs|crashes)\\' }) {
     Write-Host "--- last lines of $($f.FullName.Substring($work.Length + 1))"
     Get-Content $f.FullName -Tail 40 | Write-Host
@@ -80,5 +84,19 @@ if ($code -ne 0) { Fail "the app reported ok but exited $code" }
 $settings = if ($null -ne $s.settingsWindow) { [string]$s.settingsWindow } else { 'not reported' }
 if ($settings -ne 'opened') { Fail "Settings' window did not open: $settings" }
 Write-Host 'settings window: opened'
-Write-Host 'smoke ok (Windows installer): sandbox true, Settings opened'
+
+# 3. The MCP server, as an AI app starts it.
+$parent = New-Item -ItemType Directory -Path (Join-Path $work 'Prögrams 日本')
+$odd = Join-Path $parent.FullName 'Kinetic app'
+Copy-Item -Recurse (Split-Path $exe) $odd
+$n = 0
+foreach ($program in @($exe, (Join-Path $odd 'Kinetic.exe'))) {
+  $n++
+  $env:KINETIC_USER_DATA = Join-Path $work "profile\mcp $n"
+  node (Join-Path $PSScriptRoot 'smoke-mcp.mjs') (Join-Path $work "mcp $n") $program
+  if ($LASTEXITCODE -ne 0) { Fail "the mcp check exited $LASTEXITCODE for $program" }
+}
+Remove-Item Env:KINETIC_USER_DATA
+
+Write-Host 'smoke ok (Windows installer): sandbox true, Settings opened, mcp server used'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

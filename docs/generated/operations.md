@@ -44,6 +44,11 @@ Every example and refusal below runs on this project (a check proves each exampl
       "id": "inter",
       "type": "font",
       "path": "fonts/Inter-Bold.ttf"
+    },
+    {
+      "id": "heading",
+      "type": "font",
+      "path": "fonts/Heading.ttf"
     }
   ],
   "tracks": [
@@ -76,6 +81,7 @@ Every example and refusal below runs on this project (a check proves each exampl
           "duration": 90,
           "props": {
             "text": "Hello",
+            "font": "heading",
             "size": {
               "keyframes": [
                 {
@@ -564,7 +570,7 @@ Puts the tracks in a new layer order (the first is drawn at the bottom). Undo pu
 
 When to use it: To change which track draws on top of which. To move one clip to another track use moveClip.
 
-To check the result (verify `project`): Layer order can change any frame where clips overlap: render across the project.
+To check the result (verify `frames`): Render the frames where clips of the tracks that changed places overlap: no other can look different.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -748,7 +754,7 @@ Example:
 Refused, for example, when:
 
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
-- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter.`
+- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter, heading.`
 
 ## updateSettings
 

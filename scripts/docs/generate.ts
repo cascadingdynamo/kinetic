@@ -4,6 +4,7 @@ import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import {
   drawTimeLines,
+  KINETIC_TOPICS,
   propLines,
   videoFormatLines,
 } from "../../apps/desktop/src/main/mcp/topics.ts";
@@ -64,6 +65,26 @@ generators.push({
       parts.push(`## ${def.type}\n`, `${def.summary}\n`, ...propLines(def.props));
     }
     return parts.join("\n");
+  },
+});
+
+// The guides agents read with `learn`, for people to read too (#463).
+generators.push({
+  out: "docs/generated/guides.md",
+  async generate() {
+    const names = ["components", "transform", "fonts", "limits"];
+    return [
+      "Guides that agents read with `learn`, from `apps/desktop/src/main/mcp/topics.ts`. They are written for someone who uses Kinetic and doesn't have its source.\n",
+      ...KINETIC_TOPICS.filter((t) => names.some((n) => t.topic === `guide:${n}`)).flatMap((t) => [
+        `# ${t.topic}\n`,
+        `${t.summary}\n`,
+        // paths in a reader's own project, which the docs check would look for here
+        `${t.body().trimEnd()}\n`.replace(
+          /^( *)(?=.*`[\w.-]*(?:\/[\w.-]+)*(?:\/|\.json)[\w.-]*`)/gm,
+          "$1<!-- docs-check: ignore-next-line -->\n$1",
+        ),
+      ]),
+    ].join("\n");
   },
 });
 

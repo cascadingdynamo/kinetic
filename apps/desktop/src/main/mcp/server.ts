@@ -5,7 +5,11 @@
 import { Socket } from "node:net";
 import { type Readable, Writable } from "node:stream";
 import {
+  type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
+  type ClientCapabilities,
+  inputRequired,
   McpServer,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
@@ -13,14 +17,17 @@ import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/s
 import { z } from "zod";
 import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
+import type { AnySettingDef } from "../../shared/settings/types.js";
 import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
+import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
-import { powersOf } from "./powers.js";
-import { agentOfClient, resolveProject } from "./projects.js";
+import { powersOf, settingsReader } from "./powers.js";
+import { agentOfClient, resolveProject, wayOut } from "./projects.js";
 import { listTools } from "./registry.js";
-import { type CallContext, runTool } from "./run-tool.js";
+import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
+import { SET_SETTING } from "./tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -38,6 +45,29 @@ const INSTRUCTIONS = [
 /** How long calls that are stopped may take to end before the process ends without them. A write
     that has started is one atomic rename, so even then project.json is never half written. */
 const END_MS = 10_000;
+
+/** The form's name in an answer. */
+const FORM = "approval";
+
+/** Whether a client shows forms: one that only says `elicitation: {}` does, from before there was
+    another kind. The SDK holds it to the same. */
+const showsForms = (c: ClientCapabilities | undefined): boolean =>
+  // unchecked: an older client's request may say anything here
+  c?.elicitation != null && (c.elicitation.form !== undefined || c.elicitation.url === undefined);
+
+/** The answer as the SDK takes it. A form goes out with it, also to older clients, which the SDK
+    asks in their own way; the tool is then called again with the answer. */
+function sent({ asks, ...answer }: ToolAnswer): CallToolResult | ReturnType<typeof inputRequired> {
+  if (!asks) return answer;
+  const choice = { type: "string" as const, title: "Your answer", enum: [ALLOW_ONCE, DONT_ALLOW] };
+  const requestedSchema = {
+    type: "object" as const,
+    properties: { choice },
+    required: ["choice"],
+  };
+  const form = inputRequired.elicit({ message: asks.question.text, requestedSchema });
+  return inputRequired({ inputRequests: { [FORM]: form }, requestState: asks.state });
+}
 
 /** A schema the SDK publishes but doesn't check with: `runTool` checks, and refuses in Kinetic's
     own words. */
@@ -78,6 +108,8 @@ export interface ServeOptions {
   projects: readonly string[];
   /** Where the user's settings are. */
   userDataDir: string;
+  /** Kinetic's settings as this build declares them (`coreSettings`). */
+  settings: readonly AnySettingDef[];
   diagnostics: Diagnostics;
   renderHost(): Promise<RenderHost>;
   stopSignals: readonly NodeJS.Signals[];
@@ -93,9 +125,11 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const log = (level: "info" | "warn") => (message: unknown) =>
     diagnostics.log(level, "mcp", { message: String(message) });
 
+  const approvals = new Approvals();
   const seen = new SeenProjects(projects.length > 1);
   const edits = new EditQueue();
-  const powers = powersOf(projects, o.renderHost, seen);
+  const powers = powersOf(projects, o.renderHost, seen, o);
+  const settings = settingsReader(o);
 
   const create = () => {
     const tools = listTools();
@@ -126,33 +160,53 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           },
         },
         (input: unknown, ctx) => {
-          // first of all, so that edits keep the order they came in
-          const turn = tool.access === "editing" ? edits.enter() : undefined;
-          const { envelope } = ctx.mcpReq;
+          const { envelope, inputResponses } = ctx.mcpReq;
           // the SDK aborts a call by its id: it loses one whose id a later request took
           const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
           // newer clients say who they are with each request, older ones once at the start
-          const sent = envelope as Record<string, { name?: unknown } | undefined> | undefined;
-          const client = sent?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+          const own = envelope as Record<string, { name?: unknown } | undefined> | undefined;
+          const client = own?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+          const can = own
+            ? own[CLIENT_CAPABILITIES_META_KEY]
+            : server.server.getClientCapabilities();
+          // checked in approval.ts: the SDK's own check answers with an error no agent can act on
+          const state = ctx.mcpReq.requestState<string>();
+          const answered = state !== undefined || inputResponses !== undefined;
+          const reply = { state, answer: inputResponses?.[FORM] };
           const agent = agentOfClient(client?.name);
-          const context: CallContext = {
+          const { progressToken } = ctx.mcpReq._meta ?? {};
+          let told = 0;
+          const progress = (done: number, total: number) => {
+            const percent = Math.floor((done / total) * 100);
+            if (percent <= told) return;
+            told = percent;
+            const params = { progressToken, progress: percent, total: 100 };
+            void ctx.mcpReq.notify({ method: "notifications/progress", params }).catch(() => {});
+          };
+          const context: Omit<CallContext, "powers"> = {
             project: (given) => resolveProject(projects, given),
+            isOutside: async (dir, file) => (await wayOut(dir, file)) !== null,
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
+            settings,
             agent,
             signal,
+            ...(progressToken === undefined ? {} : { progress }),
             renderer: async () => {
               const host = await o.renderHost();
               return {
                 inspect: (...given) => host.inspect(...given),
                 renderFrame: (...given) => host.renderFrame(...given),
+                checkFrames: (...given) => host.checkFrames(...given),
                 strip: (...given) => host.strip(...given),
                 componentTable: (dir) => host.componentTable(dir),
               };
             },
-            gate: async (category) =>
-              agentAccess(category, await storedUserSettings(o.userDataDir)),
-            powers: (asked) => powers(agent, asked, turn),
+            gate: async (categories) =>
+              agentAccess(categories, await storedUserSettings(o.userDataDir)),
+            form: showsForms(can as ClientCapabilities | undefined)
+              ? { approvals, ...(answered ? { reply } : {}) }
+              : undefined,
             report: (e) => {
               const error = e instanceof Error ? e : new Error(String(e));
               void diagnostics
@@ -166,12 +220,21 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 .catch(() => {});
             },
           };
-          const call = runTool(tool, input, context);
-          running.add(call);
-          return call.finally(() => {
-            turn?.end();
-            running.delete(call);
+          // nothing is awaited before this, so edits keep the order they came in; and nothing may
+          // come between it and the call, as a place that isn't given back holds up every later edit
+          const edit = tool.access === "editing" || tool.name === SET_SETTING;
+          const turn = edit ? edits.enter() : undefined;
+          const call = runTool(tool, input, {
+            ...context,
+            powers: (asked) => powers(agent, asked, turn),
           });
+          running.add(call);
+          return call
+            .finally(() => {
+              turn?.end();
+              running.delete(call);
+            })
+            .then(sent);
         },
       );
     return server;

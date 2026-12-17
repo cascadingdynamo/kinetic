@@ -35,10 +35,13 @@ const NO_VALUE = {
   unreadable: "(its file can't be read)",
 } as const;
 
+const shown = (v: { value?: unknown; stored?: boolean }) =>
+  `${JSON.stringify(v.value)}${v.stored ? "" : " (default)"}`;
+
 function line(s: SettingEntry): string {
   const value = s.noValue
     ? NO_VALUE[s.noValue]
-    : `${JSON.stringify(s.value)}${s.stored ? "" : " (default)"}${s.bad ? " (the stored value can't be used)" : ""}`;
+    : `${shown(s)}${s.bad ? " (the stored value can't be used)" : ""}`;
   return `${s.id} = ${value}\n  ${s.title}, in ${s.section}; ${s.scope}, agents: ${s.access}`;
 }
 
@@ -56,9 +59,9 @@ const refused = ({ refusal }: Refused): SettingsOutput => ({
 });
 
 function written(r: SettingWritten): SettingsOutput {
-  const { setting, note, restart, change } = r;
+  const { setting, note, restart, change, before } = r;
   const snapshot = change ? { snapshot: change.snapshot ?? null } : {};
-  const text = [line(setting), ...(r.written ? [] : ["Nothing had to change."])];
+  const text = [line(setting), r.written ? `Before: ${shown(before)}` : "Nothing had to change."];
   if (note) text.push(note);
   if (change?.snapshot)
     text.push(
@@ -68,7 +71,7 @@ function written(r: SettingWritten): SettingsOutput {
     );
   return {
     ok: true,
-    json: { setting, written: r.written, restart, ...(note ? { note } : {}), ...snapshot },
+    json: { setting, before, written: r.written, restart, ...(note ? { note } : {}), ...snapshot },
     text: text.join("\n"),
   };
 }

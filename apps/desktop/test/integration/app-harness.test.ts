@@ -27,7 +27,7 @@ import { gpuHoldMs } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 
@@ -572,7 +572,7 @@ describe("app harness", () => {
       } finally {
         if (runNotes === undefined) delete process.env.KINETIC_RENDERER_LOSSES;
         else process.env.KINETIC_RENDERER_LOSSES = runNotes;
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         rmSync(notesDir, { recursive: true, force: true });
       }
@@ -620,7 +620,7 @@ describe("input from a test that has ended", () => {
     shared = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
   });
   afterAll(async () => {
-    await shared?.quit();
+    await shared?.quit("cleanup");
   });
 
   // it.fails: the timeout is this test's expected end; its body runs on until the next test

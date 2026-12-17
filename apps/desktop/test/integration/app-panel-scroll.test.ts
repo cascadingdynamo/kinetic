@@ -72,7 +72,7 @@ beforeAll(async () => {
     return 0; })()`);
 });
 afterAll(async () => {
-  await a?.quit();
+  await a?.quit("cleanup");
 });
 
 describe("switching tabs keeps every panel's scroll position", () => {
