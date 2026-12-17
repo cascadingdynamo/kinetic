@@ -270,7 +270,7 @@ export function Scrubber({
         }
       : {}),
   } as CSSProperties;
-  const cls = `k-scrubber${dragging ? " k-scrubber--dragging" : ""}${className ? ` ${className}` : ""}`;
+  const cls = `k-scrubber${view ? " k-scrubber--window" : ""}${dragging ? " k-scrubber--dragging" : ""}${className ? ` ${className}` : ""}`;
 
   return (
     <div className={cls} style={style}>

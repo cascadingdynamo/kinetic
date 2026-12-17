@@ -1631,6 +1631,12 @@ textarea {
   position: relative;
   height: var(--k-scrubber-h);
 }
+/* part of the frames (a `window`): what is out of it neither shows nor widens what holds the ruler;
+   a playhead or bracket at the very edge stays whole, a bracket's width past it */
+.k-scrubber--window {
+  overflow: clip;
+  overflow-clip-margin: var(--k-scrubber-handle-w);
+}
 .k-scrubber-ruler {
   position: absolute;
   inset: 0;

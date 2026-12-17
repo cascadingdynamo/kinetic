@@ -201,6 +201,14 @@ function TimelineBody() {
     setRefit((n) => n + 1);
     fit();
   }, [fit]);
+  // a swipe or a wheel over the ruler's row moves the lanes, as over them
+  const top = useRef<HTMLDivElement>(null);
+  const { onWheel } = vp;
+  useLayoutEffect(() => {
+    const row = top.current;
+    row?.addEventListener("wheel", onWheel, { passive: false });
+    return () => row?.removeEventListener("wheel", onWheel);
+  }, [onWheel]);
   // The part of the lanes the page shows (their width is the Viewport's box).
   const body = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState({ h: 0, top: 0 });
@@ -440,7 +448,7 @@ function TimelineBody() {
   const empty = model.tracks.length === 0;
   return (
     <div className="k-panel k-tl" data-panel-body="timeline">
-      <div className="k-tl-top">
+      <div className="k-tl-top" ref={top}>
         <div className="k-tl-corner">
           {/* the magnet's state stays in view (a lasting state); N is its key */}
           <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
