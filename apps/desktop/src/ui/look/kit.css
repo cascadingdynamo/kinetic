@@ -1635,7 +1635,8 @@ textarea {
    bracket at the very edge, its grab area and focus ring whole */
 .k-scrubber--window {
   overflow: clip;
-  overflow-clip-margin: calc(var(--k-scrubber-handle-w) + var(--k-scrubber-handle-hit));
+  /* padding-box is the default, named because Chromium drops a value that starts with calc() */
+  overflow-clip-margin: padding-box calc(var(--k-scrubber-handle-w) + var(--k-scrubber-handle-hit));
 }
 .k-scrubber-ruler {
   position: absolute;
