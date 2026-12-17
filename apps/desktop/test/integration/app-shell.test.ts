@@ -20,7 +20,7 @@ const _repoRoot = join(desktopDir, "..", "..");
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 
@@ -118,7 +118,7 @@ describe("window state", () => {
       app = await launchApp({ size: [1280, 800], userDataDir });
       got = await app.ui("[innerWidth, innerHeight]");
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(userDataDir);
     }
@@ -157,7 +157,7 @@ describe("single instance", () => {
         timeout: INPUT_WAIT_MS,
       });
     } finally {
-      await a.quit();
+      await a.quit("cleanup");
     }
   });
 });

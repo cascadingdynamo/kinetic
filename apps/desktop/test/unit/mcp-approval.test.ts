@@ -73,10 +73,11 @@ const exporting = defineTool({
   output: z.strictObject({}),
   example: { out_file: "a.mp4" },
   run: async ({ out_file, and_then }, { can }) => {
-    const first = await can.exporting?.(project, out_file);
+    const first = await can.exporting?.(project, out_file, {});
     if (!first) throw new Error("no power");
     if ("code" in first) return first;
-    const second = and_then === undefined ? undefined : await can.exporting?.(project, and_then);
+    const second =
+      and_then === undefined ? undefined : await can.exporting?.(project, and_then, {});
     return second && "code" in second ? second : {};
   },
 });
@@ -96,6 +97,7 @@ const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client",
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });
 const context = (reply?: Reply, o: Partial<CallContext> = {}): CallContext => ({
   project: async () => project,
+  isOutside: async () => false,
   agent: "agent:Test Client",
   signal: new AbortController().signal,
   reads: (dir) => seen.of(dir),
@@ -464,6 +466,15 @@ describe("what is asked", () => {
     ["a b c", "a b c"],
     ["«a» 〝b〞 〟cʺ ˮd❝ ❞e״ 🙶f🙷", "'a' 'b' 'c' 'd' 'e' 'f'"],
     ["aㅤㅤb⠀⠀c", "a b c"],
+    // a mark drawn over or around its neighbours; the accents of real words stay
+    ["\u0338a\u20DDb \u0338c\u0336\u0336\u0336\u0336", "ab c\u0336\u0336"],
+    [
+      "Cafe\u0301 \u0939\u093F\u0928\u094D\u0926\u0940",
+      "Caf\u00E9 \u0939\u093F\u0928\u094D\u0926\u0940",
+    ],
+    ["\u20DD\u0338a.mp4", "a.mp4"],
+    ["a \u0338 b", "a b"],
+    ["a\u02DDb", "a'b"],
     ["a  \t 　  b", "a b"],
   ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
     expect(quote(given)).toBe(`"${shown}"`);
@@ -572,7 +583,7 @@ describe("one use", () => {
     const powers: CallContext["powers"] = (asking) => {
       const real = powersFor(asking, both);
       const file = () => (from === inner ? "a.mp4" : "inner/a.mp4");
-      return { ...real, exporting: () => real.exporting(from, file()) };
+      return { ...real, exporting: () => real.exporting(from, file(), {}) };
     };
     const reply = yes(await call(exporting, A, undefined, { powers }));
     from = inner;
@@ -630,7 +641,7 @@ describe("one use", () => {
     let file = "a.mp4";
     const powers: CallContext["powers"] = (asking) => {
       const real = powersFor(asking);
-      return { ...real, exporting: (dir) => real.exporting(dir, file) };
+      return { ...real, exporting: (dir) => real.exporting(dir, file, {}) };
     };
     const reply = yes(await call(exporting, A, undefined, { powers }));
     file = "b.mp4";

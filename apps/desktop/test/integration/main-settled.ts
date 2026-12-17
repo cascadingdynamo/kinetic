@@ -93,8 +93,7 @@ export function trackMainWork(
 
 /**
  * Wraps the project snapshots' `take` (before the app makes any), so every snapshot counts as
- * work in `tracker` until it has ended, in whichever project's instance, also after that project
- * closed. A snapshot runs on after the call that asked for it has answered (the open's own is
+ * work in `tracker` until it has ended, in whichever project's instance, including during close. A snapshot runs on after the call that asked for it has answered (the open's own is
  * never waited for), and on a slow disk it copies for seconds: `whenSettled()` does not wait for
  * it (every open would), so the driver keeps it in a tracker of its own (`snapshotsTaken()`), for
  * a test that reads the snapshots or moves the project's folder.
@@ -107,4 +106,21 @@ export function trackSnapshots(
   snapshots.prototype.take = function (this: unknown, ...args: never[]) {
     return tracker.track("snapshot", take.apply(this, args));
   };
+}
+
+/**
+ * Wraps the project snapshots' `whenIdle`, which the app's ending waits on (before the app makes
+ * any). Returns the call that lets every such wait go, for a cleanup quit: the process then exits
+ * with the copy unfinished, as a quit at its bound does.
+ */
+export function snapshotWaits(snapshots: { prototype: { whenIdle(): Promise<void> } }): () => void {
+  let letGo = () => {};
+  const gone = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  const whenIdle = snapshots.prototype.whenIdle;
+  snapshots.prototype.whenIdle = function (this: unknown) {
+    return Promise.race([whenIdle.call(this), gone]);
+  };
+  return letGo;
 }

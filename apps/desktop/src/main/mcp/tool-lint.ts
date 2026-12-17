@@ -206,8 +206,10 @@ function nameProblems({ owner, name }: Tool): string[] {
   ];
 }
 
-function accessProblems({ name, access, hints }: Tool): string[] {
-  const known = ["reads", ...AGENT_ACCESS_CATEGORIES];
+function accessProblems({ name, access, also, hints }: Tool): string[] {
+  // a file outside the project is always there for something else that a category allows
+  const first = AGENT_ACCESS_CATEGORIES.filter((c) => c !== "outsideFiles");
+  const known = ["reads", ...first];
   if (typeof access === "function" && name !== SET_SETTING)
     return [
       `access must be one of ${known.join(", ")}: only ${SET_SETTING} works it out from the input`,
@@ -216,6 +218,15 @@ function accessProblems({ name, access, hints }: Tool): string[] {
     return [
       `access "${access}" is not one of ${known.join(", ")}: use the one that covers what it does`,
     ];
+  if (
+    also !== undefined &&
+    (access === "reads" ||
+      typeof access === "function" ||
+      also.category === access ||
+      !AGENT_ACCESS_CATEGORIES.includes(also.category) ||
+      typeof also.when !== "function")
+  )
+    return ["also adds another category to the one in access, with `when` it applies"];
   if (typeof hints?.readOnly !== "boolean" || typeof hints.destructive !== "boolean")
     return ["hints needs both hints, readOnly and destructive, as true or false"];
   // every category covers changes that can replace something

@@ -266,7 +266,7 @@ describe.each([
     home = await ui<string>(SIG);
   });
   afterAll(async () => {
-    await a?.quit();
+    await a?.quit("cleanup");
   });
   afterEach(async () => {
     // nor a menu open over the tabs: a test that failed with one open would make every later
@@ -1500,7 +1500,7 @@ describe.each([
     await until(READY, "dock ready");
   });
   afterAll(async () => {
-    await a?.quit();
+    await a?.quit("cleanup");
   });
   beforeEach(async () => {
     await a.ui(`${L}.reset(); true`);
@@ -1619,7 +1619,7 @@ describe("unmounting the dock mid-drag", () => {
     await a.settle();
   });
   afterAll(async () => {
-    await a?.quit();
+    await a?.quit("cleanup");
   });
 
   it("with the chip drawn in another strip: React logs nothing; overlay, chip room and drag state all go", async () => {

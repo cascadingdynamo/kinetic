@@ -53,6 +53,13 @@ import { snapshotDigest } from "./snapshot-digest.js";
 export const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
 /** The snapshots' folder in `.kinetic`. */
 export const SNAPSHOTS_DIR = "snapshots";
+
+/**
+ * The file steps a snapshot of a project like the examples takes, one after another (about 35:
+ * the .kinetic folders, a look, size and read of each component, a folder look and write of
+ * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
+ */
+export const SNAPSHOT_STEPS = 50;
 /** A file of components/ larger than this is left out (no component is this big as text). */
 export const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 /** A snapshot holds at most this many files and bytes in all; a project past them gets none (one

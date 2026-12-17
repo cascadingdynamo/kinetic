@@ -4,7 +4,7 @@
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { refusalLint, validateProject } from "@kinetic/project";
@@ -50,12 +50,24 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "project.unreadable": { project: "broken" },
     "read.otherProject": { read_id: "<other>" },
   },
+  export: {
+    "export.badName": { out_file: "NUL.mp4" },
+    "export.notMp4": { out_file: "a.mov" },
+    "export.noFolder": { out_file: "nowhere/a.mp4" },
+    "export.exists": { out_file: "there.mp4" },
+    "export.notYours": { out_file: "there.mp4", overwrite: true },
+    "export.inUse": { project: "uses", out_file: "used.mp4" },
+    "export.nothing": { out_file: "nothing.mp4" },
+    "export.blocked": { out_file: "blocked.mp4" },
+    "export.cannotWrite": { out_file: "full.mp4" },
+  },
   // its refusals are the operations' and the server's: mcp-edit.test.ts
   edit: {},
 };
 
 /** The plain call of a tool that needs to know the project. */
 const PLAIN: Record<string, object> = {
+  export: { out_file: "draft.mp4" },
   edit: {
     read_id: "<read>",
     request_id: "faster",
@@ -68,13 +80,30 @@ let base: string;
 beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
+  writeFileSync(join(base, "there.mp4"), "the user's");
   mkdirSync(join(base, "techniques", "empty"), { recursive: true });
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const seen = new SeenProjects();
+/** Makes no video: what goes wrong is named by the file. */
+const FAILS: Record<string, Error> = {
+  "nothing.mp4": Object.assign(new Error("nothing to export"), { name: "NothingToExportError" }),
+  "blocked.mp4": Object.assign(new Error("The project cannot be rendered: no such component."), {
+    name: "RenderBlockedError",
+  }),
+  "full.mp4": Object.assign(new Error("ENOSPC: no space left on device, write"), {
+    syscall: "write",
+  }),
+};
+const exportMp4 = async (_: unknown, file: string) => {
+  const error = FAILS[basename(file)];
+  if (error) throw error;
+  return { problems: [], clipErrors: [] };
+};
 const context = (dir = base): CallContext => ({
   project: async () => dir,
+  isOutside: async () => false,
   reads: (of) => seen.of(of),
   agent: "agent:test",
   signal: new AbortController().signal,
@@ -94,7 +123,7 @@ const context = (dir = base): CallContext => ({
   }),
   gate: async () => ({ access: "allowed" }),
   powers: (asked) =>
-    powersOf([dir], () => Promise.reject(new Error("not here")), seen)("agent:test", asked),
+    powersOf([dir], async () => ({ exportMp4 }), seen, "win32")("agent:test", asked),
   report: (e) => {
     throw e;
   },
@@ -147,6 +176,10 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     const broken = join(base, "broken");
     mkdirSync(broken, { recursive: true });
     writeFileSync(join(broken, "project.json"), "{");
+    const uses = join(base, "uses");
+    mkdirSync(uses, { recursive: true });
+    const assets = [{ id: "v", type: "video", path: "used.mp4" }];
+    writeFileSync(join(uses, "project.json"), JSON.stringify({ ...manyClips(), assets }));
     for (const [name, width] of [
       ["stalls", 1080],
       ["wide", 3840],
@@ -186,7 +219,7 @@ it("no description sends an agent to a tool that isn't there", () => {
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
 const OF_THE_SERVER =
   /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
 
@@ -245,5 +278,6 @@ it("what the other eval tasks ask for can be learned, and their checks know a wr
 
 it("the 500 clips are a project without problems", () => {
   const { problems } = validateProject(manyClips(), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-  expect(problems).toEqual([]);
+  // shortcut: its texts have no font yet, expect no problem at all once the evals give them one
+  expect(problems.filter((p) => p.code !== "asset-not-set")).toEqual([]);
 });

@@ -343,9 +343,14 @@ In: `project?`, `out_file` (relative to the project folder), `overwrite?`. Out: 
 - **It writes only names that end in `.mp4`,** and **never a file the project uses**, even with
   `overwrite`. A video in the project can be an asset, so this is checked against the resolved files.
 - **Another existing file** is replaced only with `overwrite`, and only if this server made it and nobody
-  changed it since. Otherwise the refusal suggests a free name. After a restart the server has made
+  changed it since. A new video never replaces a file made meanwhile (but on a drive without hard
+  links, in the moment of the rename). Otherwise the refusal suggests a free name. After a restart the server has made
   nothing yet.
 - Outside the project folder it also needs Files Outside the Project.
+- **Its folder must be there:** `export` makes none. On Windows a name that stands for a stream or a
+  device is refused.
+- **All of this is checked again** when the video is written but doesn't have its name yet, the user's
+  setting included. On a no, no file is left.
 
 ### Resources and prompts
 
@@ -790,7 +795,7 @@ Every open point above has an issue, so #210 and #350 are closed. #414 tracks th
 |---|---|
 | Tool shape (#210) | §2, §13 |
 | Techniques (#350) | §7, provisional format |
-| Agent permissions (#103) | §4. Two categories are built; the third comes with `export`. **Not yet:** publishing, spending money, finer choices per action |
+| Agent permissions (#103) | §4. Three categories are built. **Not yet:** publishing, spending money, finer choices per action |
 | Approvals as inline cards (#23) | **Not in v1:** a form in the AI client instead. §4 |
 | Settings tools (#104) | §5. The functions are built; §5 lists what the server still needs |
 | Feedback (#74) | §8, next release |

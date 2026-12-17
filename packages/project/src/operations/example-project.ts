@@ -5,8 +5,8 @@ import type { ProjectDoc } from "./types.js";
  * generated operations doc prints it, so the ids in the examples are ones a reader can see. It
  * uses only built-in components and modifiers, and it has no validation errors (a guard checks).
  *
- * - assets: `logo` (an image, used by the clip `mark`), `music` (audio, used by `song`) and
- *   `inter` (a font nothing uses);
+ * - assets: `logo` (an image, used by the clip `mark`), `music` (audio, used by `song`),
+ *   `inter` (a font nothing uses), `heading` (a font, used by `title`);
  * - tracks, bottom to top: `background` (clip `bg`), `main` (`title` with a keyframed size and
  *   the modifiers `shadow` and `blur`; `box`), `locked` (a locked track: `mark`), `audio` (an
  *   audio track: `song`);
@@ -20,6 +20,7 @@ export function exampleProject(): ProjectDoc {
       { id: "logo", type: "image", path: "images/logo.png" },
       { id: "music", type: "audio", path: "audio/music.mp3" },
       { id: "inter", type: "font", path: "fonts/Inter-Bold.ttf" },
+      { id: "heading", type: "font", path: "fonts/Heading.ttf" },
     ],
     tracks: [
       {
@@ -48,6 +49,7 @@ export function exampleProject(): ProjectDoc {
             duration: 90,
             props: {
               text: "Hello",
+              font: "heading",
               size: {
                 keyframes: [
                   { id: "k_in", frame: 0, value: 48, easing: "easeOutCubic" },

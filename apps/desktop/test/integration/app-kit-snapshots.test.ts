@@ -261,7 +261,7 @@ afterAll(async () => {
       process.env.GITHUB_STEP_SUMMARY,
       `> [!WARNING]\n> ${skip || "kit snapshots not compared"} (skipped: ${skipped.join(", ")})\n`,
     );
-  await app?.quit();
+  await app?.quit("cleanup");
   removeTestDir(userDataDir);
 });
 
