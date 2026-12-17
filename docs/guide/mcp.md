@@ -151,7 +151,7 @@ MCP server "kinetic" requests your input
 "claude-code" wants to change 1 clip ("Badge") in "Moon Mail".
 ```
 
-It names up to three clips for each thing done to them, as they are called before the change, and counts the rest.
+It calls clips what the Timeline called them before the change (a new one: what it will be called), with up to three names for each thing done to them, and counts the rest. `2 × "Badge"` means two clips with that same name.
 
 - **Allow Once** lets that one action through, once. In Claude Code press the right arrow key to see the two choices, pick one, then choose **Accept**.
 - **Don't Allow** changes nothing. Closing the question does the same.

@@ -540,7 +540,8 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
 - **The form** has one or two sentences built by Kinetic (`"claude-code" wants to change 1 clip
   ("Badge") in "Moon Mail".`) and one required choice, Allow Once or Don't Allow. Text from the agent or
   the project is quoted and shortened. It names up to three clips for each of change, add and remove,
-  by their names before the edit, then "and N more" (#451). One action that needs two rows is asked once.
+  by the names the Timeline shows before the edit, then "and N more" (#451); clips shown with one name
+  are one name with their number (`2 × "Badge"`). One action that needs two rows is asked once.
 - **The counts come from a preview inside Kinetic that is never returned to the agent.** Under Ask
   First a dry run is refused, as on the command line. An edit that would be refused anyway is refused
   without asking you.

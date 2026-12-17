@@ -21,6 +21,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
+import { clipName } from "../../shared/clip-name.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -97,22 +98,23 @@ const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes 
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
-/** How many clips the question names for each thing done to them. */
+/** How many names the question gives for each thing done to clips. */
 const MAX_NAMED = 3;
 
-/** The names of some of `clips`, in brackets after their number; nothing when none has one. */
-function namesOf(clips: readonly Obj[], added: boolean): string {
-  // an added clip's id may be another one in the write
-  const names = clips.flatMap((c) =>
-    [c.name, ...(added ? [] : [c.id])]
-      .flatMap((v) => (typeof v === "string" ? [quote(v)] : []))
-      .filter((q) => q.slice(1, -1).trim() !== "")
-      .slice(0, 1),
-  );
-  const shown = names.slice(0, MAX_NAMED);
+/** The names the Timeline shows for some of `clips`, in brackets after their number: one that
+    several have is there once, with how many. Nothing when none can be read. */
+function namesOf(clips: readonly Obj[]): string {
+  const counts = new Map<string, number>();
+  for (const clip of clips) {
+    const name = quote(clipName(clip));
+    // one that draws nothing is only counted
+    if (name.slice(1, -1).trim() !== "") counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const shown = [...counts].slice(0, MAX_NAMED);
   if (shown.length === 0) return "";
-  const left = clips.length - shown.length;
-  const all = left > 0 ? [...shown, `${left} more`] : shown;
+  const left = clips.length - shown.reduce((sum, [, n]) => sum + n, 0);
+  const all = shown.map(([name, n]) => (n > 1 ? `${n} × ${name}` : name));
+  if (left > 0) all.push(`${left} more`);
   const last = all.pop() as string;
   return ` (${all.length > 0 ? `${all.join(", ")} and ${last}` : last})`;
 }
@@ -152,12 +154,7 @@ function changesOf({ before, after }: ChangeDocs): string {
       const from = verb === "add" ? now : was;
       // with an id that is there twice, a name could be the other one's
       const names =
-        kind === "clip" && !twice
-          ? namesOf(
-              found.map((id) => from.clip.get(id) as Obj),
-              verb === "add",
-            )
-          : "";
+        kind === "clip" && !twice ? namesOf(found.map((id) => from.clip.get(id) as Obj)) : "";
       parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}${names}`);
     };
     say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));

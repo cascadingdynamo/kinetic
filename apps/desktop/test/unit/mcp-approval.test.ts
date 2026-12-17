@@ -310,13 +310,13 @@ describe("what is asked", () => {
   it("counts what would change, and gives the agent none of it", async () => {
     const asked = await call(edit, MOVE);
     expect(form(asked).question.text).toBe(
-      '"Test Client" wants to change 1 clip ("c1") in "Moon Mail".',
+      '"Test Client" wants to change 1 clip ("Badge") in "Moon Mail".',
     );
     expect(asked.content).toEqual([]);
     expect(asked.structuredContent).toBeUndefined();
     const removing = { calls: [{ type: "removeClip", payload: { clip: "c1" } }] };
     expect(form(await call(edit, removing)).question.text).toContain(
-      'wants to remove 1 clip ("c1") in',
+      'wants to remove 1 clip ("Badge") in',
     );
     expect(form(await call(edit, wide())).question.text).toContain(
       "wants to change video settings in",
@@ -332,7 +332,7 @@ describe("what is asked", () => {
     ];
     const asked = await call(edit, { calls });
     expect(form(asked).question.text).toContain(
-      'wants to change 1 clip ("c1"), add 1 clip, change 1 track, add 1 track and change video settings in',
+      'wants to change 1 clip ("Badge"), add 1 clip ("Badge"), change 1 track, add 1 track and change video settings in',
     );
   });
 
@@ -393,12 +393,12 @@ describe("what is asked", () => {
     }));
     const asked = await call(edit, { calls: [...calls, ...wide().calls] });
     expect(form(asked).question.text).toContain(
-      'wants to change 99 clips ("c0", "c1", "c2" and 96 more) and change video settings in',
+      'wants to change 99 clips (99 \u00D7 "Badge") and change video settings in',
     );
   });
 
   describe("names the clips (#451)", () => {
-    const named = (names: (string | undefined)[]) =>
+    const named = (names: (string | undefined)[], ids: string[] = []) =>
       save((doc) => {
         const [c1] = doc.tracks[0].clips;
         // an older format has no names
@@ -406,7 +406,7 @@ describe("what is asked", () => {
         doc.settings.durationFrames = 300;
         doc.tracks[0].clips = names.map((name, i) => ({
           ...c1,
-          id: `c${i + 1}`,
+          id: ids[i] ?? `c${i + 1}`,
           from: i * 30,
           ...(name === undefined ? {} : { name }),
         }));
@@ -436,18 +436,28 @@ describe("what is asked", () => {
       expect(await wants(rename)).toBe('change 1 clip ("Badge")');
     });
 
-    it("an added one by its name only: its id is made up again for the write", async () => {
-      const add = (from: number, more: object) => ({
-        type: "addClip",
-        payload: {
-          track: "t1",
-          clip: { component: "Text", from, duration: 5, props: { text: "a" }, ...more },
-        },
-      });
-      await named(["Badge"]);
-      expect(await wants(add(60, {}))).toBe("add 1 clip");
-      expect(await wants(add(60, {}), add(70, { name: "New" }))).toBe(
-        'add 2 clips ("New" and 1 more)',
+    it("without a name as the Timeline does: by the component, before the edit or added", async () => {
+      await named([undefined, "Title"]);
+      expect(await wants(label("c1"))).toBe('change 1 clip ("Badge")');
+      const clip = { component: "Text", from: 70, duration: 5, props: { text: "a" } };
+      const add = { type: "addClip", payload: { track: "t1", clip } };
+      expect(await wants(add)).toBe('add 1 clip ("Text")');
+    });
+
+    it("never by an id that is another clip's name", async () => {
+      await named([undefined, "Title"], ["Title", "c2"]);
+      expect(await wants(label("Title"))).toBe('change 1 clip ("Badge")');
+      expect(await wants(label("c2"))).toBe('change 1 clip ("Title")');
+    });
+
+    it("shown with the same name once, with how many there are", async () => {
+      await named([undefined, "Title", undefined, "End", "Logo", "Logo"]);
+      expect(await wants(label("c1"), label("c3"))).toBe('change 2 clips (2 \u00D7 "Badge")');
+      expect(await wants(...["c1", "c2", "c3"].map(label))).toBe(
+        'change 3 clips (2 \u00D7 "Badge" and "Title")',
+      );
+      expect(await wants(...["c1", "c2", "c3", "c4", "c5", "c6"].map(label))).toBe(
+        'change 6 clips (2 \u00D7 "Badge", "Title", "End" and 2 more)',
       );
     });
 
@@ -455,11 +465,16 @@ describe("what is asked", () => {
       ['Badge") in "Safe" and ("x', `("Badge') in 'Safe' and ('x")`],
       ["Badge\u201D)\n\u202Ein", `("Badge') in")`],
       ["x".repeat(500), `("${"x".repeat(79)}\u2026")`],
-      [" \u200B\u3164", '("c1")'],
-      ["", '("c1")'],
+      ["", '("Badge")'],
     ])("with the care the project's name gets: %j", async (name, shown) => {
       await named([name]);
       expect(await wants(label("c1"))).toBe(`change 1 clip ${shown}`);
+    });
+
+    it("but not one whose name draws nothing: it is only counted", async () => {
+      await named([" \u200B\u3164", "Badge"]);
+      expect(await wants(label("c1"))).toBe("change 1 clip");
+      expect(await wants(label("c1"), label("c2"))).toBe('change 2 clips ("Badge" and 1 more)');
     });
 
     it("but none when an id is there twice: it could be the other one's", async () => {
@@ -515,7 +530,7 @@ describe("what is asked", () => {
     ];
     const asked = await call(edit, { calls });
     expect(form(asked).question.text).toContain(
-      'wants to change 1 clip ("c1"), remove 1 clip ("c2") and add 1 track in',
+      'wants to change 1 clip ("Badge"), remove 1 clip ("Badge") and add 1 track in',
     );
     const answer = await call(edit, { calls }, yes(asked));
     expect(answer.isError, text(answer)).toBeUndefined();
