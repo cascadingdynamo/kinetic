@@ -58,7 +58,7 @@ export function visibleSections(
   return sections.filter(
     (s) =>
       extensionText(s.title) !== undefined &&
-      (always.includes(s.id) || rowsOf(s.id, defs).length > 0),
+      (always.includes(s.id) || s.actions !== undefined || rowsOf(s.id, defs).length > 0),
   );
 }
 

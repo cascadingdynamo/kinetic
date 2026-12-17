@@ -62,6 +62,7 @@ import { IssuedCalls } from "./issued-calls.js";
 import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
+import { ownSetupBlock } from "./mcp/projects.js";
 import { operationRecord, outsideRecord } from "./operation-record.js";
 import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
@@ -1053,6 +1054,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
+  });
+  // The block holds this computer's paths: to the clipboard only, never to the page.
+  handle("project:copyAiSetup", async (e) => {
+    requireUi(e, "project:copyAiSetup");
+    if (!session) throw new Error("Open a project first");
+    clipboard.writeText(await ownSetupBlock([session.dir]));
   });
 
   // Opens a project file (project.json or a component) in the editor, at a line.
