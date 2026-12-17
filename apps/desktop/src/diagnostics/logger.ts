@@ -19,6 +19,11 @@ export interface LogEvent {
 
 const TAIL_SIZE = 200;
 const OPS_SIZE = 50;
+/** The longest line written (characters); a longer event keeps its message, cut, and loses its
+    data (#78: a worker can post anything). */
+export const MAX_LINE = 128 * 1024;
+/** The most one session's log file takes (characters); later lines stay in memory only. */
+export const MAX_LOG_FILE = 32 * 1024 * 1024;
 
 /** One session log file (JSON lines) plus in-memory rings for crash context. */
 export class SessionLogger {
@@ -26,12 +31,21 @@ export class SessionLogger {
   private chain: Promise<void> = Promise.resolve();
   private tail: LogEvent[] = [];
   private ops: unknown[] = [];
+  /** Characters given to the file so far (`MAX_LOG_FILE`). */
+  private written = 0;
+  /** Why the file can't be written (a full disk, a read-only folder): then lines stay in memory
+      only. Undefined while it can. */
+  readonly problem: unknown;
 
   constructor(
     readonly file: string,
     private readonly proc: ProcName,
   ) {
-    writeFileSync(file, "");
+    try {
+      writeFileSync(file, "");
+    } catch (e) {
+      this.problem = e;
+    }
   }
 
   /** Never throws, whatever `data` holds. */
@@ -59,6 +73,10 @@ export class SessionLogger {
         ...(data ? { data } : {}),
       };
       line = `${JSON.stringify(safe)}\n`;
+      if (line.length > MAX_LINE) {
+        safe = { ...safe, msg: safe.msg.slice(0, 2000), data: { value: "[Too large]" } };
+        line = `${JSON.stringify(safe)}\n`;
+      }
     } catch {
       safe = {
         t: new Date().toISOString(),
@@ -70,6 +88,13 @@ export class SessionLogger {
     }
     this.tail.push(safe);
     if (this.tail.length > TAIL_SIZE) this.tail.shift();
+    if (this.problem !== undefined || this.written >= MAX_LOG_FILE) return;
+    this.written += line.length;
+    if (this.written >= MAX_LOG_FILE) {
+      const t = new Date().toISOString();
+      const end = { t, level: "warn", proc: this.proc, msg: "Log file full: later lines dropped" };
+      line += `${JSON.stringify(end)}\n`;
+    }
     const first = this.buffer.length === 0;
     this.buffer.push(line);
     if (first) this.chain = this.chain.then(() => this.drain());

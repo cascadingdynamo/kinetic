@@ -4,6 +4,7 @@
  */
 
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { jsonBytes } from "@kinetic/engine";
 import {
   createOperationContext,
   type OperationCall,
@@ -246,67 +247,6 @@ export interface BridgeHandlers {
   dispose(): void;
 }
 
-const CHANNELS = [
-  "settings:all",
-  "settings:atStart",
-  "settings:set",
-  "settings:reset",
-  "settings:notice",
-  "settings:exportTo",
-  "settings:importPlan",
-  "settings:importApply",
-  "settings:importDrop",
-  "settings:restore",
-  "state:get",
-  "state:update",
-  "strings:locales",
-  "strings:load",
-  "window:setZoom",
-  "window:setFullScreen",
-  "window:isFullScreen",
-  "window:setTitle",
-  "window:setCloseHeld",
-  "windows:prepare",
-  "windows:close",
-  "windows:closeHeard",
-  "windows:focus",
-  "windows:setKeepOnTop",
-  "windows:displays",
-  "clipboard:writeText",
-  "library:safeZones",
-  "library:showSafeZonesFolder",
-  "project:openDialog",
-  "project:open",
-  "project:removeRecent",
-  "project:missingRecents",
-  "project:newDefaults",
-  "project:create",
-  "project:chooseParent",
-  "project:close",
-  "project:revealFolder",
-  "project:openInEditor",
-  "project:locateClip",
-  "project:applyBatch",
-  "project:localPrefs",
-  "project:snapshotCount",
-  "project:listSnapshots",
-  "project:previewSnapshot",
-  "project:restoreSnapshot",
-  "project:setLocalPref",
-  "code:list",
-  "code:read",
-  "code:apply",
-  "diagnostics:lastSession",
-  "diagnostics:dismissLastSession",
-  "diagnostics:listReports",
-  "diagnostics:readReport",
-  "diagnostics:copyReport",
-  "diagnostics:openFolder",
-  "output:append",
-  "help:openSandboxGuide",
-  "app:restart",
-] as const;
-
 /** The most a published component description may weigh (plain JSON, UTF-8). */
 const MAX_COMPONENTS_BYTES = 4 * 1024 * 1024;
 
@@ -330,6 +270,18 @@ const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
 export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
+  // every channel is registered through these, so dispose removes exactly what was registered
+  // (a second `ipcMain.handle` of a channel throws); a guard in `bridge-limits.test.ts` keeps it so
+  const handled: string[] = [];
+  const listened: string[] = [];
+  const handle = (channel: string, fn: Parameters<typeof ipcMain.handle>[1]) => {
+    ipcMain.handle(channel, fn);
+    handled.push(channel);
+  };
+  const listen = (channel: string, fn: (e: IpcMainEvent, ...args: never[]) => void) => {
+    ipcMain.on(channel, fn as (e: IpcMainEvent, ...args: unknown[]) => void);
+    listened.push(channel);
+  };
   /** True while a restart saves: settings writes are refused (they would come after the save). */
   let restarting = false;
   const refuseWhileRestarting = (call: string) => {
@@ -341,16 +293,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
   };
 
-  ipcMain.handle("settings:all", () => services.settings.all());
+  handle("settings:all", () => services.settings.all());
   const atStart = services.settingsAtStart;
-  ipcMain.handle("settings:atStart", () => structuredClone(atStart ?? services.settings.all()));
+  handle("settings:atStart", () => structuredClone(atStart ?? services.settings.all()));
   // A write may set the editor command, which main later starts: only our own window may write.
-  ipcMain.handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
+  handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
     requireUi(e, "settings:set");
     refuseWhileRestarting("settings:set");
     return services.settings.set(scope, id, value);
   });
-  ipcMain.handle("settings:reset", (e, scope: unknown, id: unknown) => {
+  handle("settings:reset", (e, scope: unknown, id: unknown) => {
     requireUi(e, "settings:reset");
     refuseWhileRestarting("settings:reset");
     return services.settings.reset(scope, id);
@@ -360,7 +312,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const transfer = new SettingsTransfer(services.settings, services.appVersion ?? "0.0.0-dev");
   const pickers = services.settingsFiles ?? systemSettingsFileDialogs(DEFAULT_EXPORT_NAME);
   const winOf = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
-  ipcMain.handle("settings:exportTo", async (e) => {
+  handle("settings:exportTo", async (e) => {
     requireUi(e, "settings:exportTo");
     const path = await pickers.chooseExport(winOf(e));
     if (!path) return { cancelled: true };
@@ -376,7 +328,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { problem: { key: "settings.export.failed" } };
     }
   });
-  ipcMain.handle("settings:importPlan", async (e) => {
+  handle("settings:importPlan", async (e) => {
     requireUi(e, "settings:importPlan");
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
@@ -390,7 +342,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { problem: { ...r.problem, file: basename(path) } };
     return r;
   });
-  ipcMain.handle("settings:importApply", async (e, token: unknown) => {
+  handle("settings:importApply", async (e, token: unknown) => {
     requireUi(e, "settings:importApply");
     refuseWhileRestarting("settings:importApply");
     const r = await transfer.applyPlan(token);
@@ -400,11 +352,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       });
     return r;
   });
-  ipcMain.handle("settings:importDrop", (e, token: unknown) => {
+  handle("settings:importDrop", (e, token: unknown) => {
     requireUi(e, "settings:importDrop");
     transfer.dropPlan(token);
   });
-  ipcMain.handle("settings:restore", async (e, previous: unknown) => {
+  handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");
     refuseWhileRestarting("settings:restore");
     return await transfer.restore(previous);
@@ -413,16 +365,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const wc = uiContents();
     if (wc) wc.send("settings:changed", scope, id);
   });
-  ipcMain.handle("state:get", () => services.settings.state.get());
+  handle("state:get", () => services.settings.state.get());
   // The language files: read-only, from the one folder, by a checked code (locales.ts).
   const localesDir = services.localesDir;
-  ipcMain.handle("strings:locales", () =>
-    localesDir === undefined ? ["en"] : listLocales(localesDir),
-  );
-  ipcMain.handle("strings:load", (_e, code: unknown) =>
+  handle("strings:locales", () => (localesDir === undefined ? ["en"] : listLocales(localesDir)));
+  handle("strings:load", (_e, code: unknown) =>
     localesDir === undefined || typeof code !== "string" ? null : loadLocale(localesDir, code),
   );
-  ipcMain.handle("state:update", (e, patch: unknown) => {
+  handle("state:update", (e, patch: unknown) => {
     requireUi(e, "state:update");
     return services.settings.state.update(checkStatePatch(patch));
   });
@@ -430,9 +380,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const queue = (notice: Notice) => {
     if (!notices.some((n) => sameNotice(n, notice))) notices.push(notice);
   };
-  ipcMain.handle("settings:notice", () => notices.shift() ?? null);
+  handle("settings:notice", () => notices.shift() ?? null);
   // Interface size: zooms the calling page; same range as the interface size setting.
-  ipcMain.handle("window:setZoom", (e, factor: unknown) => {
+  handle("window:setZoom", (e, factor: unknown) => {
     const ok = schemaOf(UI_SCALE).safeParse(factor);
     if (!ok.success || typeof factor !== "number") {
       throw new Error("window:setZoom expects a number from 0.8 to 2");
@@ -442,7 +392,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     services.windows?.()?.setZoom(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
-  ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown, question: unknown) => {
+  handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown, question: unknown) => {
     if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
     if (
       unsaved !== undefined &&
@@ -453,15 +403,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setCloseHeld: question must be true or false");
     setCloseHeld(e.sender, held, unsaved ?? 0, question);
   });
-  ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
+  handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
     BrowserWindow.fromWebContents(e.sender)?.setFullScreen(on);
   });
-  ipcMain.handle(
+  handle(
     "window:isFullScreen",
     (e) => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false,
   );
-  ipcMain.handle("window:setTitle", (e, title: unknown) => {
+  handle("window:setTitle", (e, title: unknown) => {
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
   });
@@ -479,31 +429,29 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!ok.success) throw new Error(`${call} expects a window key`);
     return ok.data;
   };
-  ipcMain.handle("windows:prepare", (e, spec: unknown) => {
+  handle("windows:prepare", (e, spec: unknown) => {
     const host = hostFor(e, "windows:prepare");
     const ok = WindowSpecSchema.safeParse(spec);
     if (!ok.success) throw new Error("windows:prepare expects a window spec");
     host.prepare(ok.data);
   });
-  ipcMain.handle("windows:close", (e, key: unknown) => {
+  handle("windows:close", (e, key: unknown) => {
     hostFor(e, "windows:close").close(keyOf(key, "windows:close"));
   });
-  ipcMain.handle("windows:closeHeard", (e, key: unknown) => {
+  handle("windows:closeHeard", (e, key: unknown) => {
     hostFor(e, "windows:closeHeard").closeHeard(keyOf(key, "windows:closeHeard"));
   });
-  ipcMain.handle("windows:focus", (e, key: unknown) => {
+  handle("windows:focus", (e, key: unknown) => {
     hostFor(e, "windows:focus").focus(keyOf(key, "windows:focus"));
   });
-  ipcMain.handle("windows:setKeepOnTop", (e, key: unknown, on: unknown) => {
+  handle("windows:setKeepOnTop", (e, key: unknown, on: unknown) => {
     const host = hostFor(e, "windows:setKeepOnTop");
     const k = keyOf(key, "windows:setKeepOnTop");
     if (typeof on !== "boolean") throw new Error("windows:setKeepOnTop expects true or false");
     host.setKeepOnTop(k, on);
   });
-  ipcMain.handle("windows:displays", (e): WindowDisplay[] =>
-    hostFor(e, "windows:displays").displays(),
-  );
-  ipcMain.handle("clipboard:writeText", (e, text: unknown) => {
+  handle("windows:displays", (e): WindowDisplay[] => hostFor(e, "windows:displays").displays());
+  handle("clipboard:writeText", (e, text: unknown) => {
     requireUi(e, "clipboard:writeText");
     if (typeof text !== "string" || text.length > CLIPBOARD_MAX) {
       throw new Error("clipboard:writeText expects text up to 1 MB");
@@ -514,12 +462,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // ---- library ----
   // Read-only: the page gets each file's name and parsed JSON, never a path, and can't choose
   // what is read (the folder is fixed here; see main/library.ts for the confinement).
-  ipcMain.handle("library:safeZones", async (e) => {
+  handle("library:safeZones", async (e) => {
     requireUi(e, "library:safeZones");
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
   // The library code's one write: the folder itself, made empty if missing, at the fixed path.
-  ipcMain.handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
+  handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
     if (!services.safeZonesDir)
@@ -544,21 +492,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     undefined,
     ["ui", "worker"],
   );
-  ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
+  listen(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
     if (fromUi(e)) relay.accept(msg, () => false);
   });
   // The preview worker's events, passed on by the page: always proc "worker", whatever they say.
-  ipcMain.on(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
+  listen(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
     if (fromUi(e)) relay.accept(asWorker(msg), () => false);
   });
   let launchSession: LastSession | undefined = services.lastSession;
-  ipcMain.handle("diagnostics:lastSession", (e): LastSession => {
+  handle("diagnostics:lastSession", (e): LastSession => {
     requireUi(e, "diagnostics:lastSession");
     const s = launchSession ?? { crashed: false };
     launchSession = undefined; // once: a page reload must not bring the dialog back
     return s;
   });
-  ipcMain.handle("diagnostics:dismissLastSession", (e) => {
+  handle("diagnostics:dismissLastSession", (e) => {
     requireUi(e, "diagnostics:dismissLastSession");
     services.onCrashSeen?.();
   });
@@ -566,16 +514,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!services.diagnostics) throw new Error(`${call} is not available`);
     return services.diagnostics;
   };
-  ipcMain.handle("diagnostics:listReports", (e) => {
+  handle("diagnostics:listReports", (e) => {
     requireUi(e, "diagnostics:listReports");
     return diag("diagnostics:listReports").listReports();
   });
-  ipcMain.handle("diagnostics:readReport", async (e, id: unknown) => {
+  handle("diagnostics:readReport", async (e, id: unknown) => {
     requireUi(e, "diagnostics:readReport");
     if (typeof id !== "string") throw new Error("diagnostics:readReport expects a report id");
     return redactReport(await diag("diagnostics:readReport").readReport(id));
   });
-  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown, opts: unknown) => {
+  handle("diagnostics:copyReport", async (e, id: unknown, opts: unknown) => {
     requireUi(e, "diagnostics:copyReport");
     if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
     checkCopyOptions(opts); // from the page: nothing, or a plain object of booleans
@@ -585,7 +533,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   // The Output log of this run, saved for agents and crash reports. The page is untrusted: only
   // a well-formed entry is written, and its long fields are cut.
-  ipcMain.handle("output:append", (e, entry: unknown) => {
+  handle("output:append", (e, entry: unknown) => {
     requireUi(e, "output:append");
     const clean: OutputEntry | null = parseOutputEntry(entry);
     if (!clean) throw new Error("output:append expects an Output entry");
@@ -598,7 +546,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
   });
   // The folder only, never a file inside it: a file would be opened by whatever the system picks.
-  ipcMain.handle("diagnostics:openFolder", async (e) => {
+  handle("diagnostics:openFolder", async (e) => {
     requireUi(e, "diagnostics:openFolder");
     const failure = await shell.openPath(diagnosticsDir());
     if (failure) throw new Error("Couldn't open the diagnostics folder");
@@ -606,7 +554,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 
   // ---- help ----
   // A fixed URL only: the page never chooses what the browser opens.
-  ipcMain.handle("help:openSandboxGuide", async (e) => {
+  handle("help:openSandboxGuide", async (e) => {
     requireUi(e, "help:openSandboxGuide");
     await shell.openExternal(SANDBOX_GUIDE_URL);
   });
@@ -901,7 +849,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
   }
 
-  ipcMain.on("project:listening", (e) => {
+  listen("project:listening", (e) => {
     listening = true;
     if (pending) {
       const { dir, restore } = pending;
@@ -918,25 +866,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   // The page's Preview loaded the open project: its components' prop descriptions (or null when
   // they didn't build), for the operations' component table (spec §4.1).
-  ipcMain.on(
-    "project:components",
-    (e, dir: unknown, described: unknown, complete: unknown = true) => {
-      if (!fromUi(e)) return;
-      try {
-        if (described !== null)
-          checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
-      } catch {
-        components.publish(dir, null);
-        return;
-      }
-      components.publish(dir, described, complete === true);
-    },
-  );
-  ipcMain.handle("project:missingRecents", (e) => {
+  listen("project:components", (e, dir: unknown, described: unknown, complete: unknown = true) => {
+    if (!fromUi(e)) return;
+    try {
+      if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
+    } catch {
+      components.publish(dir, null);
+      return;
+    }
+    components.publish(dir, described, complete === true);
+  });
+  handle("project:missingRecents", (e) => {
     requireUi(e, "project:missingRecents");
     return missingRecentFolders(services.io ?? REAL_IO, services.settings.state.get().recent);
   });
-  ipcMain.handle("project:removeRecent", (e, dir: unknown) => {
+  handle("project:removeRecent", (e, dir: unknown) => {
     requireUi(e, "project:removeRecent");
     refuseWhileRestarting("project:removeRecent");
     if (typeof dir !== "string") throw new Error("project:removeRecent expects a folder");
@@ -949,7 +893,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       { reported: true },
     );
   });
-  ipcMain.handle("project:openDialog", async (e, title: unknown) => {
+  handle("project:openDialog", async (e, title: unknown) => {
     requireUi(e, "project:openDialog");
     if (services.testHooks && process.env.KINETIC_TEST_OPEN_FOLDER !== undefined)
       return process.env.KINETIC_TEST_OPEN_FOLDER || null;
@@ -965,7 +909,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  ipcMain.handle("project:open", async (e, dir: unknown, replaceRecent: unknown) => {
+  handle("project:open", async (e, dir: unknown, replaceRecent: unknown) => {
     if (replaceRecent !== undefined) {
       requireUi(e, "project:open");
       refuseWhileRestarting("project:open");
@@ -992,7 +936,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   // New Project. Main fills its own templates registry (the page fills its own).
   registerBuiltInTemplates();
-  ipcMain.handle("project:newDefaults", async (e, parent: unknown) => {
+  handle("project:newDefaults", async (e, parent: unknown) => {
     requireUi(e, "project:newDefaults");
     if (parent !== undefined && (typeof parent !== "string" || parent === "")) {
       throw new Error("project:newDefaults expects a folder");
@@ -1013,13 +957,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   const creates = services.creates ?? new CreatesInFlight();
   if (services.testHooks === true) {
-    ipcMain.handle("project:testRegisterTemplates", (e, defs: unknown) => {
+    handle("project:testRegisterTemplates", (e, defs: unknown) => {
       requireUi(e, "project:testRegisterTemplates");
       if (!Array.isArray(defs)) throw new Error("project:testRegisterTemplates expects a list");
       for (const def of defs) registerTemplate(def as TemplateDef);
     });
   }
-  ipcMain.handle("project:create", async (e, raw: unknown) => {
+  handle("project:create", async (e, raw: unknown) => {
     requireUi(e, "project:create");
     const req = readNewProjectRequest(raw);
     const io = services.io ?? REAL_IO;
@@ -1069,7 +1013,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           },
         };
   });
-  ipcMain.handle("project:chooseParent", async (e, start: unknown, title: unknown) => {
+  handle("project:chooseParent", async (e, start: unknown, title: unknown) => {
     requireUi(e, "project:chooseParent");
     if (typeof start !== "string" || start === "") {
       throw new Error("project:chooseParent expects a folder");
@@ -1085,7 +1029,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  ipcMain.handle("project:close", async () => {
+  handle("project:close", async () => {
     const mine = ++latest;
     if (!(await releaseSnapshots())) throw new ProjectError(stillSaving);
     if (mine !== latest) return null;
@@ -1107,12 +1051,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (old) await inTime(old.whenRead());
     return closed;
   });
-  ipcMain.handle("project:revealFolder", async () => {
+  handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
   });
 
   // Opens a project file (project.json or a component) in the editor, at a line.
-  ipcMain.handle("project:openInEditor", async (e, file: unknown, line: unknown) => {
+  handle("project:openInEditor", async (e, file: unknown, line: unknown) => {
     requireUi(e, "project:openInEditor");
     if (!session) throw new Error("Open a project first");
     if (typeof file !== "string") throw new Error("project:openInEditor expects a file name");
@@ -1129,7 +1073,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     );
   });
   // Where a failing clip's code is, so its row can open the file.
-  ipcMain.handle("project:locateClip", async (e, clip: unknown) => {
+  handle("project:locateClip", async (e, clip: unknown) => {
     requireUi(e, "project:locateClip");
     const c = clip as {
       clipId?: unknown;
@@ -1157,7 +1101,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 
   // An undoable change to project.json (plan Tasks 10 and 18): a batch, all or nothing, one at a
   // time, read fresh each time.
-  ipcMain.handle("project:applyBatch", (e, callsArg: unknown, metaArg: unknown) => {
+  handle("project:applyBatch", (e, callsArg: unknown, metaArg: unknown) => {
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
@@ -1266,15 +1210,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // The open project's files under components/ only (code-files.ts), for the app's own window;
   // every refusal is a `Refusal` with a `code.*` code, never a throw (a throw: not the window).
   const noProject = { refusal: NO_PROJECT_REFUSAL };
-  ipcMain.handle("code:list", async (e) => {
+  handle("code:list", async (e) => {
     requireUi(e, "code:list");
     return session ? listCodeFiles(session.dir, services.io ?? REAL_IO) : [];
   });
-  ipcMain.handle("code:read", async (e, file: unknown) => {
+  handle("code:read", async (e, file: unknown) => {
     requireUi(e, "code:read");
     return session ? readCodeFile(session.dir, file, services.io ?? REAL_IO) : noProject;
   });
-  ipcMain.handle("code:apply", (e, change: unknown) => {
+  handle("code:apply", (e, change: unknown) => {
     requireUi(e, "code:apply");
     // the open it was asked in, as for project:applyBatch: after a close and an open of the same
     // folder the page's history is new, so a change still queued from before is refused
@@ -1293,7 +1237,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // ---- app ----
   // "Restart now": project writes already asked for land first, and those that arrive while it
   // saves land before the exit; settings writes are refused meanwhile.
-  ipcMain.handle("app:restart", async (e) => {
+  handle("app:restart", async (e) => {
     requireUi(e, "app:restart");
     if (!services.restart) throw new Error("app:restart is not available");
     restarting = true;
@@ -1309,23 +1253,23 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       restarting = false;
     }
   });
-  ipcMain.handle("project:localPrefs", async () => {
+  handle("project:localPrefs", async () => {
     if (!local) return {};
     return { ...(await local).values() };
   });
-  ipcMain.handle("project:listSnapshots", async (e) => {
+  handle("project:listSnapshots", async (e) => {
     requireUi(e, "project:listSnapshots");
     const active = browser;
     const list = await active?.store.list();
     return active === browser ? (list ?? []) : [];
   });
-  ipcMain.handle("project:previewSnapshot", async (e, name: unknown) => {
+  handle("project:previewSnapshot", async (e, name: unknown) => {
     requireUi(e, "project:previewSnapshot");
     const active = browser;
     const result = await active?.preview(name);
     return active === browser && result ? result : snapshotExpired();
   });
-  ipcMain.handle("project:restoreSnapshot", (e, request: unknown) => {
+  handle("project:restoreSnapshot", (e, request: unknown) => {
     requireUi(e, "project:restoreSnapshot");
     refuseWhileRestarting("project:restoreSnapshot");
     const active = browser;
@@ -1337,32 +1281,32 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = codeWrites = run.catch(() => {});
     return run;
   });
-  ipcMain.handle("project:snapshotCount", async () =>
+  handle("project:snapshotCount", async () =>
     session ? (await listSnapshots(session.dir, services.io ?? {})).length : 0,
   );
   // the project's cache folder (Task 39): view data the page makes again at any time
   // Match the last successful open, not latest (a pending or failed open changes latest).
   // Decoding can outlive its project, even when the same folder opens again (#340).
   const ownsSession = (id: unknown) => typeof id === "number" && id === lastPayload?.sessionId;
-  ipcMain.handle("project:cacheRead", async (e, name: unknown, owner: unknown) => {
+  handle("project:cacheRead", async (e, name: unknown, owner: unknown) => {
     requireUi(e, "project:cacheRead");
     return session && ownsSession(owner) ? readCache(services.io ?? {}, session.dir, name) : null;
   });
-  ipcMain.handle("project:waveformKey", async (e, source: unknown, owner: unknown) => {
+  handle("project:waveformKey", async (e, source: unknown, owner: unknown) => {
     requireUi(e, "project:waveformKey");
     return session && ownsSession(owner) ? session.waveformKey(source) : null;
   });
-  ipcMain.handle("project:audioBytes", async (e, id: unknown, owner: unknown) => {
+  handle("project:audioBytes", async (e, id: unknown, owner: unknown) => {
     requireUi(e, "project:audioBytes");
     return session && ownsSession(owner) ? session.audioBytes(id) : null;
   });
-  ipcMain.handle("project:cacheWrite", async (e, name: unknown, bytes: unknown, owner: unknown) => {
+  handle("project:cacheWrite", async (e, name: unknown, bytes: unknown, owner: unknown) => {
     requireUi(e, "project:cacheWrite");
     if (!(bytes instanceof Uint8Array)) throw new Error("A cache file's bytes are a Uint8Array");
     if (session && ownsSession(owner))
       await writeCache(services.io ?? {}, session.dir, name, bytes);
   });
-  ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
+  handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
     requireUi(e, "project:setLocalPref");
     refuseWhileRestarting("project:setLocalPref");
     if (!local) throw new Error("Open a project first");
@@ -1413,11 +1357,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     dispose() {
       offChanged();
       offNotice();
-      for (const c of CHANNELS) ipcMain.removeHandler(c);
-      ipcMain.removeAllListeners("project:listening");
-      ipcMain.removeAllListeners("project:components");
-      ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
-      ipcMain.removeAllListeners(DIAGNOSTICS_WORKER_CHANNEL);
+      for (const c of handled.splice(0)) ipcMain.removeHandler(c);
+      for (const c of listened.splice(0)) ipcMain.removeAllListeners(c);
       relay.endAll();
     },
   };
@@ -1443,12 +1384,18 @@ function batchOf(v: unknown): OperationCall[] {
       throw new Error("project:applyBatch expects calls of { type, payload }");
     return { type: x.type, payload: x.payload ?? null };
   });
+  // all payloads together first, measured without writing them out (#78): calls may share one
+  // payload, so each alone within the cap says nothing of the batch
+  if (
+    jsonBytes(
+      calls.map((c) => c.payload),
+      MAX_BATCH_BYTES,
+    ) > MAX_BATCH_BYTES
+  )
+    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
   // each payload by the project's rule (#264): an undo main issued may put back a -0 the file held
   for (const c of calls)
     checkPlainJson(c.payload, MAX_BATCH_BYTES, "project:applyBatch", PROJECT_PAYLOAD);
-  const bytes = Buffer.byteLength(JSON.stringify(calls.map((c) => c.payload)), "utf8");
-  if (bytes > MAX_BATCH_BYTES)
-    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
   return calls;
 }
 

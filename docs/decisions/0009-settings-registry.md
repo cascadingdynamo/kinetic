@@ -29,3 +29,6 @@ Settings grew by hand: `uiScale`, `editorCommand` and `userPresets` were fields 
 ## Update 2026-12-03 (extension reads)
 A declaration may say `extensions: "read"`. Extensions read Kinetic's settings through `api.settings.get`, except those with `agent: "blocked"` (the editor command), which stay hidden unless the declaration opts in this way. Details in ADR 0007's Task 14 security review update.
 
+
+## Update 2026-12-17 (read-only files, file kinds)
+A settings, machine or state file that isn't writable (read-only) is never written over, the rule project files already follow (`replaceIfUnchanged`): the write is refused at once on macOS, Linux and Windows alike (`writeTextAtomic` checks write access first), the change stays in memory, and the failed save is told as any other. Before, macOS and Linux replaced the file through the rename and Windows retried for about 2 s, then failed. The stores read only a regular file of at most 64 MiB (`readStoreFile`); a FIFO, a device or a larger file counts as unreadable. Break-it review #78.

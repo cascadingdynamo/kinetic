@@ -110,3 +110,82 @@ export function tooDeepProblem(
   const where = at.length > 0 ? ` (at ${shown.join(".")})` : "";
   return `${what} is nested too deep (over ${max} levels)${where}`;
 }
+
+/** UTF-8 bytes of `s` (a lone surrogate counts 3, as Node's writer replaces it). */
+function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c < 0xdc00 && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/** The bytes of a string as JSON writes it, quotes and escapes included. */
+const stringBytes = (s: string): number => utf8Length(JSON.stringify(s));
+
+/**
+ * The UTF-8 bytes of `JSON.stringify(v)` for a plain JSON value, measured without writing it out,
+ * or `cap + 1` as soon as it is over `cap`. A value received over IPC keeps its shared references,
+ * so a few hundred bytes can stand for billions once written out: each object is measured once
+ * and its size reused wherever it appears again, so the time is linear in the value as received,
+ * never in its written length. Anything JSON can't write (a cycle counts as over `cap`; a Date,
+ * Map, typed array or class instance as an empty object, not walked) is an estimate only: the
+ * plain JSON check refuses such a value anyway. A loop, not recursion.
+ */
+export function jsonBytes(v: unknown, cap: number): number {
+  const over = cap + 1;
+  const leaf = (x: unknown): number => {
+    if (typeof x === "string") return x.length > cap ? over : stringBytes(x);
+    if (typeof x === "number") return Number.isFinite(x) ? String(x).length : 4;
+    if (typeof x === "boolean") return x ? 4 : 5;
+    return 4; // null, and what JSON writes as null in a list
+  };
+  interface Frame {
+    x: object;
+    members: ArrayLike<unknown>;
+    i: number;
+    total: number;
+  }
+  const size = new WeakMap<object, number>();
+  const above = new Set<object>();
+  const open = (x: unknown): Frame | number => {
+    if (typeof x !== "object" || x === null) return leaf(x);
+    const known = size.get(x);
+    if (known !== undefined) return known;
+    if (above.has(x)) return over;
+    const list = Array.isArray(x);
+    const proto = Object.getPrototypeOf(x);
+    if (!list && proto !== Object.prototype && proto !== null) return 2;
+    const members: ArrayLike<unknown> = list ? x : Object.values(x);
+    // brackets and commas, then each key with its colon
+    let total = 2 + Math.max(0, members.length - 1);
+    if (!list) for (const k of Object.keys(x)) total += stringBytes(k) + 1;
+    above.add(x);
+    return { x, members, i: 0, total };
+  };
+  const first = open(v);
+  if (typeof first === "number") return Math.min(first, over);
+  const stack: Frame[] = [first];
+  for (;;) {
+    const f = stack[stack.length - 1] as Frame;
+    if (f.total > cap) return over;
+    if (f.i < f.members.length) {
+      const c = open(f.members[f.i++]);
+      if (typeof c === "number") f.total += c;
+      else stack.push(c);
+      continue;
+    }
+    stack.pop();
+    above.delete(f.x);
+    size.set(f.x, f.total);
+    const up = stack[stack.length - 1];
+    if (!up) return f.total;
+    up.total += f.total;
+  }
+}

@@ -51,6 +51,9 @@ export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
 
 export interface Diagnostics {
+  /** Why the session log can't be written (a full disk, a profile folder Kinetic can't write
+      to): it is then kept in memory only, for crash context. Undefined while it can. */
+  readonly problem?: unknown;
   log(level: LogLevel, msg: string, data?: Record<string, unknown>): void;
   /** Events forwarded from other processes. */
   ingest(e: LogEvent): void;
@@ -86,16 +89,25 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
   const root = diagnosticsDir();
   const logsDir = join(root, "logs");
   const crashesDir = join(root, "crashes");
-  mkdirSync(logsDir, { recursive: true });
-  mkdirSync(crashesDir, { recursive: true });
+  // best effort: a profile that can't be written stops the log and crash reports, never the start
+  let folderProblem: unknown;
+  for (const d of [logsDir, crashesDir]) {
+    try {
+      mkdirSync(d, { recursive: true });
+    } catch (e) {
+      folderProblem ??= e;
+    }
+  }
   pruneSessions(logsDir, o.keepSessions ?? 20);
   pruneReports(crashesDir, KEPT_REPORTS);
 
   const logger = new SessionLogger(join(logsDir, `${fileStamp()}-${process.pid}.jsonl`), o.proc);
+  const problem = folderProblem ?? logger.problem;
   const sinks: DiagnosticsSink[] = [];
   let readOutputTail: (() => OutputEntry[]) | undefined;
 
   const diag: Diagnostics = {
+    ...(problem !== undefined ? { problem } : {}),
     log: (level, msg, data) => logger.log(level, msg, data),
     ingest: (e) => logger.ingest(e),
     recordOperation: (op) => logger.recordOperation(op),

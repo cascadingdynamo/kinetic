@@ -24,7 +24,7 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClipError, projectLength } from "@kinetic/engine";
+import { type ClipError, jsonBytes, projectLength } from "@kinetic/engine";
 import { markMuted, type Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
@@ -54,6 +54,8 @@ declare const __APP_VERSION__: string | undefined;
 
 export { RENDER_HOST_SCHEME };
 
+/** The most a reply from the render host may weigh as JSON (its frames' bytes aside). */
+const MAX_REPLY_BYTES = 32 * 1024 * 1024;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
@@ -264,7 +266,11 @@ export class RenderHost {
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", (e) => e.preventDefault());
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
-      if (current()) this.onReply(msg);
+      if (!current()) return;
+      // from component code, keeping its shared references: measured before anything walks it
+      // (#78); its frames' bytes are not walked
+      if (jsonBytes(msg, MAX_REPLY_BYTES) > MAX_REPLY_BYTES) this.tooLarge(msg);
+      else this.onReply(msg);
     });
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
@@ -379,6 +385,16 @@ export class RenderHost {
     this.pending.delete(jobId);
     this.relay.endJob(jobId);
     return p;
+  }
+
+  /** A reply over `MAX_REPLY_BYTES`: its job fails, nothing of it is used. */
+  private tooLarge(msg: HostReply): void {
+    this.diag.log("warn", "render host reply too large: dropped", { type: String(msg.type) });
+    const id = "jobId" in msg ? msg.jobId : undefined;
+    const p = typeof id === "number" ? this.pending.get(id) : undefined;
+    if (!p || typeof id !== "number") return;
+    this.finish(id);
+    p.reject(new Error("The render worker sent a reply too large to use"));
   }
 
   private onReply(msg: HostReply): void {

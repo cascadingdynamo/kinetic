@@ -411,3 +411,21 @@ setTimeout(() => { throw new Error("with-sink"); }, 0);`,
     expect(reports[0]).toMatchObject({ kind: "rejection", message: "rejected" });
   }, 30000);
 });
+
+describe("the session log is bounded (#78)", () => {
+  it("cuts a long line and stops the file at its limit, with one line saying so", async () => {
+    const { MAX_LINE, MAX_LOG_FILE, SessionLogger } = await import(
+      "../../../src/diagnostics/logger.js"
+    );
+    const logger = new SessionLogger(join(dir, "s.jsonl"), "app");
+    const big = "x".repeat(MAX_LINE);
+    const n = Math.ceil(MAX_LOG_FILE / (MAX_LINE / 4)) + 10;
+    for (let i = 0; i < n; i++) logger.log("info", "m", { a: big.slice(0, MAX_LINE / 4 - 100) });
+    logger.log("info", "huge", { a: big, b: big });
+    await logger.flush();
+    const text = readFileSync(join(dir, "s.jsonl"), "utf8");
+    expect(text.length).toBeLessThan(MAX_LOG_FILE + MAX_LINE * 2);
+    expect(text.trimEnd().split("\n").at(-1)).toContain("Log file full");
+    expect(logger.logTail().at(-1)).toMatchObject({ msg: "huge", data: { a: "[Too large]" } });
+  });
+});
