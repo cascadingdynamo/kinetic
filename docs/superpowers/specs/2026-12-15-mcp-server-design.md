@@ -280,7 +280,7 @@ Out: the shared `ChangeResult`.
 ```
 ```json
 { "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
-  "verify": { "kind": "frames", "ranges": [{ "from": 0, "to": 89 }] }, "warnings": [] }
+  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] }, "warnings": [] }
 ```
 
 ### `check`
