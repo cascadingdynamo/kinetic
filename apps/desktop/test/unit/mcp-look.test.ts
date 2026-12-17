@@ -604,6 +604,76 @@ describe("before and after", () => {
     expect(await noteFor([wrong("a", 0)], [wrong("a", 1)])).not.toContain("Before has");
   });
 
+  describe("tells a problem apart by the id of what has it, not by its number", () => {
+    /** What is said when the project was `old` and is `now`, with the one fault at `path` in each. */
+    const noteFor = async (
+      old: { doc: object; path: Problem["path"] },
+      now: { doc: object; path: Problem["path"] },
+      clipId?: string,
+    ) => {
+      const file = join(project, "project.json");
+      const save = (doc: object, name: string) => {
+        write(30, [{ ...at(1), name }]);
+        const json = JSON.parse(readFileSync(file, "utf8"));
+        const { clip, ...rest } = doc as { clip?: object };
+        Object.assign(json, rest);
+        Object.assign(json.tracks[0].clips[0], clip);
+        writeFileSync(file, JSON.stringify(json));
+      };
+      save(old.doc, "Then");
+      const before = await readId();
+      save(now.doc, "Now");
+      host.renderFrame.mockImplementation(async (p, frame) => {
+        const { path } = JSON.stringify((p as LoadedProject).json).includes('"Then"') ? old : now;
+        const problem = {
+          severity: "warning",
+          code: "invalid-prop",
+          message: "the fault",
+        } as const;
+        return {
+          ...(await frameOf(p, frame)),
+          problems: [{ ...problem, path, ...(clipId ? { clipId } : {}) }],
+        };
+      });
+      return (await answered({ before, frames: [3] })).note;
+    };
+    const modifiers = (...ids: string[]) => ({
+      clip: { modifiers: ids.map((id) => ({ id, type: "Blur", props: {} })) },
+    });
+    const blur = (n: number) => ["tracks", 0, "clips", 0, "modifiers", n, "props", "radius"];
+    const keys = (...ids: string[]) => ({
+      clip: {
+        props: { size: { keyframes: ids.map((id, i) => ({ id, frame: i, value: 9 })) } },
+      },
+    });
+    const key = (n: number) => ["tracks", 0, "clips", 0, "props", "size", "keyframes", n, "value"];
+    const assets = (...ids: string[]) => ({
+      assets: ids.map((id) => ({ id, type: "image", path: `${id}.png` })),
+    });
+    const asset = (n: number) => ["assets", n, "path"];
+
+    it.each([
+      ["modifier", modifiers, blur, "c1"],
+      ["key", keys, key, "c1"],
+      ["asset", assets, asset, undefined],
+    ] as const)("a %s", async (_, having, pathOf, clipId) => {
+      const old = { doc: having("a"), path: pathOf(0) };
+      // another one in front of it
+      const moved = { doc: having("new", "a"), path: pathOf(1) };
+      expect(await noteFor(old, moved, clipId)).not.toContain("Before has");
+      // another one with the same fault in its place
+      const replaced = { doc: having("b"), path: pathOf(0) };
+      expect(await noteFor(old, replaced, clipId)).toContain("Before has an error");
+    });
+
+    it("by its number where there is no id", async () => {
+      const [old, other] = [0, 1].map((n) => ({ doc: {}, path: ["nowhere", n] }));
+      if (!old || !other) throw new Error("no paths");
+      expect(await noteFor(old, old)).not.toContain("Before has");
+      expect(await noteFor(old, other)).toContain("Before has an error");
+    });
+  });
+
   it("names a component that doesn't build", async () => {
     write(30, [at(1)]);
     const before = await readId();

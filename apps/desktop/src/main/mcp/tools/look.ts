@@ -279,22 +279,44 @@ function framesOf(
   };
 }
 
+/** A problem's `path` in `json`, with the id of each item of a list instead of its number, which
+    changes with the items around it. One without an id keeps its number. */
+function pathById(json: unknown, path: Problem["path"]): (string | number)[] {
+  let at = json;
+  return path.map((step) => {
+    at = (at as Record<string | number, unknown> | null | undefined)?.[step];
+    const id = typeof step === "number" && (at as { id?: unknown } | null | undefined)?.id;
+    return typeof id === "string" ? id : step;
+  });
+}
+
+/** What is wrong with one side, and the JSON its paths are in. */
+interface Wrong {
+  problems: readonly Problem[];
+  json: unknown;
+}
+
 /** Says what is wrong with the project besides, for what a picture can't show: a misspelt prop, or
     the component file behind an unknown component. `before`: what is wrong with that side. */
-function problemText(problems: readonly Problem[], before: readonly Problem[] = []): string {
+function problemText(now: Wrong, before: Wrong = { problems: [], json: null }): string {
   const toTell = (of: readonly Problem[]) =>
     of.filter((p) => p.severity !== "suggestion" && !p.muted);
-  const told = toTell(problems);
-  // a clip by its id: its place changes with the clips around it
-  const key = ({ clipId, path, message }: Problem) =>
-    JSON.stringify([clipId, clipId && path[2] === "clips" ? path.slice(4) : path, message]);
-  const known = new Set(told.map(key));
+  const told = toTell(now.problems);
+  // a clip moved to another track is still that clip
+  const keyIn =
+    (json: unknown) =>
+    ({ clipId, path, message }: Problem) => {
+      const ids = pathById(json, path);
+      return JSON.stringify([clipId, clipId && path[2] === "clips" ? ids.slice(4) : ids, message]);
+    };
+  const known = new Set(told.map(keyIn(now.json)));
+  const keyBefore = keyIn(before.json);
   return [
     wrongText("The project has", "", told, "Use `check` for all."),
     wrongText(
       "Before has",
       " that After doesn't have",
-      toTell(before).filter((p) => !known.has(key(p))),
+      toTell(before.problems).filter((p) => !known.has(keyBefore(p))),
       "So Before may not look as the video did then.",
     ),
   ]
@@ -308,6 +330,11 @@ function wrongText(who: string, unlike: string, told: readonly Problem[], then: 
   const count = told.length === 1 ? "an error or warning" : `${told.length} errors or warnings`;
   return `${who} ${count}${unlike}, first: ${cut(first.message, 200).replace(/\.$/, "")}. ${then}`;
 }
+
+const wrongWith = ({ loaded }: Side, drawn: readonly Frame[]): Wrong => ({
+  problems: drawn.at(-1)?.problems ?? [],
+  json: loaded.json,
+});
 
 /** Says which clips froze, and what to do. */
 const frozenText = (clips: readonly { id: string; name: string }[]) =>
@@ -708,7 +735,7 @@ export async function lookAt(
         : frozen.length > 0
           ? ""
           : "Every clip could be drawn.",
-      problemText(drawn.at(-1)?.problems ?? [], drawnBefore.at(-1)?.problems),
+      problemText(wrongWith(now, drawn), before && wrongWith(before, drawnBefore)),
       left.length > 0
         ? `Drawing took too long, so these frames aren't there: ${left.join(", ")}. ${frozenText(frozen)}Then ask for those frames alone.`
         : "",
