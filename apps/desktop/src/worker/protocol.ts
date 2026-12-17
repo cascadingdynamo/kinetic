@@ -117,7 +117,8 @@ export interface StripPicture {
   height: number;
   /** The part of every frame that is shown. */
   crop: { x: number; y: number; width: number; height: number };
-  /** Each frame's cell. Its label goes into the space above it. */
+  /** Each frame's cell. Its label goes into the space above it. `crop`: its own part, as large as
+      the others'. `inset`: where the whole frame goes, over it. */
   cells: {
     png: Uint8Array;
     label: string;
@@ -125,6 +126,8 @@ export interface StripPicture {
     y: number;
     width: number;
     height: number;
+    crop?: StripPicture["crop"];
+    inset?: StripPicture["crop"];
   }[];
 }
 export type HostJob =
