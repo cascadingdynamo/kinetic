@@ -35,6 +35,8 @@ jobs:
             else
               echo "Merging this releases **v$VERSION**"
               echo
+              npx --no -- tsx evals/mcp/baseline.ts
+              echo
               CHANGELOG="$(RUST_LOG=error npx --no -- git-cliff --config cliff.toml --unreleased --tag "v$VERSION" --strip all)"
               for g in Breaking Added Fixed Performance; do
                 n="$(printf '%s\n' "$CHANGELOG" | awk -v g="### $g" '$0==g{f=1;next} /^### /{f=0} f&&/^- /{c++} END{print c+0}')"

@@ -36,7 +36,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | 13 | [Compatibility laboratory](#13-compatibility-laboratory) | Partial | Ongoing after stable releases; the first step at the next format change | S / S | Keep one real project for each format |
 | 14 | [Plugin conformance](#14-plugin-conformance) | Partial | M5 or afterward | M / M | #218 and #226, then faulty test plugins |
 | 15 | [Stable and experimental APIs](#15-stable-and-experimental-apis) | Established for one API | After API 1.0 | S / M | Nothing until 1.0 |
-| 16 | [Agent evaluations over time](#16-agent-evaluations-over-time) | Planned | MCP–M7 | M / M | Keep each run's results with its versions |
+| 16 | [Agent evaluations over time](#16-agent-evaluations-over-time) | Partial | MCP–M7 | M / M | Keep each run's results with its versions |
 | 17 | [Release integrity](#17-release-integrity) | Partial | Incrementally or afterward | S / S | Correct the licence list, then a scheduled check for known vulnerabilities |
 
 **What not to build** is gathered [at the end](#not-worth-building).
@@ -261,15 +261,15 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 **Verdict.** Premature now.
 
 ### 16. Agent evaluations over time
-**Today.** The design of the evaluations ([MCP spec, section 12](superpowers/specs/2026-12-15-mcp-server-design.md#12-evals)), a loader for tasks in `evals/mcp/`, and automatic checks on every refusal and tool description ([ax](guide/ax.md)).
+**Today.** The design of the evaluations ([MCP spec, section 12](superpowers/specs/2026-12-15-mcp-server-design.md#12-evals)), the tasks, their runner and a first baseline in `evals/mcp/`, the owner's rule for one round before a release that changes agent tools ([Measured](guide/ax.md#measured)), and automatic checks on every refusal and tool description ([ax](guide/ax.md)).
 
-**Planned.** The first evaluations with the MCP server (#414), signs of friction (#74), whether technique folders help (#415), and whether people can revise what an agent made (#351). A fifth of the tasks is held out from tuning, and a check is to fail when scores get worse, its threshold still open.
+**Planned.** Signs of friction (#74), whether technique folders help (#415), and whether people can revise what an agent made (#351). A fifth of the tasks is held out from tuning.
 
-**Missing.** A kept record of results from one release to the next.
+**Missing.** Results from more than one release.
 
-**Cost.** Paid runs. The owner decides on recurring budgets only after the first costs are known.
+**Cost.** Paid runs, at most $2 a round (owner, 2026-12-17).
 
-**Build when** the first full run exists. Repeat it when tools or their texts change in a way agents notice, not on a calendar.
+**Repeat it** when tools or their texts change in a way agents notice, not on a calendar.
 
 **Small step.** Save each result with the Kinetic version, the model, the AI app and the cost. Without those, later comparisons mean little, because models change too.
 

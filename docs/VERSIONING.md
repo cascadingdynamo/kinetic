@@ -31,7 +31,7 @@ The extension API has its own version, `KINETIC_API_VERSION`, separate from the 
 
 - Locally: `npm run version:next` prints the version this branch would release (for example `0.2.0`), or `none`.
 - `npm run changelog` prints the full changelog from the tags.
-- On a pull request into `main`, a bot comment says `Merging this releases **vX.Y.Z**` (with the changelog) or that no release is created.
+- On a pull request into `main`, a bot comment says `Merging this releases **vX.Y.Z**` (with the changelog) or that no release is created. Before a release it also says when agent tools changed since they were last [measured](guide/ax.md#measured).
 
 ## What happens on merge
 
