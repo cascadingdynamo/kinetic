@@ -6,7 +6,7 @@ import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
-import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
+import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
@@ -24,6 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
 beforeEach(() => {
   exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
@@ -34,13 +35,14 @@ async function call(
   stored: Record<string, string> = {},
   o: Partial<CallContext> = {},
 ) {
-  const powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects());
+  const powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
   const answer = await runTool(exportTool, input, {
     project: async () => dir,
     isOutside: async (of, file) => (await wayOut(of, file)) !== null,
     reads: () => Promise.reject(new Error("not here")) as never,
     agent: "agent:Test",
     signal: new AbortController().signal,
+    settings: settingsReader(NO_SETTINGS),
     renderer: () => Promise.reject(new Error("not here")),
     gate: async (asked) => agentAccess(asked, { values: stored }),
     powers: (asked) => powers("agent:Test", asked),

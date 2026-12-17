@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
-import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
+import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
@@ -50,6 +50,7 @@ vi.mock("node:fs/promises", async (original) => {
 
 const EXPORTS = "kinetic.agents.exporting";
 const OUTSIDE = "kinetic.agents.outsideFiles";
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const VIDEO = Buffer.from("a new video");
 
 let base: string;
@@ -70,7 +71,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
   values = { [EXPORTS]: "ask" };
   approvals = new Approvals();
-  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects());
+  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
   starting = drawing = disk.before = () => {};
   exportMp4.mockReset().mockImplementation(async (_project, out, _told, signal, beforeRename) => {
     await starting();
@@ -96,6 +97,7 @@ const call = (input: object, reply?: Reply, o: Partial<CallContext> = {}) =>
     reads: () => Promise.reject(new Error("not here")) as never,
     agent: "agent:Test Client",
     signal: new AbortController().signal,
+    settings: settingsReader(NO_SETTINGS),
     renderer: () => Promise.reject(new Error("not here")),
     gate: async (asked) => agentAccess(asked, { values }),
     powers: (asked) => powers("agent:Test Client", asked),
@@ -287,7 +289,7 @@ describe("nothing outside the project is looked at before a yes", () => {
   });
 
   it("a network path, and another drive, on Windows", async () => {
-    powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), "win32");
+    powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS, "win32");
     const win = { path: win32, readlink: (p: string) => Promise.reject(new Error(p)) };
     for (const [out_file, folder] of [
       ["\\\\evil.example\\share\\a.mp4", "\\\\evil.example\\share\\"],

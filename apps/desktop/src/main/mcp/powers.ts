@@ -16,13 +16,23 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
+import {
+  type AgentSettingsOptions,
+  checkSetting,
+  getSetting,
+  listSettings,
+  resetSetting,
+  type SettingWritten,
+  setSetting,
+} from "../agent-settings.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf } from "../revision-of.js";
+import { questionAbout } from "../setting-question.js";
 import { wayOut } from "../way-out.js";
-import { quote, quotePath } from "./approval.js";
+import { MAX_OLD_VALUE } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import {
   badName,
@@ -37,10 +47,32 @@ import {
 } from "./export-file.js";
 import { isObj, type Obj } from "./items.js";
 import { outsideRefusal, resolveProject } from "./projects.js";
+import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
-import type { Action, Asked, Powers } from "./tool.js";
+import type { Action, Asked, Powers, SettingsReader } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
+
+/** The settings these tools reach, and where their values are. */
+export type Profile = Pick<AgentSettingsOptions, "userDataDir" | "settings">;
+
+export const settingsReader = (profile: Profile): SettingsReader => {
+  const at = (dir?: string) => ({ ...profile, ...(dir === undefined ? {} : { projectDir: dir }) });
+  return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
+};
+
+const isLong = (value: unknown) => JSON.stringify(value).length > MAX_OLD_VALUE;
+const VALUE_TOO_LONG = {
+  code: "setting.valueTooLong",
+  message: `The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
+  field: "value",
+  fix: "Nothing was changed. Give a shorter value.",
+};
+const oldValueTooLong = (id: string) => ({
+  code: "setting.oldValueTooLong",
+  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change "${id}".`,
+  fix: "Nothing was changed. Ask the user to change it in Kinetic.",
+});
 
 /** Stops an export right before its video gets its name. */
 class NotAllowed extends Error {
@@ -106,6 +138,7 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
+  profile: Profile,
   platform: NodeJS.Platform = process.platform,
 ) {
   const made: Made = new Map();
@@ -114,16 +147,16 @@ export function powersOf(
       agent called it. */
   const requestOf = (id: string) =>
     createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
+  const refused = (r: Refusal): Extract<ApplyResult, { ok: false }> => ({
+    ok: false,
+    refusal: { index: null, type: null, at: "", ...r },
+  });
   return (
     agent: `agent:${string}`,
-    { categories, allowed, signal }: Asked,
+    { categories, allowed, signal, setting: own }: Asked,
     turn?: Turn,
   ): Powers => ({
     async editing(dir, given, operations, { readId, label, dryRun, request }) {
-      const refused = (r: Refusal): ApplyResult => ({
-        ok: false,
-        refusal: { index: null, type: null, at: "", ...r },
-      });
       const read = readCalls(given);
       if ("refusal" in read) return { ok: false, refusal: read.refusal };
       const { calls } = read;
@@ -282,6 +315,93 @@ export function powersOf(
         if (refusal === null) throw error;
         return refusal;
       }
+    },
+    async setting(id, change, { project: given, readId, request }) {
+      const scope = profile.settings.find((d) => d.id === id)?.scope;
+      const inProject = scope === "project" || scope === "project-local";
+      const edits = scope === "project";
+      await turn?.wait(signal);
+      const project = inProject ? await resolveProject(projects, given) : undefined;
+      // none named: what the setting's own level says comes first
+      if (typeof project === "object" && given !== undefined) return project;
+      const told = (r: Refusal) =>
+        r.code === "setting.needsProject" &&
+        typeof project === "object" &&
+        project.code !== "project.needed"
+          ? project
+          : r;
+      const options: AgentSettingsOptions = {
+        ...profile,
+        agent: agentOf(agent) as string,
+        signal,
+        ...(typeof project === "string"
+          ? {
+              projectDir: project,
+              // it may have waited for another write since
+              allowed: async () => {
+                const still = await resolveProject(projects, project);
+                return typeof still === "string" ? null : still;
+              },
+            }
+          : {}),
+        ...(own?.approval ? { approval: own.approval } : {}),
+      };
+      const run = async (
+        given: AgentSettingsOptions,
+      ): Promise<SettingWritten | { ok: false; refusal: Refusal }> => {
+        for (let o = given; ; ) {
+          const check = await checkSetting(id, change, o);
+          if (!check.ok) return check;
+          const { asks, def, was } = check;
+          if (change && isLong(change.value)) return { ok: false, refusal: VALUE_TOO_LONG };
+          // the answer is the only way back, but for a default and for what Undo reaches
+          const lost = was.stored && !edits && isLong(was.value);
+          if (lost && !asks) return { ok: false, refusal: oldValueTooLong(id) };
+          const write = (more: Pick<AgentSettingsOptions, "says">) =>
+            change
+              ? setSetting(id, change.value, { ...o, ...more })
+              : resetSetting(id, { ...o, ...more });
+          if (!asks) return write({});
+          const says = await questionAbout({
+            def,
+            was: was.value,
+            change,
+            lost,
+            ...(typeof project === "string" ? { project } : {}),
+          });
+          if (says === null) return { ok: false, refusal: asks.refusal };
+          if (o.approval) {
+            const r = await write({ says });
+            // an approval of something else, a late or used one, or the value changed while the write
+            // waited: asked again, about what is there now
+            if (r.ok || r.refusal.code !== asks.refusal.code) return r;
+            const { approval: _, ...without } = o;
+            o = without;
+            continue;
+          }
+          const question = { wants: says, exact: { ...asks.exact, says } };
+          return { ok: false, refusal: own?.question(question) ?? asks.refusal };
+        }
+      };
+      if (!edits || typeof project !== "string") {
+        const r = await run(options);
+        return r.ok ? r : told(r.refusal);
+      }
+      // what would be refused whatever the agent has seen, before it is sent to look
+      const first = await checkSetting(id, change, options);
+      if (!first.ok) return first.refusal;
+      let done: SettingWritten | undefined;
+      const calls = [{ type: "setProjectPref", payload: { id, ...change } }];
+      const r = await seen
+        .of(project)
+        .edit(readId, calls, createOperationContext(), async (check) => {
+          const named = request === undefined ? {} : { request: requestOf(request) };
+          const r = await run({ ...options, ...named, seen: check });
+          if (!r.ok) return refused(r.refusal);
+          done = r;
+          return r.change as ApplyResult;
+        });
+      return r.ok ? (done as SettingWritten) : r.refusal;
     },
   });
 }

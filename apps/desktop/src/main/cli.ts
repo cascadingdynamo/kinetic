@@ -82,6 +82,10 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
 const out = (text: string) => write(process.stdout, `${text}\n`);
 const err = (text: string) => write(process.stderr, `${text}\n`);
 
+/** Kinetic's settings, with the languages this build has, as the app reads them. */
+const settingsHere = async () =>
+  coreSettings(await listLocales(localesDirFor(dirname(fileURLToPath(import.meta.url)), {})));
+
 /** The project as far as it can be read without its components (for settings and clip lists). */
 function structure(p: LoadedProject): Project | null {
   return p.json === null
@@ -759,11 +763,9 @@ class Cli {
   async settings(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
       throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
-    // the languages this build has, as the app reads them
-    const locales = await listLocales(localesDirFor(dirname(fileURLToPath(import.meta.url)), {}));
     const r = await runSettings(pos, {
       userDataDir: app.getPath("userData"),
-      settings: coreSettings(locales),
+      settings: await settingsHere(),
       ...(typeof o.project === "string" ? { projectDir: userPath(o.project) } : {}),
       ...(typeof o.as === "string" ? { agent: o.as } : {}),
     });
@@ -814,6 +816,7 @@ class Cli {
     const end = await serveMcp({
       projects,
       userDataDir: app.getPath("userData"),
+      settings: await settingsHere(),
       diagnostics: this.diag,
       renderHost: () => this.renderHost(),
       stopSignals: STOP_SIGNALS,
