@@ -35,6 +35,7 @@ const TITLES: Record<ProblemCode, () => UiText<"status">> = {
   "renamed-v2-key": () => t("checks.title.renamedKey"),
   "upgrade-mismatch": () => t("checks.title.upgradeMismatch"),
   "literal-in-draw": () => t("checks.title.literalInDraw"),
+  "hidden-cuts": () => t("checks.title.hiddenCuts"),
 };
 
 /** The name of Kinetic's own check `code`, or undefined for a code that isn't one. */

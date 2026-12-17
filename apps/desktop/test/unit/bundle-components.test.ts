@@ -114,26 +114,44 @@ export default defineComponent({
       return dir;
     };
 
-    it("adds a suggestion per literal in a built component's draw, located in its file", async () => {
+    it("adds one suggestion for a built component, at its first fixed value", async () => {
       const dir = project({ "Live.ts": LIVE });
       try {
         const r = await bundleComponents(dir);
         expect(r.code).not.toBeNull();
-        expect(r.problems.map((p) => [p.severity, p.code, p.file, p.line, p.message])).toEqual([
-          [
-            "suggestion",
-            "literal-in-draw",
-            "components/Live.ts",
-            6,
-            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
-          ],
-          [
-            "suggestion",
-            "literal-in-draw",
-            "components/Live.ts",
-            7,
-            'Live\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
-          ],
+        expect(r.problems).toEqual([
+          {
+            severity: "suggestion",
+            code: "literal-in-draw",
+            message:
+              'Live has 2 fixed values clips can\'t change: "#ff0000" (line 6) and "LIVE" (line 7). Make each a prop, or keep it as a named constant at the top of the file',
+            path: [],
+            file: "components/Live.ts",
+            line: 6,
+            column: 21,
+            places: [
+              { what: 'color "#ff0000"', line: 6, column: 21 },
+              { what: 'text "LIVE"', line: 7, column: 18 },
+            ],
+          },
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("counts the values in a file the components share, once, and not in one they don't use", async () => {
+      const shared = "export const paint = (ctx) => { ctx.fillStyle = '#ff0000'; };\n";
+      const user = (name: string) =>
+        `import { defineComponent } from "kinetic";\nimport { paint } from "./lib/paint";\nexport default defineComponent({ name: "${name}", props: {}, draw(ctx) { paint(ctx); } });\n`;
+      const dir = project({ "A.ts": user("A"), "B.ts": user("B") });
+      mkdirSync(join(dir, "components", "lib"));
+      writeFileSync(join(dir, "components", "lib", "paint.ts"), shared);
+      writeFileSync(join(dir, "components", "lib", "unused.ts"), shared);
+      try {
+        const { problems } = await bundleComponents(dir);
+        expect(problems.map((p) => [p.file, p.places?.length])).toEqual([
+          ["components/lib/paint.ts", 1],
         ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });

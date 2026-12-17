@@ -157,7 +157,7 @@ describe("validate", () => {
           file: "components/Live.ts",
           line: 6,
           message:
-            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
+            'Live has 1 fixed value clips can\'t change: "#ff0000" (line 6). Make it a prop, or keep it as a named constant at the top of the file',
         },
       ],
     });

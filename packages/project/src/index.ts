@@ -215,7 +215,7 @@ export {
 } from "./placement.js";
 export { isPlainJson, isWritableJson } from "./plain-json.js";
 export { problemKey, stablePath } from "./problem-place.js";
-export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
+export { hasErrors, MAX_NAMED_PLACES, type Problem, type ProblemCode } from "./problems.js";
 export {
   BUILTIN_APPS,
   BUILTIN_SETS,

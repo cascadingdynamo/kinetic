@@ -10,7 +10,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { ALL_CHECKS, type ChecksFilter } from "./checks/filter.js";
+import { type ChecksFilter, DEFAULT_CHECKS } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
 import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
@@ -254,7 +254,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
-  checksFilter: ALL_CHECKS,
+  checksFilter: DEFAULT_CHECKS,
   selection: EMPTY_SELECTION,
   opens: 0,
 

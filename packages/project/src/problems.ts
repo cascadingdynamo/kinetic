@@ -26,7 +26,8 @@ export type ProblemCode =
   | "renamed-v1-key"
   | "renamed-v2-key"
   | "upgrade-mismatch"
-  | "literal-in-draw";
+  | "literal-in-draw"
+  | "hidden-cuts";
 
 export interface Problem {
   /** A suggestion is advice (the "make it a prop" hint): it never fails a command or a write. */
@@ -40,9 +41,23 @@ export interface Problem {
   column?: number;
   /** Fingerprint of the reported source line, for stale editor markers. */
   lineHash?: number;
+  /** One suggestion stands for every place it is about in its file or clip, so a list never fills
+      with them (#467): all of them, in order. The message counts them and names the first few. */
+  places?: { what: string; line?: number; column?: number }[];
   /** Muted for its clip in project.json (`muteCheck`, #15), with the user's reason: agents see it
       marked, never hidden (`markMuted`). Never on an error. */
   muted?: { reason: string };
+}
+
+/** How many places a suggestion's message names. */
+export const MAX_NAMED_PLACES = 3;
+
+/** The first few of `places` in words, and how many more there are. */
+export function firstPlaces(places: readonly string[]): string {
+  const named = places.slice(0, MAX_NAMED_PLACES);
+  const more = places.length - named.length;
+  const last = more > 0 ? `${more} more` : named.length > 1 ? named.pop() : undefined;
+  return last === undefined ? named.join(", ") : `${named.join(", ")} and ${last}`;
 }
 
 export function hasErrors(problems: Problem[]): boolean {

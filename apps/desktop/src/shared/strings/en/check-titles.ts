@@ -136,8 +136,13 @@ export const checkTitles = {
     note: "Name of the Live Checks check that finds a project.json upgrade that couldn't be written, shown in quotes in its Mute and Unmute buttons.",
   },
   "checks.title.literalInDraw": {
-    text: "Fixed value in draw",
+    text: "Fixed values in code",
     slot: "status",
-    note: "Name of the Live Checks check that finds a fixed color, text or number in a component's draw that could be a prop, shown in quotes in its Mute and Unmute buttons.",
+    note: "Name of the Live Checks check that finds fixed colors, texts and numbers in a component's code that could be props, shown in quotes in its Mute and Unmute buttons.",
+  },
+  "checks.title.hiddenCuts": {
+    text: "Hidden cuts",
+    slot: "status",
+    note: "Name of the Live Checks check that finds a long clip with several shots in it (its values jump at the same frames), shown in quotes in its Mute and Unmute buttons. A cut: where one shot ends and the next begins.",
   },
 } as const satisfies Record<string, StringEntry>;

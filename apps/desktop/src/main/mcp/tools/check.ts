@@ -41,6 +41,12 @@ const input = z.strictObject({
     "Also draw the frames from this one on. Alone: to the end of the project.",
   ),
   to_frame: frame.describe("The last frame to draw, included. Alone: from the start."),
+  all: z
+    .boolean()
+    .optional()
+    .describe(
+      "true: also the warnings and suggestions an earlier check gave, and every place of each suggestion.",
+    ),
 });
 
 export const problem = z.strictObject({
@@ -55,6 +61,15 @@ export const problem = z.strictObject({
   line: z.int().optional(),
   column: z.int().optional(),
   fix: z.string().optional(),
+  places: z
+    .array(
+      z.strictObject({
+        what: z.string(),
+        line: z.int().optional(),
+        column: z.int().optional(),
+      }),
+    )
+    .optional(),
   reason: z.string().optional(),
 });
 type Found = z.output<typeof problem>;
@@ -78,6 +93,7 @@ const output = z.strictObject({
     .optional(),
   problems: z.array(problem),
   problems_left: z.int().optional(),
+  already_given: z.int().optional(),
   muted: z.array(problem),
 });
 
@@ -301,8 +317,38 @@ export function failuresOf(
   return [...failed.values()];
 }
 
+/** So many places of one suggestion at most, or its entry wouldn't fit in the answer. */
+const MAX_PLACES = 100;
+
+/** A problem as the answer gives it; `places`: with the places of a suggestion. */
+const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>, places: boolean): Found => ({
+  severity: p.severity,
+  code: p.code,
+  message: cut(p.message, 500),
+  ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
+  ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
+  ...place(p),
+  ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
+  ...(p.code === "component-build"
+    ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
+    : {}),
+  ...(places && p.places ? { places: p.places.slice(0, MAX_PLACES) } : {}),
+  ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
+});
+
 const span = (first: number, last: number) =>
   first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+
+/** What a warning or suggestion says, for knowing it again: each of its places apart, without its
+    line, so code that moved isn't new. */
+const keysOf = (p: Problem): string[] =>
+  (p.places?.map(({ what }) => what) ?? [p.message]).map((what) =>
+    JSON.stringify([p.code, p.file, p.clipId, what, p.muted?.reason]),
+  );
+
+/** The keys of what each project's last checks told, by its folder. In memory: a server runs for one
+    client's session. */
+const toldOf = new Map<string, ReadonlySet<string>>();
 
 const ORDER = ["error", "warning", "suggestion"] as const;
 
@@ -313,26 +359,26 @@ function answerOf(
   drawn: Awaited<ReturnType<typeof draw>> | null,
   /** A range was given, also when nothing could be drawn. */
   asked: boolean,
-): z.output<typeof output> {
+  /** What earlier checks told of this project, and whether to give that again. */
+  { told, all: everything }: { told: ReadonlySet<string>; all: boolean },
+): { answer: z.output<typeof output>; told: ReadonlySet<string> } {
   const clip = clipOf(project);
   const failed = drawn?.failed ?? [];
+  // an error is always given again: an agent that tried to correct it must see that it didn't
+  const given = (p: Problem) =>
+    !everything && p.severity !== "error" && keysOf(p).every((key) => told.has(key));
+  const before = problems.filter(given);
+  const keys = new Map<Found, string[]>();
   const all: Found[] = [
     ...failed,
     ...[unfinished, drawn?.unfinished].filter((p) => p !== undefined),
     ...problems
-      .map((p) => ({
-        severity: p.severity,
-        code: p.code,
-        message: cut(p.message, 500),
-        ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
-        ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
-        ...place(p),
-        ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
-        ...(p.code === "component-build"
-          ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
-          : {}),
-        ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
-      }))
+      .filter((p) => !given(p))
+      .map((p) => {
+        const found = foundOf(p, clip, everything);
+        keys.set(found, keysOf(p));
+        return found;
+      })
       .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),
   ];
 
@@ -361,6 +407,11 @@ function answerOf(
               ? `Drawn: ${span(checked.first, checked.last)}.`
               : `Not complete: \`ok\` doesn't cover ${span(left, range.last)}. Drawn: ${span(checked.first, checked.last)}. ${onward}`,
     ...(hidden ? ["Clips on a hidden track aren't drawn, so they weren't checked."] : []),
+    ...(before.length > 0
+      ? [
+          `Left out: ${before.length} ${before.length === 1 ? "warning or suggestion" : "warnings and suggestions"} that an earlier check gave and that ${before.length === 1 ? "is" : "are"} still there. {"all":true} gives everything.`,
+        ]
+      : []),
   ].join(" ");
   const slow =
     drawn && project && slowDrawing(drawn.costs, left !== undefined, project.settings.fps, clip);
@@ -374,8 +425,12 @@ function answerOf(
     ...(left === undefined ? {} : { next_from_frame: left }),
     ...(slow ? { slow_drawing: slow } : {}),
     problems: [],
+    ...(before.length > 0 ? { already_given: before.length } : {}),
     muted: [],
   };
+  // only what is still there, as one that comes back is new. But a project that can't be drawn
+  // doesn't give all of its suggestions, so then nothing is forgotten
+  const now = new Set(blocked ? told : before.flatMap(keysOf));
   // what isn't muted first: that is what the agent can act on
   const order = [...all.filter((p) => p.reason === undefined), ...all.filter((p) => p.reason)];
   let room = MAX_ANSWER.concise - JSON.stringify({ ...answer, problems_left: 100_000 }).length;
@@ -386,8 +441,9 @@ function answerOf(
       break;
     }
     (p.reason === undefined ? answer.problems : answer.muted).push(p);
+    for (const key of keys.get(p) ?? []) now.add(key);
   }
-  return answer;
+  return { answer, told: now };
 }
 
 export const check = defineTool({
@@ -409,6 +465,8 @@ export const check = defineTool({
     "- `slow_drawing` is there only when more than 1 frame in 20 took longer to draw than it has at the project's frame rate, or so slow that the call's time ran out; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for a range under 30 frames or on a busy computer.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
+    "- A suggestion is one entry per file or clip: how many places, and the first few. It is advice: leave what is meant to be as it is.",
+    '- A warning or suggestion is given once. Later checks only count it in `already_given` while it is still there; errors are given every time. {"all":true} gives everything, with every place of each suggestion (`places`).',
     "",
     "It says whether Kinetic can draw the project, not how smoothly it plays or whether it looks right: for looks, use look.",
   ].join("\n"),
@@ -434,7 +492,12 @@ export const check = defineTool({
       const { project } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
       const drawn = range && (await draw(loaded, range, context, limit, clipOf(project)));
       const asked = given.from_frame !== undefined || given.to_frame !== undefined;
-      return answerOf(project, looked, range, drawn, asked);
+      const { answer, told } = answerOf(project, looked, range, drawn, asked, {
+        told: toldOf.get(dir) ?? new Set(),
+        all: given.all === true,
+      });
+      toldOf.set(dir, told);
+      return answer;
     } finally {
       clearTimeout(timer);
     }

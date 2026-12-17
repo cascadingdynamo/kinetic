@@ -72,6 +72,7 @@ interface Answer {
   next_from_frame?: number;
   problems: Record<string, unknown>[];
   problems_left?: number;
+  already_given?: number;
   muted: Record<string, unknown>[];
   slow_drawing?: Record<string, unknown>;
 }
@@ -189,6 +190,88 @@ describe("without a range", () => {
     });
     host.inspect.mockRejectedValueOnce(new Error("the window is gone"));
     await expect(call()).rejects.toThrow("the window is gone");
+  });
+});
+
+describe("asked again in the same session", () => {
+  const values = (...what: string[]): Problem => ({
+    severity: "suggestion",
+    code: "literal-in-draw",
+    message: `Card has ${what.length} fixed values.`,
+    path: [],
+    file: "components/Card.ts",
+    line: 4,
+    places: what.map((w, i) => ({ what: w, line: 4 + i })),
+  });
+  const warning: Problem = { severity: "warning", code: "odd-size", message: "Odd.", path: [] };
+  const broken: Problem = { severity: "error", code: "schema", message: "No.", path: [] };
+  const find = (...problems: Problem[]) =>
+    host.inspect.mockResolvedValueOnce({ problems, components: {} });
+  const codes = (a: Answer) => a.problems.map((p) => p.code);
+
+  it("gives only what is new, errors every time, and says how many it leaves out", async () => {
+    find(values("number 12"), warning, broken);
+    const first = await told();
+    expect(codes(first)).toEqual(["schema", "odd-size", "literal-in-draw"]);
+    expect(first).not.toHaveProperty("already_given");
+    expect(first.problems[2]).not.toHaveProperty("places");
+
+    find(values("number 12"), warning, broken);
+    const again = await told();
+    expect(codes(again)).toEqual(["schema"]);
+    expect(again).toMatchObject({ ok: false, already_given: 2 });
+    expect(again.note).toMatch(/Left out: 2 warnings and suggestions .* are still there/);
+  });
+
+  it("gives a file's entry again only for a value that wasn't in it", async () => {
+    find(values("number 12", "number 30"));
+    await told();
+    // one was corrected, and the other moved down
+    find({ ...values("number 30"), line: 9 });
+    expect(await told()).toMatchObject({ problems: [], already_given: 1 });
+    find(values("number 30", "number 45"));
+    expect(codes(await told())).toEqual(["literal-in-draw"]);
+  });
+
+  it("gives one again that was gone, but not after a moment in which nothing could be drawn", async () => {
+    find(warning);
+    await told();
+    host.inspect.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { name: "RenderBlockedError", problems: [broken] }),
+    );
+    await told();
+    find(warning);
+    expect(await told()).toMatchObject({ problems: [], already_given: 1 });
+    find();
+    expect(await told()).not.toHaveProperty("already_given");
+    find(warning);
+    expect(codes(await told())).toEqual(["odd-size"]);
+  });
+
+  it("gives everything with `all`, each suggestion with its places", async () => {
+    find(values("number 12"), warning);
+    await told();
+    find(values("number 12"), warning);
+    const all = await told({ all: true });
+    expect(all).not.toHaveProperty("already_given");
+    expect(all.problems).toMatchObject([
+      { code: "odd-size" },
+      { code: "literal-in-draw", places: [{ what: "number 12", line: 4 }] },
+    ]);
+  });
+
+  it("doesn't take for given what didn't fit", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      ...warning,
+      message: `${i} ${"x".repeat(300)}`,
+    }));
+    find(...many);
+    const first = await told();
+    expect(first.problems_left).toBeGreaterThan(0);
+    find(...many);
+    const next = await told();
+    expect(next.already_given).toBe(first.problems.length);
+    expect(next.problems[0]?.message).toMatch(new RegExp(`^${first.problems.length} `));
   });
 });
 
