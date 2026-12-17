@@ -324,9 +324,41 @@ describe("the answer is true and complete", () => {
       clip("updateSettings", { durationFrames: 1 }),
       clip("moveClips", { clips: ids(250), by: 5 }),
     ]);
-    expect(warnings).toEqual([]);
+    // some stay: a long list of ids doesn't push them all out
+    expect(warnings.length).toBeGreaterThan(5);
     expect(left_out?.warnings).toBeGreaterThan(100);
     expect(changed.length + (left_out?.changed ?? 0)).toBe(250);
+  });
+
+  it("takes 254 calls at once, all or none, as one Undo (#481)", async () => {
+    many(254);
+    const before = readFileSync(join(dir, "project.json"));
+    const sizes = ids(254).map((id, i) =>
+      clip("setProp", { clip: id, path: ["props", "size"], value: 1000 + i }),
+    );
+    const bad = [...sizes.slice(0, -1), clip("moveClip", { clip: "none", from: 5 })];
+    const id = await look();
+    for (const more of [{ dry_run: true }, {}]) {
+      const r = await server(edit, ask(id, bad, more));
+      expect(r.ok).toBe(false);
+      expect(r.text).toContain("calls.253");
+      expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+    }
+    const dry = await server(edit, ask(id, sizes, { dry_run: true }));
+    expect(dry.data, dry.text).toMatchObject({ saved: false, would_apply: 254 });
+    expect(readFileSync(join(dir, "project.json"))).toEqual(before);
+    const done = await server(edit, ask(id, sizes));
+    expect(done.data, done.text).toMatchObject({ saved: true, applied: 254 });
+    for (const { text } of [dry, done]) {
+      expect(text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      expect(text.indexOf('"warnings"')).toBeLessThan(text.indexOf('"changed"'));
+    }
+    const { changed, left_out } = done.data as Result;
+    expect(changed.length + (left_out?.changed ?? 0)).toBe(254);
+    const now = project().tracks[0].clips.map((c: { props: object }) => c.props);
+    expect(now).toMatchObject(ids(254).map((_, i) => ({ size: 1000 + i })));
+    // one write, so one entry in History
+    expect(await readAgentNotes(dir)).toHaveLength(1);
   });
 
   it("names one range of frames in place of more than 50", async () => {
@@ -647,7 +679,7 @@ describe("a refusal", () => {
     ["a wrong payload", "moveClip.badPayload", call("moveClip", { clip: "c1", from: "soon" })],
     ["a clip that isn't there", undefined, call("removeClip", { clip: "none" })],
     ["no calls", "arguments.badValue", []],
-    ["too many calls", "arguments.badValue", Array.from({ length: 101 }, () => size(1))],
+    ["too many calls", "arguments.badValue", Array.from({ length: 501 }, () => size(1))],
     ["a broken project", "project.write.hasErrors", "broken"],
     [
       "a setting to ask for",
@@ -728,9 +760,9 @@ describe("a refusal", () => {
   });
 
   it("of more calls than one edit takes says how to go on", async () => {
-    const calls = Array.from({ length: 101 }, () => size(1));
+    const calls = Array.from({ length: 501 }, () => size(1));
     const { text } = await server(edit, ask(await look(), calls));
-    expect(text).toMatch(/at most 100.*same `?request_id/is);
+    expect(text).toMatch(/at most 500.*same `?request_id.*applied on its own/is);
   });
 
   it("for a setting agents may not set says that first, whatever the value", async () => {

@@ -21,6 +21,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
+import { clipName } from "../../shared/clip-name.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -97,21 +98,43 @@ const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes 
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
+/** How many names the question gives for each thing done to clips. */
+const MAX_NAMED = 3;
+
+/** The names the Timeline shows for some of `clips`, in brackets after their number: one that
+    several have is there once, with how many. Nothing when none can be read. */
+function namesOf(clips: readonly Obj[]): string {
+  const counts = new Map<string, number>();
+  for (const clip of clips) {
+    const name = quote(clipName(clip));
+    // one that draws nothing is only counted
+    if (name.slice(1, -1).trim() !== "") counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const shown = [...counts].slice(0, MAX_NAMED);
+  if (shown.length === 0) return "";
+  const left = clips.length - shown.reduce((sum, [, n]) => sum + n, 0);
+  const all = shown.map(([name, n]) => (n > 1 ? `${n} × ${name}` : name));
+  if (left > 0) all.push(`${left} more`);
+  const last = all.pop() as string;
+  return ` (${all.length > 0 ? `${all.join(", ")} and ${last}` : last})`;
+}
+
 /** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
-    many values that are. */
+    many values that are, and a few of the clips by the names they have now. */
 function changesOf({ before, after }: ChangeDocs): string {
   let settings = false;
   let others = false;
+  let twice = false;
   const [was, now] = [before, after].map((doc) => {
     const tracks = listOf(doc.tracks);
     const ids = (list: Obj[]) => {
-      const each = new Set(list.map((x) => x.id));
+      const each = new Map(list.map((x) => [x.id, x] as const));
       // an id that is there twice: one of the two may go and no count shows it
-      if (each.size < list.length) others = true;
+      if (each.size < list.length) others = twice = true;
       return each;
     };
     return { track: ids(tracks), clip: ids(tracks.flatMap((t) => listOf(t.clips))) };
-  }) as [Record<"clip" | "track", Set<unknown>>, Record<"clip" | "track", Set<unknown>>];
+  }) as [Record<"clip" | "track", Map<unknown, Obj>>, Record<"clip" | "track", Map<unknown, Obj>>];
   const touched = { clip: new Set<unknown>(), track: new Set<unknown>() };
   for (const t of touchedValues(before, after, Number.POSITIVE_INFINITY)) {
     if ("file" in t) continue;
@@ -125,12 +148,18 @@ function changesOf({ before, after }: ChangeDocs): string {
   const parts: string[] = [];
   for (const kind of ["clip", "track"] as const) {
     const say = (verb: string, ids: Iterable<unknown>, where: (id: unknown) => boolean) => {
-      const n = [...ids].filter(where).length;
-      if (n > 0) parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}`);
+      const found = [...ids].filter(where);
+      const n = found.length;
+      if (n === 0) return;
+      const from = verb === "add" ? now : was;
+      // with an id that is there twice, a name could be the other one's
+      const names =
+        kind === "clip" && !twice ? namesOf(found.map((id) => from.clip.get(id) as Obj)) : "";
+      parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}${names}`);
     };
     say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));
-    say("add", now[kind], (id) => !was[kind].has(id));
-    say("remove", was[kind], (id) => !now[kind].has(id));
+    say("add", now[kind].keys(), (id) => !was[kind].has(id));
+    say("remove", was[kind].keys(), (id) => !now[kind].has(id));
   }
   if (settings) parts.push("change video settings");
   if (others || parts.length === 0) parts.push("change other things");

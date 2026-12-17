@@ -16,7 +16,7 @@ import { MAX_ANSWER } from "../budgets.js";
 import { defineTool, type Powers, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
-const MAX_CALLS = 100;
+const MAX_CALLS = 500;
 
 const input = z.strictObject({
   project: z
@@ -48,7 +48,7 @@ const input = z.strictObject({
     )
     .min(1)
     .max(MAX_CALLS, {
-      error: `at most ${MAX_CALLS} in one edit: send the rest as more edits with the same request_id`,
+      error: `at most ${MAX_CALLS} in one edit: send the rest as more edits with the same request_id. Each edit is applied on its own, so a refused one leaves those before it in place`,
     })
     .describe(`The operations, run in order: all of them or none. At most ${MAX_CALLS}.`),
   dry_run: z
@@ -66,6 +66,8 @@ const output = z.strictObject({
   note: z.string().optional(),
   applied: z.int().optional(),
   would_apply: z.int().optional(),
+  // before the ids: a long list of those can't hide them
+  warnings: z.array(z.string()),
   changed: named,
   created: named,
   verify: z
@@ -75,7 +77,6 @@ const output = z.strictObject({
       z.strictObject({ kind: z.enum(["none", "read"]) }),
     ])
     .optional(),
-  warnings: z.array(z.string()),
   left_out: z
     .strictObject({
       changed: z.int().optional(),
@@ -93,9 +94,14 @@ const operations = () =>
     .map((type) => `${type} { ${Object.keys(getOperation(type)?.about?.fields ?? {}).join(", ")} }`)
     .join("\n");
 
-/** The answer, within the budget: what doesn't fit is counted, warnings cut first and the ids of new things last. */
+/** What warnings keep when the ids don't fit beside them, as JSON. */
+const KEPT_WARNINGS = 2000;
+
+/** The answer, within the budget: what doesn't fit is counted. Warnings are cut first, but not below
+    `KEPT_WARNINGS`, and the ids of new things last. */
 function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeof output> {
-  const { verify, applied, ...r } = result;
+  const { verify, applied, warnings, ...ids } = result;
+  const r = { warnings, ...ids };
   const framesOf = (all: readonly FrameRange[]) => {
     const each = all.map((x) => ({ from_frame: x.from, to_frame: x.to }));
     // one that covers them all; they are in order
@@ -128,7 +134,10 @@ function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeo
           : verify;
   for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
-    for (let n = all.length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
+    const tooLong = () =>
+      JSON.stringify(out).length > MAX_ANSWER.concise &&
+      (key !== "warnings" || JSON.stringify(out.warnings).length > KEPT_WARNINGS);
+    for (let n = all.length; n > 0 && tooLong(); ) {
       n = Math.floor(n * 0.9);
       Object.assign(out, { [key]: all.slice(0, n) });
       out.left_out = { ...out.left_out, [key]: all.length - n };
