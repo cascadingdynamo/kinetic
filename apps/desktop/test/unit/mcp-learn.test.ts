@@ -472,7 +472,16 @@ describe("the guides for a first project", () => {
         listTools()
           .map((t) => t.name)
           .sort(),
-      ).toEqual(["check", "edit", "export", "find", "learn", "look"]);
+      ).toEqual([
+        "check",
+        "edit",
+        "export",
+        "find",
+        "learn",
+        "list_settings",
+        "look",
+        "set_setting",
+      ]);
     });
 
     it("no modifier that masks, blends or is a transition", () => {
