@@ -41,6 +41,32 @@ describe("kinetic mcp", () => {
     expect(/type="(\w+)"/.exec(info)?.[1], info).toBe("UIElement");
   });
 
+  it("records where agents stumble with --dev only, and kinetic friction prints it", async () => {
+    const recorded = () => readdirSync(place.profile).filter((n) => n.startsWith("mcp-friction"));
+    const session = async (...more: string[]) => {
+      const server = await place.serve(...more);
+      await server.hello();
+      const { tools = [] } = (await server.request("tools/list")).result ?? {};
+      await server.call("find", { project: place.project, nonsense: 1 });
+      await server.call("find");
+      expect(await server.end()).toBe(0);
+      return tools.map((t) => t.name);
+    };
+    expect(await session()).not.toContain("report_friction");
+    expect(recorded()).toEqual([]);
+    expect(await session("--dev")).toContain("report_friction");
+    expect(recorded()).toEqual(["mcp-friction.jsonl"]);
+    const log = readFileSync(join(place.profile, "mcp-friction.jsonl"), "utf8");
+    // each entry has a line break before it too
+    expect(log.split("\n").filter(Boolean)).toHaveLength(2);
+    expect(log).not.toMatch(/nonsense|my project/);
+    const printed = new Peer(electron, [DRIVER, "friction"], place.env());
+    expect(await printed.end(), printed.stderr).toBe(0);
+    const said = printed.out.toString("utf8");
+    expect(said).toContain("find: 2 calls, 1 refused (50%), 1 retry, worked at call 2");
+    expect(said).toContain("1 x arguments.unknown");
+  });
+
   it("starts from its setup block and lists the same tools to new and old clients", async () => {
     const old = await place.serve();
     const hello = await old.hello("2024-10-07");

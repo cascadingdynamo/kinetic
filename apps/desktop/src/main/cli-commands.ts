@@ -352,18 +352,22 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "mcp",
-    usage: "mcp <folder>... [--config]",
+    usage: "mcp <folder>... [--dev] [--config]",
     summary: "Serve projects to an AI app, over MCP on standard input and output.",
     notes: [
       "An AI app (an MCP client) starts this; it opens no window and no network port. The folders given are the only projects its tools reach, after resolving links, and at least one is required. It runs beside the open app and beside other servers, and reads a project from disk for each call. It ends when the client closes its input, or on SIGTERM, SIGINT or SIGHUP: what is running is stopped, an edit that has started writing ends whole, and an export that is stopped leaves no file.",
       "`--config` prints the setup block for those folders and exits: JSON with `mcpServers`, as most clients take it, holding this install's own path, the folders in full and the variables the client has to set. A client passes on few variables by itself, so the block carries `KINETIC_USER_DATA` when it is set and, on Linux, what reaches the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `XDG_SESSION_TYPE`) and `XDG_CONFIG_HOME`, as they are now: print it again when the server stops starting after a new login (it says on standard error when it can't find the screen named). On Windows it starts a small go-between inside Kinetic (`ELECTRON_RUN_AS_NODE`), because Electron closes its own standard input there.",
       "The tools follow Settings > Agents, read again at each call. The client's name is shown in History as the agent's; it is a label and never a permission.",
+      "`--dev` is development mode, for whoever makes the tools: while it runs, the server writes down where agents stumble, and gives them one more tool, `report_friction`, to say so in a note. `kinetic friction` prints the result. A call leaves the tool's name, the refusal's code, the names of the refused arguments, whether it was a retry, how long it took and how many calls the first success took: never a value, a project's text or a path. A note is kept as the agent wrote it, at most 500 characters: the tool asks for no project text, but nothing can enforce that. It all stays in the mcp-friction files of the profile folder, 1 MB at most, where the oldest goes first; delete them to start again. Without `--dev` nothing is recorded. With `--config` the block starts the server in this mode.",
       "Standard output carries only the protocol; messages go to standard error and [diagnostics](../guide/diagnostics.md).",
     ],
     positionals: [
       { name: "folder", repeated: true, description: "The project folders the tools may reach." },
     ],
-    options: [{ name: "config", description: "Print the setup block for an MCP client and exit." }],
+    options: [
+      { name: "dev", description: "Development mode: record where agents stumble, locally." },
+      { name: "config", description: "Print the setup block for an MCP client and exit." },
+    ],
     exitCodes: [
       [EXIT.ok, "the client closed the input, or the setup block was printed"],
       [EXIT.usage, "usage error, or a folder that is not there"],
@@ -371,6 +375,22 @@ export const CLI_COMMANDS: CliCommand[] = [
       [EXIT.interrupted, "stopped by Ctrl+C (SIGINT)"],
       [EXIT.terminated, "stopped by SIGTERM"],
       [EXIT.hangup, "stopped by SIGHUP (terminal or console window closed)"],
+    ],
+  },
+  {
+    name: "friction",
+    usage: "friction [--json]",
+    summary: "Show where agents stumbled over the MCP server's tools.",
+    notes: [
+      "Prints what `kinetic mcp --dev` wrote down in this profile, to copy: for each Kinetic version, the newest first, and each tool how many calls there were, how many were refused and why, the arguments at fault, how many calls came right after a refusal of the same tool, how long a call took (the median) and at which call it first worked in a run of the server (the median). After that come the notes the agents left, in quotes: read them before you share the text, because an agent may have put anything in them. Nothing is sent anywhere.",
+      "A refusal that isn't one of Kinetic's own is counted as `other`. JSON field: `versions`, each with `version` and `tools` (`tool`, null for notes about none; `calls`, `refused`, `retries`, `median_ms`, `median_calls_to_success`, `refusals` with `code`, `count` and `fields`, `notes` with `kind` and `note`).",
+    ],
+    positionals: [],
+    options: [JSON_OPTION],
+    exitCodes: [
+      [EXIT.ok, "printed, also when nothing is recorded"],
+      [EXIT.problems, "the log can't be read"],
+      [EXIT.usage, "usage error"],
     ],
   },
   {

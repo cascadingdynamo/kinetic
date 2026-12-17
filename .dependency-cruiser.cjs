@@ -180,15 +180,16 @@ module.exports = {
         "the files they share import only what is listed here: add what reads or works something " +
         "out, never a file that also writes. powers.ts holds those functions, export-file.ts " +
         "which file an export may write, projects.ts the paths, seen.ts checks edits by what " +
-        "agents were shown, server.ts starts it all. Types can do nothing.",
+        "agents were shown, friction.ts writes its own log, server.ts starts it all. Types can do nothing.",
       severity: "error",
       from: {
         path: "^apps/desktop/src/main/mcp/",
-        pathNot: "^apps/desktop/src/main/mcp/(server|powers|export-file|projects|seen)\\.ts$",
+        pathNot:
+          "^apps/desktop/src/main/mcp/(server|powers|export-file|projects|seen|friction)\\.ts$",
       },
       to: {
         pathNot: [
-          "^apps/desktop/src/main/mcp/(?!(server|powers|export-file|projects|seen)\\.ts$)",
+          "^apps/desktop/src/main/mcp/(?!(server|powers|export-file|projects|seen|friction)\\.ts$)",
           "^apps/desktop/src/main/(frame-strip|project-folder|revision-of|techniques)\\.ts$",
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",
