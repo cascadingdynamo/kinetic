@@ -216,18 +216,20 @@ describe("look and contact-sheet", () => {
       component: "Rect",
       from: 0,
       duration: 30,
-      props: { width: 40, height: 40, fill: "#00ff00" },
+      props: { w: 40, h: 40, fill: "#00ff00" },
       transform: { x: { keyframes } },
     };
-    writeFileSync(
-      join(place.project, "project.json"),
-      JSON.stringify({
-        schemaVersion: 3,
-        settings: { ...settings, background: "#000000" },
-        assets: [],
-        tracks: [{ id: "t", name: "Main", kind: "visual", clips: [clip] }],
-      }),
-    );
+    const write = (one: object) =>
+      writeFileSync(
+        join(place.project, "project.json"),
+        JSON.stringify({
+          schemaVersion: 3,
+          settings: { ...settings, background: "#000000" },
+          assets: [],
+          tracks: [{ id: "t", name: "Main", kind: "visual", clips: [one] }],
+        }),
+      );
+    write(clip);
     const server = await place.serve();
     await server.hello();
     const { png } = await lookWith(server, { frames: [0, 29], follow_clip: "box" });
@@ -244,6 +246,18 @@ describe("look and contact-sheet", () => {
       expect(green(own, y + 87), `the box in corner ${i}`).toBeGreaterThan(100);
       expect(green(other, y + 87), `nothing opposite in corner ${i}`).toBeLessThan(60);
     }
+
+    // near the frame's lower right corner: the whole frame is in the upper left one, with a line
+    // where the cell goes on beside it and none outside the cell
+    write({ ...clip, transform: { x: 170, y: 170 } });
+    const corner = PNG.sync.read((await lookWith(server, { frames: [0], follow_clip: "box" })).png);
+    const [{ x, y }] = layoutOf(1, { width: 100, height: 100 }).cells as [(typeof cells)[number]];
+    const at = (dx: number, dy: number) =>
+      corner.data[((y + dy) * corner.width + x + dx) * 4 + 1] ?? 0;
+    expect(at(70, 70), "the box").toBe(255);
+    expect([at(25, 12), at(26, 12), at(12, 26)], "the line").toEqual([255, 255, 255]);
+    expect(at(28, 12), "beside the line").toBe(0);
+    expect([at(-1, 12), at(12, -1)], "outside the cell").toEqual([48, 48]);
   });
 
   it("make frames smaller as they always did", async () => {

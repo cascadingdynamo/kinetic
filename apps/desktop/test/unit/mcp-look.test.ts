@@ -580,6 +580,30 @@ describe("before and after", () => {
     expect(note).not.toContain("doesn't show");
   });
 
+  it("tells a clip's problems apart by the clip, wherever it is on its track", async () => {
+    const wrong = (clipId: string, clip: number): Problem => ({
+      severity: "warning",
+      code: "invalid-prop",
+      path: ["tracks", 0, "clips", clip, "props", "size"],
+      message: "size must be at most 100",
+      clipId,
+    });
+    write(30, [at(1)]);
+    const before = await readId();
+    write(30, [at(2)]);
+    const noteFor = async (old: Problem[], now: Problem[]) => {
+      host.renderFrame.mockImplementation(async (p, frame) => ({
+        ...(await frameOf(p, frame)),
+        problems: JSON.stringify((p as LoadedProject).json).includes('"x":1') ? old : now,
+      }));
+      return (await answered({ before, frames: [3] })).note;
+    };
+    // another clip has the same fault at that place now
+    expect(await noteFor([wrong("a", 0)], [wrong("b", 0)])).toContain("Before has an error");
+    // the same clip, with one added in front of it
+    expect(await noteFor([wrong("a", 0)], [wrong("a", 1)])).not.toContain("Before has");
+  });
+
   it("names a component that doesn't build", async () => {
     write(30, [at(1)]);
     const before = await readId();
@@ -606,6 +630,8 @@ describe("before and after", () => {
     write(60, [{ id: "c1" }]);
     expect(await refused({ before: after, frames: [70] })).toContain("Only Before has frame 70");
     expect(await refused({ before: after, frames: [95] })).toContain("There is no frame 95");
+    // the one that neither has, not one that only Before has
+    expect(await refused({ before: after, frames: [70, 95] })).toContain("There is no frame 95");
   });
 
   it("says that two sides take twice the time when it runs out before After", async () => {
@@ -748,6 +774,15 @@ describe("following a clip", () => {
     for (const range of [{ from_frame: 60 }, { to_frame: 20 }, { from_frame: 60, at: "changes" }]) {
       const text = await refused({ follow_clip: "c1", ...range });
       expect(text, JSON.stringify(range)).toMatch(/look\.notThere.*from 30 to 49/);
+    }
+  });
+
+  it("says that a clip starts after the video's end, and gives no range that can't be", async () => {
+    write(90, [{ id: "c1", from: 95, duration: 20 }, { id: "c2" }]);
+    for (const input of [{}, { frames: [10] }]) {
+      const text = await refused({ follow_clip: "c1", ...input });
+      expect(text).toMatch(/look\.notThere.*starts after the video's last frame/);
+      expect(text).not.toContain("from 95 to 89");
     }
   });
 

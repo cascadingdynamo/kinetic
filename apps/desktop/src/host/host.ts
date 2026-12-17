@@ -323,9 +323,14 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
     );
     if (cell.inset) {
       const { x, y, width, height } = cell.inset;
-      // a line around it: its content goes on into the cell's otherwise
-      ctx.fillRect(x - 2, y - 2, width + 2, height + 2);
+      // a line around it: its content goes on into the cell's otherwise. None outside the cell
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cell.x, cell.y, cell.width, cell.height);
+      ctx.clip();
+      ctx.fillRect(x - 2, y - 2, width + 4, height + 4);
       ctx.drawImage(frame, x, y, width, height);
+      ctx.restore();
     }
     frame.close();
   }

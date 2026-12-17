@@ -206,7 +206,9 @@ function framesOf(
     };
   const whole = rangeOf({ from_frame: 0 }, project) as { last: number };
   if (frames) {
-    const beyond = frames.find((f) => f > whole.last);
+    const longest = Math.max(whole.last, ...projects.map((p) => projectLength(p) - 1));
+    // one that no side has first: then that is what is wrong
+    const beyond = frames.find((f) => f > longest) ?? frames.find((f) => f > whole.last);
     const each = [...new Set(frames)];
     if (each.length > max)
       return {
@@ -283,7 +285,9 @@ function problemText(problems: readonly Problem[], before: readonly Problem[] = 
   const toTell = (of: readonly Problem[]) =>
     of.filter((p) => p.severity !== "suggestion" && !p.muted);
   const told = toTell(problems);
-  const key = (p: Problem) => JSON.stringify([p.path, p.message]);
+  // a clip by its id: its place changes with the clips around it
+  const key = ({ clipId, path, message }: Problem) =>
+    JSON.stringify([clipId, clipId && path[2] === "clips" ? path.slice(4) : path, message]);
   const known = new Set(told.map(key));
   return [
     wrongText("The project has", "", told, "Use `check` for all."),
@@ -564,17 +568,19 @@ export async function lookAt(
   const frames = planned.frames.filter((f) => !off.includes(f));
 
   const named = (id: string) => clipOf(has(now.whole, id) ? now.whole : (before ?? now).whole)(id);
-  if (follow_clip !== undefined && frames.length === 0)
+  if (follow_clip !== undefined && frames.length === 0) {
+    const inVideo = plays && plays.first <= plays.last;
     return {
       code: "look.notThere",
-      message: plays
+      message: inVideo
         ? `"${named(follow_clip).name}" isn't on screen on these frames: give frames from ${plays.first} to ${plays.last}.`
-        : `"${named(follow_clip).name}" is hidden, so it can't be followed: use a clip that shows.`,
+        : `"${named(follow_clip).name}" ${plays ? "starts after the video's last frame" : "is hidden"}, so it can't be followed: use a clip that shows.`,
       field: "follow_clip",
-      fix: plays
+      fix: inVideo
         ? "Leave out the frames to see those it is on, or leave out `follow_clip`."
         : "Follow another clip, or leave out `follow_clip`.",
     };
+  }
   let frozen: Told["frozen_clips"] = [];
   const host = await renderer();
   const late = new AbortController();
