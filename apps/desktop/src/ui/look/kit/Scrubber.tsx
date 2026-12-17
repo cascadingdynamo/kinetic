@@ -19,7 +19,8 @@
  * Nothing moves as the value, the range or the format changes: the ruler's box is fixed and the
  * ticks don't depend on the labels. With `window` the ruler shows part of the frames at a zoom
  * (the Timeline's ruler, following its Viewport): ticks and labels only where it shows, the
- * playhead and brackets where their frames fall, outside the box when they are off it. Not for picking a plain number in a range: that is Slider.
+ * playhead and brackets where their frames fall, cut a little past the box's ends (`kit.css`). Not
+ * for picking a plain number in a range: that is Slider.
  */
 
 import {

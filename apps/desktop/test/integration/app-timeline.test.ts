@@ -122,14 +122,11 @@ describe("the Timeline panel", () => {
     expect(handle.x).toBeGreaterThan(before.ruler.x + before.ruler.w);
     expect(before.ruler.x).toBeCloseTo(before.lanes.x, 0);
     expect(before.ruler.w).toBeCloseTo(before.lanes.w, 0);
-    // nothing widens the row, so it has no scrollbar to drag (what the owner did)
-    expect
-      .soft(
-        await a.ui(
-          `[${top}.scrollWidth - ${top}.clientWidth, ${top}.offsetHeight - ${top}.clientHeight]`,
-        ),
-      )
-      .toEqual([0, 1]);
+    // what lies before the range is dimmed, within the ruler
+    const shade = (await a.ui(rectOf(`${TL} .k-scrubber-shade--before`))) as Box;
+    expect.soft(shade.w).toBeCloseTo(before.ruler.w, 0);
+    // no scrollbar to drag in the row (what the owner did): only its 1 px border is not content
+    expect.soft(await a.ui(`${top}.offsetHeight - ${top}.clientHeight`)).toBe(1);
 
     // by code, on the row and on the panel around it
     await a.ui(`(${top}.scrollLeft = 300, ${top}.parentElement.scrollLeft = 300, 0)`);
@@ -141,8 +138,19 @@ describe("the Timeline panel", () => {
     await a.settle();
     expect.soft(await look()).toEqual(before);
 
-    // a sideways swipe over the ruler pans the ruler and the lanes together, as over the lanes
+    // a wheel over the buttons is not the lanes': nothing zooms
     const zoom = await a.zoom();
+    a.input({
+      type: "mouseWheel",
+      x: Math.round((before.magnet.x + before.magnet.w / 2) * zoom),
+      y: Math.round((before.magnet.y + before.magnet.h / 2) * zoom),
+      deltaX: 0,
+      deltaY: 120,
+      modifiers: ["control"],
+    });
+    await a.settle();
+    expect.soft(await look()).toEqual(before);
+    // a sideways swipe over the ruler pans the ruler and the lanes together, as over the lanes
     a.input({
       type: "mouseWheel",
       x: Math.round((before.ruler.x + before.ruler.w / 2) * zoom),

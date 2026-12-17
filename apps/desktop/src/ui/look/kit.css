@@ -1631,11 +1631,11 @@ textarea {
   position: relative;
   height: var(--k-scrubber-h);
 }
-/* part of the frames (a `window`): what is out of it neither shows nor widens what holds the ruler;
-   a playhead or bracket at the very edge stays whole, a bracket's width past it */
+/* part of the frames (a `window`): what is far out of it is cut; past each end stays the room of a
+   bracket at the very edge, its grab area and focus ring whole */
 .k-scrubber--window {
   overflow: clip;
-  overflow-clip-margin: var(--k-scrubber-handle-w);
+  overflow-clip-margin: calc(var(--k-scrubber-handle-w) + var(--k-scrubber-handle-hit));
 }
 .k-scrubber-ruler {
   position: absolute;
@@ -1696,14 +1696,15 @@ textarea {
   background: var(--k-scrubber-shade);
   pointer-events: none;
 }
+/* within the ruler, also for a range end out of its window */
 .k-scrubber-shade--before {
   left: 0;
-  width: calc(var(--k-scrubber-in) * 100%);
+  width: clamp(0%, var(--k-scrubber-in) * 100%, 100%);
   border-top-left-radius: var(--k-radius-sm);
   border-bottom-left-radius: var(--k-radius-sm);
 }
 .k-scrubber-shade--after {
-  left: calc(var(--k-scrubber-out) * 100%);
+  left: clamp(0%, var(--k-scrubber-out) * 100%, 100%);
   right: 0;
   border-top-right-radius: var(--k-radius-sm);
   border-bottom-right-radius: var(--k-radius-sm);
