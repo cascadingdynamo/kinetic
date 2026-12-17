@@ -34,7 +34,8 @@ async function nativeMenus(a: AppHarness): Promise<NativeMenu[]> {
         const wanted = page.menus.map((m) => ({
           title: m.label,
           items: m.items.flatMap((e) =>
-            "separator" in e
+            // the field's own Undo (a role) stands in for the command's while a field has the focus
+            "separator" in e || (e.inField !== undefined && page.editing)
               ? []
               : [
                   {

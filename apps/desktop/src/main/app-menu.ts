@@ -102,18 +102,9 @@ export function systemMenuTemplate(
       ...(accelerator ? { accelerator } : {}),
       click: () => click(e.id),
     };
-    if (!e.inField) return [own];
-    // the two share a key, and only the one that shows may have it
-    return [
-      { ...own, visible: !menu.editing, acceleratorWorksWhenHidden: false },
-      {
-        id: fieldId(e.id),
-        role: e.inField,
-        label: label(e.label),
-        visible: menu.editing,
-        acceleratorWorksWhenHidden: false,
-      },
-    ];
+    if (!e.inField || !menu.editing) return [own];
+    // the field's own in its place: a hidden item with the same key still took it
+    return [{ id: fieldId(e.id), role: e.inField, label: label(e.label) }];
   };
   return menu.menus.map((m) => {
     const items = m.items.flatMap((e) => ("separator" in e ? [SEPARATOR] : item(e)));
@@ -170,15 +161,17 @@ export function systemMenuTemplate(
   });
 }
 
-/** What a menu is made of, apart from what `update` changes in place. */
+/** What a menu is made of, apart from what `update` changes in place. Not which of two items
+    with one key shows: macOS takes a key's item from the menu as it was built, so a field's focus
+    makes a new menu. */
 const shapeOf = (template: MenuItemConstructorOptions[]): string =>
   JSON.stringify(template, (key, value) =>
-    key === "enabled" || key === "checked" || key === "visible" ? undefined : value,
+    key === "enabled" || key === "checked" ? undefined : value,
   );
 
 /**
- * Draws the page's menus in the menu bar: `show` with what they hold now. What is greyed, ticked
- * or meant for a text field changes in the menu that is there, so an open one follows; anything
+ * Draws the page's menus in the menu bar: `show` with what they hold now. What is greyed or ticked
+ * changes in the menu that is there, so an open one follows; anything
  * else makes a new menu, which macOS takes once the open one has closed. `run` gets the command
  * of an item chosen in an open menu, never of a pressed key (`chosenInMenu`).
  */
@@ -198,10 +191,6 @@ export function createSystemMenu(o: {
       if (!own) continue;
       own.enabled = !e.disabled;
       if (e.checked !== undefined) own.checked = e.checked;
-      const field = e.inField && built.getMenuItemById(fieldId(e.id));
-      if (!field) continue;
-      own.visible = !now.editing;
-      field.visible = now.editing;
     }
   };
   return (menu) => {

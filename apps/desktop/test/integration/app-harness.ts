@@ -16,7 +16,6 @@ import { slowWritesMs } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
-import type { MacMenuOp } from "./mac-menu-probe.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 import { assertTestLive } from "./test-gate.js";
@@ -507,8 +506,8 @@ export interface AppHarness {
   zoom(): Promise<number>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
-  /** The probe menu of app-mac-menu.test.ts (mac-menu-probe.ts). */
-  macMenu(op: MacMenuOp): Promise<unknown>;
+  /** Shows the window and puts the app in front, where the system's real keys go; its pid. */
+  toFront(): Promise<{ pid: number }>;
   /** The menus in the Mac's menu bar, without macOS's own items; `choose` picks the command's item
       first, as a click in the open menu does. Tests use menu-bar.ts. */
   menuBar(choose?: string): Promise<NativeMenu[]>;
@@ -794,7 +793,7 @@ export async function launchApp(o: {
     },
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
-    macMenu: (op) => order.readOther(() => driver.call({ cmd: "macMenu", op })),
+    toFront: () => order.readOther(() => driver.call<{ pid: number }>({ cmd: "toFront" })),
     menuBar: (choose) =>
       order.readOther(() =>
         driver.call<NativeMenu[]>({ cmd: "menuBar", ...(choose !== undefined ? { choose } : {}) }),

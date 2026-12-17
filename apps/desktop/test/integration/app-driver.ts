@@ -19,6 +19,7 @@ import {
   type MouseWheelInputEvent,
   type WebContents,
 } from "electron";
+import { APP_NAME } from "../../src/main/app-identity.js";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { StateStore } from "../../src/main/state.js";
@@ -28,7 +29,6 @@ import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { type MacMenuOp, macMenu } from "./mac-menu-probe.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
@@ -51,7 +51,7 @@ type Cmd =
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
-  | { id: number; cmd: "macMenu"; op: MacMenuOp }
+  | { id: number; cmd: "toFront" }
   | { id: number; cmd: "menuBar"; choose?: string }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
@@ -234,6 +234,9 @@ const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"heigh
   height: number;
 };
 const userDataDir = process.env.KINETIC_USER_DATA;
+// macOS's own menu items and the About panel take the app's name, as start.ts sets it (the profile
+// is the harness's own all the same)
+if (process.platform === "darwin") electronApp.setName(APP_NAME);
 const folder = process.env.KINETIC_FOLDER;
 // Test-only: hand the launch folder over this much later, as a slow first open (the project's
 // first bundle) would, so the harness's launch wait can be tested against a slow open.
@@ -955,8 +958,13 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
-      case "macMenu":
-        return macMenu(app.window, c.op);
+      case "toFront":
+        // real keys go to the app in front (app-mac-menu.test.ts)
+        app.window.show();
+        electronApp.focus({ steal: true });
+        app.window.focus();
+        wc.focus();
+        return { pid: process.pid };
       case "menuBar":
         return menuBar(c.choose);
       case "holdWrites":

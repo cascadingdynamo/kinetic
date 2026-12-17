@@ -127,7 +127,7 @@ describe("systemMenuTemplate", () => {
     );
     expect(names(menuOf(m, "File")).join(" ")).toBe("file.new | close");
     expect(names(menuOf(m, "Edit")).join(" ")).toBe(
-      "app.undo field:app.undo | cut copy paste selectAll | clip.split",
+      "app.undo | cut copy paste selectAll | clip.split",
     );
     expect(names(menuOf(m, "Window")).join(" ")).toBe("minimize zoom | app.full | front");
     expect(menuOf(m, "Kinetic")[0]?.label).toBe("the about");
@@ -148,10 +148,10 @@ describe("systemMenuTemplate", () => {
     expect(close(false)).toEqual(["Cmd+W", ""]);
   });
 
-  it("shows the field's own Undo while a text field has the focus, never both", () => {
+  it("has the field's own Undo while a text field has the focus, never both", () => {
     const shown = (editing: boolean) =>
       menuOf(model({ editing }), "Edit")
-        .filter((i) => i.visible)
+        .filter((i) => i.id?.endsWith("undo"))
         .map((i) => i.id);
     expect(shown(false)).toEqual(["app.undo"]);
     expect(shown(true)).toEqual(["field:app.undo"]);
@@ -188,13 +188,22 @@ describe("createSystemMenu", () => {
     return { menus, ran, show, item, click };
   };
 
-  it("changes what is greyed, ticked or for a field in the menu that is there", () => {
+  it("changes what is greyed or ticked in the menu that is there", () => {
     const { menus, show, item } = start();
     show(model());
-    show(model({ undoOff: true, editing: true }));
+    show(model({ undoOff: true }));
     expect(menus).toHaveLength(1);
-    expect(item("app.undo")).toMatchObject({ enabled: false, visible: false });
-    expect(item("field:app.undo")).toMatchObject({ visible: true });
+    expect(item("app.undo")).toMatchObject({ enabled: false });
+  });
+
+  // macOS takes a key's item from the menu as built: a hidden Undo changed later kept Cmd+Z
+  it("makes a new menu when a field gets or loses the focus", () => {
+    const { menus, show, item } = start();
+    show(model());
+    show(model({ editing: true }));
+    expect(menus).toHaveLength(2);
+    expect(item("app.undo")).toBeNull();
+    expect(item("field:app.undo")).toMatchObject({ role: "undo" });
   });
 
   it("makes a new menu when the items change", () => {
