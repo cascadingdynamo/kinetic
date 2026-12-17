@@ -83,7 +83,7 @@ export default defineComponent({
 | height | Frame height in pixels. |
 | random | `random(n)`: a number in [0, 1), the same for the same clip and `n` on every render. Seeded by the clip's `seed`, else its id; the second half of a split keeps the first half's seed. |
 
-`Path2D`, `ctx.shadowBlur` and `ctx.filter = "blur(30px)"` work too.
+`Path2D`, `ctx.shadowBlur` and `ctx.filter = "blur(30px)"` work too. WebGL is experimental: `guide:limits`.
 
 Time everything from `clipFrame`, an exit from `clipDuration - clipFrame`, and nothing from `frame`, as the clip may move: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.
 
@@ -196,7 +196,7 @@ A file is one weight and style: for a regular and a bold text, add two files. Fo
 
 # guide:limits
 
-What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, seamless loops, and what Undo leaves.
+What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what Undo leaves.
 
 ## Sound
 
@@ -210,6 +210,13 @@ What Kinetic can't do yet (sound, transitions, masks, parents) and what to do in
 - A clip has no mask and no blend mode to set. A component of your own can do both in `draw`: `ctx.clip()` cuts what it draws, and `ctx.globalCompositeOperation` blends it with the clips below. If that clip has a modifier, it blends only with what it drew itself.
 - No clip can be the parent of others. A group (`setClipGroup`) is only for the user, whose clicks and drags take all of it. An operation changes only the clips you name: to move several in time, name them all in `moveClips`. To move several things as one on screen, draw them in one component, with `h.drawComponent` for those that are components already, and move that clip.
 - A project can't have modifiers of its own: a clip takes Kinetic's (the `modifier:<name>` topics).
+
+## WebGL (experimental)
+
+- A component can draw with WebGL on an `OffscreenCanvas` of its own and put that on the frame with `ctx.drawImage`. It works today; a later version may change that.
+- It needs a usable graphics card. Without one, `getContext` gives `null`: throw an error in `draw` that says so. The clip then fails like any other: a red placeholder, in an exported video too, and no simpler picture in its place.
+- Pixels can differ between computers, graphics cards and drivers, and two exports on one computer aren't promised to match. Tell the user so.
+- Make the canvas once per component file, not per frame, but get its context and build the shaders in the first `draw`: an error at the top of a file stops every component of the project. Clips that share the component share the canvas, so draw each frame whole, from `props` and `time` alone.
 
 ## A seamless loop
 

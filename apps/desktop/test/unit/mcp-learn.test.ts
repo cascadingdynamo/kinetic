@@ -479,6 +479,12 @@ describe("the guides for a first project", () => {
       expect([...BUILTIN_MODIFIERS.keys()].sort()).toEqual(["Blur", "Shadow"]);
     });
 
+    it("no WebGL of Kinetic's own, so a component makes its canvas (#496)", async () => {
+      expect(sources(".").filter((s) => /getContext\(\s*"webgl/.test(s.text))).toEqual([]);
+      expect(await body("guide:limits")).toMatch(/WebGL[\s\S]*experimental/);
+      expect(await body("guide:components")).toMatch(/WebGL[^.]*`guide:limits`/);
+    });
+
     it("a Blank project has no assets, so no font (#439)", () => {
       expect(JSON.parse(blankProjectText(1920, 1080)).assets).toEqual([]);
     });

@@ -10,6 +10,8 @@ How to write one is in [generated/guides.md](../generated/guides.md#guidecompone
 
 The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary (no Node, no network, a watchdog for frozen draws: see [rendering](rendering.md)).
 
+WebGL is allowed as an experiment (owner, #496): what agents are told about its hardware and its pixels is in [`guide:limits`](../generated/guides.md#guidelimits).
+
 ## More about time
 Clip time is the time of the clip's content, not of where the clip sits ([project-format.md](project-format.md)).
 - Splitting a clip and trimming its start keep clip time: the second half of a split carries on from where the first ended (same `clipDuration` and `progress`, both halves store the clip's content length, so trimming either half's end later changes neither), and a start trim skips content instead of moving it (a start trim earlier than the content's first frame moves the animation's start with the edge). A trim at the end shortens `clipDuration` of a clip that was never split, so an exit timed from the end follows the new end.
