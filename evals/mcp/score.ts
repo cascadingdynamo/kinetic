@@ -13,7 +13,8 @@ export interface Init {
   model?: string;
   tools?: string[];
   mcp_servers?: { name: string; status: string }[];
-  plugins?: { name: string }[];
+  /** `path` is "builtin" for the parts of Claude Code itself that it lists here. */
+  plugins?: { name: string; path?: string }[];
 }
 
 interface Result {

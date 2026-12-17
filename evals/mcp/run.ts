@@ -199,7 +199,8 @@ const isWaiting = ({ mcp_servers = [] }: Init) =>
 
 /** Why a session isn't one with Kinetic's server alone, from what it says at its start. */
 export function isolationFaults(init: Init): string[] {
-  const { tools = [], mcp_servers = [], plugins = [] } = init;
+  const { tools = [], mcp_servers = [] } = init;
+  const plugins = (init.plugins ?? []).filter((p) => p.path !== "builtin");
   const own = tools.filter((t) => t.startsWith("mcp__kinetic__"));
   const other = tools.filter((t) => !own.includes(t) && !KEPT.includes(t));
   const servers = mcp_servers.map((s) => `${s.name} (${s.status})`);

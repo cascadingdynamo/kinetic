@@ -817,6 +817,9 @@ describe("the runner", () => {
     const starting = { tools: [], mcp_servers: [{ name: "kinetic", status: "pending" }] };
     expect(isolationFaults({ ...init, ...starting })).toEqual([]);
     expect(isolationFaults({ ...init, ...starting, tools: ["Bash"] })).not.toEqual([]);
+    // Claude Code lists parts of itself as plugins, since 2.1.351 at the latest
+    const ownPart = { name: "cc-plugin-verbs", path: "builtin", source: "cc-plugin-verbs@builtin" };
+    expect(isolationFaults({ ...init, plugins: [ownPart] })).toEqual([]);
     for (const bad of [
       { tools: [...init.tools, "Bash"] },
       { tools: [...init.tools, "mcp__mail__send"] },
@@ -824,6 +827,8 @@ describe("the runner", () => {
       { mcp_servers: [{ name: "kinetic", status: "failed" }] },
       { mcp_servers: [...init.mcp_servers, { name: "mail", status: "connected" }] },
       { plugins: [{ name: "theirs" }] },
+      { plugins: [{ name: "theirs", path: "/Users/me/.claude/plugins/theirs" }] },
+      { plugins: [ownPart, { name: "theirs", path: "/builtin" }] },
     ])
       expect(isolationFaults({ ...init, ...bad }), JSON.stringify(bad)).not.toEqual([]);
   });
