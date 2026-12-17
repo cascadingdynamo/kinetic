@@ -266,13 +266,11 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
   return {
     values: prefs.values(),
     async write(id, value, _, keeps) {
-      const found = prefs.values();
-      if (value === undefined && !Object.hasOwn(found, id))
-        return { written: false, before: found };
       const before = await prefs.set(id, value, (now) => {
         const no = keeps(now);
         if (no) throw new SettingsRefusedError(no);
       });
+      if (value === undefined && !Object.hasOwn(before, id)) return { written: false, before };
       return {
         written: true,
         before,

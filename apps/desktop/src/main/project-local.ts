@@ -153,8 +153,8 @@ export class ProjectLocalPrefs {
   }
 
   /**
-   * Stores `value` (undefined removes it), and gives the values stored right before, as read under
-   * the write lock. Rejects with a `LocalPrefsError`, changing nothing, when
+   * Stores `value` (undefined removes it: no write when it isn't there), and gives the values
+   * stored right before, as read under the write lock. Rejects with a `LocalPrefsError`, changing nothing, when
    * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails. `check` gets
    * those values before anything is written: what it throws is the error's `cause`.
    */
@@ -217,7 +217,7 @@ export class ProjectLocalPrefs {
         this.file.update((found) => {
           check?.(found);
           return value === undefined
-            ? { removed: [id], result: found }
+            ? { removed: Object.hasOwn(found, id) ? [id] : [], result: found }
             : { patch: { [id]: value }, result: found };
         }),
       ),

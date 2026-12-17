@@ -519,6 +519,62 @@ describe("the value a write replaced", () => {
     );
     expect(pref).toMatchObject({ before: { value: 9, stored: true } });
   });
+
+  describe("when nothing was stored and the app stores one while a reset starts", () => {
+    const local = () => join(o.projectDir, ".kinetic", "prefs.json");
+    /** Stores `values` as the app does, right after the first look found no file. */
+    const meanwhile = (values: Record<string, unknown>): Partial<FileIo> => {
+      let looked = false;
+      return {
+        async readFile(path) {
+          try {
+            return await REAL_IO.readFile(path);
+          } finally {
+            if (path === local() && !looked) {
+              looked = true;
+              mkdirSync(join(o.projectDir, ".kinetic"), { recursive: true });
+              writeFileSync(path, keyed(values));
+            }
+          }
+        },
+      };
+    };
+
+    it("the reset removes it and says so (#504)", async () => {
+      const range = { in: 3, out: 7 };
+      const io = meanwhile({ [RANGE]: range, "acme.a.b": 1 });
+      expect(await resetSetting(RANGE, { ...o, io })).toMatchObject({
+        written: true,
+        before: { value: range, stored: true },
+      });
+      expect(json(local()).values).toEqual({ "acme.a.b": 1 });
+    });
+
+    it("a yes given while nothing was stored doesn't cover it", async () => {
+      const approvals = new Approvals();
+      const check = await checkSetting(KEPT, null, o);
+      if (!check.ok || !check.asks) throw new Error("asks nothing");
+      const approval = approvals.read(approvals.ask("?", "call", check.asks.exact).state, "call");
+      if (!approval) throw new Error("no approval");
+      const io = meanwhile({ [KEPT]: 20 });
+      expect(refusal(await resetSetting(KEPT, { ...o, io, approval })).code).toBe(
+        "setting.askFirst",
+      );
+      expect(json(local()).values).toEqual({ [KEPT]: 20 });
+    });
+
+    it("a reset with nothing to remove leaves the file as it is", async () => {
+      expect(await resetSetting(RANGE, o)).toMatchObject({ written: false });
+      expect(existsSync(local())).toBe(false);
+      const text = keyed({ "acme.a.b": 1 });
+      mkdirSync(join(o.projectDir, ".kinetic"), { recursive: true });
+      writeFileSync(local(), text);
+      const r = await resetSetting(RANGE, o);
+      expect(r).toMatchObject({ written: false });
+      expect(r).not.toHaveProperty("note");
+      expect(readFileSync(local(), "utf8")).toBe(text);
+    });
+  });
 });
 
 describe("list", () => {
