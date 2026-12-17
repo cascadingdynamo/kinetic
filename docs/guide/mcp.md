@@ -71,7 +71,7 @@ In Kinetic open **Settings > Agents**. Each row has three choices, and a new cho
 | **Ask First** | Your AI app shows Kinetic's question. If it can't show one, Kinetic refuses |
 | **Blocked** | Kinetic refuses, and tells the agent not to work around it |
 
-**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. An agent can only do that with Kinetic's commands for now, not through this connection. Both start as Allowed. An agent can't change these rows through Kinetic.
+**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. For now an agent can export only with Kinetic's commands, not through this connection. Both start as Allowed. An agent can't change these rows through Kinetic.
 
 There is no row for reading: an agent can read everything in the folders you named.
 
@@ -133,8 +133,8 @@ State of 16 December 2026. Tell us when you try something that is missing here.
 
 | | Mac | Windows | Linux |
 |---|---|---|---|
-| The server starts from the setup and answers | Yes | Yes, on Windows Server 2025 | Yes, `.deb` and AppImage on Ubuntu 24.04 |
-| A change to a project through it | Yes | No | No |
+| The server starts from the setup and answers | Yes | Yes, on Windows Server 2025 | Yes, `.deb` and AppImage on Ubuntu 22.04 and 24.04 |
+| A change to a project through it | Yes | Yes, on Windows Server 2025 | Yes, `.deb` and AppImage on Ubuntu 22.04 and 24.04 |
 | Claude Code connects to it | Yes | No | No |
 | Kinetic's question (Ask First) | Yes, in Claude Code 2.1.349 | No | No |
 | Any other AI app | No | No | No |

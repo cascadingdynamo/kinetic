@@ -12,8 +12,8 @@
  * and edit; others may come and go. SMOKE_MCP_END_MS and SMOKE_MCP_ALL_MS (tests only): how long
  * the server may take to end once its input is closed, and the whole check.
  *
- * Its limit: a process the server leaves behind is noticed only while it holds the server's output
- * open, as Electron's own do. One that was detached from it is not looked for.
+ * Its limit: a process the server leaves behind is noticed only while it holds that output open. On
+ * Windows, Electron's helper processes may not. One that was detached from it is not looked for.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
