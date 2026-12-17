@@ -11,7 +11,7 @@ import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
-import { appMenuTemplate } from "./app-menu.js";
+import { appMenuTemplate, createSystemMenu } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
   beginSystemQuit,
@@ -200,7 +200,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // Tests only: a Documents folder of their own, so New Project never touches the real one.
   const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
   if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
-  // The app draws its own menu bar; macOS still needs a native one for its system keys (app-menu.ts).
+  // None where the app draws its own menu bar; on a Mac, the one the page then fills (app-menu.ts).
   const menu = appMenuTemplate(process.platform);
   Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu));
   // The languages this build has decide which language settings are valid (main and page alike).
@@ -320,6 +320,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       wait for one under way. */
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
   handlers = registerBridgeHandlers({
+    ...(process.platform === "darwin"
+      ? {
+          showMenu: createSystemMenu({
+            build: (template) => Menu.buildFromTemplate(template),
+            set: (m) => Menu.setApplicationMenu(m),
+            run: (id) => {
+              if (currentWindow && !currentWindow.isDestroyed())
+                currentWindow.webContents.send("menu:run", id);
+            },
+          }),
+        }
+      : {}),
     creates,
     snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
     settings,

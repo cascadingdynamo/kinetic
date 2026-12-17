@@ -35,6 +35,7 @@ import { Button } from "./look/kit/Button.js";
 import { onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
+import { machineFacts } from "./machine-facts.js";
 import { addTemplates } from "./new-project/test-templates.js";
 import { appendOutput, listOutput } from "./output/log.js";
 import { followPageLanguage } from "./page-language.js";
@@ -261,7 +262,8 @@ void startPage({
   loadLanguage,
   startCore,
   startExtensions: () => activateExtensions(BUILT_IN_EXTENSIONS),
-  render: () => appRoot?.render(<App menuBar={<MenuBar />} />),
+  render: () =>
+    appRoot?.render(<App menuBar={machineFacts().os === "mac" ? undefined : <MenuBar />} />),
   failed: startFailed,
   disposed: () => disposed,
 });

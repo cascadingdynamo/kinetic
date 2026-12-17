@@ -46,6 +46,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import { type SystemMenu, SystemMenuSchema } from "../shared/system-menu.js";
 import {
   registerBuiltInTemplates,
   registerTemplate,
@@ -109,6 +110,8 @@ export interface BridgeServices {
   /** The window host (main/window-host.ts): the extra windows the page opens. Without it the
       `windows:*` calls reject. */
   windows?: () => WindowHostCalls | undefined;
+  /** Draws the Mac's menu bar (main/app-menu.ts); none on another system. */
+  showMenu?: ((menu: SystemMenu) => void) | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
   /** Where Output entries from the page are saved (this run's file). */
@@ -266,6 +269,7 @@ const CHANNELS = [
   "window:isFullScreen",
   "window:setTitle",
   "window:setCloseHeld",
+  "menu:show",
   "windows:prepare",
   "windows:close",
   "windows:closeHeard",
@@ -464,6 +468,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("window:setTitle", (e, title: unknown) => {
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
+  });
+  // the Mac's menu bar (main/app-menu.ts)
+  ipcMain.handle("menu:show", (e, menu: unknown) => {
+    requireUi(e, "menu:show");
+    services.showMenu?.(SystemMenuSchema.parse(menu));
   });
   // ---- extra windows (ADR 0016, main/window-host.ts) ----
   // The frame check of the whole window layer: a window opens only for a key prepared here, and

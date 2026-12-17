@@ -26,6 +26,22 @@ function rowStates(): string {
   );
 }
 
+/**
+ * Calls `cb` whenever something a command's `checked` or `when` reads may have changed: the store, a
+ * setting, the panels on screen, or a state that calls `commandStatesChanged`. Returns the stop.
+ */
+export function subscribeCommandInputs(cb: () => void): () => void {
+  const offs = [
+    useStore.subscribe(cb),
+    subscribeSettings(cb),
+    subscribeOnScreen(cb),
+    subscribeCommandStates(cb),
+  ];
+  return () => {
+    for (const off of offs) off();
+  };
+}
+
 let version = 0;
 /** Bumped on every change a live subscription hears: the snapshot for useSyncExternalStore. */
 export function getLiveEntriesVersion(): number {
@@ -53,10 +69,7 @@ export function subscribeLiveEntries(cb: () => void): () => void {
       states = rowStates();
       heard();
     }),
-    useStore.subscribe(check),
-    subscribeSettings(check),
-    subscribeOnScreen(check),
-    subscribeCommandStates(check),
+    subscribeCommandInputs(check),
   ];
   return () => {
     for (const off of offs) off();

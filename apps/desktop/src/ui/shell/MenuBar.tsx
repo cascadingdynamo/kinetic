@@ -3,93 +3,44 @@
  * shown now (`liveCategories`). The first, the app's own menu (Kinetic), is always there and its
  * title is the name alone (the window's icon already shows the brand). Click opens a menu; while
  * one is open, hovering another title or pressing Left/Right switches to it.
- * Items show the command's shortcut and run it through the registry.
+ * Items show the command's shortcut and run it through the registry. On a Mac the system's menu bar
+ * takes its place (system-menu.ts).
  */
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { UiText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import {
   type CommandCategory,
-  commandName,
-  getCommands,
   getCommandsVersion,
-  isAvailable,
-  isShown,
-  MENU_ORDER,
-  menuCommands,
   menuName,
   runCommand,
-  shortcutIn,
   subscribeCommands,
 } from "../commands/registry.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
+import { liveCategories, menuBarCategories, menuEntries } from "./menu-model.js";
 
 interface Open {
   category: CommandCategory;
   at: { x: number; y: number };
 }
 
-/**
- * One menu's items: every command of the category that shows in menus, greyed when it can't run
- * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing). A command with
- * `checked` is an on/off item with a check while it is on (a `checked` that throws: off). A
- * separator parts the groups (`menuGroup`), where one item's group differs from the one before.
- */
-/** A menu item's key, formatted, when it has one. */
-const withKey = (k: string | undefined) => (k ? { shortcut: formatShortcut(k) } : {});
-
+/** One menu's items (`menuEntries`) as the kit's menu takes them. */
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
-  const out: MenuEntry[] = [];
-  let group: string | undefined;
-  for (const [i, c] of menuCommands(category).entries()) {
-    if (i > 0 && c.menuGroup !== group) out.push({ separator: true });
-    group = c.menuGroup;
-    out.push({
-      label: commandName(c),
-      ...withKey(shortcutIn(c, MAIN_WINDOW).shortcut),
-      ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
-      disabled: !isAvailable(c),
-      onSelect: () => {
-        void runCommand(c.id);
-      },
-    });
-  }
-  return out;
-}
-
-/** A command's on/off state; a `checked` that throws or answers anything but true is off. */
-export function isChecked(checked: () => boolean): boolean {
-  try {
-    return checked() === true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The categories with a menu command shown now (`isShown`): one that can run, or one that can't
- * and says why (no project open, its panel off screen), so a menu whose items all wait for a
- * project stays, greyed, on the start screen (#174). A command that doesn't apply on this
- * machine (`requires`) keeps no menu up.
- */
-export function liveCategories(): Set<CommandCategory> {
-  return new Set(
-    getCommands()
-      .filter((c) => c.menu !== false && isShown(c))
-      .map((c) => c.category),
+  return menuEntries(category, MAIN_WINDOW).map((e) =>
+    "separator" in e
+      ? e
+      : {
+          label: e.label as UiText<"menu">,
+          ...(e.key ? { shortcut: formatShortcut(e.key) } : {}),
+          ...(e.checked !== undefined ? { checked: e.checked, toggle: true } : {}),
+          disabled: e.disabled,
+          onSelect: () => {
+            void runCommand(e.id);
+          },
+        },
   );
-}
-
-/**
- * The menus shown, in menu-bar order: the app's own menu always (its title is the brand), Edit
- * while a project is open, and every other category with an available command (`live`).
- */
-export function menuBarCategories(
-  live: ReadonlySet<CommandCategory>,
-  hasProject: boolean,
-): CommandCategory[] {
-  return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" && hasProject) || live.has(c));
 }
 
 export function MenuBar() {

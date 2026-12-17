@@ -21,6 +21,7 @@ import type {
   SettingsFileProblem,
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
+import type { SystemMenu } from "./system-menu.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
 import type { SavedPlace, WindowDisplay, WindowSpec } from "./windows.js";
 
@@ -329,6 +330,13 @@ export interface KineticBridge {
     /** Calls `cb` with the blocked window's key and whether a question held
         the main window's close. Returns the unsubscribe function. */
     onCloseBlocked(cb: (key: string, forQuestion: boolean) => void): () => void;
+  };
+  /** The Mac's menu bar (ui/shell/system-menu.ts); nothing calls it on another system. */
+  menu: {
+    /** Shows these menus in the menu bar. Rejects a shape main can't use. */
+    show(menu: SystemMenu): Promise<void>;
+    /** Calls `cb` with the command chosen in the menu bar. Returns the unsubscribe function. */
+    onRun(cb: (commandId: string) => void): () => void;
   };
   /**
    * The extra windows (ADR 0016). The page `prepare`s a window, then opens
