@@ -2,7 +2,7 @@
  * Ask First over a real `kinetic mcp`: the form an older client and a newer one get, and what their
  * answers do. Every rule of the one use: unit/mcp-approval.test.ts.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Peer, Place, textOf } from "./mcp-peer.js";
@@ -120,6 +120,76 @@ describe("an older client", () => {
     server.send({ id: asked.id, result: choose("Allow Once") });
     expect((await edit).result?.isError).toBeUndefined();
     expect(place.size()).toBe(222);
+  });
+
+  /** Sends an export of its own id, so that it can be cancelled. */
+  const startExport = (server: Peer, out_file: string, id = 900) =>
+    server.send({
+      id,
+      method: "tools/call",
+      params: { name: "export", arguments: { out_file }, _meta: { progressToken: id } },
+    });
+  const answerTo = (server: Peer, id = 900) =>
+    server.until(() => server.lines().find((m) => m.id === id && m.method === undefined));
+  /** An edit, a find and a look, each as an agent makes it. */
+  const othersGoOn = async (server: Peer, size: number) => {
+    expect((await server.resize(await server.look(), size)).result?.isError).toBeUndefined();
+    expect(place.size()).toBe(size);
+    const looked = await server.call("look", { frames: [0] });
+    expect(looked.result?.content?.[0], textOf(looked)).toMatchObject({ type: "image" });
+  };
+
+  it("gets one form for an export outside the project, which holds up nothing", async () => {
+    place.settings({ "kinetic.agents.exporting": "ask" });
+    const server = await serve({ elicitation: {} });
+    startExport(server, "../a.mp4");
+    const asked = await form(server);
+    expect(asked.params?.message).toMatch(
+      /^"test client" wants to export "my project" to "a\.mp4" in ".*", a folder outside the project\.$/,
+    );
+    await othersGoOn(server, 222);
+    // the edit changed the project: asked again about what it is now
+    server.send({ id: asked.id, result: choose("Allow Once") });
+    server.send({ id: (await form(server, 1)).id, result: choose("Allow Once") });
+    const done = await answerTo(server);
+    expect(done.result, textOf(done)).toMatchObject({ structuredContent: { file: "../a.mp4" } });
+    expect(existsSync(join(place.base, "a.mp4"))).toBe(true);
+    expect(server.lines().filter((m) => m.method === "elicitation/create")).toHaveLength(2);
+  });
+
+  it("can stop an export whose question is open, and one that is drawn, which holds up nothing", async () => {
+    place.settings({ "kinetic.agents.exporting": "ask" });
+    const file = join(place.project, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.settings.durationFrames = json.tracks[0].clips[0].duration = 3000;
+    writeFileSync(file, JSON.stringify(json));
+    const server = await serve({ elicitation: {} });
+    const cancel = (requestId: number) =>
+      server.send({ method: "notifications/cancelled", params: { requestId } });
+    const videos = () => readdirSync(place.project).filter((n) => n.startsWith("a.mp4"));
+
+    startExport(server, "a.mp4");
+    const open = await form(server);
+    cancel(900);
+    server.send({ id: open.id, result: choose("Allow Once") });
+    await othersGoOn(server, 222);
+    expect(server.progress()).toEqual([]);
+    expect(videos()).toEqual([]);
+
+    startExport(server, "a.mp4", 901);
+    server.send({ id: (await form(server, 1)).id, result: choose("Allow Once") });
+    await server.until(() => server.progress().length > 0);
+    await othersGoOn(server, 333);
+    expect(server.lines().some((m) => m.id === 901 && m.method === undefined)).toBe(false);
+    expect(videos()).toEqual(["a.mp4.partial"]);
+    cancel(901);
+    await othersGoOn(server, 444);
+    // only once the stopped one let go of the file can another be drawn to it
+    startExport(server, "a.mp4", 902);
+    server.send({ id: (await form(server, 2)).id, result: choose("Allow Once") });
+    await server.until(() => server.lines().some((m) => m.params?.progressToken === 902));
+    expect(await server.end()).toBe(0);
+    expect(videos()).toEqual([]);
   });
 
   it("that goes away with the question open has changed nothing", async () => {

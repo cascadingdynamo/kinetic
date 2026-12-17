@@ -24,7 +24,7 @@ export function boundsEnv(
     height,
     font(id) {
       const family = assets.fonts.get(id);
-      if (family === undefined) throw new MissingAssetError(id);
+      if (family === undefined) throw new MissingAssetError(id, "font");
       return family;
     },
     measureText(text: string, style: TextStyle) {

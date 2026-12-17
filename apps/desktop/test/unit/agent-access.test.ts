@@ -29,12 +29,20 @@ import { en } from "../../src/shared/strings/index.js";
 
 const EDITING = "kinetic.agents.editing";
 const EXPORTING = "kinetic.agents.exporting";
+const OUTSIDE = "kinetic.agents.outsideFiles";
+const defaultOf = (c: AgentAccessCategory) => AGENT_ACCESS_SETTINGS[c].default;
 const textOf = (key: string) => (en as Record<string, { text: string }>)[key]?.text;
 const titleOf = (c: AgentAccessCategory) => textOf(AGENT_ACCESS_SETTINGS[c].title) as string;
 
 describe("the categories", () => {
-  it("are editing and exporting: one is added with the first action that needs it", () => {
-    expect(AGENT_ACCESS_CATEGORIES).toEqual(["editing", "exporting"]);
+  it("are these, each with its default: one is added with the first action that needs it", () => {
+    expect(AGENT_ACCESS_CATEGORIES.map((c) => [AGENT_ACCESS_SETTINGS[c].id, defaultOf(c)])).toEqual(
+      [
+        [EDITING, "allowed"],
+        [EXPORTING, "allowed"],
+        [OUTSIDE, "ask"],
+      ],
+    );
   });
 
   it.each(AGENT_ACCESS_CATEGORIES)("%s is one setting an agent can never change", (c) => {
@@ -43,7 +51,6 @@ describe("the categories", () => {
     expect(def).toMatchObject({
       section: "agents",
       scope: "user",
-      default: "allowed",
       applies: "live",
       agent: "blocked",
     });
@@ -56,7 +63,10 @@ describe("the categories", () => {
     ]);
     expect(textOf(def?.title ?? "")).toBeTruthy();
     expect(textOf(def?.description ?? "")).toBeTruthy();
-    expect(def && resolveValue(def, "sometimes", true)).toEqual({ value: "allowed", bad: true });
+    expect(def && resolveValue(def, "sometimes", true)).toEqual({
+      value: defaultOf(c),
+      bad: true,
+    });
   });
 
   it("are all the Agents section holds", () => {
@@ -67,7 +77,7 @@ describe("the categories", () => {
   });
 
   it.each(AGENT_ACCESS_CATEGORIES)("%s has a command it controls, whose help names it", (c) => {
-    const commands = CLI_COMMANDS.filter((cmd) => cmd.access?.category === c);
+    const commands = CLI_COMMANDS.filter((cmd) => cmd.access?.some((a) => a.category === c));
     expect(commands.length).toBeGreaterThan(0);
     for (const cmd of commands) {
       const notes = cmd.notes.join("\n");
@@ -83,8 +93,14 @@ describe("the categories", () => {
 
   it("gate the commands that write for an agent, never one that reads", () => {
     expect(CLI_COMMANDS.flatMap((c) => (c.access ? [[c.name, c.access]] : []))).toEqual([
-      ["export", { category: "exporting", onlyWith: "as" }],
-      ["apply", { category: "editing" }],
+      [
+        "export",
+        [
+          { category: "exporting", onlyWith: "as" },
+          { category: "outsideFiles", onlyWith: "as", when: expect.any(Function) },
+        ],
+      ],
+      ["apply", [{ category: "editing" }]],
     ]);
   });
 
@@ -142,6 +158,62 @@ describe("the gate", () => {
       refusal: { code: "agentAccess.blocked" },
     });
     expect(agentAccess("exporting", { values: { [EDITING]: "blocked" } }).access).toBe("allowed");
+  });
+
+  describe("with two rows", () => {
+    const both = ["exporting", "outsideFiles"] as const;
+    const asked = (exporting: unknown, outside: unknown, rows: readonly AgentAccessCategory[]) =>
+      agentAccess(rows, { values: { [EXPORTING]: exporting, [OUTSIDE]: outside } });
+
+    // the strictest first
+    const LEVELS = ["blocked", "nonsense", "ask", "allowed"];
+    const CODES = ["blocked", "unreadable", "ask"];
+    it.each(LEVELS.flatMap((a, i) => LEVELS.map((b, j) => [a, b, CODES[Math.min(i, j)]] as const)))(
+      "%s and %s: the strictest answers, in either order",
+      (a, b, code) => {
+        for (const rows of [both, [...both].reverse()]) {
+          const r = asked(a, b, rows);
+          if (code === undefined) expect(r).toEqual({ access: "allowed" });
+          else {
+            expect(r.access).toBe(code === "ask" ? "ask" : "blocked");
+            expect(refusalOf(r).code).toBe(`agentAccess.${code}`);
+          }
+        }
+      },
+    );
+
+    it("one refusal names every row that says so, and no other", () => {
+      const two = refusalOf(asked("ask", "ask", both));
+      expect(two.message).toBe(
+        '"Agent Exports" and "Files Outside the Project" in Settings > Agents are Ask First: only the user lets an agent do this.',
+      );
+      expect((two as { fix?: string }).fix).toContain("set them to Allowed");
+      for (const level of ["blocked", "nonsense"]) {
+        const r = refusalOf(asked(level, level, both));
+        expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });
+        expect(r.message).toContain('"Agent Exports" and "Files Outside the Project"');
+      }
+      const one = refusalOf(asked("ask", "blocked", both)).message;
+      expect(one).toContain('"Files Outside the Project"');
+      expect(one).not.toContain("Agent Exports");
+    });
+
+    it("settings that can't be read are one refusal too", () => {
+      const r = refusalOf(agentAccess(both, { problem: "settings.json is damaged" }));
+      expect(r.code).toBe("agentAccess.unreadable");
+      expect(r.message).toContain("settings.json is damaged. Only Kinetic itself repairs it.");
+    });
+
+    it("a file from before Files Outside the Project existed reads as Ask First", () => {
+      const stored = { values: { [EDITING]: "allowed", [EXPORTING]: "allowed" } };
+      expect(agentAccess("outsideFiles", stored).access).toBe("ask");
+      expect(agentAccess(both, stored).access).toBe("ask");
+      expect(agentAccess("exporting", stored).access).toBe("allowed");
+    });
+
+    it("no row at all is a mistake in Kinetic, never a yes", () => {
+      expect(() => agentAccess([], { values: {} })).toThrow();
+    });
   });
 
   it.each(AGENT_ACCESS_CATEGORIES)(

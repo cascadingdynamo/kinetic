@@ -48,6 +48,7 @@ const OK = { read_id: "rd_1" };
 const allowed: CallContext["gate"] = async () => ({ access: "allowed" });
 const context = (o: Partial<CallContext> = {}): CallContext => ({
   project: async () => "/p",
+  isOutside: async () => false,
   reads: () => Promise.reject(new Error("none here")) as never,
   agent: "agent:test",
   signal: new AbortController().signal,
@@ -167,7 +168,7 @@ describe("access", () => {
     };
     await runTool({ ...tool, run } as Tool, OK, context(o));
     // out here: runTool would turn a failed check inside the handler into a refusal
-    const own = ["agent", "can", "project", "reads", "renderer", "show", "signal"];
+    const own = ["agent", "can", "isOutside", "project", "reads", "renderer", "show", "signal"];
     expect(Object.keys(given ?? {}).sort()).toEqual(own);
     expect(given?.signal.aborted, "ends with the call").toBe(true);
     return given && Object.keys(given.can);
@@ -258,8 +259,8 @@ describe("access", () => {
   ] as const)(
     "never runs %s while its row is Blocked, whatever its access says",
     async (name, row) => {
-      const gate = async (category: "editing" | "exporting") =>
-        agentAccess(category, { values: { [`kinetic.agents.${row}`]: "blocked" } });
+      const gate: CallContext["gate"] = async (categories) =>
+        agentAccess(categories, { values: { [`kinetic.agents.${row}`]: "blocked" } });
       const run = vi.fn();
       for (const access of [
         row,
@@ -278,6 +279,78 @@ describe("access", () => {
       expect(run).not.toHaveBeenCalled();
     },
   );
+
+  describe("with a second category", () => {
+    const also = {
+      category: "outsideFiles",
+      when: async (i: { kind?: string }) => i.kind === "track",
+    };
+    const two = { ...edit, access: "exporting", also } as unknown as Tool;
+    const rows = (exporting: string, outsideFiles: string) => {
+      const values = {
+        "kinetic.agents.exporting": exporting,
+        "kinetic.agents.outsideFiles": outsideFiles,
+      };
+      const gate: CallContext["gate"] = async (asked) => agentAccess(asked, { values });
+      return { gate };
+    };
+    const OUT = { ...OK, kind: "track" };
+
+    it.each([
+      ["allowed", "allowed", OUT, "ran"],
+      ["allowed", "ask", OUT, "agentAccess.ask"],
+      ["ask", "allowed", OUT, "agentAccess.ask"],
+      ["ask", "ask", OUT, "agentAccess.ask"],
+      ["blocked", "allowed", OUT, "agentAccess.blocked"],
+      ["ask", "blocked", OUT, "agentAccess.blocked"],
+      // the condition only adds the second: the first always applies
+      ["allowed", "blocked", OK, "ran"],
+      ["blocked", "allowed", OK, "agentAccess.blocked"],
+    ])("%s and %s, for %j: %s", async (exporting, outside, input, want) => {
+      const run = vi.fn(async () => ({ applied: 1 }));
+      const answer = await runTool(
+        { ...two, run } as Tool,
+        input,
+        context(rows(exporting, outside)),
+      );
+      if (want === "ran") expect(answer.isError).toBeUndefined();
+      else expect(JSON.stringify(answer.content)).toContain(want);
+      expect(run).toHaveBeenCalledTimes(want === "ran" ? 1 : 0);
+    });
+
+    it("asks once for both, and hands the power what was asked", async () => {
+      const gate = vi.fn(allowed);
+      let asked: Asked | undefined;
+      const powers: CallContext["powers"] = (a) => {
+        asked = a;
+        return { editing: vi.fn(), exporting: vi.fn() };
+      };
+      await runTool(
+        { ...two, run: async () => ({ applied: 1 }) } as Tool,
+        OUT,
+        context({ gate, powers }),
+      );
+      expect(gate.mock.calls).toEqual([[["exporting", "outsideFiles"]]]);
+      expect(asked?.categories).toEqual(["exporting", "outsideFiles"]);
+    });
+
+    it.each([
+      ["fails", () => Promise.reject(new Error("no idea"))],
+      ["says neither yes nor no", async () => undefined],
+    ])("runs nothing when the condition %s", async (_, when) => {
+      const run = vi.fn();
+      const broken = { ...two, also: { ...also, when }, run };
+      expect(await refusedText(broken as unknown as Tool, OUT)).toContain("tool.failed");
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("runs nothing with the second as the tool's own category", async () => {
+      const run = vi.fn();
+      const wrong = { ...edit, access: "outsideFiles", run } as unknown as Tool;
+      expect(await refusedText(wrong, OK)).toContain("tool.failed");
+      expect(run).not.toHaveBeenCalled();
+    });
+  });
 
   it("works access out only from an input that was checked", async () => {
     const access = vi.fn(() => null);
