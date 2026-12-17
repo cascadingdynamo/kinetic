@@ -1,11 +1,13 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
-import { join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { componentHints, type Problem } from "@kinetic/project";
-import type { Message, Plugin } from "esbuild";
+import type { Loader, Message, Plugin, PluginBuild } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
+import { isInside } from "./library.js";
+import { readlinkOnce, wayOut } from "./way-out.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
 
@@ -26,12 +28,185 @@ const VIRTUAL_SOURCE =
     be named (`host/host.ts`). */
 const LOADING = "kinetic:loading/";
 
-function inside(root: string, file: string): boolean {
-  const rel = relative(root, file);
-  return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
+/** What esbuild may add to an import's name. */
+const ENDING = /^(\.[\w-]+)*\.([cm]?[jt]s|[jt]sx|css|json)$/;
+/** What esbuild reads in every folder it comes by. */
+const SETTINGS = /^((package|tsconfig|jsconfig)\.json|node_modules|\.pnp\.(c?js|data\.json))$/;
+/** One spelling for names a disk may hold to be one: without case, accents in one form. */
+const folded = (name: string) => name.normalize("NFC").toLowerCase();
+
+/**
+ * Says why an import may not be looked for, before esbuild does: it follows every link. Which file
+ * esbuild would take isn't worked out: a link outside under any name it could try is refused.
+ * `also` is the project's folder as it was given.
+ * shortcut: what a package.json ("main") or a tsconfig.json ("extends", "paths") names is esbuild's
+ * to follow, and is refused only afterwards; knowing it first would take a resolver of our own.
+ */
+function outsideCheck(projectDir: string, dependencyRoot: string, also: string) {
+  const readlink = readlinkOnce();
+  const once = <T>(work: (path: string) => Promise<T>) => {
+    const known = new Map<string, Promise<T>>();
+    return (path: string) => {
+      const answer = known.get(path) ?? work(path);
+      known.set(path, answer);
+      return answer;
+    };
+  };
+  const real = once((path) => realpath(path).catch(() => null));
+  const entries = (folder: string) => readdir(folder, { withFileTypes: true }).catch(() => []);
+  const linksIn = once(async (folder) =>
+    (await entries(folder)).filter((e) => e.isSymbolicLink()).map((e) => e.name),
+  );
+  const leaves = async (root: string, path: string) => {
+    const out = await wayOut(root, path, root === projectDir ? { readlink, also } : { readlink });
+    // links that never end lead nowhere, for esbuild too
+    return out !== null && !(out === path && isInside(root, path));
+  };
+  const linkOut = async (root: string, folder: string, wanted: (name: string) => boolean) => {
+    for (const name of await linksIn(folder))
+      if (wanted(folded(name)) && (await leaves(root, join(folder, name)))) return name;
+    return null;
+  };
+
+  /** Refuses a link outside among the settings esbuild reads from `folder` up to the project. */
+  const settings = once(async (folder): Promise<string | null> => {
+    const root = isInside(dependencyRoot, folder) ? dependencyRoot : projectDir;
+    for (let at = folder; at === root || isInside(root, at); at = dirname(at)) {
+      const name = await linkOut(root, at, (n) => SETTINGS.test(n));
+      if (name !== null) {
+        const file = relative(root, join(at, name)).split(sep).join("/");
+        return `${file} is a link that leads outside the project folder`;
+      }
+      if (at === root) break;
+    }
+    return null;
+  });
+
+  /** `refusal` when `target`, or a file esbuild could take for it, leads outside. */
+  const check = async (root: string, target: string, refusal: string): Promise<string | null> => {
+    if (target !== root && (await leaves(root, target))) return refusal;
+    const name = folded(basename(target));
+    const stems = [name, name.replace(/\.[cm]?jsx?$/, "")];
+    const named = (n: string) =>
+      stems.some((stem) => n === stem || (n.startsWith(stem) && ENDING.test(n.slice(stem.length))));
+    const beside = dirname(target);
+    const index = (n: string) => n.startsWith("index") && ENDING.test(n.slice("index".length));
+    const paths = target === root ? [target] : [beside, target];
+    for (const folder of [...paths]) {
+      const wanted = folder === target ? index : named;
+      for (const link of await linksIn(folder)) {
+        if (!wanted(folded(link))) continue;
+        const path = join(folder, link);
+        if (await leaves(root, path)) return refusal;
+        paths.push(path);
+      }
+    }
+    // also above the places that links inside lead to
+    for (const path of paths) {
+      const at = await real(path);
+      const why = at && (await settings(at));
+      if (why) return why;
+    }
+    return null;
+  };
+
+  return {
+    settings,
+    file: check,
+    /** A package, in every folder from the importing file's up in which esbuild may look. */
+    package: async (spec: string, from: string, refusal: string) => {
+      const name = spec
+        .split("/")
+        .slice(0, spec.startsWith("@") ? 2 : 1)
+        .join("/");
+      for (let at = from; at === dependencyRoot || isInside(dependencyRoot, at); at = dirname(at)) {
+        for (const path of new Set([name, spec])) {
+          const why = await check(dependencyRoot, join(at, "node_modules", path), refusal);
+          if (why) return why;
+        }
+        if (at === dependencyRoot) break;
+      }
+      return null;
+    },
+    /** Why `pattern` ("../lib/**" + "/*.ts") is refused: it leads outside, or a link in its folder. */
+    pattern: async (root: string, from: string, pattern: string) => {
+      const folders = [resolve(from, pattern.replace(/[^/\\]*\*.*$/s, "."))];
+      const seen = new Set<string>();
+      for (const at of folders) {
+        if (at !== root && (await leaves(root, at)))
+          return `'${pattern}' is outside the project folder, or a link in there leads outside`;
+        const folder = await real(at);
+        if (folder === null || seen.has(folder)) continue;
+        seen.add(folder);
+        const why = await settings(folder);
+        if (why) return why;
+        for (const e of await entries(at))
+          if (e.isDirectory() || e.isSymbolicLink()) folders.push(join(at, e.name));
+      }
+      return null;
+    },
+  };
 }
 
-function componentsPlugin(projectDir: string, dependencies: string): Plugin {
+/** The files esbuild reads as code, by their ending: one without any too. */
+const CODE: Record<string, Loader> = {
+  "": "js",
+  ".js": "js",
+  ".mjs": "js",
+  ".cjs": "js",
+  ".jsx": "jsx",
+  ".ts": "ts",
+  ".mts": "ts",
+  ".cts": "ts",
+  ".tsx": "tsx",
+};
+const DATA = [".json", ".txt"];
+
+/** Code that may hold an import with a pattern: an `import(` or `require` of more than one plain
+    string, or an escape, which may spell either. */
+const MAY_HOLD_PATTERN =
+  /\\[ux]|\brequire\b(?!\s*\(\s*(["'])[^"'\\\n]*\1\s*\))|\bimport\s*(?:[/.]|\(\s*(?!(["'])[^"'\\\n]*\2\s*\)))/;
+
+/**
+ * The imports of `code` that esbuild makes a pattern of (`import("./" + name)`), which no plugin
+ * hears of. esbuild says them itself, from a folder that isn't there and is deeper than any `..` in
+ * the code can climb, so it finds nothing to look at.
+ */
+async function patternsIn(build: PluginBuild, code: string, loader: Loader): Promise<Message[]> {
+  if (!MAY_HOLD_PATTERN.test(code)) return [];
+  const ups = (code.match(/[.\\]/g)?.length ?? 0) / 2 + 1;
+  const { errors, warnings } = await build.esbuild
+    .build({
+      stdin: {
+        contents: code,
+        loader,
+        resolveDir: join(parse(process.cwd()).root, "kinetic-nowhere", "x/".repeat(ups)),
+      },
+      external: ["*"],
+      bundle: true,
+      write: false,
+      logLevel: "silent",
+    })
+    .catch((e: { errors?: Message[]; warnings?: Message[] }) => e);
+  return [...(errors ?? []), ...(warnings ?? [])].filter((m) =>
+    /^(Could not resolve|The glob pattern) [\w.]+\(/.test(m.text),
+  );
+}
+
+/** A last, empty source map comment: the one esbuild follows. It would read the files that a map
+    names, wherever they are. What the file itself says stays as it is, strings and lines too. */
+const NO_MAP =
+  '//# sourceMappingURL=data:application/json,{"version":3,"sources":[],"mappings":""}';
+/** On the last line, so that an error at the end keeps its line, unless a comment may hold it. */
+const withoutMap = (code: string) =>
+  (/\/\/|<!--|-->|#!/.test(code.slice(code.lastIndexOf("\n") + 1)) ? "\n" : " ") + NO_MAP;
+
+function componentsPlugin(
+  projectDir: string,
+  dependencyRoot: string,
+  outside: ReturnType<typeof outsideCheck>,
+): Plugin {
+  const dependencies = join(dependencyRoot, "node_modules");
   return {
     name: "kinetic-components",
     setup(b) {
@@ -44,7 +219,19 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         if (isBlocked(spec))
           return { errors: [{ text: `'${spec}' is not available to components` }] };
         const bare =
-          !spec.startsWith(".") && !spec.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(spec);
+          !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
+        const refusal = bare
+          ? `Could not resolve "${spec}" from the project folder`
+          : `'${spec}' is outside the project folder`;
+        const byPackage = isInside(dependencies, args.importer);
+        const root = byPackage ? dependencyRoot : projectDir;
+        let why: string | null = null;
+        // a whole name may hold a "?" or a "#", but esbuild also leaves out what follows one
+        for (const path of new Set([spec, spec.replace(/[?#].*$/s, "")]))
+          why ??= bare
+            ? await outside.package(path, args.resolveDir, refusal)
+            : await outside.file(root, resolve(args.resolveDir, path), refusal);
+        if (why) return { errors: [{ text: why }] };
         const r = await b.resolve(spec, {
           kind: args.kind,
           importer: args.importer,
@@ -53,18 +240,46 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         });
         if (r.errors.length > 0) return { errors: r.errors, warnings: r.warnings };
         const real = await realpath(r.path).catch(() => r.path);
-        if (bare) {
-          // Bare imports resolve only from the project's own node_modules, never the app's.
-          if (!inside(dependencies, real)) {
-            return { errors: [{ text: `Could not resolve "${spec}" from the project folder` }] };
-          }
-        } else if (
-          !inside(projectDir, real) &&
-          !(inside(dependencies, args.importer) && inside(dependencies, real))
-        ) {
-          return { errors: [{ text: `'${spec}' is outside the project folder` }] };
+        // Bare imports resolve only from the project's own node_modules, never the app's.
+        const own = bare
+          ? isInside(dependencies, real)
+          : isInside(projectDir, real) || (byPackage && isInside(dependencies, real));
+        return own ? { path: r.path } : { errors: [{ text: refusal }] };
+      });
+      b.onLoad({ filter: /.*/, namespace: "file" }, async (args) => {
+        // no code: esbuild follows nothing in it
+        const { type } = args.with;
+        if (type !== undefined)
+          return ["text", "bytes", "json"].includes(type)
+            ? undefined
+            : {
+                errors: [{ text: `Importing with a type attribute of "${type}" is not supported` }],
+              };
+        const ending = /\.[^.]*$/.exec(basename(args.path))?.[0] ?? "";
+        if (DATA.includes(ending)) return undefined;
+        const file = relative(projectDir, args.path).split(sep).join("/");
+        const loader = Object.hasOwn(CODE, ending) ? CODE[ending] : undefined;
+        if (loader === undefined) {
+          const text =
+            ending === ".css"
+              ? `${file} is a style sheet, which a component can only import as text: with { type: "text" }`
+              : `No loader is configured for "${ending}" files: ${file}`;
+          return { errors: [{ text }] };
         }
-        return { path: r.path };
+        const bytes = await readFile(args.path).catch(() => null);
+        if (bytes === null) return undefined; // esbuild says why
+        const text = bytes.toString("utf8");
+        const errors = [];
+        for (const m of await patternsIn(b, text, loader)) {
+          const pattern = /"((?:\\.|[^"\\])*)"/.exec(m.text)?.[1]?.replaceAll("\\\\", "\\") ?? "..";
+          const root = isInside(dependencies, args.path) ? dependencyRoot : projectDir;
+          const why = await outside.pattern(root, dirname(args.path), pattern);
+          if (why) errors.push({ text: why, location: { ...m.location, file } });
+        }
+        const contents = text.includes("sourceMappingURL")
+          ? Buffer.concat([bytes, Buffer.from(withoutMap(text))])
+          : bytes;
+        return { contents, loader: "default", errors };
       });
       b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
         if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };
@@ -110,9 +325,18 @@ export async function bundleComponents(
   dependencyRoot?: string,
 ): Promise<{ code: string | null; problems: Problem[] }> {
   const dir = await realpath(projectDir);
+  const also = resolve(projectDir);
+  const components = join(dir, "components");
+  const refused = (message: string): { code: null; problems: Problem[] } => ({
+    code: null,
+    problems: [{ severity: "error", code: "component-build", message, path: [] }],
+  });
+  const out = await wayOut(dir, components, { also });
+  if (out !== null && out !== components)
+    return refused("The components folder is a link that leads outside the project folder");
   let files: string[];
   try {
-    const entries = await readdir(join(dir, "components"), { withFileTypes: true });
+    const entries = await readdir(components, { withFileTypes: true });
     files = entries
       .filter((e) => e.isFile() && isComponentEntry(`components/${e.name}`))
       .map((e) => e.name)
@@ -120,6 +344,10 @@ export async function bundleComponents(
   } catch {
     files = [];
   }
+  const dependencies = dependencyRoot ? await realpath(dependencyRoot) : dir;
+  const outside = outsideCheck(dir, dependencies, also);
+  const why = files.length > 0 ? await outside.settings(await realpath(components)) : null;
+  if (why) return refused(why);
   const imports = files
     .map(
       (f, i) =>
@@ -143,12 +371,7 @@ export async function bundleComponents(
       sourcemap: "inline",
       write: false,
       logLevel: "silent",
-      plugins: [
-        componentsPlugin(
-          dir,
-          join(dependencyRoot ? await realpath(dependencyRoot) : dir, "node_modules"),
-        ),
-      ],
+      plugins: [componentsPlugin(dir, dependencies, outside)],
     });
     const out = result.outputFiles?.[0]?.text;
     return { code: out ?? null, problems: await hints(dir, files) };

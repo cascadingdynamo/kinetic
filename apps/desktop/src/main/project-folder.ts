@@ -6,6 +6,7 @@ import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
 import { upgradeForReading } from "./project-upgrade.js";
+import { readlinkOnce, wayOut } from "./way-out.js";
 
 export interface LoadedProject {
   dir: string;
@@ -96,10 +97,17 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   loaded.problems.push(...bundle.problems);
 
   const root = resolve(dir);
-  for (const a of assetEntries(parsed.json)) {
+  const assets = assetEntries(parsed.json);
+  const realRoot = assets.length > 0 ? await realpath(root).catch(() => root) : root;
+  const links = { readlink: readlinkOnce(), also: root };
+  for (const a of assets) {
     const abs = resolve(root, a.path);
     const rel = relative(root, abs);
-    if (isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep)) {
+    const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
+    // before anything looks at the file itself; links that never end are a missing file
+    const out = refused ? null : await wayOut(realRoot, rel, links);
+    const endless = out === resolve(realRoot, rel);
+    if (refused || (out !== null && !endless)) {
       loaded.problems.push({
         severity: "error",
         code: "schema",
@@ -110,10 +118,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     }
     let realRel: string | undefined;
     try {
-      if ((await stat(abs)).isFile()) {
-        const real = await realpath(abs);
-        realRel = relative(await realpath(root), real);
-      }
+      if (!endless && (await stat(abs)).isFile()) realRel = relative(realRoot, await realpath(abs));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
