@@ -252,7 +252,7 @@ interface Kept {
 const KEPT_FINDS = 8;
 let kept: Kept[] = [];
 
-type Refused = Refusal & { fix?: string };
+type Refused = Refusal & { fix?: string; wrong?: readonly string[] };
 
 /** The page `cursor` names. */
 async function nextPage(
@@ -450,10 +450,12 @@ export async function findPage(
   const { project } = read;
   const doc = currentForm(loaded.json);
   if (project === null || doc === null || loaded.bytes === null || chain === null) {
-    const why = read.problems.find((p) => p.severity === "error")?.message ?? "it has another form";
+    const why = read.problems.find((p) => p.severity === "error")?.message;
     return {
       code: "project.unreadable",
-      message: `"project.json" can't be read as a project. Fix this first: ${cut(why, 120)}`,
+      message: `"project.json" can't be read as a project: correct what is wrong in it first.`,
+      // it may hold the file's own words, so it stays out of Kinetic's sentence
+      wrong: [why ?? "It has another form."],
       fix: "Correct project.json if you can edit files. Else tell the user what is wrong.",
     };
   }
@@ -547,8 +549,15 @@ function answersOf(
   const { settings, tracks, assets } = project;
   const { width, height, fps, background, durationFrames } = settings;
   const length = projectLength(project);
+  // a project of length 0 still has frame 0: its background
+  const end = Math.max(length, 1) - 1;
   const notes = [
     ...about,
+    ...(Math.max(given.from_frame ?? 0, given.to_frame ?? 0) > end
+      ? [
+          `The video's last frame is ${end}: nothing is on screen after it, whatever a clip's frames say.`,
+        ]
+      : []),
     ...(given.values_at_frames ? [NOT_IN_VALUES] : []),
     ...(components === null
       ? [
