@@ -45,10 +45,20 @@ export interface CliCommand {
   positionals: CliPositional[];
   options: CliOption[];
   /** What the user must let agents do for an agent to run it (Settings > Agents); none for a
-      command that only reads. `runCli` enforces it before the command starts. `onlyWith`: the
-      option that says an agent runs it (without: always one). A test holds its notes to name the
-      setting and the refusals. */
-  access?: { category: AgentAccessCategory; onlyWith?: "as" };
+      command that only reads. `runCli` enforces it before the command starts: all that apply must
+      allow it, as one answer. `onlyWith`: the option that says an agent runs it (without: always
+      one). `when`: what else must be so for the category to apply; `outside` tells whether a file
+      given to the command lies outside the project folder given. A test holds its notes to name
+      the setting and the refusals. */
+  access?: {
+    category: AgentAccessCategory;
+    onlyWith?: "as";
+    when?(
+      pos: Record<string, string>,
+      options: Record<string, string | true>,
+      outside: (dir: string, file: string) => Promise<boolean>,
+    ): Promise<boolean>;
+  }[];
   exitCodes: [number, string][];
 }
 
@@ -191,9 +201,16 @@ export const CLI_COMMANDS: CliCommand[] = [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1, and an `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
-      'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',
+      'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents, and a file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside): the stricter of the two decides. Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',
     ],
-    access: { category: "exporting", onlyWith: "as" },
+    access: [
+      { category: "exporting", onlyWith: "as" },
+      {
+        category: "outsideFiles",
+        onlyWith: "as",
+        when: (pos, o, outside) => outside(pos.dir as string, o.out as string),
+      },
+    ],
     positionals: [DIR],
     options: [
       { name: "out", value: "file.mp4", required: true, description: "Where to write the MP4." },
@@ -232,7 +249,7 @@ export const CLI_COMMANDS: CliCommand[] = [
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
       "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
     ],
-    access: { category: "editing" },
+    access: [{ category: "editing" }],
     positionals: [
       DIR,
       {

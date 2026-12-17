@@ -1,12 +1,14 @@
 /**
  * Keeps a picture or a video from replacing a file the project is made of (#446), by whatever name
- * it is given: another spelling, a link to it or a hard link. Asked before anything is drawn, and
- * again right before the output is written.
+ * it is given: another spelling, a link to it or a hard link. An asset outside the project, which
+ * the project can't use, is known by its name only. Asked before anything is drawn, and again right
+ * before the output is written.
  */
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseProjectText } from "@kinetic/project";
 import { CODE_FOLDER } from "../shared/code-files.js";
+import { isInside } from "./library.js";
 import { LOCAL_DIR } from "./local-folder.js";
 import { assetEntries, type LoadedProject } from "./project-folder.js";
 
@@ -56,6 +58,11 @@ async function assetPaths({ dir, json }: Project): Promise<string[]> {
   );
 }
 
+/** Whether `path`, an asset's, leaves the project by its text. The project can't use such a file
+    (`loadProjectFolder`), so it is known only by name and never looked at: on Windows a look at a
+    network path sends the user's login to the computer it names. */
+const leaves = (path: string, { dir }: Project) => !isInside(resolve(dir), resolve(path));
+
 /** The files in a folder and its folders; a link isn't gone into, it may lead round in a circle. */
 async function filesIn(folder: string): Promise<string[]> {
   const files: string[] = [];
@@ -93,7 +100,8 @@ export async function whyNotWrite(file: string, project: Project): Promise<strin
     // a missing file has no id, so by path: it would silently become the asset
     const name = folded(join(folder, basename(file)));
     for (const path of await assetPaths(project)) {
-      const real = (await placeOf(dirname(path)))?.real;
+      const at = dirname(path);
+      const real = leaves(path, project) ? at : (await placeOf(at))?.real;
       if (real && folded(join(real, basename(path))) === name)
         return no("the project has an asset of that name, whose file is missing");
     }
@@ -106,6 +114,9 @@ export async function whyNotWrite(file: string, project: Project): Promise<strin
   for (const name of [CODE_FOLDER, "techniques"])
     for (const at of [dirname(resolve(file)), folder])
       if (await within(at, join(project.dir, name))) return own;
-  for (const path of await ownFiles(project)) if (same(there, await placeOf(path))) return own;
+  const names = [resolve(file), there.real].map(folded);
+  for (const path of await ownFiles(project))
+    if (leaves(path, project) ? names.includes(folded(path)) : same(there, await placeOf(path)))
+      return own;
   return null;
 }

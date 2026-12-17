@@ -40,7 +40,7 @@ import type {
   StripPicture,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
-import { claimPartial, writeVideo } from "./export-partial.js";
+import { type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -600,6 +600,9 @@ export class RenderHost {
     outPath: string,
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
+    /** Runs once the video is written, right before it gets its name (`ClaimOptions`), in place of
+        the second `whyNotWrite`: who gives it asks that in it. */
+    beforeRename?: ClaimOptions["beforeRename"],
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
     if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
@@ -618,12 +621,16 @@ export class RenderHost {
     const spareProject = async () => {
       const why = await whyNotWrite(out, p);
       if (why) throw new Error(why);
+      return "replace" as const;
     };
     await spareProject();
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
-      claimed = await claimPartial(out);
+      claimed = await claimPartial(out, {
+        // again: the project may have changed while this was drawn
+        beforeRename: beforeRename ?? spareProject,
+      });
     } catch (e) {
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
@@ -645,8 +652,6 @@ export class RenderHost {
       if (signal?.aborted) throw abortError();
       // through the handle claimed above, never by opening the name again (it could be a link now)
       await writeVideo(handle, r.mp4);
-      // again: the project may have changed while this was drawn
-      await spareProject();
       // renames only if <out>.partial is still our file, else says so
       await claimed.finish(out);
       return { problems: found(p, started.problems), clipErrors: r.clipErrors };

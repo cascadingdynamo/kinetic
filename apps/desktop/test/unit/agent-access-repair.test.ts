@@ -29,6 +29,7 @@ import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const EDITING = "kinetic.agents.editing";
 const EXPORTING = "kinetic.agents.exporting";
+const OUTSIDE = "kinetic.agents.outsideFiles";
 const SCALE = "kinetic.appearance.uiScale";
 const CHOOSE = { key: "settings.notice.agentsChoose" };
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -72,6 +73,13 @@ const agents = async () => {
 };
 const REFUSED = ["unreadable", "unreadable"];
 
+it("Files Outside the Project must be chosen again too: its default doesn't stand in", async () => {
+  put("settings.json", '{"version":2,"values":{"kinetic.agents.edi');
+  await start();
+  const a = agentAccess("outsideFiles", await storedUserSettings(dir));
+  expect(a).toMatchObject({ refusal: { code: "agentAccess.unreadable" } });
+});
+
 describe("agents stay refused after a repair, until the user chooses again", () => {
   it("a damaged file without a backup; a choice, or a reset, clears it for its row", async () => {
     put("settings.json", '{"version":2,"values":{"kinetic.agents.edi');
@@ -89,6 +97,7 @@ describe("agents stay refused after a repair, until the user chooses again", () 
     expect(await agents()).toEqual(["allowed", "unreadable"]);
     await run(service.reset("user", EXPORTING));
     expect(await agents()).toEqual(["allowed", "allowed"]);
+    await run(service.reset("user", OUTSIDE));
     expect((await start()).notices).toEqual([]);
   });
 
@@ -103,10 +112,11 @@ describe("agents stay refused after a repair, until the user chooses again", () 
 
   it("a choice that is Blocked in the backup stays, and nothing is asked when all are", async () => {
     put("settings.json", "{");
-    put("settings.json.backup", v2({ [EDITING]: "blocked", [EXPORTING]: "blocked" }));
+    const all = { [EDITING]: "blocked", [EXPORTING]: "blocked", [OUTSIDE]: "blocked" };
+    put("settings.json.backup", v2(all));
     const r = await start();
     expect(await agents()).toEqual(["blocked", "blocked"]);
-    expect(stored()).toEqual({ [EDITING]: "blocked", [EXPORTING]: "blocked" });
+    expect(stored()).toEqual(all);
     expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
   });
 
@@ -126,7 +136,7 @@ describe("agents stay refused after a repair, until the user chooses again", () 
       put("settings.json", v2({ [EDITING]: "blocked" }));
       chmodSync(join(dir, "settings.json"), 0);
       const r = await start();
-      expect(r.badIds).toEqual([EDITING, EXPORTING]);
+      expect(r.badIds).toEqual([EDITING, EXPORTING, OUTSIDE]);
       expect(r.notices).toEqual([
         expect.objectContaining({ key: "settings.notice.unreadable" }),
         CHOOSE,
@@ -218,7 +228,11 @@ describe("a file held by another program at the start", () => {
     });
     locked = false;
     expect(await advanceUntil(() => reloaded, 20_000)).toBe(true);
-    expect(stored()).toEqual({ [EDITING]: "choose again", [EXPORTING]: "blocked" });
+    expect(stored()).toEqual({
+      [EDITING]: "choose again",
+      [EXPORTING]: "blocked",
+      [OUTSIDE]: "choose again",
+    });
     expect(await agents()).toEqual(["unreadable", "blocked"]);
     service.stop();
   });
@@ -305,6 +319,7 @@ describe("a stop in the middle of a repair", { timeout: 60_000 }, () => {
         [SCALE]: 1.75,
         [EDITING]: "blocked",
         [EXPORTING]: "choose again",
+        [OUTSIDE]: "choose again",
       });
     }
   });

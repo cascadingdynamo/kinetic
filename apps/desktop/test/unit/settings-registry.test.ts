@@ -304,6 +304,7 @@ describe("the core settings", () => {
           "kinetic.preview.playRange": "0.27.0",
           "kinetic.agents.editing": "0.32.0",
           "kinetic.agents.exporting": "0.32.0",
+          "kinetic.agents.outsideFiles": "0.35.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [
@@ -334,6 +335,7 @@ describe("the core settings", () => {
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
       ["kinetic.agents.editing", "user", "enum", "allowed", "live", "blocked"],
       ["kinetic.agents.exporting", "user", "enum", "allowed", "live", "blocked"],
+      ["kinetic.agents.outsideFiles", "user", "enum", "ask", "live", "blocked"],
     ]);
     expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });
     expect(byId("kinetic.output.runsKept").kind).toEqual({
@@ -372,6 +374,7 @@ describe("the core settings", () => {
       "kinetic.preview.scrubBar.show": ["scrub bar", "time ruler", "timeline", "playhead"],
       "kinetic.agents.editing": ["ai", "access", "permission"],
       "kinetic.agents.exporting": ["ai", "access", "permission"],
+      "kinetic.agents.outsideFiles": ["ai", "access", "permission"],
     });
   });
 

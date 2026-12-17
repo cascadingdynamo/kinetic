@@ -98,8 +98,12 @@ function wordsFor({ id, kind }: AnySettingDef, value: unknown): string | null {
       const option = kind.options.find((o) => o.value === value);
       return quote(option?.name ?? english(option?.title ?? String(value)));
     }
-    case "string":
-      return (value as string).length <= MAX_QUOTED ? quote(value as string) : null;
+    case "string": {
+      const text = value as string;
+      // as `quote` counts it, once it has composed the letters: some get longer
+      const length = JSON.stringify(text.normalize("NFC")).length - 2;
+      return length <= MAX_QUOTED ? quote(text) : null;
+    }
     default:
       return OWN[id]?.words?.(value) ?? null;
   }

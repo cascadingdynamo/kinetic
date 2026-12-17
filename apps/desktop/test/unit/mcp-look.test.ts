@@ -60,6 +60,7 @@ function write(length: number, clips: Clip[], settings: object = {}) {
 const call = (input: object = {}, signal = new AbortController().signal) =>
   runTool(look, input, {
     project: async () => project,
+    isOutside: async () => false,
     // a picture shows no value as it is in project.json, so a look never counts as having seen one
     reads: () => {
       throw new Error("look opened the record of what was seen");

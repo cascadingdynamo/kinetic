@@ -1,0 +1,200 @@
+/**
+ * Which file an agent's export may write: a new `.mp4`, or one this server made itself. Nothing
+ * else is ever written over, whatever the agent asks. The exporting power checks it before it
+ * renders and once more right before the video is put there (powers.ts).
+ */
+import type { BigIntStats } from "node:fs";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { isRefusal, type Refusal } from "@kinetic/project";
+import { dropSecondName } from "../export-partial.js";
+import { whyNotWrite } from "../output-guard.js";
+import { cut } from "./items.js";
+import { confine } from "./projects.js";
+
+type Refused = Refusal & { fix: string };
+
+/** The videos this server made: each file as it left it. */
+export type Made = Map<string, BigIntStats>;
+
+const statsOf = (file: string) => lstat(file, { bigint: true }).catch(() => null);
+/** The changed time too: a program can put the size and the modified time back. */
+const unchanged = (a: BigIntStats, b: BigIntStats) =>
+  (["dev", "ino", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const).every(
+    (k) => a[k] === b[k],
+  );
+
+/** Notes the video now at `file` as this server's. */
+export async function noteMade(made: Made, file: string): Promise<void> {
+  const now = await statsOf(file);
+  if (now) made.set(file, now);
+}
+
+/** Drops a second name left beside this server's own video, and notes the video's new changed time.
+    Only while nothing else about it changed: an edit made meanwhile stays the user's. */
+export async function dropOwnSecondName(made: Made, file: string): Promise<void> {
+  const [was, before] = [made.get(file), await statsOf(file)];
+  if (!was || !before || !unchanged(was, before) || !(await dropSecondName(file))) return;
+  const now = await statsOf(file);
+  if (now && unchanged({ ...was, ctimeNs: now.ctimeNs } as BigIntStats, now)) made.set(file, now);
+}
+
+/** Names that are a device in every folder of Windows, whatever follows the first dot. */
+const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])\s*(\.|$)/i;
+/** Whether Windows would take a part of `path` for another file, a stream or a device. */
+const oddOnWindows = (path: string) =>
+  path
+    .replace(/^[a-z]:/i, "")
+    .split(/[\\/]/)
+    .some((p) => p !== "." && p !== ".." && (/[:]|[. ]$/.test(p) || DEVICE.test(p)));
+
+/** Where `path` leads, also when only its folder is there. */
+const realOf = (path: string) =>
+  realpath(path).catch(async () =>
+    join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)),
+  );
+
+/** `given` with another number, for a file that isn't there yet. `file`: where `given` leads. */
+async function freeName(given: string, file: string): Promise<string> {
+  const stem = basename(given, extname(given));
+  for (let n = 2; ; n++) {
+    const name = `${stem}-${n}.mp4`;
+    if (!(await statsOf(join(dirname(file), name)))) return join(dirname(given), name);
+  }
+}
+
+const field = "out_file";
+
+/** Why `given` can't be a video's name, told without a look at the disk; else null. */
+export function badName(given: string, platform: NodeJS.Platform): Refused | null {
+  if (given.includes("\0"))
+    return {
+      code: "export.badName",
+      message: `"${given.replaceAll("\0", "\\0").slice(0, 200)}" holds a NUL character, which no file name can.`,
+      field,
+      accepted: ["draft.mp4"],
+      fix: `Give \`${field}\` without that character.`,
+    };
+  if (platform === "win32" && oddOnWindows(given))
+    return {
+      code: "export.badName",
+      message: `"${given.slice(0, 200)}" has a name that Windows takes for something else.`,
+      field,
+      accepted: ["draft.mp4"],
+      fix: `Give \`${field}\` without a colon, a device's name such as NUL or COM1, or a part that ends in a dot or a space.`,
+    };
+  if (!/[^\\/]\.mp4$/i.test(given)) {
+    const stem = basename(given, extname(given)).replace(/^\.*$/, "video");
+    return {
+      code: "export.notMp4",
+      message: `"${given.slice(0, 200)}" doesn't end in ".mp4": an export is always an MP4 video.`,
+      field,
+      accepted: [join(dirname(given), `${stem}.mp4`)],
+      fix: `Give \`${field}\` as a name that ends in .mp4.`,
+    };
+  }
+  return null;
+}
+
+/** The real path of the file `given` (from `project`, or in full; no `badName`) when an export may
+    write it, and whether as a new file. It looks at what is there, also outside the project. */
+export async function exportFile(
+  project: string,
+  given: string,
+  o: {
+    /** The path was found to leave the project, and the user allows that. */
+    outside: boolean;
+    overwrite: boolean;
+    made: Made;
+    json: unknown;
+  },
+): Promise<{ file: string; as: "new" | "replace" } | Refused> {
+  let file = await confine(project, given, field);
+  if (isRefusal(file)) {
+    if (!o.outside || file.code !== "path.outside") return file;
+    // links followed as far as they lead: the checks below are of the file itself
+    file = await realOf(resolve(project, given));
+  }
+  if (!(await stat(dirname(file)).catch(() => null))?.isDirectory())
+    return {
+      code: "export.noFolder",
+      message: `There is no folder for "${given.slice(0, 200)}".`,
+      field,
+      accepted: [basename(given)],
+      fix: `Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
+    };
+  // a link to nothing is refused below, as a file that isn't this server's
+  if (
+    !(await statsOf(file))?.isSymbolicLink() &&
+    (await whyNotWrite(file, { dir: project, json: o.json })) !== null
+  )
+    return {
+      code: "export.inUse",
+      message: `The project or Kinetic needs "${given.slice(0, 200)}" itself: a video is never saved there.`,
+      field,
+      // not beside it: that may be a folder of Kinetic's own
+      accepted: [await freeName(basename(given), join(project, basename(given)))],
+      fix: `Give \`${field}\` another name.`,
+    };
+  // only now: the check above takes a while, and a change made during it is the user's
+  const there = await statsOf(file);
+  if (there === null) return { file, as: "new" };
+  const accepted = [await freeName(given, file)];
+  const made = o.made.get(file);
+  const own = made !== undefined && unchanged(made, there);
+  if (own && o.overwrite) return { file, as: "replace" };
+  if (!own && o.overwrite)
+    return {
+      code: "export.notYours",
+      message: `"${given.slice(0, 200)}" is no video this server made, or was changed since: it is never replaced.`,
+      field,
+      accepted,
+      fix: `Give \`${field}\` another name, such as the one listed. Only the user replaces this file.`,
+    };
+  return {
+    code: "export.exists",
+    message: `"${given.slice(0, 200)}" is there already.`,
+    field,
+    accepted,
+    fix: `Give \`${field}\` another name, such as the one listed${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
+  };
+}
+
+/** For a yes to a path outside the project that turned out to be `file`, or to replace a video. */
+export const notAsAsked = (given: string, file: string): Refused => ({
+  code: "approval.notAsAsked",
+  message: `"${given.slice(0, 200)}" isn't what Kinetic's question said: it leads to another place, or a video is there now. Nothing was exported.`,
+  field,
+  accepted: [file],
+  fix: `Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
+});
+
+export const NOTHING_TO_EXPORT: Refused = {
+  code: "export.nothing",
+  message: "There is nothing to export: the project is 0 frames long, so add a clip first.",
+  fix: "Add a clip, or set a length, with edit. Then export again.",
+};
+/** For a project that can't be drawn at all, because of `why`. */
+export const blocked = (why: string): Refused => ({
+  code: "export.blocked",
+  message: `${cut(why, 300)} Fix that first.`,
+  fix: "Call check: it says what is wrong. Correct that, or tell the user. Then export again.",
+});
+
+/** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
+export function failureOf(error: unknown): Refused | null {
+  if (!(error instanceof Error)) return null;
+  const { name, message } = error;
+  if (name === "NothingToExportError") return NOTHING_TO_EXPORT;
+  if (name === "RenderBlockedError") return blocked(message);
+  if (message.startsWith("cannot write") || "syscall" in error) {
+    // not the message itself: it is for a person at a command line, with paths and what to delete
+    const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];
+    return {
+      code: "export.cannotWrite",
+      message: `The video couldn't be saved as \`out_file\`${why ? ` (${why})` : ""}. Its folder must be writable and the disk have room, its name not too long, and no other export or file in the way.`,
+      fix: "Wait for another export to the same file, or give `out_file` another, shorter name. If that is refused too, tell the user.",
+    };
+  }
+  return null;
+}

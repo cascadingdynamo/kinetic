@@ -97,12 +97,13 @@ function serve(projects: string[]) {
     };
     const answer = await runTool(tool, input, {
       project: (given) => resolveProject(projects, given),
+      isOutside: async () => false,
       reads: seen.hear(input, projects),
       settings: settingsReader(profile),
       agent: "agent:Test",
       signal,
       renderer,
-      gate: async (category) => agentAccess(category, await storedUserSettings(userDataDir)),
+      gate: async (categories) => agentAccess(categories, await storedUserSettings(userDataDir)),
       powers: (asking) => powers("agent:Test", asking, turn),
       report: (e) => {
         throw e;
@@ -514,6 +515,9 @@ describe("set_setting", () => {
       expect(question(await ask(name, value))).toContain(`set "It" ${words} in`);
     for (const [name, value] of [
       ["text", "x".repeat(81)],
+      // longer as the question shows it
+      ["text", "\uFB2C".repeat(80)],
+      ["text", "\\".repeat(80)],
       ["json", { a: 1 }],
     ] as const) {
       const no = await ask(name, value);

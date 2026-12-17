@@ -23,7 +23,7 @@ import type { RenderHost } from "../render-host.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
 import { powersOf, settingsReader } from "./powers.js";
-import { agentOfClient, resolveProject } from "./projects.js";
+import { agentOfClient, resolveProject, wayOut } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
@@ -174,13 +174,24 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           const answered = state !== undefined || inputResponses !== undefined;
           const reply = { state, answer: inputResponses?.[FORM] };
           const agent = agentOfClient(client?.name);
+          const { progressToken } = ctx.mcpReq._meta ?? {};
+          let told = 0;
+          const progress = (done: number, total: number) => {
+            const percent = Math.floor((done / total) * 100);
+            if (percent <= told) return;
+            told = percent;
+            const params = { progressToken, progress: percent, total: 100 };
+            void ctx.mcpReq.notify({ method: "notifications/progress", params }).catch(() => {});
+          };
           const context: Omit<CallContext, "powers"> = {
             project: (given) => resolveProject(projects, given),
+            isOutside: async (dir, file) => (await wayOut(dir, file)) !== null,
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
             settings,
             agent,
             signal,
+            ...(progressToken === undefined ? {} : { progress }),
             renderer: async () => {
               const host = await o.renderHost();
               return {
@@ -190,8 +201,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
                 componentTable: (dir) => host.componentTable(dir),
               };
             },
-            gate: async (category) =>
-              agentAccess(category, await storedUserSettings(o.userDataDir)),
+            gate: async (categories) =>
+              agentAccess(categories, await storedUserSettings(o.userDataDir)),
             form: showsForms(can as ClientCapabilities | undefined)
               ? { approvals, ...(answered ? { reply } : {}) }
               : undefined,
