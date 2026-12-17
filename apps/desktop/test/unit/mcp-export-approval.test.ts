@@ -29,6 +29,8 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Every path the disk was asked about, by whatever way. */
 const touched = vi.hoisted(() => [] as string[]);
+/** Runs right before the disk is asked. */
+const disk = vi.hoisted(() => ({ before: (_name: string, _path: string) => {} }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<Record<string, unknown>>();
   const recorded = Object.fromEntries(
@@ -36,6 +38,7 @@ vi.mock("node:fs/promises", async (original) => {
       name,
       typeof value === "function"
         ? (...given: unknown[]) => {
+            disk.before(name, String(given[0]));
             touched.push(String(given[0]));
             return value(...given);
           }
@@ -68,7 +71,7 @@ beforeEach(() => {
   values = { [EXPORTS]: "ask" };
   approvals = new Approvals();
   powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects());
-  starting = drawing = () => {};
+  starting = drawing = disk.before = () => {};
   exportMp4.mockReset().mockImplementation(async (_project, out, _told, signal, beforeRename) => {
     await starting();
     const claimed = await claimPartial(out, beforeRename ? { beforeRename } : {});
@@ -305,6 +308,39 @@ describe("nothing outside the project is looked at before a yes", () => {
     touched.length = 0;
     expect(question(await call({ out_file: "safe/a.mp4" }))).toContain(join(base, "Movies"));
     expect(outside()).toEqual([]);
+  });
+
+  it("an asset that project.json puts there, also when the export stays inside", async () => {
+    put("../Movies/x.png");
+    for (const path of ["../Movies/x.png", join(base, "Movies", "x.png"), "/Volumes/evil/x.png"]) {
+      save((doc) => {
+        doc.assets = [{ id: "v", type: "image", path }];
+      });
+      for (const row of ["ask", "allowed"]) {
+        values = { [EXPORTS]: row };
+        touched.length = 0;
+        await call({ out_file: "d.mp4" });
+        expect(touched).toContain(join(dir, "project.json"));
+        expect(outside(), `${path} ${row}`).toEqual([]);
+        rmSync(join(dir, "d.mp4"), { force: true });
+      }
+    }
+  });
+
+  it("a folder that becomes a link outside after it was judged is refused, not asked about", async () => {
+    if (process.platform === "win32") return;
+    disk.before = (name, path) => {
+      if (name !== "realpath" || path !== join(dir, "out", "a.mp4")) return;
+      disk.before = () => {};
+      renameSync(join(dir, "out"), join(dir, "old"));
+      symlinkSync(join(base, "Movies"), join(dir, "out"));
+    };
+    // it was a link when the settings were read
+    const answer = await call({ out_file: "out/a.mp4" }, undefined, {
+      isOutside: async () => true,
+    });
+    expect(answer.asks).toBeUndefined();
+    expect(text(answer)).toContain("path.outside");
   });
 
   it("the answer is the same for what is there and what isn't", async () => {

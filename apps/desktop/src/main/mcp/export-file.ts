@@ -102,7 +102,7 @@ export async function exportFile(
   project: string,
   given: string,
   o: {
-    /** The user allows files outside the project. */
+    /** The path was found to leave the project, and the user allows that. */
     outside: boolean;
     overwrite: boolean;
     made: Made;

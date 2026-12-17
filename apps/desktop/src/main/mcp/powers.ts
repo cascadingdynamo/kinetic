@@ -237,7 +237,12 @@ export function powersOf(
           const no = await allowed(action);
           if (no) return no;
         }
-        const target = await exportFile(project, outFile, { outside, overwrite, made, json });
+        const target = await exportFile(project, outFile, {
+          outside: out !== null,
+          overwrite,
+          made,
+          json,
+        });
         if (isRefusal(target)) return target;
         if (
           asked &&

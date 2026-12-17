@@ -126,9 +126,11 @@ export async function wayOut(
     if (to === null) at = next;
     else if (++links > 40) return full;
     else if (!isAbsolute(to)) rest.unshift(...parts(to));
-    else if (to !== root && !isInside(root, to, o.path)) return join(to, ...rest);
     else {
-      rest.unshift(...parts(relative(root, to)));
+      // its `..` stay: the disk follows a link before them
+      const [start, ...more] = [to.slice(0, root.length), ...parts(to.slice(root.length))];
+      if (relative(root, start) !== "" || more[0] !== "") return join(to, ...rest);
+      rest.unshift(...more);
       at = root;
     }
   }

@@ -472,6 +472,9 @@ describe("what is asked", () => {
       "Cafe\u0301 \u0939\u093F\u0928\u094D\u0926\u0940",
       "Caf\u00E9 \u0939\u093F\u0928\u094D\u0926\u0940",
     ],
+    ["\u20DD\u0338a.mp4", "a.mp4"],
+    ["a \u0338 b", "a b"],
+    ["a\u02DDb", "a'b"],
     ["a  \t 　  b", "a b"],
   ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
     expect(quote(given)).toBe(`"${shown}"`);

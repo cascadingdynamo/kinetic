@@ -249,6 +249,12 @@ describe("wayOut", () => {
     symlinkSync(join("a", "b"), join(one, "deep"));
     symlinkSync("deep/../../../c.mp4", join(one, "up"));
     expect(await wayOut(one, "up")).toBe(join(base, "c.mp4"));
+    // the same in a link's full path: `deep/..` is the folder `a`
+    symlinkSync(outside, join(one, "a", "x"));
+    symlinkSync(`${one}/deep/../x`, join(one, "tricky"));
+    expect(await wayOut(one, join("tricky", "d.mp4"))).toBe(join(outside, "d.mp4"));
+    symlinkSync(one, join(one, "self"));
+    expect(await wayOut(one, join("self", "d.mp4"))).toBeNull();
     symlinkSync("round", join(one, "round"));
     expect(await wayOut(one, "round")).not.toBeNull();
   });
