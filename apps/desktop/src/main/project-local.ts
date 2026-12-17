@@ -61,6 +61,8 @@ type Values = Readonly<Record<string, unknown>>;
 interface QueuedSet {
   id: string;
   value: unknown;
+  /** Throws when the values found under the write lock are not to be written over. */
+  check: ((found: Values) => void) | undefined;
   given: boolean;
 }
 
@@ -153,10 +155,11 @@ export class ProjectLocalPrefs {
   /**
    * Stores `value` (undefined removes it), and gives the values stored right before, as read under
    * the write lock. Rejects with a `LocalPrefsError`, changing nothing, when
-   * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails.
+   * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails. `check` gets
+   * those values before anything is written: what it throws is the error's `cause`.
    */
-  set(id: string, value: unknown): Promise<Values> {
-    const queued: QueuedSet = { id, value, given: false };
+  set(id: string, value: unknown, check?: (found: Values) => void): Promise<Values> {
+    const queued: QueuedSet = { id, value, check, given: false };
     this.waiting.push(queued);
     // the caller reports a failure itself (the page shows its own error)
     const run = this.folded.add(queued, { reported: true });
@@ -196,8 +199,8 @@ export class ProjectLocalPrefs {
     return this.file.flushSync(later);
   }
 
-  /** One write for every set folded into it: the folder check and a re-read once, then the
-      latest value of each id (undefined removes it). A failure rejects every set in it. */
+  /** One write for every set folded into it: the folder check and a re-read once, then each in
+      its order (undefined removes it). A failure rejects every set in it. */
   private async setAll(sets: readonly QueuedSet[], outcomes: FoldOutcome<Values>[]): Promise<void> {
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
@@ -206,29 +209,25 @@ export class ProjectLocalPrefs {
       if (again.file.isMemoryOnly) throw new LocalPrefsError("project.local.unreadable");
       this.file = again.file;
     }
-    const latest = new Map<string, unknown>();
-    for (const s of sets) {
-      latest.delete(s.id); // keeps the order of the last change
-      latest.set(s.id, s.value);
-    }
-    const patch: Record<string, unknown> = {};
-    const removed: string[] = [];
-    for (const [id, value] of latest) {
-      if (value === undefined) removed.push(id);
-      else patch[id] = value;
-    }
     // from here the file has them in its own pending list (for `flushSync`)
     for (const s of sets) s.given = true;
-    try {
-      let now = await this.file.update((found) => ({ patch, removed, result: found }));
-      for (const s of sets) {
-        outcomes.push({ ok: true, value: now });
-        const { [s.id]: _, ...rest } = now;
-        now = s.value === undefined ? rest : { ...rest, [s.id]: s.value };
-      }
-    } catch (e) {
-      throw new LocalPrefsError("project.local.failed", e);
-    }
+    // asked for together, the file folds them into one write
+    const written = await Promise.allSettled(
+      sets.map(({ id, value, check }) =>
+        this.file.update((found) => {
+          check?.(found);
+          return value === undefined
+            ? { removed: [id], result: found }
+            : { patch: { [id]: value }, result: found };
+        }),
+      ),
+    );
+    for (const w of written)
+      outcomes.push(
+        w.status === "fulfilled"
+          ? { ok: true, value: w.value }
+          : { ok: false, error: new LocalPrefsError("project.local.failed", w.reason) },
+      );
   }
 
   /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place,

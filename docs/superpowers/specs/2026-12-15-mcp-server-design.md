@@ -118,7 +118,7 @@ Every recommendation here and every item in the list below it is accepted.
   `apps/desktop/src/main/agent-settings.ts`, which `kinetic settings` runs on. They print nothing and
   take no command-line text, so the server can call them. Their refusals are `setting.unknown`,
   `.blocked`, `.askFirst`, `.badValue`, `.needsProject`, `.notAProject`, `.busy`, `.fileNotReady`,
-  `.fileUnusable`, `.prefsUnusable`, `.projectUnusable` and `.writeFailed`, each with a `fix`.
+  `.fileUnusable`, `.prefsUnusable`, `.projectUnusable`, `.storedUnusable` and `.writeFailed`, each with a `fix`.
 - `RenderHost` (`render-host.ts`): `inspect`, `renderFrame` (a PNG, clip errors, every clip's bounds)
   and `exportMp4` (progress, cancel, safe partial files), in a hidden window.
 - Every public operation's `about`, and the shared `Refusal`, `ChangeResult` and `ChangeBy`.

@@ -6,7 +6,7 @@
  */
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { LAYOUT_PRESETS_ID, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
+import { LAYOUT_PRESETS_ID, RUNS_KEPT_ID, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
 import { snapshotsLost } from "../shared/snapshots-lost.js";
 import { formatMessage } from "../shared/strings/format.js";
@@ -37,6 +37,12 @@ interface Own {
 const presetsIn = (value: unknown) => value as { name: string }[];
 
 const OWN: Readonly<Record<string, Own>> = {
+  [RUNS_KEPT_ID]: {
+    effect: (was, next) =>
+      (next as number) < (was as number)
+        ? "The Output logs of older runs are deleted for good when Kinetic next starts."
+        : "",
+  },
   [SNAPSHOTS_KEPT_ID]: {
     async effect(_, next, project) {
       const count = project === undefined ? 0 : (await listSnapshots(project)).length;

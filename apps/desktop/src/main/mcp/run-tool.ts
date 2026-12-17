@@ -80,6 +80,7 @@ const FIXES: Readonly<Record<string, string>> = {
   "setting.badValue": "Give a value that fits what is accepted.",
   "setting.needsProject": "Ask the user which project: this setting is kept per project.",
   "setting.notAProject": "Ask the user: this server's project folder must hold project.json.",
+  "setting.storedUnusable": "Tell the user: they change or reset it in Kinetic.",
   "setting.busy": "Nothing was written. Try again in a minute.",
   "setting.fileNotReady": "Ask the user to start Kinetic once. Then try again.",
   "setting.fileUnusable": REPAIR,

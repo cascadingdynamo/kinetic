@@ -289,6 +289,9 @@ describe("list_settings", () => {
     expect(one.text).toMatch(/prefs\.json.*\nFix: Ask the user to correct \.kinetic\/prefs\.json/);
     const own = await set({ setting_id: GRAIN.id, value: 5, read_id: "r" });
     expect(own.text).not.toContain("repairs its own files");
+    // missing: both kinds of project settings say the same, once
+    rmSync(join(project, "project.json"));
+    expect((await list()).data.problems).toHaveLength(2);
   });
 
   it("says that the only project is gone or leads out, not that one must be named", async () => {
@@ -370,7 +373,7 @@ describe("set_setting", () => {
       old_was_default: false,
       new_value: "seconds",
     });
-    expect((await set({ setting_id: "kinetic.output.runsKept", value: 5 })).data).toMatchObject({
+    expect((await set({ setting_id: "kinetic.output.runSizeMb", value: 5 })).data).toMatchObject({
       restart: true,
       note: expect.stringContaining("restart"),
     });
@@ -525,17 +528,20 @@ describe("set_setting", () => {
         agentAccessOf(d) === "ask" || (d.scope === "project" && agentAccessOf(d) !== "blocked"),
     );
     expect(asked.length).toBeGreaterThan(0);
+    const json = { kind: { type: "json" }, schema: z.unknown(), default: null };
+    const wordless = { ...made("acme.a.json", "user", "ask"), ...json } as AnySettingDef;
+    expect(canAskAbout(wordless)).toBe(false);
     // a new one that fails here needs its own words in main/setting-question.ts
     expect(asked.filter((d) => !canAskAbout(d)).map((d) => d.id)).toEqual([]);
   });
 
   it("calls sent together land in the order they were sent", async () => {
-    const runs = "kinetic.output.runsKept";
+    const runs = "kinetic.output.runSizeMb";
     for (let round = 0; round < 3; round++) {
       const values = [11, 12, 13, 14, 15, 16].map((n) => n + round * 6);
       const answers = await Promise.all(values.map((value) => set({ setting_id: runs, value })));
       expect(answers.map((a) => a.data.old_value)).toEqual([
-        round === 0 ? 10 : 10 + round * 6,
+        round === 0 ? 2 : 10 + round * 6,
         ...values.slice(0, -1),
       ]);
     }
@@ -571,6 +577,61 @@ describe("set_setting", () => {
     expect(done.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
     expect(done.data).toMatchObject({ no_old_value: "long", new_value: [], written: true });
     expect(done.data).not.toHaveProperty("old_value");
+  });
+
+  it("says that fewer Runs Kept deletes the older runs", async () => {
+    const ask = async (value: number) =>
+      question(await set({ setting_id: "kinetic.output.runsKept", value }));
+    expect(await ask(3)).toBe(
+      '"Test" wants to set "Runs Kept" from 10 to 3 in Kinetic\'s settings. The Output logs of older runs are deleted for good when Kinetic next starts.',
+    );
+    expect(await ask(11)).toMatch(/from 10 to 11 in Kinetic's settings\.$/);
+  });
+
+  it("replaces no stored value that can't be used, and asks nothing about it", async () => {
+    store({ [PRESETS]: [...presets(20), preset("")] });
+    const before = readFileSync(userFile(), "utf8");
+    for (const change of [{ value: presets(1) }, { reset: true }]) {
+      const no = await set({ setting_id: PRESETS, ...change });
+      expect(no.asks).toBeUndefined();
+      expect(code(no)).toBe("setting.storedUnusable");
+    }
+    expect(readFileSync(userFile(), "utf8")).toBe(before);
+    mkdirSync(join(project, ".kinetic"));
+    const file = join(project, ".kinetic", "prefs.json");
+    const bad = JSON.stringify({ version: 2, values: { [RANGE]: { in: 9, out: 3 } } });
+    writeFileSync(file, bad);
+    const no = await set({ setting_id: RANGE, value: { in: 1, out: 5 } });
+    expect(code(no)).toBe("setting.storedUnusable");
+    expect(readFileSync(file, "utf8")).toBe(bad);
+  });
+
+  it("asks again about what the holder of the lock stored while an approved write waited", async () => {
+    store({ [PRESETS]: presets(2) });
+    const input = { setting_id: PRESETS, value: presets(3) };
+    const asked = await set(input);
+    expect(question(asked)).toContain("from 2 presets to 3 presets");
+    const used = Promise.withResolvers<void>();
+    const read = server.approvals.read.bind(server.approvals);
+    vi.spyOn(server.approvals, "read").mockImplementation((...given) => {
+      const approval = read(...given);
+      const use = approval?.use.bind(approval);
+      if (approval && use)
+        approval.use = (exact) => {
+          used.resolve();
+          return use(exact);
+        };
+      return approval;
+    });
+    const { answer } = await withWriteLock(join(root, "profile"), async () => {
+      const answer = set(input, { asked });
+      await used.promise;
+      store({ [PRESETS]: [...presets(2), preset("Newer")] });
+      return { answer };
+    });
+    expect(question(await answer)).toContain("from 3 presets to 3 presets");
+    expect(question(await answer)).toContain("This removes 1 and adds 1.");
+    expect(stored().values[PRESETS]).toContainEqual(preset("Newer"));
   });
 
   it("stops a write that waits for the lock once its call is stopped", async () => {

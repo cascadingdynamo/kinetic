@@ -182,7 +182,7 @@ describe("kinetic settings, whose set and reset of a project setting write proje
     for (const args of [
       ["list"],
       ["get", PROJECT],
-      ["set", "kinetic.output.runsKept", "5"],
+      ["set", "kinetic.output.runSizeMb", "5"],
       ["set", "kinetic.preview.safeZones.lastSet", '"reels"'],
     ]) {
       expect(await settings(...args), args.join(" ")).toBe(0);

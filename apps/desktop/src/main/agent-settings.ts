@@ -17,6 +17,7 @@
  * moves a file: one that can't be used, or that the app has yet to bring up to date, is refused.
  */
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { closest, createOperationContext, parseProjectText } from "@kinetic/project";
 import { z } from "zod";
 import { agentAccess } from "../shared/agent-access.js";
@@ -174,6 +175,8 @@ interface Store {
     id: string,
     value: unknown,
     may: () => Promise<SettingsRefusal | null>,
+    /** Why the values found under the write lock are not to be written over, or null. */
+    keeps: (found: Values) => SettingsRefusal | null,
   ): Promise<(Pick<SettingWritten, "written" | "note" | "change"> & { before: Values }) | Refused>;
   /** Why a write now would be refused, as far as that can be told without one. */
   refuses?(id: string, value: unknown): Promise<SettingsRefusal | null>;
@@ -224,9 +227,11 @@ async function openAppFile(
   return {
     values: file.values(),
     refuses: pends,
-    async write(id, value) {
+    async write(id, value, _, keeps) {
       await io.mkdir(dir, true);
       return file.update((before) => {
+        const no = keeps(before);
+        if (no) throw new SettingsRefusedError(no);
         if (value !== undefined)
           return { patch: { [id]: value }, result: { written: true, before } };
         const written = Object.hasOwn(before, id);
@@ -260,11 +265,14 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
     });
   return {
     values: prefs.values(),
-    async write(id, value) {
+    async write(id, value, _, keeps) {
       const found = prefs.values();
       if (value === undefined && !Object.hasOwn(found, id))
         return { written: false, before: found };
-      const before = await prefs.set(id, value);
+      const before = await prefs.set(id, value, (now) => {
+        const no = keeps(now);
+        if (no) throw new SettingsRefusedError(no);
+      });
       return {
         written: true,
         before,
@@ -314,11 +322,11 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
   };
   return {
     values,
-    async write(id, value, may) {
+    async write(id, value, may, keeps) {
       let before: Values = values;
       const allowed = async (bytes: Buffer) => {
         before = valuesIn(bytes.toString("utf8")) ?? {};
-        return may();
+        return keeps(before) ?? may();
       };
       const r = await run(id, value, { allowed });
       return "refusal" in r ? r : { written: r.written, change: r, before };
@@ -401,9 +409,11 @@ export async function listSettings(
         }),
       );
   }
-  const unreadable = [...stores.values()].flatMap((s) =>
+  const refusals = [...stores.values()].flatMap((s) =>
     "refusal" in s && s.refusal.code !== "setting.needsProject" ? [s.refusal] : [],
   );
+  // a project without its project.json is refused for both of its scopes
+  const unreadable = [...new Map(refusals.map((r) => [r.message, r])).values()];
   return { ok: true, settings, unreadable };
 }
 
@@ -434,10 +444,18 @@ function badValue(def: AnySettingDef, value: unknown, o: AgentSettingsOptions): 
   }
 }
 
+/** A stored value that can't be shown would be lost unseen. */
+const storedUnusable = (def: AnySettingDef): SettingsRefusal => ({
+  code: "setting.storedUnusable",
+  message: `The value stored for ${def.id} can't be used, so its default is in use. Only the user changes it, in Kinetic: a change here would lose what is stored.`,
+  field: "id",
+  fix: "Ask the user to change or reset it in Kinetic.",
+});
+
 /** Why the disk or another Kinetic refused a write; anything else is a bug and is thrown. */
 function writeRefusal(def: AnySettingDef, e: unknown): Refused {
-  if (e instanceof SettingsRefusedError) return refuse(e.refusal);
   const cause = e instanceof LocalPrefsError ? (e.cause ?? e) : e;
+  if (cause instanceof SettingsRefusedError) return refuse(cause.refusal);
   if (cause instanceof WriteLocked)
     return refuse({
       code: "setting.busy",
@@ -494,7 +512,9 @@ async function ready(
   change: SettingChange,
   o: AgentSettingsOptions,
   canAsk: boolean,
-): Promise<{ def: AnySettingDef; store: Store; asks?: SettingsRefusal } | Refused> {
+): Promise<
+  { def: AnySettingDef; store: Store; was: ValueBefore; asks?: SettingsRefusal } | Refused
+> {
   const found = find(id, o);
   if ("refusal" in found) return found;
   const { def } = found;
@@ -504,7 +524,11 @@ async function ready(
   const bad = change && badValue(def, change.value, o);
   if (bad) return bad;
   const store = await open(def, o);
-  return "refusal" in store ? store : { def, store, ...(asks ? { asks } : {}) };
+  if ("refusal" in store) return store;
+  const was = valueIn(def, store.values);
+  if (was.bad) return refuse(storedUnusable(def));
+  const { value, stored } = was;
+  return { def, store, was: { value, stored }, ...(asks ? { asks } : {}) };
 }
 
 /**
@@ -528,13 +552,12 @@ export async function checkSetting(
 > {
   const r = await ready(id, change, o, true);
   if ("refusal" in r) return r;
-  const { def, store, asks: refusal } = r;
-  const { value, stored } = valueIn(def, store.values);
-  const now = { ok: true, def, was: { value, stored } } as const;
+  const { def, store, was, asks: refusal } = r;
+  const now = { ok: true, def, was } as const;
   if (!refusal) return now;
   const no = await store.refuses?.(id, change?.value);
   if (no) return refuse(no);
-  return { ...now, asks: { refusal, exact: exactOf(def, change, now.was, o) } };
+  return { ...now, asks: { refusal, exact: exactOf(def, change, was, o) } };
 }
 
 async function write(
@@ -544,8 +567,13 @@ async function write(
 ): Promise<SettingWritten | Refused> {
   const r = await ready(id, change, o, o.approval !== undefined);
   if ("refusal" in r) return r;
-  const { def, store } = r;
-  const was = valueIn(def, store.values);
+  const { def, store, was, asks } = r;
+  // the yes was about the value there was: another one, stored while the write waited, stays
+  const keeps = (found: Values) => {
+    const { bad, ...now } = valueIn(def, found);
+    if (bad) return storedUnusable(def);
+    return o.approval && asks && !isDeepStrictEqual(now, was) ? asks : null;
+  };
   // the approval has one use, and a write may ask again: for each of its tries
   let approved = false;
   const may = async () => {
@@ -559,7 +587,7 @@ async function write(
   if (no) return refuse(no);
   let done: Awaited<ReturnType<Store["write"]>>;
   try {
-    done = await store.write(id, change?.value, may);
+    done = await store.write(id, change?.value, may, keeps);
   } catch (e) {
     if (o.signal?.aborted) throw e;
     return writeRefusal(def, e);

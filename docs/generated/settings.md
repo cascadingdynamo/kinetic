@@ -54,7 +54,7 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
 |---|---|---|---|---|---|---|---|
-| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart |  | allowed |
+| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart |  | ask |
 | Run Size Limit | `kinetic.output.runSizeMb` | user | number, 1 MB–50 MB, step 1 MB | 2 MB | restart |  | allowed |
 | Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live |  | ask |
 | Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live |  | ask |

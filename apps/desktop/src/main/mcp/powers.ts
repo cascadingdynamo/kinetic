@@ -233,35 +233,41 @@ export function powersOf(
         ...(own?.approval ? { approval: own.approval } : {}),
       };
       const run = async (
-        o: AgentSettingsOptions,
+        given: AgentSettingsOptions,
       ): Promise<SettingWritten | { ok: false; refusal: Refusal }> => {
-        const check = await checkSetting(id, change, o);
-        if (!check.ok) return check;
-        const { asks, def, was } = check;
-        if (change && isLong(change.value)) return { ok: false, refusal: VALUE_TOO_LONG };
-        // the answer is the only way back, but for a default and for what Undo reaches
-        const lost = was.stored && !edits && isLong(was.value);
-        if (lost && !asks) return { ok: false, refusal: oldValueTooLong(id) };
-        const write = (more: Pick<AgentSettingsOptions, "says">) =>
-          change
-            ? setSetting(id, change.value, { ...o, ...more })
-            : resetSetting(id, { ...o, ...more });
-        if (!asks) return write({});
-        const says = await questionAbout({
-          def,
-          was: was.value,
-          change,
-          lost,
-          ...(typeof project === "string" ? { project } : {}),
-        });
-        if (says === null) return { ok: false, refusal: asks.refusal };
-        if (o.approval) {
-          const r = await write({ says });
-          // an approval of something else, or a late or used one: asked again
-          if (r.ok || r.refusal.code !== asks.refusal.code) return r;
+        for (let o = given; ; ) {
+          const check = await checkSetting(id, change, o);
+          if (!check.ok) return check;
+          const { asks, def, was } = check;
+          if (change && isLong(change.value)) return { ok: false, refusal: VALUE_TOO_LONG };
+          // the answer is the only way back, but for a default and for what Undo reaches
+          const lost = was.stored && !edits && isLong(was.value);
+          if (lost && !asks) return { ok: false, refusal: oldValueTooLong(id) };
+          const write = (more: Pick<AgentSettingsOptions, "says">) =>
+            change
+              ? setSetting(id, change.value, { ...o, ...more })
+              : resetSetting(id, { ...o, ...more });
+          if (!asks) return write({});
+          const says = await questionAbout({
+            def,
+            was: was.value,
+            change,
+            lost,
+            ...(typeof project === "string" ? { project } : {}),
+          });
+          if (says === null) return { ok: false, refusal: asks.refusal };
+          if (o.approval) {
+            const r = await write({ says });
+            // an approval of something else, a late or used one, or the value changed while the write
+            // waited: asked again, about what is there now
+            if (r.ok || r.refusal.code !== asks.refusal.code) return r;
+            const { approval: _, ...without } = o;
+            o = without;
+            continue;
+          }
+          const question = { wants: says, exact: { ...asks.exact, says } };
+          return { ok: false, refusal: own?.question(question) ?? asks.refusal };
         }
-        const question = { wants: says, exact: { ...asks.exact, says } };
-        return { ok: false, refusal: own?.question(question) ?? asks.refusal };
       };
       if (!edits || typeof project !== "string") {
         const r = await run(options);

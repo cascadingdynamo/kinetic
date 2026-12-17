@@ -144,7 +144,7 @@ describe("each scope", () => {
   });
 
   it("says when a change waits for a restart", async () => {
-    expect(await setSetting("kinetic.output.runsKept", 5, o)).toMatchObject({
+    expect(await setSetting("kinetic.output.runSizeMb", 5, o)).toMatchObject({
       restart: true,
       note: expect.stringContaining("restart"),
     });
@@ -338,6 +338,35 @@ describe("one approval (an Allow Once over MCP)", () => {
     expect(refusal(await setSetting(PROJECT.id, 5, o)).code).toBe("agentAccess.blocked");
   });
 
+  it("covers no value stored while the write waits for the lock: it asks again", async () => {
+    const report = "kinetic.output.reportIncludeOutput";
+    const localFolder = join(o.projectDir, ".kinetic");
+    mkdirSync(localFolder);
+    mkdirSync(o.userDataDir);
+    const doc = { ...exampleProject(), prefs: { [ASK.id]: 8 } };
+    for (const [id, value, folder, file, text] of [
+      [report, true, o.userDataDir, appFile(), keyed({ [report]: false })],
+      [KEPT, 5, o.projectDir, join(localFolder, "prefs.json"), keyed({ [KEPT]: 20 })],
+      [ASK.id, 5, o.projectDir, join(o.projectDir, "project.json"), JSON.stringify(doc)],
+    ] as const) {
+      const approval = await yesTo(id, { value });
+      const used = Promise.withResolvers<void>();
+      const use = approval.use.bind(approval);
+      approval.use = (exact) => {
+        used.resolve();
+        return use(exact);
+      };
+      const { written } = await withWriteLock(folder, async () => {
+        const written = setSetting(id, value, { ...o, approval });
+        await used.promise;
+        writeFileSync(file, text);
+        return { written };
+      });
+      expect(refusal(await written).code, id).toBe("setting.askFirst");
+      expect(readFileSync(file, "utf8"), id).toBe(text);
+    }
+  });
+
   it("a row set to Blocked while the write waits writes nothing", async () => {
     editing("ask");
     const approval = await yesTo(PROJECT.id, { value: 5 });
@@ -520,6 +549,28 @@ describe("list", () => {
 });
 
 describe("refusals", () => {
+  it("a stored value that can't be used is neither replaced nor reset", async () => {
+    const local = join(o.projectDir, ".kinetic", "prefs.json");
+    mkdirSync(join(o.projectDir, ".kinetic"));
+    mkdirSync(o.userDataDir);
+    const doc = { ...exampleProject(), prefs: { [PROJECT.id]: "lots" } };
+    o.settings = [...CORE_SETTINGS, PROJECT];
+    for (const [id, value, file, text] of [
+      [UI_SCALE, 1.5, appFile(), keyed({ [UI_SCALE]: 99 })],
+      [RANGE, { in: 1, out: 5 }, local, keyed({ [RANGE]: { in: 9, out: 3 } })],
+      [PROJECT.id, 5, join(o.projectDir, "project.json"), JSON.stringify(doc)],
+    ] as const) {
+      writeFileSync(file, text);
+      for (const r of [
+        await checkSetting(id, { value }, o),
+        await setSetting(id, value, o),
+        await resetSetting(id, o),
+      ])
+        expect(refusal(r).code, id).toBe("setting.storedUnusable");
+      expect(readFileSync(file, "utf8"), id).toBe(text);
+    }
+  });
+
   it("an unknown id gives the near ones", async () => {
     for (const id of ["kinetic.appearance.uiscal", "uiScale", "x".repeat(5000)]) {
       const r = refusal(await setSetting(id, 1, o));
@@ -657,13 +708,13 @@ describe("beside the open app and other agents", () => {
       app.set("app.a.one", 1),
       setSetting("kinetic.appearance.paletteRows", 9, o),
       app.set("app.a.two", 2),
-      setSetting("kinetic.output.runsKept", 5, o),
+      setSetting("kinetic.output.runSizeMb", 5, o),
     ]);
     await app.set("app.a.three", 3);
     expect(json(appFile()).values).toEqual({
       [UI_SCALE]: 1.2,
       "kinetic.appearance.paletteRows": 9,
-      "kinetic.output.runsKept": 5,
+      "kinetic.output.runSizeMb": 5,
       "app.a.one": 1,
       "app.a.two": 2,
       "app.a.three": 3,
