@@ -24,10 +24,12 @@ import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import {
   CONFIRM_MS,
+  DENIED_MS,
   HEARTBEAT_MS,
   POLL_MS,
   TURN_MS,
   WriteLocked,
+  WriteLockFailed,
   withWriteLock,
   withWriteLockSync,
 } from "../../src/main/write-lock.js";
@@ -779,6 +781,148 @@ describe("withWriteLock", () => {
       expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(text);
     },
   );
+
+  describe("on Windows, which denies a folder while it goes away", () => {
+    const real = process.platform;
+    beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
+    afterEach(() => Object.defineProperty(process, "platform", { value: real }));
+    /** Denies the lock's folder `times` times, on a clock that only a wait moves on. */
+    const denying = (code: string, times: number) => {
+      let mono = 0;
+      let left = times;
+      return {
+        monotonic: () => mono,
+        sleep: async (ms: number) => {
+          mono += ms;
+        },
+        io: {
+          mkdir: async (path: string, recursive: boolean) => {
+            if (path === lock() && left-- > 0) throw Object.assign(new Error(code), { code });
+            await REAL_IO.mkdir(path, recursive);
+          },
+        },
+      };
+    };
+
+    it.each(["EPERM", "EACCES"])("waits for it and then writes (%s)", async (code) => {
+      expect(await withWriteLock(dir, async () => "ran", denying(code, 3))).toBe("ran");
+      expect(existsSync(lock())).toBe(false);
+    });
+
+    it("counts each denial from its own start, not from one before another write", async () => {
+      const o = denying("EPERM", 1);
+      const { mkdir } = o.io;
+      let tries = 0;
+      o.io.mkdir = async (path, recursive) => {
+        // denied, then held by another write for longer than a denial may last, then denied again
+        const error = { 2: "EEXIST", 3: "EPERM" }[path === lock() ? ++tries : 0];
+        if (error === "EEXIST") putLock({ ...OTHER, pid: process.ppid });
+        if (error) throw Object.assign(new Error(error), { code: error });
+        await mkdir(path, recursive);
+      };
+      const { sleep } = o;
+      o.sleep = async (ms) => {
+        await sleep(tries === 2 ? DENIED_MS : ms);
+        rmSync(lock(), { recursive: true, force: true });
+      };
+      expect(await withWriteLock(dir, async () => "ran", o)).toBe("ran");
+      expect(tries).toBe(4);
+    });
+
+    it("calls it locked, not denied, when the whole wait ends first", async () => {
+      const o = { ...denying("EPERM", Number.POSITIVE_INFINITY), waitMs: DENIED_MS / 2 };
+      await expect(withWriteLock(dir, async () => {}, o)).rejects.toThrow(WriteLocked);
+    });
+
+    it.each(["EPERM", "ENOTEMPTY"])(
+      "leaves no lock when its removal is denied (%s)",
+      async (code) => {
+        let denied = 0;
+        const once = async (file: string) => {
+          // as Windows: the token's file goes, but is still there for an instant
+          if (denied++ === 0) {
+            if (code === "ENOTEMPTY") writeFileSync(file, "");
+            throw Object.assign(new Error(code), { code });
+          }
+          rmSync(file, { force: true });
+        };
+        let token = "";
+        const io = {
+          unlink: async (path: string) => {
+            token = path;
+            await REAL_IO.unlink(path);
+          },
+          rmdir: async (path: string) => {
+            if (path === lock()) await once(token);
+            await REAL_IO.rmdir(path);
+          },
+        };
+        expect(await withWriteLock(dir, async () => "ran", { io })).toBe("ran");
+        expect(denied).toBe(2);
+        expect(existsSync(lock())).toBe(false);
+      },
+    );
+
+    it("removes its token although the first try is denied, done or not", async () => {
+      for (const done of [true, false]) {
+        let denied = false;
+        const unlink = async (path: string) => {
+          if (denied) return REAL_IO.unlink(path);
+          denied = true;
+          if (done) await REAL_IO.unlink(path);
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        };
+        await withWriteLock(dir, async () => {}, { io: { unlink } });
+        expect(existsSync(lock())).toBe(false);
+      }
+    });
+
+    it("leaves no lock when reading its own token is denied once", async () => {
+      let denied = false;
+      const readFile = async (path: string) => {
+        if (denied) return REAL_IO.readFile(path);
+        denied = true;
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      };
+      await withWriteLock(dir, async () => {}, { io: { readFile } });
+      expect(denied).toBe(true);
+      expect(existsSync(lock())).toBe(false);
+    });
+
+    it("leaves a lock another process took meanwhile", async () => {
+      let tries = 0;
+      const rmdir = async (path: string) => {
+        if (tries++ > 0) return REAL_IO.rmdir(path);
+        putLock(OTHER);
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      };
+      await withWriteLock(dir, async () => {}, { io: { rmdir } });
+      expect(tries).toBe(2);
+      expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+    });
+
+    it("removes a dead process's lock although that is denied once", async () => {
+      putLock(OTHER);
+      let denied = false;
+      const rmdir = async (path: string) => {
+        if (!denied) {
+          denied = true;
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        }
+        await REAL_IO.rmdir(path);
+      };
+      const o = { io: { rmdir }, alive: () => false, waitMs: 1_000 };
+      expect(await withWriteLock(dir, async () => "ran", o)).toBe("ran");
+    });
+
+    it("says so when it stays denied, and writes nothing", async () => {
+      const fn = vi.fn(async () => {});
+      const o = denying("EPERM", Number.POSITIVE_INFINITY);
+      await expect(withWriteLock(dir, fn, o)).rejects.toThrow(WriteLockFailed);
+      expect(fn).not.toHaveBeenCalled();
+      expect(o.monotonic()).toBe(DENIED_MS);
+    });
+  });
 
   it("a failed ignore-file write never opens an unguarded window for another claimant", async () => {
     mkdirSync(join(dir, ".kinetic"));

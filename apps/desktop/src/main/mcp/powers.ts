@@ -36,6 +36,7 @@ import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
+import { wayOut } from "../way-out.js";
 import { MAX_OLD_VALUE } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import {
@@ -50,7 +51,7 @@ import {
   noteMade,
 } from "./export-file.js";
 import { isObj, type Obj } from "./items.js";
-import { outsideRefusal, resolveProject, wayOut } from "./projects.js";
+import { outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers, SettingsReader } from "./tool.js";

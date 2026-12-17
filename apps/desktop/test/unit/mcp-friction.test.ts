@@ -202,7 +202,15 @@ describe.skipIf(process.platform === "win32")("the server", () => {
           find: [{ query: MARK }, { clip: MARK }, { track: MARK }, { cursor: MARK }],
           learn: [{ topic: `technique:${MARK}` }, { topic: `operation:${MARK}` }, { query: MARK }],
           check: [{}, { from_frame: 0, to_frame: 1 }, { from_frame: 9, to_frame: 1 }],
-          look: [{ frames: [0] }, { frames: [99999] }],
+          look: [
+            { frames: [0] },
+            { frames: [99999] },
+            { frames: [0], follow_clip: MARK },
+            { frames: [0], follow_clip: `${MARK}.clip00` },
+            { frames: [0], only_clips: [MARK] },
+            { frames: [0], hide_clips: [`${MARK}.clip00`, MARK] },
+            { frames: [0], before: MARK },
+          ],
           export: [
             { out_file: `${MARK}.mp4` },
             { out_file: `${MARK}.mov` },
@@ -265,6 +273,7 @@ describe.skipIf(process.platform === "win32")("the server", () => {
       "operation.unknown",
       "clip.notFound",
       "read.expired",
+      "look.noClip",
       "setting.valueOrReset",
       "setting.askFirst",
     ])

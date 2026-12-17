@@ -647,13 +647,23 @@ it("keeps Preview hit targets clear in both resize directions (#375)", async () 
     const row = document.querySelector('.k-transport-row');
     const hit = ${hitAreas};
     const frame = () => new Promise(requestAnimationFrame);
+    const shown = () => [...row.querySelectorAll('button, [data-timecode]')].filter(e=>e.checkVisibility({visibilityProperty:true})).map(e=>e.getAttribute("aria-label")).join();
+    // the row refits some frames after its width changes, later on a busy machine (#407)
+    const settled = async () => {
+      for (let same = 0, last = shown(), n = 0; same < 10 && n < 300; n++) {
+        await frame();
+        const now = shown();
+        same = now === last ? same + 1 : 0;
+        last = now;
+      }
+    };
     const seen = new Map();
     for (const w of ${JSON.stringify([...widths].reverse().concat(widths))}) {
       row.parentElement.style.width = w + "px";
-      await frame(); await frame();
+      await settled();
       const errors = hit(row, 'button, input, [data-timecode], .k-timecode-total');
       if (errors.length) return [w, errors];
-      const visible = [...row.querySelectorAll('button, [data-timecode]')].filter(e=>e.checkVisibility({visibilityProperty:true})).map(e=>e.getAttribute("aria-label")).join();
+      const visible = shown();
       if (seen.has(w) && seen.get(w)!==visible) return [w, seen.get(w), visible];
       seen.set(w, visible);
     }

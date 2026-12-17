@@ -162,6 +162,114 @@ describe("look and contact-sheet", () => {
     }
   });
 
+  /** What `look` says of itself when it compares. */
+  type Compared = Told & { note: string; before: Pick<Told, "clip_errors"> };
+
+  it("show before beside after, each as render-frame writes it, and leave the project alone", async () => {
+    writeTiles(place.project, 60);
+    const file = join(place.project, "project.json");
+    const older = readFileSync(file, "utf8");
+    const frames = [20, 35];
+    const rendered = async (name: string) => {
+      const all: PNG[] = [];
+      for (const frame of frames) {
+        const out = join(place.base, `${name}-${frame}.png`);
+        await cli("render-frame", place.project, "--frame", String(frame), "--out", out);
+        all.push(PNG.sync.read(readFileSync(out)));
+      }
+      return all;
+    };
+    const was = await rendered("before");
+    const server = await place.serve();
+    await server.hello();
+    const found = await server.call("find", {});
+    const { read_id } = (found.result?.structuredContent ?? {}) as { read_id?: string };
+    const moved = JSON.parse(older);
+    moved.tracks[0].clips[0].transform = { x: 40 };
+    writeFileSync(file, JSON.stringify(moved));
+    const now = await rendered("after");
+    const bytes = readFileSync(file);
+
+    const { png, told } = await lookWith(server, { frames, before: read_id });
+    const { cells, scale } = layoutOf(4, { width: 320, height: 180 }, 2);
+    expect(scale).toBe(1);
+    const strip = PNG.sync.read(png);
+    const pictures = [was[0], now[0], was[1], now[1]] as PNG[];
+    for (const [i, picture] of pictures.entries()) {
+      const cell = part(strip, cells[i] as (typeof cells)[number]);
+      expect(compareFrame(cell, picture, EXACT).differing, `cell ${i}`).toBe(0);
+    }
+    expect(compareFrame(was[0] as PNG, now[0] as PNG, EXACT).differing).toBeGreaterThan(0);
+    const { note, before } = told as Compared;
+    expect(note).toContain("Component code and assets are today's on both sides");
+    expect(before.clip_errors).toEqual([]);
+
+    // a clip left out leaves the background, here only: the file stays as it is
+    const without = PNG.sync.read(
+      (await lookWith(server, { frames: [20], hide_clips: ["c"] })).png,
+    );
+    const [only] = layoutOf(1, { width: 320, height: 180 }).cells as [(typeof cells)[number]];
+    const { data } = part(without, only);
+    expect(data.every((v, i) => v === (i % 4 === 3 ? 255 : 0))).toBe(true);
+    expect(readFileSync(file).equals(bytes)).toBe(true);
+  });
+
+  it("follow a clip, with the whole frame in the corner of each cell", async () => {
+    const settings = { width: 400, height: 400, fps: 30, durationFrames: 30 };
+    const keyframes = [
+      { id: "k0", frame: 0, value: -120 },
+      { id: "k1", frame: 29, value: 120 },
+    ];
+    const clip = {
+      id: "box",
+      name: "Box",
+      component: "Rect",
+      from: 0,
+      duration: 30,
+      props: { w: 40, h: 40, fill: "#00ff00" },
+      transform: { x: { keyframes } },
+    };
+    const write = (one: object) =>
+      writeFileSync(
+        join(place.project, "project.json"),
+        JSON.stringify({
+          schemaVersion: 3,
+          settings: { ...settings, background: "#000000" },
+          assets: [],
+          tracks: [{ id: "t", name: "Main", kind: "visual", clips: [one] }],
+        }),
+      );
+    write(clip);
+    const server = await place.serve();
+    await server.hello();
+    const { png } = await lookWith(server, { frames: [0, 29], follow_clip: "box" });
+    const strip = PNG.sync.read(png);
+    // a quarter of the frame: more than half as much again as the box
+    const { cells } = layoutOf(2, { width: 100, height: 100 });
+    const green = (x: number, y: number) => strip.data[(y * strip.width + x) * 4 + 1] ?? 0;
+    for (const [i, { x, y }] of cells.entries()) {
+      expect(green(x + 50, y + 50), `the box in the middle of cell ${i}`).toBe(255);
+      expect(green(x + 10, y + 50), `beside it in cell ${i}`).toBe(0);
+      // the corner holds the frame at 1 to 16: 25 pixels, the box 7.5 left or right of its middle
+      const middle = x + 75 + 12;
+      const [own, other] = i === 0 ? [middle - 7, middle + 8] : [middle + 8, middle - 7];
+      expect(green(own, y + 87), `the box in corner ${i}`).toBeGreaterThan(100);
+      expect(green(other, y + 87), `nothing opposite in corner ${i}`).toBeLessThan(60);
+    }
+
+    // near the frame's lower right corner: the whole frame is in the upper left one, with a line
+    // where the cell goes on beside it and none outside the cell
+    write({ ...clip, transform: { x: 170, y: 170 } });
+    const corner = PNG.sync.read((await lookWith(server, { frames: [0], follow_clip: "box" })).png);
+    const [{ x, y }] = layoutOf(1, { width: 100, height: 100 }).cells as [(typeof cells)[number]];
+    const at = (dx: number, dy: number) =>
+      corner.data[((y + dy) * corner.width + x + dx) * 4 + 1] ?? 0;
+    expect(at(70, 70), "the box").toBe(255);
+    expect([at(25, 12), at(26, 12), at(12, 26)], "the line").toEqual([255, 255, 255]);
+    expect(at(28, 12), "beside the line").toBe(0);
+    expect([at(-1, 12), at(12, -1)], "outside the cell").toEqual([48, 48]);
+  });
+
   it("make frames smaller as they always did", async () => {
     const out = join(place.base, "sheet.png");
     const r = await cli(

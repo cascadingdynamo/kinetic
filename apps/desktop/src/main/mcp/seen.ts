@@ -140,6 +140,21 @@ export class ProjectReads implements Reads {
     }
   }
 
+  async seenBy(readId: string): Promise<Buffer | Refused> {
+    const root = await this.rootOf(readId);
+    if (isRefusal(root)) return { ...(root as Refused), field: "before" };
+    // after a restart an id names only the last state with nothing unseen: not always what it showed
+    const at = typeof root === "object" && "chain" in root ? root.chain.at : NO_STATE;
+    const bytes = await readRevision(this.dir, at);
+    if (bytes && revisionOf(bytes) === at) return bytes;
+    return {
+      code: "look.beforeGone",
+      message: `Kinetic doesn't have the project any more as "${cut(readId, 40)}" saw it: use the read_id of a newer find.`,
+      field: "before",
+      fix: "Look without `before`. To compare after your next edit, call find first and give the read_id you get from it.",
+    };
+  }
+
   async found(
     chain: Chain,
     bytes: Buffer,
@@ -468,8 +483,10 @@ export class SeenProjects {
    */
   hear(given: unknown, projects: readonly string[]): (dir: string) => ProjectReads {
     const reads = (dir: string) => this.of(dir);
-    const { project, read_id, cursor } = Object(given) as Record<string, unknown>;
-    const ids = [read_id, cursor].filter((id): id is string => typeof id === "string" && id !== "");
+    const { project, read_id, cursor, before } = Object(given) as Record<string, unknown>;
+    const ids = [read_id, cursor, before].filter(
+      (id): id is string => typeof id === "string" && id !== "",
+    );
     if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark || OF_LEARN.test(id))) return reads;
     const named = projects.filter((p) => p === project);
     for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;

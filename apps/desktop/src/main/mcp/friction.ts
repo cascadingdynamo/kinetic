@@ -32,10 +32,11 @@ const CODES = new Set(
   export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
   find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
-  look.cantDraw look.noChanges look.oneWay look.stalled look.zoneNotForSize modifier.notFound
-  modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack moveClips.repeated
-  moveClips.unreadableTrack operation.internal operation.unknown path.outside path.unusable
-  project.gone project.linksOut project.needed project.notJson project.notObject
+  look.beforeGone look.cantDraw look.cantFollow look.noChanges look.noClip look.notAlike
+  look.notThere look.oneCrop look.oneList look.oneWay look.stalled look.tooMany look.zoneNotForSize
+  modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
+  moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside
+  path.unusable project.gone project.linksOut project.needed project.notJson project.notObject
   project.notReachable project.tooDeep project.unreadable project.writeFailed read.expired
   read.otherProject read.refresh setting.cursorGone setting.idAlone setting.oldValueTooLong
   setting.valueOrReset setting.valueTooLong tool.failed track.locked track.notFound

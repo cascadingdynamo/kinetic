@@ -76,7 +76,7 @@ const FIXES: Readonly<Record<ClipError["kind"], string>> = {
   "unknown-component": `Use a component that find lists, or correct or write the component's file. ${WRITE_COMPONENT}`,
   "draw-threw": "Correct the component's code, or the props that this clip gives it.",
   "missing-asset":
-    'Put the asset\'s file back, or give the clip another asset. How to get a font: learn {"topic":"guide:fonts"}.',
+    'Give the clip one of the project\'s assets, or put the missing file back. How to get a font: learn {"topic":"guide:fonts"}.',
   "impure-call":
     "Work everything out from `time` and the props (`time.random(n)` for chance), so each frame always draws the same.",
   "timed-out":
