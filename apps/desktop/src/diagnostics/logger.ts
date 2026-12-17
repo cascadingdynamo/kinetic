@@ -5,6 +5,9 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 /** `app` is the window app's main process, `ui` its page, `cli` a command-line run. */
 export type ProcName = "main" | "cli" | "app" | "host" | "worker" | "ui";
 
+/** The processes that are the window app itself: the "closed unexpectedly" dialog shows only their reports. */
+export const WINDOW_PROCS: ReadonlySet<ProcName> = new Set(["app", "ui"]);
+
 export interface LogEvent {
   /** ISO time */
   t: string;
