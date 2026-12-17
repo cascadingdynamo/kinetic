@@ -56,10 +56,12 @@ const realOf = (path: string) =>
 
 /** `given` with another number, for a file that isn't there yet. `file`: where `given` leads. */
 async function freeName(given: string, file: string): Promise<string> {
+  // as it was written: on Windows `join` would turn its slashes round
+  const folder = given.slice(0, given.lastIndexOf(basename(given)));
   const stem = basename(given, extname(given));
   for (let n = 2; ; n++) {
     const name = `${stem}-${n}.mp4`;
-    if (!(await statsOf(join(dirname(file), name)))) return join(dirname(given), name);
+    if (!(await statsOf(join(dirname(file), name)))) return folder + name;
   }
 }
 
