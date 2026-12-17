@@ -6,6 +6,7 @@
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
@@ -34,12 +35,14 @@ describe("kinetic mcp", () => {
     const listed = (await old.request("tools/list")).result?.tools ?? [];
     expect(listed.map((t) => t.name)).toEqual([
       "boom",
+      "check",
       "draw",
       "echo",
       "edit",
       "end_late",
       "export",
       "find",
+      "learn",
       "windows",
     ]);
     expect(listed.find((t) => t.name === "echo")).toMatchObject({
@@ -93,6 +96,60 @@ describe("kinetic mcp", () => {
       note: expect.stringContaining("components don't load"),
       items: [{ kind: "track" }, { kind: "clip", id: "c1" }],
     });
+  });
+
+  it("names the clip and the frame that fail only while they are drawn", async () => {
+    writeFailingClip(place.project);
+    // the suggestions about the code come too, after the errors
+    const errorsOf = (r: Awaited<ReturnType<typeof server.call>>) =>
+      (
+        r.result?.structuredContent as { problems: { severity: string }[] } | undefined
+      )?.problems.filter((p) => p.severity === "error");
+    const server = await place.serve();
+    await server.hello();
+    const still = await server.call("check");
+    expect(still.result?.structuredContent, textOf(still)).toMatchObject({
+      ok: true,
+      drawn_frames: 0,
+      note: expect.stringMatching(/^No frame was drawn/),
+    });
+    const drawn = await server.call("check", { from_frame: 0 });
+    expect(drawn.result?.structuredContent, textOf(drawn)).toMatchObject({
+      ok: false,
+      drawn_frames: 90,
+    });
+    expect(errorsOf(drawn)).toMatchObject([
+      {
+        code: "draw-threw",
+        message: "values is empty",
+        clip: { id: "sales", name: "Sales by Month" },
+        at_frame: 42,
+        failed_frames: 48,
+        file: "components/Bars.ts",
+      },
+    ]);
+    // a project that can't be built isn't an error inside Kinetic
+    writeFileSync(join(place.project, "components", "Bars.ts"), "export default {");
+    const broken = await server.call("check", { from_frame: 0 });
+    expect(broken.result?.structuredContent, textOf(broken)).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+    });
+    expect(errorsOf(broken)).toMatchObject([{ code: "component-build" }]);
+    // nor is one whose own code never ends
+    writeFileSync(join(place.project, "components", "Bars.ts"), "for (;;) {}\nexport default {};");
+    const frozen = await server.call("check", { from_frame: 0 });
+    expect(frozen.result?.structuredContent, textOf(frozen)).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+    });
+    expect(errorsOf(frozen)).toMatchObject([
+      {
+        code: "component-build",
+        file: "components/Bars.ts",
+        message: expect.stringMatching(/^components\/Bars\.ts didn't finish loading in 10 s:/),
+      },
+    ]);
   });
 
   it("refuses bad arguments in Kinetic's words, and hides an error's text", async () => {

@@ -8,7 +8,7 @@
  *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
  *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
  * - the page's watchdog terminates a worker whose draw() freezes (see host/host.ts); clips it
- *   stopped stay disabled here until the component code changes.
+ *   stopped stay disabled here until the component code or project.json changes.
  *
  * Liveness: the host page sends a heartbeat every second from its own main thread. If none
  * arrives for `heartbeatTimeoutMs` (`coldHeartbeatTimeoutMs` for the first window until the host
@@ -111,6 +111,13 @@ export interface RenderHostOptions {
   diagnostics?: Diagnostics;
 }
 
+/** What one job may ask for itself. */
+export interface JobOptions {
+  /** Longest time one component file's own code may take while it loads. Default: the host's
+      `stallTimeoutMs`, as any other phase. */
+  loadTimeoutMs?: number;
+}
+
 type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
 
 interface Pending {
@@ -119,9 +126,11 @@ interface Pending {
   /** The project's document, for marking muted problems. */
   doc: unknown;
   problems: Problem[];
-  /** Key prefix and code hash for remembering watchdog skips. */
+  /** Key prefix and hash for remembering watchdog skips. */
   project: string;
-  codeHash: string;
+  hash: string;
+  /** Clips the watchdog stopped in this job. */
+  stopped: string[];
   resolve(r: Result): void;
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
@@ -135,7 +144,9 @@ const found = (p: LoadedProject, worker: Problem[]): Problem[] =>
 const bundleDir = dirname(fileURLToPath(import.meta.url));
 let instances = 0;
 
-const abortError = () => new DOMException("The export was aborted", "AbortError");
+/** `stopped`: the clips the watchdog had stopped by then. */
+const abortError = (stopped: string[] = []) =>
+  Object.assign(new DOMException("The job was aborted", "AbortError"), { stopped });
 
 export class RenderHost {
   private readonly ses: Session;
@@ -155,7 +166,7 @@ export class RenderHost {
   private broken: Error | undefined;
   private readonly pending = new Map<number, Pending>();
   private readonly relay: HostDiagnosticsRelay;
-  /** `${project dir}\0${clipId}` -> hash of the component code the watchdog stopped it with */
+  /** `${project dir}\0${clipId}` -> the hash of the code and project.json the watchdog stopped it with */
   private readonly skips = new Map<string, string>();
   /** The component table of each project, from its last load (`componentTable`). */
   private readonly tables = new Map<string, ComponentTable | null>();
@@ -392,14 +403,19 @@ export class RenderHost {
         p.onProgress?.(msg.done, msg.total);
         return;
       case "skipped":
-        if (typeof msg.clipId === "string")
-          this.skips.set(`${p.project}\0${msg.clipId}`, p.codeHash);
+        if (typeof msg.clipId === "string") {
+          this.skips.set(`${p.project}\0${msg.clipId}`, p.hash);
+          p.stopped.push(msg.clipId);
+        }
         return;
       case "fatal":
         this.finish(msg.jobId);
         p.reject(
           msg.blocked
-            ? new RenderBlockedError([...p.loadProblems, ...p.problems], p.doc)
+            ? new RenderBlockedError(
+                [...p.loadProblems, ...p.problems, ...(msg.problem ? [msg.problem] : [])],
+                p.doc,
+              )
             : new Error(msg.message),
         );
         return;
@@ -422,52 +438,79 @@ export class RenderHost {
     return load;
   }
 
-  /** Watchdog skips still valid for this code; drops the project's entries for older code. */
-  private skipsFor(project: string, codeHash: string): string[] {
+  /** Watchdog skips still valid for this code and project.json (a clip can freeze on its props);
+      drops the project's older entries. */
+  private skipsFor(project: string, current: string): string[] {
     const out: string[] = [];
     const prefix = `${project}\0`;
     for (const [key, hash] of [...this.skips]) {
       if (!key.startsWith(prefix)) continue;
-      if (hash === codeHash) out.push(key.slice(prefix.length));
+      if (hash === current) out.push(key.slice(prefix.length));
       else this.skips.delete(key);
     }
     return out;
   }
 
+  /** `signal` stops the job, also while it waits for the page: the result is an `abortError`. */
   private async run(
     p: LoadedProject,
     load: LoadPayload,
     job: (jobId: number, limits: JobLimits) => HostJob,
-    onProgress?: (done: number, total: number) => void,
-  ): Promise<{ jobId: number; result: Promise<Result>; problems: Problem[] }> {
+    signal?: AbortSignal,
+    o: JobOptions & { onProgress?: ((done: number, total: number) => void) | undefined } = {},
+  ): Promise<{ result: Promise<Result>; problems: Problem[] }> {
     if (this.closed) throw new Error("render host is closed");
     // A crash while waiting replaces `ready` with the new window's promise: wait for the current one.
+    let onAbort = () => {};
+    const aborted = new Promise<void>((res) => {
+      onAbort = res;
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
     let ready: Promise<void>;
     do {
       ready = this.ready;
-      await ready;
+      if (!signal?.aborted) await Promise.race([ready, aborted]);
+      if (signal?.aborted) throw abortError();
     } while (ready !== this.ready);
+    signal?.removeEventListener("abort", onAbort);
     if (this.closed) throw new Error("render host is closed");
     if (this.broken) throw this.broken;
     const project = resolve(p.dir);
-    const codeHash = createHash("sha256").update(load.componentCode).digest("hex");
+    const hash = createHash("sha256")
+      .update(JSON.stringify([load.componentCode, load.project]))
+      .digest("hex");
     const jobId = this.nextJob++;
     const problems: Problem[] = [];
+    const stopped: string[] = [];
+    let stop = () => {};
     const result = new Promise<Result>((res, rej) => {
+      stop = () => {
+        if (!this.finish(jobId)) return;
+        const wc = this.win.webContents;
+        if (!wc.isDestroyed()) wc.send(JOB_CHANNEL, { type: "cancel", jobId });
+        rej(abortError(stopped));
+      };
       this.pending.set(jobId, {
         loadProblems: p.problems,
         doc: p.json,
         problems,
         project,
-        codeHash,
+        hash,
+        stopped,
         resolve: res,
         reject: rej,
-        ...(onProgress ? { onProgress } : {}),
+        ...(o.onProgress ? { onProgress: o.onProgress } : {}),
       });
     });
-    const limits: JobLimits = { ...this.limits, skip: this.skipsFor(project, codeHash) };
+    const limits: JobLimits = {
+      ...this.limits,
+      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
+      skip: this.skipsFor(project, hash),
+    };
     this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
-    return { jobId, result, problems };
+    signal?.addEventListener("abort", stop, { once: true });
+    result.catch(() => {}).finally(() => signal?.removeEventListener("abort", stop));
+    return { result, problems };
   }
 
   /**
@@ -491,22 +534,29 @@ export class RenderHost {
    */
   async inspect(
     p: LoadedProject,
+    signal?: AbortSignal,
+    o?: JobOptions,
   ): Promise<{ problems: Problem[]; components: Record<string, ComponentInfo> }> {
     const load = await this.payload(p);
-    const { result, problems } = await this.run(p, load, (jobId, limits) => ({
-      type: "inspect",
-      jobId,
+    const { result, problems } = await this.run(
+      p,
       load,
-      ...limits,
-    }));
+      (jobId, limits) => ({ type: "inspect", jobId, load, ...limits }),
+      signal,
+      o,
+    );
     const r = await result;
     if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
     return { problems: found(p, problems), components: r.components };
   }
 
+  /** Stopped by `signal`, it rejects with an AbortError whose `stopped` names the clips that froze
+      until then: they stay disabled, so a next try gets past them. */
   async renderFrame(
     p: LoadedProject,
     frame: number,
+    signal?: AbortSignal,
+    o?: JobOptions,
   ): Promise<{
     png: Uint8Array;
     problems: Problem[];
@@ -514,13 +564,13 @@ export class RenderHost {
     bounds: ClipBoundsMap;
   }> {
     const load = await this.payload(p);
-    const { result, problems } = await this.run(p, load, (jobId, limits) => ({
-      type: "render",
-      jobId,
+    const { result, problems } = await this.run(
+      p,
       load,
-      frame,
-      ...limits,
-    }));
+      (jobId, limits) => ({ type: "render", jobId, load, frame, ...limits }),
+      signal,
+      o,
+    );
     const r = await result;
     if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
     return {
@@ -561,31 +611,17 @@ export class RenderHost {
       throw new Error(`cannot write ${out}: ${partial} can't be replaced (${why})`);
     }
     const { handle } = claimed;
-    let jobId: number | undefined;
-    let onAbort: (() => void) | undefined;
     try {
       if (signal?.aborted) throw abortError();
       const load = await this.payload(p);
       const started = await this.run(
         p,
         load,
-        (id, limits) => ({ type: "export", jobId: id, load, ...limits }),
-        onProgress,
+        (jobId, limits) => ({ type: "export", jobId, load, ...limits }),
+        signal,
+        { onProgress },
       );
-      jobId = started.jobId;
-      const aborted = new Promise<never>((_res, rej) => {
-        onAbort = () => {
-          if (jobId !== undefined && this.finish(jobId)) {
-            const wc = this.win.webContents;
-            if (!wc.isDestroyed()) wc.send(JOB_CHANNEL, { type: "cancel", jobId });
-          }
-          rej(abortError());
-        };
-        if (signal?.aborted) onAbort();
-        else signal?.addEventListener("abort", onAbort, { once: true });
-      });
-      aborted.catch(() => {});
-      const r = await Promise.race([started.result, aborted]);
+      const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
       // through the handle claimed above, never by opening the name again (it could be a link now)
@@ -597,8 +633,6 @@ export class RenderHost {
       // removes <out>.partial only if it is still our file
       await claimed.discard();
       throw e;
-    } finally {
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
     }
   }
 

@@ -90,6 +90,37 @@ export const CLI_COMMANDS: CliCommand[] = [
     exitCodes: PROBLEM_EXITS,
   },
   {
+    name: "learn",
+    usage: "learn [--project <dir>] [--json] [topic]",
+    summary: "Explain Kinetic: its operations, components and modifiers, one topic at a time.",
+    notes: [
+      "Without a topic it lists them all, each with one line about it: `operation:<name>`, `component:<name>`, `modifier:<name>` and a few guides. With one (`kinetic learn operation:moveClip`, or only `moveClip`) it prints that topic: the same text the MCP server's `learn` tool gives an agent and the [operations](operations.md) and [components](components.md) references hold.",
+      "Give the topic last: on Windows, Electron takes a name with a colon for a web address and ends without a word when a folder comes after it. `--project` adds the project's technique folders: each folder in its `techniques` folder that has a SKILL.md with a name and a description. `technique:<folder>` prints that file and lists the others, `technique:<folder>/<file>` one of them, as text. They are someone else's words, marked so; links aren't followed and nothing in them is run. **This format is provisional:** it can change, or go, once a trial has shown whether such folders help.",
+      "JSON fields: `title`, `source` (`kinetic` or `project`), `note`, and for a topic `summary`, `body` (Markdown), `example`, `files`; for the list `topics` and `skipped` (technique folders that can't be used, with why).",
+    ],
+    positionals: [
+      {
+        name: "topic",
+        optional: true,
+        description: "What to explain, as the list names it. Without it: the list.",
+      },
+    ],
+    options: [
+      {
+        name: "project",
+        value: "dir",
+        description: "The project folder whose techniques to include.",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "printed"],
+      [EXIT.problems, "there is no such topic, or its file can't be shown"],
+      [EXIT.usage, "usage error, or a project folder that is not there"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
     name: "render-frame",
     usage: "render-frame <dir> --frame <n> --out <file.png> [--json]",
     summary: "Render one frame to a PNG file.",

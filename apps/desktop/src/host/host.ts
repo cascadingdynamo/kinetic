@@ -2,7 +2,8 @@
  * Render host page (hidden window). Owns one render worker per job, relays messages to main and
  * runs the watchdog: a clip whose draw() does not finish in time gets its worker terminated, a
  * fresh worker reloads the project, and the clip is skipped (drawn as a placeholder) from then on
- * (main remembers it across jobs until the component code changes). Any other phase that makes no
+ * (main remembers it across jobs until the component code or project.json changes). A component
+ * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
 import type { ClipError } from "@kinetic/engine";
@@ -132,9 +133,31 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false): void {
-    this.reply({ type: "fatal", jobId: this.job.jobId, message, ...(blocked ? { blocked } : {}) });
+  private fatal(message: string, blocked = false, problem?: Problem): void {
+    this.reply({
+      type: "fatal",
+      jobId: this.job.jobId,
+      message,
+      ...(blocked ? { blocked } : {}),
+      ...(problem ? { problem } : {}),
+    });
     this.end();
+  }
+
+  /** Names the component file whose own code doesn't end. */
+  private loadGuard(file: string): void {
+    const ms = this.job.loadTimeoutMs;
+    this.arm(ms, () => {
+      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
+      log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
+      this.fatal(message, true, {
+        severity: "error",
+        code: "component-build",
+        message,
+        path: [],
+        file,
+      });
+    });
   }
 
   private handle(m: FromWorker): void {
@@ -142,6 +165,10 @@ class Run {
     switch (m.type) {
       case "diag":
         api.diagnostics({ ...m.msg, jobId });
+        return;
+      case "loading":
+        if (m.file === undefined) this.stallGuard("loading the project");
+        else this.loadGuard(m.file);
         return;
       case "loaded":
         this.stallGuard(this.job.type === "render" ? "starting the frame" : "starting the encoder");

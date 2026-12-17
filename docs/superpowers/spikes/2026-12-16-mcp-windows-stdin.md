@@ -71,6 +71,66 @@ The message checks, the render window, `sh -c`, Python and the open app window p
 
 **One failure, on all four:** with only the variables the MCP SDK's client (2.5.0) passes on by default, Kinetic ends at once with `Missing X server or $DISPLAY`. That list has no `DISPLAY`. This has nothing to do with standard input, but such a client can't start the server on Linux without more set-up.
 
+## Later: the real server, packaged
+
+The same day, `kinetic mcp` itself was run from the installed packages: `feat/mcp-server` at `df3aca91`, plus three test tools, as no real tool existed yet (throwaway branch `spike/mcp-packaged`, commit `7d540c72`). Windows Server 2025 and Ubuntu 24.04, [one run](https://github.com/cascadingdynamo/kinetic/actions/runs/49774188592).
+
+Each start used the MCP SDK's own client (`@modelcontextprotocol/client` 2.5.0) and nothing but the block that `--config` prints: its command, arguments and variables, beside the ones the SDK passes on by default. It connected, listed the tools, drew a frame and closed the input. The project folder was `Ünï cödé 日本 proj`.
+
+| Package | Starts | Connect (ms) | First frame (ms) | All gone (ms) |
+|---|---|---|---|---|
+| Windows, usual folder | 20 of 20 | 224 to 272 | 202 to 570 | 63 to 292 |
+| Windows, in `Prögrams 日本\Kinetic app` | 3 of 3 | 231 to 247 | 205 to 682 | 51 to 77 |
+| `.deb` | 20 of 20 | 333 to 414 | 237 to 375 | 30 to 44 |
+| AppImage, in `Äpps 日本` | 20 of 20 | 720 to 750 | 439 to 476 | 55 to 94 |
+
+- **Also passed:** only protocol on standard output, read as raw bytes, also when a tool prints; 1 MB each way (38 to 107 ms); a client killed during a call (all gone after 71 to 171 ms); the app open on the same project (not repeated in the second Windows folder).
+- **The missing `DISPLAY` is solved:** the block carries it. Without the block's variables both Linux packages still fail with `Missing X server or $DISPLAY`.
+- **The run's Windows job is red because of the test, not Kinetic.** It compared the block's project path with another spelling of the same folder, almost certainly Windows' short 8.3 name. The server started from that path and drew its frames.
+- **Size,** `a74d4daa` to `df3aca91`: the installed app grew by 3.4 MB (about 1%), the Windows installer by 0.6 MB, the AppImage by 0.8 MB and the `.deb` by 0.7 MB.
+
+**Getting the block on Windows.** There is no `kinetic` command, but the full path to `Kinetic.exe` works: typed in Windows PowerShell 5.1 or cmd, `--config` prints the right block in the window, after the prompt has come back. Passing it on is less safe when a folder name has non-ASCII letters:
+
+| Way | Block |
+|---|---|
+| cmd, `> file` | right |
+| PowerShell 5.1, `\| Set-Clipboard` | wrong path: the letters are garbled |
+| cmd on code page 437, `\| clip` | wrong path, the same way |
+| PowerShell 5.1, `$x = (...)` and `> file` | not usable JSON (empty, see the next run) |
+
+The next run settled both the garbled paths and the two unclear rows.
+
+### Second packaged run, with `find`
+
+`feat/mcp-find` at `ae1ac835`: the newer go-between, `find` as the first real tool, and a block that writes every non-ASCII letter as `\uXXXX`. Plus the three test tools; throwaway commit `721d07c5`. [All jobs passed](https://github.com/cascadingdynamo/kinetic/actions/runs/49797824300), on the same systems and in the same folders. The project was a copy of `examples/hello-short`, so frame times can't be compared with the run above.
+
+| Package | Starts | Connect (ms) | First frame (ms) | First `find` (ms) | All gone (ms) |
+|---|---|---|---|---|---|
+| Windows, usual folder | 20 of 20 | 321 to 412 | 380 to 567 | 163 to 221 | 60 to 680 |
+| Windows, in `Prögrams 日本\Kinetic app` | 3 of 3 | 327 to 392 | 407 to 705 | 165 to 195 | 68 to 70 |
+| `.deb` | 20 of 20 | 241 to 264 | 237 to 6288 | 129 to 136 | 23 to 31 |
+| AppImage, in `Äpps 日本` | 20 of 20 | 539 to 580 | 395 to 432 | 131 to 140 | 42 to 51 |
+
+The 6288 ms was one start; the median was 248 ms.
+
+- **`find`** gave every clip in project.json, the right counts, the project's components and the values of one clip, at every start. The answer fitted on one page, so paging was not tried.
+- **A client that reads 3 s late** got its 3 MB answer whole. **One that stops reading** left nothing behind, and the exit code was 0. That the go-between passes on another code is tested only on the branch, not in a package.
+- **The folder check** passes on Windows with the test corrected. The checks of the first run passed again.
+
+The block in Windows PowerShell 5.1, PowerShell 7.6 and cmd, for a project in `Ünï 日本 proj`:
+
+| Way | Block |
+|---|---|
+| Typed, in all three | right |
+| PowerShell 5.1 and 7, `\| Set-Clipboard`, `\| Set-Content file`, `\| Out-String` | right |
+| cmd, `> file`, and `\| clip` on code page 437 | right |
+| PowerShell 5.1 and 7, `$x = ...` and `$x = (...)` | **empty** |
+| PowerShell 5.1 and 7, `> file` | **empty** (in 5.1 still so 5 s later; in 7 only looked at once) |
+
+So the garbling is gone. The empty rows are not about letters: nothing arrives at all. The likely reason is that PowerShell doesn't wait for a GUI program unless its output goes into a pipe. A guide should give the form with `| Set-Clipboard`.
+
+**Not tested in either run:** Ubuntu 22.04, Windows Terminal, the Claude and Codex apps, a real desktop Windows, and edits or exports through the server.
+
 ## The code that worked
 
 The client runs this, with `ELECTRON_RUN_AS_NODE=1` in its environment:
