@@ -393,6 +393,25 @@ describe("what is asked", () => {
     );
   });
 
+  it("stays one short sentence about 500 calls (#481)", async () => {
+    await save((doc) => {
+      const [c1] = doc.tracks[0].clips;
+      doc.tracks[0].clips = Array.from({ length: 500 }, (_, i) => ({
+        ...c1,
+        id: `c${i}`,
+        name: `Clip ${i} ${"long name ".repeat(20)}`,
+        from: i * 30,
+      }));
+    });
+    const calls = Array.from({ length: 500 }, (_, i) => ({
+      type: "setClipMeta",
+      payload: { clip: `c${i}`, label: "red" },
+    }));
+    const { text } = form(await call(edit, { calls })).question;
+    expect(text).toContain("wants to change 500 clips");
+    expect(text.length).toBeLessThan(400);
+  });
+
   it("names what an edit does once it follows a clip that moved since", async () => {
     const key = (frame: number) => ({ id: "k1", frame, value: 1, easing: "linear" });
     await save((doc) => {
