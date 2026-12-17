@@ -137,6 +137,11 @@ describe("sections and rows", () => {
     expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output"]);
     expect(app).not.toContain("layout");
   });
+  it("only Agents offers an action, the one that copies the AI app setup", () => {
+    expect(CORE_SECTIONS.filter((s) => s.actions).map((s) => [s.id, s.actions])).toEqual([
+      ["agents", ["app.copyAiSetup"]],
+    ]);
+  });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
     expect(
       tabView("project", listSections("project"), listSettings()).map((v) => v.section.id),

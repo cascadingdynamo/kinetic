@@ -164,6 +164,32 @@ export const appSettings = {
     slot: "label",
     note: "Choice of every row in Settings, Agents: agents may not do it.",
   },
+  // Copy AI App Setup (ui/settings/ai-setup.ts)
+  "command.app.copyAiSetup": {
+    text: "Copy AI App Setup",
+    slot: "menu",
+    note: "Button in Settings, Agents, and command in the palette's Settings group: copies the text that connects an AI app (such as Claude Code) to the open project, to paste into that app's setup file.",
+  },
+  "command.app.copyAiSetup.does": {
+    text: "Copies what an AI app needs to connect to this project",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Copy AI App Setup.",
+  },
+  "settings.aiSetup.copied": {
+    text: "AI app setup copied",
+    slot: "toast",
+    note: "After Copy AI App Setup worked: in the Settings window's footer, or a toast when run from the palette.",
+  },
+  "settings.aiSetup.failed.what": {
+    text: "Couldn't copy the AI app setup.",
+    slot: "errorWhat",
+    note: "Error after Copy AI App Setup, first sentence: nothing was copied. The next sentence says what to do.",
+  },
+  "settings.aiSetup.failed.fix": {
+    text: "Check that the project folder is still there, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't copy the AI app setup.': the project's folder was moved or deleted, or the clipboard was busy.",
+  },
   "settings.layout.presets.title": {
     text: "Layout Presets",
     slot: "label",

@@ -11,7 +11,17 @@ Kinetic has a built-in server that lets an AI app, such as Claude Code, read, ch
 ## Connect Claude Code
 You make a small setup file in your project's folder. Claude Code reads it when you start it there.
 
-1. Open a terminal in the project's folder, the one that holds project.json:
+1. Open the project in Kinetic, then choose **Settings > Agents > Copy AI App Setup**.
+2. In the project's folder, the one that holds project.json, make a text file named exactly **.mcp.json** and paste. If the file is already there, [add Kinetic to it](#add-kinetic-to-a-file-you-already-have) instead.
+3. Open a terminal in that folder and start Claude Code with `claude`. It asks whether to use the new server: say yes.
+4. Type **/mcp**. Kinetic is in the list as connected. Now ask for something, such as "Use Kinetic to make the title bigger."
+
+The file holds paths of this computer, so don't share it with the project. Make it again when you move the project or Kinetic, and on Linux also [after some logins](#linux-it-worked-before-the-last-login).
+
+### With a command instead
+A command gives the same setup, and can make the file for you.
+
+1. Open a terminal in the project's folder:
 
    ```sh
    cd "/path/to/my project"
@@ -29,10 +39,6 @@ You make a small setup file in your project's folder. Claude Code reads it when 
    | Linux, the AppImage | `~/Applications/Kinetic.AppImage mcp . --config > .mcp.json` (with your own path to the file) |
 
    On Windows keep the `| Set-Content`: with `>` or `$x =` PowerShell gives you an empty file. If you chose another folder in the installer, use that path.
-4. Start Claude Code in the same folder with `claude`. It asks whether to use the new server: say yes.
-5. Type **/mcp**. Kinetic is in the list as connected. Now ask for something, such as "Use Kinetic to make the title bigger."
-
-The file holds paths of this computer, so don't share it with the project. Make it again when you move the project or Kinetic, and on Linux also [after some logins](#linux-it-worked-before-the-last-login).
 
 **More than one project:** name each folder, with spaces between: `kinetic mcp "/videos/intro" "/videos/outro" --config`.
 
@@ -49,9 +55,9 @@ For more than one project, name each folder at the end. Running the line again r
 
 **On Windows and Linux, or without the command line:** Kinetic needs a few more values there, so take them from its own setup.
 
-1. Print the setup with the [command for your computer](#connect-claude-code), without the last part (`> .mcp.json` or `| Set-Content .mcp.json`). On Windows end it with `| Set-Clipboard`, which copies it.
-2. Open Codex's settings file, **config.toml**, in the folder `.codex` in your home folder. Make it if it isn't there.
-3. Add this at the end. Copy what stands after `"command":` and `"args":` as it is, without a comma at its end. Do the same with each line of `"env"`, with `=` in place of the `:` after the name. Leave the `env` part out if your setup has none.
+1. Open the project in Kinetic and choose **Settings > Agents > Copy AI App Setup**. Or print the setup with the [command for your computer](#with-a-command-instead), without its last part (`> .mcp.json` or `| Set-Content .mcp.json`).
+2. Paste it into an empty text file to read it. Then open Codex's settings file, **config.toml**, in the folder `.codex` in your home folder. Make it if it isn't there.
+3. Add this at the end. From the setup, copy what stands after `"command":` and `"args":` as it is, without a comma at its end. Do the same with each line of `"env"`, with `=` in place of the `:` after the name. Leave the `env` part out if your setup has none.
 
    ```toml
    [mcp_servers.kinetic]
@@ -105,7 +111,7 @@ Nobody has tried this yet. Going by its source, Codex 0.178.0 can show Kinetic's
 ## Connect another app
 Most apps that use MCP take the same setup. In Claude Desktop, going by [its instructions](https://modelcontextprotocol.io/docs/develop/connect-local-servers):
 
-1. Print the setup with the [command for your computer](#connect-claude-code), without the last part (`> .mcp.json` or `| Set-Content .mcp.json`). On Windows end it with `| Set-Clipboard`, which copies it.
+1. Open the project in Kinetic and choose **Settings > Agents > Copy AI App Setup**. Or print the setup with the [command for your computer](#with-a-command-instead), without its last part (`> .mcp.json` or `| Set-Content .mcp.json`).
 2. In Claude Desktop open **Settings**, then **Developer**, and click **Edit Config**.
 3. If the file is empty, paste the setup. If not, [add Kinetic to what is there](#add-kinetic-to-a-file-you-already-have).
 4. Quit Claude Desktop completely and start it again.
@@ -179,10 +185,10 @@ A `techniques` folder in your project can hold notes that agents read before the
 In Claude Code, **/mcp** shows whether Kinetic is connected.
 
 ### It doesn't connect
-- **Open the setup file.** If it is empty, make it again. On Windows use the line with `| Set-Content`.
+- **Open the setup file.** If it is empty, make it again. With the command on Windows, use the line with `| Set-Content`.
 - **Check the paths in it.** If you moved or renamed Kinetic or the project, make the file again. An AppImage whose file name holds the version needs this after each update.
 - **Start your AI app again.** Most read the setup only when they start.
-- **See what Kinetic says.** Run the command from step 3 again without its last part. If something is wrong with the folder, the message says so.
+- **See what Kinetic says.** Run the [command for your computer](#with-a-command-instead) without its last part. If something is wrong with the folder, the message says so.
 
 ### Linux: it worked before the last login
 The setup says which screen Kinetic uses to draw frames, and on some systems that changes with each login. If it stopped connecting after a login, make the setup file again and restart your AI app.

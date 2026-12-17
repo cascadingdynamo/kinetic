@@ -1834,6 +1834,59 @@ describe("what agents may do (Settings > Agents, #103)", () => {
   }, 120_000);
 });
 
+describe("Copy AI App Setup (Settings > Agents, #429)", () => {
+  it("puts the setup the command prints on the real clipboard; greyed once no project is open", async () => {
+    const dir = newProfileDir();
+    const project = copyExample();
+    const BUTTON = "document.querySelector('[data-action=\"app.copyAiSetup\"] button')";
+    const pending = "setup-copy-pending";
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, folder: project });
+      const s = await openSettingsOn(app, "kinetic.agents.editing");
+      await until(s, `${BUTTON}?.getAttribute("aria-disabled") === null`);
+      // a marker first, so the copy is known to have landed when it is gone
+      await app.ui(`window.kinetic.clipboard.writeText("${pending}").then(() => 0)`);
+      await s.ui(`(${BUTTON}.click(), 0)`);
+      await until(
+        s,
+        `document.querySelector('[data-settings-said=done]')?.textContent?.startsWith("AI app setup copied")`,
+      );
+      const copied = JSON.parse(await app.clipboardText()).mcpServers.kinetic;
+      const r = await runCli(["mcp", project, "--config"], { cwd: dirname(project) });
+      const printed = JSON.parse(r.stdout).mcpServers.kinetic;
+      // the same program, project and (on Windows) go-between; the script is the test's own
+      expect(copied.command).toBe(printed.command);
+      expect(copied.args.slice(-2)).toEqual(printed.args.slice(-2));
+      expect(copied.args).toHaveLength(printed.args.length);
+      if (process.platform === "win32") {
+        expect(copied.args[0]).toBe(printed.args[0]);
+        expect(existsSync(copied.args[0])).toBe(true);
+        expect(copied.env.ELECTRON_RUN_AS_NODE).toBe("1");
+      }
+      // the picture for review: CI uploads this folder (an off-screen extra window has no pixels)
+      if (realExtraWindows()) {
+        await s.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+        await s.settle();
+        const out = join(dirname(fileURLToPath(import.meta.url)), "../kit-snapshots/out");
+        mkdirSync(out, { recursive: true });
+        writeFileSync(join(out, "settings-copy-ai-setup.png"), await s.capture());
+      }
+
+      await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+      await until(s, `${BUTTON}?.getAttribute("aria-disabled") === "true"`);
+      await app.ui(`window.kinetic.clipboard.writeText("${pending}").then(() => 0)`);
+      await s.ui(`(${BUTTON}.click(), 0)`);
+      await app.whenSettled();
+      expect(await app.clipboardText()).toBe(pending);
+    } finally {
+      await app?.quit("cleanup");
+      app = undefined;
+      removeTestDir(dir);
+      removeExampleCopy(project);
+    }
+  });
+});
+
 describe("a choice whose stored value can't be used", () => {
   it("shows none chosen, with a reset; the first choice of any kind counts, the default too", async () => {
     const dir = newProfileDir();
