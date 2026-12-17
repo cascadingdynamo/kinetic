@@ -498,6 +498,8 @@ export interface AppHarness {
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
+  /** The main window's minimum size (outer, as Electron's `getMinimumSize`). */
+  minimumSize(): Promise<[number, number]>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
@@ -781,6 +783,7 @@ export async function launchApp(o: {
       return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
+    minimumSize: () => driver.call<[number, number]>({ cmd: "minimumSize" }),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });

@@ -10,7 +10,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
-import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
+import { isParkedFocus, keepFocusAcross, lastModality } from "../look/kit/focus-modality.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
@@ -139,11 +139,14 @@ function holdsPanels(j: SerializedLayout): boolean {
   return any(j.grid.root as unknown as N);
 }
 
-/** Replaces the real layout with `j` (already validated, and from `prepared`). */
+/** Replaces the real layout with `j` (already validated, and from `prepared`). Every panel is
+    drawn anew, so the keyboard follows the control that had it (`keepFocusAcross`). */
 function load(j: SerializedLayout): void {
   const d = need();
-  if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
-  d.api.fromJSON(j);
+  keepFocusAcross(() => {
+    if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
+    d.api.fromJSON(j);
+  });
 }
 
 /** What `constrainGroups` last set on each group, so a group whose floor did not change is

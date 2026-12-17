@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { MAIN_MIN } from "../../src/main/window-host.js";
+import { type DockTree, groupMin } from "../../src/ui/layout/dock-tree.js";
+import { BUILT_IN_PRESETS, presetTree } from "../../src/ui/layout/presets.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import {
   DEFAULT_PANEL_MIN,
@@ -103,5 +106,34 @@ describe("panel registry: minimum sizes", () => {
   it("minOf is one stable function (the planner's cache keys on it)", async () => {
     const again = await import("../../src/ui/panels/registry.js");
     expect(again.minOf).toBe(minOf);
+  });
+});
+
+describe("the main window's minimum (#78 U3)", () => {
+  /** The least room `t` takes: its groups' minimums side by side or stacked, `gap` between. */
+  const floor = (t: DockTree, gap: number): { width: number; height: number } => {
+    if (t.t === "leaf") return groupMin(t, minOf);
+    const kids = t.kids.map((k) => floor(k, gap));
+    const along = (k: "width" | "height") =>
+      kids.reduce((s, f) => s + f[k], 0) + gap * (kids.length - 1);
+    const across = (k: "width" | "height") => Math.max(...kids.map((f) => f[k]));
+    return t.dir === "row"
+      ? { width: along("width"), height: across("height") }
+      : { width: across("width"), height: along("height") };
+  };
+
+  it("holds every built-in layout's floor, with the shell's bars and the dock's gutter", () => {
+    registerBuiltInPanels();
+    const known = getPanels().map((p) => p.id);
+    // --k-dock-gap, --k-bar-h and --k-status-h (look/tokens.css), with room to spare
+    const gap = 4;
+    const bars = 32 + 24;
+    for (const name of BUILT_IN_PRESETS) {
+      const t = presetTree(name, known);
+      if (!t) throw new Error(name);
+      const f = floor(t, gap);
+      expect(MAIN_MIN.width, name).toBeGreaterThanOrEqual(f.width + 2 * gap);
+      expect(MAIN_MIN.height, name).toBeGreaterThanOrEqual(f.height + 2 * gap + bars);
+    }
   });
 });

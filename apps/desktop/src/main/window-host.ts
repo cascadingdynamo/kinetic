@@ -92,6 +92,17 @@ const CHILD_LOOK = { backgroundColor: WINDOW_BACKGROUND } as const;
  */
 export const FRAME_ROOM_PX = 64;
 
+/**
+ * The main window's minimum page area in CSS px, as an extra window's `size.min`, scaled by
+ * Interface Size the same way: the shell's own width (the menu bar and the status bar, whose
+ * items never shrink, about 780 px with the built-in items) and room for the built-in layouts'
+ * floors. Below it the shell would be wider than the window and cut off what is past its edge.
+ * shortcut: a fixed number, not measured; extension status items wider than its spare room still
+ * push past it; measure the shell's natural width in the page when extensions can add many.
+ */
+export const MAIN_MIN = { width: 840, height: 480 } as const;
+const MAIN_SPEC = { min: MAIN_MIN };
+
 /** The window states in which the system, not the app, decides where a window is. */
 const LEAVING_STATES = ["leave-full-screen", "unmaximize", "restore"] as const;
 
@@ -305,7 +316,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
    * a screen 768 high (review m6). `area`: that work area, when known.
    */
   function minFor(
-    spec: WindowSpec,
+    spec: Pick<WindowSpec, "min">,
     r: Rect | undefined,
   ): { width: number; height: number; area?: Rect } {
     const displays = deps.displays();
@@ -325,11 +336,31 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     };
   }
 
-  /** An extra window's minimum for the display it is on now (after a move or a zoom). */
-  function fitMin(l: Live): ReturnType<typeof minFor> {
-    const fit = minFor(l.spec, l.win.getNormalBounds());
-    l.win.setMinimumSize(fit.width, fit.height);
+  /** A window's minimum for the display it is on now (after a move or a zoom). */
+  function fitMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">): ReturnType<typeof minFor> {
+    const fit = minFor(spec, win.getNormalBounds());
+    win.setMinimumSize(fit.width, fit.height);
     return fit;
+  }
+
+  /** `fitMin`, and a window now smaller than its minimum grows to it: a window manager need not
+      apply a new minimum to a window already open (kwin often doesn't). Only as far as required:
+      a window is never shrunk back when the size goes down (the user may have sized it). Never
+      past its display's work area (review m6), and moved as far as it must to stay on it, where
+      main places windows itself. */
+  function growToMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
+    if (win.isDestroyed()) return;
+    const b = win.getNormalBounds();
+    const { width: w, height: h, area } = fitMin(win, spec);
+    const [nowW = 0, nowH = 0] = win.getSize();
+    if (win.isMaximized() || (nowW >= w && nowH >= h)) return;
+    const width = Math.max(nowW, w);
+    const height = Math.max(nowH, h);
+    const x = area ? Math.max(area.x, Math.min(b.x, area.x + area.width - width)) : b.x;
+    const y = area ? Math.max(area.y, Math.min(b.y, area.y + area.height - height)) : b.y;
+    if (deps.placement() === "app" && (x !== b.x || y !== b.y))
+      win.setBounds({ x, y, width, height });
+    else win.setSize(width, height);
   }
 
   /** Moves `win` onto a connected display when no user can reach it (see `displaysChanged`). */
@@ -562,34 +593,19 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
 
     setZoom(factor) {
       zoom = factor;
-      for (const l of live.values()) {
-        if (l.win.isDestroyed()) continue;
-        const b = l.win.getNormalBounds();
-        const { width: w, height: h, area } = fitMin(l);
-        // A window now smaller than its minimum grows to it: a window manager need not apply a
-        // new minimum to a window already open (kwin often doesn't). Only as far as required: a
-        // window is never shrunk back when the size goes down (the user may have sized it).
-        // Never past its display's work area (review m6), and moved as far as it must to stay on
-        // it, where main places windows itself.
-        const [nowW = 0, nowH = 0] = l.win.getSize();
-        if (l.win.isMaximized() || (nowW >= w && nowH >= h)) continue;
-        const width = Math.max(nowW, w);
-        const height = Math.max(nowH, h);
-        const x = area ? Math.max(area.x, Math.min(b.x, area.x + area.width - width)) : b.x;
-        const y = area ? Math.max(area.y, Math.min(b.y, area.y + area.height - height)) : b.y;
-        if (deps.placement() === "app" && (x !== b.x || y !== b.y))
-          l.win.setBounds({ x, y, width, height });
-        else l.win.setSize(width, height);
-      }
+      const main = deps.main();
+      if (main) growToMin(main, MAIN_SPEC);
+      for (const l of live.values()) growToMin(l.win, l.spec);
     },
 
     displaysChanged() {
       const main = deps.main();
       if (main) bringBack(main);
+      // the display it is on now may be smaller than the one it was made for
+      if (main && !main.isDestroyed()) fitMin(main, MAIN_SPEC);
       for (const l of live.values()) {
         bringBack(l.win);
-        // the display it is on now may be smaller than the one it was made for
-        if (!l.win.isDestroyed()) fitMin(l);
+        if (!l.win.isDestroyed()) fitMin(l.win, l.spec);
       }
     },
 

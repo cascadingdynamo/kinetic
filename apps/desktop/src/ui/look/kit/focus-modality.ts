@@ -9,7 +9,15 @@
  * reached before, so a control reached with the mouse still lets Space play.
  */
 import { uiWindowKey, windowDocument } from "../../window-scope.js";
-import { hostDocument, isHTMLElement, isNode, mainDocument, mainWindow } from "./host-window.js";
+import {
+  hostDocument,
+  hostWindow,
+  isElement,
+  isHTMLElement,
+  isNode,
+  mainDocument,
+  mainWindow,
+} from "./host-window.js";
 
 export type Modality = "keyboard" | "pointer";
 
@@ -109,14 +117,15 @@ function backIn(el: unknown): Document | undefined {
 }
 
 /**
- * Gives the focus back to `el` as `restoreFocus` does. When focus would otherwise land on the page
- * itself (`el` is gone, can't take it, or was nothing: the body), it goes to the fallback of the
- * window it was in (`setFocusFallback`; `el`'s document, else the window the app acts in now), so
- * the keyboard is never left on the body, where only the shortcuts hear it, and no other window's
- * focus moves (review F7). Returns whether something took the focus.
+ * Gives the focus back to `el` as `restoreFocus` does; when `el` was taken out of the page by a
+ * rebuild, to the same control drawn again (`drawnAgain`). When focus would otherwise land on the
+ * page itself (`el` is gone, can't take it, or was nothing: the body), it goes to the fallback of
+ * the window it was in (`setFocusFallback`; `el`'s document, else the window the app acts in now),
+ * so the keyboard is never left on the body, where only the shortcuts hear it, and no other
+ * window's focus moves (review F7). Returns whether something took the focus.
  */
 export function giveFocusBack(el: unknown, how?: Modality): boolean {
-  if (restoreFocus(el, how)) {
+  if (restoreFocus(el, how) || restoreFocus(drawnAgain(el), how ?? focusModality(el))) {
     unwatchParked();
     unwatchParked = () => {};
     parked = null;
@@ -133,6 +142,103 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
       if (parked === at) parked = null;
     });
   return took;
+}
+
+/**
+ * What finds a control again once a rebuild has drawn it anew (a layout load rebuilds every panel;
+ * the preview's full screen moves its body): its panel's body (`data-panel-body`), its tag and
+ * role, and what names it: its command, its tab's panel, its panel host, else its accessible
+ * name, id or field name (a command's label may change with its state; its id does not). `nth`
+ * tells look-alikes apart, counted in the panel's body, else in the page. Null when nothing names
+ * it outside a panel's body: an unnamed element of the page can't be told from the others.
+ */
+interface Mark {
+  body: string | null;
+  tag: string;
+  key: string;
+  nth: number;
+}
+
+function keyOf(el: Element): { body: string | null; key: string; named: boolean } {
+  const a = (n: string) => el.getAttribute(n) ?? "";
+  const cmd = a("data-command");
+  const name = [
+    cmd,
+    a("data-panel"),
+    a("data-panel-host"),
+    cmd ? "" : a("aria-label") || el.id || a("name"),
+  ];
+  const body = el.closest("[data-panel-body]")?.getAttribute("data-panel-body") ?? null;
+  return {
+    body,
+    key: JSON.stringify([body, el.tagName, a("role"), ...name]),
+    named: name.some(Boolean),
+  };
+}
+
+/** `tag` elements under `root` with `key`, in page order. */
+function lookAlikes(root: ParentNode, tag: string, key: string): Element[] {
+  return [...root.querySelectorAll(tag)].filter((e) => keyOf(e).key === key);
+}
+
+function markOf(el: Element): Mark | null {
+  const { body, key, named } = keyOf(el);
+  if (body === null && !named) return null;
+  // the page, or what a rebuild took out of it
+  const root = (body === null ? null : el.closest("[data-panel-body]")) ?? el.getRootNode();
+  const nth = lookAlikes(root as ParentNode, el.tagName, key).indexOf(el);
+  return { body, tag: el.tagName, key, nth: Math.max(0, nth) };
+}
+
+/** The control `m` marks, as drawn in `doc` now (the last look-alike when there are fewer now). */
+function findMark(m: Mark, doc: Document): HTMLElement | null {
+  const root =
+    m.body === null
+      ? doc
+      : [...doc.querySelectorAll("[data-panel-body]")].find(
+          (b) => b.getAttribute("data-panel-body") === m.body,
+        );
+  if (!root) return null;
+  const all = lookAlikes(root, m.tag, m.key);
+  const e = all[Math.min(m.nth, all.length - 1)];
+  return isHTMLElement(e) ? e : null;
+}
+
+/** `el` drawn again: the control that took its place when a rebuild took it out of the page. */
+function drawnAgain(el: unknown): HTMLElement | null {
+  if (!isElement(el) || el.isConnected || typeof el.closest !== "function") return null;
+  const m = markOf(el);
+  return m && findMark(m, el.ownerDocument);
+}
+
+/**
+ * Runs `rebuild`, which may take the control holding the keyboard out of the page and draw it
+ * anew (a layout load, the preview's full screen). The keyboard follows it: to the same control
+ * once it is drawn (`Mark`), else, after about half a second, to the window's fallback
+ * (`giveFocusBack`), so a rebuild never leaves it on the body. Nothing moves when the control
+ * stays in the page, or when something else takes the focus meanwhile (the user, a dialog).
+ */
+export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocument()): void {
+  const was = doc.activeElement;
+  if (!isHTMLElement(was) || was === doc.body) {
+    rebuild();
+    return;
+  }
+  const how = focusModality(was);
+  const mark = markOf(was);
+  rebuild();
+  let tries = 30;
+  const attempt = () => {
+    const now = doc.activeElement;
+    if (was.isConnected ? now !== was : now && now !== doc.body) return; // stayed, or moved on
+    if (!was.isConnected) {
+      const back = mark && findMark(mark, doc);
+      if (back && restoreFocus(back, how)) return;
+    }
+    if (tries-- > 0) hostWindow(doc.body).requestAnimationFrame(attempt);
+    else if (!was.isConnected) giveFocusBack(was, how);
+  };
+  attempt();
 }
 
 /** Where the fallback last put the focus. */

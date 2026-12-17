@@ -9,6 +9,7 @@ import {
   createWindowHost,
   type HostWindowLike,
   lockDownNewContents,
+  MAIN_MIN,
   OPEN_WITHIN_MS,
   WINDOW_URL,
   type WindowHostDeps,
@@ -214,6 +215,20 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
     host.setZoom(1); // a window the user sized stays as it is
     expect(w.bounds).toMatchObject({ width: 720, height: 600 });
     expect(w.setSize).toHaveBeenCalledTimes(1);
+  });
+
+  it("the main window has a minimum too, the shell's width, scaled and grown the same way (#78 U3)", () => {
+    const { host, main } = setup();
+    main.bounds = { ...main.bounds, width: 400, height: 300 };
+    host.setZoom(1); // what main does at start
+    expect(main.min).toEqual([MAIN_MIN.width, MAIN_MIN.height]);
+    expect(main.bounds).toMatchObject({ width: MAIN_MIN.width, height: MAIN_MIN.height });
+    host.setZoom(2); // never past the work area (1920×1040)
+    expect(main.min).toEqual([
+      Math.min(2 * MAIN_MIN.width, 1920),
+      Math.min(2 * MAIN_MIN.height, 1040),
+    ]);
+    expect(main.bounds.width).toBeGreaterThanOrEqual(main.min[0]);
   });
 
   it("allows a prepared key once: hidden until placed, no preload, our session and sandbox", () => {

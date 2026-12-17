@@ -135,12 +135,18 @@ export function ScrubBar() {
   const project = useStore((s) => s.project);
   const format = useTimeFormat();
   const box = useRef<HTMLDivElement>(null);
-  // The setting can turn the ruler off while it has the keyboard: the focus goes to the shell's
-  // fallback (the active panel) instead of the page itself.
+  // The ruler goes while it has the keyboard: the focus goes to the ruler drawn again (the
+  // preview's full screen moves it), else, when the setting turned it off, to the shell's fallback
+  // (the active panel) instead of the page itself.
   useLayoutEffect(() => {
     const el = box.current;
     return () => {
-      if (el?.contains(document.activeElement)) queueMicrotask(() => giveFocusBack(null));
+      const doc = el?.ownerDocument;
+      const at = doc?.activeElement;
+      if (!doc || !el?.contains(at ?? null)) return;
+      queueMicrotask(() => {
+        if (!doc.activeElement || doc.activeElement === doc.body) giveFocusBack(at);
+      });
     };
   }, []);
   const fps = project?.fps ?? 30;
