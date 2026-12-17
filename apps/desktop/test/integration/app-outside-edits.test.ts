@@ -23,7 +23,13 @@ import { keepRevision } from "../../src/main/revisions.js";
 import { listSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, launchApp, OPEN_WAIT_MS, slowWritesMs } from "./app-harness.js";
+import {
+  type AppHarness,
+  closeProject,
+  launchApp,
+  OPEN_WAIT_MS,
+  slowWritesMs,
+} from "./app-harness.js";
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 
@@ -399,11 +405,7 @@ describe("the project ends while writes are under way (#283)", () => {
         return 0;
       })()`);
       if (how === "close") {
-        const open = () => a.ui("!!window.__kineticPreview.store.getState().project");
-        // on the slow disk a close may answer that it is still saving: asked again, as a user would
-        for (let i = 0; i < 4 && (await open()); i++)
-          await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
-        expect(await open()).toBe(false);
+        await closeProject(a);
       } else {
         app = undefined;
         await a.quit();

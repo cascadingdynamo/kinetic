@@ -15,6 +15,7 @@ import {
   type AppHarness,
   type AppInput,
   clickOn,
+  closeProject,
   EXAMPLE_PROJECT,
   editKey,
   INPUT_WAIT_MS,
@@ -1883,7 +1884,7 @@ describe("Copy AI App Setup (Settings > Agents, #429)", () => {
       // greyed in place: the focus stays on it, and the reason is heard there
       await until(s, `!!${BUTTON}`);
       await s.ui(`${BUTTON}.focus()`);
-      await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+      await closeProject(app);
       await until(s, `${BUTTON}?.getAttribute("aria-disabled") === "true"`);
       expect(await s.ui(`document.activeElement === ${BUTTON}`)).toBe(true);
       expect(
