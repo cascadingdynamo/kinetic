@@ -35,6 +35,7 @@ export {
 } from "./formats.js";
 export {
   type FrameRange,
+  lastFrame,
   mergeRanges,
   type TouchedScope,
   touchedScope,
@@ -261,6 +262,7 @@ export {
 } from "./schema.js";
 export {
   changedBetween,
+  countChanged,
   everyValue,
   OWN,
   unseenConflicts,

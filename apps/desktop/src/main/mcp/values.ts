@@ -2,8 +2,8 @@
  * A clip's values at frames: every prop and transform value after keyframes and easing, for `find`
  * and `kinetic inspect --clip`. `resolveFrame`, which draws the video, works them out; nothing here does.
  */
-import { BUILTIN_MODIFIERS, projectLength, resolveFrame } from "@kinetic/engine";
-import type { Project, Refusal } from "@kinetic/project";
+import { BUILTIN_MODIFIERS, resolveFrame } from "@kinetic/engine";
+import { lastFrame, type Project, type Refusal } from "@kinetic/project";
 import { componentTable } from "../../shared/component-table.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import { cut, type Item, type ItemValue } from "./items.js";
@@ -41,7 +41,7 @@ export function framesWithValues(
       `"${cut(name, 60)}" is only sound, with no values to work out: use a clip that is drawn.`,
       "Give a clip that has a `component`.",
     );
-  const end = Math.max(projectLength(project), 1) - 1;
+  const end = lastFrame(project);
   if (clip.first > end)
     return none(
       `"${cut(name, 60)}" starts after the video's last frame (${end}): use a clip that starts before it.`,

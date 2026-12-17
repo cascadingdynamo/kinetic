@@ -8,13 +8,13 @@
  *   where it left too). Its name, colour label and group draw nothing.
  * - A track added or removed: its visual clips' frames; its name or lock draw nothing; anything
  *   else of a visual track (hidden): its clips' frames. The tracks' order: the frames where clips
- *   of two tracks that changed places overlap.
+ *   of two tracks that changed places overlap, as far as both are drawn.
  * - Settings (size, frame rate, length, background), the whole document: the project.
  * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back.
  * - Prefs and muted checks: nothing.
  *
  * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the
- * project's length.
+ * project's length; in a project left with none they are frame 0, all it can show.
  */
 import { projectLength } from "@kinetic/engine";
 import type { ProjectDoc } from "./operations/types.js";
@@ -25,6 +25,10 @@ export interface FrameRange {
   from: number;
   to: number;
 }
+
+/** The last frame of `project` that can be looked at: one of length 0 still shows frame 0, its
+    background. */
+export const lastFrame = (project: unknown): number => Math.max(projectLength(project), 1) - 1;
 
 export interface TouchedScope {
   /** Something every frame may show (settings, the whole document). */
@@ -102,7 +106,8 @@ function common(a: readonly FrameRange[], b: readonly FrameRange[]): FrameRange[
   }
 }
 
-/** The frames where clips of two visual tracks that changed places overlap. */
+/** The frames where drawn clips of two visual tracks that changed places overlap. One hidden or
+    turned off by the same change has its own touched value. */
 function reordered(
   before: ProjectDoc,
   after: ProjectDoc,
@@ -113,9 +118,10 @@ function reordered(
   );
   const tracks = (Array.isArray(after.tracks) ? after.tracks : []).flatMap((t) => {
     const was = isObj(t) ? placeOf.get(t.id) : undefined;
-    if (was === undefined || t.kind !== "visual" || !Array.isArray(t.clips)) return [];
+    if (was === undefined || t.kind !== "visual" || t.hidden === true) return [];
+    if (!Array.isArray(t.clips)) return [];
     const spans = t.clips.flatMap(
-      (c: unknown) => (isObj(c) && clips.get(c.id as string)?.span) || [],
+      (c: unknown) => (isObj(c) && c.enabled !== false && clips.get(c.id as string)?.span) || [],
     );
     return [{ was, spans: mergeRanges(spans) }];
   });
@@ -178,7 +184,8 @@ export function touchedScope(
       else trackFrames(id);
     } else if (!SILENT.has(head)) read = true;
   }
-  const length = projectLength(after);
-  const last = length > 0 ? length - 1 : Infinity;
-  return { project, read, ranges: mergeRanges(ranges, last) };
+  // only cut at frame 0, a removed clip that began later would leave no range: nothing to look at
+  const empty = projectLength(after) === 0 && ranges.length > 0;
+  const shown = empty ? [{ from: 0, to: 0 }] : mergeRanges(ranges, lastFrame(after));
+  return { project, read, ranges: shown };
 }

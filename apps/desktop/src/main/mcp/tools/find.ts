@@ -11,8 +11,8 @@ import {
 } from "@kinetic/engine";
 import {
   CURRENT_SCHEMA_VERSION,
+  countChanged,
   isRefusal,
-  isShiftMarker,
   migrate,
   type Project,
   type Refusal,
@@ -527,7 +527,7 @@ function restartNote({ changed, unshown }: Unseen): string[] {
     return [
       `${from} this one can't tell what you saw: nothing counts as seen until a find here shows it whole. Before you edit an item, find it with response_format detailed and the new read_id.`,
     ];
-  const n = changed.filter((t) => !isShiftMarker(t)).length;
+  const n = countChanged(changed);
   if (n === 0) return [];
   return [
     `${from} ${n === 1 ? "1 value" : `${n} values`} changed since then, perhaps by you: this one can't tell. Before you edit, call find with changed_by_others and the new read_id.`,

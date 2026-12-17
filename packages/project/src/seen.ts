@@ -14,7 +14,7 @@ import {
   visualClipSchema,
   visualTrackSchema,
 } from "./schema.js";
-import { isShiftMarker, type Touched, touchedValues } from "./touched.js";
+import { isKeyFrameLeaf, isShiftMarker, type Touched, touchedValues } from "./touched.js";
 
 /** Shown: everything an item, or the project itself, has of its own: all of it but what is listed
     apart (a track's clips; the project's tracks and assets). */
@@ -134,6 +134,27 @@ export function changedBetween(before: ProjectDoc, after: ProjectDoc): Touched[]
   return touchedValues(from, after, Number.POSITIVE_INFINITY).filter(
     (t) => "file" in t || t.path.at(-1) !== "#order" || ORDERED.has(t.path.at(-2) as string),
   );
+}
+
+/** How many changes `unseen` tells of: a clip that came, went or moved is one, though several
+    values name it (its place in a track, its start, its keys' frames, the whole clip). */
+export function countChanged(unseen: readonly Touched[]): number {
+  const values = unseen.filter((t): t is Value => {
+    if ("file" in t) return false;
+    const member = memberOf(t);
+    return member === undefined || member === "#order";
+  });
+  const clipsWith = (is: (t: Value) => boolean) => new Set(values.filter(is).map((t) => t.clip));
+  const isWhole = (t: Value) => t.path.length === 0 || isShiftMarker(t);
+  const whole = clipsWith(isWhole);
+  const inPart = clipsWith((t) => !isWhole(t));
+  const started = clipsWith((t) => t.path[0] === "from");
+  return values.filter((t) => {
+    if (t.clip === undefined || !whole.has(t.clip)) return true;
+    // what changed in it says more than the whole; its keys moved with its start
+    if (isWhole(t)) return !inPart.has(t.clip);
+    return !(started.has(t.clip) && isKeyFrameLeaf(t.path));
+  }).length;
 }
 
 /**

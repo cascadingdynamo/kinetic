@@ -164,6 +164,25 @@ describe("changeResult", () => {
     expect(order("a", "b", "s", "c", "d")).toEqual({ kind: "read" });
   });
 
+  it.each([
+    ["a hidden track", { hidden: true }, {}],
+    ["a clip that is off", {}, { enabled: false }],
+  ])("layer order: %s draws nothing, so it names no frames (#507)", (_, track, clip) => {
+    const layer = (id: string, more: object, own: object) => ({
+      id,
+      name: id,
+      kind: "visual",
+      ...more,
+      clips: [{ id: `${id}1`, component: "Rect", from: 0, duration: 50, props: {}, ...own }],
+    });
+    const tracks = [layer("a", {}, {}), layer("b", track, clip)];
+    const before = { ...exampleProject(), tracks };
+    const calls = [{ type: "reorderTracks", payload: { order: ["b", "a"] } }];
+    const r = applyBatch(before, calls, ctx());
+    if ("problem" in r) throw new Error(r.problem);
+    expect(changeResult(before, r.doc, calls, ctx()).verify).toEqual({ kind: "read" });
+  });
+
   it("an asset added: read the project back", () => {
     const r = resultOf([
       { type: "addAsset", payload: { asset: { type: "image", path: "images/b.png" } } },
