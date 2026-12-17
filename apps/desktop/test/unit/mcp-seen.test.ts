@@ -470,6 +470,12 @@ describe("an id or a cursor from an older session, in a call that is refused", (
     expect(seen.of("/q").doubted).toBe(true);
   });
 
+  it("hears the id a look compares with too", () => {
+    const seen = new SeenProjects();
+    seen.hear({ before: `rd_${"1".repeat(16)}_${"a".repeat(16)}` }, ["/p"]);
+    expect(seen.of("/p").doubted).toBe(true);
+  });
+
   it("the cursor's refusal says to give the read_id", async () => {
     expect(await a.ask({ cursor })).toMatchObject({ fix: expect.stringContaining("`read_id`") });
   });

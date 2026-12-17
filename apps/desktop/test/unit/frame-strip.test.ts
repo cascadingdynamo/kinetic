@@ -6,6 +6,7 @@ import {
   changesIn,
   clipsAt,
   coveredBy,
+  followed,
   layoutOf,
   MAX_CELLS,
   STRIP,
@@ -100,6 +101,55 @@ it("stripOf pairs each frame with its own cell", () => {
     { png: png(1), label: "L1", width: 100, height: 50 },
     { png: png(2), label: "L2", width: 100, height: 50 },
   ]);
+});
+
+describe("stripOf with more than a frame's own part", () => {
+  const png = new Uint8Array();
+
+  it("keeps before and after of each frame side by side, as large as each other", () => {
+    for (const shown of [
+      { width: 1080, height: 1920 },
+      { width: 1920, height: 1080 },
+    ])
+      for (let count = 2; count <= MAX_CELLS; count += 2) {
+        const { cells } = layoutOf(count, shown, 2);
+        for (let i = 0; i < count; i += 2) {
+          const [before, after] = cells.slice(i, i + 2);
+          const name = JSON.stringify({ shown, count, i });
+          expect(after?.y, name).toBe(before?.y);
+          expect(after?.x, name).toBeGreaterThan(before?.x ?? 0);
+          expect([after?.width, after?.height], name).toEqual([before?.width, before?.height]);
+        }
+      }
+  });
+
+  it("puts the whole frame in the corner of a cell that shows its own part", () => {
+    const crop = { x: 10, y: 20, width: 100, height: 50 };
+    const whole = { width: 200, height: 100 };
+    const own = { ...crop, x: 30 };
+    const { cells } = stripOf([{ png, label: "L", crop: own }], crop, { whole });
+    const [cell] = cells;
+    expect(cell).toMatchObject({ crop: own, width: 100, height: 50 });
+    // a quarter of the cell, in its lower right corner
+    expect(cell?.inset).toEqual({ x: 83, y: 73, width: 25, height: 13 });
+    expect(stripOf([{ png, label: "L" }], crop).cells[0]).not.toHaveProperty("inset");
+  });
+});
+
+it("followed moves a part of one size with the box, and keeps it in the frame", () => {
+  const frame = { width: 1000, height: 800 };
+  const box = (x: number, y: number, width = 200, height = 100) => ({ x, y, width, height });
+  // half as much again as the largest box, around the middle of each
+  expect(followed([box(400, 300), box(500, 300, 240, 200)], frame)).toEqual([
+    { x: 320, y: 200, width: 360, height: 300 },
+    { x: 440, y: 250, width: 360, height: 300 },
+  ]);
+  // at least a quarter of the frame, and never past its edge
+  expect(followed([box(-50, 790, 10, 10), box(995, 0, 10, 10)], frame)).toEqual([
+    { x: 0, y: 600, width: 250, height: 200 },
+    { x: 750, y: 0, width: 250, height: 200 },
+  ]);
+  expect(followed([box(-500, -500, 3000, 3000)], frame)).toEqual([{ x: 0, y: 0, ...frame }]);
 });
 
 describe("changesIn", () => {

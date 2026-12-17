@@ -4,11 +4,15 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Bounds, ClipError } from "@kinetic/engine";
-import type { Problem } from "@kinetic/project";
+import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Box } from "../../src/main/frame-strip.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { look } from "../../src/main/mcp/tools/look.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
+import { revisionOf } from "../../src/main/revision-of.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -30,6 +34,7 @@ const host = {
 };
 beforeEach(() => {
   project = realTempDir("kinetic-look-");
+  seen = new SeenProjects();
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
   host.renderFrame.mockReset().mockImplementation(frameOf);
   host.strip.mockClear();
@@ -57,12 +62,22 @@ function write(length: number, clips: Clip[], settings: object = {}) {
   writeFileSync(file, JSON.stringify(json));
 }
 
+let seen: SeenProjects;
+/** The id of a find that shows the whole project as it is now. */
+async function readId(of = seen): Promise<string> {
+  const bytes = readFileSync(join(project, "project.json"));
+  const read = await of.of(project).snapshot(undefined, async () => ({ bytes }));
+  if (isRefusal(read) || !read.chain) throw new Error("no project");
+  return (await of.of(project).found(read.chain, bytes, [[]]))[0] as string;
+}
+
 const call = (input: object = {}, signal = new AbortController().signal) =>
   runTool(look, input, {
     project: async () => project,
     // a picture shows no value as it is in project.json, so a look never counts as having seen one
-    reads: () => {
-      throw new Error("look opened the record of what was seen");
+    reads: (dir) => {
+      if (!("before" in input)) throw new Error("look opened the record of what was seen");
+      return seen.of(dir);
     },
     agent: "agent:test",
     signal,
@@ -418,4 +433,276 @@ it("says when the components' code changed", async () => {
   const file = join(project, "components", "Badge.ts");
   writeFileSync(file, readFileSync(file, "utf8").replace("0.5 + 0.5", "0.4 + 0.6"));
   expect(await codeOf()).not.toBe(before);
+});
+
+/** What each frame was drawn from: its number, and the project given. */
+const drawnFrom = () =>
+  host.renderFrame.mock.calls.map(([p, frame]) => {
+    const { json, componentCode } = p as LoadedProject;
+    return { frame, json: json as ProjectJson, componentCode };
+  });
+interface ProjectJson {
+  tracks: { clips: { id: string; enabled?: boolean; transform?: object }[] }[];
+}
+const onDisk = () => readFileSync(join(project, "project.json"));
+const labels = () => host.strip.mock.calls.at(-1)?.[1].cells.map((c) => c.label);
+interface Compared extends Told {
+  before: { clip_errors: object[]; clips: object[]; outside_safe_zone?: object[] };
+}
+async function answered(input: object): Promise<Compared> {
+  const answer = await call(input);
+  expect(answer.isError, textOf(answer)).toBeUndefined();
+  return JSON.parse(textOf(answer)) as Compared;
+}
+
+describe("before and after", () => {
+  const at = (x: number) => ({ id: "c1", name: "Badge A", transform: { x } });
+
+  it("draws the project as that read id saw it beside the one now, and says what isn't as it was", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    write(30, [at(2)]);
+    // an edit keeps the one before it too: it is the find's that counts
+    await readId();
+    const badge = join(project, "components", "Badge.ts");
+    writeFileSync(badge, readFileSync(badge, "utf8").replace("0.5 + 0.5", "0.4 + 0.6"));
+    const answer = await answered({ before, frames: [3, 7] });
+
+    const drawn = drawnFrom();
+    const x = (d: (typeof drawn)[number]) => d.json.tracks[0]?.clips[0]?.transform;
+    expect(drawn.map((d) => [d.frame, x(d)])).toEqual([
+      [3, { x: 1 }],
+      [7, { x: 1 }],
+      [3, { x: 2 }],
+      [7, { x: 2 }],
+    ]);
+    // the very same code on both sides, today's
+    expect(new Set(drawn.map((d) => d.componentCode)).size).toBe(1);
+    expect(drawn[0]?.componentCode).toContain("0.4 + 0.6");
+    expect(labels()).toEqual([
+      "Before 3  0:00.1",
+      "After 3  0:00.1",
+      "Before 7  0:00.2",
+      "After 7  0:00.2",
+    ]);
+    expect(answer.frames.map((f) => f.at_frame)).toEqual([3, 7]);
+    expect(answer.note).toContain("Component code and assets are today's on both sides");
+    expect(answer.note).toContain("by anyone");
+  });
+
+  it("builds the components once, so a save in between can't make the sides differ", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    const badge = join(project, "components", "Badge.ts");
+    const code = readFileSync(badge, "utf8");
+    host.renderFrame.mockImplementation((p, frame) => {
+      writeFileSync(badge, code.replace("0.5 + 0.5", `0.5 + 0.${frame}`));
+      return frameOf(p, frame);
+    });
+    await answered({ before, frames: [3, 7] });
+    expect(new Set(drawnFrom().map((d) => d.componentCode)).size).toBe(1);
+  });
+
+  it("gives what failed and where the clips are for each side", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    write(30, [at(2)]);
+    const box = { x: 1, y: 2, width: 3, height: 4 };
+    host.renderFrame.mockImplementation(async (p, frame) => {
+      const old = JSON.stringify((p as LoadedProject).json).includes('"x":1');
+      const error = { clipId: "c1", component: "Badge", kind: "draw-threw", message: "no", frame };
+      return {
+        ...(await frameOf(p, frame)),
+        clipErrors: old ? [error as ClipError] : [],
+        bounds: old ? {} : { c1: box },
+      };
+    });
+    const answer = await answered({ before, frames: [3] });
+    expect(answer.clip_errors).toEqual([]);
+    expect(answer.before.clip_errors).toMatchObject([{ code: "draw-threw", at_frame: 3 }]);
+    expect(answer.clips).toMatchObject([{ boxes: [{ at_frames: [3] }] }]);
+    expect(answer.before.clips).toMatchObject([{ boxes: [] }]);
+    expect(answer.note).not.toContain("Every clip could be drawn");
+  });
+
+  it("says so when nothing changed: two equal pictures are no proof of an edit", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    expect((await answered({ before, frames: [3] })).note).toContain("project.json is the same");
+  });
+
+  it("shows at most 8 frames, and only ones that both have", async () => {
+    write(90, [{ id: "c1" }]);
+    const before = await readId();
+    write(60, [{ id: "c1" }]);
+    const answer = await answered({ before });
+    expect(answer.frames).toHaveLength(8);
+    expect(answer.frames.at(-1)?.at_frame).toBe(59);
+    expect(answer.note).toMatch(/90 frames.*60 now/);
+    host.strip.mockClear();
+    expect(await refused({ before, frames: [70] })).toContain("look.badFrame");
+    const nine = Array.from({ length: 9 }, (_, i) => i);
+    expect(await refused({ before, frames: nine })).toContain("look.tooMany");
+  });
+
+  it('shows the cuts and keys of both for "changes"', async () => {
+    write(60, [{ id: "a", duration: 20 }]);
+    const before = await readId();
+    write(60, [{ id: "a", duration: 40 }]);
+    const answer = await answered({ before, at: "changes" });
+    expect(answer.frames.map((f) => f.at_frame)).toEqual([19, 20, 21, 39, 40, 41]);
+  });
+
+  it("leaves out a frame that only one side was drawn for", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    const stop = async () => {
+      throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: [] });
+    };
+    const ok = () => host.renderFrame.mockImplementationOnce(frameOf);
+    ok();
+    ok();
+    ok();
+    host.renderFrame.mockImplementationOnce(stop);
+    const answer = await answered({ before, frames: [3, 7] });
+    expect(answer.frames.map((f) => f.at_frame)).toEqual([3]);
+    expect(answer.not_drawn_frames).toEqual([7]);
+    expect(labels()).toEqual(["Before 3  0:00.1", "After 3  0:00.1"]);
+    // none has both: no picture
+    host.strip.mockClear();
+    ok();
+    host.renderFrame.mockImplementationOnce(stop);
+    expect(await refused({ before, frames: [3, 7] })).toContain("look.stalled");
+  });
+
+  it("refuses two that aren't alike: another size or speed", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    for (const settings of [{ width: 1920 }, { fps: 60 }]) {
+      write(30, [at(1)], { width: 1080, fps: 30, ...settings });
+      expect(await refused({ before })).toContain("look.notAlike");
+    }
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("refuses an id whose project is gone, changed or unknown, and draws nothing", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    const rev = revisionOf(onDisk());
+    const kept = join(project, ".kinetic", "revisions", `${rev}.json`);
+    write(30, [at(2)]);
+    // of another server: it may have seen a later one than the id names
+    const older = await readId(new SeenProjects());
+    for (const id of [older, `rd_${rev}_${"a".repeat(16)}`, "nonsense", ""])
+      expect(await refused({ before: id }), id).toContain("look.beforeGone");
+    writeFileSync(kept, onDisk());
+    expect(await refused({ before })).toContain("look.beforeGone");
+    rmSync(kept);
+    expect(await refused({ before })).toContain("look.beforeGone");
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+});
+
+describe("following a clip", () => {
+  const moving = (bounds: (frame: number) => Bounds | null) =>
+    host.renderFrame.mockImplementation(async (p, frame) => ({
+      ...(await frameOf(p, frame)),
+      bounds: { c1: bounds(frame) },
+    }));
+
+  it("keeps it in each cell, all of one size, with the whole frame in the corner", async () => {
+    write(30, [{ id: "c1", name: "Badge A" }, { id: "c2" }]);
+    moving((frame) => ({ x: frame * 30, y: 900, width: 200, height: 100 }));
+    const answer = await answered({ follow_clip: "c1", frames: [0, 10, 25] });
+    const cells = host.strip.mock.calls[0]?.[1].cells ?? [];
+    expect(cells).toHaveLength(3);
+    for (const [i, cell] of cells.entries()) {
+      const [crop, x] = [cell.crop as Box, (answer.frames[i]?.at_frame ?? 0) * 30];
+      expect(crop.x <= x && crop.x + crop.width >= x + 200, `${i}`).toBe(true);
+      expect(crop.y <= 900 && crop.y + crop.height >= 1000, `${i}`).toBe(true);
+      expect([crop.width, crop.height]).toEqual([300, 480]);
+      expect(cell.inset).toBeDefined();
+    }
+    expect(answer.note).toMatch(/follows "Badge A".*whole frame.*corner/);
+    expect(answer.note).toContain("`boxes`");
+  });
+
+  it("shows only frames it is on, and says which it left out", async () => {
+    write(90, [{ id: "c1", from: 30, duration: 20 }, { id: "c2" }]);
+    moving(() => ({ x: 0, y: 0, width: 20, height: 20 }));
+    const spread = await answered({ follow_clip: "c1" });
+    expect(spread.frames[0]?.at_frame).toBe(30);
+    expect(spread.frames.at(-1)?.at_frame).toBe(49);
+    const some = await answered({ follow_clip: "c1", frames: [29, 30] });
+    expect(some.frames.map((f) => f.at_frame)).toEqual([30]);
+    expect(some.note).toMatch(/isn't on screen.*29/);
+  });
+
+  it("refuses what it can't follow", async () => {
+    write(30, [{ id: "c1", duration: 10 }, { id: "off", enabled: false }, { id: "c2" }]);
+    moving((frame) => (frame === 5 ? null : { x: 0, y: 0, width: 20, height: 20 }));
+    const crop = { x: 0, y: 0, width: 10, height: 10 };
+    const before = await readId();
+    for (const [code, more] of [
+      ["look.cantFollow", { frames: [4, 5] }],
+      ["look.notThere", { frames: [10] }],
+      ["look.notThere", { follow_clip: "off" }],
+      ["look.notThere", { hide_clips: ["c1"] }],
+      ["look.noClip", { follow_clip: "nope" }],
+      ["look.oneCrop", { crop }],
+      ["look.oneCrop", { before }],
+    ] as const)
+      expect(await refused({ follow_clip: "c1", ...more }), JSON.stringify(more)).toContain(
+        `Refused (${code})`,
+      );
+  });
+});
+
+describe("showing and hiding clips", () => {
+  const shown = () =>
+    drawnFrom()[0]
+      ?.json.tracks.flatMap((t) => t.clips)
+      .filter((c) => c.enabled !== false)
+      .map((c) => c.id);
+  beforeEach(() => write(30, [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d", enabled: false }]));
+
+  it("draws only the chosen ones, or all but them, and leaves project.json as it is", async () => {
+    const bytes = onDisk();
+    const only = await answered({ only_clips: ["b", "a"], frames: [0] });
+    expect(shown()).toEqual(["a", "b"]);
+    expect(only.note).toMatch(/Only .*isn't the whole video/);
+    expect(only.clips).toHaveLength(2);
+    host.renderFrame.mockClear();
+    const rest = await answered({ hide_clips: ["b"], frames: [0] });
+    expect(shown()).toEqual(["a", "c"]);
+    expect(rest.note).toMatch(/Without .*isn't the whole video/);
+    expect(onDisk().equals(bytes)).toBe(true);
+  });
+
+  it("never shows what the project hides, and says so", async () => {
+    const answer = await answered({ only_clips: ["a", "d"], frames: [0] });
+    expect(shown()).toEqual(["a"]);
+    expect(answer.note).toMatch(/hidden in the project.*"d"/);
+  });
+
+  it("leaves the same clips out on both sides, and says which weren't there", async () => {
+    const before = await readId();
+    write(30, [{ id: "a" }, { id: "new" }, { id: "c" }]);
+    const answer = await answered({ before, only_clips: ["a", "new", "b"], frames: [0] });
+    const enabled = drawnFrom().map((d) =>
+      d.json.tracks.flatMap((t) => t.clips.filter((c) => c.enabled !== false).map((c) => c.id)),
+    );
+    expect(enabled).toEqual([
+      ["a", "b"],
+      ["a", "new"],
+    ]);
+    expect(answer.note).toMatch(/Not there before: "new"/);
+    expect(answer.note).toMatch(/Not there now: "b"/);
+  });
+
+  it("refuses clips that aren't there, and both lists at once", async () => {
+    expect(await refused({ only_clips: ["a", "nope"] })).toContain("look.noClip");
+    expect(await refused({ only_clips: ["a"], hide_clips: ["b"] })).toContain("look.oneList");
+    expect(await refused({ hide_clips: [] })).toContain("arguments.badValue");
+  });
 });

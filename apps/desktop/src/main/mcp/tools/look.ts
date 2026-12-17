@@ -3,7 +3,12 @@
  * exact frames, the clips that fail, where each clip is and which ones an app's buttons would cover.
  * `kinetic contact-sheet` gives the same.
  */
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  projectLength,
+} from "@kinetic/engine";
 import {
   BUILTIN_APPS,
   isRefusal,
@@ -18,6 +23,7 @@ import {
   changesIn,
   clipsAt,
   coveredBy,
+  followed,
   MAX_CELLS,
   READABLE,
   stripOf,
@@ -32,6 +38,7 @@ import { clipOf, failuresOf, LOAD, MAX_CALL_MS, problem, rangeOf } from "./check
 const frame = z.int().min(0);
 const pixels = z.int().min(0);
 const size = z.int().min(1);
+const clipIds = z.array(z.string()).min(1).optional();
 export const input = z.strictObject({
   project: z
     .string()
@@ -65,6 +72,20 @@ export const input = z.strictObject({
     })
     .optional()
     .describe("Show only this part of each frame, the same in all of them: larger, so clearer."),
+  before: z
+    .string()
+    .optional()
+    .describe(
+      `A read_id of find: show each frame as the project was then, beside how it is now. At most ${MAX_CELLS / 2} frames.`,
+    ),
+  follow_clip: z
+    .string()
+    .optional()
+    .describe(
+      "The id of a clip: crop around it, wherever it is on each frame. Not together with `crop` or `before`.",
+    ),
+  only_clips: clipIds.describe("The ids of clips: draw only these. The project isn't changed."),
+  hide_clips: clipIds.describe("The ids of clips: draw all but these. The project isn't changed."),
   safe_zone: z
     .enum(BUILTIN_APPS.map((a) => a.id) as [string, ...string[]])
     .optional()
@@ -73,13 +94,8 @@ export const input = z.strictObject({
 type Input = z.output<typeof input>;
 
 const clip = z.strictObject({ id: z.string(), name: z.string() });
-const output = z.strictObject({
-  frames: z.array(z.strictObject({ at_frame: z.int(), seconds: z.number() })),
-  note: z.string(),
-  next_from_frame: z.int().optional(),
-  not_drawn_frames: z.array(z.int()).optional(),
-  frozen_clips: z.array(clip).optional(),
-  component_code: z.string(),
+/** What is wrong and where the clips are, as it is told of one state of the project. */
+const side = {
   clip_errors: z.array(problem),
   outside_safe_zone: z
     .array(z.strictObject({ clip, at_frames: z.array(z.int()), covered_by: z.array(z.string()) }))
@@ -98,6 +114,16 @@ const output = z.strictObject({
       ),
     }),
   ),
+};
+const output = z.strictObject({
+  frames: z.array(z.strictObject({ at_frame: z.int(), seconds: z.number() })),
+  note: z.string(),
+  next_from_frame: z.int().optional(),
+  not_drawn_frames: z.array(z.int()).optional(),
+  frozen_clips: z.array(clip).optional(),
+  component_code: z.string(),
+  ...side,
+  before: z.strictObject(side).optional(),
   left_out: z.int().optional(),
 });
 type Told = z.output<typeof output>;
@@ -125,8 +151,30 @@ const cantDraw = (problems: readonly Problem[]): Refused => {
   };
 };
 
-/** The frames to show; `next`: where to go on when there are more than fit. */
-function framesOf(given: Input, project: Project): { frames: number[]; next?: number } | Refused {
+/** The frames a clip plays on in `project`, or null when it doesn't show there. */
+function playsOn(project: Project, id: string): { first: number; last: number } | null {
+  for (const track of project.tracks) {
+    if (track.kind !== "visual" || track.hidden) continue;
+    const found = track.clips.find((c) => c.id === id && c.enabled !== false);
+    if (found)
+      return {
+        first: found.from,
+        last: Math.min(found.from + found.duration, projectLength(project)) - 1,
+      };
+  }
+  return null;
+}
+
+/** The frames to show, of one project or of two that are compared; `next`: where to go on when there
+    are more than fit. Left out, the range is what `plays`. */
+function framesOf(
+  given: Input,
+  projects: readonly Project[],
+  plays?: { first: number; last: number },
+): { frames: number[]; next?: number } | Refused {
+  // a frame that only one of them has can't be compared
+  const project = projects.reduce((a, b) => (projectLength(b) < projectLength(a) ? b : a));
+  const max = MAX_CELLS / projects.length;
   const { frames, from_frame, to_frame, every_frames, at } = given;
   const ranged = [from_frame, to_frame, every_frames, at].some((v) => v !== undefined);
   if ((frames && ranged) || (at && every_frames !== undefined))
@@ -140,14 +188,28 @@ function framesOf(given: Input, project: Project): { frames: number[]; next?: nu
   const whole = rangeOf({ from_frame: 0 }, project) as { last: number };
   if (frames) {
     const beyond = frames.find((f) => f > whole.last);
-    if (beyond === undefined) return { frames: [...new Set(frames)] };
+    const each = [...new Set(frames)];
+    if (each.length > max)
+      return {
+        code: "look.tooMany",
+        message: `With \`before\` a picture has room for at most ${max} frames, and these are ${each.length}.`,
+        field: "frames",
+        fix: `Give at most ${max} frames, and look again for the others.`,
+      };
+    if (beyond === undefined) return { frames: each };
     return {
       code: "look.badFrame",
       message: `There is no frame ${beyond}: give frames from 0 to ${whole.last}.`,
       field: "frames",
     };
   }
-  const range = rangeOf({ from_frame: from_frame ?? 0, to_frame }, project);
+  const range = rangeOf(
+    {
+      from_frame: from_frame ?? plays?.first ?? 0,
+      to_frame: to_frame ?? plays?.last,
+    },
+    project,
+  );
   if (range === null || "code" in range)
     return {
       ...(range as Refusal),
@@ -157,7 +219,9 @@ function framesOf(given: Input, project: Project): { frames: number[]; next?: nu
   const { first, last } = range;
 
   if (at) {
-    const changes = changesIn(project, first, last);
+    const changes = [...new Set(projects.flatMap((p) => changesIn(p, first, last)))].sort(
+      (a, b) => a - b,
+    );
     if (changes.length === 0)
       return {
         code: "look.noChanges",
@@ -168,21 +232,21 @@ function framesOf(given: Input, project: Project): { frames: number[]; next?: nu
     let shown = new Set<number>();
     for (const c of changes) {
       const more = new Set([...shown, c - 1, c, Math.min(c + 1, whole.last)]);
-      if (more.size > MAX_CELLS) return { frames: [...shown], next: c };
+      if (more.size > max) return { frames: [...shown], next: c };
       shown = more;
     }
     return { frames: [...shown] };
   }
   const count = last - first + 1;
   if (every_frames === undefined) {
-    const cells = Math.min(count, MAX_CELLS);
+    const cells = Math.min(count, max);
     const step = cells > 1 ? (count - 1) / (cells - 1) : 0;
     return { frames: Array.from({ length: cells }, (_, i) => first + Math.round(i * step)) };
   }
   const all = Math.ceil(count / every_frames);
   return {
-    frames: Array.from({ length: Math.min(all, MAX_CELLS) }, (_, i) => first + i * every_frames),
-    ...(all > MAX_CELLS ? { next: first + MAX_CELLS * every_frames } : {}),
+    frames: Array.from({ length: Math.min(all, max) }, (_, i) => first + i * every_frames),
+    ...(all > max ? { next: first + max * every_frames } : {}),
   };
 }
 
@@ -207,73 +271,144 @@ const frozenText = (clips: readonly { id: string; name: string }[]) =>
           ", ",
         )}${clips.length > 3 ? ` and ${clips.length - 3} more` : ""}. Correct them first. `;
 
-/** Draws the frames one by one, as `render-frame` does, then puts them into one picture. */
-export async function lookAt(
-  loaded: LoadedProject,
-  given: Input,
-  { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
-): Promise<Seen | Refused> {
-  const { project, problems } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-  if (!project) return cantDraw([...loaded.problems, ...problems]);
-  const { width, height, fps } = project.settings;
-  const crop: Box = given.crop ?? { x: 0, y: 0, width, height };
-  if (crop.x + crop.width > width || crop.y + crop.height > height)
-    return {
-      code: "look.badCrop",
-      message: `The crop must lie inside the frame, which is ${width} by ${height} pixels.`,
-      field: "crop",
-    };
-  const covered =
-    given.safe_zone === undefined ? null : coveredBy(given.safe_zone, project.settings);
-  if (given.safe_zone !== undefined && !covered)
-    return {
-      code: "look.zoneNotForSize",
-      message: `The safe zones are made for 9:16 video only, and this one is ${width} by ${height} pixels.`,
-      field: "safe_zone",
-      fix: "Leave out `safe_zone`.",
-    };
-  const planned = framesOf(given, project);
-  if (isRefusal(planned)) return planned;
+type Frame = { frame: number } & Awaited<
+  ReturnType<Awaited<ReturnType<ToolContext["renderer"]>>["renderFrame"]>
+>;
 
-  const named = clipOf(project);
-  let frozen: Told["frozen_clips"] = [];
-  const host = await renderer();
-  const late = new AbortController();
-  const timer = setTimeout(() => late.abort(), MAX_CALL_MS);
-  const stop = AbortSignal.any([signal, late.signal]);
-  const drawn: ({ frame: number } & Awaited<ReturnType<typeof host.renderFrame>>)[] = [];
-  try {
-    for (const frame of planned.frames) {
-      signal.throwIfAborted();
-      drawn.push({ frame, ...(await host.renderFrame(loaded, frame, stop, LOAD)) });
-    }
-  } catch (e) {
-    signal.throwIfAborted();
-    // by name: this file may not import the render window's
-    const { name, problems, stopped } = e as Error & { problems?: Problem[]; stopped?: string[] };
-    if (name === "RenderBlockedError" && problems) return cantDraw(problems);
-    if (name !== "AbortError") throw e;
-    frozen = (stopped ?? []).map(named);
-    if (drawn.length === 0)
+/** One state of the project: `whole` as it is, `project` without the clips that were left out. */
+interface Side {
+  loaded: LoadedProject;
+  whole: Project;
+  project: Project;
+}
+
+/** `loaded` with only the clips that were asked for, in memory alone. Never one the project hides. */
+function sideOf(loaded: LoadedProject, { only_clips, hide_clips }: Input): Side | Problem[] {
+  const check = (json: unknown) => validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  const { project: whole, problems } = check(loaded.json);
+  if (!whole) return [...loaded.problems, ...problems];
+  if (!only_clips && !hide_clips) return { loaded, whole, project: whole };
+  const out = (id: string) =>
+    only_clips ? !only_clips.includes(id) : hide_clips?.includes(id) === true;
+  const doc = loaded.json as { tracks: { clips: { id: string }[] }[] };
+  const json = {
+    ...doc,
+    tracks: doc.tracks.map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => (out(c.id) ? { ...c, enabled: false } : c)),
+    })),
+  };
+  return { loaded: { ...loaded, json }, whole, project: check(json).project ?? whole };
+}
+
+const has = (project: Project, id: string) =>
+  project.tracks.some((t) => t.kind === "visual" && t.clips.some((c) => c.id === id));
+
+/** The options that choose clips or a part of the frame, when they don't go together. */
+function badChoice(given: Input, sides: readonly Side[]): Refused | null {
+  const { only_clips, hide_clips, follow_clip, crop, before } = given;
+  if (only_clips && hide_clips)
+    return {
+      code: "look.oneList",
+      message: "Give `only_clips` or `hide_clips`, not both.",
+      field: "hide_clips",
+      fix: "Leave out one of them.",
+    };
+  if (follow_clip !== undefined && (crop || before !== undefined))
+    return {
+      code: "look.oneCrop",
+      message: crop
+        ? "`crop` shows one part of every frame and `follow_clip` another on each: give only one."
+        : "A view that follows a clip hides where an edit moved it: use `before` without it.",
+      field: "follow_clip",
+      fix: "Leave out `follow_clip`. `crop` can show a part of the frame.",
+    };
+  for (const [field, ids] of Object.entries({
+    only_clips,
+    hide_clips,
+    follow_clip: follow_clip === undefined ? [] : [follow_clip],
+  })) {
+    const missing = ids?.find((id) => !sides.some((s) => has(s.whole, id)));
+    if (missing !== undefined)
       return {
-        code: "look.stalled",
-        message:
-          `No picture: frame ${planned.frames[0]} wasn't ready after ${MAX_CALL_MS / 1000} seconds. ${frozenText(frozen)}`.trim(),
-        fix: "Correct what is slow to draw, or look at other frames. Clips that froze are left out until project.json or their code changes.",
+        code: "look.noClip",
+        message: `There is no clip "${cut(missing, 60)}" here: give the id of one that shows something.`,
+        field,
+        fix: "Give the id of a clip as find lists it, not its name.",
       };
-  } finally {
-    clearTimeout(timer);
   }
-  signal.throwIfAborted();
-  const label = (f: number) => `Frame ${f}  ${clock(f, fps)}`;
-  const strip = stripOf(
-    drawn.map((d) => ({ png: d.png, label: label(d.frame) })),
-    crop,
-  );
-  const { scale, ...picture } = strip;
-  const png = await host.strip(loaded, picture, signal);
+  return null;
+}
 
-  const clipErrors = drawn.flatMap((d) => d.clipErrors);
+/** Why `before` can't be set beside `now`: a difference in the pictures must come from the edit. */
+function notAlike(before: Project, now: Project): Refused | null {
+  const of = ({ settings: s }: Project) => `${s.width} by ${s.height} pixels at ${s.fps} fps`;
+  if (of(before) === of(now)) return null;
+  return {
+    code: "look.notAlike",
+    message: `The video was ${of(before)} then and is ${of(now)} now, so its frames can't be compared: only alike ones can.`,
+    field: "before",
+    fix: "Look without `before`.",
+  };
+}
+
+const list = (names: readonly { id: string; name: string }[]) =>
+  `${names
+    .slice(0, 5)
+    .map((c) => `"${c.name}"`)
+    .join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
+
+/** Says which clips were left out, so that the picture isn't taken for the video. */
+function choiceText({ only_clips, hide_clips }: Input, now: Side, before?: Side): string {
+  const chosen = only_clips ?? hide_clips;
+  if (!chosen) return "";
+  const gone = (side: Side | undefined) =>
+    side
+      ? chosen
+          .filter((id) => !has(side.whole, id))
+          .map((id) => clipOf((side === now ? before : now)?.whole ?? null)(id))
+      : [];
+  const [notNow, notBefore] = [gone(now), gone(before)];
+  const hidden = only_clips
+    ? only_clips
+        .filter((id) => has(now.whole, id) && !playsOn(now.whole, id))
+        .map(clipOf(now.whole))
+    : [];
+  return [
+    only_clips
+      ? "Only the clips in `only_clips` are drawn: this isn't the whole video."
+      : "Without the clips in `hide_clips`: this isn't the whole video.",
+    hidden.length > 0 ? `Also hidden in the project, so not drawn: ${list(hidden)}.` : "",
+    notBefore.length > 0 ? `Not there before: ${list(notBefore)}.` : "",
+    notNow.length > 0 ? `Not there now: ${list(notNow)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Says what the two sides are, and what isn't as it was. */
+function beforeText(before: Side, now: Side): string {
+  const [then, today] = [projectLength(before.whole), projectLength(now.whole)];
+  return [
+    "Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides: a change in those doesn't show here.",
+    before.loaded.bytes && now.loaded.bytes?.equals(before.loaded.bytes)
+      ? "project.json is the same on both sides: nothing in it changed since."
+      : "",
+    then === today
+      ? ""
+      : `The video had ${then} frames then and has ${today} now: only frames that both have can be shown.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Where each clip is, and which ones the app would cover. */
+function placesOf(
+  { project }: Side,
+  drawn: readonly Frame[],
+  covered: ReturnType<typeof coveredBy>,
+): Pick<Told, "clips" | "outside_safe_zone"> {
+  const named = clipOf(project);
   const clips = new Map<string, Told["clips"][number]["boxes"]>();
   const outside = new Map<string, { at_frames: number[]; covered_by: string[] }>();
   for (const d of drawn)
@@ -293,9 +428,170 @@ export async function lookAt(
       before.covered_by = [...new Set([...before.covered_by, ...by])];
       outside.set(id, before);
     }
+  return {
+    ...(covered
+      ? { outside_safe_zone: [...outside].map(([id, o]) => ({ clip: named(id), ...o })) }
+      : {}),
+    clips: [...clips].map(([id, boxes]) => ({ clip: named(id), boxes })),
+  };
+}
 
-  const left = planned.frames.slice(drawn.length);
-  const errors = failuresOf(clipErrors, named);
+/** Draws the frames one by one, as `render-frame` does, then puts them into one picture. `earlier`:
+    the project of `before`, whose frames go beside them. */
+export async function lookAt(
+  loaded: LoadedProject,
+  given: Input,
+  { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
+  earlier?: LoadedProject,
+): Promise<Seen | Refused> {
+  const now = sideOf(loaded, given);
+  if (Array.isArray(now)) return cantDraw(now);
+  const before = earlier && sideOf(earlier, given);
+  if (Array.isArray(before))
+    return {
+      ...cantDraw(before),
+      message:
+        "The project had errors then and can't be drawn as it was: use the read_id of another find.",
+      field: "before",
+      fix: "Look without `before`.",
+    };
+  const sides = before ? [before, now] : [now];
+  const { project } = now;
+  const { width, height, fps } = project.settings;
+  const crop: Box = given.crop ?? { x: 0, y: 0, width, height };
+  if (crop.x + crop.width > width || crop.y + crop.height > height)
+    return {
+      code: "look.badCrop",
+      message: `The crop must lie inside the frame, which is ${width} by ${height} pixels.`,
+      field: "crop",
+    };
+  const wrong = badChoice(given, sides) ?? (before ? notAlike(before.whole, now.whole) : null);
+  if (wrong) return wrong;
+  const covered =
+    given.safe_zone === undefined ? null : coveredBy(given.safe_zone, project.settings);
+  if (given.safe_zone !== undefined && !covered)
+    return {
+      code: "look.zoneNotForSize",
+      message: `The safe zones are made for 9:16 video only, and this one is ${width} by ${height} pixels.`,
+      field: "safe_zone",
+      fix: "Leave out `safe_zone`.",
+    };
+  const { follow_clip } = given;
+  const plays = follow_clip === undefined ? undefined : playsOn(project, follow_clip);
+  const planned =
+    plays === null
+      ? { frames: [] }
+      : framesOf(
+          given,
+          sides.map((s) => s.project),
+          plays,
+        );
+  if (isRefusal(planned)) return planned;
+  const off = planned.frames.filter((f) => plays && (f < plays.first || f > plays.last));
+  const frames = planned.frames.filter((f) => !off.includes(f));
+
+  const named = (id: string) => clipOf(has(now.whole, id) ? now.whole : (before ?? now).whole)(id);
+  if (follow_clip !== undefined && frames.length === 0)
+    return {
+      code: "look.notThere",
+      message: plays
+        ? `"${named(follow_clip).name}" isn't on screen on these frames: give frames from ${plays.first} to ${plays.last}.`
+        : `"${named(follow_clip).name}" is hidden, so it can't be followed: use a clip that shows.`,
+      field: "follow_clip",
+      fix: plays
+        ? "Leave out the frames to see those it is on, or leave out `follow_clip`."
+        : "Follow another clip, or leave out `follow_clip`.",
+    };
+  let frozen: Told["frozen_clips"] = [];
+  const host = await renderer();
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), MAX_CALL_MS);
+  const stop = AbortSignal.any([signal, late.signal]);
+  // one side after the other: the render window forgets which clips froze when the project changes
+  const drawnOf = new Map<Side, Frame[]>(sides.map((side) => [side, []]));
+  const ready = () => Math.min(...[...drawnOf.values()].map((d) => d.length));
+  try {
+    for (const [side, done] of drawnOf)
+      for (const frame of frames) {
+        signal.throwIfAborted();
+        done.push({ frame, ...(await host.renderFrame(side.loaded, frame, stop, LOAD)) });
+      }
+  } catch (e) {
+    signal.throwIfAborted();
+    // by name: this file may not import the render window's
+    const { name, problems, stopped } = e as Error & { problems?: Problem[]; stopped?: string[] };
+    if (name === "RenderBlockedError" && problems) return cantDraw(problems);
+    if (name !== "AbortError") throw e;
+    frozen = (stopped ?? []).map(named);
+    if (ready() === 0)
+      return {
+        code: "look.stalled",
+        message:
+          `No picture: frame ${frames[0]} wasn't ready after ${MAX_CALL_MS / 1000} seconds. ${frozenText(frozen)}`.trim(),
+        fix: "Correct what is slow to draw, or look at other frames. Clips that froze are left out until project.json or their code changes.",
+      };
+  } finally {
+    clearTimeout(timer);
+  }
+  signal.throwIfAborted();
+  // only what every side has
+  const left = frames.slice(ready());
+  for (const done of drawnOf.values()) done.length = frames.length - left.length;
+  const drawn = drawnOf.get(now) as Frame[];
+  const drawnBefore = (before && drawnOf.get(before)) ?? [];
+
+  let parts: Box[] | undefined;
+  if (follow_clip !== undefined) {
+    const boxes = drawn.map(
+      (d) => clipsAt(project, d.frame, d.bounds).find((c) => c.id === follow_clip)?.box ?? null,
+    );
+    const lost = drawn[boxes.indexOf(null)];
+    if (lost)
+      return {
+        code: "look.cantFollow",
+        message: `Kinetic doesn't know where "${named(follow_clip).name}" is on frame ${lost.frame}: its component has no bounds, or it failed. Use \`crop\` instead.`,
+        field: "follow_clip",
+        fix: "Look without `follow_clip`: `clip_errors` says whether it failed. `crop` shows a part you choose.",
+      };
+    parts = followed(boxes as Box[], { width, height });
+  }
+  const shown = parts?.[0] ?? crop;
+  const label = (what: string, f: number) => `${what} ${f}  ${clock(f, fps)}`;
+  const strip = stripOf(
+    drawn.flatMap((d, i) => {
+      const was = drawnBefore[i];
+      const part = parts?.[i];
+      return [
+        ...(was ? [{ png: was.png, label: label("Before", d.frame) }] : []),
+        {
+          png: d.png,
+          label: label(was ? "After" : "Frame", d.frame),
+          ...(part ? { crop: part } : {}),
+        },
+      ];
+    }),
+    shown,
+    { together: sides.length, ...(parts ? { whole: { width, height } } : {}) },
+  );
+  const { scale, ...picture } = strip;
+  const png = await host.strip(now.loaded, picture, signal);
+
+  const clipErrors = drawn.flatMap((d) => d.clipErrors);
+  const found = (side: Side, done: readonly Frame[]) => ({
+    clip_errors: failuresOf(
+      done.flatMap((d) => d.clipErrors),
+      named,
+    ),
+    ...placesOf(side, done, covered),
+  });
+  const after = found(now, drawn);
+  const was = before && found(before, drawnBefore);
+  const failed = after.clip_errors.length + (was?.clip_errors.length ?? 0) > 0;
+  const none = () => ({
+    clip_errors: [],
+    ...(covered ? { outside_safe_zone: [] } : {}),
+    clips: [],
+  });
   const told: Told = {
     frames: drawn.map((d) => ({
       at_frame: d.frame,
@@ -303,10 +599,16 @@ export async function lookAt(
     })),
     note: [
       `${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
+      before ? beforeText(before, now) : "",
+      choiceText(given, now, before),
+      follow_clip === undefined
+        ? ""
+        : `The view follows "${named(follow_clip).name}", with the whole frame in the lower right corner of each cell. It hides how the clip moves: \`boxes\` say where it is.`,
+      off.length > 0 ? `It isn't on screen, so not shown, on: ${off.join(", ")}.` : "",
       scale < 1
         ? `Text with a font size under about ${Math.ceil(READABLE / scale)} in the video is too small to read here: show fewer frames, or crop.`
         : "",
-      errors.length > 0
+      failed
         ? "A clip that fails to draw is a red placeholder: see `clip_errors`."
         : frozen.length > 0
           ? ""
@@ -325,32 +627,41 @@ export async function lookAt(
     ...(left.length > 0 ? { not_drawn_frames: left } : {}),
     ...(frozen.length > 0 ? { frozen_clips: frozen } : {}),
     component_code: revisionOf(Buffer.from(loaded.componentCode ?? "")).slice(0, 8),
-    clip_errors: [],
-    ...(covered ? { outside_safe_zone: [] } : {}),
-    clips: [],
+    ...none(),
+    ...(was ? { before: none() } : {}),
   };
   // what is wrong first: that is what must not be left out
   let room = MAX_ANSWER.concise - JSON.stringify({ ...told, left_out: 100_000 }).length;
   let leftOut = 0;
-  const fill = <T>(list: T[], items: Iterable<T>) => {
-    for (const item of items) {
+  const fill = <T>(list: T[] | undefined, items: readonly T[] | undefined) => {
+    for (const item of items ?? []) {
       room -= JSON.stringify(item).length + 1;
       if (room < 0) leftOut++;
-      else list.push(item);
+      else list?.push(item);
     }
   };
-  fill(told.clip_errors, errors);
-  if (told.outside_safe_zone)
-    fill(
-      told.outside_safe_zone,
-      [...outside].map(([id, o]) => ({ clip: named(id), ...o })),
-    );
-  fill(
-    told.clips,
-    [...clips].map(([id, boxes]) => ({ clip: named(id), boxes })),
-  );
+  fill(told.clip_errors, after.clip_errors);
+  fill(told.before?.clip_errors, was?.clip_errors);
+  fill(told.outside_safe_zone, after.outside_safe_zone);
+  fill(told.before?.outside_safe_zone, was?.outside_safe_zone);
+  fill(told.clips, after.clips);
+  fill(told.before?.clips, was?.clips);
   if (leftOut > 0) told.left_out = leftOut;
   return { png, told, problems: drawn.at(-1)?.problems ?? [], clipErrors };
+}
+
+/** The project in `dir` as the read id `before` saw it, with the component code of `now`: built once,
+    so that both sides draw with the very same. */
+async function earlierOf(
+  dir: string,
+  before: string,
+  now: LoadedProject,
+  context: Pick<ToolContext, "reads">,
+): Promise<LoadedProject | Refused> {
+  const bytes = await context.reads(dir).seenBy(before);
+  if (isRefusal(bytes)) return bytes as Refused;
+  const bundle = async () => ({ code: now.componentCode, problems: [] });
+  return loadProjectFolder(dir, { bytes, bundle });
 }
 
 export const look = defineTool({
@@ -366,6 +677,9 @@ export const look = defineTool({
     '- Motion: a short range, each frame: {"from_frame":40,"to_frame":52,"every_frames":1}.',
     '- Cuts and keys: {"at":"changes"}, with a range for part of the video. It shows the frame before each, its own and the one after.',
     '- Details: fewer frames, or `crop`. One frame alone is the largest: {"frames":[48]}. `note` says which text is too small to read at this size.',
+    '- After an edit: `before` with the read_id you had, like {"frames":[12,48],"before":"rd_..."}. Each frame is there twice, Before beside After. Only project.json is as it was: code and assets are today\'s on both sides.',
+    "- A clip that moves: `follow_clip`. Each cell shows the part around it, with the whole frame in a corner.",
+    "- One clip by itself, or what is behind it: `only_clips`, `hide_clips`. Nothing in the project changes.",
     "",
     "How to read the text with it:",
     "- `frames` are exactly the frames in the picture, in its order: left to right, then down. `next_from_frame` is where to go on when there are more.",
@@ -373,6 +687,7 @@ export const look = defineTool({
     "- `clip_errors` has each clip that failed, once per fault, with the first frame shown on which it did. It is a red placeholder there.",
     "- `clips` has what is on screen, from back to front. `boxes` say where its content is, in pixels of the frame, and at which of the frames; a shadow or blur reaches further. Without boxes, its component doesn't say.",
     "- `outside_safe_zone` comes with `safe_zone`: clips that the app would cover, and with what. It is advice, not a fault. A clip that fills the frame isn't listed.",
+    "- `before` has the same for the Before side: its own `clip_errors`, `outside_safe_zone` and `clips`.",
     "- It gives no `read_id`: a picture doesn't show the project's values. Before an edit, call find.",
     "- `component_code` changes when the components' code does.",
     "- `left_out` says how many entries didn't fit: show fewer frames.",
@@ -387,7 +702,11 @@ export const look = defineTool({
   async run(given, context) {
     const dir = await context.project(given.project);
     if (typeof dir !== "string") return dir;
-    const seen = await lookAt(await loadProjectFolder(dir), given, context);
+    const now = await loadProjectFolder(dir);
+    const earlier =
+      given.before === undefined ? undefined : await earlierOf(dir, given.before, now, context);
+    if (isRefusal(earlier)) return earlier;
+    const seen = await lookAt(now, given, context, earlier);
     if (isRefusal(seen)) return seen;
     context.show(seen.png);
     return seen.told;

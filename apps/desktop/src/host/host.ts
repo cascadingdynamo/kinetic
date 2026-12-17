@@ -315,12 +315,18 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
     ctx.fillText(cell.label, 0, 0);
     ctx.restore();
     const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
-    const { x, y } = crop;
+    const { x, y } = cell.crop ?? crop;
     ctx.drawImage(
       frame,
       ...([x, y, crop.width, crop.height] as const),
       ...([cell.x, cell.y, cell.width, cell.height] as const),
     );
+    if (cell.inset) {
+      const { x, y, width, height } = cell.inset;
+      // a line around it: its content goes on into the cell's otherwise
+      ctx.fillRect(x - 2, y - 2, width + 2, height + 2);
+      ctx.drawImage(frame, x, y, width, height);
+    }
     frame.close();
   }
   const blob = await canvas.convertToBlob({ type: "image/png" });

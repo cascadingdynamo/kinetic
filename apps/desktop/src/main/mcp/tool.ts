@@ -88,6 +88,9 @@ export interface Reads {
   ): Promise<
     { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
   >;
+  /** project.json as `readId` last showed it, only for an id this server gave and while those bytes
+      are kept. It opens nothing: showing it counts as no read. */
+  seenBy(readId: string): Promise<Buffer | (Refusal & { fix: string })>;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;

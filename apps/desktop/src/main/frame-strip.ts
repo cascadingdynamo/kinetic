@@ -46,10 +46,17 @@ export interface Box {
   height: number;
 }
 
-/** Where `count` cells showing `shown` (a frame, or the part of it) go. Never larger than life. */
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** Where `count` cells showing `shown` (a frame, or the part of it) go. Never larger than life.
+    Each `together` cells that follow each other stay in one row. */
 export function layoutOf(
   count: number,
-  shown: { width: number; height: number },
+  shown: Size,
+  together = 1,
 ): { width: number; height: number; scale: number; cells: Box[] } {
   const { edge, patches } = STRIP;
   const at = (columns: number, scale: number) => {
@@ -72,8 +79,8 @@ export function layoutOf(
     Math.max(p.width, p.height) <= edge &&
     Math.ceil(p.width / PATCH) * Math.ceil(p.height / PATCH) <= patches;
   // the widest first: of two with cells as large, the one with fewer rows
-  const all = Array.from({ length: count }, (_, i) => {
-    const n = count - i;
+  const all = Array.from({ length: count / together }, (_, i) => {
+    const n = count - i * together;
     let placed = at(n, 1);
     while (!fits(placed) && placed.scale > 0.001) placed = at(n, placed.scale * 0.99);
     return placed;
@@ -81,13 +88,53 @@ export function layoutOf(
   return all.reduce((best, p) => (p.scale > best.scale ? p : best));
 }
 
-/** The picture of `frames`, for `RenderHost.strip`. */
+/** The picture of `frames`, for `RenderHost.strip`. `whole`, the frame's size: each cell also shows
+    the whole frame, in its lower right corner. `together`: as in `layoutOf`. */
 export function stripOf(
-  frames: readonly { png: Uint8Array; label: string }[],
+  frames: readonly { png: Uint8Array; label: string; crop?: Box }[],
   crop: Box,
+  { whole, together }: { whole?: Size; together?: number } = {},
 ): StripPicture & { scale: number } {
-  const { cells, ...size } = layoutOf(frames.length, crop);
-  return { ...size, crop, cells: frames.map((f, i) => ({ ...f, ...(cells[i] as Box) })) };
+  const { cells, ...size } = layoutOf(frames.length, crop, together);
+  const insetOf = (cell: Box, { width, height }: Size): Box => {
+    const scale = Math.min(cell.width / width, cell.height / height) / 4;
+    const [w, h] = [
+      Math.max(1, Math.round(width * scale)),
+      Math.max(1, Math.round(height * scale)),
+    ];
+    return { x: cell.x + cell.width - w, y: cell.y + cell.height - h, width: w, height: h };
+  };
+  return {
+    ...size,
+    crop,
+    cells: frames.map((f, i) => {
+      const cell = cells[i] as Box;
+      return { ...f, ...cell, ...(whole ? { inset: insetOf(cell, whole) } : {}) };
+    }),
+  };
+}
+
+/** The part of the frame to show for each of `boxes`, where a clip's content is: all of one size,
+    with room around the largest, and as far into the frame as it goes. */
+export function followed(boxes: readonly Box[], frame: Size): Box[] {
+  const along = (full: number, sizes: number[]) =>
+    Math.min(full, Math.ceil(Math.max(full / 4, 1.5 * Math.max(...sizes))));
+  const width = along(
+    frame.width,
+    boxes.map((b) => b.width),
+  );
+  const height = along(
+    frame.height,
+    boxes.map((b) => b.height),
+  );
+  const inside = (middle: number, size: number, full: number) =>
+    Math.min(Math.max(0, Math.round(middle - size / 2)), full - size);
+  return boxes.map((b) => ({
+    x: inside(b.x + b.width / 2, width, frame.width),
+    y: inside(b.y + b.height / 2, height, frame.height),
+    width,
+    height,
+  }));
 }
 
 /** Every frame from `first` to `last` at which a clip starts or has just ended, or a value has a key.

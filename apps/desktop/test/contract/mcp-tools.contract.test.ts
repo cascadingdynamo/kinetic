@@ -3,7 +3,7 @@
  * budget (guard 3), and each of its refusals has a code, a cause and what to do (guard 5). Both run
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
@@ -38,6 +38,14 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
     "look.cantDraw": { project: "broken" },
     "look.stalled": { project: "stalls" },
+    "look.beforeGone": { before: "rd_nope" },
+    "look.tooMany": { before: "<before>", frames: [0, 1, 2, 3, 4, 5, 6, 7, 8] },
+    "look.notAlike": { project: "resized", before: "<resized>" },
+    "look.oneList": { only_clips: ["titles-1"], hide_clips: ["titles-1"] },
+    "look.oneCrop": { follow_clip: "titles-1", crop: { x: 0, y: 0, width: 5, height: 5 } },
+    "look.noClip": { only_clips: ["nope"] },
+    "look.notThere": { follow_clip: "titles-1", frames: [0, 900] },
+    "look.cantFollow": { follow_clip: "titles-1" },
   },
   find: {
     "item.ambiguous": { item: "Panel" },
@@ -158,11 +166,21 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
         JSON.stringify({ ...doc, settings: { ...doc.settings, width } }),
       );
     }
+    const find = listTools().find((t) => t.name === "find") as Tool;
+    const readIn = async (dir: string) =>
+      String((await runTool(find, {}, context(dir))).structuredContent?.read_id);
+    const resized = join(base, "resized");
+    mkdirSync(resized, { recursive: true });
+    writeManyClips(resized);
+    const ids = { before: await readIn(base), resized: await readIn(resized) };
+    cpSync(join(base, "wide", "project.json"), join(resized, "project.json"));
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
-          .replace("<other>", String(other)),
+          .replace("<other>", String(other))
+          .replace("<before>", ids.before)
+          .replace("<resized>", ids.resized),
       );
       const dir = input.project ? join(base, input.project) : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
