@@ -4,7 +4,8 @@
  * A call's line holds only what this file lists or a registered tool declares, never what an agent
  * or a project says: a word that isn't known is left out. The one free text is an agent's own note.
  */
-import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { operationTypes } from "@kinetic/project";
 import { z } from "zod";
@@ -103,6 +104,15 @@ const filesIn = (dir: string) =>
     string,
     string,
   ];
+
+/** Adds to a file, never through a link and without waiting on a pipe (neither flag is there on
+    Windows). */
+const ADD =
+  constants.O_WRONLY |
+  constants.O_APPEND |
+  constants.O_CREAT |
+  (constants.O_NOFOLLOW ?? 0) |
+  (constants.O_NONBLOCK ?? 0);
 
 /** A refusal as `runTool` tells it: every argument at fault, as the agent wrote them. */
 export interface ToldRefusal {
@@ -209,17 +219,23 @@ export class Friction {
   /** Adds a line, one after the other, and says whether it is there: a full disk stops no call. */
   #write(line: Line): Promise<boolean> {
     const add = async () => {
-      const text = `${JSON.stringify(LINE.parse(line))}\n`;
+      // a line break before it too: the last line may have been cut off
+      const text = `\n${JSON.stringify(LINE.parse(line))}\n`;
       const [old, file] = filesIn(this.dir);
       await mkdir(dirname(file), { recursive: true });
-      const size = await stat(file).then(
-        (s) => s.size,
-        () => 0,
-      );
+      const there = await lstat(file).catch(() => null);
+      // asked first for Windows, which has no flag against a link
+      if (there && !there.isFile()) throw new Error("not a plain file");
       // shortcut: two servers that fill it in the same moment lose the older half; a lock would
       // be needed for that
-      if (size + Buffer.byteLength(text) > MAX_LOG / 2) await rename(file, old);
-      await appendFile(file, text, { mode: 0o600 });
+      if ((there?.size ?? 0) + Buffer.byteLength(text) > MAX_LOG / 2) await rename(file, old);
+      const handle = await open(file, ADD, 0o600);
+      try {
+        if (!(await handle.stat()).isFile()) throw new Error("not a plain file");
+        await handle.appendFile(text);
+      } finally {
+        await handle.close();
+      }
     };
     const done = this.#turn.then(add).then(
       () => true,
@@ -252,6 +268,12 @@ export interface FrictionReport {
 const median = (values: number[]): number | null =>
   values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? null;
 
+/** Newest first; a release comes before its own previews (`~` sorts after `-`). */
+const byVersion = ([a]: [string, unknown], [b]: [string, unknown]) => {
+  const key = (v: string) => (v.includes("-") ? v : `${v}~`);
+  return key(b).localeCompare(key(a), "en", { numeric: true });
+};
+
 /** The log in the profile `dir`, by version (the newest first) and tool (the most refused first).
     A line that isn't one of this file's is left out. Throws when the log can't be read. */
 export async function frictionReport(dir: string): Promise<FrictionReport[]> {
@@ -266,7 +288,7 @@ export async function frictionReport(dir: string): Promise<FrictionReport[]> {
       if (line) versions.set(line.version, [...(versions.get(line.version) ?? []), line]);
     }
   }
-  return [...versions].reverse().map(([version, lines]) => ({
+  return [...versions].sort(byVersion).map(([version, lines]) => ({
     version,
     tools: [...new Set(lines.map((l) => l.tool))]
       .map((tool) =>
@@ -332,7 +354,8 @@ export function frictionText(report: readonly FrictionReport[]): string {
         `${t.refused} refused${t.calls > 0 ? ` (${Math.round((100 * t.refused) / t.calls)}%)` : ""}`,
         t.retries === 1 ? "1 retry" : `${t.retries} retries`,
         ...(t.median_calls_to_success === null
-          ? t.calls > 0
+          ? // without: the line with its first success may have left a full log
+            t.calls > 0 && t.refused === t.calls
             ? ["never worked"]
             : []
           : [`worked at call ${t.median_calls_to_success}`]),

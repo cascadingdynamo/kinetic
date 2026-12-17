@@ -3,6 +3,7 @@
  * server here is the real one, spoken to over its streams (not on Windows, where it opens its own
  * input: mcp-server.test.ts has it as a process).
  */
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -336,6 +338,31 @@ describe("the log", () => {
     ]);
   });
 
+  it("keeps the next entry after a line that was cut off", async () => {
+    mkdirSync(profile);
+    writeFileSync(join(profile, "mcp-friction.jsonl"), '{"version":"1.0.0","to');
+    const note = { kind: "slow", note: "kept" };
+    const report = new Friction(profile, "1.0.0").tool(["find"]);
+    expect(await report.run(note as never, {} as never)).toEqual({ kept: true });
+    const [only] = await frictionReport(profile);
+    expect(only?.tools.flatMap((t) => t.notes)).toEqual([note]);
+  });
+
+  // a link to a file and a pipe need more rights on Windows, or aren't there
+  it.skipIf(process.platform === "win32").each([
+    ["a link", (at: string) => symlinkSync(join(base, "elsewhere"), at)],
+    ["a pipe", (at: string) => execFileSync("mkfifo", [at])],
+  ])("writes to nothing but a plain file: %s in its place", async (_, put) => {
+    mkdirSync(profile);
+    writeFileSync(join(base, "elsewhere"), "mine");
+    put(join(profile, "mcp-friction.jsonl"));
+    const run = new Friction(profile, "1.0.0")
+      .tool(["find"])
+      .run({ kind: "slow", note: "a" } as never, {} as never);
+    expect(await run).toEqual({ kept: false });
+    expect(readFileSync(join(base, "elsewhere"), "utf8")).toBe("mine");
+  });
+
   it("stops no call when it can't be written", async () => {
     writeFileSync(profile, "a file");
     const friction = new Friction(profile, "1.0.0");
@@ -461,6 +488,34 @@ describe("the report", () => {
         "    1 x read.expired (read_id)",
       ].join("\n"),
     );
+  });
+
+  const textOf = async (rows: object[]) => {
+    mkdirSync(profile, { recursive: true });
+    const text = rows.map((r) => JSON.stringify({ tool: "edit", ms: 10, ...r })).join("\n");
+    writeFileSync(join(profile, "mcp-friction.jsonl"), text);
+    return frictionText(await frictionReport(profile));
+  };
+
+  it("says a tool never worked only when every call was refused", async () => {
+    const refused = { version: "1.0.0", refused: "read.expired" };
+    expect(await textOf([refused, refused])).toContain("0 retries, never worked, 10 ms");
+    // the line with its first success went with the older half of the log
+    const text = await textOf([refused, { version: "1.0.0" }]);
+    expect(text).toContain("edit: 2 calls, 1 refused (50%), 0 retries, 10 ms");
+  });
+
+  it("has the newest version first, wherever its lines are", async () => {
+    const versions = ["0.9.0", "0.40.0", "0.10.0", "0.40.0-beta.10", "0.40.0-beta.9", "0.9.1"];
+    const text = await textOf(versions.map((version) => ({ version })));
+    expect([...text.matchAll(/^Kinetic (.*)$/gm)].map((m) => m[1])).toEqual([
+      "0.40.0",
+      "0.40.0-beta.10",
+      "0.40.0-beta.9",
+      "0.10.0",
+      "0.9.1",
+      "0.9.0",
+    ]);
   });
 
   it("is what kinetic friction prints, and --dev stays in the setup block", async () => {
