@@ -41,6 +41,7 @@
         "docs/guide/copy.md",
         "docs/guide/diagnostics.md",
         "docs/guide/look.md",
+        "docs/guide/mcp.md",
         "docs/guide/rendering.md",
         "docs/guide/settings.md",
         "docs/guide/strings.md",
@@ -64,6 +65,7 @@
         "CLAUDE.md",
         "README.md",
         "docs/VERSIONING.md",
+        "docs/guide/mcp.md",
         "docs/guide/packaging.md",
         "docs/brand/README.md"
       ]
