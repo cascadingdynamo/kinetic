@@ -125,14 +125,14 @@ export default defineComponent({
             "literal-in-draw",
             "components/Live.ts",
             6,
-            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
           ],
           [
             "suggestion",
             "literal-in-draw",
             "components/Live.ts",
             7,
-            'Live\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector',
+            'Live\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
           ],
         ]);
       } finally {

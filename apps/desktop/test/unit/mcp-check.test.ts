@@ -124,6 +124,25 @@ describe("without a range", () => {
     expect(answer.muted).toMatchObject([{ code: "odd-size", reason: "I want it" }]);
   });
 
+  it("sends to the guide for a component that isn't known or doesn't build", async () => {
+    const of = (code: "unknown-component" | "component-build" | "schema") => ({
+      severity: "error" as const,
+      code,
+      message: "No.",
+      path: [],
+    });
+    host.inspect.mockResolvedValueOnce({
+      problems: [of("unknown-component"), of("component-build"), of("schema")],
+      components: {},
+    });
+    const { problems } = await told();
+    expect(problems.map((p) => String(p.fix).includes("guide:components"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
   it("says what stops a project that can't be read or built at all", async () => {
     writeFileSync(join(project, "project.json"), "{");
     expect(await told()).toMatchObject({ ok: false, problems: [{ code: "json-syntax" }] });

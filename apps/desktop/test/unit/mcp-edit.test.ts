@@ -250,8 +250,9 @@ describe("the answer is true and complete", () => {
     many(1);
     const add = (from: number) =>
       clip("addClip", { track: "t1", clip: { component: "Titel", from, duration: 5, props: {} } });
-    expect((await run([add(20)])).warnings).toEqual([expect.stringContaining('"Titel"')]);
-    expect((await run([add(40)])).warnings).toHaveLength(1);
+    const guide = expect.stringContaining("guide:components");
+    expect((await run([add(20)])).warnings).toEqual([guide, expect.stringContaining('"Titel"')]);
+    expect((await run([add(40)])).warnings).toHaveLength(2);
     expect((await run([width(300)])).warnings).toEqual([]);
     // not known to be unknown while the components don't build
     server = serve(undefined, undefined, () => null);
@@ -645,6 +646,17 @@ describe("a refusal", () => {
     const payload = { clip: "c1", path: ["props", "sise"], value: 3 };
     const { text } = await server(edit, ask(await look(), call("setProp", payload)));
     expect(text).toMatch(/has no prop "sise".*\bsize\b/);
+  });
+
+  it("sends to the guide when a clip's component isn't known or doesn't build", async () => {
+    save((d) => {
+      d.tracks[0].clips[0].component = "Titel";
+    });
+    const unknown = await server(edit, ask(await look(), [size(3)]));
+    expect(unknown.text).toMatch(/doesn't know the component[\s\S]*Fix: .*guide:components/);
+    server = serve(undefined, undefined, () => null);
+    const broken = await server(edit, ask(await look(), [size(3)]));
+    expect(broken.text).toMatch(/didn't compile[\s\S]*Fix: .*guide:components/);
   });
 
   it("shows a whole clip for one without props", async () => {

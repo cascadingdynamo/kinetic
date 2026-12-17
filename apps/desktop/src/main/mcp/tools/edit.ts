@@ -15,6 +15,7 @@ import { z } from "zod";
 import { loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { defineTool, type ToolContext } from "../tool.js";
+import { WRITE_COMPONENT } from "../topics.js";
 
 const MAX_CALLS = 100;
 
@@ -186,8 +187,15 @@ export const edit = defineTool({
         ...(dry_run === undefined ? {} : { dryRun: dry_run }),
       },
     );
-    if (r.ok) return short(r.result);
-    const { index, at, field, ...refusal } = r.refusal;
+    if (r.ok) {
+      const { warnings } = r.result;
+      const missing = warnings.some((w) => w.includes("Unknown component "));
+      return short(missing ? { ...r.result, warnings: [WRITE_COMPONENT, ...warnings] } : r.result);
+    }
+    const { index, at, field, ...said } = r.refusal;
+    const refusal = /doesn't know the component|components didn't compile/.test(said.message)
+      ? { ...said, fix: `Call check to see what is wrong with the component. ${WRITE_COMPONENT}` }
+      : said;
     if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
     // where in this tool's own input
     const inPayload = field === undefined ? "" : `.${field}`;
