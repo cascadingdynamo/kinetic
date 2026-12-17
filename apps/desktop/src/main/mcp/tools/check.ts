@@ -342,7 +342,7 @@ export const check = defineTool({
     "",
     "How to read the answer:",
     "- `ok` is true when no error was found in what was checked. Warnings and suggestions don't change it.",
-    "- `complete` is false while frames of your range weren't checked: `ok` doesn't cover those. A long range can take more than one call: go on from `next_from_frame` until `complete` is true, and only then say that the range is fine. Without a range there is no `complete`.",
+    "- `complete` is false while frames of your range weren't checked: `ok` doesn't cover those. A long range can take more than one call: go on from `next_from_frame` until `complete` is true, and call the range fine only if `ok` was true each time. Without a range there is no `complete`, unless loading didn't finish.",
     "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
