@@ -41,13 +41,13 @@ Inside Kinetic, time is whole frames (hard rule 1), and every operation takes fr
 
 ## Checking a change
 
-Every operation says how to check its result (`about.verify`), and `ChangeResult.verify` fits it to the change's scope (`packages/project/src/frame-ranges.ts`): it narrows "frames" to the ranges touched, and raises it to "project" when the change reached the settings or the layers' order:
+Every operation says how to check its result (`about.verify`), and `ChangeResult.verify` fits it to the change's scope (`packages/project/src/frame-ranges.ts`): it narrows "frames" to the ranges touched, and raises it to "project" when the change reached the settings. The MCP tool `edit` gives the same with `from_frame` and `to_frame`, as `look` and `check` take them:
 
 | `verify.kind` | Meaning | What to do |
 |---|---|---|
 | `none` | A name, a label, a group, a pref: nothing draws differently | Nothing |
-| `frames` | `ranges`: the frames the change can show on, several when it touched clips far apart | Render those frames |
-| `project` | Size, frame rate, length, background or layer order | Render across the project |
+| `frames` | `ranges`: the frames the change can show on, several when it touched clips far apart. A new layer order: where clips of the tracks that changed places overlap | Render those frames |
+| `project` | Size, frame rate, length or background: `why` says it, and `ranges` has the frames the change names itself, such as those of a new clip (left out when there are none) | Render those first, then across the project |
 | `read` | An asset, an audio clip: nothing is drawn | Read the project back (`kinetic inspect`) |
 
 `kinetic validate` checks the project but draws nothing. Drawing errors (a draw that throws, an impure call, a missing asset) appear only on frames that are drawn, so after an edit render the frames it touched (`kinetic render-frame <dir> --frame <n> --out <file.png>`) and read its clip errors. `kinetic apply --dry-run` works a change out without writing it, with the same checks and refusals (a request under way keeps the read and the refusal as for a real write); the ids of things it would create are its own, and the real write makes new ones, so never reuse a dry run's ids. There is no separate command that runs every check; it is revisited only if the evals show agents missing errors.
