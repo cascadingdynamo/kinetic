@@ -374,6 +374,11 @@ agent never saw, and that nobody changed since the server's first `find`, may be
 The cost: an agent can replace an older value it never looked at. Undo takes it back. This is the rule
 `kinetic apply` has, with "last saw" made exact for reads that show only part of a project.
 
+**Supporting evidence (2026-12-17).** An independent investigation of MCP servers tested Kinetic v0.43.0
+and v0.44.0 directly and confirmed this protection: an edit didn't overwrite a change made in between
+that its agent hadn't actually seen. That supports keeping the chain of reads. It doesn't lift the limits
+listed below.
+
 ### Why the agent passes `read_id`
 
 An id stands for one chain of reads: what this `find` showed, plus everything the id it continued from
