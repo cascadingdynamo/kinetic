@@ -27,15 +27,14 @@ const host = { exportMp4: vi.fn<PowerHost["exportMp4"]>() };
 beforeEach(() => host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] }));
 const NO: Refusal = { code: "agentAccess.blocked", message: "No." };
 const powers = (o: Partial<Asked> = {}) =>
-  powersOf(
-    [project],
-    async () => host,
-    seen,
-  )("agent:test", {
-    allowed: async () => null,
-    signal: new AbortController().signal,
-    ...o,
-  });
+  powersOf([project], async () => host, seen, { userDataDir: "/none", settings: [] })(
+    "agent:test",
+    {
+      allowed: async () => null,
+      signal: new AbortController().signal,
+      ...o,
+    },
+  );
 
 const width = (dir: string) =>
   JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).settings.width;

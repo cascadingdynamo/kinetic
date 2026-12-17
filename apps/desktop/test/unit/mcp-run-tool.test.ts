@@ -53,7 +53,8 @@ const context = (o: Partial<CallContext> = {}): CallContext => ({
   signal: new AbortController().signal,
   renderer: () => Promise.reject(new Error("none here")),
   gate: allowed,
-  powers: () => ({ editing: vi.fn(), exporting: vi.fn() }),
+  powers: () => ({ editing: vi.fn(), exporting: vi.fn(), setting: vi.fn() }),
+  settings: { list: vi.fn(), get: vi.fn() },
   report: () => {},
   ...o,
 });
@@ -141,7 +142,7 @@ describe("access", () => {
     };
     await runTool({ ...tool, run } as Tool, OK, context(o));
     // out here: runTool would turn a failed check inside the handler into a refusal
-    const own = ["agent", "can", "project", "reads", "renderer", "signal"];
+    const own = ["agent", "can", "project", "reads", "renderer", "settings", "signal"];
     expect(Object.keys(given ?? {}).sort()).toEqual(own);
     expect(given?.signal.aborted, "ends with the call").toBe(true);
     return given && Object.keys(given.can);
@@ -155,9 +156,9 @@ describe("access", () => {
     expect(await handed(find)).toEqual([]);
   });
 
-  it("hands over nothing when no category covers the input", async () => {
+  it("hands over only the power to set a setting when no category covers the input", async () => {
     const none = { ...edit, name: "set_setting", access: () => null } as Tool;
-    expect(await handed(none)).toEqual([]);
+    expect(await handed(none)).toEqual(["setting"]);
   });
 
   /** Runs `edit` with a handler that gets hold of what its power asks. */
@@ -168,7 +169,7 @@ describe("access", () => {
     let asked: Asked | undefined;
     const powers: CallContext["powers"] = (a) => {
       asked = a;
-      return { editing: vi.fn(), exporting: vi.fn() };
+      return { editing: vi.fn(), exporting: vi.fn(), setting: vi.fn() };
     };
     const tool = { ...edit, run: async () => run(asked as Asked) } as Tool;
     const answer = await runTool(tool, OK, context({ ...o, powers }));

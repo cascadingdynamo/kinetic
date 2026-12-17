@@ -3,6 +3,7 @@
  * budget (guard 3), and each of its refusals has a code, a cause and what to do (guard 5). Both run
  * through the wrapper, as an agent's call does. A tool needs its refusals listed here.
  */
+
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,11 +13,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
-import { powersOf } from "../../src/main/mcp/powers.js";
+import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -40,6 +42,13 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "project.unreadable": { project: "broken" },
     "read.otherProject": { read_id: "<other>" },
   },
+  list_settings: {
+    "setting.idAlone": { setting_id: "kinetic.editing.timeFormat", query: "time" },
+    "setting.cursorGone": { cursor: "cur_0000000000000000_5" },
+  },
+  set_setting: {
+    "setting.valueOrReset": { setting_id: "kinetic.editing.timeFormat" },
+  },
   // its refusals are the operations' and the server's: mcp-edit.test.ts
   edit: {},
 };
@@ -52,6 +61,7 @@ const PLAIN: Record<string, object> = {
     calls: [{ type: "updateSettings", payload: { fps: 60 } }],
     dry_run: true,
   },
+  set_setting: { setting_id: "kinetic.editing.timeFormat", value: "frames" },
 };
 
 let base: string;
@@ -63,9 +73,12 @@ beforeAll(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const seen = new SeenProjects();
+/** The user's settings: in a folder of the test's own. */
+const profile = () => ({ userDataDir: join(base, "profile"), settings: CORE_SETTINGS });
 const context = (dir = base): CallContext => ({
   project: async () => dir,
   reads: (of) => seen.of(of),
+  settings: settingsReader(profile()),
   agent: "agent:test",
   signal: new AbortController().signal,
   renderer: async () => ({
@@ -75,7 +88,12 @@ const context = (dir = base): CallContext => ({
   }),
   gate: async () => ({ access: "allowed" }),
   powers: (asked) =>
-    powersOf([dir], () => Promise.reject(new Error("not here")), seen)("agent:test", asked),
+    powersOf(
+      [dir],
+      () => Promise.reject(new Error("not here")),
+      seen,
+      profile(),
+    )("agent:test", asked),
   report: (e) => {
     throw e;
   },
@@ -205,6 +223,26 @@ it("what the other eval tasks ask for can be learned, and their checks know a wr
   const answer = (text: string) => failing({ projectDir: base, answer: text });
   expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
   expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
+});
+
+it("the setting an eval task asks for can be found and set, and its check knows a wrong one", async () => {
+  const [list, set] = ["list_settings", "set_setting"].map((name) =>
+    listTools().find((t) => t.name === name),
+  ) as [Tool, Tool];
+  const { check } = await loadEvalTask("set-the-play-range");
+  const dir = join(base, "range");
+  mkdirSync(dir);
+  writeManyClips(dir);
+  const found = await runTool(list, { query: "play range" }, context(dir));
+  const { settings } = found.structuredContent as { settings: { id: string }[] };
+  expect(settings).toHaveLength(1);
+  const setting_id = settings[0]?.id;
+  expect(await check({ projectDir: dir, answer: "Done." })).toHaveLength(1);
+  const answer = await runTool(set, { setting_id, value: { in: 30, out: 90 } }, context(dir));
+  expect(answer.isError, textOf(answer)).toBeUndefined();
+  expect(await check({ projectDir: dir, answer: "Done." })).toEqual([]);
+  writeFileSync(join(dir, "project.json"), "{}");
+  expect(await check({ projectDir: dir, answer: "Done." })).toHaveLength(1);
 });
 
 it("the 500 clips are a project without problems", () => {

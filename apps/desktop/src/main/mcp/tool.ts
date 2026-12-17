@@ -7,8 +7,10 @@
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { RenderHost } from "../render-host.js";
+import type { Approval } from "./approval.js";
 
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
@@ -35,6 +37,14 @@ export interface Asked {
   allowed(action: Action): Promise<Refusal | null>;
   /** Aborts when the call is stopped, and when it ends. */
   signal: AbortSignal;
+  /** Only for `set_setting`, whose setting decides: no category is asked before it. */
+  setting?: {
+    /** The one Allow Once the call came with: what makes the write checks it itself. */
+    approval: Approval | null;
+    /** Puts Kinetic's question, once what the approval must be for is known, and gives what the
+        power returns meanwhile; null when the client can show none. */
+    question(what: { wants: string; exact: unknown }): Refusal | null;
+  };
 }
 
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
@@ -59,6 +69,25 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
     outFile: string,
     onProgress?: (done: number, total: number) => void,
   ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
+  /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
+      in project.json, the editing category allow. That one is an edit: after the edits before it,
+      and only with what the agent has seen. `project`: as the input names it. */
+  setting(
+    id: string,
+    change: SettingChange,
+    o: {
+      project: string | undefined;
+      readId: string | undefined;
+      request: string | undefined;
+    },
+  ): Promise<Refusal | SettingWritten>;
+}
+
+/** Kinetic's settings as agents may read them (agent-settings.ts): `dir` for those kept per
+    project. */
+export interface SettingsReader {
+  list(dir?: string): ReturnType<typeof listSettings>;
+  get(id: string, dir?: string): ReturnType<typeof getSetting>;
 }
 
 /** One chain of reads, as it was at `seq`. */
@@ -99,6 +128,7 @@ export interface ToolContext {
   project(given?: string): Promise<string | Refusal>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
+  settings: SettingsReader;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */
@@ -106,7 +136,7 @@ export interface ToolContext {
   /** The hidden render window, started on first need and kept. It only looks. */
   renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
-      reads, and when `access` gave null. */
+      reads; only `setting` when `access` gave null. */
   can: Readonly<Partial<Powers>>;
 }
 

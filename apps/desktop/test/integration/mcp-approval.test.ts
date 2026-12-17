@@ -159,6 +159,34 @@ describe("a newer client", () => {
     expect(place.size()).toBe(300);
   });
 
+  it("sets a setting once, as `kinetic settings` would store it, and never an Agents row", async () => {
+    const file = join(place.profile, "settings.json");
+    const was = readFileSync(file, "utf8");
+    const server = await place.serve();
+    const input = { setting_id: "kinetic.project.snapshotsKept", value: 5 };
+    const asked = await call(server, "set_setting", input);
+    expect(asked.result).toMatchObject({
+      ...ASKS,
+      inputRequests: {
+        approval: {
+          params: { message: '"test client" wants to set "Snapshots Kept" to 5 in "my project".' },
+        },
+      },
+    });
+    const prefs = join(place.project, ".kinetic", "prefs.json");
+    expect(existsSync(prefs)).toBe(false);
+    const done = await call(server, "set_setting", input, answered(asked));
+    expect(done.result?.structuredContent, textOf(done)).toMatchObject({ old_value: 30 });
+    expect(JSON.parse(readFileSync(prefs, "utf8")).values).toEqual({ [input.setting_id]: 5 });
+    expect((await call(server, "set_setting", input, answered(asked))).result).toMatchObject(ASKS);
+    const row = { setting_id: "kinetic.agents.editing", value: "allowed" };
+    const no = await call(server, "set_setting", row, answered(asked));
+    expect(textOf(no)).toContain("setting.blocked");
+    const listed = await call(server, "list_settings", { query: "agents" });
+    expect(textOf(listed)).toContain('"no_value":"blocked"');
+    expect(readFileSync(file, "utf8")).toBe(was);
+  });
+
   it("exports once, and a yes doesn't outlive the server", async () => {
     const server = await place.serve();
     const asked = await call(server, "export", { out_file: "a.mp4" });

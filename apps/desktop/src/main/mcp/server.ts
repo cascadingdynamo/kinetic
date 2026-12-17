@@ -17,15 +17,17 @@ import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/s
 import { z } from "zod";
 import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentAccess } from "../../shared/agent-access.js";
+import type { AnySettingDef } from "../../shared/settings/types.js";
 import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
-import { powersOf } from "./powers.js";
+import { powersOf, settingsReader } from "./powers.js";
 import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
+import { SET_SETTING } from "./tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -106,6 +108,8 @@ export interface ServeOptions {
   projects: readonly string[];
   /** Where the user's settings are. */
   userDataDir: string;
+  /** Kinetic's settings as this build declares them (`coreSettings`). */
+  settings: readonly AnySettingDef[];
   diagnostics: Diagnostics;
   renderHost(): Promise<RenderHost>;
   stopSignals: readonly NodeJS.Signals[];
@@ -124,7 +128,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const approvals = new Approvals();
   const seen = new SeenProjects(projects.length > 1);
   const edits = new EditQueue();
-  const powers = powersOf(projects, o.renderHost, seen);
+  const powers = powersOf(projects, o.renderHost, seen, o);
+  const settings = settingsReader(o);
 
   const create = () => {
     const tools = listTools();
@@ -155,7 +160,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
         },
         (input: unknown, ctx) => {
           // first of all, so that edits keep the order they came in
-          const turn = tool.access === "editing" ? edits.enter() : undefined;
+          const edit = tool.access === "editing" || tool.name === SET_SETTING;
+          const turn = edit ? edits.enter() : undefined;
           const { envelope, inputResponses } = ctx.mcpReq;
           // the SDK aborts a call by its id: it loses one whose id a later request took
           const signal = AbortSignal.any([ctx.mcpReq.signal, closing.signal]);
@@ -174,6 +180,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             project: (given) => resolveProject(projects, given),
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
+            settings,
             agent,
             signal,
             renderer: async () => {

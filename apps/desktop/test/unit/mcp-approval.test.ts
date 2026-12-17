@@ -19,7 +19,7 @@ import {
   type Reply,
 } from "../../src/main/mcp/approval.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
-import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
+import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type Asked, defineTool, type Tool } from "../../src/main/mcp/tool.js";
@@ -89,8 +89,10 @@ const look = async () => {
   if (isRefusal(r)) throw new Error(r.message);
   readId = r.answer.read_id;
 };
+const PROFILE = { userDataDir: "/none", settings: [] };
 /** The powers of one server. */
-const serving = (projects: string[]) => powersOf(projects, async () => ({ exportMp4 }), seen);
+const serving = (projects: string[]) =>
+  powersOf(projects, async () => ({ exportMp4 }), seen, PROFILE);
 const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client", asked);
 
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });
@@ -99,6 +101,7 @@ const context = (reply?: Reply, o: Partial<CallContext> = {}): CallContext => ({
   agent: "agent:Test Client",
   signal: new AbortController().signal,
   reads: (dir) => seen.of(dir),
+  settings: settingsReader(PROFILE),
   renderer,
   gate,
   powers: (asked) => powersFor(asked),
@@ -241,6 +244,7 @@ describe("under the write lock", () => {
     const said: unknown[] = [];
     const powers: CallContext["powers"] = ({ allowed }) => ({
       exporting: vi.fn(),
+      setting: vi.fn(),
       editing: async () => {
         const action = { ask };
         said.push(await allowed(action));
@@ -282,6 +286,7 @@ describe("under the write lock", () => {
     const answers: unknown[] = [];
     const powers: CallContext["powers"] = (asking) => ({
       exporting: vi.fn(),
+      setting: vi.fn(),
       editing: async (...given) => {
         // as applyCalls does for each try
         const often = {
@@ -545,6 +550,7 @@ describe("one use", () => {
     const said: unknown[] = [];
     const powers: CallContext["powers"] = ({ allowed }) => ({
       editing: vi.fn(),
+      setting: vi.fn(),
       exporting: async () => {
         const first = allowed({ ask: asks("a") });
         if (!both) return (await first) as Refusal;

@@ -8,6 +8,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, relative } from "node:path";
 import { createOperationContext, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
+import {
+  type AgentSettingsOptions,
+  checkSetting,
+  getSetting,
+  listSettings,
+  resetSetting,
+  type SettingWritten,
+  setSetting,
+} from "../agent-settings.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
@@ -18,9 +27,25 @@ import type { Turn } from "./edit-queue.js";
 import { isObj, type Obj } from "./items.js";
 import { confine, resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
-import type { Action, Asked, Powers } from "./tool.js";
+import type { Action, Asked, Powers, SettingsReader } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
+
+/** The settings these tools reach, and where their values are. */
+export type Profile = Pick<AgentSettingsOptions, "userDataDir" | "settings">;
+
+export const settingsReader = (profile: Profile): SettingsReader => {
+  const at = (dir?: string) => ({ ...profile, ...(dir === undefined ? {} : { projectDir: dir }) });
+  return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
+};
+
+/** A setting's value as Kinetic's sentence may hold it. */
+const valueText = (value: unknown): string =>
+  typeof value === "string"
+    ? quote(value)
+    : typeof value === "object" && value !== null
+      ? quote(JSON.stringify(value))
+      : String(value);
 
 const OUTDATED: Refusal & { fix: string } = {
   code: "approval.outdated",
@@ -79,18 +104,23 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
+  profile: Profile,
 ) {
   const server = randomUUID();
   /** A request's id in History: this server's own, and in the form a note takes, whatever the
       agent called it. */
   const requestOf = (id: string) =>
     createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
-  return (agent: `agent:${string}`, { allowed, signal }: Asked, turn?: Turn): Powers => ({
+  const refused = (r: Refusal): Extract<ApplyResult, { ok: false }> => ({
+    ok: false,
+    refusal: { index: null, type: null, at: "", ...r },
+  });
+  return (
+    agent: `agent:${string}`,
+    { allowed, signal, setting: own }: Asked,
+    turn?: Turn,
+  ): Powers => ({
     async editing(dir, given, operations, { readId, label, dryRun, request }) {
-      const refused = (r: Refusal): ApplyResult => ({
-        ok: false,
-        refusal: { index: null, type: null, at: "", ...r },
-      });
       const read = readCalls(given);
       if ("refusal" in read) return { ok: false, refusal: read.refusal };
       const { calls } = read;
@@ -164,6 +194,67 @@ export function powersOf(
         }),
       };
       return (await allowed(action)) ?? host.exportMp4(loaded, file, onProgress, signal);
+    },
+    async setting(id, change, { project: given, readId, request }) {
+      const scope = profile.settings.find((d) => d.id === id)?.scope;
+      const inProject = scope === "project" || scope === "project-local";
+      const edits = scope === "project";
+      if (edits) await turn?.wait(signal);
+      const project = inProject ? await resolveProject(projects, given) : undefined;
+      // none named: what the setting's own level says comes first
+      if (typeof project === "object" && given !== undefined) return project;
+      const options: AgentSettingsOptions = {
+        ...profile,
+        agent: agentOf(agent) as string,
+        signal,
+        ...(typeof project === "string"
+          ? {
+              projectDir: project,
+              // it may have waited for another write since
+              allowed: async () => {
+                const still = await resolveProject(projects, project);
+                return typeof still === "string" ? null : still;
+              },
+            }
+          : {}),
+        ...(own?.approval ? { approval: own.approval } : {}),
+      };
+      const run = async (
+        o: AgentSettingsOptions,
+      ): Promise<SettingWritten | { ok: false; refusal: Refusal }> => {
+        const check = await checkSetting(id, change, o);
+        if (!check.ok) return check;
+        const { asks } = check;
+        if (!asks || o.approval) {
+          const r = await (change ? setSetting(id, change.value, o) : resetSetting(id, o));
+          // an approval of something else, or a late or used one: asked again
+          if (r.ok || r.refusal.code !== asks?.refusal.code) return r;
+        }
+        const where =
+          inProject && o.projectDir ? quote(basename(o.projectDir)) : "Kinetic's settings";
+        const what = change ? `set ${quote(asks.title)} to ${valueText(change.value)}` : "";
+        const wants = `${what || `reset ${quote(asks.title)} to its default`} in ${where}`;
+        return { ok: false, refusal: own?.question({ wants, exact: asks.exact }) ?? asks.refusal };
+      };
+      if (!edits || typeof project !== "string") {
+        const r = await run(options);
+        return r.ok ? r : r.refusal;
+      }
+      // what would be refused whatever the agent has seen, before it is sent to look
+      const first = await checkSetting(id, change, options);
+      if (!first.ok) return first.refusal;
+      let done: SettingWritten | undefined;
+      const calls = [{ type: "setProjectPref", payload: { id, ...change } }];
+      const r = await seen
+        .of(project)
+        .edit(readId, calls, createOperationContext(), async (check) => {
+          const named = request === undefined ? {} : { request: requestOf(request) };
+          const r = await run({ ...options, ...named, seen: check });
+          if (!r.ok) return refused(r.refusal);
+          done = r;
+          return r.change as ApplyResult;
+        });
+      return r.ok ? (done as SettingWritten) : r.refusal;
     },
   });
 }
