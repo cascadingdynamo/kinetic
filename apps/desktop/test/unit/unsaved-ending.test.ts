@@ -109,6 +109,33 @@ describe("unsaved changes at the end", () => {
     expect(h.unsavedCount()).toBe(1);
   });
 
+  it("a change still on its way is waited for: one the disk then refuses is asked about (#283)", async () => {
+    const refusal = Promise.withResolvers<unknown>();
+    vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(refusal.promise as never);
+    const change = keepOne();
+    const closing = ending.confirmLoseUnsaved("close");
+    await new Promise((r) => setTimeout(r));
+    refusal.resolve({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    await change;
+    expect(await closing).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a change main doesn't answer in time keeps the project open, and says so (#283)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
+      void keepOne();
+      const closing = ending.confirmLoseUnsaved("close");
+      await vi.advanceTimersByTimeAsync(ending.ANSWER_WAIT_MS);
+      expect(await closing).toBe(false);
+      const { useStore } = await import("../../src/ui/store.js");
+      expect(useStore.getState().toasts).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the danger answer drops them, then the close goes on", async () => {
     await keepOne();
     answer = true;

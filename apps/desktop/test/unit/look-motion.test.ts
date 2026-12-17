@@ -49,6 +49,7 @@ const TIMERS: Record<string, string> = {
   SLICE_MS: "how long an undo's plan runs between the page's turns (input, the cursor)",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
+  ANSWER_WAIT_MS: "how long closing a project waits for changes still being saved",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",
   NOTE_MS: "how long a short note (Copied) stays beside the Output actions",
   DEFAULT_FRAME_TIMEOUT_MS: "how long one frame may draw before the preview worker restarts",

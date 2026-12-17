@@ -38,7 +38,7 @@ import {
 let app: AppHarness | undefined;
 const temps: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
