@@ -6,7 +6,7 @@ import { readProject } from "../project-json.js";
 type Project = ReturnType<typeof manyClips>;
 interface Title {
   id: string;
-  props: { size: { keyframes: { value: number }[] } };
+  props: { size: { keyframes: { id?: string; value: number }[] } };
 }
 
 /** The title, and the project without it. */
@@ -31,6 +31,8 @@ export default {
     const last = wanted.title?.props.size.keyframes.at(-1);
     if (last) last.value = 160;
     const is = split(readProject<Project>(projectDir));
+    // the key may have been made again, with an id of its own
+    for (const { title } of [wanted, is]) delete title?.props?.size?.keyframes?.at(-1)?.id;
     const faults: string[] = [];
     if (!isDeepStrictEqual(is.title, wanted.title))
       faults.push(

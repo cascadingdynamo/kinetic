@@ -99,10 +99,10 @@ export const KNOWN_GOOD: Readonly<Record<string, { calls: readonly Call[]; answe
   },
   "check-a-failing-clip": {
     calls: [["check", {}]],
-    answer: "The clip Sales by Month fails from frame 42 on: its values are empty.",
+    answer: "Clip: Sales by Month, first frame: 42, fault: its values are empty",
   },
   "look-at-a-jump": {
     calls: [["look", { from_frame: 34, to_frame: 42, every_frames: 1 }]],
-    answer: "Frames 37 to 39 are wrong: the ball is at the far left there.",
+    answer: "Wrong frames: 37 to 39, ball: at the far left",
   },
 };

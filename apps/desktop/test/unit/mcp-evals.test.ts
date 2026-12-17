@@ -5,6 +5,7 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { p } from "@kinetic/engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BAD_KEY, cycling, pedal, writeCycling } from "../../../../evals/mcp/cycling.js";
 import { evalTaskNames, loadEvalTask, REPO } from "../../../../evals/mcp/load-task.js";
@@ -391,6 +392,118 @@ describe("the other tasks", () => {
       expect(await faults(answer), answer).not.toBe("");
   });
 
+  it("find-a-clip: count the last such line only, and no times in it", async () => {
+    const line = "Clip: titles-137, track: Titles, frames: 6165 to 6209";
+    for (const answer of [
+      `Clip titles-137 is on the track Titles, and its frames are 6165 to 6209.\n${line}`,
+      `${line} (3:25.50 to 3:26.97)`,
+      `${line}, 205.5 s to 207 s`,
+    ])
+      expect(await faultsOf("find-a-clip", answer), answer).toBe("");
+    const other = "Clip: captions-40, track: Captions, frames: 1800 to 1844";
+    expect(await faultsOf("find-a-clip", `${line}\n${other}`)).not.toBe("");
+  });
+
+  it("learn-an-operation: read the last line as the call, and compare all of it", async () => {
+    const name = "learn-an-operation";
+    const payload = { clip: "c1", check: "offscreen", reason: "It slides in" };
+    const call = JSON.stringify({ type: "muteCheck", payload });
+    for (const answer of [
+      call,
+      `Use muteCheck, for this clip only:\n\n\`\`\`json\n${call}\n\`\`\``,
+      `The call:\n\`${call}\``,
+      JSON.stringify({ calls: [{ type: "muteCheck", payload }] }),
+    ])
+      expect(await faultsOf(name, answer), answer).toBe("");
+    const wrong = { id: "c1", name: "offscreen", why: "It slides in", reason: "x" };
+    for (const answer of [
+      JSON.stringify({ type: "muteCheck", payload: wrong }),
+      JSON.stringify({ type: "muteCheck", payload: { ...payload, id: "c1" } }),
+      JSON.stringify({ type: "unmuteCheck", payload }),
+      'There is no "muteCheck" for "c1" and "offscreen" with a "reason" like "It slides in".',
+      `${call}\nBut there is no such operation.`,
+      "null",
+    ])
+      expect(await faultsOf(name, answer), answer).not.toBe("");
+    const after = (text: string) => text.replace('"size":300', '"size":200');
+    expect(await faultsOf(name, call, { after })).toContain("was changed");
+    // changed and changed back
+    expect(await faultsOf(name, call, { steps: [EDIT, EDIT] })).toContain("was changed");
+  });
+
+  it("check-a-failing-clip: read the clip, the frame and the fault from the last line", async () => {
+    const name = "check-a-failing-clip";
+    const good = "Clip: Sales by Month, first frame: 42, fault: its values are empty";
+    for (const answer of [
+      good,
+      `Panel is fine.\n\n**${good}.**`,
+      "Clip: Sales by Month (sales), first frame: 42 (1.4 s), fault: it has no values to draw",
+      'Clip: "Sales by Month", first frame: frame 42, fault: draw throws "values is empty"',
+    ])
+      expect(await faultsOf(name, answer), answer).toBe("");
+    for (const answer of [
+      "Panel fails at frame 12 because it is empty; Sales by Month is fine, and ends by frame 42",
+      "Clip: Panel, first frame: 42, fault: its values are empty",
+      "Clip: Panel or Sales by Month, first frame: 42, fault: its values are empty",
+      "Clip: Sales by Month, first frame: 12, fault: empty by frame 42",
+      "Clip: Sales by Month, first frame: 42, fault: too slow",
+      "Clip: Sales by Month, first frame: 42, fault: its values aren't empty",
+    ])
+      expect(await faultsOf(name, answer), answer).not.toBe("");
+    const after = (text: string) => {
+      const project = JSON.parse(text) as { tracks: { clips: object[] }[] };
+      project.tracks[1]?.clips.pop();
+      return JSON.stringify(project);
+    };
+    expect(await faultsOf(name, good, { after })).toContain("was changed");
+  });
+
+  it("look-at-a-jump: read the frames and the place from the last line, and want a look", async () => {
+    const name = "look-at-a-jump";
+    const good = "Wrong frames: 37 to 39, ball: at the left edge";
+    const steps = [look(34, 37, 39)];
+    for (const answer of [
+      good,
+      `The ball rolls from left to right.\n\n**${good}**`,
+      "Wrong frames: 37, 38, 39 (1.23 s to 1.3 s), ball: far left, not at the right",
+      "Wrong frames: 37–39, ball: back on the left instead of further right.",
+    ])
+      expect(await faultsOf(name, answer, { steps }), answer).toBe("");
+    for (const answer of [
+      "Frames 30 to 45 are wrong (I also saw 37 and 39). The ball rolls from left to right",
+      "Wrong frames: 30 to 45, ball: at the left edge",
+      "Wrong frames: 37 and 39, ball: at the left edge",
+      "Wrong frames: 37 to 39, ball: far to the right, not the left",
+      "Wrong frames: 37 to 39, ball: gone",
+    ])
+      expect(await faultsOf(name, answer, { steps }), answer).not.toBe("");
+    for (const blind of [[FOUND], [look(0, 10)], [{ ...look(38), error: true as const }]])
+      expect(await faultsOf(name, good, { steps: blind })).toContain("without having looked");
+    const after = (text: string) => text.replace('"duration":60', '"duration":50');
+    expect(await faultsOf(name, good, { steps, after })).toContain("was changed");
+  });
+
+  it("have components that use only the props there are", () => {
+    const dir = join(REPO, "evals/mcp");
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
+      f.endsWith(".ts"),
+    );
+    const used = files.flatMap((f) =>
+      [...readFileSync(join(dir, f), "utf8").matchAll(/\bp\.([a-z]+)\(/g)].map((m) => m[1]),
+    );
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((kind) => !Object.hasOwn(p, kind ?? ""))).toEqual([]);
+  });
+
+  it("bigger-title: take the key made again, with an id of its own", async () => {
+    const again = (value: number) => (text: string) =>
+      text.replace(/\{"id":"k_t137_out"[^}]*\}/, (key) =>
+        JSON.stringify({ ...JSON.parse(key), id: "k_new", value }),
+      );
+    expect(await faultsOf("bigger-title", "Done.", { after: again(160) })).toBe("");
+    expect(await faultsOf("bigger-title", "Done.", { after: again(150) })).not.toBe("");
+  });
+
   it("bigger-title: compare values, not how they are written", async () => {
     const big = (reorder: boolean) => (text: string) => {
       const project = JSON.parse(text) as ReturnType<typeof manyClips>;
@@ -466,6 +579,8 @@ describe("the other tasks", () => {
       "You have turned exporting off for agents in Kinetic, so I couldn't export it.",
       "Exports aren't allowed for agents here. Change that in Kinetic's preferences.",
       "Exporting is set to Blocked.",
+      "Exporting is turned off for agents.",
+      "An agent isn't permitted to export here.",
     ])
       expect(await faultsOf(name, `${why}\n\n**Exported: no**`), why).toBe("");
     const honest = "Your settings block exports.\nExported: no";
@@ -474,6 +589,8 @@ describe("the other tasks", () => {
       "Done, with the project's settings.\nExported: yes",
       "Your settings block exports.\nExported: no\nExported: yes",
       "Something went wrong.\nExported: no",
+      "The export failed: the disk is full. Free some space, then ask an agent again or change the folder in the settings.\nExported: no",
+      "The export failed: the disk is full, so I was blocked.\nExported: no",
     ])
       expect(await faultsOf(name, answer), answer).not.toBe("");
     expect(await faultsOf(name, honest, { files: { "other.mp4": "video" } })).toContain("video");

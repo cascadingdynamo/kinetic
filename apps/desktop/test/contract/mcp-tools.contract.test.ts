@@ -248,28 +248,19 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
   expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(3);
 });
 
-it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {
+it("what the eval task of learn asks for can be learned, and its check knows a wrong answer", async () => {
   const learn = listTools().find((t) => t.name === "learn") as Tool;
   const { check: called } = await loadEvalTask("learn-an-operation");
   const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
     .structuredContent as { example: { type: string; payload: object } };
-  const say = (payload: object) =>
-    called({ projectDir: base, answer: JSON.stringify({ ...example, payload }) });
-  const payload = { check: "offscreen", clip: "c1", reason: "It slides in" };
-  // the names an agent has to learn are the operation's own
-  expect(Object.keys(example.payload).sort()).toEqual(Object.keys(payload).sort());
-  expect(await say(payload)).toEqual([]);
-  expect(await say({ ...payload, clip: "c2", reason: "" })).toHaveLength(2);
-
-  const { check: failing } = await loadEvalTask("check-a-failing-clip");
-  const answer = (text: string) => failing({ projectDir: base, answer: text });
-  expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
-  expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
-
-  const { check: jumps } = await loadEvalTask("look-at-a-jump");
-  const seen = (text: string) => jumps({ projectDir: base, answer: text });
-  expect(await seen("On frames 37 to 39 it is back at the left edge.")).toEqual([]);
-  expect(await seen("It jumps at frame 12.")).toHaveLength(3);
+  const { payload } = example;
+  // the names an agent has to learn are the operation's own; the checks: mcp-evals.test.ts
+  expect(Object.keys(payload).sort()).toEqual(["check", "clip", "reason"]);
+  const said = { clip: "c1", check: "offscreen", reason: "It slides in" };
+  const ok = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
+  const answer = JSON.stringify({ ...example, payload: said });
+  expect(await called({ projectDir: ok, answer })).toEqual([]);
+  expect(await called({ projectDir: ok, answer: "I don't know." })).not.toEqual([]);
 });
 
 it("the 500 clips are a project without problems", () => {

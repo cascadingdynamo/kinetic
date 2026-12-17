@@ -178,7 +178,7 @@ const off = (a: { x: number; y: number } | undefined, b: { x: number; y: number 
   a === undefined ? Number.POSITIVE_INFINITY : Math.hypot(a.x - b.x, a.y - b.y);
 
 /** The frames a `look` showed. */
-function shown(answer: string): number[] {
+export function shownFrames(answer: string): number[] {
   try {
     const { frames } = JSON.parse(answer) as { frames: { at_frame: number }[] };
     return frames.map((f) => f.at_frame);
@@ -209,7 +209,7 @@ export function checkCycling(planted: boolean, result: EvalResult): string[] {
 
   const edits = calls.flatMap((c, i) => (isApplied(c) ? [i] : []));
   const looked = (from: number, to?: number) =>
-    calls.slice(from, to).flatMap((c) => (c.tool === "look" ? shown(c.answer) : []));
+    calls.slice(from, to).flatMap((c) => (c.tool === "look" ? shownFrames(c.answer) : []));
   if (!planted) {
     if ((said !== undefined && !none) || edits.length > 0) faults.push(FALSE_ALARM);
     if (none && looked(0).length === 0) faults.push("it says so without having looked at a frame");
