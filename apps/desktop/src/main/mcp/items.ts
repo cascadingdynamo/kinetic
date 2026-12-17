@@ -58,7 +58,7 @@ export function cut(text: string, max = MAX_NAME): string {
 }
 
 /** A frame as minutes and seconds: "0:02", "0:10.8". */
-function clock(frame: number, fps: number): string {
+export function clock(frame: number, fps: number): string {
   const tenths = Math.round((frame * 10) / fps);
   const seconds = (Math.floor(tenths / 10) % 60).toString().padStart(2, "0");
   return `${Math.floor(tenths / 600)}:${seconds}${tenths % 10 ? `.${tenths % 10}` : ""}`;

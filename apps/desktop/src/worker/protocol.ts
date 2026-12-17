@@ -107,11 +107,29 @@ export interface JobLimits {
   /** Clips disabled by the watchdog earlier, while the code and project.json are unchanged. */
   skip: string[];
 }
+/** Finished frames as one picture: what is shown of each, and where. All in pixels. */
+export interface StripPicture {
+  width: number;
+  height: number;
+  /** The part of every frame that is shown. */
+  crop: { x: number; y: number; width: number; height: number };
+  /** Each frame's cell. Its label goes into the space above it. */
+  cells: {
+    png: Uint8Array;
+    label: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[];
+}
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
   | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
   /** Load and validate only (no frame drawn); answered with `inspected`. */
   | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
+  /** Puts finished frames into one picture. No component code runs; answered with `strip`. */
+  | { type: "strip"; jobId: number; strip: StripPicture }
   | { type: "cancel"; jobId: number };
 
 // ---- host page -> main ----
@@ -137,6 +155,7 @@ export type HostReply =
       clipErrors: ClipError[];
       bounds: ClipBoundsMap;
     }
+  | { type: "strip"; jobId: number; png: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */

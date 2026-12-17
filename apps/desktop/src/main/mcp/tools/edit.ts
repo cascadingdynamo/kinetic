@@ -151,7 +151,7 @@ export const edit = defineTool({
     "- A refusal says which call is wrong and shows one that works.",
     "- `request_id` only groups edits for Undo: an edit sent twice runs twice. If you don't know whether one was made, call find.",
     "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
-    "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail.",
+    "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
     "",
     "The operations, each with the members its payload can have:",

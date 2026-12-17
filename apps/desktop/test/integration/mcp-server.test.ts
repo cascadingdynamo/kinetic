@@ -44,6 +44,7 @@ describe("kinetic mcp", () => {
       "find",
       "learn",
       "list_settings",
+      "look",
       "set_setting",
       "windows",
     ]);

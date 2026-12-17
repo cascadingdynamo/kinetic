@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type Problem, parseProjectText } from "@kinetic/project";
+import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
 import { upgradeForReading } from "./project-upgrade.js";
@@ -17,7 +19,7 @@ export interface LoadedProject {
   problems: Problem[];
 }
 
-function assetEntries(json: unknown): { index: number; id: string; path: string }[] {
+export function assetEntries(json: unknown): { index: number; id: string; path: string }[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
   if (!Array.isArray(assets)) return [];
   const out: { index: number; id: string; path: string }[] = [];
@@ -66,7 +68,10 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     loaded.problems.push({
       severity: "error",
       code: "schema",
-      message: "project.json not found",
+      // another program may hold it: it's there, but can't be read
+      message: existsSync(projectFile)
+        ? en["project.write.unreadable.what"].text
+        : "project.json not found",
       path: [],
       file: "project.json",
     });

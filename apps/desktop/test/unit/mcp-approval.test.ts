@@ -109,7 +109,7 @@ const call = async (tool: Tool, input: object, reply?: Reply, o?: Partial<CallCo
   const ids = tool === edit ? { read_id: readId, request_id: "r1" } : {};
   return runTool(tool, { ...ids, ...input }, context(reply, o));
 };
-const text = (a: ToolAnswer) => a.content.map((c) => c.text).join("\n");
+const text = (a: ToolAnswer) => a.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
 /** The form a call answered with, or the test fails. */
 const form = (a: ToolAnswer) => {
   if (!a.asks) throw new Error(`no form: ${text(a)}`);
@@ -271,6 +271,8 @@ describe("under the write lock", () => {
     const asked = await call(edit, wide());
     const answer = await waiting(3, saveOther, yes(asked));
     expect(text(answer)).toContain("approval.outdated");
+    // `look` shows the project too, but only `find` counts as reading it
+    expect(text(answer)).toContain("Call `find`");
     expect(answer.asks).toBeUndefined();
     expect(width()).toBe(1080);
   });

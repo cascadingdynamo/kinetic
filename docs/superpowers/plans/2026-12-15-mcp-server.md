@@ -272,6 +272,10 @@ Depends on no other branch: it may start as soon as the owner approves.
   | Left alone | Still there after 13 minutes, the call still open; a late Allow Once wrote nothing and a new form came |
   | `claude -p` | Claude Code says no by itself; `approval.declined`; also when told to approve everything itself |
   | Project named `_Moon_ [Mail](http:x)` | Shown as plain text |
+
+  With the real `edit` at 316bd7e7 (Claude Code 2.1.349): Allow Once, Don't Allow, the same value
+  changed while the form is open (nothing written, the agent read again and asked anew), another value
+  changed (asked again, then written), and two edits in parallel (two forms, both written) all behaved.
 - [ ] **Step 6:** Change both rows' wording (today "Ask First has the agent ask you, and stops it until you choose Allowed here.") so that it also covers a yes in the AI app, and the same claim in `docs/guide/settings.md` and `docs/guide/ax.md` ("a yes in the chat changes nothing" stays true). Run. Commit `feat(desktop): ask the user before an ask first action`.
 - [ ] **Step 7: When `feat/mcp-edit` and `feat/mcp-seen` are merged in:**
   - keep the `bytes` argument of `allowed` (`applyCalls`): the other side compiles without it, and `approval.outdated` is silently lost. Keep the test "writes nothing to a project that changed while the edit waited" too

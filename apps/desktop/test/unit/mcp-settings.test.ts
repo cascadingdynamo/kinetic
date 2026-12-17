@@ -110,7 +110,11 @@ function serve(projects: string[]) {
       ...(form ? { form: { approvals, ...(reply ? { reply } : {}) } } : {}),
     }).finally(() => turn?.end());
     const data = answer.structuredContent ?? {};
-    return { ...answer, text: answer.content.map((c) => c.text).join("\n"), data };
+    return {
+      ...answer,
+      text: answer.content.map((c) => ("text" in c ? c.text : "")).join("\n"),
+      data,
+    };
   };
   /** A look at all of the project, or what `input` asks for. */
   const look = async (input: object = { response_format: "detailed" }) => {

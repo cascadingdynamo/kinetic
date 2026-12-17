@@ -19,12 +19,13 @@
  *
  * Reasons are one plain sentence each, ready for "Couldn't read safe zones from <file>: <reason>".
  */
-import { constants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
 import { serialize } from "node:v8";
 import { tooDeepAt } from "@kinetic/engine";
 import type { SafeZoneFile } from "../shared/bridge.js";
+
+import { PLAIN_READ_FLAGS, readCapped } from "./bounded-file.js";
 
 export type { SafeZoneFile };
 
@@ -54,9 +55,6 @@ const NO_CLONE = "It holds values a safe-zone file can't contain.";
 /** The deepest nesting of { } and [ ] read. The format needs about 5; Electron can't pass on a
     value a few thousand levels deep, and that would fail the whole call, not just this file. */
 export const SAFE_ZONES_MAX_DEPTH = 64;
-
-/** On Windows these flags don't exist (Node gives undefined): there they are simply left out. */
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
@@ -153,18 +151,6 @@ export function clonableOrError(entry: SafeZoneFile): SafeZoneFile {
   }
 }
 
-/** Reads at most `max` bytes from an open file. */
-async function readCapped(h: fsp.FileHandle, max: number): Promise<Uint8Array> {
-  const buf = new Uint8Array(max);
-  let n = 0;
-  while (n < max) {
-    const { bytesRead } = await h.read(buf, n, max - n, n);
-    if (bytesRead === 0) break;
-    n += bytesRead;
-  }
-  return buf.subarray(0, n);
-}
-
 /**
  * Reads one file of the folder whose real path is `realRoot`. Null when the file is gone by now
  * (it was removed after the folder was listed: there is nothing to report).
@@ -193,7 +179,7 @@ export async function readSafeZoneFile(
 
   let h: fsp.FileHandle;
   try {
-    h = await fsp.open(real, OPEN_FLAGS);
+    h = await fsp.open(real, PLAIN_READ_FLAGS);
   } catch (e) {
     if (code(e) === "ENOENT") return null;
     return { file: name, error: readReason(e) };

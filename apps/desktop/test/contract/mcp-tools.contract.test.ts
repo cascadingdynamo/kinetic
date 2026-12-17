@@ -34,6 +34,16 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "learn.topicOrQuery": { topic: "moveClip", query: "clip" },
     "learn.cursorGone": { cursor: "cur_nope" },
   },
+  look: {
+    "look.oneWay": { frames: [1], every_frames: 2 },
+    "look.badFrame": { frames: [900_000] },
+    "look.badRange": { from_frame: 9, to_frame: 3 },
+    "look.noChanges": { at: "changes", from_frame: 1, to_frame: 2 },
+    "look.badCrop": { crop: { x: 0, y: 0, width: 5000, height: 5 } },
+    "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
+    "look.cantDraw": { project: "broken" },
+    "look.stalled": { project: "stalls" },
+  },
   find: {
     "item.ambiguous": { item: "Panel" },
     "item.notFound": { item: "Title 13x" },
@@ -96,7 +106,12 @@ const context = (dir = base): CallContext => ({
   signal: new AbortController().signal,
   renderer: async () => ({
     inspect: async () => ({ problems: [], components: describeComponents(BUILTIN_COMPONENTS) }),
-    renderFrame: () => Promise.reject(new Error("not here")),
+    renderFrame: async () => {
+      if (dir.endsWith("stalls"))
+        throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+    },
+    strip: async () => new Uint8Array(),
     componentTable: () => null,
   }),
   gate: async () => ({ access: "allowed" }),
@@ -111,7 +126,8 @@ const context = (dir = base): CallContext => ({
     throw e;
   },
 });
-const textOf = (a: Awaited<ReturnType<typeof runTool>>) => a.content.map((c) => c.text).join("\n");
+const textOf = (a: Awaited<ReturnType<typeof runTool>>) =>
+  a.content.map((c) => ("text" in c ? c.text : "")).join("\n");
 
 /** Checks a refusal as the agent reads it. */
 function lint(tool: Tool, text: string, code: string) {
@@ -158,13 +174,24 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     const broken = join(base, "broken");
     mkdirSync(broken, { recursive: true });
     writeFileSync(join(broken, "project.json"), "{");
+    for (const [name, width] of [
+      ["stalls", 1080],
+      ["wide", 3840],
+    ] as const) {
+      mkdirSync(join(base, name), { recursive: true });
+      const doc = manyClips();
+      writeFileSync(
+        join(base, name, "project.json"),
+        JSON.stringify({ ...doc, settings: { ...doc.settings, width } }),
+      );
+    }
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
           .replace("<other>", String(other)),
       );
-      const dir = input.project === "broken" ? broken : base;
+      const dir = input.project ? join(base, input.project) : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
     }
   });
@@ -236,6 +263,11 @@ it("what the other eval tasks ask for can be learned, and their checks know a wr
   const answer = (text: string) => failing({ projectDir: base, answer: text });
   expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
   expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
+
+  const { check: jumps } = await loadEvalTask("look-at-a-jump");
+  const seen = (text: string) => jumps({ projectDir: base, answer: text });
+  expect(await seen("On frames 37 to 39 it is back at the left edge.")).toEqual([]);
+  expect(await seen("It jumps at frame 12.")).toHaveLength(3);
 });
 
 it("the setting an eval task asks for can be found and set, and its check knows a wrong one", async () => {

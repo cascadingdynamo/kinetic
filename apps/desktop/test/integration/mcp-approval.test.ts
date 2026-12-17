@@ -76,6 +76,22 @@ describe("an older client", () => {
     expect((await server.call("echo", { text: "a" })).result?.isError).toBeUndefined();
   });
 
+  it("holds up no later edit with one whose own capabilities are malformed", async () => {
+    place.settings({ "kinetic.agents.editing": "allowed" });
+    const server = await serve({ elicitation: {} });
+    const id = await server.look();
+    const payload = { clip: "c1", path: ["props", "size"], value: 111 };
+    const calls = [{ type: "setProp", payload }];
+    for (const elicitation of [null, 5])
+      await server.request("tools/call", {
+        name: "edit",
+        arguments: { read_id: id, request_id: "bad", calls },
+        _meta: { "io.modelcontextprotocol/clientCapabilities": { elicitation } },
+      });
+    expect((await server.resize(id, 222)).result?.isError).toBeUndefined();
+    expect(place.size()).toBe(222);
+  });
+
   it("gets other edits' forms, and their answers are written, while one stays unanswered", async () => {
     const server = await serve({ elicitation: {} });
     const id = await server.look();
@@ -92,6 +108,18 @@ describe("an older client", () => {
     server.send({ id: (await form(server, 3)).id, result: choose("Don't Allow") });
     expect(textOf(await first)).toContain("approval.declined");
     expect(place.size()).toBe(333);
+  });
+
+  it("looks while a question waits: at once, without one of its own, and the yes still counts", async () => {
+    const server = await serve({ elicitation: {} });
+    const edit = server.resize(await server.look(), 222);
+    const asked = await form(server);
+    const looked = await server.call("look", { frames: [0] });
+    expect(looked.result?.content?.[0], textOf(looked)).toMatchObject({ type: "image" });
+    expect(server.lines().filter((m) => m.method)).toHaveLength(1);
+    server.send({ id: asked.id, result: choose("Allow Once") });
+    expect((await edit).result?.isError).toBeUndefined();
+    expect(place.size()).toBe(222);
   });
 
   it("that goes away with the question open has changed nothing", async () => {
