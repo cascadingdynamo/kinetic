@@ -21,6 +21,7 @@ import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
 import { defineTool, type ToolContext } from "../tool.js";
+import { WRITE_COMPONENT } from "../topics.js";
 
 /** How long one call takes, loading included: an MCP client gives a call up after 60 s by default. */
 export const MAX_CALL_MS = 30_000;
@@ -69,9 +70,10 @@ const output = z.strictObject({
 
 /** What to do about a clip that fails to draw. */
 const FIXES: Readonly<Record<ClipError["kind"], string>> = {
-  "unknown-component": "Use a component that find lists, or correct the component's file.",
+  "unknown-component": `Use a component that find lists, or correct or write the component's file. ${WRITE_COMPONENT}`,
   "draw-threw": "Correct the component's code, or the props that this clip gives it.",
-  "missing-asset": "Put the asset's file back, or give the clip another asset.",
+  "missing-asset":
+    'Put the asset\'s file back, or give the clip another asset. How to get a font: learn {"topic":"guide:fonts"}.',
   "impure-call":
     "Work everything out from `time` and the props (`time.random(n)` for chance), so each frame always draws the same.",
   "timed-out":
@@ -251,6 +253,10 @@ function answerOf(
         ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
         ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
         ...place(p),
+        ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
+        ...(p.code === "component-build"
+          ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
+          : {}),
         ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
       }))
       .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),

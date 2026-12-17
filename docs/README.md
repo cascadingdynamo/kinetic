@@ -11,6 +11,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [plugins.md](plugins.md): planned plugins: every plugin idea, what is plugin and what is core, and what each waits on.
 - [infrastructure.md](infrastructure.md): ideas for long-term stability, diagnostics and testing: what exists, what is planned, what is missing and what would justify more. A reference, not a plan.
 - [generated/components.md](generated/components.md): props of every built-in component (generated).
+- [generated/guides.md](generated/guides.md): how to write a component, place a clip and get a font, and what Kinetic can't do yet: what agents get from `learn` (generated).
 - [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
 - [generated/operations.md](generated/operations.md): every operation (a kind of edit) `kinetic apply` runs: its payload, an example and its refusals (generated).
 - [generated/settings.md](generated/settings.md): every setting, its scope, type, default and agent access (generated).
@@ -22,7 +23,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [settings](guide/settings.md): the settings registry: scopes and files, the v1 migration, the Settings dialog, project prefs and Undo, import and export, extension settings, settings vs state, how to add a setting.
   - [strings](guide/strings.md): the strings file: keys, slots, translator notes, placeholders and plurals, extension text, how to add a key or a language.
   - [ax](guide/ax.md): what agents see: refusals, change results, verifying a change, the AX checks.
-  - [components](guide/components.md): rules for writing draw() and the sandbox limits.
+  - [components](guide/components.md): more on draw() and the sandbox limits, for people who work on Kinetic.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
   - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.

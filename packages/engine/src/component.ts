@@ -53,6 +53,33 @@ export interface DrawHelpers {
   lerp(a: number, b: number, t: number): number;
 }
 
+/** Each helper's call and what it does, for `learn` and the docs (the type makes a missing one a
+    compile error). */
+export const DRAW_HELPER_WORDS: {
+  readonly [K in keyof DrawHelpers]: { call: string; does: string };
+} = {
+  image: {
+    call: "h.image(id)",
+    does: "The image asset with this id, for `ctx.drawImage`, with its `width` and `height` in pixels. Without such an asset the clip fails to draw.",
+  },
+  font: {
+    call: "h.font(id)",
+    does: "The family name of the font asset with this id, to be quoted: `ctx.font = props.size + 'px \"' + h.font(props.font) + '\"'`. Without such an asset the clip fails to draw.",
+  },
+  drawComponent: {
+    call: "h.drawComponent(name, props)",
+    does: "Draws another component here, with the same `time`. Props left out take their default. What `ctx` is set to (position, opacity) holds for it, and is as before afterwards.",
+  },
+  ease: {
+    call: "h.ease(easing, t)",
+    does: "First holds `t` to 0 to 1, then eases it: 0 gives 0, 1 gives 1, and between them the `Back` easings go beyond. `easing` is a name or a `cubicBezier`, as in `guide:editing`.",
+  },
+  lerp: {
+    call: "h.lerp(a, b, t)",
+    does: "`a + (b - a) * t`. It holds `t` to nothing: below 0 or above 1 it goes beyond `a` and `b`.",
+  },
+};
+
 export type DrawFn<P> = (
   ctx: OffscreenCanvasRenderingContext2D,
   props: P,

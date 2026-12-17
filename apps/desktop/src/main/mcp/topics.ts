@@ -6,9 +6,13 @@
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
+  DRAW_HELPER_WORDS,
   DRAW_TIME_FIELDS,
+  defaultTransform,
   EASING_NAMES,
   type PropDef,
+  TRANSFORM_FIELDS,
+  UNIT_WORDS,
 } from "@kinetic/engine";
 import {
   exampleProject,
@@ -31,6 +35,9 @@ export interface Topic {
   body(): string;
   example?: OperationCall;
 }
+
+/** Where an agent that misses a component, or whose own doesn't work, is sent. */
+export const WRITE_COMPONENT = 'How to write a component: learn {"topic":"guide:components"}.';
 
 const SAFE = Number.MAX_SAFE_INTEGER;
 
@@ -152,6 +159,166 @@ export const videoFormatLines = (): string[] => [
   "",
 ];
 
+/** What a component's `draw` gets as `h`, as a table. */
+const helperLines = (): string[] => [
+  "| Helper | What it does |",
+  "|---|---|",
+  ...Object.values(DRAW_HELPER_WORDS).map(({ call, does }) => `| \`${call}\` | ${does} |`),
+  "",
+];
+
+const NO_MODIFIERS =
+  "A project can't have modifiers of its own: a clip takes Kinetic's (the `modifier:<name>` topics).";
+
+/** How to write a component of a project's own, for someone without Kinetic's source. Its example is
+    built and drawn by the tests (mcp-learn.test.ts, mcp-look.test.ts). */
+export const componentGuideLines = (): string[] => [
+  "A component is one TypeScript file in the project: the props a clip can set, and a `draw` function that paints a frame.\n",
+  "## The file\n",
+  "- Kinetic's tools don't write component files: write it yourself with the file access you have. Kinetic neither gives nor limits that access: Agent Edits in its settings covers only its own tools. If you can't write files, give the user the code and its path.",
+  "- Its path is `components/<Name>.ts`, beside `project.json`: directly in `components`, and not `.tsx`. Each such file has one component, as its `export default`.",
+  '- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists those there): the name of a built-in would replace it.\n',
+  "## A whole example\n",
+  "```ts",
+  `import { defineComponent, p } from "kinetic";
+
+const RADIUS = 200; // the same in every clip
+const INK = "#222222";
+const LINE = 12;
+// [calm, scared]
+const EYES = [16, 40];
+const BROWS = [-80, -140];
+const MOUTH = [8, 60];
+const NOSE = "M0 10 L-15 35 L15 35 Z";
+
+// A face. One number, fear, directs all of it.
+export default defineComponent({
+  name: "Face",
+  props: {
+    color: p.color({ default: "#ffcc00", title: "Color", description: "Of the skin." }),
+    fear: p.number({ min: 0, max: 1, title: "Fear", description: "0 is calm, 1 is scared." }),
+  },
+  draw(ctx, props, time, h) {
+    const now = ([calm, scared]) => h.lerp(calm, scared, props.fear);
+    const oval = (x, y, across, down) => {
+      ctx.beginPath();
+      ctx.ellipse(x, y, across, down, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ctx.translate(time.width / 2, time.height / 2);
+    ctx.fillStyle = props.color;
+    oval(0, 0, RADIUS, RADIUS);
+    ctx.fillStyle = INK;
+    for (const x of [-RADIUS / 2, RADIUS / 2]) {
+      oval(x, 0, now(EYES), now(EYES));
+      oval(x, now(BROWS), RADIUS * 0.25, LINE);
+    }
+    oval(0, RADIUS / 2, RADIUS * 0.25, now(MOUTH));
+    ctx.fill(new Path2D(NOSE));
+  },
+});`,
+  "```\n",
+  "## props\n",
+  "What a clip can change, each one a call:\n",
+  '- `p.number`, `p.int`: `{ default, min, max, step, unit }`. `p.color`: `{ default: "#rrggbb" }`, or `#rrggbbaa`. `p.text`: `{ default, multiline }`. `p.boolean`: `{ default }`. `p.select`: `{ options: ["a", "b"], default }`.',
+  '- `p.asset({ kind: "image" })` or `"font"`: the id of one of the project\'s assets. It has no default.',
+  "- `p.list(p.number())`, `p.object({ label: p.text(), value: p.number() })`: several values in one.",
+  `- All take \`title\` (a label) and \`description\` (one sentence), which the user sees. A number's \`unit\` is one of: ${UNIT_WORDS.join(", ")}. With \`frames\` it keeps its time when the project's fps changes.`,
+  "- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number, like `fear`, and put keys on that.",
+  "- Make every color, text, size and timing that a clip may change a prop: `check` suggests it for one written inside `draw`. Put a value that never changes in a constant at the top of the file.\n",
+  "## draw(ctx, props, time, h)\n",
+  "`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them anew. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there, so that needs no props (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:\n",
+  ...drawTimeLines(),
+  'SVG paths (`Path2D`), glows (`ctx.shadowBlur` with `shadowColor`) and `ctx.filter = "blur(30px)"` work too.\n',
+  'Time an intro from `clipFrame` and an exit from `clipDuration - clipFrame`, never from `frame`, so that the clip can be moved: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.\n',
+  "`h` has:\n",
+  ...helperLines(),
+  "## The same frame, the same picture\n",
+  "Frames are drawn in any order and more than once, so `draw` works everything out from `props` and `time`, and keeps nothing for the next:\n",
+  "- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip. For chance, use `time.random(n)` with a different `n` for each value.",
+  "- `draw` isn't `async` and returns nothing. It must be fast: all clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.",
+  "- Use only the project's fonts (`guide:fonts`).\n",
+  "## bounds(props, env)\n",
+  "Optional, beside `draw`: gives `{ x, y, width, height }`, the box around the content at rest, before the clip's `transform`, for the user's handles in the Preview. `env` has `width`, `height`, `font(id)` and `measureText(text, { font })`.\n",
+  "## Imports\n",
+  '- `"kinetic"` gives `defineComponent`, `p`, `ease` and `EASING_NAMES`.',
+  "- Share code between components in files in `components/lib`, imported by a relative path.",
+  "- npm packages come from the project's own `node_modules`. Node's modules aren't there.\n",
+  `${NO_MODIFIERS}\n`,
+  "## Then use it\n",
+  "1. Call check: it names what doesn't build, with file and line.",
+  "2. Put it on a visual track with edit, as one of its `calls`:\n",
+  "```json",
+  '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Face","from":0,"duration":90,"props":{"fear":{"keyframes":[{"frame":30,"value":1,"easing":"easeInOutCubic"},{"frame":60,"value":0}]}}}}}',
+  "```\n",
+  "3. Call check with the clip's frames: only then are errors inside `draw` found. Then call look.",
+];
+
+const SIZE = { width: 1920, height: 1080 };
+
+/** Every value of a clip's `transform`, and how they work together. */
+const transformLines = (): string[] => [
+  "Every visual clip can have a `transform`. It moves, scales, turns and fades all that the clip's component draws.\n",
+  `| Value | Unit | Default in a ${SIZE.width} × ${SIZE.height} video | Meaning |`,
+  "|---|---|---|---|",
+  ...Object.entries(defaultTransform(SIZE.width, SIZE.height)).map(([key, value]) => {
+    const { unit, does } = TRANSFORM_FIELDS[key as keyof typeof TRANSFORM_FIELDS];
+    return `| \`${key}\` | ${unit} | ${value} | ${does} |`;
+  }),
+  "",
+  "- Each is a number and can have keys. One that a clip doesn't have is its default, so set only what you change.",
+  "- The clip is first scaled and rotated around the anchor, then moved by `x` and `y`. Those two say how far it moves, not where it is: what a component draws in the middle of the frame comes to 300 pixels from the left with `x` = 300 - width / 2.",
+  "- To scale or turn something that isn't in the middle around itself, put the anchor on its middle first. Moving the anchor of a clip that is scaled or rotated already also moves what is seen.",
+  "- Keep `opacity` from 0 to 1. A value outside that is ignored, so below 0 the clip is seen in full: give opacity no easing that overshoots (those with `Back` in their name).\n",
+  "Set a value that doesn't move with edit, as one of its `calls`:\n",
+  "```json",
+  '{"type":"setProp","payload":{"clip":"<clip id>","path":["transform","scale"],"value":0.5}}',
+  "```\n",
+  "To move it, first call `setAnimated` for the same `path`, then `setKeyframe` for each key. A key's `frame` is a frame of the video, not of the clip.",
+];
+
+/** How a project without a font gets one (until Kinetic ships some, #439). */
+const fontLines = (): string[] => [
+  "The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.\n",
+  "1. Put the font's file into the project's folder, say in `assets/fonts`. Kinetic's tools don't copy files: use the file access you have, or ask the user to do it. Where to get one:",
+  "   - The user has a font they want, and the right to use it. Ask them.",
+  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its licence, `LICENSE.txt`, beside it. Every project made from Example has both, so copy both from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.",
+  "2. Make it an asset and use its id, with edit. Both can be `calls` of one edit:\n",
+  "```json",
+  '{"type":"addAsset","payload":{"asset":{"id":"inter","type":"font","path":"assets/fonts/Inter-Bold.ttf"}}}',
+  "```",
+  "```json",
+  '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"inter","size":160}}}}',
+  "```\n",
+  "3. Call check with the clip's frames, then look.\n",
+  'A file is one weight and style: for a regular and a bold text, add two files. For your own component, take the font as a prop: `p.asset({ kind: "font" })` (`guide:components`).',
+];
+
+/** What isn't there yet. Each line has its guard in mcp-learn.test.ts: one that fails has come true. */
+const limitLines = (): string[] => [
+  "## Sound\n",
+  "- An audio clip has one `volume` for all of its length (`setAudioClip`). It can't have keys, so there are no fades: use a sound file that has the fade in it.",
+  "- Kinetic's tools give no waveform and no beats, and a component gets nothing of the sound. To time something to music, ask the user for the moments, or find them with tools of your own, and put keys or clips at those frames.",
+  "- The Preview plays no sound and an exported video has none. Tell the user so when they ask for sound.\n",
+  "## Between clips\n",
+  "- There are no transitions: let two clips on two tracks overlap, and put keys on the `opacity` or `x` of the upper one.",
+  "- A clip has no mask and no blend mode to set. A component of your own can do both in `draw`: `ctx.clip()` cuts what it draws, and `ctx.globalCompositeOperation` blends it with the clips below. If that clip has a modifier, it blends only with what it drew itself.",
+  "- No clip can be the parent of others. A group (`setClipGroup`) only selects them and moves them in time together. To move several things as one, draw them in one component, with `h.drawComponent` for those that are components already, and move that clip.",
+  `- ${NO_MODIFIERS}\n`,
+  "## A seamless loop\n",
+  "Every motion repeats a whole number of times over the loop's N frames, so that frame N would be the same as frame 0. Frame N isn't in the video: the last one, N - 1, is one step before frame 0, not the same as it. In `draw`, with a clip as long as the loop:\n",
+  "```ts",
+  `const CYCLES = 3; // a whole number
+const turn = (time.clipFrame / time.clipDuration) * CYCLES * Math.PI * 2;
+const sway = Math.sin(turn) * props.sway;`,
+  "```\n",
+  "With keys, give the first value again at frame N, not at N - 1. Then call look with the last two frames and the first two together, such as 298, 299, 0 and 1 of 300: each step should look alike.\n",
+  "## Undo\n",
+  "- Undo Agent Change takes back what your edits changed in `project.json`. It leaves the files you wrote or copied (components, fonts, images) as they are. Keep what you need to put them back.",
+  "- Before you delete a component file, take out every clip that uses it. Undo can bring such a clip back but not the file, so keep the file while the user may still undo.",
+  "- The user's History has your change to a component file only while that file is open in Kinetic's Code Editor.",
+];
+
 const guide = (name: string, summary: string, lines: () => string[]): Topic => ({
   topic: `guide:${name}`,
   title: name,
@@ -169,6 +336,18 @@ export const KINETIC_TOPICS: readonly Topic[] = [
       "\nThe examples and refusals of every operation are about this project:\n",
       ...exampleProjectLines(),
     ],
+  ),
+  guide("components", "How to write a component of the project's own.", componentGuideLines),
+  guide(
+    "transform",
+    "Where a clip is, how big, turned and see-through: every value with its unit and default.",
+    transformLines,
+  ),
+  guide("fonts", "How to get a font into a project, which all text needs.", fontLines),
+  guide(
+    "limits",
+    "What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, seamless loops, and what Undo leaves.",
+    limitLines,
   ),
   guide("draw-time", "What a component's draw gets as `time`: its frame, progress and size.", () =>
     drawTimeLines(),
@@ -190,7 +369,13 @@ export const KINETIC_TOPICS: readonly Topic[] = [
       topic: `component:${name}`,
       title: name,
       summary: `A built-in component. It takes ${Object.keys(props).join(", ")}.`,
-      body: () => propLines(props).join("\n"),
+      body: () =>
+        [
+          ...propLines(props),
+          ...(Object.values(props).some((d) => d.meta.assetKind === "font")
+            ? ["It needs a font of the project: `guide:fonts` says how to get one."]
+            : []),
+        ].join("\n"),
     }),
   ),
   ...[...BUILTIN_MODIFIERS.values()].map(

@@ -3,13 +3,16 @@
  * cell is the frame `kinetic render-frame` writes, and a component that hangs stops neither this
  * look nor the next one. Which frames and what is said with them: test/unit/mcp-look.test.ts.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
+import { blankProjectText } from "../../src/main/templates/make-generated.js";
+import { DEV_RESOURCE_PATHS } from "../../src/main/templates/resource-dir.js";
 import { runCli } from "./electron-harness.js";
 import { CROSS_MACHINE, compareFrame, EXACT } from "./golden-compare.js";
 import { type Peer, Place } from "./mcp-peer.js";
@@ -74,6 +77,13 @@ export default defineComponent({
     assets: [],
   };
   writeFileSync(join(dir, "project.json"), JSON.stringify({ ...project, tracks }));
+}
+/** How many pixels of `png` have a colour that is `wanted`. */
+function count(png: PNG, wanted: (rgb: [number, number, number]) => boolean): number {
+  let n = 0;
+  for (let i = 0; i < png.data.length; i += 4)
+    if (wanted([png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0])) n++;
+  return n;
 }
 /** Whether something light is written in `png` from `x0` to `x1`, above a cell at `y`. */
 function written(png: PNG, x0: number, x1: number, y: number): boolean {
@@ -355,4 +365,124 @@ describe("look and contact-sheet", () => {
     expect(second.frames.map((f) => f.at_frame)).toEqual([1]);
     expect(second.clip_errors).toHaveLength(12);
   });
+});
+
+/** What an agent does with only an installed Kinetic, a Blank project and its own file access (#463). */
+it("a Blank project gets a component and text from what learn says alone", async () => {
+  const at = (...p: string[]) => join(place.project, ...p);
+  rmSync(at("components"), { recursive: true });
+  writeFileSync(at("project.json"), blankProjectText(640, 360));
+  const server = await place.serve();
+  await server.hello();
+  const blocks = async (topic: string, language: string) => {
+    let text = "";
+    for (let cursor: string | undefined; ; ) {
+      const { result } = await server.call("learn", { topic, ...(cursor ? { cursor } : {}) });
+      const page = result?.structuredContent as { body: string; more?: { cursor: string } };
+      text += page.body;
+      cursor = page.more?.cursor;
+      if (!cursor) break;
+    }
+    return [...text.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``, "g"))].map(
+      (m) => m[1] as string,
+    );
+  };
+  const calls = async (topic: string, track: string, clip = "") =>
+    (await blocks(topic, "json")).map(
+      (b) =>
+        JSON.parse(b.replace("<track id>", track).replace("<clip id>", clip)) as {
+          type: string;
+          payload: { asset?: { path: string } };
+        },
+    );
+  const change = async (list: object[]) => {
+    const { result } = await server.call("edit", {
+      read_id: await server.look(),
+      request_id: "first",
+      calls: list,
+    });
+    expect(result?.isError, result?.content?.[0]?.text).toBeUndefined();
+    return result?.structuredContent as { created: { id: string }[]; warnings: string[] };
+  };
+
+  mkdirSync(at("components"));
+  writeFileSync(at("components", "Face.ts"), (await blocks("guide:components", "ts"))[0] ?? "");
+  const face = await change(await calls("guide:components", "main"));
+  expect(face.warnings).toEqual([]);
+
+  const fonts = await calls("guide:fonts", "words");
+  const path = fonts[0]?.payload.asset?.path ?? "";
+  // the template in the installed app: an entry of DEV_RESOURCE_PATHS is what the installers ship
+  const template = fileURLToPath(
+    new URL(`../../../../${DEV_RESOURCE_PATHS["templates/example"]}/`, import.meta.url),
+  );
+  expect(readFileSync(join(template, dirname(path), "LICENSE.txt"), "utf8")).toContain(
+    "SIL Open Font License",
+  );
+  mkdirSync(at(dirname(path)), { recursive: true });
+  copyFileSync(join(template, path), at(path));
+  await change([
+    { type: "addTrack", payload: { track: { id: "words", name: "Words", kind: "visual" } } },
+    ...fonts,
+  ]);
+
+  const checked = await server.call("check", { from_frame: 0, to_frame: 60 });
+  expect(checked.result?.structuredContent).toMatchObject({ ok: true, problems: [] });
+  const colours = async (frame: number) => {
+    const { png, told } = await lookWith(server, { frames: [frame] });
+    expect(told.clip_errors).toEqual([]);
+    const shown = PNG.sync.read(png);
+    return {
+      skin: count(shown, ([r, g, b]) => r > 200 && g > 160 && b < 90),
+      ink: count(shown, (rgb) => rgb.every((v) => v > 25 && v < 45)),
+    };
+  };
+  // the one number moves every part: scared, then calm
+  const [scared, calm] = [await colours(30), await colours(80)];
+  expect(scared.ink).toBeGreaterThan(calm.ink * 2);
+  expect(calm.ink).toBeGreaterThan(100);
+
+  // half the size in both directions is a quarter of the pixels; the text covers some, and the
+  // frame cuts the big face
+  await change(await calls("guide:transform", "", face.created[0]?.id));
+  const small = await colours(80);
+  expect(small.skin).toBeGreaterThan(1000);
+  expect(small.skin).toBeLessThan(calm.skin / 2);
+});
+
+it("the eval task of a component knows a right one from a wrong one", async () => {
+  const { project, check } = await loadEvalTask("make-a-component");
+  if (typeof project !== "function") throw new Error("the task writes its own project");
+  const dir = join(place.base, "eval");
+  mkdirSync(join(dir, "components"), { recursive: true });
+  await project(dir);
+  const score = () => check({ projectDir: dir, answer: "" });
+  expect(await score()).toEqual([expect.stringContaining("No clip uses")]);
+  const json = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+  json.tracks[0].clips.push({ id: "r", component: "Ring", from: 0, duration: 90, props: {} });
+  writeFileSync(join(dir, "project.json"), JSON.stringify(json));
+  const ring = (paint: string) =>
+    writeFileSync(
+      join(dir, "components", "Ring.ts"),
+      `import { defineComponent } from "kinetic";
+export default defineComponent({
+  name: "Ring",
+  props: {},
+  draw(ctx, props, time, h) {
+    ctx.strokeStyle = ctx.fillStyle = "#ff5a36";
+    ctx.lineWidth = 30;
+    ctx.beginPath();
+    const end = h.ease("easeOutCubic", time.clipFrame / 30) * Math.PI * 2;
+    ctx.arc(time.width / 2, time.height / 2, 100, 0, end);
+    ${paint};
+  },
+});
+`,
+    );
+  ring("ctx.stroke()");
+  expect(await score()).toEqual([]);
+  ring("ctx.fill()");
+  expect(await score()).toEqual([expect.stringContaining("open in the middle")]);
+  ring("ctx.strok()");
+  expect(await score()).toEqual([expect.stringContaining("fails to draw")]);
 });

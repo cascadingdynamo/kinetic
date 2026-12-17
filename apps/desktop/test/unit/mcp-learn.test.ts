@@ -1,11 +1,24 @@
 /** `learn`: how to do something in Kinetic, from its own registries and the project's techniques. */
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, EASING_NAMES } from "@kinetic/engine";
-import { getOperation, isRefusal, publicOperationTypes } from "@kinetic/project";
+import { fileURLToPath } from "node:url";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  DRAW_HELPER_WORDS,
+  DRAW_TIME_FIELDS,
+  defaultTransform,
+  EASING_NAMES,
+  p,
+  TRANSFORM_KEYS,
+  UNIT_WORDS,
+} from "@kinetic/engine";
+import { getOperation, isRefusal, projectSchema, publicOperationTypes } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { bundleComponents } from "../../src/main/bundle-components.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { piece } from "../../src/main/mcp/pages.js";
+import { listTools } from "../../src/main/mcp/registry.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
@@ -256,6 +269,143 @@ describe("what Kinetic says", () => {
 
   it("says that techniques are provisional", () => {
     expect(learn.description).toMatch(/provisional/);
+  });
+});
+
+/** For someone who has Kinetic but not its source (#463). What they say is drawn in mcp-look.test.ts. */
+describe("the guides for a first project", () => {
+  const body = async (topic: string) => {
+    const pages = await all({ topic });
+    expect(pages.length, topic).toBe(1);
+    return pages.map((p) => p.body).join("");
+  };
+  const src = fileURLToPath(new URL("../../src/", import.meta.url));
+
+  it.each(["components", "transform", "fonts", "limits"])(
+    "%s is in the list and named in learn's description",
+    async (name) => {
+      const topics = (await all({})).flatMap((p) => p.topics ?? []);
+      expect(topics.map((t) => t.topic)).toContain(`guide:${name}`);
+      expect(learn.description).toContain(`\`guide:${name}\``);
+    },
+  );
+
+  it("components has every prop kind, unit, helper and field of time", async () => {
+    const text = await body("guide:components");
+    for (const kind of Object.keys(p)) expect(text).toContain(`p.${kind}`);
+    for (const unit of UNIT_WORDS) expect(text).toContain(unit);
+    for (const { call } of Object.values(DRAW_HELPER_WORDS)) expect(text).toContain(call);
+    for (const field of Object.keys(DRAW_TIME_FIELDS)) expect(text).toContain(`| ${field} |`);
+  });
+
+  it("its example builds, with nothing to suggest", async () => {
+    const source = /```ts\n([\s\S]*?)```/.exec(await body("guide:components"))?.[1] ?? "";
+    expect(source.split("\n").length).toBeLessThan(70);
+    put("components/Face.ts", source);
+    const { code, problems } = await bundleComponents(project);
+    expect(problems).toEqual([]);
+    expect(code).toContain('"Face"');
+  });
+
+  it("says who writes a file, and nothing of Kinetic controlling it", async () => {
+    expect(await body("guide:components")).toMatch(/Kinetic neither gives nor limits that access/);
+    for (const topic of ["guide:components", "guide:fonts"])
+      expect(await body(topic)).toMatch(/Kinetic's tools don't (write|copy)/);
+  });
+
+  it("the loop's code meets its start, in steps that are all alike", async () => {
+    const code = /```ts\n([\s\S]*?)```/.exec(await body("guide:limits"))?.[1] ?? "";
+    const at = new Function("time", "props", `${code}\nreturn { turn, sway };`);
+    const sway = (clipFrame: number) =>
+      at({ clipFrame, clipDuration: 300 }, { sway: 50 }).sway as number;
+    expect(sway(300)).toBeCloseTo(sway(0));
+    expect(sway(299)).not.toBeCloseTo(sway(0));
+    expect(sway(0) - sway(299)).toBeCloseTo(sway(1) - sway(0));
+    expect(sway(25)).toBeCloseTo(50);
+  });
+
+  it("transform has every value with its default", async () => {
+    const text = await body("guide:transform");
+    const defaults = defaultTransform(1920, 1080);
+    for (const key of TRANSFORM_KEYS)
+      expect(text).toMatch(new RegExp(`\\| \`${key}\` \\| [^|]+ \\| ${defaults[key]} \\|`));
+  });
+
+  it("a component that takes a font sends to the guide for it, and no other does", async () => {
+    expect(await body("component:Text")).toContain("guide:fonts");
+    expect(await body("component:Caption")).toContain("guide:fonts");
+    expect(await body("component:Rect")).not.toContain("guide:fonts");
+  });
+
+  it("a component that isn't built in sends to find and to the guide", async () => {
+    expect(await call({ topic: "component:Ring" })).toMatchObject({
+      code: "learn.unknownTopic",
+      fix: expect.stringMatching(/find.*guide:components/),
+    });
+  });
+
+  // When one of these fails, Kinetic can do more than guide:limits says: correct the guide too.
+  describe("limits are still so:", () => {
+    const track = (kind: string) => {
+      const { options } = projectSchema.shape.tracks.element;
+      const one = options.find((o) => o.shape.kind.value === kind);
+      if (!one) throw new Error(kind);
+      return one.shape;
+    };
+    const sources = (dir: string) =>
+      readdirSync(join(src, dir), { recursive: true, encoding: "utf8" })
+        .filter((f) => /\.tsx?$/.test(f))
+        .map((f) => ({
+          file: f.replaceAll("\\", "/"),
+          text: readFileSync(join(src, dir, f), "utf8"),
+        }));
+
+    it("one volume for a whole clip", () => {
+      const clip = track("audio").clips.element.shape;
+      if (!("volume" in clip)) throw new Error("an audio clip has no volume");
+      const { volume } = clip;
+      expect(volume.safeParse(0.5).success).toBe(true);
+      const keyframes = [{ id: "k", frame: 0, value: 1 }];
+      expect(volume.safeParse({ keyframes }).success).toBe(false);
+    });
+
+    it("a component gets nothing of the sound", () => {
+      expect([...Object.keys(DRAW_TIME_FIELDS), ...Object.keys(DRAW_HELPER_WORDS)].sort()).toEqual(
+        "clipDuration clipFrame drawComponent ease font fps frame height image lerp progress random width".split(
+          " ",
+        ),
+      );
+      for (const { name } of listTools()) expect(name).not.toMatch(/audio|sound|wave|beat/);
+    });
+
+    it("no sound is played or put into a video", () => {
+      // the waveform's OfflineAudioContext only reads a file
+      const plays = /\bAudioContext\b|\bAudioEncoder\b|addAudioTrack|new Audio\(|<audio\b/;
+      expect(sources(".").filter((s) => plays.test(s.text))).toEqual([]);
+    });
+
+    it("no transition, mask, blend mode or parent: the members of a clip, a track and the project", () => {
+      const names = (shape: object) => Object.keys(shape).sort().join(" ");
+      expect(names(track("visual").clips.element.shape)).toBe(
+        "component contentLength duration enabled from group id label modifiers name offset props seed transform",
+      );
+      expect(names(track("visual"))).toBe("clips hidden id kind locked muted name");
+      expect(names(projectSchema.shape)).toBe("assets checks schemaVersion settings tracks");
+    });
+
+    it("no modifiers of a project's own", async () => {
+      put(
+        "components/A.ts",
+        'import * as kinetic from "kinetic";\nexport default Object.keys(kinetic);\n',
+      );
+      const { code } = await bundleComponents(project);
+      expect(code).not.toContain("defineModifier");
+    });
+
+    it("only the Code Editor puts another program's save of a component into History", () => {
+      const users = sources("ui").filter((s) => s.text.includes("recordOutsideCode"));
+      expect(users.map((s) => s.file).sort()).toEqual(["code-editor/editor.ts", "history.ts"]);
+    });
   });
 });
 
