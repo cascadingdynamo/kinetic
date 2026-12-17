@@ -23,10 +23,12 @@ export interface ClipGeometry {
 }
 
 /** How long drawing one frame took, in ms: the clips' code and what the canvas does at once, not
-    the painting it puts off. `clips`: id and ms of each, only when the frame took longer than it has. */
+    the painting it puts off. `clips`: id and ms of each, only when the frame took longer than it has.
+    `warmUp`: one of the first frames a worker draws, slower than later ones. */
 export interface DrawCost {
   ms: number;
   clips: [id: string, ms: number][];
+  warmUp?: true;
 }
 
 export interface LoadAsset {
@@ -100,7 +102,7 @@ export type FromWorker =
       clips: ClipGeometry[];
     }
   | { type: "progress"; done: number; total: number }
-  /** One frame of a `check` is done. `cost`: none for the first ones a worker draws. */
+  /** One frame of a `check` is done. */
   | { type: "checked"; frame: number; clipErrors: ClipError[]; cost?: DrawCost }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */

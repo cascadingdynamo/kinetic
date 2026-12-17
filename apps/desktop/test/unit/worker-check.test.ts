@@ -96,7 +96,7 @@ it("makes one picture, of the first frame, and fails when the canvas can't give 
   expect(said).not.toContain("checked 2");
 });
 
-it("times the drawing alone, not the first frames, and each clip only where a frame is too slow", async () => {
+it("times the drawing alone, marks the first frames, and each clip only where a frame is too slow", async () => {
   const range: ToWorker = {
     type: "check",
     first: 2,
@@ -108,8 +108,8 @@ it("times the drawing alone, not the first frames, and each clip only where a fr
   give(range);
   await vi.waitFor(() => expect(costs).toHaveLength(12));
   // bounds() takes 500 ms here, and isn't drawing
-  const none = Array.from({ length: 10 }, () => undefined);
-  expect(costs).toEqual([...none, { ms: 20, clips: [] }, { ms: 20, clips: [] }]);
+  const first = Array.from({ length: 10 }, () => ({ ms: 20, clips: [], warmUp: true }));
+  expect(costs).toEqual([...first, { ms: 20, clips: [] }, { ms: 20, clips: [] }]);
   costs = [];
   slow = 40;
   give(range);

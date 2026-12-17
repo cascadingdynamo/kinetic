@@ -601,7 +601,7 @@ export class RenderHost {
 
   /**
    * Draws the frames `first` to `last` in one job and makes no picture: `onChecked` gets each one's
-   * clip errors as it is done, and after the first ones how long drawing it took. From `until` on
+   * clip errors as it is done, and how long drawing it took. From `until` on
    * (as `Date.now()`) no new frame is started, but one is always drawn. Stopped by `signal`, it
    * rejects as `renderFrame` does, about the frame it was at.
    */

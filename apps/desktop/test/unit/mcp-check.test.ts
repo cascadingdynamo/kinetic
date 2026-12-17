@@ -387,7 +387,7 @@ describe("how long drawing takes", () => {
     host.draw.mockResolvedValue([]);
     host.cost.mockImplementation((frame) =>
       frame < 10
-        ? undefined
+        ? { ms: 900, clips: [], warmUp: true }
         : frame < 25
           ? { ms: 20, clips: [] }
           : {
@@ -413,7 +413,9 @@ describe("how long drawing takes", () => {
         { id: "a", name: "a", ms: 30 },
         { id: "b", name: "b", ms: 10 },
       ],
-      note: expect.stringMatching(/this computer.*not a benchmark.*Check the range again/),
+      note: expect.stringMatching(
+        /blur, isn't counted, so the slowest clip may be missing.*this computer.*not a benchmark.*Check the range again/,
+      ),
     });
   });
 
@@ -429,6 +431,51 @@ describe("how long drawing takes", () => {
     took(() => 50);
     expect(await told({ to_frame: 18 })).not.toHaveProperty("slow_drawing");
     expect(await told({ to_frame: 19 })).toHaveProperty("slow_drawing");
+  });
+
+  describe("when the call's time ran out before 20 frames were timed", () => {
+    /** Each frame takes `ms`, and the first ten warm up. */
+    const each = (ms: number) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      host.draw.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + ms);
+        return [];
+      });
+      host.cost.mockImplementation((frame) => ({
+        ms,
+        clips: [["c1", ms]],
+        ...(frame < 10 ? { warmUp: true } : {}),
+      }));
+    };
+
+    it.each([
+      [1000, 25],
+      [3000, 9],
+    ])("says so at %i ms a frame, without a 95th percentile", async (ms, frames) => {
+      each(ms);
+      const answer = await told({ from_frame: 0 });
+      expect(answer).toMatchObject({ ok: true, complete: false, drawn_frames: frames });
+      expect(answer.slow_drawing).toEqual({
+        frame_budget_ms: 33.3,
+        median_ms: ms,
+        worst_ms: ms,
+        clips: [{ id: "c1", name: "c1", ms }],
+        note: expect.stringMatching(
+          new RegExp(`^The call's time ran out after ${frames} frames, too few for`),
+        ),
+      });
+    });
+
+    it("says nothing when it was the loading that took the time", async () => {
+      each(50);
+      host.inspect.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + MAX_DRAW_MS + 1);
+        return { problems: [], components: {} };
+      });
+      const answer = await told({ from_frame: 0 });
+      expect(answer).toMatchObject({ complete: false, drawn_frames: 1 });
+      expect(answer).not.toHaveProperty("slow_drawing");
+    });
   });
 
   it("says nothing while more programs want to run than the computer has cores", async () => {

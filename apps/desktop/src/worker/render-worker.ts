@@ -408,7 +408,7 @@ const nextTurn = () =>
     port2.postMessage(null);
   });
 
-/** The first frames a worker draws aren't timed: its code isn't compiled for speed yet, and
+/** The first frames a worker draws say little about the others: its code isn't compiled for speed yet, and
     components fill their caches. */
 const WARM_UP_FRAMES = 10;
 
@@ -423,8 +423,8 @@ async function check(first: number, last: number, skip: Skip): Promise<void> {
     if (cost.ms <= 1000 / l.project.settings.fps) cost.clips = [];
     if (frame === first) await l.canvas.convertToBlob({ type: "image/png" });
     await nextTurn();
-    const timed = frame - first >= WARM_UP_FRAMES;
-    post({ type: "checked", frame, clipErrors, ...(timed ? { cost } : {}) });
+    if (frame - first < WARM_UP_FRAMES) cost.warmUp = true;
+    post({ type: "checked", frame, clipErrors, cost });
   }
 }
 

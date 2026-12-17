@@ -434,7 +434,7 @@ describe("RenderHost.checkFrames", () => {
   type Checked = {
     ok: boolean;
     frames: [number, ClipErr[]][];
-    costs: [number, { ms: number; clips: [string, number][] }][];
+    costs: [number, { ms: number; clips: [string, number][]; warmUp?: true }][];
     error?: { name: string };
   };
   const broken = () =>
@@ -494,7 +494,7 @@ describe("RenderHost.checkFrames", () => {
     });
     const r = await d.call<Checked>({ cmd: "check", dir, first: 0, last: 12 });
     // the first ten warm up
-    expect(r.costs.map(([frame]) => frame)).toEqual([10, 11, 12]);
+    expect(r.costs.filter(([, c]) => !c.warmUp).map(([frame]) => frame)).toEqual([10, 11, 12]);
     for (const [, { ms, clips }] of r.costs) {
       const of = Object.fromEntries(clips);
       expect(ms).toBeGreaterThan(1000 / 120);
