@@ -1,7 +1,8 @@
 /**
  * Keeps a picture or a video from replacing a file the project is made of (#446), by whatever name
- * it is given: another spelling, a link to it or a hard link. Asked before anything is drawn, and
- * again right before the output is written.
+ * it is given: another spelling, a link to it or a hard link. An asset outside the project, which
+ * the project can't use, is known by its name only. Asked before anything is drawn, and again right
+ * before the output is written.
  */
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
