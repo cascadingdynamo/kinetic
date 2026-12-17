@@ -70,6 +70,9 @@ export const WAIT_MS = 10_000;
 export const SYNC_WAIT_MS = 300;
 /** How often a waiting write looks again. */
 export const POLL_MS = 25;
+/** Windows only: how long the lock may be denied before that counts as no permission. A folder that
+    is being removed is denied until it is gone, so the lock just released can be too. */
+export const DENIED_MS = 2_000;
 /** How long this process's writes may follow each other before another process gets a turn. */
 export const TURN_MS = 1_000;
 /** How old an empty or unreadable lock must be before it counts as left over (as an export's
@@ -387,6 +390,7 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
 
   let lease: Awaited<ReturnType<typeof claim>>;
   let reclaimed = false;
+  let deniedSince: number | undefined;
   for (;;) {
     if (signal?.aborted) throw aborted(signal);
     holder = null;
@@ -405,10 +409,18 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
         if (monotonic() < deadline) continue;
         throw new WriteLocked(holder);
       }
-      if (code === "EROFS" || code === "EACCES" || code === "EPERM") return setupFailed(e);
+      if (code === "EROFS") return setupFailed(e);
+      if (code === "EACCES" || code === "EPERM") {
+        deniedSince ??= monotonic();
+        const until = Math.min(deniedSince + DENIED_MS, deadline);
+        if (process.platform !== "win32" || monotonic() >= until) return setupFailed(e);
+        await sleep(o.pollMs ?? POLL_MS);
+        continue;
+      }
       if (e instanceof WriteLocked) throw e;
       if (code !== "EBUSY" && code !== "ENOTEMPTY") throw new WriteLockFailed(e);
     }
+    deniedSince = undefined;
     if (monotonic() >= deadline) throw new WriteLocked(holder);
     await sleep(o.pollMs ?? POLL_MS);
   }

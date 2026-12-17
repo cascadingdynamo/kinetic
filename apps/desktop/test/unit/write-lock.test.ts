@@ -24,10 +24,12 @@ import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import {
   CONFIRM_MS,
+  DENIED_MS,
   HEARTBEAT_MS,
   POLL_MS,
   TURN_MS,
   WriteLocked,
+  WriteLockFailed,
   withWriteLock,
   withWriteLockSync,
 } from "../../src/main/write-lock.js";
@@ -779,6 +781,62 @@ describe("withWriteLock", () => {
       expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(text);
     },
   );
+
+  describe("on Windows, which denies a folder while it goes away", () => {
+    const real = process.platform;
+    beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
+    afterEach(() => Object.defineProperty(process, "platform", { value: real }));
+    /** Denies the lock's folder `times` times, on a clock that only a wait moves on. */
+    const denying = (code: string, times: number) => {
+      let mono = 0;
+      let left = times;
+      return {
+        monotonic: () => mono,
+        sleep: async (ms: number) => {
+          mono += ms;
+        },
+        io: {
+          mkdir: async (path: string, recursive: boolean) => {
+            if (path === lock() && left-- > 0) throw Object.assign(new Error(code), { code });
+            await REAL_IO.mkdir(path, recursive);
+          },
+        },
+      };
+    };
+
+    it.each(["EPERM", "EACCES"])("waits for it and then writes (%s)", async (code) => {
+      expect(await withWriteLock(dir, async () => "ran", denying(code, 3))).toBe("ran");
+      expect(existsSync(lock())).toBe(false);
+    });
+
+    it("counts each denial from its own start, not from one before another write", async () => {
+      const o = denying("EPERM", 1);
+      const { mkdir } = o.io;
+      let tries = 0;
+      o.io.mkdir = async (path, recursive) => {
+        // denied, then held by another write for longer than a denial may last, then denied again
+        const error = { 2: "EEXIST", 3: "EPERM" }[path === lock() ? ++tries : 0];
+        if (error === "EEXIST") putLock({ ...OTHER, pid: process.ppid });
+        if (error) throw Object.assign(new Error(error), { code: error });
+        await mkdir(path, recursive);
+      };
+      const { sleep } = o;
+      o.sleep = async (ms) => {
+        await sleep(tries === 2 ? DENIED_MS : ms);
+        rmSync(lock(), { recursive: true, force: true });
+      };
+      expect(await withWriteLock(dir, async () => "ran", o)).toBe("ran");
+      expect(tries).toBe(4);
+    });
+
+    it("says so when it stays denied, and writes nothing", async () => {
+      const fn = vi.fn(async () => {});
+      const o = denying("EPERM", Number.POSITIVE_INFINITY);
+      await expect(withWriteLock(dir, fn, o)).rejects.toThrow(WriteLockFailed);
+      expect(fn).not.toHaveBeenCalled();
+      expect(o.monotonic()).toBe(DENIED_MS);
+    });
+  });
 
   it("a failed ignore-file write never opens an unguarded window for another claimant", async () => {
     mkdirSync(join(dir, ".kinetic"));
