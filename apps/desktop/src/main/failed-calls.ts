@@ -3,6 +3,8 @@
  * agent may repeat a failing call: each distinct error (the tool, the error's code and its first
  * stack line) is reported once per server run. Its count goes to the log, as the render host's does:
  * in the report it would have to be written again at every failure.
+ *
+ * An error without a stack line, as a failure in the render window's page is, goes by its message.
  */
 import { basename } from "node:path";
 import type { Diagnostics } from "../diagnostics/index.js";
@@ -11,6 +13,10 @@ import { firstFrame } from "./host-diagnostics.js";
 /** Distinct errors remembered at once. One more forgets the error not seen for longest, which is
     then reported again if it comes back: no first occurrence goes without a report. */
 export const MAX_REMEMBERED = 100;
+
+/** `message` without what may differ each time one thing fails: numbers, paths, temporary names. */
+const sameWords = (message: string) =>
+  message.replace(/\S+/g, (word) => (/[\d/\\]/.test(word) ? "#" : word)).slice(0, 2000);
 
 export class FailedCalls {
   private readonly seen = new Map<string, { tool: string; count: number; report?: string }>();
@@ -21,7 +27,7 @@ export class FailedCalls {
     const error = e instanceof Error ? e : new Error(String(e));
     const { code = error.name } = error as NodeJS.ErrnoException;
     // not its message, which may differ at every call, unless nothing else says where it was
-    const where = firstFrame(error.stack) || error.message.slice(0, 2000);
+    const where = firstFrame(error.stack) || sameWords(error.message);
     const key = JSON.stringify([tool, code, where]);
     const known = this.seen.get(key);
     const entry = known ?? { tool, count: 0 };

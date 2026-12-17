@@ -428,7 +428,8 @@ export class RenderHost {
                 [...p.loadProblems, ...p.problems, ...(msg.problem ? [msg.problem] : [])],
                 p.doc,
               )
-            : new Error(msg.message),
+            : // without a place: it would be this line, whatever failed in the page (failed-calls.ts)
+              Object.assign(new Error(msg.message), { stack: `Error: ${msg.message}` }),
         );
         return;
       case "frame":
