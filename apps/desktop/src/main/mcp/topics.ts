@@ -174,15 +174,16 @@ const NO_MODIFIERS =
     built and drawn by the tests (mcp-learn.test.ts, mcp-look.test.ts). */
 export const componentGuideLines = (): string[] => [
   "A component is one TypeScript file in the project: the props a clip can set, and a `draw` that paints a frame.\n",
+  "Make one clip per shot, so that each can be retimed and swapped. Shots may share a component: what differs, such as when someone walks by, is a prop, with a few keys in each clip. What overlaps or casts shadows in a shot stays in one component.\n",
   "## The file\n",
   "- Kinetic's tools don't write component files: write it yourself with the file access you have. Kinetic neither gives nor limits that access: Agent Edits in its settings covers only its own tools. If you can't write files, give the user the code and its path.",
   "- Its path is `components/<Name>.ts`, beside `project.json`: directly in `components`, and not `.tsx`. Each has one component, its `export default`.",
-  '- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists them): the name of a built-in would replace it.\n',
+  '- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists them): a built-in name would replace it.\n',
   "## A whole example\n",
   "```ts",
   `import { defineComponent, p } from "kinetic";
 
-const RADIUS = 200; // the same in every clip
+const RADIUS = 200;
 const INK = "#222222";
 const LINE = 12;
 // [calm, scared]
@@ -221,16 +222,16 @@ export default defineComponent({
   "## props\n",
   "Each is a call:\n",
   '- `p.number`, `p.int`: `{ default, min, max, step, unit }`. `p.color`: `{ default: "#rrggbb" }`, or `#rrggbbaa`. `p.text`: `{ default, multiline }`. `p.boolean`: `{ default }`. `p.select`: `{ options: ["a", "b"], default }`.',
-  '- `p.asset({ kind: "image" })` or `"font"`: the id of one of the project\'s assets. It has no default.',
+  '- `p.asset({ kind: "image" })` or `"font"`: the id of one of the project\'s assets. It has no default, and without its asset the clip fails to draw.',
   "- `p.list(p.number())`, `p.object({ label: p.text(), value: p.number() })`: several values in one.",
-  `- All take \`title\` (a label) and \`description\` (one sentence), which the user sees. A number's \`unit\` is one of: ${UNIT_WORDS.join(", ")}. With \`frames\` it keeps its time when the project's fps changes.`,
-  "- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number, like `fear`, and put keys on that. A `Back` easing can go past `min` and `max`.",
+  `- All take \`title\` and \`description\` (one sentence), which the user sees. A number's \`unit\` is one of: ${UNIT_WORDS.join(", ")}. With \`frames\` it keeps its time when the project's fps changes.`,
+  "- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number with keys, like `fear`. A `Back` easing can go past `min` and `max`.",
   "- Make every color, text, size and timing that a clip may change a prop: `check` suggests it for one inside `draw`. One that never changes is a constant at the top of the file.\n",
   "## draw(ctx, props, time, h)\n",
   "`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks (the first is at the bottom) are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there, without props (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:\n",
   ...drawTimeLines(),
   'SVG paths (`Path2D`), glows (`ctx.shadowBlur` with `shadowColor`) and `ctx.filter = "blur(30px)"` work too.\n',
-  'Time an intro from `clipFrame` and an exit from `clipDuration - clipFrame`, never from `frame`, as the clip may move: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.\n',
+  'Time everything from `clipFrame`, an exit from `clipDuration - clipFrame`, and nothing from `frame`, as the clip may move: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.\n',
   "`h` has:\n",
   ...helperLines(),
   "## The same frame, the same picture\n",
@@ -239,14 +240,14 @@ export default defineComponent({
   "- `draw` isn't `async` and returns nothing. All clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.",
   "- Use only the project's fonts (`guide:fonts`).\n",
   "## bounds(props, env)\n",
-  "Optional, beside `draw`: gives `{ x, y, width, height }`, the box around the content before the clip's `transform`, for the handles in the Preview. `env` has `width`, `height`, `font(id)` and `measureText(text, { font })`.\n",
+  "Optional, beside `draw`: `{ x, y, width, height }`, the content's box before the clip's `transform`, for the Preview's handles. `env` has `width`, `height`, `font(id)` and `measureText(text, { font })`.\n",
   "## Imports\n",
   '- `"kinetic"` has `defineComponent`, `p`, `ease` and `EASING_NAMES`.',
-  "- Code that components share goes in `components/lib`, imported by a relative path.",
+  "- Shared code goes in files in `components/lib`, imported by a relative path.",
   "- npm packages come from the project's `node_modules`. Node's own modules aren't there.\n",
-  `${NO_MODIFIERS}\n`,
+  "A project can't have modifiers of its own.\n",
   "## Then use it\n",
-  "1. Call check: it names what doesn't build, with file and line.",
+  "1. Call check: it names what doesn't build.",
   "2. Put it on a visual track with edit, as one of its `calls`:\n",
   "```json",
   '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Face","from":0,"duration":90,"props":{"fear":{"keyframes":[{"frame":30,"value":1,"easing":"easeInOutCubic"},{"frame":60,"value":0}]}}}}}',

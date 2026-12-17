@@ -60,11 +60,11 @@ export const DRAW_HELPER_WORDS: {
 } = {
   image: {
     call: "h.image(id)",
-    does: "The image asset with this id, for `ctx.drawImage`, with its `width` and `height` in pixels. Without such an asset the clip fails to draw.",
+    does: "The image asset with this id, for `ctx.drawImage`, with its `width` and `height` in pixels.",
   },
   font: {
     call: "h.font(id)",
-    does: "The family name of the font asset with this id, to be quoted: `ctx.font = props.size + 'px \"' + h.font(props.font) + '\"'`. Without such an asset the clip fails to draw.",
+    does: "The family name of the font asset with this id, to be quoted: `ctx.font = props.size + 'px \"' + h.font(props.font) + '\"'`.",
   },
   drawComponent: {
     call: "h.drawComponent(name, props)",
@@ -76,7 +76,7 @@ export const DRAW_HELPER_WORDS: {
   },
   lerp: {
     call: "h.lerp(a, b, t)",
-    does: "`a + (b - a) * t`. With `t` below 0 or above 1 it goes beyond `a` and `b`.",
+    does: "`a + (b - a) * t`, also for `t` below 0 or above 1.",
   },
 };
 
