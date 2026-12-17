@@ -475,6 +475,21 @@ describe("what is asked", () => {
     ["a \u0338 b", "a b"],
     ["a\u02DDb", "a'b"],
     ["a  \t 　  b", "a b"],
+    // two apostrophes of any kind read as a double quote; one is part of a name
+    ["a.mp4'' in ''Desktop.mp4", "a.mp4' in 'Desktop.mp4"],
+    ["a''''b", "a'b"],
+    [
+      "a\u2019\u2019 \u2018\u2018b \u2032\u2032c `\u00B4d '\u02BCe \uFF07\u2035f",
+      "a' 'b 'c 'd 'e 'f",
+    ],
+    ['a\u201D\'b ""c', "a'b 'c"],
+    // these become a grave and an acute accent when the letters are composed
+    ["a\u1FEF\u1FFDb", "a'b"],
+    // a mark, or a character that draws nothing, keeps no two apart
+    ["a'\uFE0F'b '\u034F\u2019c '\u{E0FFF}'d '\u0301'e", "a'b 'c 'd 'e"],
+    ["a'\u200B'b", "a' 'b"],
+    ["Anna's film.mp4", "Anna's film.mp4"],
+    ["Anna\u2019s \u2018film\u2019 5\u2032.mp4", "Anna\u2019s \u2018film\u2019 5\u2032.mp4"],
   ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
     expect(quote(given)).toBe(`"${shown}"`);
     expect(quotePath(given)).toBe(`"${shown}"`);
