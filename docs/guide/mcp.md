@@ -39,6 +39,7 @@ A command gives the same setup, and can make the file for you.
    | Linux, the AppImage | `~/Applications/Kinetic.AppImage mcp . --config > .mcp.json` (with your own path to the file) |
 
    On Windows keep the `| Set-Content`: with `>` or `$x =` PowerShell gives you an empty file. If you chose another folder in the installer, use that path.
+4. Start Claude Code, as from step 3 of [Connect Claude Code](#connect-claude-code).
 
 **More than one project:** name each folder, with spaces between: `kinetic mcp "/videos/intro" "/videos/outro" --config`.
 
