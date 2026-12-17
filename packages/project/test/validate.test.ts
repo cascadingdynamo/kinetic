@@ -516,4 +516,15 @@ describe("a built-in component whose font or image isn't set (#495)", () => {
   it("says nothing of a project's own component: it may draw without the asset", () => {
     expect(problems("Box", {})).toEqual([]);
   });
+
+  it("nor of one that has a built-in's name", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { component: "Text" })]);
+    const own = defineComponent<unknown>({
+      name: "Text",
+      props: { font: p.asset({ kind: "font" }) },
+      draw: () => {},
+    });
+    expect(validateProject(j, new Map([["Text", own]]), BUILTIN_MODIFIERS).problems).toEqual([]);
+  });
 });

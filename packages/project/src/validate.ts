@@ -683,7 +683,7 @@ function validateOnce(
     }
     checkValues(c.component, def.props, c.props, [...cp, "props"], clipId);
     // a built-in can't draw without its asset; a project's own component may, so only drawing tells
-    if (!BUILTIN_COMPONENTS.has(c.component)) return;
+    if (BUILTIN_COMPONENTS.get(c.component) !== def) return;
     for (const [key, pd] of Object.entries(def.props)) {
       if (pd.kind !== "asset") continue;
       const value = Object.hasOwn(c.props, key) ? c.props[key] : pd.default;
