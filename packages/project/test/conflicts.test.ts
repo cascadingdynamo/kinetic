@@ -45,6 +45,15 @@ const text: Touched = { clip: "title", path: ["props", "text"] };
 describe("changedSince and conflictRefusal", () => {
   const base = withOpacity(exampleProject(), 1);
 
+  it.each([{ tracks: null }, { tracks: undefined }])(
+    "a read of a broken track list (%o) has seen nothing (#449)",
+    (broken) => {
+      const changed = changedSince({ ...base, ...broken }, base);
+      expect(conflictRefusal(changed, [opacity], base)?.code).toBe("conflict.changedSince");
+      expect(changedSince({ ...base, ...broken }, { ...base, ...broken })).toEqual([]);
+    },
+  );
+
   it("user change to the same value refuses", () => {
     const now = withOpacity(base, 0.4);
     const r = conflictRefusal(changedSince(base, now), [opacity], now);

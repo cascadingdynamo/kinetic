@@ -85,8 +85,8 @@ export class ProjectReads implements Reads {
   private reaches = 0;
   /** What others changed since this server first looked, and the last state before that. */
   private origin = { changed: [] as Touched[], state: NO_STATE };
-  /** A session from before this server has read the project (`hear`), or what changed is no longer
-      known: a chain started without an id has then seen only what it was shown. */
+  /** A session from before this server has read the project (`hear`), its file was broken at the
+      first look, or what changed is no longer known: a chain started without an id has then seen only what it was shown. */
   doubted = false;
   /** The ids given, the one used last at the end. */
   private readonly chains = new Map<string, Chain>();
@@ -126,7 +126,9 @@ export class ProjectReads implements Reads {
       // another call moved on meanwhile: these bytes may be from before
       if (seq !== this.seq) continue;
       const read = loaded.bytes !== null && this.adopt(loaded.bytes);
-      if (!read)
+      if (!read) {
+        // a broken file showed nothing, and what its repair changes can't be told (#449)
+        if (this.doc === null) this.doubted = true;
         return {
           loaded,
           chain: null,
@@ -134,6 +136,7 @@ export class ProjectReads implements Reads {
           known: false,
           restarted,
         };
+      }
       const known = typeof root === "object" && "chain" in root && root.chain.seq >= this.reaches;
       const chain = this.open(root);
       return { loaded, chain, unseen: this.unseenFor(chain), known, restarted };
