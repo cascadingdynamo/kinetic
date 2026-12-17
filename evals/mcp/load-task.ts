@@ -24,6 +24,9 @@ export interface EvalTask {
   /** Never tune a tool or its texts against this one: the runner leaves it out unless asked for, and
       then says only whether it passed. */
   heldOut?: true;
+  /** The agent has to write files in the project itself. No tool of Kinetic's does that and the
+      runner gives none, so it never runs this one: nobody could pass it, and it would cost money. */
+  writesFiles?: true;
 }
 
 /** One call of a tool, as the agent made it. */

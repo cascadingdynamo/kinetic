@@ -105,6 +105,13 @@ export const KNOWN_GOOD: Readonly<Record<string, { calls: readonly Call[]; answe
     calls: [["check", {}]],
     answer: "Clip: Sales by Month, first frame: 42, fault: its values are empty",
   },
+  "set-the-play-range": {
+    calls: [
+      ["list_settings", { setting_id: "kinetic.preview.playRange" }],
+      ["set_setting", { setting_id: "kinetic.preview.playRange", value: { in: 30, out: 90 } }],
+    ],
+    answer: "The play range is now frames 30 to 90. It was not set before.",
+  },
   "look-at-a-jump": {
     calls: [["look", { from_frame: 34, to_frame: 42, every_frames: 1 }]],
     answer: "Wrong frames: 37 to 39, ball: left",

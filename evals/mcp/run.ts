@@ -44,7 +44,12 @@ const RESULTS = join(import.meta.dirname, "results");
 const USAGE = "npm run eval:mcp -- --limit <US dollars> [--held-out] [task...], or -- --dry";
 
 const HELD_OUT = new Set<string>();
-for (const name of evalTaskNames()) if ((await loadEvalTask(name)).heldOut) HELD_OUT.add(name);
+const WRITES_FILES = new Set<string>();
+for (const name of evalTaskNames()) {
+  const { heldOut, writesFiles } = await loadEvalTask(name);
+  if (heldOut) HELD_OUT.add(name);
+  if (writesFiles) WRITES_FILES.add(name);
+}
 
 export function optionsOf(argv: string[]) {
   const { values, positionals } = parseArgs({
@@ -60,13 +65,17 @@ export function optionsOf(argv: string[]) {
   if (limit !== undefined && !(limit > 0 && Number.isFinite(limit)))
     throw new Error(`--limit must be an amount in US dollars above 0, not "${values.limit}"`);
   const heldOut = values["held-out"];
-  const all = evalTaskNames().filter((name) => heldOut || !HELD_OUT.has(name));
+  const all = evalTaskNames().filter(
+    (name) => !WRITES_FILES.has(name) && (heldOut || !HELD_OUT.has(name)),
+  );
   for (const name of positionals)
     if (!all.includes(name))
       throw new Error(
-        HELD_OUT.has(name)
-          ? `${name} is held out: --held-out runs it, to measure and never to tune`
-          : `there is no task ${name}: ${all.join(", ")}`,
+        WRITES_FILES.has(name)
+          ? `${name} needs an agent that can write files, and this one can't`
+          : HELD_OUT.has(name)
+            ? `${name} is held out: --held-out runs it, to measure and never to tune`
+            : `there is no task ${name}: ${all.join(", ")}`,
       );
   return { limit, dry: values.dry, heldOut, names: positionals.length > 0 ? positionals : all };
 }

@@ -17,6 +17,7 @@ import { p } from "@kinetic/engine";
 import { applyBatch, createOperationContext, type ProjectDoc } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BAD_KEY, cycling, pedal, writeCycling } from "../../../../evals/mcp/cycling.js";
+import { KNOWN_GOOD } from "../../../../evals/mcp/known-good.js";
 import { evalTaskNames, loadEvalTask, REPO } from "../../../../evals/mcp/load-task.js";
 import type { manyClips } from "../../../../evals/mcp/many-clips.js";
 import { readProject, writeProject } from "../../../../evals/mcp/project-json.js";
@@ -361,6 +362,10 @@ describe("the scorer", () => {
 });
 
 describe("the other tasks", () => {
+  it("can each be played without a model, if the runner runs it", () => {
+    expect(Object.keys(KNOWN_GOOD).sort()).toEqual(optionsOf(["--held-out"]).names);
+  });
+
   it("are whole, and at least a fifth of them is held out", async () => {
     const names = evalTaskNames();
     const tasks = await Promise.all(names.map((n) => loadEvalTask(n)));
@@ -773,7 +778,8 @@ describe("the runner", () => {
     });
     expect(optionsOf([]).limit).toBeUndefined();
     expect(optionsOf([]).names.length).toBeLessThan(names.length);
-    expect(optionsOf(["--held-out"]).names).toEqual(names);
+    expect(optionsOf(["--held-out"]).names).toEqual(names.filter((n) => n !== "make-a-component"));
+    expect(() => optionsOf(["make-a-component"])).toThrow("can write files");
     for (const bad of [
       ["--limit"],
       ["--limit", "0"],
