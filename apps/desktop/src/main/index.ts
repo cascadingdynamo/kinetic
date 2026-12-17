@@ -5,16 +5,14 @@
  * Importing render-host registers the privileged schemes, which must happen before the app is
  * ready; startApp() sets the app identity and starts diagnostics, also before ready.
  */
+import "./this-launch.js"; // before anything else: see there
 import { app } from "electron";
 import { runCli, usageFailure } from "./cli.js";
-import { parseLaunch, testHooksEnabled, userArgs } from "./launch-args.js";
+import { testHooksEnabled } from "./launch-args.js";
 import "./render-host.js";
 import { startApp } from "./start.js";
+import { args, launch } from "./this-launch.js";
 import { startWindowApp } from "./window-app.js";
-
-// Launched as `electron main.cjs <args>` the script path comes first; a packaged app has none.
-const args = userArgs(process.argv.slice(process.defaultApp ? 2 : 1));
-const launch = parseLaunch(args);
 
 if (launch.mode === "window") {
   startWindowApp({

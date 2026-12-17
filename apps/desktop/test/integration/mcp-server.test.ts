@@ -3,6 +3,7 @@
  * goes through the go-between; the tests of the go-between itself run it everywhere. With the app
  * open: app-mcp.test.ts.
  */
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,6 +25,14 @@ beforeEach(() => {
 afterEach(() => place.remove());
 
 describe("kinetic mcp", () => {
+  it.runIf(process.platform === "darwin")("isn't in the Dock of a Mac", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const info = execFileSync("lsappinfo", ["info", `#${server.child.pid}`], { encoding: "utf8" });
+    // a program with a Dock icon is "Foreground"
+    expect(/type="(\w+)"/.exec(info)?.[1], info).toBe("UIElement");
+  });
+
   it("starts from its setup block and lists the same tools to new and old clients", async () => {
     const old = await place.serve();
     const hello = await old.hello("2024-10-07");
