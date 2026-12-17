@@ -32,7 +32,7 @@ When a component throws during drawing, the [worker](../../apps/desktop/src/work
 
 ## Fonts and images
 - Each font asset is registered under the family `kinetic-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
-- A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
+- A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. A clip whose font or image isn't set gets the same, with a message that says which and how to set one. There is never a fallback font.
 
 ## The watchdog
 Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).
