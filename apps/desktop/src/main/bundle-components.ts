@@ -91,12 +91,18 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
       stems.some((stem) => n === stem || (n.startsWith(stem) && ENDING.test(n.slice(stem.length))));
     const beside = dirname(target);
     const index = (n: string) => n.startsWith("index") && ENDING.test(n.slice("index".length));
-    if (target !== root && (await linkOut(root, beside, named)) !== null) return refusal;
-    if ((await linkOut(root, target, index)) !== null) return refusal;
-    const links = (await linksIn(beside)).filter((n) => named(folded(n)));
-    for (const path of target === root
-      ? [target]
-      : [beside, target, ...links.map((n) => join(beside, n))]) {
+    const paths = target === root ? [target] : [beside, target];
+    for (const folder of [...paths]) {
+      const wanted = folder === target ? index : named;
+      for (const link of await linksIn(folder)) {
+        if (!wanted(folded(link))) continue;
+        const path = join(folder, link);
+        if (await leaves(root, path)) return refusal;
+        paths.push(path);
+      }
+    }
+    // also above the places that links inside lead to
+    for (const path of paths) {
       const at = await real(path);
       const why = at && (await settings(at));
       if (why) return why;
@@ -273,7 +279,7 @@ function componentsPlugin(
         const contents = text.includes("sourceMappingURL")
           ? Buffer.concat([bytes, Buffer.from(withoutMap(text))])
           : bytes;
-        return { contents, loader, errors };
+        return { contents, loader: "default", errors };
       });
       b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
         if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };

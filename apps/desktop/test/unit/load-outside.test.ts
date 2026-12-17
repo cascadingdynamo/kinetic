@@ -348,11 +348,15 @@ describe("an import", () => {
     it.skipIf(!FILE_LINKS).each([
       ["a folder above its own", 'export const z = (n: string) => import("../sub/a/b/" + n);'],
       ["a folder above where a link leads", 'import "../one";'],
+      ["a folder above where a folder's index leads", 'import "../fold";'],
+      ["a folder above where the project's own index leads", 'import "..";'],
+      ["a folder above where a package's index leads", 'import "pkg";'],
     ])("is refused for linked settings in %s", async (_, code) => {
       write(join(dir, "sub/a/b/one.ts"), "export const a = 1;");
       write(join(outside, "t.json"), "{}");
       link(join(outside, "t.json"), join(dir, "sub/a/tsconfig.json"));
-      link(join(dir, "sub/a/b/one.ts"), join(dir, "one.ts"));
+      for (const at of ["one.ts", "fold/index.ts", "index.ts", "node_modules/pkg/index.js"])
+        link(join(dir, "sub/a/b/one.ts"), join(dir, at));
       const { there, gone } = await both(code);
       expect(there).toEqual([
         [
@@ -458,6 +462,12 @@ describe("an import", () => {
       expect(said?.[0]).toMatch(/^Cannot read file ".*lib.ts": permission denied$/);
     },
   );
+
+  it("of a file is read as strictly as its ending asks", async () => {
+    write(join(dir, "shared", "a.mts"), "export const a = <any>1;");
+    const [said] = await messages('import { a } from "../shared/a.mts"; a;');
+    expect(said?.[1]).toBe("shared/a.mts");
+  });
 
   it("a missing one is still esbuild's to say", async () => {
     const [said] = await messages('import { a } from "./gone"; a;');
