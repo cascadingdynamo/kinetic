@@ -4,6 +4,7 @@
  * docs generator and unit tests can import it. Adding a command: add it here, handle it in cli.ts,
  * run `npm run docs:gen`.
  */
+import { NO_SOUND_YET } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { AgentAccessCategory } from "../shared/agent-access.js";
 
@@ -213,7 +214,8 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
-      'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
+      `${NO_SOUND_YET}. An export of a project whose audio clips should sound says how many it left out, as a \`warning:\` line (JSON: \`warnings\`, a list of texts). The video is still made, and a warning alone exits 0, as with validate.`,
+      'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","warnings","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1, and an `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
       'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents, and a file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside): the stricter of the two decides. Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',

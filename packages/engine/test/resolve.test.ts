@@ -3,7 +3,9 @@ import {
   audibleAudioClips,
   type ComponentRegistry,
   defineComponent,
+  exportWarnings,
   lerpColor,
+  NO_SOUND_YET,
   p,
   type ResolvableProject,
   resolveFrame,
@@ -314,5 +316,30 @@ describe("audibleAudioClips", () => {
       ] as never,
     });
     expect(out.map((x) => x.id)).toEqual(["ok", "locked"]);
+  });
+});
+
+describe("exportWarnings", () => {
+  const project = (clips: object[], track: object = {}, durationFrames: number | "fit" = 30) =>
+    ({ settings: { durationFrames }, tracks: [{ kind: "audio", clips, ...track }] }) as never;
+  const clip = (extra: object = {}) => ({ id: "a", asset: "x", from: 0, duration: 5, ...extra });
+
+  it("counts the clips that would sound", () => {
+    expect(exportWarnings(project([clip()]))).toEqual([
+      `${NO_SOUND_YET}: 1 audio clip is left out of the video.`,
+    ]);
+    expect(exportWarnings(project([clip(), clip({ from: 9 })], {}, "fit"))).toEqual([
+      `${NO_SOUND_YET}: 2 audio clips are left out of the video.`,
+    ]);
+  });
+
+  it.each([
+    ["without clips", project([])],
+    ["with its sound muted", project([clip()], { muted: true })],
+    ["with its sound disabled", project([clip({ enabled: false })])],
+    ["with its volume at 0", project([clip({ volume: 0 })])],
+    ["with its sound after the end", project([clip({ from: 30 })])],
+  ])("gives none for a project %s", (_, silent) => {
+    expect(exportWarnings(silent)).toEqual([]);
   });
 });

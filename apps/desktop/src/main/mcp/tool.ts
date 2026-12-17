@@ -71,7 +71,10 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     dir: string,
     outFile: string,
     o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
-  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
+  ): Promise<
+    | Refusal
+    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+  >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
       and only with what the agent has seen. `project`: as the input names it. */
