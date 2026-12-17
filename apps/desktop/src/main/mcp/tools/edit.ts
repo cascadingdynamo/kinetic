@@ -102,9 +102,9 @@ function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeo
       : {
           note: wouldWrite
             ? "Nothing was written: this was a dry run. To make the edit, send it again without `dry_run`."
-            : "Nothing was written: the project already is as these calls ask.",
+            : `Nothing was written: ${dryRun ? "this was a dry run, and " : ""}the project already is as these calls ask.`,
         }),
-    ...(dryRun ? { would_apply: applied } : { applied }),
+    ...(dryRun ? { would_apply: applied } : written ? { applied } : {}),
     ...r,
   };
   // after a dry run the frames are as they were
@@ -169,7 +169,7 @@ export const edit = defineTool({
     '- Before you use an operation for the first time, read its topic with learn: {"topic":"operation:moveClip"}.',
     "- A refusal says which call is wrong and shows one that works.",
     "- `request_id` only groups edits for Undo: an edit sent twice runs twice. If you don't know whether one was made, call find.",
-    "- The answer says first whether the project was written: `saved`. It is false after a dry run, which has `would_apply` in place of `applied`, no `verify`, and ids in `created` that the real edit won't give. Never tell the user that an edit was made unless `saved` is true.",
+    "- The answer says first whether the project was written: `saved`. It is false after a dry run, which has `would_apply` in place of `applied`, no `verify`, and ids in `created` that the real edit won't give, and for calls that change nothing. `note` says which. Never tell the user that an edit was made unless `saved` is true.",
     "- `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",

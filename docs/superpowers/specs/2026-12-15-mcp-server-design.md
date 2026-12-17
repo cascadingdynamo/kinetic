@@ -265,7 +265,8 @@ line gets `kinetic learn`.
 
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
 Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
-`would_apply` stands in place of `applied`, and there is no `verify`. A `note` says why nothing was written.
+`would_apply` stands in place of `applied`, and there is no `verify`. `applied` is there only when
+something was written. A `note` says why nothing was written.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.

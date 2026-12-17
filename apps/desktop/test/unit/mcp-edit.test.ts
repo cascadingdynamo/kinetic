@@ -188,10 +188,15 @@ describe("an edit", () => {
     expect(real.data).toMatchObject({ verify: { kind: "frames" } });
     for (const key of ["note", "would_apply"]) expect(real.data).not.toHaveProperty(key);
     // it is 77 already
-    const same = /^\{"saved":false,"note":"Nothing was written: the project already is/;
-    expect((await run([size(77)], false)).text).toMatch(same);
+    const same = await run([size(77)], false);
+    expect(same.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: the project already is as/,
+    );
+    expect(same.data).not.toHaveProperty("applied");
     const again = await run([size(77)], true);
-    expect(again.text).toMatch(same);
+    expect(again.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: this was a dry run, and the project already is as/,
+    );
     expect(again.data).toMatchObject({ would_apply: 1 });
   });
 
