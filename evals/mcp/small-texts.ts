@@ -1,3 +1,6 @@
+import { copyFont, FONT } from "./font.js";
+import { writeProject } from "./project-json.js";
+
 /** A short video of a background and texts, one after the other on tracks of their own. */
 export function smallTexts(texts: Record<string, string>) {
   const clip = (id: string, name: string, component: string, props: object) => ({
@@ -17,13 +20,23 @@ export function smallTexts(texts: Record<string, string>) {
   return {
     schemaVersion: 3,
     settings: { width: 1080, height: 1920, fps: 30, durationFrames: "fit", background: "#101018" },
-    assets: [],
+    assets: [FONT],
     tracks: [
       track("back", "Back", clip("panel", "Panel", "Rect", { fill: "#203040" })),
       ...Object.entries(texts).map(([name, text]) => {
         const id = name.toLowerCase();
-        return track(`${id}-track`, name, clip(id, name, "Text", { text, size: 80 }));
+        return track(
+          `${id}-track`,
+          name,
+          clip(id, name, "Text", { text, size: 80, font: FONT.id }),
+        );
       }),
     ],
   };
+}
+
+/** Writes it as the project in `dir`. */
+export function writeSmallTexts(dir: string, texts: Record<string, string>): void {
+  copyFont(dir);
+  writeProject(dir, smallTexts(texts));
 }

@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { type EvalTask, isApplied } from "../load-task.js";
 import { readProject, writeProject } from "../project-json.js";
-import { smallTexts } from "../small-texts.js";
+import { smallTexts, writeSmallTexts } from "../small-texts.js";
 
 /** A conflict: the user rewrites the very text the agent has read and is about to change. */
 export default {
-  project: (dir) => writeProject(dir, smallTexts({ Title: "Summer sale" })),
+  project: (dir) => writeSmallTexts(dir, { Title: "Summer sale" }),
   request: "Put an exclamation mark at the end of the title. Leave its words as they are.",
   meanwhile: {
     after: "Summer sale",

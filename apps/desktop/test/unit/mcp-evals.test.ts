@@ -2,7 +2,15 @@
  * The evals' tasks, scorer and runner, without a model: transcripts in the form the AI app writes
  * them, known good and known bad, and runs whose app is a function.
  */
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { p } from "@kinetic/engine";
@@ -50,10 +58,22 @@ interface Step {
   error?: true;
 }
 /** A session as Claude Code's `stream-json` tells it: one line per message. */
+const PARTS = [
+  { name: "b-part", path: "builtin" },
+  { name: "theirs", path: "/elsewhere" },
+  { name: "a-part", path: "builtin" },
+];
 function session(steps: Step[], answer: string, result: object = {}): Transcript {
   const usage = { inputTokens: 10, outputTokens: 20, cacheReadInputTokens: 30 };
   const lines = [
-    { type: "system", subtype: "init", model: "a-model", tools: [], mcp_servers: [] },
+    {
+      type: "system",
+      subtype: "init",
+      model: "a-model",
+      tools: [],
+      mcp_servers: [],
+      plugins: PARTS,
+    },
     ...steps.flatMap(({ tool, input = {}, answer = {}, error }, i) => {
       const text = typeof answer === "string" ? answer : JSON.stringify(answer);
       const use = { type: "tool_use", id: `t${i}`, name: `mcp__kinetic__${tool}`, input };
@@ -483,6 +503,30 @@ describe("the other tasks", () => {
     expect(await faultsOf(name, good, { steps, after })).toContain("was changed");
   });
 
+  it("have texts with a font that is there, so that they draw", async () => {
+    let texts = 0;
+    for (const name of evalTaskNames()) {
+      const { project } = await loadEvalTask(name);
+      if (typeof project !== "function") continue;
+      const dir = folder();
+      await project(dir);
+      const { assets, tracks } = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+      const fonts = new Map(
+        assets
+          .filter((a: { type: string }) => a.type === "font")
+          .map((a: { id: string; path: string }) => [a.id, a.path]),
+      );
+      for (const { clips } of tracks)
+        for (const { component, props } of clips) {
+          if (component !== "Text" && component !== "Caption") continue;
+          const file = fonts.get(props.font);
+          if (!file || !existsSync(join(dir, String(file)))) throw new Error(`${name} has no font`);
+          texts++;
+        }
+    }
+    expect(texts).toBeGreaterThan(0);
+  });
+
   it("have components that use only the props there are", () => {
     const dir = join(REPO, "evals/mcp");
     const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
@@ -728,6 +772,8 @@ describe("the runner", () => {
     expect(saved).toMatchObject({ ...about, model: "a-model", limit_usd: 0.5, cost_usd: 0.45 });
     expect(saved.scores).toHaveLength(2);
     expect(saved.stopped).toContain("limit");
+    // two of one version can have different ones
+    expect(saved.plugins).toEqual(["a-part", "b-part"]);
   });
 
   it("stops when a cost didn't come back: the rest can't be held to the limit", async () => {

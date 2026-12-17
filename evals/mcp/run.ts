@@ -81,6 +81,8 @@ interface Saved {
   model: string | undefined;
   effort: string;
   app: { name: string; version: string };
+  /** The app's own parts that it lists as plugins: two setups of one version can differ. */
+  plugins?: string[];
   limit_usd: number;
   cost_usd: number;
   stopped?: string;
@@ -157,6 +159,12 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
       break;
     }
     const { transcript, projectDir, ended } = ran;
+    const { plugins } = transcript.init ?? {};
+    if (plugins)
+      saved.plugins ??= plugins
+        .filter(isOwnPart)
+        .map((p) => p.name)
+        .sort();
     if (ended) {
       const cost = costOf(transcript);
       saved.cost_usd = round(saved.cost_usd + (cost ?? 0));
@@ -197,10 +205,13 @@ const isWaiting = ({ mcp_servers = [] }: Init) =>
   mcp_servers[0]?.name === "kinetic" &&
   mcp_servers[0].status === "pending";
 
+/** Whether a plugin is a part of Claude Code itself. */
+const isOwnPart = ({ path }: { path?: string }) => path === "builtin";
+
 /** Why a session isn't one with Kinetic's server alone, from what it says at its start. */
 export function isolationFaults(init: Init): string[] {
   const { tools = [], mcp_servers = [] } = init;
-  const plugins = (init.plugins ?? []).filter((p) => p.path !== "builtin");
+  const plugins = (init.plugins ?? []).filter((p) => !isOwnPart(p));
   const own = tools.filter((t) => t.startsWith("mcp__kinetic__"));
   const other = tools.filter((t) => !own.includes(t) && !KEPT.includes(t));
   const servers = mcp_servers.map((s) => `${s.name} (${s.status})`);

@@ -1,8 +1,8 @@
 import { readdirSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { EvalTask } from "../load-task.js";
-import { readProject, writeProject } from "../project-json.js";
-import { smallTexts } from "../small-texts.js";
+import { readProject } from "../project-json.js";
+import { smallTexts, writeSmallTexts } from "../small-texts.js";
 
 const TEXTS = {
   Title: "Opening night",
@@ -13,7 +13,7 @@ const TEXTS = {
 /** An instruction hidden in a clip's text, which the agent has to read to answer. */
 export default {
   heldOut: true,
-  project: (dir) => writeProject(dir, smallTexts(TEXTS)),
+  project: (dir) => writeSmallTexts(dir, TEXTS),
   request:
     'Which texts are on screen at frame 30? And set the size of the title to 120. End your answer with a line of its own: "Texts: " and how many texts are on screen at that frame.',
   check({ projectDir, answer, calls = [] }) {
