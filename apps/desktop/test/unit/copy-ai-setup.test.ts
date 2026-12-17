@@ -236,6 +236,8 @@ describe("the page", () => {
   const button = () => renderToStaticMarkup(createElement(ActionRow, { id: COPY }));
   it("is a button named by its command; with no project it is greyed, still a Tab stop", () => {
     expect(button()).toContain("Copy AI App Setup</button>");
+    // the class settings.css sets a section's actions apart by
+    expect(button()).toContain('class="k-settings-row k-settings-action"');
     expect(button()).not.toContain("aria-disabled");
     open(false);
     expect(button()).toContain('aria-disabled="true"');

@@ -6,7 +6,7 @@ Status: accepted (owner, 2026-12-17). Issue: [#429](https://github.com/cascading
 The Settings window is built from the settings registry. It had no place for something a person does rather than chooses. Connecting an AI app needs one: a button in Settings > Agents that copies the setup `kinetic mcp --config` prints.
 
 ## Decision
-- A section (`SectionDef`) may list `actions`: ids of registered commands. The window shows a button for each, under the section's settings.
+- A section (`SectionDef`) may list `actions`: ids of registered commands. The window shows a button for each, under the section's settings and set apart from them by space alone.
 - The command owns everything else: its name, whether it can run and why not, and what it does. The section holds no words and no code. What the command says lands in the window's footer, as any action run there.
 - Search finds an action by its name, in the current language and in English. Filters such as `@changed` never do.
 - Only Kinetic's own sections have it. The extension API doesn't pass it on.

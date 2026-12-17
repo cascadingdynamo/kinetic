@@ -37,6 +37,7 @@ import { controlKind, valueText, visibleSections } from "../../src/ui/settings/t
 import { inSettings } from "../../src/ui/settings/window-key.js";
 import { useStore } from "../../src/ui/store.js";
 import { MAIN_WINDOW, runInWindow } from "../../src/ui/window-scope.js";
+import { tokenPx, UI_DIR } from "./look-scan.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
@@ -275,6 +276,23 @@ describe("a row never marks a value as changed from its default", () => {
       /visibility:\s*hidden/,
     );
     expect(css).not.toMatch(/k-settings-reset[^{]*\{[^}]*display:\s*none/);
+  });
+});
+
+describe("a section's actions are set apart from its settings", () => {
+  const css = readFileSync(join(UI_DIR, "settings", "settings.css"), "utf8");
+  // the spacing token of `prop` in the rule whose selector is exactly `sel`, in px
+  const px = (sel: string, prop: string) => {
+    const at = css.indexOf(`\n${sel} {`);
+    expect(at, `settings.css has no rule ${sel}`).toBeGreaterThan(-1);
+    const rule = css.slice(at, css.indexOf("}", at));
+    return tokenPx(new RegExp(`\\s${prop}: var\\((--k-space-\\d)\\)`).exec(rule)?.[1] ?? prop);
+  };
+  it("the space above the first action is at least twice the space between two settings", () => {
+    const between = 2 * px(".k-settings-row", "padding");
+    const above =
+      between + px(".k-settings-row:not(.k-settings-action) + .k-settings-action", "margin-top");
+    expect(above).toBeGreaterThanOrEqual(2 * between);
   });
 });
 

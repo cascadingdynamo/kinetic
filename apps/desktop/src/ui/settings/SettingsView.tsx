@@ -130,7 +130,7 @@ export function ActionRow({ id }: { id: string }) {
   if (!c) return null;
   const reason = unavailableReason(c, SETTINGS_WINDOW);
   return (
-    <div className="k-settings-row" data-action={id}>
+    <div className="k-settings-row k-settings-action" data-action={id}>
       <span className="k-settings-label-cell" />
       <div className="k-settings-control">
         <span className="k-settings-fit">
