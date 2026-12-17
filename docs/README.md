@@ -22,6 +22,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [copy](guide/copy.md): how the UI is worded: voice, case, each text slot, ellipsis, frames and units, ICU plurals, banned patterns, what goes unsaid.
   - [settings](guide/settings.md): the settings registry: scopes and files, the v1 migration, the Settings dialog, project prefs and Undo, import and export, extension settings, settings vs state, how to add a setting.
   - [strings](guide/strings.md): the strings file: keys, slots, translator notes, placeholders and plurals, extension text, how to add a key or a language.
+  - [mcp](guide/mcp.md): for users: connect an AI app to a project, what agents may do, Ask First, Undo, what Kinetic doesn't control, when it doesn't work.
   - [ax](guide/ax.md): what agents see: refusals, change results, verifying a change, the AX checks.
   - [components](guide/components.md): more on draw() and the sandbox limits, for people who work on Kinetic.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
