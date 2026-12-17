@@ -5,6 +5,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -146,24 +147,6 @@ it("never looks at an asset outside the project, and still refuses its name", as
   expect(await why(join(base, "Movies", "free.png"), { assets })).toBeNull();
 });
 
-it("doesn't look where a link in the project leads outside, and still refuses that name", async () => {
-  write(join(base, "Movies", "there.png"));
-  symlinkSync(join(base, "Movies"), join(dir, "far"), "junction");
-  symlinkSync(dir, join(base, "alias"), "junction");
-  const assets = ["there", "gone"].map((id) => ({ id, type: "image", path: `far/${id}.png` }));
-  for (const at of [dir, join(base, "alias")]) {
-    const said = (file: string) => whyNotWrite(file, { dir: at, json: { assets } });
-    vi.mocked(stat).mockClear();
-    expect(await said(join(at, "renders/old.png"))).toBeNull();
-    expect(await said(join(at, "renders/new.png"))).toBeNull();
-    const asked = vi.mocked(stat).mock.calls.map(([p]) => String(p));
-    expect(asked.filter((p) => /Movies|far/.test(p))).toEqual([]);
-    for (const name of ["there.png", "gone.png"])
-      expect(await said(join(base, "Movies", name)), name).not.toBeNull();
-    expect(await said(join(base, "Movies", "free.png"))).toBeNull();
-  }
-});
-
 it("refuses a new file where a missing asset belongs, in any spelling", async () => {
   const gone = { assets: [{ id: "g", type: "image", path: "media/Caf\u00e9.png" }] };
   for (const name of ["Caf\u00e9.png", "caf\u00e9.PNG", "Cafe\u0301.png"])
@@ -173,6 +156,26 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
 
 // Windows lets only some users make links
 describe.skipIf(process.platform === "win32")("with links", () => {
+  it("refuses the project's own files when a link names its folder in another way", async () => {
+    const other = join(base, "other");
+    symlinkSync(dir, other);
+    const folder = realpathSync(dir);
+    write(join(dir, "pics", "a.png"));
+    write(join(dir, "pics", "b.png"));
+    symlinkSync("b.png", join(dir, "pics", "c.png"));
+    write(join(base, "Movies", "d.png"));
+    symlinkSync(join(other, "pics"), join(dir, "media", "far"));
+    symlinkSync(join(other, "pics", "c.png"), join(dir, "components", "logo.png"));
+    symlinkSync(join(other, "..", "Movies"), join(dir, "out"));
+    const json = {
+      assets: ["media/far/a.png", "out/d.png"].map((path) => ({ id: path, type: "image", path })),
+    };
+    const said = (file: string) => whyNotWrite(file, { dir: folder, json });
+    for (const file of ["pics/a.png", "pics/b.png", "../Movies/d.png"])
+      expect(await said(join(folder, file)), file).not.toBeNull();
+    expect(await said(join(folder, "pics/new.png"))).toBeNull();
+  });
+
   it("doesn't go round in folders that link to each other", async () => {
     symlinkSync(join(dir, "techniques"), join(dir, "components", "round"));
     symlinkSync(join(dir, "components"), join(dir, "techniques", "round"));

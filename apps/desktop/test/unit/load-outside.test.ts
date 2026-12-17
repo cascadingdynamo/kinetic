@@ -3,9 +3,9 @@
  * still does. esbuild looks at the disk itself, so for imports the proof is the answer: it must be the
  * same whether the place outside is there or not.
  */
-import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
 import { resolveInProject } from "../../src/main/editor.js";
@@ -213,11 +213,178 @@ describe("an import", () => {
     expect(await messages(source([...specs, full]), join(base, "alias"))).toEqual([]);
   });
 
-  it.skipIf(!FILE_LINKS)("isn't refused for a link beside the file it means", async () => {
+  it.skipIf(!FILE_LINKS)("isn't refused for a link it can't mean", async () => {
     write(join(dir, "shared", "lib.ts"), "export const a = 1;");
-    symlinkSync(join(outside, "gone.json"), join(dir, "shared", "lib.json"));
+    for (const name of ["lib.md", "library.ts", "other.ts"])
+      symlinkSync(join(outside, "gone"), join(dir, "shared", name));
     expect(await messages('import { a } from "../shared/lib"; a;')).toEqual([]);
   });
+
+  // what esbuild tries first differs by place: whichever it is, none may lead outside
+  it.skipIf(!FILE_LINKS).each([
+    [
+      "another ending in a package",
+      "pkg/lib",
+      "node_modules/pkg/lib.js",
+      "node_modules/pkg/lib.ts",
+    ],
+    ["a farther package", "pkg", "node_modules/pkg", "components/node_modules/pkg/x.md"],
+    ["a package with a dot", ".far", "node_modules/.far", "node_modules/pkg/index.js"],
+    ["something after a ?", "../lib.ts?x", "lib.ts", "shared/lib.ts"],
+    ["something after a #", "../lib#x", "lib.ts", "shared/lib.ts"],
+    ["another ending beside the file", "../lib", "lib.json", "lib.ts"],
+  ])("with a link outside for %s", async (_, spec, at, own) => {
+    write(join(outside, "index.js"), "export const a = 1;");
+    write(join(dir, own), "export const a = 1;");
+    link(outside, join(dir, at));
+    const { there, gone } = await both(`import { a } from "${spec}"; a;`);
+    expect(there).toHaveLength(1);
+    expect(there[0]?.[0]).toMatch(/is outside the project folder|from the project folder/);
+    expect(gone).toEqual(there);
+  });
+
+  it.skipIf(!FILE_LINKS)("in a style sheet is a file beside it first", async () => {
+    for (const [name, text] of [
+      ["e.css", '@import "e.css";'],
+      ["e.png", "a{background:url(e.png)}"],
+    ] as const) {
+      mkdirSync(outside, { recursive: true });
+      write(join(outside, name));
+      link(join(outside, name), join(dir, "components", name));
+      write(join(dir, "components", "s.css"), text);
+      const { there, gone } = await both('import "./s.css";');
+      expect(there.map(([m]) => m)).toContain(
+        `Could not resolve "${name}" from the project folder`,
+      );
+      expect(gone).toEqual(there);
+    }
+  });
+
+  it.skipIf(!FILE_LINKS).each([
+    ["package.json", "package.json"],
+    ["tsconfig.json", "tsconfig.json"],
+    ["tsconfig.json", "components/tsconfig.json"],
+    ["package.json", "shared/package.json"],
+    ["node_modules", "node_modules"],
+    [".pnp.cjs", ".pnp.cjs"],
+  ])("says so of a %s that is a link outside: %s", async (_, at) => {
+    write(join(dir, "shared", "lib.ts"), "export const a = 1;");
+    write(join(outside, "x"), "{}");
+    link(at === "node_modules" ? outside : join(outside, "x"), join(dir, at));
+    const { there, gone } = await both('import { a } from "../shared/lib"; a;');
+    expect(there.map(([m]) => m)).toEqual([
+      `${at} is a link that leads outside the project folder`,
+    ]);
+    expect(gone).toEqual(there);
+    // a project without components needs none of them
+    rmSync(join(dir, "components"), { recursive: true });
+    expect((await bundleComponents(dir)).problems).toEqual([]);
+  });
+
+  describe("with a pattern", () => {
+    const refusal = (pattern: string) => [
+      `'${pattern}' is outside the project folder, or a link in there leads outside`,
+      "components/X.ts",
+      1,
+    ];
+
+    it.each([
+      ['import("../../outside/" + n + ".ts")', "../../outside/**/*.ts"],
+      [`import(\`../lib/\${n}.ts\`)`, "../lib/**/*.ts"],
+      ['(require)("../lib/" + n)', "../lib/**/*"],
+      ['\\u0072equire("\\x2e./lib/" + n)', "../lib/**/*"],
+      [`import(\`\${"../lib/"}\${n}\`)`, "../lib/**/*"],
+      ['false && import(/* a */ "." + "./lib/" + n)', "../lib/**/*"],
+      ['import("../deep/" + n)', "../deep/**/*"],
+      ['import("../li" + n)', "../li*"],
+      ['import("../node_modules/pkg/" + n)', "../node_modules/pkg/**/*"],
+    ])("is refused when it leads outside, there or not: %s", async (code, pattern) => {
+      write(join(outside, "lib.ts"), "export const a = 'SECRET';");
+      for (const at of ["lib", "deep/er/lib", "node_modules/pkg"]) link(outside, join(dir, at));
+      const { there, gone } = await both(`export const z = (n: string) => ${code};`);
+      expect(there).toEqual([refusal(pattern)]);
+      expect(gone).toEqual(there);
+    });
+
+    it("is refused when it climbs to the disk's root and down again", async () => {
+      write(join(outside, "lib.ts"), "export const a = 'SECRET';");
+      const path = outside.replace(/^[A-Za-z]:/, "").replaceAll("\\", "/");
+      const spec = `${"../".repeat(60)}${path.slice(1)}/`;
+      const { there, gone } = await both(`export const z = (n: string) => import("${spec}" + n);`);
+      expect(there).toEqual([refusal(`${spec}**/*`)]);
+      expect(gone).toEqual(there);
+    });
+
+    it("works inside, and in text it is no pattern", async () => {
+      write(join(dir, "shared", "one.ts"), "export const a = 'ONE';");
+      link(join(dir, "shared"), join(dir, "also"));
+      link(join(dir, "shared"), join(dir, "shared", "round"));
+      write(
+        join(dir, "components", "X.ts"),
+        `export const z = (n: string) => [import("../shared/" + n + ".ts"), import(\`../also/\${n}.ts\`)];\nexport const s = "import('../../outside/' + n)";\n${COMPONENT}`,
+      );
+      const { code, problems } = await bundleComponents(dir);
+      expect(problems).toEqual([]);
+      expect(code).toContain("ONE");
+    });
+  });
+
+  describe("with a source map comment", () => {
+    const map = (more: object) =>
+      JSON.stringify({ version: 3, names: [], mappings: "AAAA;AAAA;AAAA;AAAA", ...more });
+    const inline = (json: string) =>
+      `data:application/json;base64,${Buffer.from(json).toString("base64")}`;
+    const mapOf = (code: string | null) =>
+      JSON.parse(
+        Buffer.from(/base64,([\w+/=]+)\s*$/.exec(code ?? "")?.[1] ?? "", "base64").toString(),
+      ) as { sources: string[]; sourcesContent: string[] };
+
+    it.each([
+      ["a map outside", () => "../../../outside/m.map"],
+      ["a map inside that names a file outside", () => "m.map"],
+      ["a file's address", () => inline(map({ sources: [pathToFileURL(join(outside, "o.txt"))] }))],
+    ])("reads nothing it names: %s", async (_, url) => {
+      write(join(outside, "o.txt"), "SECRET");
+      write(join(outside, "m.map"), map({ sources: ["o.ts"], sourcesContent: ["SECRET"] }));
+      write(join(dir, "components/lib/m.map"), map({ sources: ["../../../outside/o.txt"] }));
+      const text = `//# sourceMappingURL=${url()}`;
+      const own = `export const a = 1;\nexport const s = "//# sourceMappingURL=kept";\n${text}\n/*# sourceMappingURL=${url()} */`;
+      write(join(dir, "components/lib/y.js"), own);
+      write(
+        join(dir, "components/X.ts"),
+        `import { a, s } from "./lib/y.js"; console.log(a, s);\n${COMPONENT}${text}`,
+      );
+      const { code, problems } = await bundleComponents(dir);
+      expect(problems).toEqual([]);
+      const found = mapOf(code);
+      expect(JSON.stringify(found)).not.toContain("SECRET");
+      expect(code).toContain('"//# sourceMappingURL=kept"');
+      // the project's own files are still in the map, for the lines of errors
+      expect(found.sources).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("lib/y.js"),
+          expect.stringContaining("X.ts"),
+        ]),
+      );
+    });
+
+    it("leaves the line of an error as it is", async () => {
+      const [said] = await messages("//# sourceMappingURL=m.map\n\nconst = 1;");
+      expect(said?.slice(1)).toEqual(["components/X.ts", 3]);
+    });
+  });
+
+  // Windows has no such right, and root may read everything
+  it.skipIf(!FILE_LINKS || process.getuid?.() === 0)(
+    "of a file that can't be read is esbuild's to say",
+    async () => {
+      const file = join(dir, "shared", "lib.ts");
+      write(file);
+      chmodSync(file, 0);
+      const [said] = await messages('import { a } from "../shared/lib"; a;');
+      expect(said?.[0]).toMatch(/^Cannot read file ".*lib.ts": permission denied$/);
+    },
+  );
 
   it("a missing one is still esbuild's to say", async () => {
     const [said] = await messages('import { a } from "./gone"; a;');
