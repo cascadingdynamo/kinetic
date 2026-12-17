@@ -525,6 +525,114 @@ describe("before and after", () => {
     expect(answer.note).not.toContain("Every clip could be drawn");
   });
 
+  it("points to what failed on the side that has it", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    write(30, [at(2)]);
+    const failing = (sides: string[]) =>
+      host.renderFrame.mockImplementation(async (p, frame) => {
+        const json = JSON.stringify((p as LoadedProject).json);
+        const error = {
+          clipId: "c1",
+          component: "Badge",
+          kind: "draw-threw",
+          message: "no",
+          frame,
+        };
+        const fails = sides.some((x) => json.includes(`"x":${x}`));
+        return { ...(await frameOf(p, frame)), clipErrors: fails ? [error as ClipError] : [] };
+      });
+    failing(["1"]);
+    expect((await answered({ before, frames: [3] })).note).toContain("see `before.clip_errors`.");
+    failing(["2"]);
+    expect((await answered({ before, frames: [3] })).note).toContain("see `clip_errors`.");
+    failing(["1", "2"]);
+    expect((await answered({ before, frames: [3] })).note).toContain(
+      "see `clip_errors` and `before.clip_errors`.",
+    );
+  });
+
+  it("says what is wrong with Before alone: its picture may not be what the video showed", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    write(30, [at(2)]);
+    const wrong = (message: string): Problem => ({
+      severity: "warning",
+      code: "schema",
+      path: ["tracks"],
+      message,
+    });
+    const both = wrong("on both sides");
+    const problemsOf = (old: Problem[]) =>
+      host.renderFrame.mockImplementation(async (p, frame) => ({
+        ...(await frameOf(p, frame)),
+        problems: JSON.stringify((p as LoadedProject).json).includes('"x":1') ? old : [both],
+      }));
+    problemsOf([both, wrong("size must be at most 100")]);
+    const { note } = await answered({ before, frames: [3] });
+    expect(note).toMatch(
+      /Before has an error or warning that After doesn't have.*size must be at most 100/,
+    );
+    expect(note).toMatch(/The project has an error or warning, first: on both sides/);
+    problemsOf([both]);
+    expect((await answered({ before, frames: [3] })).note).not.toContain("Before has");
+    // what changed in the code can show on both sides, so nothing says that it doesn't
+    expect(note).not.toContain("doesn't show");
+  });
+
+  it("names a component that doesn't build", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    writeFileSync(join(project, "components", "Badge.ts"), "export default {");
+    host.renderFrame.mockImplementation(async (p) => {
+      const { problems } = p as LoadedProject;
+      throw Object.assign(new Error("blocked"), { name: "RenderBlockedError", problems });
+    });
+    const alone = await refused({ frames: [3] });
+    expect(alone).toMatch(/look\.cantDraw.*Expected identifier/);
+    expect(await refused({ before, frames: [3] })).toBe(alone);
+  });
+
+  it("says which side has a frame that only one has", async () => {
+    write(60, [{ id: "c1" }]);
+    const before = await readId();
+    write(90, [{ id: "c1" }]);
+    for (const asked of [{ frames: [3, 70] }, { from_frame: 70 }, { to_frame: 89 }]) {
+      const text = await refused({ before, ...asked });
+      expect(text, JSON.stringify(asked)).toMatch(/Only After has frame (70|89).*0 to 59/);
+      expect(text).toContain("without `before`");
+    }
+    const after = await readId();
+    write(60, [{ id: "c1" }]);
+    expect(await refused({ before: after, frames: [70] })).toContain("Only Before has frame 70");
+    expect(await refused({ before: after, frames: [95] })).toContain("There is no frame 95");
+  });
+
+  it("says that two sides take twice the time when it runs out before After", async () => {
+    write(30, [at(1)]);
+    const before = await readId();
+    const stopping = (...stopped: string[]) => {
+      const error = Object.assign(new DOMException("stopped", "AbortError"), { stopped });
+      host.renderFrame.mockImplementationOnce(() => Promise.reject(error));
+    };
+    const one = () => host.renderFrame.mockImplementationOnce(frameOf);
+    one();
+    stopping();
+    const many = await refused({ before, frames: [3, 7] });
+    expect(many).toContain("look.stalled");
+    expect(many).toMatch(/Give fewer frames/);
+    expect(many).not.toContain("frame 3 wasn't ready");
+    one();
+    stopping();
+    const single = await refused({ before, frames: [3] });
+    expect(single).not.toContain("fewer frames");
+    expect(single).toContain("without `before`");
+    // a clip that froze is what to correct
+    one();
+    stopping("c1");
+    expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" (c1)');
+  });
+
   it("says so when nothing changed: two equal pictures are no proof of an edit", async () => {
     write(30, [at(1)]);
     const before = await readId();
@@ -636,6 +744,34 @@ describe("following a clip", () => {
     const some = await answered({ follow_clip: "c1", frames: [29, 30] });
     expect(some.frames.map((f) => f.at_frame)).toEqual([30]);
     expect(some.note).toMatch(/isn't on screen.*29/);
+    host.strip.mockClear();
+    for (const range of [{ from_frame: 60 }, { to_frame: 20 }, { from_frame: 60, at: "changes" }]) {
+      const text = await refused({ follow_clip: "c1", ...range });
+      expect(text, JSON.stringify(range)).toMatch(/look\.notThere.*from 30 to 49/);
+    }
+  });
+
+  it("puts the whole frame where the clip isn't, and nowhere when it is all there is", async () => {
+    write(30, [{ id: "c1", name: "Badge A" }]);
+    const { width, height } = JSON.parse(onDisk().toString()).settings;
+    moving(() => ({ x: width - 100, y: height - 100, width: 100, height: 100 }));
+    await answered({ follow_clip: "c1", frames: [0] });
+    const [cell] = host.strip.mock.calls[0]?.[1].cells ?? [];
+    expect(cell?.inset).toMatchObject({ x: cell?.x, y: cell?.y });
+    moving(() => ({ x: 0, y: 0, width, height }));
+    const { note } = await answered({ follow_clip: "c1", frames: [0] });
+    expect(host.strip.mock.calls[1]?.[1].cells[0]).not.toHaveProperty("inset");
+    expect(note).not.toContain("corner");
+  });
+
+  it("says where the clip is outside the frame, so not in the view", async () => {
+    write(30, [{ id: "c1", name: "Badge A" }]);
+    moving((frame) => ({ x: frame < 10 ? -500 : 100, y: 0, width: 200, height: 100 }));
+    const some = await answered({ follow_clip: "c1", frames: [0, 10] });
+    expect(some.note).toMatch(/follows "Badge A".*outside the frame.*on: 0\./);
+    const none = await answered({ follow_clip: "c1", frames: [0, 5] });
+    expect(none.note).not.toContain("follows");
+    expect(none.note).toContain('"Badge A" is outside the frame');
   });
 
   it("refuses what it can't follow", async () => {

@@ -88,28 +88,38 @@ export function layoutOf(
   return all.reduce((best, p) => (p.scale > best.scale ? p : best));
 }
 
-/** The picture of `frames`, for `RenderHost.strip`. `whole`, the frame's size: each cell also shows
-    the whole frame, in its lower right corner. `together`: as in `layoutOf`. */
+/** The picture of `frames`, for `RenderHost.strip`. `whole`, the frame's size: each cell that shows
+    less also has the whole frame in a corner, the one farthest from `beside`, a box in the frame.
+    `together`: as in `layoutOf`. */
 export function stripOf(
-  frames: readonly { png: Uint8Array; label: string; crop?: Box }[],
+  frames: readonly { png: Uint8Array; label: string; crop?: Box; beside?: Box }[],
   crop: Box,
   { whole, together }: { whole?: Size; together?: number } = {},
 ): StripPicture & { scale: number } {
   const { cells, ...size } = layoutOf(frames.length, crop, together);
-  const insetOf = (cell: Box, { width, height }: Size): Box => {
+  const insetOf = (cell: Box, { width, height }: Size, part: Box, beside = part): Box => {
     const scale = Math.min(cell.width / width, cell.height / height) / 4;
     const [w, h] = [
       Math.max(1, Math.round(width * scale)),
       Math.max(1, Math.round(height * scale)),
     ];
-    return { x: cell.x + cell.width - w, y: cell.y + cell.height - h, width: w, height: h };
+    const right = beside.x + beside.width / 2 <= part.x + part.width / 2;
+    const low = beside.y + beside.height / 2 <= part.y + part.height / 2;
+    return {
+      x: right ? cell.x + cell.width - w : cell.x,
+      y: low ? cell.y + cell.height - h : cell.y,
+      width: w,
+      height: h,
+    };
   };
   return {
     ...size,
     crop,
-    cells: frames.map((f, i) => {
+    cells: frames.map(({ beside, ...f }, i) => {
       const cell = cells[i] as Box;
-      return { ...f, ...cell, ...(whole ? { inset: insetOf(cell, whole) } : {}) };
+      const part = f.crop ?? crop;
+      const less = whole && (part.width < whole.width || part.height < whole.height);
+      return { ...f, ...cell, ...(less ? { inset: insetOf(cell, whole, part, beside) } : {}) };
     }),
   };
 }

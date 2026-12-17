@@ -165,6 +165,25 @@ function playsOn(project: Project, id: string): { first: number; last: number } 
   return null;
 }
 
+/** Why frames that only one of two compared projects has can't be shown; null when `asked` are all in
+    both, or one is in neither. */
+function oneSided(asked: readonly number[], projects: readonly Project[]): Refused | null {
+  const [before, after] = projects.map((p) => Math.max(projectLength(p), 1));
+  if (before === undefined || after === undefined) return null;
+  const both = Math.min(before, after);
+  const beyond = asked.find((f) => f >= both);
+  if (beyond === undefined || asked.some((f) => f >= Math.max(before, after))) return null;
+  return {
+    code: "look.badFrame",
+    message: `Only ${after > before ? "After" : "Before"} has frame ${beyond}, so there is nothing to compare: with \`before\`, give frames from 0 to ${both - 1}.`,
+    field: "before",
+    fix:
+      after > before
+        ? "To see that frame, look without `before`."
+        : "The video is shorter now: that frame is gone. Look without `before` to see the video as it is.",
+  };
+}
+
 /** The frames to show, of one project or of two that are compared; `next`: where to go on when there
     are more than fit. Left out, the range is what `plays`. */
 function framesOf(
@@ -197,6 +216,8 @@ function framesOf(
         fix: `Give at most ${max} frames, and look again for the others.`,
       };
     if (beyond === undefined) return { frames: each };
+    const one = oneSided(frames, projects);
+    if (one) return one;
     return {
       code: "look.badFrame",
       message: `There is no frame ${beyond}: give frames from 0 to ${whole.last}.`,
@@ -210,12 +231,18 @@ function framesOf(
     },
     project,
   );
-  if (range === null || "code" in range)
+  if (range === null || "code" in range) {
+    const one = oneSided(
+      [from_frame, to_frame].filter((f) => f !== undefined),
+      projects,
+    );
+    if (one) return one;
     return {
       ...(range as Refusal),
       code: "look.badRange",
       fix: "Give `from_frame` and `to_frame` inside it, or leave both out to see the whole video.",
     };
+  }
   const { first, last } = range;
 
   if (at) {
@@ -251,13 +278,31 @@ function framesOf(
 }
 
 /** Says what is wrong with the project besides, for what a picture can't show: a misspelt prop, or
-    the component file behind an unknown component. */
-function problemText(problems: readonly Problem[]): string {
-  const told = problems.filter((p) => p.severity !== "suggestion" && !p.muted);
+    the component file behind an unknown component. `before`: what is wrong with that side. */
+function problemText(problems: readonly Problem[], before: readonly Problem[] = []): string {
+  const toTell = (of: readonly Problem[]) =>
+    of.filter((p) => p.severity !== "suggestion" && !p.muted);
+  const told = toTell(problems);
+  const key = (p: Problem) => JSON.stringify([p.path, p.message]);
+  const known = new Set(told.map(key));
+  return [
+    wrongText("The project has", "", told, "Use `check` for all."),
+    wrongText(
+      "Before has",
+      " that After doesn't have",
+      toTell(before).filter((p) => !known.has(key(p))),
+      "So Before may not look as the video did then.",
+    ),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function wrongText(who: string, unlike: string, told: readonly Problem[], then: string): string {
   const first = told.find((p) => p.severity === "error") ?? told[0];
   if (!first) return "";
   const count = told.length === 1 ? "an error or warning" : `${told.length} errors or warnings`;
-  return `The project has ${count}, first: ${cut(first.message, 200).replace(/\.$/, "")}. Use \`check\` for all.`;
+  return `${who} ${count}${unlike}, first: ${cut(first.message, 200).replace(/\.$/, "")}. ${then}`;
 }
 
 /** Says which clips froze, and what to do. */
@@ -390,13 +435,35 @@ function choiceText({ only_clips, hide_clips }: Input, now: Side, before?: Side)
 function beforeText(before: Side, now: Side): string {
   const [then, today] = [projectLength(before.whole), projectLength(now.whole)];
   return [
-    "Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides: a change in those doesn't show here.",
+    "Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides, so where those changed, Before isn't what the video showed then.",
     before.loaded.bytes && now.loaded.bytes?.equals(before.loaded.bytes)
       ? "project.json is the same on both sides: nothing in it changed since."
       : "",
     then === today
       ? ""
       : `The video had ${then} frames then and has ${today} now: only frames that both have can be shown.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Says what the view is of `name`, and on which frames the clip isn't in it: outside the frame. */
+function followText(
+  name: string,
+  drawn: readonly Frame[],
+  boxes: readonly Box[],
+  { width, height, corner }: { width: number; height: number; corner: boolean },
+): string {
+  const out = drawn.flatMap(({ frame }, i) => {
+    const b = boxes[i] as Box;
+    const seen = b.x < width && b.y < height && b.x + b.width > 0 && b.y + b.height > 0;
+    return seen ? [] : [frame];
+  });
+  if (out.length === drawn.length)
+    return `"${name}" is outside the frame on all of these, so it isn't in the view: \`boxes\` say where it is.`;
+  return [
+    `The view follows "${name}"${corner ? ", with the whole frame in a corner of each cell" : ""}. It hides how the clip moves: \`boxes\` say where it is.`,
+    out.length > 0 ? `It is outside the frame, so not in the view, on: ${out.join(", ")}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -478,8 +545,14 @@ export async function lookAt(
     };
   const { follow_clip } = given;
   const plays = follow_clip === undefined ? undefined : playsOn(project, follow_clip);
+  const { from_frame, to_frame } = given;
+  // a range that ends before the clip starts, or starts after it ended
+  const misses =
+    plays &&
+    !given.frames &&
+    ((from_frame ?? 0) > plays.last || (to_frame ?? plays.last) < plays.first);
   const planned =
-    plays === null
+    plays === null || misses
       ? { frames: [] }
       : framesOf(
           given,
@@ -523,6 +596,13 @@ export async function lookAt(
     if (name === "RenderBlockedError" && problems) return cantDraw(problems);
     if (name !== "AbortError") throw e;
     frozen = (stopped ?? []).map(named);
+    const begun = before && (drawnOf.get(before) as Frame[]).length > 0;
+    if (ready() === 0 && begun && frozen.length === 0)
+      return {
+        code: "look.stalled",
+        message: `No picture: with \`before\` each frame is drawn twice, and there wasn't time for After in ${MAX_CALL_MS / 1000} seconds.`,
+        fix: `${frames.length > 1 ? "Give fewer frames, or look" : "Look"} without \`before\`.`,
+      };
     if (ready() === 0)
       return {
         code: "look.stalled",
@@ -541,6 +621,7 @@ export async function lookAt(
   const drawnBefore = (before && drawnOf.get(before)) ?? [];
 
   let parts: Box[] | undefined;
+  let places: Box[] = [];
   if (follow_clip !== undefined) {
     const boxes = drawn.map(
       (d) => clipsAt(project, d.frame, d.bounds).find((c) => c.id === follow_clip)?.box ?? null,
@@ -553,20 +634,21 @@ export async function lookAt(
         field: "follow_clip",
         fix: "Look without `follow_clip`: `clip_errors` says whether it failed. `crop` shows a part you choose.",
       };
-    parts = followed(boxes as Box[], { width, height });
+    places = boxes as Box[];
+    parts = followed(places, { width, height });
   }
   const shown = parts?.[0] ?? crop;
   const label = (what: string, f: number) => `${what} ${f}  ${clock(f, fps)}`;
   const strip = stripOf(
     drawn.flatMap((d, i) => {
       const was = drawnBefore[i];
-      const part = parts?.[i];
+      const [part, beside] = [parts?.[i], places[i]];
       return [
         ...(was ? [{ png: was.png, label: label("Before", d.frame) }] : []),
         {
           png: d.png,
           label: label(was ? "After" : "Frame", d.frame),
-          ...(part ? { crop: part } : {}),
+          ...(part && beside ? { crop: part, beside } : {}),
         },
       ];
     }),
@@ -586,7 +668,10 @@ export async function lookAt(
   });
   const after = found(now, drawn);
   const was = before && found(before, drawnBefore);
-  const failed = after.clip_errors.length + (was?.clip_errors.length ?? 0) > 0;
+  const failed = [
+    ...(after.clip_errors.length > 0 ? ["`clip_errors`"] : []),
+    ...(was?.clip_errors.length ? ["`before.clip_errors`"] : []),
+  ];
   const none = () => ({
     clip_errors: [],
     ...(covered ? { outside_safe_zone: [] } : {}),
@@ -603,17 +688,21 @@ export async function lookAt(
       choiceText(given, now, before),
       follow_clip === undefined
         ? ""
-        : `The view follows "${named(follow_clip).name}", with the whole frame in the lower right corner of each cell. It hides how the clip moves: \`boxes\` say where it is.`,
+        : followText(named(follow_clip).name, drawn, places, {
+            width,
+            height,
+            corner: picture.cells.some((c) => c.inset),
+          }),
       off.length > 0 ? `It isn't on screen, so not shown, on: ${off.join(", ")}.` : "",
       scale < 1
         ? `Text with a font size under about ${Math.ceil(READABLE / scale)} in the video is too small to read here: show fewer frames, or crop.`
         : "",
-      failed
-        ? "A clip that fails to draw is a red placeholder: see `clip_errors`."
+      failed.length > 0
+        ? `A clip that fails to draw is a red placeholder: see ${failed.join(" and ")}.`
         : frozen.length > 0
           ? ""
           : "Every clip could be drawn.",
-      problemText(drawn.at(-1)?.problems ?? []),
+      problemText(drawn.at(-1)?.problems ?? [], drawnBefore.at(-1)?.problems),
       left.length > 0
         ? `Drawing took too long, so these frames aren't there: ${left.join(", ")}. ${frozenText(frozen)}Then ask for those frames alone.`
         : "",
@@ -660,7 +749,8 @@ async function earlierOf(
 ): Promise<LoadedProject | Refused> {
   const bytes = await context.reads(dir).seenBy(before);
   if (isRefusal(bytes)) return bytes as Refused;
-  const bundle = async () => ({ code: now.componentCode, problems: [] });
+  const problems = now.problems.filter((p) => p.code === "component-build");
+  const bundle = async () => ({ code: now.componentCode, problems });
   return loadProjectFolder(dir, { bytes, bundle });
 }
 

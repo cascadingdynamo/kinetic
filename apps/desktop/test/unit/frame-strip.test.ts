@@ -132,6 +132,20 @@ describe("stripOf with more than a frame's own part", () => {
     expect(cell).toMatchObject({ crop: own, width: 100, height: 50 });
     // a quarter of the cell, in its lower right corner
     expect(cell?.inset).toEqual({ x: 83, y: 73, width: 25, height: 13 });
+    // or in the one farthest from what must be seen
+    const insetBeside = (x: number, y: number) => {
+      const beside = { x, y, width: 20, height: 10 };
+      return stripOf([{ png, label: "L", crop: own, beside }], crop, { whole }).cells[0]?.inset;
+    };
+    expect(insetBeside(110, 60)).toMatchObject({ x: 8, y: 36 });
+    expect(insetBeside(110, 20)).toMatchObject({ x: 8, y: 73 });
+    expect(insetBeside(30, 60)).toMatchObject({ x: 83, y: 36 });
+    expect(insetBeside(30, 20)).toMatchObject({ x: 83, y: 73 });
+    // a cell that shows the whole frame needs none
+    const all = { x: 0, y: 0, ...whole };
+    expect(stripOf([{ png, label: "L", crop: all }], all, { whole }).cells[0]).not.toHaveProperty(
+      "inset",
+    );
     expect(stripOf([{ png, label: "L" }], crop).cells[0]).not.toHaveProperty("inset");
   });
 });
