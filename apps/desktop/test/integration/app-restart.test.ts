@@ -10,6 +10,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { listSnapshots } from "../../src/main/snapshots.js";
 import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
@@ -244,6 +245,8 @@ describe("the restart prompt and badge", () => {
     await set(app, RUNS, 20);
     await app.waitFor(`!!${BADGE}`, { label: "the badge" });
     await app.whenSettled();
+    // the restart waits for the opening copy: on the slow disk, longer than the settle below
+    await app.snapshotsTaken();
 
     await promptFromBadge(app);
     expect(await app.ui(PROMPT_TEXT)).toContain(
@@ -366,7 +369,7 @@ describe("the restart prompt and badge", () => {
       await app.whenSettled();
       expect(await app.restarts()).toEqual([]);
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
-        "Couldn't save before restarting, so Kinetic is still running",
+        "Couldn't finish saving, so Kinetic didn't restart",
       );
       // with Settings closed, main's own notice of the failed write still shows (owner ruling)
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
@@ -414,7 +417,7 @@ describe("the restart prompt and badge", () => {
         expect(await s.ui(PROMPT)).toBe(true);
         await clickOn(s, "[data-confirm-ok]");
         await s.waitFor(
-          "document.querySelector('[data-settings-said]')?.textContent?.startsWith(\"Couldn't save before restarting\")",
+          "document.querySelector('[data-settings-said]')?.textContent?.startsWith(\"Couldn't finish saving\")",
           { label: "the footer says the restart failed" },
         );
         await app.whenSettled();
@@ -441,6 +444,7 @@ describe("the restart prompt and badge", () => {
     temps.push(dir);
     const proj = join(dir, "hello-short");
     copyExample(proj);
+    const original = readFileSync(join(proj, "project.json"));
     app = await launchApp({ size: [1280, 800], folder: proj });
     await app.waitFor("!!window.__kineticPreview.store.getState().project", {
       label: "the project opened",
@@ -462,6 +466,11 @@ describe("the restart prompt and badge", () => {
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     const files = steps[0]?.files as { project: { prefs?: Record<string, unknown> } };
     expect(files.project.prefs).toEqual({ "test.restart.flag": true });
+    const copies = await listSnapshots(proj);
+    expect(copies).toHaveLength(1);
+    expect(
+      readFileSync(join(proj, ".kinetic", "snapshots", copies[0] ?? "", "project.json")),
+    ).toEqual(original);
   });
 });
 
@@ -527,7 +536,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
       await clickOn(s, "[data-confirm-ok]");
       await app.whenSettled();
       // the restart ended (relaunch and exit), or it failed and said why
-      const FAILED = "Couldn't save before restarting, so Kinetic is still running";
+      const FAILED = "Couldn't finish saving, so Kinetic didn't restart";
       const a = app;
       await expect
         .poll(

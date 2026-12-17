@@ -35,10 +35,10 @@ jobs:
     # Launches Electron (sandbox on) under a virtual X display and runs the integration tests.
     # Golden frames are compared only against test/golden/linux-ci; until that exists they are
     # skipped and logged (the references in test/golden/linux come from the owner's machine).
-    # Four entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
+    # Five entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
     # file step (read, write, rename, delete, listing) wait 400 ms, so a test that races real disk
     # work fails here on every pull request, not only on the Windows runner. Test builds only: a
-    # packaged app ignores it. That run takes about 70 minutes of file time, so it is split in four
+    # packaged app ignores it. That run takes about 70 minutes of file time, so it is split in five
     # shards balanced by measured run time (--balanced-shard, scripts/test-shards.mjs; the times
     # are in scripts/integration-durations.json). vitest's own --shard splits by file count and
     # left one shard at 1779 s of a 1800 s timeout (issue #179). Every launch in a shard checks
@@ -46,7 +46,7 @@ jobs:
     # warns above 75% of the timeout and fails above 90%, so drift shows before a shard is
     # cancelled. The oldest supported Ubuntu runs just the editing acceptance cases, at both
     # viewport sizes. Windows and Ubuntu 24.04 run them as part of their full suites.
-    name: integration${{ matrix.slow_io && format(' (slow disk {0}/4)', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}
+    name: integration${{ matrix.slow_io && format(' (slow disk {0}/5)', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +61,8 @@ jobs:
             shard: "3"
           - slow_io: "400"
             shard: "4"
+          - slow_io: "400"
+            shard: "5"
           - editing: true
             os: ubuntu-22.04
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
@@ -101,7 +103,7 @@ jobs:
         env:
           KINETIC_VDISPLAY: xvfb
           KINETIC_SLOW_IO: ${{ matrix.slow_io }}
-          SHARD: ${{ matrix.shard && format('--balanced-shard={0}/4', matrix.shard) || '' }}
+          SHARD: ${{ matrix.shard && format('--balanced-shard={0}/5', matrix.shard) || '' }}
           # a slow-disk shard also writes its per-file times: the input to refreshing the list
           # (npm run test:integration:durations -- --run <run id>)
           REPORT: ${{ matrix.shard && '--reporter=default --reporter=json --outputFile.json=integration-timing.json' || '' }}

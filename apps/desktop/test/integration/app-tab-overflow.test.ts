@@ -25,7 +25,7 @@ import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit();
+  for (const a of apps.splice(0)) await a.quit("cleanup");
 });
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -1001,7 +1001,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
       expect(await b.errors()).toEqual([]);
     } finally {
       // the app goes before its profile folder does
-      for (const x of apps.splice(0)) await x.quit();
+      for (const x of apps.splice(0)) await x.quit("cleanup");
       removeTestDir(dir);
     }
   });

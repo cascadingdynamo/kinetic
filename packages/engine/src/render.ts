@@ -193,12 +193,12 @@ function drawNamed(
   const h: DrawHelpers = {
     image(id) {
       const img = assets.images.get(id);
-      if (!img) throw new MissingAssetError(id);
+      if (!img) throw new MissingAssetError(id, "image");
       return img;
     },
     font(id) {
       const family = assets.fonts.get(id);
-      if (family === undefined) throw new MissingAssetError(id);
+      if (family === undefined) throw new MissingAssetError(id, "font");
       return family;
     },
     drawComponent: (n, pr) => scoped(env, () => drawNamed(n, pr, item, env)),

@@ -103,6 +103,9 @@ export interface Chain extends Unseen {
   /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
       older session. */
   rootless: boolean;
+  /** Started from an id of an earlier server: `changed` also holds what is only different from what
+      that one showed. */
+  earlier?: true;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
@@ -112,13 +115,15 @@ export interface Reads {
   /**
    * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
    * of that very read. `chain` is null when project.json can't be read as a project; `known` is
-   * false for an id the server doesn't have. A refusal for another project's id.
+   * false for an id the server doesn't have, and `restarted` true for one of an earlier server.
+   * A refusal for another project's id.
    */
   snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,
   ): Promise<
-    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
+    | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
+    | (Refusal & { fix: string })
   >;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
@@ -140,7 +145,9 @@ export interface ToolContext {
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
-  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "strip" | "componentTable">>;
+  renderer(): Promise<
+    Pick<RenderHost, "inspect" | "renderFrame" | "checkFrames" | "strip" | "componentTable">
+  >;
   /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
       `picture`. */
   show(png: Uint8Array): void;

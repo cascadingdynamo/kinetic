@@ -2,11 +2,13 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ClipError } from "@kinetic/engine";
 import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
+import type { RenderHost } from "../../src/main/render-host.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
@@ -31,18 +33,27 @@ const host = {
     problems: [] as Problem[],
     components: {},
   })),
-  renderFrame: vi.fn(async (_: unknown, frame: number, __?: AbortSignal, ___?: object) => ({
-    png: new Uint8Array(),
-    problems: [],
-    clipErrors: [10, 11, 12].includes(frame) ? [failure(frame)] : [],
-    bounds: {},
-  })),
+  /** The clips that fail on one frame. */
+  draw: vi.fn(
+    async (frame: number, _?: AbortSignal): Promise<ClipError[]> =>
+      [10, 11, 12].includes(frame) ? [failure(frame)] : [],
+  ),
+  /** As the render window does it: frame by frame, none after `until`, but always one. */
+  checkFrames: vi.fn<RenderHost["checkFrames"]>(async (_, { first, last, until }, tell, signal) => {
+    for (let frame = first; frame <= last; frame++) {
+      tell(frame, await host.draw(frame, signal));
+      signal?.throwIfAborted();
+      // timing-budget: the tests that reach the limit set the clock themselves
+      if (Date.now() >= until) return;
+    }
+  }),
   strip: vi.fn(),
   componentTable: () => null,
 };
 beforeEach(() => {
   host.inspect.mockReset();
-  host.renderFrame.mockReset();
+  host.draw.mockReset();
+  host.checkFrames.mockClear();
 });
 
 interface Answer {
@@ -83,7 +94,7 @@ describe("without a range", () => {
     const answer = await told();
     expect(answer).toMatchObject({ ok: true, drawn_frames: 0, problems: [], muted: [] });
     expect(answer.note).toMatch(/^No frame was drawn/);
-    expect(host.renderFrame).not.toHaveBeenCalled();
+    expect(host.checkFrames).not.toHaveBeenCalled();
   });
 
   it("gives each problem with its clip's name and where it is, errors first", async () => {
@@ -122,6 +133,25 @@ describe("without a range", () => {
       },
     ]);
     expect(answer.muted).toMatchObject([{ code: "odd-size", reason: "I want it" }]);
+  });
+
+  it("sends to the guide for a component that isn't known or doesn't build", async () => {
+    const of = (code: "unknown-component" | "component-build" | "schema") => ({
+      severity: "error" as const,
+      code,
+      message: "No.",
+      path: [],
+    });
+    host.inspect.mockResolvedValueOnce({
+      problems: [of("unknown-component"), of("component-build"), of("schema")],
+      components: {},
+    });
+    const { problems } = await told();
+    expect(problems.map((p) => String(p.fix).includes("guide:components"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("says what stops a project that can't be read or built at all", async () => {
@@ -170,9 +200,11 @@ describe("with a range", () => {
         fix: expect.any(String),
       },
     ]);
-    expect(host.renderFrame.mock.calls.map((c) => c[1])).toEqual(
+    expect(host.draw.mock.calls.map((c) => c[0])).toEqual(
       Array.from({ length: 16 }, (_, i) => i + 5),
     );
+    // one job for the whole range: each one loads the project again
+    expect(host.checkFrames).toHaveBeenCalledOnce();
   });
 
   it("goes from the start, or to the end, when only one side is given", async () => {
@@ -181,12 +213,7 @@ describe("with a range", () => {
   });
 
   it("gives every clip that fails on one frame", async () => {
-    host.renderFrame.mockResolvedValueOnce({
-      png: new Uint8Array(),
-      problems: [],
-      clipErrors: [failure(0), { ...failure(0), clipId: "c2" }],
-      bounds: {},
-    });
+    host.draw.mockResolvedValueOnce([failure(0), { ...failure(0), clipId: "c2" }]);
     const answer = await told({ from_frame: 0, to_frame: 0 });
     expect(answer.problems.map((p) => p.clip)).toEqual([
       { id: "c1", name: "c1" },
@@ -203,12 +230,7 @@ describe("with a range", () => {
       { ...failure(3, "draw() took longer than 3000 ms"), kind: "timed-out" },
       { ...failure(4, "draw() was disabled"), kind: "timed-out" },
     ];
-    host.renderFrame.mockImplementation(async (_, frame) => ({
-      png: new Uint8Array(),
-      problems: [],
-      clipErrors: [fails[frame]] as never,
-      bounds: {},
-    }));
+    host.draw.mockImplementation(async (frame) => [fails[frame]] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 4 });
     expect(problems.map((p) => [p.code, p.message, p.at_frame, p.failed_frames])).toEqual([
       ["draw-threw", "no value at 0", 0, 2],
@@ -224,12 +246,7 @@ describe("with a range", () => {
     ["impure-call", /time\.random/],
     ["timed-out", /less work/],
   ])("says what to do about %s", async (kind, fix) => {
-    host.renderFrame.mockResolvedValueOnce({
-      png: new Uint8Array(),
-      problems: [],
-      clipErrors: [{ ...failure(0), kind }] as never,
-      bounds: {},
-    });
+    host.draw.mockResolvedValueOnce([{ ...failure(0), kind }] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 0 });
     expect(problems).toMatchObject([{ code: kind, fix: expect.stringMatching(fix) }]);
   });
@@ -266,14 +283,14 @@ describe("with a range", () => {
         code: "check.badRange",
         fix: "Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.",
       });
-    expect(host.renderFrame).not.toHaveBeenCalled();
+    expect(host.checkFrames).not.toHaveBeenCalled();
   });
 
   it("stops in time, and says where to go on", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    host.renderFrame.mockImplementation(async () => {
+    host.draw.mockImplementation(async () => {
       vi.setSystemTime(Date.now() + MAX_DRAW_MS / 4);
-      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+      return [];
     });
     const answer = await told({ from_frame: 3 });
     expect(answer).toMatchObject({ drawn_frames: 4, next_from_frame: 7 });
@@ -292,9 +309,9 @@ describe("with a range", () => {
 
   it("says so when only the last frame wasn't drawn", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    host.renderFrame.mockImplementation(async () => {
+    host.draw.mockImplementation(async () => {
       vi.setSystemTime(Date.now() + MAX_DRAW_MS / 2);
-      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+      return [];
     });
     const answer = await told({ from_frame: 0, to_frame: 2 });
     expect(answer).toMatchObject({ drawn_frames: 2, next_from_frame: 2 });
@@ -305,16 +322,11 @@ describe("with a range", () => {
     await told({ from_frame: 0, to_frame: 0 });
     const limit = { loadTimeoutMs: 10_000 };
     expect(host.inspect.mock.calls[0]?.[2]).toEqual(limit);
-    expect(host.renderFrame.mock.calls[0]?.[3]).toEqual(limit);
+    expect(host.checkFrames.mock.calls[0]?.[4]).toEqual(limit);
   });
 
   it("says whose message a fault has when it differs on each frame", async () => {
-    host.renderFrame.mockImplementation(async (_, frame) => ({
-      png: new Uint8Array(),
-      problems: [],
-      clipErrors: [failure(frame, `no value at ${frame}`)],
-      bounds: {},
-    }));
+    host.draw.mockImplementation(async (frame) => [failure(frame, `no value at ${frame}`)]);
     const { problems } = await told({ from_frame: 4, to_frame: 6 });
     expect(problems).toMatchObject([{ message: "no value at 4", at_frame: 4, failed_frames: 3 }]);
     expect(check.description).toMatch(/`message` is from the first of them/);
@@ -322,12 +334,12 @@ describe("with a range", () => {
 
   it("stops when the call is stopped", async () => {
     const stop = new AbortController();
-    host.renderFrame.mockImplementationOnce(async () => {
+    host.draw.mockImplementationOnce(async () => {
       stop.abort();
-      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+      return [];
     });
     await expect(call({ from_frame: 0 }, stop.signal)).rejects.toThrow(/abort/i);
-    expect(host.renderFrame).toHaveBeenCalledOnce();
+    expect(host.draw).toHaveBeenCalledOnce();
   });
 });
 
@@ -353,9 +365,9 @@ describe("in the time a call has", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("stops inside a frame: what froze is named, the rest isn't said to be fine", async () => {
-    host.renderFrame.mockImplementation(async (_, frame, signal) => {
+    host.draw.mockImplementation(async (frame, signal) => {
       if (frame === 2) return stoppedBy(signal, ["c1"]);
-      return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
+      return [];
     });
     const answer = await told({ from_frame: 0, to_frame: 9 });
     expect(answer).toMatchObject({ ok: false, drawn_frames: 2, next_from_frame: 2 });
@@ -372,7 +384,7 @@ describe("in the time a call has", () => {
   });
 
   it("isn't ok either when nothing froze and the frame was only slow", async () => {
-    host.renderFrame.mockImplementation((_, __, signal) => stoppedBy(signal));
+    host.draw.mockImplementation((_, signal) => stoppedBy(signal));
     const answer = await told({ from_frame: 4, to_frame: 9 });
     expect(answer).toMatchObject({ ok: false, drawn_frames: 0, next_from_frame: 4 });
     expect(answer.problems).toMatchObject([{ code: "frame-unfinished", at_frame: 4 }]);
@@ -384,7 +396,7 @@ describe("in the time a call has", () => {
     const answer = await told({ from_frame: 0 });
     expect(answer).toMatchObject({ ok: false, drawn_frames: 0 });
     expect(answer.problems).toMatchObject([{ code: "load-unfinished" }]);
-    expect(host.renderFrame).not.toHaveBeenCalled();
+    expect(host.checkFrames).not.toHaveBeenCalled();
   });
 });
 

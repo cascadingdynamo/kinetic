@@ -37,7 +37,7 @@ const STORE = "window.__kineticPreview.store.getState()";
 let app: AppHarness | undefined;
 const temps: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
@@ -284,7 +284,7 @@ export default defineComponent({
       { timeout: INPUT_WAIT_MS },
     );
     expect(await a.ui(`document.querySelector('${row} .k-check-message').textContent`)).toBe(
-      'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+      'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
     );
     expect(await a.ui(`document.querySelector('${row} .k-check-where').textContent`)).toBe(
       "components/Live.ts:6:21",

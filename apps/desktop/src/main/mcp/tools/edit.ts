@@ -4,8 +4,8 @@
  * all reached through `context.can.editing`.
  */
 import {
-  type ChangeResult,
   createOperationContext,
+  type FrameRange,
   getOperation,
   isRefusal,
   publicOperationTypes,
@@ -13,7 +13,8 @@ import {
 import { z } from "zod";
 import { loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
-import { defineTool, type ToolContext } from "../tool.js";
+import { defineTool, type Powers, type ToolContext } from "../tool.js";
+import { WRITE_COMPONENT } from "../topics.js";
 
 const MAX_CALLS = 100;
 
@@ -57,17 +58,23 @@ const input = z.strictObject({
 });
 
 const named = z.array(z.strictObject({ id: z.string(), name: z.string() }));
+// named as `look` and `check` take them
+const ranges = z.array(z.strictObject({ from_frame: z.int(), to_frame: z.int() }));
 const output = z.strictObject({
-  applied: z.int(),
+  // first: an app may show no more than the start
+  saved: z.boolean(),
+  note: z.string().optional(),
+  applied: z.int().optional(),
+  would_apply: z.int().optional(),
   changed: named,
   created: named,
-  verify: z.union([
-    z.strictObject({
-      kind: z.literal("frames"),
-      ranges: z.array(z.strictObject({ from: z.int(), to: z.int() })),
-    }),
-    z.strictObject({ kind: z.enum(["none", "project", "read"]) }),
-  ]),
+  verify: z
+    .union([
+      z.strictObject({ kind: z.literal("frames"), ranges }),
+      z.strictObject({ kind: z.literal("project"), why: z.string(), ranges: ranges.optional() }),
+      z.strictObject({ kind: z.enum(["none", "read"]) }),
+    ])
+    .optional(),
   warnings: z.array(z.string()),
   left_out: z
     .strictObject({
@@ -78,31 +85,47 @@ const output = z.strictObject({
     .optional(),
 });
 
+type Done = Extract<Awaited<ReturnType<Powers["editing"]>>, { ok: true }>;
+
 /** Each operation with the members of its payload. */
 const operations = () =>
   publicOperationTypes()
     .map((type) => `${type} { ${Object.keys(getOperation(type)?.about?.fields ?? {}).join(", ")} }`)
     .join("\n");
 
-/** `r` within the budget: what doesn't fit is counted, warnings cut first and the ids of new things last. */
-function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
-  const ranges = verify.kind === "frames" ? verify.ranges : [];
-  const out: z.output<typeof output> = {
-    ...r,
-    // one that covers them all
-    verify:
-      ranges.length > 50
-        ? {
-            kind: "frames",
-            ranges: [
-              {
-                from: Math.min(...ranges.map((x) => x.from)),
-                to: Math.max(...ranges.map((x) => x.to)),
-              },
-            ],
-          }
-        : verify,
+/** The answer, within the budget: what doesn't fit is counted, warnings cut first and the ids of new things last. */
+function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeof output> {
+  const { verify, applied, ...r } = result;
+  const framesOf = (all: readonly FrameRange[]) => {
+    const each = all.map((x) => ({ from_frame: x.from, to_frame: x.to }));
+    // one that covers them all; they are in order
+    const [first, last] = [each[0], each.at(-1)];
+    return each.length > 50 && first && last ? [{ ...first, to_frame: last.to_frame }] : each;
   };
+  const out: z.output<typeof output> = {
+    saved: written,
+    ...(written
+      ? {}
+      : {
+          note: wouldWrite
+            ? "Nothing was written: this was a dry run. To make the edit, send it again without `dry_run`."
+            : `Nothing was written: ${dryRun ? "this was a dry run, and " : ""}the project already is as these calls ask.`,
+        }),
+    ...(dryRun ? { would_apply: applied } : written ? { applied } : {}),
+    ...r,
+  };
+  // after a dry run the frames are as they were
+  if (!dryRun)
+    out.verify =
+      verify.kind === "frames"
+        ? { kind: "frames", ranges: framesOf(verify.ranges) }
+        : verify.kind === "project"
+          ? {
+              kind: "project",
+              why: verify.why,
+              ...(verify.ranges ? { ranges: framesOf(verify.ranges) } : {}),
+            }
+          : verify;
   for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
     for (let n = all.length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
@@ -150,7 +173,8 @@ export const edit = defineTool({
     '- Before you use an operation for the first time, read its topic with learn: {"topic":"operation:moveClip"}.',
     "- A refusal says which call is wrong and shows one that works.",
     "- `request_id` only groups edits for Undo: an edit sent twice runs twice. If you don't know whether one was made, call find.",
-    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
+    "- The answer says first whether the project was written: `saved`. It is false after a dry run, which has `would_apply` in place of `applied`, no `verify`, and ids in `created` that the real edit won't give, and for calls that change nothing. `note` says which. Never tell the user that an edit was made unless `saved` is true.",
+    "- `changed` and `created` name what was touched and made, `verify` which frames to look at (with kind `project` any can differ: its `ranges` first, then the whole video), `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
     "",
@@ -183,8 +207,17 @@ export const edit = defineTool({
         ...(dry_run === undefined ? {} : { dryRun: dry_run }),
       },
     );
-    if (r.ok) return short(r.result);
-    const { index, at, field, ...refusal } = r.refusal;
+    if (r.ok) {
+      const { warnings } = r.result;
+      const missing = warnings.some((w) => w.includes("Unknown component "));
+      return answerOf(
+        missing ? { ...r, result: { ...r.result, warnings: [WRITE_COMPONENT, ...warnings] } } : r,
+      );
+    }
+    const { index, at, field, ...said } = r.refusal;
+    const refusal = /doesn't know the component|components didn't compile/.test(said.message)
+      ? { ...said, fix: `Call check to see what is wrong with the component. ${WRITE_COMPONENT}` }
+      : said;
     if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
     // where in this tool's own input
     const inPayload = field === undefined ? "" : `.${field}`;
