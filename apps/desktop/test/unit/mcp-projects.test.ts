@@ -10,6 +10,7 @@ import {
   resolveProject,
   resolveProjects,
   setupBlock,
+  wayOut,
 } from "../../src/main/mcp/projects.js";
 import { AGENT_NAME } from "../../src/shared/change-by.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -223,6 +224,50 @@ describe("confine", () => {
     expect(await at("a.mp4")).toMatchObject(OUTSIDE);
     link(outside, one);
     expect(await at("a.mp4")).toMatchObject(OUTSIDE);
+  });
+});
+
+describe("wayOut", () => {
+  it("is null inside, also by a link, and for what isn't there yet", async () => {
+    mkdirSync(join(one, "exports"));
+    link(join(one, "exports"), join(one, "out"));
+    for (const path of ["a.mp4", join("new", "a.mp4"), join("out", "a.mp4"), join(one, "a.mp4")])
+      expect(await wayOut(one, path), path).toBeNull();
+  });
+
+  it("is where the path leaves, also by links one after another", async () => {
+    expect(await wayOut(one, join("..", "a.mp4"))).toBe(join(base, "a.mp4"));
+    expect(await wayOut(one, `${one}2`)).toBe(`${one}2`);
+    link(outside, join(one, "far"));
+    link(join(one, "far"), join(one, "near"));
+    expect(await wayOut(one, join("near", "new", "a.mp4"))).toBe(join(outside, "new", "a.mp4"));
+  });
+
+  it("follows `..` in a link from where the link before it led", async () => {
+    if (process.platform === "win32") return;
+    mkdirSync(join(one, "a", "b"), { recursive: true });
+    symlinkSync(join("a", "b"), join(one, "deep"));
+    symlinkSync("deep/../../../c.mp4", join(one, "up"));
+    expect(await wayOut(one, "up")).toBe(join(base, "c.mp4"));
+    symlinkSync("round", join(one, "round"));
+    expect(await wayOut(one, "round")).not.toBeNull();
+  });
+
+  it("knows Windows' paths, and asks the disk only about the project", async () => {
+    const { win32 } = await import("node:path");
+    const asked: string[] = [];
+    const readlink = async (p: string) => {
+      asked.push(p);
+      if (p === "C:\\films\\one\\far") return "\\\\host\\share";
+      throw new Error("no link");
+    };
+    const win = { path: win32, readlink };
+    const at = (path: string) => wayOut("C:\\films\\one", path, win);
+    for (const path of ["D:\\a.mp4", "\\\\host\\share\\a.mp4", "\\\\?\\D:\\a.mp4"])
+      expect(await at(path)).toBe(path);
+    expect(await at("far\\a.mp4")).toBe("\\\\host\\share\\a.mp4");
+    expect(await at("c:\\FILMS\\one\\new/a.mp4")).toBeNull();
+    expect(asked.filter((p) => !p.startsWith("C:\\films\\one\\"))).toEqual([]);
   });
 });
 

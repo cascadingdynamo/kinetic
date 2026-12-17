@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
-import { isOutside } from "../../src/main/mcp/projects.js";
+import { wayOut } from "../../src/main/mcp/projects.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
@@ -37,7 +37,7 @@ async function call(
   const powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects());
   const answer = await runTool(exportTool, input, {
     project: async () => dir,
-    isOutside,
+    isOutside: async (of, file) => (await wayOut(of, file)) !== null,
     reads: () => Promise.reject(new Error("not here")) as never,
     agent: "agent:Test",
     signal: new AbortController().signal,

@@ -215,7 +215,7 @@ it("no description sends an agent to a tool that isn't there", () => {
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
 const OF_THE_SERVER =
   /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
 

@@ -5,28 +5,37 @@
  * Under Ask First the `Action` they hand over says exactly what they are about to do (run-tool.ts asks).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, relative } from "node:path";
-import { projectLength } from "@kinetic/engine";
-import { createOperationContext, isRefusal, type Refusal, touchedValues } from "@kinetic/project";
+import { readlink } from "node:fs/promises";
+import path, { basename, relative } from "node:path";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, projectLength } from "@kinetic/engine";
+import {
+  createOperationContext,
+  isRefusal,
+  type Refusal,
+  touchedValues,
+  validateProject,
+} from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
-import { revisionOf } from "../revision-of.js";
+import { hashOf } from "../revision-of.js";
 import { quote, quotePath } from "./approval.js";
 import type { Turn } from "./edit-queue.js";
 import {
+  badName,
   blocked,
   dropOwnSecondName,
   exportFile,
   failureOf,
   type Made,
   NOTHING_TO_EXPORT,
+  notAsAsked,
   noteMade,
 } from "./export-file.js";
 import { isObj, type Obj } from "./items.js";
-import { isOutside, resolveProject } from "./projects.js";
+import { outsideRefusal, resolveProject, wayOut } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers } from "./tool.js";
 
@@ -148,7 +157,7 @@ export function powersOf(
                   nothing = answer;
                   return NOTHING;
                 }
-                about = revisionOf(plan.bytes);
+                about = hashOf(plan.bytes);
                 return {
                   wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
@@ -166,31 +175,39 @@ export function powersOf(
             const still = await resolveProject(projects, project);
             if (typeof still !== "string") return still;
             const no = await allowed(action);
-            return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
+            return no ?? (about !== undefined && about !== hashOf(bytes) ? OUTDATED : null);
           },
         });
       });
     },
     async exporting(dir, outFile, { overwrite = false, onProgress }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
-      const wanted = async (project: string, { loaded, file, as }: Target) => {
+      const paths = platform === "win32" ? path.win32 : path.posix;
+      const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
         const { json, bytes, componentCode: code, problems } = loaded;
-        // it would only fail after the answer
+        // it would only fail after the answer; the render window draws nothing without these either
+        const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+        if (code === null || valid.project === null) {
+          const why = [...(valid.project ? [] : valid.problems), ...problems].find(
+            (p) => p.severity === "error",
+          );
+          return blocked(why?.message ?? "It has errors.");
+        }
         if (projectLength(json) === 0) return NOTHING_TO_EXPORT;
-        if (code === null)
-          return blocked(problems.find((p) => p.severity === "error")?.message ?? "It has errors.");
         const over = as === "replace" ? " and replace the video this server made there" : "";
         // the folder by itself, so that no long name hides it
-        const where = (await isOutside(project, file))
-          ? `${quotePath(basename(file))} in ${quotePath(dirname(file), 300)}, a folder outside the project${over && ","}`
+        const where = outside
+          ? `${quotePath(paths.basename(file))} in ${quotePath(paths.dirname(file), 300)}, a folder outside the project${over && ","}`
           : quotePath(relative(project, file));
         return {
           wants: `export ${quote(basename(project))} to ${where}${over}`,
-          exact: { project, revision: bytes && revisionOf(bytes), code, file, as, overwrite },
+          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite },
         };
       };
       // the same one at each look, so that one yes covers the last look too
       const action: Action = {};
+      // the file outside the project that a question was about, as far as it was known then
+      let asked: Target | undefined;
       /** The project and the file as they are now, and whether the call may still do this. */
       const look = async (): Promise<(Refusal & { fix?: string }) | Target> => {
         const project = await resolveProject(projects, dir);
@@ -205,16 +222,30 @@ export function powersOf(
             message: "project.json can't be read, so nothing can be exported.",
             fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
           };
-        const target = await exportFile(project, outFile, {
-          outside,
-          overwrite,
-          made,
-          json,
-          platform,
-        });
+        const bad = badName(outFile, platform);
+        if (bad) return bad;
+        const out = await wayOut(project, outFile, { path: paths, readlink });
+        if (out !== null) {
+          if (!outside) return outsideRefusal(outFile, "out_file");
+          // nobody looks there before the yes: on Windows a look alone can send the user's login to
+          // another computer, and a refusal would tell the agent what is on the disk
+          const as = overwrite && made.has(out) ? "replace" : "new";
+          action.ask ??= async () => {
+            asked = { loaded, file: out, as };
+            return wanted(project, asked, true);
+          };
+          const no = await allowed(action);
+          if (no) return no;
+        }
+        const target = await exportFile(project, outFile, { outside, overwrite, made, json });
         if (isRefusal(target)) return target;
+        if (
+          asked &&
+          (target.file !== asked.file || (target.as === "replace" && asked.as === "new"))
+        )
+          return notAsAsked(outFile, target.file);
         const now = { loaded, ...target };
-        action.ask ??= () => wanted(project, now);
+        action.ask ??= async () => wanted(project, now, false);
         return (await allowed(action)) ?? now;
       };
       const first = await look();
