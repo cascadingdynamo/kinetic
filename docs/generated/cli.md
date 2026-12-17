@@ -255,7 +255,7 @@ JSON fields: `list` gives `settings` and `unreadable` (why a file's values could
 ## mcp
 
 ```
-kinetic mcp <folder>... [--config]
+kinetic mcp <folder>... [--dev] [--config]
 ```
 
 Serve projects to an AI app, over MCP on standard input and output.
@@ -266,11 +266,14 @@ An AI app (an MCP client) starts this; it opens no window and no network port. T
 
 The tools follow Settings > Agents, read again at each call. The client's name is shown in History as the agent's; it is a label and never a permission.
 
+`--dev` is development mode, for whoever makes the tools: while it runs, the server writes down where agents stumble, and gives them one more tool, `report_friction`, to say so in a note. `kinetic friction` prints the result. A call leaves the tool's name, the refusal's code, the names of the refused arguments, whether it was a retry, how long it took and how many calls the first success took: never a value, a project's text or a path. A note is kept as the agent wrote it, at most 500 characters: the tool asks for no project text, but nothing can enforce that. It all stays in the mcp-friction files of the profile folder, 1 MB at most, where the oldest goes first; delete them to start again. Without `--dev` nothing is recorded. With `--config` the block starts the server in this mode.
+
 Standard output carries only the protocol; messages go to standard error and [diagnostics](../guide/diagnostics.md).
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `<folder>` | yes | The project folders the tools may reach. |
+| `--dev` | no | Development mode: record where agents stumble, locally. |
 | `--config` | no | Print the setup block for an MCP client and exit. |
 
 | Exit code | Meaning |
@@ -281,6 +284,28 @@ Standard output carries only the protocol; messages go to standard error and [di
 | 130 | stopped by Ctrl+C (SIGINT) |
 | 143 | stopped by SIGTERM |
 | 129 | stopped by SIGHUP (terminal or console window closed) |
+
+## friction
+
+```
+kinetic friction [--json]
+```
+
+Show where agents stumbled over the MCP server's tools.
+
+Prints what `kinetic mcp --dev` wrote down in this profile, to copy: for each Kinetic version, the newest first, and each tool how many calls there were, how many were refused and why, the arguments at fault, how many calls came right after a refusal of the same tool, how long a call took (the median) and at which call it first worked in a run of the server (the median). After that come the notes the agents left, in quotes: read them before you share the text, because an agent may have put anything in them. Nothing is sent anywhere.
+
+A refusal that isn't one of Kinetic's own is counted as `other`. JSON field: `versions`, each with `version` and `tools` (`tool`, null for notes about none; `calls`, `refused`, `retries`, `median_ms`, `median_calls_to_success`, `refusals` with `code`, `count` and `fields`, `notes` with `kind` and `note`).
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | printed, also when nothing is recorded |
+| 1 | the log can't be read |
+| 2 | usage error |
 
 ## diagnostics
 

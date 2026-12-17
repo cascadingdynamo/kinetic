@@ -57,6 +57,7 @@ import { runSettings } from "./cli-settings.js";
 import { KeptHost } from "./kept-host.js";
 import { userDataFromEnv, userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { frictionReport, frictionText } from "./mcp/friction.js";
 import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
@@ -714,7 +715,7 @@ class Cli {
     if (o.config) {
       const script = process.defaultApp ? process.argv[1] : undefined;
       await out(
-        setupBlock(projects, {
+        setupBlock(o.dev ? [...projects, "--dev"] : projects, {
           platform: process.platform,
           execPath: process.execPath,
           ...(script === undefined ? {} : { script: resolve(script) }),
@@ -730,9 +731,22 @@ class Cli {
       diagnostics: this.diag,
       renderHost: () => this.renderHost(),
       stopSignals: STOP_SIGNALS,
+      dev: o.dev === true,
     });
     if (end instanceof Error) throw new CommandError(`mcp: the server ended: ${end.message}`);
     return end ? STOP_EXIT[end as StopSignal] : EXIT.ok;
+  }
+
+  async friction(o: Options): Promise<number> {
+    const versions = await frictionReport(app.getPath("userData")).catch((e: Error) => {
+      throw new CommandError(`friction: its log can't be read: ${e.message}`);
+    });
+    await out(
+      o.json
+        ? JSON.stringify({ ok: true, problems: [], clipErrors: [], versions })
+        : frictionText(versions),
+    );
+    return EXIT.ok;
   }
 
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
@@ -843,6 +857,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.learn(pos, o);
       case "mcp":
         return await cli.mcp(parsed.rest ?? [], o);
+      case "friction":
+        return await cli.friction(o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {

@@ -30,6 +30,8 @@ export interface CallContext extends Omit<ToolContext, "can" | "show"> {
   powers(asked: Asked): Powers;
   /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
   report(error: unknown): void;
+  /** Told of each refusal: its code and every argument at fault, as the agent wrote them. */
+  onRefusal?(refusal: { code: string; fields: readonly string[] }): void;
   /** Set when the client can show a form: what asks, and what came back when this call is the
       answer to one. */
   form?: { approvals: Approvals; reply?: Reply } | undefined;
@@ -286,11 +288,14 @@ export async function runTool(
   rawInput: unknown,
   context: CallContext,
 ): Promise<ToolAnswer> {
-  const refused = (refusal: Refusal & { fix?: string }): ToolAnswer => ({
-    content: [{ type: "text", text: refusalText(tool, refusal) }],
-    isError: true,
-  });
-  const { gate, powers, report, form, ...rest } = context;
+  const { gate, powers, report, onRefusal, form, ...rest } = context;
+  const refused = (
+    refusal: Refusal & { fix?: string },
+    fields: readonly string[] = [fieldIn(tool, refusal) ?? []].flat(),
+  ): ToolAnswer => {
+    onRefusal?.({ code: refusal.code, fields });
+    return { content: [{ type: "text", text: refusalText(tool, refusal) }], isError: true };
+  };
   let started = false;
   const changed = () =>
     started && !tool.hints.readOnly
@@ -304,7 +309,10 @@ export async function runTool(
     const raw = rawInput ?? {};
     const input = tool.input.safeParse(raw);
     if (!input.success)
-      return refused({ ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX });
+      return refused(
+        { ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX },
+        input.error.issues.map((issue) => issue.path.map(String).join(".")),
+      );
     const category = categoryOf(tool, input.data as never);
     let can = {};
     let asks: ToolAnswer["asks"];

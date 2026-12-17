@@ -21,6 +21,7 @@ import { storedUserSettings } from "../agent-access.js";
 import type { RenderHost } from "../render-host.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
+import { Friction } from "./friction.js";
 import { powersOf } from "./powers.js";
 import { agentOfClient, resolveProject, wayOut } from "./projects.js";
 import { listTools } from "./registry.js";
@@ -109,7 +110,11 @@ export interface ServeOptions {
   diagnostics: Diagnostics;
   renderHost(): Promise<RenderHost>;
   stopSignals: readonly NodeJS.Signals[];
+  /** Development mode: records where agents stumble, and lets them say so (friction.ts). */
+  dev?: boolean;
 }
+
+const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev";
 
 /** Serves until the client closes the input or a signal comes, then ends the running calls. Gives
     what ended it, unless the client did: the signal, or the fault. */
@@ -126,13 +131,17 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
   const edits = new EditQueue();
   const powers = powersOf(projects, o.renderHost, seen);
 
+  const friction = o.dev ? new Friction(o.userDataDir, VERSION) : undefined;
+
   const create = () => {
     const tools = listTools();
+    const report = friction?.tool(tools.map((t) => t.name));
+    if (report) tools.push(report);
     const server = new McpServer(
       {
         name: "kinetic",
         title: "Kinetic",
-        version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+        version: VERSION,
       },
       {
         instructions: INSTRUCTIONS,
@@ -216,10 +225,13 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           // nothing is awaited before this, so edits keep the order they came in; and nothing may
           // come between it and the call, as a place that isn't given back holds up every later edit
           const turn = tool.access === "editing" ? edits.enter() : undefined;
-          const call = runTool(tool, input, {
-            ...context,
-            powers: (asked) => powers(agent, asked, turn),
-          });
+          const run = (onRefusal?: CallContext["onRefusal"]) =>
+            runTool(tool, input, {
+              ...context,
+              powers: (asked) => powers(agent, asked, turn),
+              ...(onRefusal ? { onRefusal } : {}),
+            });
+          const call = friction && tool !== report ? friction.watch(tool, run) : run();
           running.add(call);
           return call
             .finally(() => {
@@ -270,7 +282,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
     timer = setTimeout(resolve, END_MS);
   });
   const flushed = new Promise<void>((resolve) => output.end(() => resolve()));
-  await Promise.race([Promise.allSettled([...running, flushed]), late]);
+  const done = Promise.allSettled([...running, flushed]).then(() => friction?.settled());
+  await Promise.race([done, late]);
   clearTimeout(timer);
   for (const off of handlers) off();
   return stoppedBy ?? fault;
