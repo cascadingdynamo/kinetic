@@ -9,7 +9,13 @@ import {
   type ClipError,
   projectLength,
 } from "@kinetic/engine";
-import { hasErrors, type Problem, type Refusal, validateProject } from "@kinetic/project";
+import {
+  hasErrors,
+  type Problem,
+  type Project,
+  type Refusal,
+  validateProject,
+} from "@kinetic/project";
 import { z } from "zod";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
@@ -22,7 +28,7 @@ export const MAX_CALL_MS = 30_000;
 export const MAX_DRAW_MS = 25_000;
 
 /** One component file's own code while it loads: a frozen one is named well within the call. */
-const LOAD = { loadTimeoutMs: 10_000 };
+export const LOAD = { loadTimeoutMs: 10_000 };
 
 const frame = z.int().min(0).optional();
 const input = z.strictObject({
@@ -36,7 +42,7 @@ const input = z.strictObject({
   to_frame: frame.describe("The last frame to draw, included. Alone: from the start."),
 });
 
-const problem = z.strictObject({
+export const problem = z.strictObject({
   severity: z.enum(["error", "warning", "suggestion"]),
   code: z.string(),
   message: z.string(),
@@ -96,8 +102,8 @@ interface Range {
 }
 
 /** The frames to draw, none without a range, or why it isn't one. */
-function rangeOf(
-  { from_frame, to_frame }: z.output<typeof input>,
+export function rangeOf(
+  { from_frame, to_frame }: { from_frame?: number | undefined; to_frame?: number | undefined },
   json: unknown,
 ): Range | null | (Refusal & { fix: string }) {
   if (from_frame === undefined && to_frame === undefined) return null;
@@ -188,25 +194,23 @@ async function draw(
   return { errors, next };
 }
 
-const ORDER = ["error", "warning", "suggestion"] as const;
+const place = (p: { file?: string; line?: number; column?: number }) => ({
+  ...(p.file === undefined ? {} : { file: cut(p.file) }),
+  ...(p.line === undefined ? {} : { line: p.line }),
+  ...(p.column === undefined ? {} : { column: p.column }),
+});
 
-function answerOf(
-  loaded: LoadedProject,
-  { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
-  range: Range | null,
-  drawn: Awaited<ReturnType<typeof draw>> | null,
-): z.output<typeof output> {
-  const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
+/** Names a clip of `project` beside its id. */
+export function clipOf(project: Project | null) {
   const names = new Map(project?.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.name])));
-  const clip = (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
-  const place = (p: { file?: string; line?: number; column?: number }) => ({
-    ...(p.file === undefined ? {} : { file: cut(p.file) }),
-    ...(p.line === undefined ? {} : { line: p.line }),
-    ...(p.column === undefined ? {} : { column: p.column }),
-  });
+  return (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
+}
+
+/** Each clip that failed, once per fault: the first frame and how many. */
+export function failuresOf(errors: readonly ClipError[], clip: ReturnType<typeof clipOf>): Found[] {
   // a message may differ on each frame: one fault is one clip, kind and place
   const failed = new Map<string, Found>();
-  for (const e of drawn?.errors ?? []) {
+  for (const e of errors) {
     const key = JSON.stringify([e.clipId, e.kind, place(e.location ?? {})]);
     const before = failed.get(key);
     if (before) before.failed_frames = (before.failed_frames ?? 0) + 1;
@@ -222,8 +226,22 @@ function answerOf(
         fix: FIXES[e.kind],
       });
   }
+  return [...failed.values()];
+}
+
+const ORDER = ["error", "warning", "suggestion"] as const;
+
+function answerOf(
+  loaded: LoadedProject,
+  { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
+  range: Range | null,
+  drawn: Awaited<ReturnType<typeof draw>> | null,
+): z.output<typeof output> {
+  const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
+  const clip = clipOf(project);
+  const failed = failuresOf(drawn?.errors ?? [], clip);
   const all: Found[] = [
-    ...failed.values(),
+    ...failed,
     ...[unfinished, drawn?.unfinished].filter((p) => p !== undefined),
     ...problems
       .map((p) => ({
@@ -261,7 +279,7 @@ function answerOf(
     ...(hidden ? ["Clips on a hidden track aren't drawn, so they weren't checked."] : []),
   ].join(" ");
   const answer: z.output<typeof output> = {
-    ok: !hasErrors(problems) && failed.size === 0 && !unfinished && !drawn?.unfinished,
+    ok: !hasErrors(problems) && failed.length === 0 && !unfinished && !drawn?.unfinished,
     drawn_frames: frames,
     note,
     ...(left === undefined ? {} : { next_from_frame: left }),
@@ -300,7 +318,7 @@ export const check = defineTool({
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
     "",
-    "It says whether Kinetic can play the project, not whether it looks right.",
+    "It says whether Kinetic can play the project, not whether it looks right: for that, use look.",
   ].join("\n"),
   input,
   output,

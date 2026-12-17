@@ -13,11 +13,26 @@ import type { RenderHost } from "../render-host.js";
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
 
+/** One thing a power is about to do: a new object each time it is used, the same one when the
+    write asks again about it. */
+export interface Action {
+  /**
+   * Works out what Ask First asks: `wants`, the end of Kinetic's sentence ("remove 1 clip in
+   * …"), and `exact`, everything that makes it this action, the project's revision too. Or the
+   * refusal it would end in anyway. The agent is given none of it. Left out, by a dry run: it is
+   * never asked about, so it needs Allowed.
+   */
+  ask?(): Promise<Refusal | { wants: string; exact: unknown }>;
+}
+
 /** What a power checks with, right before it acts. */
 export interface Asked {
-  /** Whether the call may still act: its end, then the user's setting as it is now. Null: it may.
-      The one place that says yes, for the wrapper and for each power. */
-  allowed(): Promise<Refusal | null>;
+  /**
+   * Whether the call may do this now: its end, then the user's setting as it is now, then the one
+   * Allow Once the call may have come with. Null: it may. A power gets a yes nowhere else. Once it
+   * said yes to anything it puts no question any more, so never under the write lock.
+   */
+  allowed(action: Action): Promise<Refusal | null>;
   /** Aborts when the call is stopped, and when it ends. */
   signal: AbortSignal;
 }
@@ -56,6 +71,9 @@ export interface Chain extends Unseen {
   /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
       older session. */
   rootless: boolean;
+  /** Started from an id of an earlier server: `changed` also holds what is only different from what
+      that one showed. */
+  earlier?: true;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
@@ -65,13 +83,15 @@ export interface Reads {
   /**
    * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
    * of that very read. `chain` is null when project.json can't be read as a project; `known` is
-   * false for an id the server doesn't have. A refusal for another project's id.
+   * false for an id the server doesn't have, and `restarted` true for one of an earlier server.
+   * A refusal for another project's id.
    */
   snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,
   ): Promise<
-    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
+    | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
+    | (Refusal & { fix: string })
   >;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
@@ -89,7 +109,10 @@ export interface ToolContext {
   /** Aborts when the client cancels the call or goes away, and once the call has ended. */
   signal: AbortSignal;
   /** The hidden render window, started on first need and kept. It only looks. */
-  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "componentTable">>;
+  renderer(): Promise<Pick<RenderHost, "inspect" | "renderFrame" | "strip" | "componentTable">>;
+  /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
+      `picture`. */
+  show(png: Uint8Array): void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
       reads, and when `access` gave null. */
   can: Readonly<Partial<Powers>>;
@@ -116,6 +139,9 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   output: O;
   /** MCP's hints to the client. Not the gate. */
   hints: { readOnly: boolean; destructive: boolean };
+  /** It answers with a picture (`context.show`). Its answer then follows only as text, because a
+      client may drop the picture when the same comes as structured data (the MCP design, T2). */
+  picture?: true;
   /** An input it takes: shown with every refused one. */
   example: z.input<I>;
   /** Its eval tasks, by name (`evals/mcp/load-task.ts`). */

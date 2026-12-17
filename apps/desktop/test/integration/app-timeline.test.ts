@@ -88,6 +88,116 @@ describe("the Timeline panel", () => {
     expect(await a.ui(`${lanes}.scrollLeft`)).toBe(0);
   });
 
+  it("never scrolls the ruler row, with the playhead and the play range right of what shows (#478)", async () => {
+    const a = await openTimeline(project(BIG));
+    const run = (id: string) =>
+      a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+    for (const [frame, command, part] of [
+      [880, "playback.setIn", "in"],
+      [940, "playback.setOut", "out"],
+    ] as const) {
+      await a.ui(`(${STORE}.setFrame(${frame}), 0)`);
+      await run(command);
+      await a.waitFor(
+        `document.querySelector('${TL} .k-scrubber-handle--${part}')?.ariaValueNow === "${frame}"`,
+      );
+    }
+    await a.ui(`(${STORE}.setFrame(900), 0)`);
+    for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
+    // the view at the project's start: what is to its right is far out of the ruler's window
+    for (let i = 0; i < 20; i++) await run("timeline.panLeft");
+    await a.settle();
+    const top = `document.querySelector('${TL} .k-tl-top')`;
+    const look = async () => ({
+      lanes: (await a.ui(rectOf(`${TL} [data-viewport]`))) as Box,
+      ruler: (await a.ui(rectOf(`${TL} .k-scrubber`))) as Box,
+      magnet: (await a.ui(rectOf(`${TL} .k-tl-corner button`))) as Box,
+      clip: (await a.ui(rectOf(`${TL} [data-clip="c0_1"]`))) as Box,
+      scrolled: await a.ui(
+        `[${top}, ...${top}.querySelectorAll('*'), ${top}.parentElement].some((e) => e.scrollLeft !== 0)`,
+      ),
+    });
+    const before = await look();
+    const handle = (await a.ui(rectOf(`${TL} .k-scrubber-handle--in`))) as Box;
+    expect(handle.x).toBeGreaterThan(before.ruler.x + before.ruler.w);
+    expect(before.ruler.x).toBeCloseTo(before.lanes.x, 0);
+    expect(before.ruler.w).toBeCloseTo(before.lanes.w, 0);
+    // what lies before the range is dimmed, within the ruler
+    const shade = (await a.ui(rectOf(`${TL} .k-scrubber-shade--before`))) as Box;
+    expect.soft(shade.w).toBeCloseTo(before.ruler.w, 0);
+    // no scrollbar to drag in the row (what the owner did): only its 1 px border is not content
+    expect.soft(await a.ui(`${top}.offsetHeight - ${top}.clientHeight`)).toBe(1);
+
+    // by code, on the row and on the panel around it
+    await a.ui(`(${top}.scrollLeft = 300, ${top}.parentElement.scrollLeft = 300, 0)`);
+    expect.soft(await look()).toEqual(before);
+    // by focus, and by a script showing a handle
+    for (const part of ["in", "out"])
+      await a.ui(`(() => { const h = document.querySelector('${TL} .k-scrubber-handle--${part}');
+        h.focus(); h.scrollIntoView({ inline: "center" }); return 0; })()`);
+    await a.settle();
+    expect.soft(await look()).toEqual(before);
+
+    // a wheel over the buttons is not the lanes': nothing zooms
+    const zoom = await a.zoom();
+    a.input({
+      type: "mouseWheel",
+      x: Math.round((before.magnet.x + before.magnet.w / 2) * zoom),
+      y: Math.round((before.magnet.y + before.magnet.h / 2) * zoom),
+      deltaX: 0,
+      deltaY: 120,
+      modifiers: ["control"],
+    });
+    await a.settle();
+    expect.soft(await look()).toEqual(before);
+    // a sideways swipe over the ruler pans the ruler and the lanes together, as over the lanes
+    a.input({
+      type: "mouseWheel",
+      x: Math.round((before.ruler.x + before.ruler.w / 2) * zoom),
+      y: Math.round((before.ruler.y + before.ruler.h / 2) * zoom),
+      deltaX: -10,
+      deltaY: 0,
+    });
+    await a.waitFor(
+      `document.querySelector('${TL} [data-clip="c0_1"]').getBoundingClientRect().x < ${before.clip.x - 1}`,
+    );
+    await a.settle();
+    expect({ ...(await look()), clip: before.clip }).toEqual(before);
+  });
+
+  it("keeps the playhead's mark whole at the ruler's edges and off the buttons past them (#301, #478)", async () => {
+    const a = await openTimeline(project(BIG));
+    for (let i = 0; i < 6; i++)
+      await a.ui("window.__kineticTest.api.runCommand('timeline.zoomIn').then(() => 0)");
+    for (let i = 0; i < 20; i++)
+      await a.ui("window.__kineticTest.api.runCommand('timeline.panLeft').then(() => 0)");
+    await a.settle();
+    const ruler = (await a.ui(rectOf(`${TL} .k-scrubber`))) as Box;
+    // what cuts the mark: the ruler's own clip, its margin past each side, and the row's
+    const room = (await a.ui(`(() => {
+      const row = document.querySelector('${TL} .k-tl-top').getBoundingClientRect();
+      const s = document.querySelector('${TL} .k-scrubber');
+      const head = getComputedStyle(s.querySelector('.k-scrubber-head'), '::before');
+      return { row: row.right, margin: parseFloat(getComputedStyle(s).overflowClipMargin),
+        half: parseFloat(head.width) / 2 };
+    })()`)) as { row: number; margin: number; half: number };
+    expect(room.half).toBeGreaterThan(0);
+    expect(room.margin).toBeGreaterThanOrEqual(room.half);
+    expect(room.row - (ruler.x + ruler.w)).toBeGreaterThanOrEqual(room.half);
+    await a.ui(`(${STORE}.setFrame(0), 0)`);
+    await a.settle();
+    // a mark out of the window, over the corner's middle: the corner looks as with no mark there
+    const corner = { x: ruler.x - 100, y: ruler.y, width: 80, height: ruler.h };
+    const pixels = async () => (await a.capture(corner)).toString("base64");
+    const head = `document.querySelector('${TL} .k-scrubber-head')`;
+    await a.ui(`(${head}.style.left = "-60px", 0)`);
+    await a.settle();
+    const withMark = await pixels();
+    await a.ui(`(${head}.style.display = "none", 0)`);
+    await a.settle();
+    expect(withMark).toBe(await pixels());
+  });
+
   it("selects the clicked clip, adds with Shift, and leaves Space to play", async () => {
     const a = await openTimeline(project());
     await clickOn(a, `${TL} [data-clip="title"]`);

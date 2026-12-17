@@ -188,10 +188,12 @@ module.exports = {
       to: {
         pathNot: [
           "^apps/desktop/src/main/mcp/(?!(server|powers|projects|seen)\\.ts$)",
-          "^apps/desktop/src/main/(project-folder|revision-of|techniques)\\.ts$",
+          "^apps/desktop/src/main/(frame-strip|project-folder|revision-of|techniques)\\.ts$",
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",
           "(^|/)node_modules/zod/",
+          // hashes and signs (approval.ts)
+          "^(node:)?crypto$",
         ],
         dependencyTypesNot: ["type-only"],
       },

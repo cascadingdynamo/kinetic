@@ -68,6 +68,8 @@ Built before MCP, for the next release: an agent's write is refused where it wou
    - Each agent evaluation's result is kept with the Kinetic version, the model, the AI app and the cost, through M7 ([infrastructure reference](docs/infrastructure.md), 16). Paid runs still need their cost agreed first.
    - Right after it: an app-wide "try to break it" review ([#78](https://github.com/cascadingdynamo/kinetic/issues/78)), MCP prompting and tool use included; any fuzz it finds stays as a seeded test.
 2. **Finish half-done work and small follow-ups** (smaller work):
+   - First, right after the MCP server (owner, 2026-12-16): [#462](https://github.com/cascadingdynamo/kinetic/issues/462) on a Mac, every menu moves from the window to the Mac menu bar, with Settings, Window and Help in their usual places. Windows and Linux stay as they are.
+   - With it (owner, 2026-12-16): [#467](https://github.com/cascadingdynamo/kinetic/issues/467) Live Checks shows errors and warnings only, with suggestions behind the filter, one line per component file, so a count means something again.
    - Half done, with parts shipped:
      - [#26](https://github.com/cascadingdynamo/kinetic/issues/26) Test reliability: the vitest-poll guard, the crash and render-host sleep debts and the first-frame launch wait ([#77](https://github.com/cascadingdynamo/kinetic/issues/77)) are done in PR #92; hermetic tests are left.
      - [#8](https://github.com/cascadingdynamo/kinetic/issues/8) User-made safe zones: the built-in library and hand-written user sets ship with drag and dock; the in-app editor and fit vs cover are left. Related: [#85](https://github.com/cascadingdynamo/kinetic/issues/85), a Preview zoom that crops to the chosen set's screen.

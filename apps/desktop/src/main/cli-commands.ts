@@ -125,7 +125,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "render-frame <dir> --frame <n> --out <file.png> [--json]",
     summary: "Render one frame to a PNG file.",
     notes: [
-      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project is a usage error: `frame must be between 0 and <last frame>`. JSON fields: `frame`, `out`.",
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project is a usage error: `frame must be between 0 and <last frame>`. An `--out` that would replace a file the project is made of (project.json and its backups, an asset, a component, a technique, other code in the project folder), that would take the place of a missing asset or that is in its `.kinetic` folder is refused (exit 1), also through a link, and nothing is written. JSON fields: `frame`, `out`.",
     ],
     positionals: [DIR],
     options: [
@@ -144,12 +144,52 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "contact-sheet",
+    usage:
+      "contact-sheet <dir> --out <file.png> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>] [--changes] [--crop <x,y,width,height>] [--safe-zone <app>] [--json]",
+    summary: "Put several frames into one PNG, each under its frame number and time.",
+    notes: [
+      "The same picture as the MCP server's `look` tool gives an agent: at most 16 frames, drawn as render-frame draws them. Without `--frames`, `--every` or `--changes` they are spread evenly over the range, which is the whole video without `--from` and `--to`. `--changes` shows, for each cut and key in the range, the frame before it, its own and the one after. Choose the frames in one way. A range can have more than fit: the output says where to go on.",
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project, a crop outside the frame or a project that can't be drawn is refused (exit 1), and nothing is written. So is an `--out` that render-frame refuses. What `--safe-zone` finds is advice and never changes the exit code.",
+      "JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds, and the command then exits 1), `frozen_clips` (clips whose drawing never ended in one of those), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).",
+    ],
+    positionals: [DIR],
+    options: [
+      { name: "out", value: "file.png", required: true, description: "Where to write the PNG." },
+      { name: "frames", value: "n,n,...", description: "These frames, at most 16." },
+      { name: "from", value: "n", description: "The range's first frame." },
+      { name: "to", value: "n", description: "The range's last frame, included." },
+      { name: "every", value: "n", description: "Every n-th frame of the range." },
+      { name: "changes", description: "The frames around each cut and key of the range." },
+      {
+        name: "crop",
+        value: "x,y,width,height",
+        description: "Show only this part of each frame, in pixels of the frame.",
+      },
+      {
+        name: "safe-zone",
+        value: "app",
+        description: "Also say which clips this app would cover: tiktok, shorts or reels.",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "written, no errors"],
+      [
+        EXIT.problems,
+        "the project has errors, a clip failed or frames are missing for lack of time (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't)",
+      ],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
     name: "export",
     usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
-      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
+      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1, and an `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
       'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',
     ],
@@ -188,7 +228,7 @@ export const CLI_COMMANDS: CliCommand[] = [
       "`--base <revision>`: the `revision` of your newest read, whole, with its `-` and 15 digits (`kinetic inspect`; only a read gives a base, or an apply's own `revision` when it gives one). The first 16 digits alone are still taken, but can't tell two reads of the same bytes apart (see `--request`). The batch is checked against what changed since, on the bytes the write itself reads under its lock: where it would write a value someone else changed since your read, it is refused `conflict.changedSince` and nothing is written; the refusal's `conflicts` name each value (`clip`, `path`) with what it is `now`, one per line in the text output: read the project again and decide again. No refusal gives a revision: only a read shows you all that changed. A clip moved whole since your read is followed (your keys and frames in it move with it; a warning says so: keep using the frames you read, or read again), but a move in time, trim or split of it is refused. Once the frame rate changed since your read, every edit that carries frames is refused. A revision Kinetic no longer keeps (the newest 32 are kept) is refused `conflict.baseUnknown`, never written unchecked. `--dry-run` checks the same. When the batch passes but others changed something else since your read, the result has no `revision` and a warning names what they changed: read the project again before your next `--base`. Without `--base` (or `--request`) only the time this command runs is checked, from its own first read of the project: a value someone saves meanwhile is never written over (the same refusal), but one changed before the command started is, since nothing says what you had read.",
       "`--request <id>`: the request this write is one step of (an id you choose, the same characters as `--as`; one per request, per agent). The first step gives `--base`, and so does each step after a new read until one has been written; the others leave it out. Steps run one after another, not at once. Kinetic keeps what others changed since the request's read: a step that would write one of those values is refused, also when the user put it back, while values only the request wrote may be changed again. A first step that changes nothing, or is refused, keeps nothing. After a refusal read the project again and give that `--base`: it starts the request over from that read, as any newer `--base` does, also when that step is refused. One from a read you made before the request's last step and never gave it is refused `conflict.baseUnknown`: read again (so is every read once, after the computer's clock was set back). One the request was already given, or gave back as `revision`, is the same read and goes on with it; frames of a clip others moved are then refused, not moved along. With the first 16 digits alone Kinetic has to guess which it is: a read again of a state the request already knew can look like a repeat, and a step may then write over a value the user typed again after that read. A step without one when Kinetic keeps no base for the request (a first step, or a lost ledger) is refused `conflict.baseUnknown`, never written unchecked. A project open in the app is told each step's request with the change.",
       "`--dry-run` works the change out as the write would (the same checks and refusals) and never changes project.json or takes a snapshot. In a request under way, the read you give it and its refusal are kept as a real write's are (in the request's record in `.kinetic`, under the write lock). The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.",
-      'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, or as read when nothing was written, in the form `inspect` gives, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
+      'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project", "why", "ranges" }` when every frame can change (`ranges`, the frames known to, only when there are any) or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, or as read when nothing was written, in the form `inspect` gives, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
       "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
     ],

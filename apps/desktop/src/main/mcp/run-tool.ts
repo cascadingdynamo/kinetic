@@ -11,24 +11,40 @@ import {
   AGENT_ACCESS_CATEGORIES,
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
+import { type Approvals, type Question, quote, type Reply, refusedAnswer } from "./approval.js";
 import { MAX_REFUSAL } from "./budgets.js";
-import { type Asked, type Powers, SET_SETTING, type Tool, type ToolContext } from "./tool.js";
+import {
+  type Action,
+  type Asked,
+  type Powers,
+  SET_SETTING,
+  type Tool,
+  type ToolContext,
+} from "./tool.js";
 
 /** What the server gives each call. */
-export interface CallContext extends Omit<ToolContext, "can"> {
+export interface CallContext extends Omit<ToolContext, "can" | "show"> {
   /** Asks the user's settings (`agentAccess`), read again for each call. */
   gate(category: AgentAccessCategory): Promise<AccessAnswer>;
   /** The powers of one call, which ask `allowed` again before they act. */
   powers(asked: Asked): Powers;
   /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
   report(error: unknown): void;
+  /** Set when the client can show a form: what asks, and what came back when this call is the
+      answer to one. */
+  form?: { approvals: Approvals; reply?: Reply } | undefined;
 }
 
 /** A tool's answer as MCP carries it. */
 export interface ToolAnswer {
-  content: { type: "text"; text: string }[];
+  content: (
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mimeType: "image/png" }
+  )[];
   structuredContent?: Record<string, unknown>;
   isError?: true;
+  /** No answer yet: the form to show, and the state to send back with its answer. */
+  asks?: { question: Question; state: string };
   [key: string]: unknown;
 }
 
@@ -236,6 +252,14 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
 }
 
 const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
+/** What a power gets while a question waits. The agent never does: the form goes out instead. */
+const WAITING: Refusal = { code: "approval.waiting", message: "Kinetic has to ask first." };
+/** An action that is never asked about, for a client that could show the question. */
+const DRY_RUN: AccessRefusal = {
+  code: "approval.dryRun",
+  message: "Under Ask First there is no dry run. Nothing was changed.",
+  fix: "Leave out `dry_run`: Kinetic then asks the user.",
+};
 const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
@@ -261,7 +285,7 @@ export async function runTool(
     content: [{ type: "text", text: refusalText(tool, refusal) }],
     isError: true,
   });
-  const { gate, powers, report, ...rest } = context;
+  const { gate, powers, report, form, ...rest } = context;
   let started = false;
   const changed = () =>
     started && !tool.hints.readOnly
@@ -278,31 +302,79 @@ export async function runTool(
       return refused({ ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX });
     const category = categoryOf(tool, input.data as never);
     let can = {};
+    let asks: ToolAnswer["asks"];
     if (category !== null) {
-      const allowed = async () => {
+      const setting = async () => {
         const answer = await gate(category);
         // last: it may have ended while the settings were read
-        if (signal.aborted) return STOPPED;
-        return answer.access === "allowed" ? null : answer.refusal;
+        return signal.aborted ? ({ access: "blocked", refusal: STOPPED } as const) : answer;
       };
-      const no = await allowed();
-      if (no) return no === STOPPED ? stopped() : refused(no);
-      // only what was allowed is ever in the handler's hands
+      const call = [tool.name, rest.agent, input.data];
+      const { approvals, reply } = form ?? {};
+      const yes = reply && approvals?.read(reply.state, call);
+      const no = reply && refusedAnswer(reply.answer);
+      if (no?.code === "approval.declined") yes?.end();
+      let approved: Action | undefined;
+      let acted: Action | undefined;
+      const decide = async (action: Action) => {
+        let now = await setting();
+        if (now.access === "ask" && action !== approved) {
+          // an answer would run the whole call again, and with it what it did. Under the write lock
+          // the call has always been allowed once, so it ends here: nothing is worked out or asked
+          if (acted || !approvals) return now.refusal;
+          if (!action.ask) return DRY_RUN;
+          const what = await action.ask();
+          if (isRefusal(what)) return what;
+          now = await setting();
+          // nothing waits from here on: two copies of one yes can't both use it
+          if (now.access === "ask") {
+            if (acted) return now.refusal;
+            if (!asks && yes?.use(what.exact)) approved = action;
+            else {
+              const text = `${quote(rest.agent.slice("agent:".length))} wants to ${what.wants}.`;
+              asks ??= approvals.ask(text, call, what.exact);
+            }
+          }
+        }
+        if (now.access === "blocked") return now.refusal;
+        // the call runs again with the answer: it does nothing before
+        if (asks) return WAITING;
+        acted ??= action;
+        return null;
+      };
+      const allowed = async (action: Action) => {
+        const no = await decide(action);
+        if (!no || !acted || acted === action) return no;
+        const before = "Kinetic had already let an earlier action of this call through";
+        return { ...no, message: `${no.message} ${before}: check what it did.` };
+      };
+      const first = await setting();
+      if (first.access === "blocked" || (first.access === "ask" && !form))
+        return first.refusal === STOPPED ? stopped() : refused(first.refusal);
+      if (no) return refused(no);
+      // only its own category's power is ever in the handler's hands
       can = { [category]: powers({ allowed, signal })[category] };
     }
     signal.throwIfAborted();
     started = true;
+    const pictures: ToolAnswer["content"] = [];
     const result = await tool.run(input.data as never, {
       ...rest,
       signal,
       can: Object.freeze(can),
+      show: (png) => {
+        if (!tool.picture) throw new Error(`${tool.name}: shows a picture but doesn't declare it`);
+        const data = Buffer.from(png).toString("base64");
+        pictures.push({ type: "image", data, mimeType: "image/png" });
+      },
     });
+    if (asks && !signal.aborted) return { content: [], asks };
     if (isRefusal(result)) return result.code === STOPPED.code ? stopped() : refused(result);
     const output = tool.output.safeParse(result);
     if (!output.success) throw output.error;
     return {
-      content: [{ type: "text", text: JSON.stringify(output.data) }],
-      structuredContent: output.data,
+      content: [...pictures, { type: "text", text: JSON.stringify(output.data) }],
+      ...(tool.picture ? {} : { structuredContent: output.data }),
     };
   } catch (error) {
     if (context.signal.aborted) return stopped();

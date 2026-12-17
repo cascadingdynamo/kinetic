@@ -19,7 +19,7 @@ export interface LoadedProject {
   problems: Problem[];
 }
 
-function assetEntries(json: unknown): { index: number; id: string; path: string }[] {
+export function assetEntries(json: unknown): { index: number; id: string; path: string }[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
   if (!Array.isArray(assets)) return [];
   const out: { index: number; id: string; path: string }[] = [];
