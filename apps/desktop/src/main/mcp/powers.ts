@@ -2,19 +2,33 @@
  * What an allowed tool changes or exports a project with. Each power looks at the paths again, then
  * asks again, and only then acts: a handler may hold on to it, and the user may have said no since.
  * An edit does both once more under the write lock, an export right before its video gets its name.
+ * Under Ask First the `Action` they hand over says exactly what they are about to do (run-tool.ts asks).
  */
 import { createHash, randomUUID } from "node:crypto";
+import { basename, dirname, relative } from "node:path";
 import { projectLength } from "@kinetic/engine";
-import { isRefusal, type Refusal } from "@kinetic/project";
+import { createOperationContext, isRefusal, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
-import { type ApplyResult, applyCalls, readCalls } from "../cli-apply.js";
+import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
+import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
+import { revisionOf } from "../revision-of.js";
+import { quote, quotePath } from "./approval.js";
 import type { Turn } from "./edit-queue.js";
-import { dropOwnSecondName, exportFile, failureOf, type Made, noteMade } from "./export-file.js";
-import { resolveProject } from "./projects.js";
+import {
+  blocked,
+  dropOwnSecondName,
+  exportFile,
+  failureOf,
+  type Made,
+  NOTHING_TO_EXPORT,
+  noteMade,
+} from "./export-file.js";
+import { isObj, type Obj } from "./items.js";
+import { isOutside, resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
-import type { Asked, Powers } from "./tool.js";
+import type { Action, Asked, Powers } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
 
@@ -23,6 +37,58 @@ class NotAllowed extends Error {
   constructor(readonly refusal: Refusal) {
     super(refusal.message);
   }
+}
+
+const OUTDATED: Refusal & { fix: string } = {
+  code: "approval.outdated",
+  message: "The project changed after Kinetic's question was answered. Nothing was changed.",
+  fix: "Call `find` again. If the edit still fits, make it again: Kinetic asks once more.",
+};
+
+/** Ends the question about an edit that changes nothing: its answer is ready. */
+const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes nothing." };
+
+const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+
+/** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
+    many values that are. */
+function changesOf({ before, after }: ChangeDocs): string {
+  let settings = false;
+  let others = false;
+  const [was, now] = [before, after].map((doc) => {
+    const tracks = listOf(doc.tracks);
+    const ids = (list: Obj[]) => {
+      const each = new Set(list.map((x) => x.id));
+      // an id that is there twice: one of the two may go and no count shows it
+      if (each.size < list.length) others = true;
+      return each;
+    };
+    return { track: ids(tracks), clip: ids(tracks.flatMap((t) => listOf(t.clips))) };
+  }) as [Record<"clip" | "track", Set<unknown>>, Record<"clip" | "track", Set<unknown>>];
+  const touched = { clip: new Set<unknown>(), track: new Set<unknown>() };
+  for (const t of touchedValues(before, after, Number.POSITIVE_INFINITY)) {
+    if ("file" in t) continue;
+    const [list, id, member, ...rest] = t.path;
+    if (t.clip !== undefined) touched.clip.add(t.clip);
+    else if (list === "settings") settings = true;
+    else if (list !== "tracks" || id === undefined || id.startsWith("#")) others = true;
+    // a clip put in or taken out is said with the clips
+    else if (member !== "clips" || rest.length === 0 || rest[0] === "#order") touched.track.add(id);
+  }
+  const parts: string[] = [];
+  for (const kind of ["clip", "track"] as const) {
+    const say = (verb: string, ids: Iterable<unknown>, where: (id: unknown) => boolean) => {
+      const n = [...ids].filter(where).length;
+      if (n > 0) parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}`);
+    };
+    say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));
+    say("add", now[kind], (id) => !was[kind].has(id));
+    say("remove", was[kind], (id) => !now[kind].has(id));
+  }
+  if (settings) parts.push("change video settings");
+  if (others || parts.length === 0) parts.push("change other things");
+  const last = parts.pop() as string;
+  return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
 /** `turn`: the call's place among the edits, when it is one. */
@@ -54,29 +120,79 @@ export function powersOf(
       await turn?.wait(signal);
       const project = await resolveProject(projects, dir);
       if (typeof project !== "string") return refused(project);
-      const no = await allowed();
-      if (no) return refused(no);
-      return seen.of(project).edit(readId, calls, operations, (check) =>
-        applyCalls(project, calls, operations, {}, signal, {
-          agent: agentOf(agent) as string,
+      const own = {
+        agent: agentOf(agent) as string,
+        ...(label?.trim() ? { label: label.trim() } : {}),
+        ...(request === undefined ? {} : { request: requestOf(request) }),
+      };
+      // the version a question was about: the write must find the same one
+      let about: string | undefined;
+      // the question is worked out with the write's own check, so none is put about an edit that
+      // the write would refuse
+      return seen.of(project).edit(readId, calls, operations, async (check) => {
+        let nothing: ApplyResult | undefined;
+        const action: Action = dryRun
+          ? {}
+          : {
+              ask: async () => {
+                // ids of its own: the write's are left for the write
+                const ctx = { ...operations, newId: createOperationContext().newId };
+                const plans: Planned[] = [];
+                const planned = (p: Planned) => void plans.push(p);
+                const look = { ...own, seen: check, dryRun: true, planned };
+                const preview = await applyCalls(project, calls, ctx, {}, signal, look);
+                if (!preview.ok) return preview.refusal;
+                const [plan] = plans as [Planned];
+                if (!preview.wouldWrite) {
+                  const { dryRun: _, wouldWrite: __, ...answer } = preview;
+                  nothing = answer;
+                  return NOTHING;
+                }
+                about = revisionOf(plan.bytes);
+                return {
+                  wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                  exact: { project, revision: about, calls: plan.calls, ...own },
+                };
+              },
+            };
+        const no = await allowed(action);
+        if (no) return nothing ?? refused(no);
+        return applyCalls(project, calls, operations, {}, signal, {
+          ...own,
           seen: check,
-          ...(label?.trim() ? { label: label.trim() } : {}),
           ...(dryRun === undefined ? {} : { dryRun }),
-          ...(request === undefined ? {} : { request: requestOf(request) }),
           // it may have waited for another write since
-          allowed: async () => {
+          allowed: async (bytes) => {
             const still = await resolveProject(projects, project);
-            return typeof still === "string" ? allowed() : still;
+            if (typeof still !== "string") return still;
+            const no = await allowed(action);
+            return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
           },
-        }),
-      );
+        });
+      });
     },
     async exporting(dir, outFile, { overwrite = false, onProgress }) {
-      /** The project and the file as they are now, and whether the user still allows it. */
-      const look = async (): Promise<
-        | (Refusal & { fix?: string })
-        | { loaded: LoadedProject; file: string; as: "new" | "replace" }
-      > => {
+      type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
+      const wanted = async (project: string, { loaded, file, as }: Target) => {
+        const { json, bytes, componentCode: code, problems } = loaded;
+        // it would only fail after the answer
+        if (projectLength(json) === 0) return NOTHING_TO_EXPORT;
+        if (code === null)
+          return blocked(problems.find((p) => p.severity === "error")?.message ?? "It has errors.");
+        const over = as === "replace" ? " and replace the video this server made there" : "";
+        // the folder by itself, so that no long name hides it
+        const where = (await isOutside(project, file))
+          ? `${quotePath(basename(file))} in ${quotePath(dirname(file), 300)}, a folder outside the project${over && ","}`
+          : quotePath(relative(project, file));
+        return {
+          wants: `export ${quote(basename(project))} to ${where}${over}`,
+          exact: { project, revision: bytes && revisionOf(bytes), code, file, as, overwrite },
+        };
+      };
+      // the same one at each look, so that one yes covers the last look too
+      const action: Action = {};
+      /** The project and the file as they are now, and whether the call may still do this. */
+      const look = async (): Promise<(Refusal & { fix?: string }) | Target> => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
         const loaded = await loadProjectFolder(project);
@@ -97,7 +213,9 @@ export function powersOf(
           platform,
         });
         if (isRefusal(target)) return target;
-        return (await allowed()) ?? { loaded, ...target };
+        const now = { loaded, ...target };
+        action.ask ??= () => wanted(project, now);
+        return (await allowed(action)) ?? now;
       };
       const first = await look();
       if (isRefusal(first)) return first;
@@ -109,8 +227,9 @@ export function powersOf(
           const last = await look();
           if (isRefusal(last)) throw new NotAllowed(last);
           if (last.file !== file) throw new Error(`cannot write ${file}: its folder was moved`);
+          // a new file was asked for and allowed: one put there since is never replaced.
           // shortcut: a change to this server's own video between this and the rename is lost
-          return last.as;
+          return first.as === "new" ? "new" : last.as;
         });
         await noteMade(made, file);
         const { json } = loaded;

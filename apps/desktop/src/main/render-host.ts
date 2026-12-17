@@ -600,8 +600,8 @@ export class RenderHost {
     outPath: string,
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
-    /** Runs once the video is written, right before it gets its name (`ClaimOptions`). Who gives it
-        has asked `whyNotWrite` before and asks again in it: this doesn't then. */
+    /** Runs once the video is written, right before it gets its name (`ClaimOptions`), in place of
+        the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
     if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
@@ -623,7 +623,7 @@ export class RenderHost {
       if (why) throw new Error(why);
       return "replace" as const;
     };
-    if (!beforeRename) await spareProject();
+    await spareProject();
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {

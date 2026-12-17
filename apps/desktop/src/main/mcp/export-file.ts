@@ -118,10 +118,9 @@ export async function exportFile(
       accepted: [basename(given)],
       fix: `Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
-  const there = await statsOf(file);
   // a link to nothing is refused below, as a file that isn't this server's
   if (
-    !there?.isSymbolicLink() &&
+    !(await statsOf(file))?.isSymbolicLink() &&
     (await whyNotWrite(file, { dir: project, json: o.json })) !== null
   )
     return {
@@ -132,6 +131,8 @@ export async function exportFile(
       accepted: [await freeName(basename(given), join(project, basename(given)))],
       fix: `Give \`${field}\` another name.`,
     };
+  // only now: the check above takes a while, and a change made during it is the user's
+  const there = await statsOf(file);
   if (there === null) return { file, as: "new" };
   const accepted = [await freeName(given, file)];
   const made = o.made.get(file);
@@ -154,22 +155,24 @@ export async function exportFile(
   };
 }
 
+export const NOTHING_TO_EXPORT: Refused = {
+  code: "export.nothing",
+  message: "There is nothing to export: the project is 0 frames long, so add a clip first.",
+  fix: "Add a clip, or set a length, with edit. Then export again.",
+};
+/** For a project that can't be drawn at all, because of `why`. */
+export const blocked = (why: string): Refused => ({
+  code: "export.blocked",
+  message: `${cut(why, 300)} Fix that first.`,
+  fix: "Call check: it says what is wrong. Correct that, or tell the user. Then export again.",
+});
+
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
 export function failureOf(error: unknown): Refused | null {
   if (!(error instanceof Error)) return null;
   const { name, message } = error;
-  if (name === "NothingToExportError")
-    return {
-      code: "export.nothing",
-      message: "There is nothing to export: the project is 0 frames long, so add a clip first.",
-      fix: "Add a clip, or set a length, with edit. Then export again.",
-    };
-  if (name === "RenderBlockedError")
-    return {
-      code: "export.blocked",
-      message: `${cut(message, 300)} Fix that first.`,
-      fix: "Call check: it says what is wrong. Correct that, or tell the user. Then export again.",
-    };
+  if (name === "NothingToExportError") return NOTHING_TO_EXPORT;
+  if (name === "RenderBlockedError") return blocked(message);
   if (message.startsWith("cannot write") || "syscall" in error) {
     // not the message itself: it is for a person at a command line, with paths and what to delete
     const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];
