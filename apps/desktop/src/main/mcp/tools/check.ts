@@ -160,8 +160,11 @@ async function draw(
   { first, last }: Range,
   context: Pick<ToolContext, "renderer" | "signal">,
   { signal, until }: Limit,
-): Promise<{ errors: ClipError[]; next: number; unfinished?: Found }> {
-  const errors: ClipError[] = [];
+  clip: ReturnType<typeof clipOf>,
+): Promise<{ failed: Found[]; next: number; unfinished?: Found }> {
+  // grouped frame by frame: a long range can have too many errors, of any length, to keep
+  const faults: Faults = new Map();
+  let failed: Found[] = [];
   const renderer = await context.renderer();
   let next = first;
   try {
@@ -169,7 +172,7 @@ async function draw(
       loaded,
       { first, last, until },
       (frame, found) => {
-        errors.push(...found);
+        failed = failuresOf(found, clip, faults);
         next = frame + 1;
       },
       signal,
@@ -179,14 +182,14 @@ async function draw(
     context.signal.throwIfAborted();
     if (!signal.aborted) throw e;
     // the clips that froze in it: the render window won't wait for them again
-    for (const clipId of (e as { stopped?: string[] }).stopped ?? [])
-      errors.push({
-        clipId,
-        component: "",
-        frame: next,
-        kind: "timed-out",
-        message: "draw() took too long and was stopped",
-      });
+    const stopped = ((e as { stopped?: string[] }).stopped ?? []).map((clipId) => ({
+      clipId,
+      component: "",
+      frame: next,
+      kind: "timed-out" as const,
+      message: "draw() took too long and was stopped",
+    }));
+    failed = failuresOf(stopped, clip, faults);
     const unfinished: Found = {
       severity: "error",
       code: "frame-unfinished",
@@ -194,9 +197,9 @@ async function draw(
       at_frame: next,
       fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
     };
-    return { errors, next, unfinished };
+    return { failed, next, unfinished };
   }
-  return { errors, next };
+  return { failed, next };
 }
 
 const place = (p: { file?: string; line?: number; column?: number }) => ({
@@ -211,10 +214,16 @@ export function clipOf(project: Project | null) {
   return (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
 }
 
-/** Each clip that failed, once per fault: the first frame and how many. */
-export function failuresOf(errors: readonly ClipError[], clip: ReturnType<typeof clipOf>): Found[] {
+type Faults = Map<string, Found>;
+
+/** Each clip that failed, once per fault: the first frame and how many. `failed`: those of the
+    frames before, which it adds to. */
+export function failuresOf(
+  errors: readonly ClipError[],
+  clip: ReturnType<typeof clipOf>,
+  failed: Faults = new Map(),
+): Found[] {
   // a message may differ on each frame: one fault is one clip, kind and place
-  const failed = new Map<string, Found>();
   for (const e of errors) {
     const key = JSON.stringify([e.clipId, e.kind, place(e.location ?? {})]);
     const before = failed.get(key);
@@ -237,14 +246,13 @@ export function failuresOf(errors: readonly ClipError[], clip: ReturnType<typeof
 const ORDER = ["error", "warning", "suggestion"] as const;
 
 function answerOf(
-  loaded: LoadedProject,
+  project: Project | null,
   { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
   range: Range | null,
   drawn: Awaited<ReturnType<typeof draw>> | null,
 ): z.output<typeof output> {
-  const project = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
   const clip = clipOf(project);
-  const failed = failuresOf(drawn?.errors ?? [], clip);
+  const failed = drawn?.failed ?? [];
   const all: Found[] = [
     ...failed,
     ...[unfinished, drawn?.unfinished].filter((p) => p !== undefined),
@@ -344,7 +352,9 @@ export const check = defineTool({
       const looked = await inspected(loaded, context, limit);
       const range = looked.blocked ? null : rangeOf(given, loaded.json);
       if (range && "code" in range) return range;
-      return answerOf(loaded, looked, range, range && (await draw(loaded, range, context, limit)));
+      const { project } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+      const drawn = range && (await draw(loaded, range, context, limit, clipOf(project)));
+      return answerOf(project, looked, range, drawn);
     } finally {
       clearTimeout(timer);
     }

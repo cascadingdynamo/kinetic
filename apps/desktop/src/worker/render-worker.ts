@@ -397,11 +397,14 @@ const nextTurn = () =>
     port2.postMessage(null);
   });
 
-/** Nothing reads the canvas: every clip error comes from running the clip's code, none from pixels. */
+/** Clip errors come from running the clip's code, so no frame's pixels are read. But only a read
+    tells that the canvas is larger than one can be: the first frame is made a picture, as `render` does. */
 async function check(first: number, last: number, skip: Skip): Promise<void> {
   const l = requireLoaded();
   for (let frame = first; frame <= last; frame++) {
-    const clipErrors = drawFrame(l, frame, skip);
+    // the boxes aren't used, but a bounds() that never ends is an error as well
+    const clipErrors = drawFrame(l, frame, skip, {});
+    if (frame === first) await l.canvas.convertToBlob({ type: "image/png" });
     await nextTurn();
     post({ type: "checked", frame, clipErrors });
   }

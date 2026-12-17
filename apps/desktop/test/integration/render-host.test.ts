@@ -440,11 +440,16 @@ describe("RenderHost.checkFrames", () => {
           "draw(_c, _p, t) { if (t.frame > 4) throw new Error('no ' + t.frame); }",
         ),
         Freeze: component("Freeze", "draw(_c, _p, t) { while (t.frame === 6) {} }"),
+        Measure: component("Measure", "draw() {}, bounds() { while (true) {} }"),
       },
-      clips: [[clip("throws", "Throws")], [clip("freezes", "Freeze")]],
+      clips: [
+        [clip("throws", "Throws")],
+        [clip("freezes", "Freeze")],
+        [clip("measures", "Measure")],
+      ],
     });
 
-  it("finds what drawing each frame on its own finds, past a clip that freezes", async () => {
+  it("finds what drawing each frame on its own finds, past clips that freeze", async () => {
     const [checked, drawn] = [broken(), broken()];
     const r = await d.call<Checked>({ cmd: "check", dir: checked, first: 3, last: 9 });
     const each: Checked["frames"] = [];
@@ -453,7 +458,24 @@ describe("RenderHost.checkFrames", () => {
       each.push([frame, one.clipErrors]);
     }
     expect(r).toEqual({ ok: true, frames: each });
-    expect(each.map(([, errors]) => errors.length)).toEqual([0, 0, 1, 2, 2, 2, 2]);
+    expect(each.map(([, errors]) => errors.length)).toEqual([1, 1, 2, 3, 3, 3, 3]);
+    expect(each[0]?.[1]).toMatchObject([{ clipId: "measures", kind: "timed-out" }]);
+  });
+
+  it("fails on a canvas larger than one can be, as drawing a frame does", async () => {
+    const dir = makeProject({ clips: [[clip("bar", "Rect")]], settings: { width: 70_000 } });
+    const drawn = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 }).then(
+      () => undefined,
+      (e: Error) => e.message,
+    );
+    const checked = await d.call<{ ok: boolean; error?: { message: string } }>({
+      cmd: "check",
+      dir,
+      first: 0,
+      last: 3,
+    });
+    expect(checked.ok).toBe(false);
+    expect(drawn).toContain(checked.error?.message);
   });
 
   it("stops when it is aborted, and the next job runs", async () => {
