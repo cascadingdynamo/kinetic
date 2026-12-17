@@ -696,6 +696,14 @@ describe("PR workflows never package", () => {
     expect(load("ci.yml").on).toEqual({ push: { branches: ["main"] }, pull_request: null });
   });
 
+  it("ci.yml cancels a PR's older run; every run on main has a group of its own", () => {
+    const { concurrency } = load("ci.yml") as unknown as { concurrency: unknown };
+    expect(concurrency).toEqual({
+      group: `ci-${expr("github.event_name == 'pull_request' && github.ref || github.run_id")}`,
+      "cancel-in-progress": expr("github.event_name == 'pull_request'"),
+    });
+  });
+
   it("ci.yml runs the integration tests through the script's xvfb mode (one Xvfb setup)", () => {
     const job = load("ci.yml").jobs.integration;
     expect(job).toBeDefined();
