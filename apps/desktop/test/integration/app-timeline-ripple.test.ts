@@ -188,7 +188,7 @@ describe("the play range", () => {
     await a.settle();
     // each bracket's pointer target is at least 24 × 24 px (WCAG 2.5.8): the kit's grab area
     // reaches past the drawn bracket; probed at the target's edges, not its drawn box
-    const hits =
+    const probe = async () =>
       (await a.ui(`[...document.querySelectorAll('${TL} [role="slider"][aria-label$="Point"]')].map((h) => {
       const r = h.getBoundingClientRect();
       const cx = r.x + r.width / 2;
@@ -200,11 +200,14 @@ describe("the play range", () => {
       let down = 0; while (on(cx, cy + down + 1) && down < 40) down++;
       return { w: left + right + 1, h: up + down + 1 };
     })`)) as { w: number; h: number }[];
-    expect(hits).toHaveLength(2);
-    for (const hit of hits) {
-      expect(hit.w).toBeGreaterThanOrEqual(24);
-      expect(hit.h).toBeGreaterThanOrEqual(24);
-    }
+    const expectRoom = (hits: { w: number; h: number }[]) => {
+      expect(hits).toHaveLength(2);
+      for (const hit of hits) {
+        expect(hit.w).toBeGreaterThanOrEqual(24);
+        expect(hit.h).toBeGreaterThanOrEqual(24);
+      }
+    };
+    expectRoom(await probe());
     await a.whenSettled();
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [RANGE]: { in: 20, out: 50 },
@@ -222,6 +225,15 @@ describe("the play range", () => {
         await a.capture(await rect_(a, "[data-scrub]")),
       );
     }
+    // the same with the in point at frame 0, the ruler's very edge (O with no range puts it there)
+    await a.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(RANGE)}, { in: 0, out: 50 }).then(() => 0)`,
+    );
+    await a.waitFor(
+      `document.querySelector('${TL} [aria-label="In Point"]')?.ariaValueNow === "0"`,
+    );
+    await a.settle();
+    expectRoom(await probe());
     // Alt+X clears it: no brackets
     press(a, "X", ["alt"]);
     await a.waitFor(`document.querySelectorAll('[aria-label="In Point"]').length === 0`);
