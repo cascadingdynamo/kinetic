@@ -13,11 +13,26 @@ import type { RenderHost } from "../render-host.js";
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
 
+/** One thing a power is about to do: a new object each time it is used, the same one when the
+    write asks again about it. */
+export interface Action {
+  /**
+   * Works out what Ask First asks: `wants`, the end of Kinetic's sentence ("remove 1 clip in
+   * …"), and `exact`, everything that makes it this action, the project's revision too. Or the
+   * refusal it would end in anyway. The agent is given none of it. Left out, by a dry run: it is
+   * never asked about, so it needs Allowed.
+   */
+  ask?(): Promise<Refusal | { wants: string; exact: unknown }>;
+}
+
 /** What a power checks with, right before it acts. */
 export interface Asked {
-  /** Whether the call may still act: its end, then the user's setting as it is now. Null: it may.
-      The one place that says yes, for the wrapper and for each power. */
-  allowed(): Promise<Refusal | null>;
+  /**
+   * Whether the call may do this now: its end, then the user's setting as it is now, then the one
+   * Allow Once the call may have come with. Null: it may. A power gets a yes nowhere else. Once it
+   * said yes to anything it puts no question any more, so never under the write lock.
+   */
+  allowed(action: Action): Promise<Refusal | null>;
   /** Aborts when the call is stopped, and when it ends. */
   signal: AbortSignal;
 }

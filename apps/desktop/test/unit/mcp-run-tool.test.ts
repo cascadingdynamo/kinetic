@@ -206,9 +206,9 @@ describe("access", () => {
     const gate = async () => agentAccess("editing", stored(level));
     const before: unknown[] = [];
     const { answer } = await asking({ gate }, async (asked) => {
-      before.push(await asked.allowed());
+      before.push(await asked.allowed({}));
       level = "blocked";
-      return asked.allowed();
+      return asked.allowed({});
     });
     expect(before).toEqual([null]);
     expect(answer.content[0]).toMatchObject({
@@ -219,7 +219,7 @@ describe("access", () => {
   it("gives no power past the call's end, or once it is stopped", async () => {
     const { asked } = await asking({});
     expect(asked.signal.aborted).toBe(true);
-    expect(await asked.allowed()).toMatchObject({ code: "call.stopped" });
+    expect(await asked.allowed({})).toMatchObject({ code: "call.stopped" });
 
     const stop = new AbortController();
     const aborted: boolean[] = [];
@@ -227,7 +227,7 @@ describe("access", () => {
       aborted.push(during.signal.aborted);
       stop.abort();
       aborted.push(during.signal.aborted);
-      return during.allowed();
+      return during.allowed({});
     });
     expect(aborted).toEqual([false, true]);
     expect(answer.content[0]).toMatchObject({
@@ -245,7 +245,7 @@ describe("access", () => {
     };
     let answer: Promise<Refusal | null> | undefined;
     await asking({ gate }, (asked) => {
-      answer = asked.allowed();
+      answer = asked.allowed({});
       return { applied: 1 };
     });
     late?.();

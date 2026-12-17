@@ -192,6 +192,8 @@ module.exports = {
           "^apps/desktop/src/shared/",
           "^packages/(engine|project)/src/index\\.ts$",
           "(^|/)node_modules/zod/",
+          // hashes and signs (approval.ts)
+          "^(node:)?crypto$",
         ],
         dependencyTypesNot: ["type-only"],
       },

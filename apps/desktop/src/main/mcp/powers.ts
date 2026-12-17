@@ -1,20 +1,78 @@
 /**
  * What an allowed tool changes or exports a project with. Each power looks at the paths again, then
  * asks again, and only then acts: a handler may hold on to it, and the user may have said no since.
- * An edit does both once more under the write lock.
+ * An edit does both once more under the write lock. Under Ask First the `Action` they hand over says
+ * exactly what they are about to do (run-tool.ts asks).
  */
 import { createHash, randomUUID } from "node:crypto";
-import type { Refusal } from "@kinetic/project";
+import { basename, relative } from "node:path";
+import { createOperationContext, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
-import { type ApplyResult, applyCalls, readCalls } from "../cli-apply.js";
+import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { loadProjectFolder } from "../project-folder.js";
+import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
+import { revisionOf } from "../revision-of.js";
+import { quote, quotePath } from "./approval.js";
 import type { Turn } from "./edit-queue.js";
+import { isObj, type Obj } from "./items.js";
 import { confine, resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
-import type { Asked, Powers } from "./tool.js";
+import type { Action, Asked, Powers } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
+
+const OUTDATED: Refusal & { fix: string } = {
+  code: "approval.outdated",
+  message: "The project changed after Kinetic's question was answered. Nothing was changed.",
+  fix: "Call `find` again. If the edit still fits, make it again: Kinetic asks once more.",
+};
+
+/** Ends the question about an edit that changes nothing: its answer is ready. */
+const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes nothing." };
+
+const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+
+/** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
+    many values that are. */
+function changesOf({ before, after }: ChangeDocs): string {
+  let settings = false;
+  let others = false;
+  const [was, now] = [before, after].map((doc) => {
+    const tracks = listOf(doc.tracks);
+    const ids = (list: Obj[]) => {
+      const each = new Set(list.map((x) => x.id));
+      // an id that is there twice: one of the two may go and no count shows it
+      if (each.size < list.length) others = true;
+      return each;
+    };
+    return { track: ids(tracks), clip: ids(tracks.flatMap((t) => listOf(t.clips))) };
+  }) as [Record<"clip" | "track", Set<unknown>>, Record<"clip" | "track", Set<unknown>>];
+  const touched = { clip: new Set<unknown>(), track: new Set<unknown>() };
+  for (const t of touchedValues(before, after, Number.POSITIVE_INFINITY)) {
+    if ("file" in t) continue;
+    const [list, id, member, ...rest] = t.path;
+    if (t.clip !== undefined) touched.clip.add(t.clip);
+    else if (list === "settings") settings = true;
+    else if (list !== "tracks" || id === undefined || id.startsWith("#")) others = true;
+    // a clip put in or taken out is said with the clips
+    else if (member !== "clips" || rest.length === 0 || rest[0] === "#order") touched.track.add(id);
+  }
+  const parts: string[] = [];
+  for (const kind of ["clip", "track"] as const) {
+    const say = (verb: string, ids: Iterable<unknown>, where: (id: unknown) => boolean) => {
+      const n = [...ids].filter(where).length;
+      if (n > 0) parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}`);
+    };
+    say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));
+    say("add", now[kind], (id) => !was[kind].has(id));
+    say("remove", was[kind], (id) => !now[kind].has(id));
+  }
+  if (settings) parts.push("change video settings");
+  if (others || parts.length === 0) parts.push("change other things");
+  const last = parts.pop() as string;
+  return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
+}
 
 /** `turn`: the call's place among the edits, when it is one. */
 export function powersOf(
@@ -39,22 +97,56 @@ export function powersOf(
       await turn?.wait(signal);
       const project = await resolveProject(projects, dir);
       if (typeof project !== "string") return refused(project);
-      const no = await allowed();
-      if (no) return refused(no);
-      return seen.of(project).edit(readId, calls, operations, (check) =>
-        applyCalls(project, calls, operations, {}, signal, {
-          agent: agentOf(agent) as string,
+      const own = {
+        agent: agentOf(agent) as string,
+        ...(label?.trim() ? { label: label.trim() } : {}),
+        ...(request === undefined ? {} : { request: requestOf(request) }),
+      };
+      // the version a question was about: the write must find the same one
+      let about: string | undefined;
+      // the question is worked out with the write's own check, so none is put about an edit that
+      // the write would refuse
+      return seen.of(project).edit(readId, calls, operations, async (check) => {
+        let nothing: ApplyResult | undefined;
+        const action: Action = dryRun
+          ? {}
+          : {
+              ask: async () => {
+                // ids of its own: the write's are left for the write
+                const ctx = { ...operations, newId: createOperationContext().newId };
+                const plans: Planned[] = [];
+                const planned = (p: Planned) => void plans.push(p);
+                const look = { ...own, seen: check, dryRun: true, planned };
+                const preview = await applyCalls(project, calls, ctx, {}, signal, look);
+                if (!preview.ok) return preview.refusal;
+                const [plan] = plans as [Planned];
+                if (!preview.wouldWrite) {
+                  const { dryRun: _, wouldWrite: __, ...answer } = preview;
+                  nothing = answer;
+                  return NOTHING;
+                }
+                about = revisionOf(plan.bytes);
+                return {
+                  wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                  exact: { project, revision: about, calls: plan.calls, ...own },
+                };
+              },
+            };
+        const no = await allowed(action);
+        if (no) return nothing ?? refused(no);
+        return applyCalls(project, calls, operations, {}, signal, {
+          ...own,
           seen: check,
-          ...(label?.trim() ? { label: label.trim() } : {}),
           ...(dryRun === undefined ? {} : { dryRun }),
-          ...(request === undefined ? {} : { request: requestOf(request) }),
           // it may have waited for another write since
-          allowed: async () => {
+          allowed: async (bytes) => {
             const still = await resolveProject(projects, project);
-            return typeof still === "string" ? allowed() : still;
+            if (typeof still !== "string") return still;
+            const no = await allowed(action);
+            return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
           },
-        }),
-      );
+        });
+      });
     },
     async exporting(dir, outFile, onProgress) {
       const project = await resolveProject(projects, dir);
@@ -63,7 +155,15 @@ export function powersOf(
       if (typeof file !== "string") return file;
       const host = await renderHost();
       const loaded = await loadProjectFolder(project);
-      return (await allowed()) ?? host.exportMp4(loaded, file, onProgress, signal);
+      const revision = loaded.bytes && revisionOf(loaded.bytes);
+      const code = loaded.componentCode;
+      const action: Action = {
+        ask: async () => ({
+          wants: `export ${quote(basename(project))} to ${quotePath(relative(project, file))}`,
+          exact: { project, revision, code, file },
+        }),
+      };
+      return (await allowed(action)) ?? host.exportMp4(loaded, file, onProgress, signal);
     },
   });
 }
