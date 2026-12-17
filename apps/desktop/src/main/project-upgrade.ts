@@ -10,7 +10,13 @@
  * A project newer than this app (`readOnlyOf`) opens read-only: the writer refuses every change.
  */
 import { createHash } from "node:crypto";
-import { CURRENT_SCHEMA_VERSION, migrate, newKeyframeId, type Problem } from "@kinetic/project";
+import {
+  CURRENT_SCHEMA_VERSION,
+  migrate,
+  newKeyframeId,
+  type Problem,
+  versionProblem,
+} from "@kinetic/project";
 
 /** How many version 1 contents keep their ids (the newest first; one open project needs one). */
 const KEEP = 16;
@@ -59,10 +65,7 @@ export function isOlderVersion(json: unknown): boolean {
 
 /** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
 export function readOnlyOf(json: unknown): "newer-version" | undefined {
-  const v = versionOf(json);
-  return typeof v === "number" && Number.isInteger(v) && v > CURRENT_SCHEMA_VERSION
-    ? "newer-version"
-    : undefined;
+  return versionProblem(json)?.code === "newer-version" ? "newer-version" : undefined;
 }
 
 /**

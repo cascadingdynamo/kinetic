@@ -7,6 +7,7 @@ import {
   indexProblem,
   isObj,
   mapKeyed,
+  noClip,
   noTrack,
   type Obj,
   startElsewhere,
@@ -15,9 +16,10 @@ import {
   withClips,
 } from "./clips.js";
 import { freshId } from "./context.js";
+import { missingNeighbour, type Neighbours, neighbourFields, placeIn } from "./neighbours.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
-export interface AddClipPayload {
+export interface AddClipPayload extends Neighbours {
   track: string;
   /** The clip as it is written. Without an id it gets a new one, and so does each key or modifier without one. */
   clip: Obj;
@@ -27,7 +29,8 @@ export interface AddClipPayload {
 
 function placeOf(doc: ProjectDoc, p: AddClipPayload): number {
   const found = findTrack(doc, p.track);
-  return p.index ?? startOrderIndex(found?.track.clips ?? [], Number(p.clip.from));
+  const clips = found?.track.clips ?? [];
+  return placeIn(clips, p.index, p) ?? startOrderIndex(clips, Number(p.clip.from));
 }
 
 /** Adds a clip to a track. The inverse removes it. */
@@ -43,6 +46,10 @@ export const addClip: Operation<AddClipPayload> = {
         "The id of the track to add it to (visual for a component clip, audio for an audio clip).",
       clip: "The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label, and content time: offset (content frames skipped at its start, default 0), contentLength (default offset + duration) and seed (time.random's seed, default the clip's id).",
       index: "Its place in the track's clips, from 0. Default: in order of start frame.",
+      after:
+        "The id of the clip on the track it goes right after, or null for first. Wins over index when that clip is there.",
+      before:
+        "The id of the clip on the track it goes right before, or null for last, when after doesn't place it.",
     },
     example: {
       track: "main",
@@ -67,6 +74,7 @@ export const addClip: Operation<AddClipPayload> = {
     track: idField,
     clip: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<AddClipPayload>,
 
   validate(doc, p) {
@@ -84,7 +92,10 @@ export const addClip: Operation<AddClipPayload> = {
         accepted: { type: "addClip", payload: addClip.about?.example },
       };
     const n = found.track.clips.length;
-    if (p.index !== undefined && p.index > n) return indexProblem(p.index, found.track, n);
+    const gone = missingNeighbour(found.track.clips, p.index, p);
+    if (gone) return noClip(doc, gone.id, gone.field);
+    const at = placeIn(found.track.clips, p.index, p);
+    if (at !== undefined && at > n) return indexProblem(at, found.track, n);
     return null;
   },
 

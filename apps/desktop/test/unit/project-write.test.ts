@@ -20,7 +20,12 @@ import { rename as realRename, writeFile as realWriteFile } from "node:fs/promis
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
-import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
+import {
+  CURRENT_SCHEMA_VERSION,
+  migrateText,
+  validateProject,
+  versionProblem,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
@@ -118,6 +123,32 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
     expect(read()).toBe(broken);
   });
+
+  it.each([
+    ["0", 0],
+    ["-1", -1],
+    ["2.5", 2.5],
+    ['"3"', "3"],
+    ["null", null],
+    ["missing", undefined],
+  ])(
+    "refuses a schemaVersion the reader refuses (%s), as the reader does (#78 P3)",
+    async (_n, v) => {
+      const doc = JSON.parse(SAMPLE) as Record<string, unknown>;
+      if (v === undefined) delete doc.schemaVersion;
+      else doc.schemaVersion = v;
+      const text = `${JSON.stringify(doc, null, 2)}\n`;
+      writeFileSync(file(), text);
+      const readerSays = versionProblem(JSON.parse(text));
+      expect(readerSays).not.toBeNull();
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect(r).toMatchObject({
+        problem: { key: "project.write.hasErrors" },
+        reason: expect.stringContaining(readerSays?.message ?? ""),
+      });
+      expect(read()).toBe(text);
+    },
+  );
 
   it("writes a change to a project.json with errors when it adds none (#259)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');

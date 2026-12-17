@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier, restoreMembersCall } from "./members.js";
+import { neighboursAt } from "./neighbours.js";
 import { isReason, type Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
@@ -57,7 +58,7 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
       return restoreMembersCall(before, [{ target: { clip: p.clip }, names: ["modifiers"] }]);
     return {
       type: "addModifier",
-      payload: { clip: p.clip, modifier: m.modifier, index: m.mi },
+      payload: { clip: p.clip, modifier: m.modifier, index: m.mi, ...neighboursAt(m.list, m.mi) },
     };
   },
 };

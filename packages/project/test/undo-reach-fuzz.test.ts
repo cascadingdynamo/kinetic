@@ -3,11 +3,12 @@
  * track's change B; when A's footprint (`undoFootprint`) doesn't
  * overlap what B touched, undoing A must write none of B's values. The same for redo: A, its undo,
  * then B, then A's redo. A loss here means an Undo or Redo would silently take back the other
- * track's work.
+ * track's work. `KINETIC_FUZZ_SEEDS=<n>` runs n times as many seeds.
  *
  * Keyframes riding their clip are not a loss: moving a clip shifts every keyframe's frame with it,
  * so a keyframe the other track added keeps its value and its place on the clip (`ridesClip`).
  */
+import { env } from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
@@ -22,7 +23,7 @@ import { editingDoc } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
 import { randomCall, seeded } from "./random-edits.js";
 
-const SEEDS = 4000;
+const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 
 const run = (d: ProjectDoc, calls: OperationCall[]) => {
   const r = applyBatch(d, calls, testContext());
@@ -126,6 +127,49 @@ describe("undo and redo never take back the other track's change unasked", () =>
     expect(losses).toEqual([]);
     // about 3 s alone; more while the whole suite runs in parallel
   }, 60_000);
+
+  it(`${SEEDS} seeded batches holding a call that changes nothing: its undo writes nothing (#78 P1)`, () => {
+    const losses: unknown[] = [];
+    let checked = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rnd = seeded(seed);
+      let d = editingDoc() as ProjectDoc;
+      for (let i = 0; i < 4; i++) {
+        const c = randomCall(d, rnd, i);
+        const r = c && run(d, [c]);
+        if (r) d = r.doc;
+      }
+      // a call that changes nothing: one that ran already, asked again
+      const cn = randomCall(d, rnd, 9);
+      const N = cn && run(d, [cn]);
+      if (!cn || !N) continue;
+      const ca = randomCall(N.doc, rnd, 10);
+      const A = ca && run(N.doc, [ca, cn]);
+      if (!ca || !A) continue;
+      const tA = touchedValues(N.doc, A.doc);
+      if (tA.length === 0) continue;
+      const cb = randomCall(A.doc, rnd, 11);
+      const B = cb && run(A.doc, [cb]);
+      if (!cb || !B) continue;
+      const tB = touchedValues(A.doc, B.doc);
+      if (tB.length === 0 || touchesOverlap(undoFootprint(tA, A.inverse), tB)) continue;
+      checked++;
+      const l = lost(B.doc, A.inverse, tB);
+      if (l && l.length > 0) losses.push({ seed, batch: [ca, cn], other: cb, lost: l });
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(losses).toEqual([]);
+  }, 60_000);
+
+  it("a batch keeps no undo of a call that changed nothing (#78 P1)", () => {
+    const d0 = editingDoc() as ProjectDoc;
+    const trim = { type: "trimClip", payload: { clip: "c2", edge: "end", frame: 73 } };
+    const T = run(d0, [trim]);
+    if (!T) throw new Error("trimClip refused");
+    const A = run(T.doc, [{ type: "setTrackMeta", payload: { track: "a3", name: "x" } }, trim]);
+    expect(A?.inverse.map((c) => c.type)).not.toContain("trimClip");
+    expect(A?.inverse).toHaveLength(1);
+  });
 
   it("your added track's undo asks about the agent's clip put in it", () => {
     const d0 = editingDoc() as ProjectDoc;

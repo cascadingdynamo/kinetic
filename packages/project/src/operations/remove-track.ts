@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import { findTrack, idField, noTrack } from "./clips.js";
+import { neighboursAt } from "./neighbours.js";
 import type { Operation } from "./types.js";
 
 export interface RemoveTrackPayload {
@@ -9,8 +10,8 @@ export interface RemoveTrackPayload {
 
 /**
  * Removes a track and its clips (a locked track is refused by the shared lock rule), with their
- * muted checks (`clip-mutes.ts`). The inverse adds it back as it was, at its place, and the muted
- * checks with it.
+ * muted checks (`clip-mutes.ts`). The inverse adds it back as it was, between the tracks it sat
+ * between (`neighbours.ts`), and the muted checks with it.
  */
 export const removeTrack: Operation<RemoveTrackPayload> = {
   type: "removeTrack",
@@ -42,6 +43,7 @@ export const removeTrack: Operation<RemoveTrackPayload> = {
 
   invert(before, p, after) {
     const { track, ti } = findTrack(before, p.track) as NonNullable<ReturnType<typeof findTrack>>;
-    return withMutesBack(before, after, { type: "addTrack", payload: { track, index: ti } });
+    const place = { index: ti, ...neighboursAt(before.tracks as unknown[], ti) };
+    return withMutesBack(before, after, { type: "addTrack", payload: { track, ...place } });
   },
 };

@@ -11,11 +11,12 @@ import {
 } from "./clips.js";
 import { freshId } from "./context.js";
 import { applyMembers, restoreMembersCall } from "./members.js";
+import { missingNeighbour, type Neighbours, neighbourFields, placeIn } from "./neighbours.js";
 import { notFound } from "./refusal.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
-export interface AddModifierPayload {
+export interface AddModifierPayload extends Neighbours {
   clip: string;
   /** The modifier as it is written: `type` at least. Without an id it gets a new one, and so does each key without one; without props, `{}`. */
   modifier: Obj;
@@ -28,7 +29,8 @@ const listOf = (clip: Obj): Obj[] =>
 
 const placeOf = (doc: ProjectDoc, p: AddModifierPayload): number => {
   const at = findClip(doc, p.clip);
-  return p.index ?? (at ? listOf(at.clip).length : 0);
+  const list = at ? listOf(at.clip) : [];
+  return placeIn(list, p.index, p) ?? list.length;
 };
 
 /**
@@ -49,6 +51,10 @@ export const addModifier: Operation<AddModifierPayload> = {
       modifier:
         "The modifier as project.json holds it: type at least (learn `modifier:<name>` for its props), and props (default: {}).",
       index: "Its place in the clip's modifiers, from 0. Default: last.",
+      after:
+        "The id of the clip's modifier it goes right after, or null for first. Wins over index when that modifier is there.",
+      before:
+        "The id of the clip's modifier it goes right before, or null for last, when after doesn't place it.",
     },
     example: { clip: "box", modifier: { type: "Blur", props: { radius: 4 } } },
     refusals: [
@@ -60,6 +66,7 @@ export const addModifier: Operation<AddModifierPayload> = {
     clip: idField,
     modifier: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<AddModifierPayload>,
 
   validate(doc, p, ctx) {
@@ -88,8 +95,11 @@ export const addModifier: Operation<AddModifierPayload> = {
     if (at.clip.modifiers !== undefined && !Array.isArray(at.clip.modifiers))
       return `Clip "${p.clip}" has modifiers that are not a list`;
     const n = listOf(at.clip).length;
-    if (p.index !== undefined && p.index > n)
-      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}": use 0 to ${n}`;
+    const gone = missingNeighbour(listOf(at.clip), p.index, p);
+    if (gone) return `There is no modifier "${gone.id}" on clip "${p.clip}" for ${gone.field}`;
+    const place = placeIn(listOf(at.clip), p.index, p);
+    if (place !== undefined && place > n)
+      return `index ${place} is past the end of the modifiers of clip "${p.clip}": use 0 to ${n}`;
     return null;
   },
 

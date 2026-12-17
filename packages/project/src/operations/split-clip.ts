@@ -16,6 +16,7 @@ import {
   withClips,
 } from "./clips.js";
 import { freshId, type OperationContext } from "./context.js";
+import { clipPlace } from "./neighbours.js";
 import { offsetOf, withOffset } from "./trim-clip.js";
 import type { Operation } from "./types.js";
 import { defAtPlace } from "./values.js";
@@ -216,7 +217,7 @@ export const splitClip: Operation<SplitClipPayload> = {
     const newId = String(second?.track.clips[second.ci + 1]?.id);
     return {
       type: "replaceClips",
-      payload: { remove: [newId], put: [{ track: at.track.id, index: at.ci, clip: at.clip }] },
+      payload: { remove: [newId], put: [{ ...clipPlace(at), clip: at.clip }] },
     };
   },
 };

@@ -8,7 +8,7 @@ import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
 import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
-import { firstDifference } from "./self-check.js";
+import { firstDifference, sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
@@ -238,8 +238,8 @@ function givesBack(
       const next = op.apply(current, parsed.data, ctx);
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
+      keepUndo(inverse, current, next, inv);
       current = next;
-      inverse.unshift(inv);
     }
   } catch {
     return null;
@@ -269,8 +269,8 @@ function bringsBack(
       if (sharedProblem(op, current, next) !== null) return null;
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
+      keepUndo(inverse, current, next, inv);
       current = next;
-      inverse.unshift(inv);
     }
   } catch {
     return null;
@@ -302,10 +302,25 @@ function batchOnce(
         at: { index: i, reason: r.problem },
       };
     }
+    keepUndo(inverse, current, r.doc, r.inverse);
     current = r.doc;
-    inverse.unshift(r.inverse);
   }
   return { doc: current, inverse };
+}
+
+/**
+ * Puts a call's undo first in a batch's `inverse`, unless the call changed nothing: such an undo
+ * (a trim to the frame the edge is at, a track order the tracks have) would write values the
+ * batch never touched, so the history couldn't see that a later change of them is taken back
+ * (#78 P1). Running it on the document it made is a no-op either way.
+ */
+function keepUndo(
+  inverse: OperationCall[],
+  before: ProjectDoc,
+  after: ProjectDoc,
+  undo: OperationCall,
+): void {
+  if (!sameDocument(before, after)) inverse.unshift(undo);
 }
 
 const textProblem = (code: string, message: string): OperationProblem => refused({ code, message });

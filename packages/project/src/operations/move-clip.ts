@@ -14,9 +14,17 @@ import {
   startOrderIndex,
   withClips,
 } from "./clips.js";
+import {
+  clipPlace,
+  missingNeighbour,
+  type Neighbours,
+  neighbourFields,
+  placeIn,
+} from "./neighbours.js";
+import { sameDocument } from "./self-check.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
-export interface MoveClipPayload {
+export interface MoveClipPayload extends Neighbours {
   clip: string;
   /** The new start. Every key of the clip moves by the same number of frames. */
   from?: number;
@@ -34,9 +42,14 @@ export function moved(clip: Obj, from: number): Obj {
   return shiftedClip(clip, from - Number(clip.from));
 }
 
+/** On its own track, where a move puts the clip unless a neighbour places it: at its index, or
+    where it is; an undo's (which names neighbours) where it is, for its index may be stale. */
+const hereOf = (p: MoveClipPayload, ci: number): number =>
+  p.after === undefined && p.before === undefined ? (p.index ?? ci) : ci;
+
 /**
  * Moves a clip in time and/or to another track. Keys move with it (spec §7.1). The inverse moves
- * it back to its start, track and place.
+ * it back to its start, track and place (next to the clips it sat between, `neighbours.ts`).
  */
 export const moveClip: Operation<MoveClipPayload> = {
   type: "moveClip",
@@ -52,6 +65,10 @@ export const moveClip: Operation<MoveClipPayload> = {
       track: "The id of the track to move it to. Default: its own track.",
       index:
         "Its place in the target track's clips, from 0. Default: where it was on its own track, in start order on another.",
+      after:
+        "The id of the clip on the target track it goes right after, or null for first. Wins over index when that clip is there.",
+      before:
+        "The id of the clip on the target track it goes right before, or null for last, when after doesn't place it.",
     },
     example: { clip: "box", from: 150 },
     refusals: [
@@ -65,6 +82,7 @@ export const moveClip: Operation<MoveClipPayload> = {
     from: frameField("from").optional(),
     track: idField.optional(),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<MoveClipPayload>,
 
   validate(doc, p) {
@@ -74,8 +92,13 @@ export const moveClip: Operation<MoveClipPayload> = {
     if (!at) return noClip(doc, p.clip);
     const target = p.track === undefined ? at : findTrack(doc, p.track);
     if (!target) return noTrack(doc, String(p.track));
-    const n = target.track.clips.length - (target.ti === at.ti ? 1 : 0);
-    if (p.index !== undefined && p.index > n) return indexProblem(p.index, target.track, n);
+    const others = target.track.clips.filter((c) => c !== at.clip);
+    const here = target.ti === at.ti ? hereOf(p, at.ci) : undefined;
+    const gone = missingNeighbour(others, p.index, p, here);
+    if (gone) return noClip(doc, gone.id, gone.field);
+    const place = placeIn(others, p.index, p, here);
+    if (place !== undefined && place > others.length)
+      return indexProblem(place, target.track, others.length);
     return null;
   },
 
@@ -88,11 +111,11 @@ export const moveClip: Operation<MoveClipPayload> = {
     };
     const rest = at.track.clips.filter((_, i) => i !== at.ci);
     if (target.ti === at.ti) {
-      rest.splice(p.index ?? at.ci, 0, clip);
+      rest.splice(placeIn(rest, p.index, p, hereOf(p, at.ci)) as number, 0, clip);
       return withClips(doc, new Map([[at.ti, rest]]));
     }
     const into = [...target.track.clips];
-    into.splice(p.index ?? startOrderIndex(into, Number(clip.from)), 0, clip);
+    into.splice(placeIn(into, p.index, p) ?? startOrderIndex(into, Number(clip.from)), 0, clip);
     return withClips(
       doc,
       new Map([
@@ -109,11 +132,16 @@ export const moveClip: Operation<MoveClipPayload> = {
     });
   },
 
-  invert(before: ProjectDoc, p) {
+  invert(before: ProjectDoc, p, after) {
     const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
+    const now = findClip(after, p.clip);
+    const place = clipPlace(at);
+    // kept between the same clips: its place needs no undo, and one named could go stale
+    const kept = now?.ti === at.ti && sameDocument(clipPlace(now), { ...place, index: now.ci });
+    const { index: _, after: _a, before: _b, ...track } = place;
     return {
       type: "moveClip",
-      payload: { clip: p.clip, from: at.clip.from, track: at.track.id, index: at.ci },
+      payload: { clip: p.clip, from: at.clip.from, ...(kept ? track : place) },
     };
   },
 };

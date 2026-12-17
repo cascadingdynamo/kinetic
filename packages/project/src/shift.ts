@@ -94,12 +94,12 @@ export function mentions(payload: unknown, clip: string): boolean {
   return false;
 }
 
-/** A moveClip payload `d` frames later. Its index goes: the place it named was for the old start,
+/** A moveClip payload `d` frames later. Its place (index, neighbours) goes: it was for the old start,
     so the call takes the place a move to the new start takes (moveClip's own default; #282 review
     I3). */
 function shiftedMove(p: Obj, d: number): Obj {
   if (typeof p.from !== "number" || d === 0) return p;
-  const { index: _, ...rest } = p;
+  const { index: _, after: _a, before: _b, ...rest } = p;
   return { ...rest, from: p.from + d };
 }
 
@@ -179,7 +179,7 @@ export const REBASE: Readonly<Record<string, Rule>> = {
       // without an index): the place it had was for its old start (#282 review I3)
       put: p.put.map((x) => {
         if (!isObj(x) || !isObj(x.clip) || x.clip.id !== clip) return x;
-        const { index: _, ...rest } = x;
+        const { index: _, after: _a, before: _b, ...rest } = x;
         return { ...rest, clip: shiftedClip(x.clip, d) };
       }),
     };

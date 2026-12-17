@@ -9,6 +9,7 @@ import {
   trimLess,
   withClips,
 } from "./clips.js";
+import { clipPlace } from "./neighbours.js";
 import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall } from "./types.js";
 
@@ -132,7 +133,7 @@ export const trimClip: Operation<TrimClipPayload> = {
     }
     return {
       type: "replaceClips",
-      payload: { remove: [], put: [{ track: at.track.id, index: at.ci, clip: at.clip }] },
+      payload: { remove: [], put: [{ ...clipPlace(at), clip: at.clip }] },
     };
   },
 };

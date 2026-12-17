@@ -126,7 +126,16 @@ describe("asset paths", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(r.inverse).toEqual({
       type: "restoreAsset",
-      payload: { assets: [{ asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 }] },
+      payload: {
+        assets: [
+          {
+            asset: { id: "abs", type: "image", path: "/tmp/x.png" },
+            index: 3,
+            after: "font",
+            before: null,
+          },
+        ],
+      },
     });
     const undone = applyOperation(r.doc, r.inverse, testContext());
     if ("problem" in undone) throw new Error(undone.problem);

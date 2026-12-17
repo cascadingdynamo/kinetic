@@ -2,7 +2,9 @@
  * Writes an operation to the open project's project.json (plan Task 10; hard rules 2 and 3).
  *
  * The file is read fresh at every call, never taken from what the app loaded. A file with errors
- * (invalid JSON, a failing schema, bytes that aren't UTF-8) is refused and never written.
+ * (invalid JSON, bytes that aren't UTF-8, a schemaVersion the reader refuses: `versionProblem`) is
+ * refused and never written; one that only fails the schema may be changed if the change adds no
+ * error (`addedError`, #259).
  * `applyOperationToText` changes only what the operation changed; every other byte stays.
  *
  * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
@@ -62,6 +64,7 @@ import {
   undoFootprint,
   validateProject,
   valueUndoCall,
+  versionProblem,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
@@ -304,14 +307,16 @@ function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem
 }
 
 /**
- * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read. A file
- * with validation errors may be changed: the change is refused only when it adds one
- * (`addedError`).
+ * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read (it
+ * doesn't parse, or the reader refuses its version: `versionProblem`, the reader's own rule; a
+ * newer one is `readOnlyRefusal`'s, asked first). A file with validation errors may be changed:
+ * the change is refused only when it adds one (`addedError`).
  */
 function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
-  if ("problem" in parsed)
-    return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
+  const unread = "problem" in parsed ? parsed.problem : versionProblem(parsed.json);
+  if (unread !== null || "problem" in parsed)
+    return refuse({ key: "project.write.hasErrors" }, `project.json: ${unread?.message}`);
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
   if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(

@@ -60,6 +60,7 @@ export {
   renamedV1Key,
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
+  versionProblem,
 } from "./migrate.js";
 export {
   canMute,

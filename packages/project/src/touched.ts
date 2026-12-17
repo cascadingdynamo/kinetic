@@ -466,7 +466,9 @@ export function undoFootprint(
  * of the project for a frame rate change's undo or redo (`restoreTiming`), each value a
  * `restoreValues` puts back, a moved clip's place (`moveClip` names its track, `moveClips` its places), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in (also inside a `restoreRemoved`, which puts the project's
- * `checks` back whole), each member a `restoreMembers` puts back, a pref, and the
+ * `checks` back whole), each member a `restoreMembers` puts back, a pref, the place of each
+ * neighbour a put-back item goes next to (`besides`), each item of a list a reorder's undo
+ * orders (it puts them back by index), and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
  * other operations reach what their change touched, which the entry already names.
@@ -490,8 +492,28 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
             : []),
         ];
         for (const id of ids) if (typeof id === "string") out.push({ clip: id, path: [] });
+        for (const x of Array.isArray(p.put) ? p.put : [])
+          if (isObj(x)) out.push(...besides(["tracks", x.track, "clips"], x));
         break;
       }
+      case "addTrack":
+        out.push(...besides(["tracks"], p));
+        break;
+      case "addClip":
+        out.push(...besides(["tracks", p.track, "clips"], p));
+        break;
+      case "reorderTracks":
+        // an order of every item: one taken out or put in since leaves it ambiguous
+        out.push({ path: ["tracks", ANY, "#place"] });
+        break;
+      case "moveModifier":
+        if (typeof p.clip === "string")
+          out.push({ clip: p.clip, path: ["modifiers", ANY, "#place"] });
+        break;
+      case "addModifier":
+        if (typeof p.clip === "string")
+          out.push(...besides(["modifiers"], p).map((t) => ({ ...t, clip: p.clip as string })));
+        break;
       case "restoreRemoved":
         // the clips its call puts back, and the project's checks member whole
         if (isObj(p.call)) out.push(...undoReach([p.call as { type: string; payload: unknown }]));
@@ -519,7 +541,7 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
       case "moveClip":
         // it always names the clip's track: one moved to another track since goes back (#282)
         if (typeof p.clip === "string" && typeof p.track === "string")
-          out.push({ clip: p.clip, path: ["#place"] });
+          out.push({ clip: p.clip, path: ["#place"] }, ...besides(["tracks", p.track, "clips"], p));
         break;
       case "moveClips":
         // its places (an undo's always has them) are places in the tracks its clips were on:
@@ -544,7 +566,10 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
       case "restoreAsset": {
         const ids = new Set<string>();
         for (const a of Array.isArray(p.assets) ? p.assets : [])
-          if (isObj(a) && isObj(a.asset) && typeof a.asset.id === "string") ids.add(a.asset.id);
+          if (isObj(a) && isObj(a.asset) && typeof a.asset.id === "string") {
+            ids.add(a.asset.id);
+            out.push(...besides(["assets"], a));
+          }
         for (const id of ids) out.push({ path: ["assets", id] });
         break;
       }
@@ -555,6 +580,21 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
     }
   }
   return out;
+}
+
+/**
+ * The place of each neighbour a put-back names (`neighbours.ts`) in the list at `list`, and the
+ * list's order: a neighbour taken out or moved away since, or the list reordered, leaves the place
+ * ambiguous, so the history asks.
+ */
+function besides(list: readonly unknown[], p: Obj): Touched[] {
+  if (list.some((k) => typeof k !== "string")) return [];
+  const at = list as string[];
+  const ids = [p.after, p.before].filter((id): id is string => typeof id === "string");
+  // the list reordered since: which side of a neighbour each item belongs is lost too
+  return ids.length === 0
+    ? []
+    : [{ path: [...at, "#order"] }, ...ids.map((id) => ({ path: [...at, id, "#place"] }))];
 }
 
 /** Where a `restoreMembers` target's members sit, as `touchedValues` names them. */

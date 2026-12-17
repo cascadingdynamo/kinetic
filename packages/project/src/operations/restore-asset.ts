@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addAsset, assetsIn } from "./add-asset.js";
 import { isObj, type Obj } from "./clips.js";
+import { type Neighbours, neighbourFields, placeIn } from "./neighbours.js";
 import { newIdsResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";
 import { copyOf } from "./values.js";
@@ -8,8 +9,9 @@ import { copyOf } from "./values.js";
 export interface RestoreAssetPayload {
   /** Every asset removeAsset took, exactly as the file held it (its id included), each with its
       place in the assets once all are back, in the order of those places. More than one only
-      when the file held the id twice (#259). */
-  assets: { asset: Obj; index: number }[];
+      when the file held the id twice (#259). With one asset, its neighbours too (`neighbours.ts`),
+      which place it when one of them is there. */
+  assets: ({ asset: Obj; index: number } & Neighbours)[];
 }
 
 /**
@@ -20,13 +22,26 @@ export interface RestoreAssetPayload {
  * change kept after it, two-track undo). Internal, so agents and extensions still can't add a
  * path like that through it. The inverse removes them again.
  */
+/** Where `a` goes in `assets`: by its neighbours when it is the only one put back, else at its index. */
+const placeAt = (
+  assets: readonly unknown[],
+  p: RestoreAssetPayload,
+  a: RestoreAssetPayload["assets"][0],
+) => (p.assets.length === 1 ? placeIn(assets, a.index, a) : undefined) ?? a.index;
+
 export const restoreAsset: Operation<RestoreAssetPayload> = {
   type: "restoreAsset",
   internal: true,
   putsBackAssets: true,
   schema: z.object({
     assets: z
-      .array(z.object({ asset: z.record(z.string(), z.unknown()), index: z.number().int().min(0) }))
+      .array(
+        z.object({
+          asset: z.record(z.string(), z.unknown()),
+          index: z.number().int().min(0),
+          ...neighbourFields,
+        }),
+      )
       .min(1),
   }) as z.ZodType<RestoreAssetPayload>,
 
@@ -41,14 +56,15 @@ export const restoreAsset: Operation<RestoreAssetPayload> = {
       if (prev !== undefined && a.index <= prev.index)
         return "The assets put back must come in the order of their places";
       const n = assetsIn(doc).length + i;
-      if (a.index > n) return `index ${a.index} is past the end of the assets (${n} assets)`;
+      const at = placeAt(assetsIn(doc), p, a);
+      if (at > n) return `index ${at} is past the end of the assets (${n} assets)`;
     }
     return null;
   },
 
   apply(doc, p) {
     const assets = [...assetsIn(doc)];
-    for (const a of p.assets) assets.splice(a.index, 0, copyOf(a.asset));
+    for (const a of p.assets) assets.splice(placeAt(assets, p, a), 0, copyOf(a.asset));
     return { ...doc, assets };
   },
 
@@ -56,8 +72,9 @@ export const restoreAsset: Operation<RestoreAssetPayload> = {
     return newIdsResultProblem(before, after, ctx);
   },
 
-  invert(_before, p, after) {
-    const put = assetsIn(after)[p.assets[0]?.index ?? 0];
+  invert(before, p, after) {
+    const first = p.assets[0];
+    const put = assetsIn(after)[first ? placeAt(assetsIn(before), p, first) : 0];
     return { type: "removeAsset", payload: { asset: String(isObj(put) ? put.id : "") } };
   },
 };
