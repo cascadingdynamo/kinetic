@@ -86,15 +86,81 @@ describe("changeResult", () => {
     expect(r.changed).toEqual([{ id: "box", name: "Card" }]);
   });
 
-  it("settings and layer order: the whole project", () => {
+  const EVERY = "Every frame can change: render across the project.";
+
+  it("settings: the whole project, and why", () => {
     expect(resultOf([{ type: "updateSettings", payload: { width: 1280 } }]).verify).toEqual({
       kind: "project",
+      why: EVERY,
     });
+  });
+
+  it("settings beside a new clip: the frames it knows are kept (#471)", () => {
+    const clip = { component: "Rect", from: 200, duration: 30, props: {} };
     expect(
       resultOf([
-        { type: "reorderTracks", payload: { order: ["main", "background", "locked", "audio"] } },
+        { type: "addClip", payload: { track: "main", clip } },
+        { type: "updateSettings", payload: { width: 1280 } },
       ]).verify,
-    ).toEqual({ kind: "project" });
+    ).toEqual({ kind: "project", why: EVERY, ranges: [{ from: 200, to: 229 }] });
+  });
+
+  it("also when the change touched more values than are listed", () => {
+    const before = exampleProject();
+    const after = structuredClone(before) as typeof before;
+    const title = (after.tracks as { clips: { props: object }[] }[])[1]?.clips[0];
+    if (title)
+      title.props = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`p${i}`, i]));
+    const calls = [{ type: "setProp", payload: {} }];
+    expect(changeResult(before, after, calls, ctx()).verify).toEqual({
+      kind: "frames",
+      ranges: [{ from: 0, to: 89 }],
+    });
+  });
+
+  it("layer order: only the frames where tracks that changed places overlap (#471)", () => {
+    const clip = (id: string, from: number, duration: number) => ({
+      id,
+      component: "Rect",
+      from,
+      duration,
+      props: {},
+    });
+    const track = (id: string, kind: string, ...clips: object[]) => ({ id, name: id, kind, clips });
+    const before = {
+      ...exampleProject(),
+      tracks: [
+        track("a", "visual", clip("a1", 0, 50), clip("a2", 100, 50)),
+        track("b", "visual", clip("b1", 40, 20), clip("b2", 60, 45)),
+        track("c", "visual", clip("c1", 0, 300)),
+        track("s", "audio", clip("s1", 0, 300)),
+        track("d", "visual", clip("d1", 200, 10)),
+      ],
+    };
+    const order = (...ids: string[]) => {
+      const calls = [{ type: "reorderTracks", payload: { order: ids } }];
+      const r = applyBatch(before, calls, ctx());
+      if ("problem" in r) throw new Error(r.problem);
+      return changeResult(before, r.doc, calls, ctx()).verify;
+    };
+    expect(order("b", "a", "c", "s", "d")).toEqual({
+      kind: "frames",
+      ranges: [
+        { from: 40, to: 49 },
+        { from: 100, to: 104 },
+      ],
+    });
+    // c under both: each frame of theirs
+    expect(order("c", "a", "b", "s", "d")).toEqual({
+      kind: "frames",
+      ranges: [{ from: 0, to: 149 }],
+    });
+    // nothing overlaps what moved, and sound has no place in the picture
+    expect(order("a", "d", "b", "c", "s")).toEqual({
+      kind: "frames",
+      ranges: [{ from: 200, to: 209 }],
+    });
+    expect(order("a", "b", "s", "c", "d")).toEqual({ kind: "read" });
   });
 
   it("an asset added: read the project back", () => {

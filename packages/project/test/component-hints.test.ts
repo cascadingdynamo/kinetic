@@ -186,7 +186,7 @@ describe("componentHints", () => {
         severity: "suggestion",
         code: "literal-in-draw",
         message:
-          'Card\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+          'Card\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
         path: [],
         file: "components/Card.ts",
         line: 13,
@@ -194,13 +194,13 @@ describe("componentHints", () => {
       },
       expect.objectContaining({
         message:
-          'Card\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector',
+          'Card\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
         line: 14,
         column: 18,
       }),
       expect.objectContaining({
         message:
-          "Card's draw uses the fixed number 40. Make it a prop with p.number() so each clip can set it in the Inspector",
+          "Card's draw uses the fixed number 40. Make it a prop with p.number() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes",
       }),
     ]);
   });

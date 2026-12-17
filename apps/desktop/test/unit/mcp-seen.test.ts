@@ -521,7 +521,7 @@ describe("after a restart", () => {
     userSets("b", "user");
     a.restart();
     const next = await a.find({ ...only("a"), read_id: id });
-    await refusedThenPasses("conflict.changedSince", next, set("b", "agent"));
+    await refusedThenPasses("read.refresh", next, set("b", "agent"));
     await passes(next, set("d", "agent"));
   });
 
@@ -531,7 +531,7 @@ describe("after a restart", () => {
     const later = await a.find({ ...only("a"), read_id: id });
     a.restart();
     const next = await a.find({ ...only("a"), read_id: later });
-    await refusedThenPasses("conflict.changedSince", next, set("b", "agent"));
+    await refusedThenPasses("read.refresh", next, set("b", "agent"));
   });
 
   it("the server's own edits are unseen too, until shown", async () => {
@@ -539,7 +539,7 @@ describe("after a restart", () => {
     await passes(id, set("b", "agent"));
     a.restart();
     const next = await a.find({ ...only("a"), read_id: id });
-    await refusedThenPasses("conflict.changedSince", next, set("b", "again"));
+    await refusedThenPasses("read.refresh", next, set("b", "again"));
   });
 
   it("an id names the newest state with nothing unseen, its own edits in it", async () => {
@@ -553,8 +553,8 @@ describe("after a restart", () => {
     const next = await a.find({ ...only("a"), read_id: later });
     await passes(next, move("b", 62));
     // nothing tells which kept state came first: what differs in any costs a look
-    await refusedThenPasses("conflict.changedSince", next, set("b", "again"));
-    await refusedThenPasses("conflict.changedSince", next, set("d", "x"));
+    await refusedThenPasses("read.refresh", next, set("b", "again"));
+    await refusedThenPasses("read.refresh", next, set("d", "x"));
   });
 
   it("moves found in several kept states are not followed: their frames don't add up", async () => {
@@ -567,7 +567,7 @@ describe("after a restart", () => {
     });
     a.restart();
     const next = await a.find({ ...only("a"), read_id: id });
-    await refusedThenPasses("conflict.changedSince", next, key(145));
+    await refusedThenPasses("read.refresh", next, key(145));
   });
 
   it("with the id left out and none ever seen, the edit passes (a known gap)", async () => {
@@ -583,6 +583,72 @@ describe("after a restart", () => {
     const refusal = await refusedThenPasses("read.expired", id, set("b", "agent"));
     expect(nextCall(refusal)).toEqual({ ...only("b"), kind: "clip", read_id: id });
   });
+
+  describe("says so (#470)", () => {
+    const noteOf = async (input: Parameters<McpAgent["page"]>[0]) =>
+      (await a.page(input)).answer.note;
+
+    it("find does, beside the new read_id, when there is something it hasn't shown", async () => {
+      const id = await a.find();
+      a.restart();
+      expect(await noteOf({ ...only("a"), read_id: id })).toBeUndefined();
+      await passes(await a.find({ ...only("a"), read_id: id }), [set("a", "x"), set("b", "x")]);
+      a.restart();
+      const { answer } = await a.page({ ...only("d"), read_id: id });
+      expect(answer.note).toMatch(/earlier run.*2 values.*changed_by_others/);
+      // once: the new id is this server's own
+      expect(await noteOf({ ...only("d"), read_id: answer.read_id })).toBeUndefined();
+      // and not where it is being done
+      expect(await noteOf({ changed_by_others: true, read_id: id })).toBeUndefined();
+    });
+
+    it("find does for an id whose state is gone", async () => {
+      expect(await noteOf({ ...only("a"), read_id: await goneId() })).toMatch(
+        /earlier run.*nothing counts as seen/,
+      );
+      // no server gave this one
+      expect(await noteOf({ ...only("a"), read_id: "nonsense" })).toBeUndefined();
+    });
+
+    it("a new session reads nothing of it, also beside an older one", async () => {
+      const id = await a.find();
+      await passes(id, set("b", "agent"));
+      a.restart();
+      expect(await noteOf({})).toBeUndefined();
+      await a.page({ ...only("a"), read_id: id });
+      expect(await noteOf({})).toBeUndefined();
+    });
+
+    it("the refusal tells never shown from changed since, and who wrote it", async () => {
+      const id = await a.find();
+      await passes(id, [set("b", "agent"), set("d", "agent")]);
+      a.restart();
+      const next = await a.find({ ...only("a"), read_id: id });
+      const both = [set("b", "x"), set("d", "x")];
+      const own = await a.refused(next, both);
+      expect(own.code).toBe("read.refresh");
+      expect(own.message).toMatch(/^2 values you write were never shown to you/);
+      expect(own.message).not.toMatch(/changed/);
+      expect(own.message).toMatch(/"Test" wrote them last\.$/);
+      // what was saved on top of it has no note, so nobody is named
+      userSets("d", "user");
+      const mixed = await a.refused(next, both);
+      expect(mixed.code).toBe("read.refresh");
+      expect(mixed.message).toMatch(/^2 values you write changed or, .* never shown to you/);
+      const since = await a.refused(next, set("d", "x"));
+      expect(since.code).toBe("conflict.changedSince");
+      expect(since.message).toMatch(/changed since your read/);
+      const one = await a.refused(next, set("b", "x"));
+      expect(one.message).toMatch(/^"props\.text" of clip "b" was never shown to you/);
+      expect(one.message).not.toContain("wrote");
+    });
+
+    it("the refusal of an id from before names the restart", async () => {
+      const id = await a.find();
+      a.restart();
+      expect((await a.refused(id, set("b", "x"))).message).toMatch(/restart/);
+    });
+  });
 });
 
 describe("an expired id", () => {
@@ -594,7 +660,7 @@ describe("an expired id", () => {
     expect(refusal.conflicts).toEqual([
       { clip: "b", path: ["props", "text"], now: changed ? "user" : "b one" },
     ]);
-    expect(refusal.message).toMatch(/may have changed/);
+    expect(refusal.message).toMatch(/was never shown to you/);
   });
 
   it.each(["nonsense", "rd_x", `rd_${"1".repeat(16)}_${"a".repeat(16)}`, "x".repeat(50_000)])(
