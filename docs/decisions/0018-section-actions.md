@@ -8,7 +8,7 @@ The Settings window is built from the settings registry. It had no place for som
 ## Decision
 - A section (`SectionDef`) may list `actions`: ids of registered commands. The window shows a button for each, under the section's settings.
 - The command owns everything else: its name, whether it can run and why not, and what it does. The section holds no words and no code. What the command says lands in the window's footer, as any action run there.
-- Search finds an action by its name. Filters such as `@changed` never do.
+- Search finds an action by its name, in the current language and in English. Filters such as `@changed` never do.
 - Only Kinetic's own sections have it. The extension API doesn't pass it on.
 
 **Copy AI App Setup is a stopgap.** Once AI apps connect from inside Kinetic (M7), it is expected to go: the command, its call in main and its id in the list. `actions` stays as the way a section offers a command. So the button has no options and no states of its own.

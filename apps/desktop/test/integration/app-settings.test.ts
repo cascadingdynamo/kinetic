@@ -1872,8 +1872,25 @@ describe("Copy AI App Setup (Settings > Agents, #429)", () => {
         writeFileSync(join(out, "settings-copy-ai-setup.png"), await s.capture());
       }
 
+      // found by search, and counted in its section's badge
+      await s.ui(`document.querySelector('${SEARCH_INPUT}').focus()`);
+      typeText(s, "ai app setup");
+      await until(s, `!!document.querySelector('[data-group=agents]') && !!${BUTTON}`);
+      expect(((await s.ui(SECTION_COUNTS)) as Record<string, string>).agents).toBe("1");
+      press(s, "Escape");
+      await until(s, "!document.querySelector('[data-settings][data-searching]')");
+
+      // greyed in place: the focus stays on it, and the reason is heard there
+      await until(s, `!!${BUTTON}`);
+      await s.ui(`${BUTTON}.focus()`);
       await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
       await until(s, `${BUTTON}?.getAttribute("aria-disabled") === "true"`);
+      expect(await s.ui(`document.activeElement === ${BUTTON}`)).toBe(true);
+      expect(
+        await s.ui(
+          `document.getElementById(${BUTTON}.getAttribute("aria-describedby"))?.textContent`,
+        ),
+      ).toBe("Open a project first");
       await app.ui(`window.kinetic.clipboard.writeText("${pending}").then(() => 0)`);
       await s.ui(`(${BUTTON}.click(), 0)`);
       await app.whenSettled();

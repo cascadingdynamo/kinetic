@@ -5,7 +5,7 @@ Kinetic has a built-in server that lets an AI app, such as Claude Code, read, ch
 **Keep the project open in Kinetic while an agent works.** You see each change as it lands, and you can undo it. History starts empty each time you open a project, so a change made while it was closed can't be undone there.
 
 ## Before you start
-1. [Install Kinetic](packaging.md) and save a project.
+1. [Install Kinetic](packaging.md) and save a project. On a Mac, move Kinetic to the Applications folder first. It makes no setup while it runs from the disk image or a temporary place.
 2. Read [what Kinetic doesn't control](#what-kinetic-doesnt-control). It is short.
 
 ## Connect Claude Code

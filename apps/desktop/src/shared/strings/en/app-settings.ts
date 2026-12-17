@@ -190,6 +190,11 @@ export const appSettings = {
     slot: "errorFix",
     note: "Follows 'Couldn't copy the AI app setup.': the project's folder was moved or deleted, or the clipboard was busy.",
   },
+  "settings.aiSetup.failed.move": {
+    text: "Move Kinetic to the Applications folder, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't copy the AI app setup.' on a Mac: Kinetic was opened from its disk image or right after the download, so the copied setup would stop working. Applications is the Mac's folder.",
+  },
   "settings.layout.presets.title": {
     text: "Layout Presets",
     slot: "label",

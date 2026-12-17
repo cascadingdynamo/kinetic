@@ -35,6 +35,7 @@ import {
   agentAccess,
 } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
@@ -803,7 +804,7 @@ class Cli {
 
   async mcp(folders: readonly string[], o: Options): Promise<number> {
     const unusable = (e: Error) => {
-      throw new UsageError(`mcp: ${e.message}`);
+      throw new UsageError(`mcp: ${ipcMessage(e)}`);
     };
     const given = folders.map((f) => userPath(f));
     if (o.config) {

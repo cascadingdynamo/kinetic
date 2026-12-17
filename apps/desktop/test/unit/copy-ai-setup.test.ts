@@ -6,16 +6,23 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { acrossIpc } from "../helpers/across-ipc.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
 const writeText = vi.hoisted(() => vi.fn());
+const access = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+  access,
+}));
 
 vi.mock("electron", () => ({
+  app: {},
   ipcMain: {
     handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
     removeHandler: (channel: string) => handlers.delete(channel),
@@ -41,7 +48,9 @@ vi.mock("../../src/main/project-session.js", () => {
   return { ProjectSession: FakeSession };
 });
 
+const { runCli } = await import("../../src/main/cli.js");
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
+const { CodedError } = await import("../../src/shared/coded-error.js");
 const { ownSetupBlock } = await import("../../src/main/mcp/projects.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
 const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
@@ -107,6 +116,41 @@ describe("main", () => {
     });
     await expect(call(ui, "project:copyAiSetup")).rejects.toThrow("busy");
   });
+
+  it.each([
+    ["darwin", "EROFS", false],
+    ["darwin", "EACCES", true],
+    ["darwin", "EPERM", true],
+    // an AppImage always runs from a read-only place, and names its own file instead
+    ["linux", "EROFS", true],
+  ])("on %s, with its program's place answering %s: copies %s", async (platform, code, copies) => {
+    const real = process.platform;
+    await call(ui, "project:open", project);
+    Object.defineProperty(process, "platform", { value: platform });
+    access.mockRejectedValue(Object.assign(new Error(code), { code }));
+    try {
+      const copied = call(ui, "project:copyAiSetup");
+      if (copies) await copied;
+      else {
+        await expect(copied).rejects.toMatchObject({ code: "appNotInstalled" });
+        // the command refuses too, in plain words
+        const err = vi.spyOn(process.stderr, "write").mockImplementation((_, ...more) => {
+          for (const done of more) if (typeof done === "function") done();
+          return true;
+        });
+        const diag = { log: () => {}, reportCrash: async () => undefined } as never;
+        const exit = await runCli(["mcp", project, "--config"], diag);
+        const said = err.mock.calls.map(([x]) => String(x)).join("");
+        err.mockRestore();
+        expect(exit).not.toBe(0);
+        expect(said).toContain("mcp: Kinetic runs from a place that won't last");
+      }
+    } finally {
+      Object.defineProperty(process, "platform", { value: real });
+      access.mockReset();
+    }
+    expect(writeText).toHaveBeenCalledTimes(copies ? 1 : 0);
+  });
 });
 
 describe("the page", () => {
@@ -166,6 +210,29 @@ describe("the page", () => {
     expect(useStore.getState().toasts.map((x) => x.text)).toEqual(["AI app setup copied"]);
   });
 
+  it("a Kinetic that has to be moved first says so", async () => {
+    copyAiSetup.mockRejectedValue(acrossIpc(new CodedError("appNotInstalled", {}, "x")));
+    await runCommand(COPY);
+    expect(useStore.getState().toasts.map((x) => x.text)).toEqual([
+      expect.stringContaining("Move Kinetic to the Applications folder, then try again."),
+    ]);
+  });
+
+  it("the button runs it as Settings' own, so its footer says the result", async () => {
+    const said: unknown[] = [];
+    const stop = routeFeedback((f) => said.push(f), "settings");
+    type Node = ReactElement<{ onClick?: () => void; children?: Node | Node[] }> | undefined;
+    const clickOf = (n: Node): (() => void) | undefined =>
+      n && (n.props?.onClick ?? [n.props?.children].flat().map(clickOf).find(Boolean));
+    try {
+      clickOf(ActionRow({ id: COPY }) as Node)?.();
+      await vi.waitFor(() => expect(said).toHaveLength(1));
+    } finally {
+      stop();
+    }
+    expect(useStore.getState().toasts).toEqual([]);
+  });
+
   const button = () => renderToStaticMarkup(createElement(ActionRow, { id: COPY }));
   it("is a button named by its command; with no project it is greyed, still a Tab stop", () => {
     expect(button()).toContain("Copy AI App Setup</button>");
@@ -173,6 +240,24 @@ describe("the page", () => {
     open(false);
     expect(button()).toContain('aria-disabled="true"');
     expect(button()).not.toContain(" disabled");
+    expect(button()).toContain("Open a project first");
+  });
+
+  it("is in the same place in the page either way, so it keeps the focus", () => {
+    const around = () => button().split("<button")[0];
+    const on = around();
+    open(false);
+    expect(around()).toBe(on);
+  });
+
+  it("search finds it by its English name too, as it does a setting", async () => {
+    const { getCommands } = await import("../../src/ui/commands/registry.js");
+    const c = getCommands().find((x) => x.id === COPY);
+    if (!c) throw new Error("no command");
+    Object.defineProperty(c, "title", { value: "KI-App-Einrichtung kopieren" });
+    const agents = { id: "agents", title: "x", tab: "app", order: 1, actions: [COPY] } as const;
+    expect(actionsFound(agents, "einrichtung")).toEqual([COPY]);
+    expect(actionsFound(agents, "setup")).toEqual([COPY]);
   });
 
   it("search finds it by its name, never by a filter", () => {

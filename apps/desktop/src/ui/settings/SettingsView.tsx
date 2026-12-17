@@ -76,7 +76,7 @@ import {
 } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
 import { FOCUSABLE, SettingRow } from "./SettingRow.js";
-import { findsText, isEmptyQuery, searchSettings } from "./search.js";
+import { findsText, isEmptyQuery, searchSettings, textsOf } from "./search.js";
 import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
 import { useTimeFormat } from "./time-format.js";
 import { factMatches, VideoRows, videoFacts } from "./video.js";
@@ -114,11 +114,12 @@ export function tabView(
 
 const commandOf = (id: string) => getCommands().find((c) => c.id === id);
 
-/** The section's actions `query` finds by name (all, while nothing is searched). */
+/** The section's actions `query` finds by name, in English too (all, while nothing is searched). */
 export function actionsFound(section: SectionDef, query: string): string[] {
   return (section.actions ?? []).filter((id) => {
     const c = commandOf(id);
-    return c !== undefined && (isEmptyQuery(query) || findsText(query, [commandName(c)]));
+    if (c === undefined) return false;
+    return isEmptyQuery(query) || findsText(query, [commandName(c), ...textsOf(`command.${id}`)]);
   });
 }
 
@@ -128,27 +129,21 @@ export function ActionRow({ id }: { id: string }) {
   const c = commandOf(id);
   if (!c) return null;
   const reason = unavailableReason(c, SETTINGS_WINDOW);
-  const button = (
-    <Button
-      {...(reason === undefined
-        ? { onClick: () => void inSettings(() => runCommand(id)) }
-        : { "aria-disabled": true })}
-    >
-      {commandName(c)}
-    </Button>
-  );
   return (
     <div className="k-settings-row" data-action={id}>
       <span className="k-settings-label-cell" />
       <div className="k-settings-control">
         <span className="k-settings-fit">
-          {reason === undefined ? (
-            button
-          ) : (
-            <Tooltip title={reason} describe>
-              {button}
-            </Tooltip>
-          )}
+          {/* always in the tooltip: the button stays the same one, with its focus */}
+          <Tooltip title={reason ?? commandName(c)} disabled={reason === undefined}>
+            <Button
+              {...(reason === undefined
+                ? { onClick: () => void inSettings(() => runCommand(id)) }
+                : { "aria-disabled": true })}
+            >
+              {commandName(c)}
+            </Button>
+          </Tooltip>
         </span>
       </div>
     </div>
