@@ -60,6 +60,7 @@
     "component-ink.test.ts": 3,
     "golden.test.ts": 1,
     "mcp-approval.test.ts": 34,
+    "mcp-evals.test.ts": 38,
     "mcp-look.test.ts": 82,
     "mcp-server.test.ts": 118,
     "modifiers.test.ts": 3,

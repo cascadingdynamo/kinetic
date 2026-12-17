@@ -2,6 +2,7 @@
  * Test-only Electron main entry (bundled to dist/test-driver.cjs by `node build.mjs --driver`).
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
+import "./no-dock.js";
 import type { ClipError } from "@kinetic/engine";
 import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";

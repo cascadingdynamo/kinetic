@@ -3,6 +3,7 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
+import "./no-dock.js";
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import v8 from "node:v8";
@@ -527,7 +528,7 @@ startWindowApp({
     if (e.level === "error") errors.push(e.message);
   });
   // KINETIC_WINDOW_MODE=shown: the off-screen window marked shown, so what acts only on a visible
-  // window runs (the ending's hide, ending-window.ts); it still draws off-screen, nothing appears
+  // window runs (the ending's hide, ending-window.ts); it still draws off-screen (on a Mac: no-dock.ts)
   if (process.env.KINETIC_WINDOW_MODE === "shown") app.window.show();
   // the window's hides (the ending hides it: `hideWindow` in end-run.ts), for `windowShown` and
   // the quit's answer. Counted at the call: macOS sends "hide" later, and never for this
