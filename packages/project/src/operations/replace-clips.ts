@@ -82,7 +82,7 @@ function putAt(
   x: ReplaceClipsPayload["put"][0],
 ) {
   if (clips.some((c) => isObj(c) && c.id === x.clip.id)) return placeOf(clips, kept, x.clip);
-  return placeIn(kept, x.index, x) ?? placeOf(clips, kept, x.clip);
+  return placeIn(kept, x) ?? placeOf(clips, kept, x.clip);
 }
 
 /**

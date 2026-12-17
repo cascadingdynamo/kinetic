@@ -2,11 +2,20 @@ import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@k
 import { holdsUnwritableNumber } from "../plain-json.js";
 import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
-import { type Touched, touchedValues } from "../touched.js";
+import {
+  changedValues,
+  isKeyFrameLeaf,
+  type Touched,
+  touchedValues,
+  touchesCover,
+  touchesOverlap,
+  undoReach,
+} from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
+import { valueUndoCall } from "./restore-values.js";
 import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
 import { firstDifference, sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
@@ -229,7 +238,7 @@ function givesBack(
   returnsTo: ProjectDoc,
 ): { doc: ProjectDoc; inverse: OperationCall[] } | null {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   try {
     for (const call of calls) {
       const op = getOperation(call.type);
@@ -238,13 +247,15 @@ function givesBack(
       const next = op.apply(current, parsed.data, ctx);
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
-      keepUndo(inverse, current, next, inv);
+      steps.push({ before: current, after: next, undo: inv });
       current = next;
     }
   } catch {
     return null;
   }
-  return firstDifference(current, returnsTo) === null ? { doc: current, inverse } : null;
+  return firstDifference(current, returnsTo) === null
+    ? { doc: current, inverse: netUndo(doc, current, steps, ctx) }
+    : null;
 }
 
 /**
@@ -259,7 +270,7 @@ function bringsBack(
   judgedBy: ProjectDoc,
 ): { doc: ProjectDoc; inverse: OperationCall[] } | null {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   try {
     for (const call of calls) {
       const op = getOperation(call.type);
@@ -269,7 +280,7 @@ function bringsBack(
       if (sharedProblem(op, current, next) !== null) return null;
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
-      keepUndo(inverse, current, next, inv);
+      steps.push({ before: current, after: next, undo: inv });
       current = next;
     }
   } catch {
@@ -280,7 +291,7 @@ function bringsBack(
   );
   const result = current;
   return errorsOf(result, ctx).every((p) => had.has(problemKey(result, p)))
-    ? { doc: result, inverse }
+    ? { doc: result, inverse: netUndo(doc, result, steps, ctx) }
     : null;
 }
 
@@ -290,7 +301,7 @@ function batchOnce(
   ctx: OperationContext,
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i] as OperationCall;
     const r = applyOperation(current, call, ctx);
@@ -302,25 +313,92 @@ function batchOnce(
         at: { index: i, reason: r.problem },
       };
     }
-    keepUndo(inverse, current, r.doc, r.inverse);
+    steps.push({ before: current, after: r.doc, undo: r.inverse });
     current = r.doc;
   }
-  return { doc: current, inverse };
+  return { doc: current, inverse: netUndo(doc, current, steps, ctx) };
+}
+
+/** One call of a batch: the document before and after it, and its undo. */
+interface Step {
+  before: ProjectDoc;
+  after: ProjectDoc;
+  undo: OperationCall;
 }
 
 /**
- * Puts a call's undo first in a batch's `inverse`, unless the call changed nothing: such an undo
- * (a trim to the frame the edge is at, a track order the tracks have) would write values the
- * batch never touched, so the history couldn't see that a later change of them is taken back
- * (#78 P1). Running it on the document it made is a no-op either way.
+ * A batch's undo calls, the last call's first. They may write only what the whole batch changed
+ * from `doc` to `result` (and what `undoReach` names, which the history checks too): a call's undo
+ * writes back what that call changed, so a call whose change the batch took back again (one that
+ * changed nothing, a reorder and its reverse) would leave an undo that takes back a later change
+ * of the same values unseen (#78 P1). So: every undo when each call changed only what the batch
+ * changed; else without the undos of calls that changed none of it, then with them, the first
+ * that gives back `doc` writing only that (`writesWithin`); else one value-by-value put-back
+ * (`valueUndoCall`).
  */
-function keepUndo(
-  inverse: OperationCall[],
-  before: ProjectDoc,
-  after: ProjectDoc,
-  undo: OperationCall,
-): void {
-  if (!sameDocument(before, after)) inverse.unshift(undo);
+function netUndo(
+  doc: ProjectDoc,
+  result: ProjectDoc,
+  steps: readonly Step[],
+  ctx: OperationContext,
+): OperationCall[] {
+  const real = steps.filter((s) => !sameDocument(s.before, s.after));
+  const all = real.map((s) => s.undo).reverse();
+  if (real.length === 0) return [];
+  const net = changedValues(doc, result);
+  const inNet = (s: Step) => touchesCover(net, changedValues(s.before, s.after));
+  if (real.every(inNet)) return all;
+  // without the calls that changed none of it: the batch changed back what they changed
+  const kept = real
+    .filter((s) => touchesOverlap(net, changedValues(s.before, s.after)))
+    .map((s) => s.undo)
+    .reverse();
+  for (const calls of [kept, all]) if (writesWithin(result, doc, calls, net, ctx)) return calls;
+  return [valueUndoCall(doc, result)];
+}
+
+/** What `call` wrote absolutely of `wrote`: a move's keys ride its clip, by the move's frames. */
+const absolute = (call: OperationCall, wrote: Touched[]): Touched[] =>
+  call.type !== "moveClip"
+    ? wrote
+    : wrote.filter(
+        (t) =>
+          !(
+            "path" in t &&
+            t.clip === (call.payload as { clip?: unknown }).clip &&
+            isKeyFrameLeaf(t.path)
+          ),
+      );
+
+/** Whether `calls` take `from` back to `to`, each writing only values in `net` or its own
+    `undoReach`. */
+function writesWithin(
+  from: ProjectDoc,
+  to: ProjectDoc,
+  calls: readonly OperationCall[],
+  net: readonly Touched[],
+  ctx: OperationContext,
+): boolean {
+  // an undo carries every id it needs, and the caller's id source (the page's recording) stays as it was
+  const quiet: OperationContext = {
+    ...ctx,
+    newId: () => {
+      throw new Error("An undo makes no ids");
+    },
+  };
+  let d = from;
+  try {
+    for (const c of calls) {
+      const r = applyOperation(d, c, quiet);
+      if ("problem" in r) return false;
+      if (!touchesCover([...net, ...undoReach([c])], absolute(c, changedValues(d, r.doc))))
+        return false;
+      d = r.doc;
+    }
+  } catch {
+    return false;
+  }
+  return firstDifference(d, to) === null;
 }
 
 const textProblem = (code: string, message: string): OperationProblem => refused({ code, message });

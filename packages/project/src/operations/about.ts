@@ -18,9 +18,12 @@ export interface FieldSchema {
   maximum?: number;
   minItems?: number;
   minLength?: number;
+  /** An undo-only member (`UNDO_ONLY`, neighbours.ts). */
+  undoOnly?: boolean;
 }
 
-/** The payload's members as a JSON schema: each member's schema, and which are required. */
+/** The payload's members as a JSON schema: each member's schema, and which are required; not
+    the undo-only ones (`UNDO_ONLY`), which agents never need. */
 export function payloadFields(op: Operation<unknown>): {
   properties: Record<string, FieldSchema>;
   required: string[];
@@ -29,7 +32,10 @@ export function payloadFields(op: Operation<unknown>): {
     properties?: Record<string, FieldSchema>;
     required?: string[];
   };
-  return { properties: s.properties ?? {}, required: s.required ?? [] };
+  const properties = Object.fromEntries(
+    Object.entries(s.properties ?? {}).filter(([, f]) => f.undoOnly !== true),
+  );
+  return { properties, required: (s.required ?? []).filter((k) => k in properties) };
 }
 
 const typesOf = (f: FieldSchema): string[] => [

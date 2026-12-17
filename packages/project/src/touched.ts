@@ -435,6 +435,21 @@ const FRAME_REACH: readonly Touched[] = Object.freeze(
   })(),
 );
 
+/** True when each of `values` sits inside (or is) a value of `reach`: a later change that
+    touches it then touches `reach` too. */
+export function touchesCover(reach: readonly Touched[], values: readonly Touched[]): boolean {
+  return values.every((t) =>
+    reach.some((r) => {
+      if (isFile(r) || isFile(t)) return isFile(r) && isFile(t) && r.file === t.file;
+      if (r.clip === undefined && r.path.length === 0) return true;
+      if (r.clip !== t.clip && !(r.clip === ANY && t.clip !== undefined)) return false;
+      return (
+        r.path.length <= t.path.length && r.path.every((k, i) => sameName(k, t.path[i] as string))
+      );
+    }),
+  );
+}
+
 /** True when a value of `a` is a value of `b`, or holds one or sits inside one. */
 export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): boolean {
   return a.some((x) => b.some((y) => overlaps(x, y)));
@@ -467,11 +482,12 @@ export function undoFootprint(
  * `restoreValues` puts back, a moved clip's place (`moveClip` names its track, `moveClips` its places), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in (also inside a `restoreRemoved`, which puts the project's
  * `checks` back whole), each member a `restoreMembers` puts back, a pref, the place of each
- * neighbour a put-back item goes next to (`besides`), each item of a list a reorder's undo
- * orders (it puts them back by index), and the
+ * neighbour a put-back item goes next to (`besides`), the order of a list a reorder's undo
+ * puts back and each item it orders (by index), and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
- * other operations reach what their change touched, which the entry already names.
+ * other operations reach what their change touched, which the entry already names: a batch's
+ * undo keeps to what the whole batch changed (`netUndo`, operations/index.ts).
  */
 export function undoReach(calls: readonly { type: string; payload: unknown }[]): Touched[] {
   const out: Touched[] = [];
@@ -503,12 +519,15 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         out.push(...besides(["tracks", p.track, "clips"], p));
         break;
       case "reorderTracks":
-        // an order of every item: one taken out or put in since leaves it ambiguous
-        out.push({ path: ["tracks", ANY, "#place"] });
+        // an order of every item, put back whole; one taken out or put in since leaves it ambiguous
+        out.push({ path: ["tracks", "#order"] }, { path: ["tracks", ANY, "#place"] });
         break;
       case "moveModifier":
         if (typeof p.clip === "string")
-          out.push({ clip: p.clip, path: ["modifiers", ANY, "#place"] });
+          out.push(
+            { clip: p.clip, path: ["modifiers", "#order"] },
+            { clip: p.clip, path: ["modifiers", ANY, "#place"] },
+          );
         break;
       case "addModifier":
         if (typeof p.clip === "string")
@@ -539,9 +558,14 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
             );
         break;
       case "moveClip":
-        // it always names the clip's track: one moved to another track since goes back (#282)
+        // it always names the clip's track: one moved to another track since goes back (#282);
+        // and it puts the start back whole (a later move it follows, `clashesWith`)
         if (typeof p.clip === "string" && typeof p.track === "string")
-          out.push({ clip: p.clip, path: ["#place"] }, ...besides(["tracks", p.track, "clips"], p));
+          out.push(
+            { clip: p.clip, path: ["#place"] },
+            { clip: p.clip, path: ["from"] },
+            ...besides(["tracks", p.track, "clips"], p),
+          );
         break;
       case "moveClips":
         // its places (an undo's always has them) are places in the tracks its clips were on:

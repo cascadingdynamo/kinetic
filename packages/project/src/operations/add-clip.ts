@@ -7,7 +7,6 @@ import {
   indexProblem,
   isObj,
   mapKeyed,
-  noClip,
   noTrack,
   type Obj,
   startElsewhere,
@@ -16,7 +15,7 @@ import {
   withClips,
 } from "./clips.js";
 import { freshId } from "./context.js";
-import { missingNeighbour, type Neighbours, neighbourFields, placeIn } from "./neighbours.js";
+import { type Neighbours, neighbourFields, neighbourProblem, placeIn } from "./neighbours.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
 export interface AddClipPayload extends Neighbours {
@@ -30,7 +29,7 @@ export interface AddClipPayload extends Neighbours {
 function placeOf(doc: ProjectDoc, p: AddClipPayload): number {
   const found = findTrack(doc, p.track);
   const clips = found?.track.clips ?? [];
-  return placeIn(clips, p.index, p) ?? startOrderIndex(clips, Number(p.clip.from));
+  return placeIn(clips, p) ?? startOrderIndex(clips, Number(p.clip.from));
 }
 
 /** Adds a clip to a track. The inverse removes it. */
@@ -46,10 +45,6 @@ export const addClip: Operation<AddClipPayload> = {
         "The id of the track to add it to (visual for a component clip, audio for an audio clip).",
       clip: "The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label, and content time: offset (content frames skipped at its start, default 0), contentLength (default offset + duration) and seed (time.random's seed, default the clip's id).",
       index: "Its place in the track's clips, from 0. Default: in order of start frame.",
-      after:
-        "The id of the clip on the track it goes right after, or null for first. Wins over index when that clip is there.",
-      before:
-        "The id of the clip on the track it goes right before, or null for last, when after doesn't place it.",
     },
     example: {
       track: "main",
@@ -92,9 +87,18 @@ export const addClip: Operation<AddClipPayload> = {
         accepted: { type: "addClip", payload: addClip.about?.example },
       };
     const n = found.track.clips.length;
-    const gone = missingNeighbour(found.track.clips, p.index, p);
-    if (gone) return noClip(doc, gone.id, gone.field);
-    const at = placeIn(found.track.clips, p.index, p);
+    const where = ` on track "${found.track.id}"`;
+    const bad = neighbourProblem(
+      "addClip",
+      found.track.clips,
+      p,
+      p.clip.id,
+      takenIds(doc),
+      "clip",
+      where,
+    );
+    if (bad) return bad;
+    const at = placeIn(found.track.clips, p);
     if (at !== undefined && at > n) return indexProblem(at, found.track, n);
     return null;
   },

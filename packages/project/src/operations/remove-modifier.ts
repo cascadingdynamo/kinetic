@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier, restoreMembersCall } from "./members.js";
-import { neighboursAt } from "./neighbours.js";
+import { neighboursAt, UNDO_ONLY } from "./neighbours.js";
 import { isReason, type Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
 export interface RemoveModifierPayload {
   clip: string;
   modifier: string;
+  /** Undo-only: an empty list stays (the undo of an add to a list that had others, which the
+      other track may have taken out since). */
+  keepList?: boolean;
 }
 
 /**
@@ -28,7 +31,11 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
       { when: "the clip has no such modifier", payload: { clip: "title", modifier: "nope" } },
     ],
   },
-  schema: z.object({ clip: idField, modifier: idField }) as z.ZodType<RemoveModifierPayload>,
+  schema: z.object({
+    clip: idField,
+    modifier: idField,
+    keepList: z.literal(true).optional().meta(UNDO_ONLY),
+  }) as z.ZodType<RemoveModifierPayload>,
 
   validate(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier);
@@ -44,7 +51,9 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
     return applyMembers(doc, [
       {
         target: { clip: p.clip },
-        changes: [{ name: "modifiers", value: list.length > 0 ? list : undefined }],
+        changes: [
+          { name: "modifiers", value: list.length > 0 || p.keepList === true ? list : undefined },
+        ],
       },
     ]);
   },
@@ -54,11 +63,11 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
       ReturnType<typeof findModifier>,
       Refusal
     >;
-    if (m.list.length === 1)
+    if (m.list.length === 1 && p.keepList !== true)
       return restoreMembersCall(before, [{ target: { clip: p.clip }, names: ["modifiers"] }]);
     return {
       type: "addModifier",
-      payload: { clip: p.clip, modifier: m.modifier, index: m.mi, ...neighboursAt(m.list, m.mi) },
+      payload: { clip: p.clip, modifier: m.modifier, ...neighboursAt(m.list, m.mi) },
     };
   },
 };

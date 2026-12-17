@@ -14,6 +14,13 @@ export interface RestoreAssetPayload {
   assets: ({ asset: Obj; index: number } & Neighbours)[];
 }
 
+/** Where `a` goes in `assets`: by its neighbours when it is the only one put back, else at its index. */
+const placeAt = (
+  assets: readonly unknown[],
+  p: RestoreAssetPayload,
+  { asset: _, index, ...n }: RestoreAssetPayload["assets"][0],
+) => (p.assets.length === 1 ? placeIn(assets, n) : undefined) ?? index;
+
 /**
  * Internal (the undo of removeAsset): puts assets back exactly as the file held them, at their
  * places. Unlike addAsset it may put back a path the shared asset path rule refuses for a new one
@@ -22,13 +29,6 @@ export interface RestoreAssetPayload {
  * change kept after it, two-track undo). Internal, so agents and extensions still can't add a
  * path like that through it. The inverse removes them again.
  */
-/** Where `a` goes in `assets`: by its neighbours when it is the only one put back, else at its index. */
-const placeAt = (
-  assets: readonly unknown[],
-  p: RestoreAssetPayload,
-  a: RestoreAssetPayload["assets"][0],
-) => (p.assets.length === 1 ? placeIn(assets, a.index, a) : undefined) ?? a.index;
-
 export const restoreAsset: Operation<RestoreAssetPayload> = {
   type: "restoreAsset",
   internal: true,

@@ -204,8 +204,6 @@ To check the result (verify `frames`): Render the frames the new clip covers.
 | `track` | text | yes | The id of the track to add it to (visual for a component clip, audio for an audio clip). |
 | `clip` | object | yes | The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label, and content time: offset (content frames skipped at its start, default 0), contentLength (default offset + duration) and seed (time.random's seed, default the clip's id). |
 | `index` | whole number 0 or more | no | Its place in the track's clips, from 0. Default: in order of start frame. |
-| `after` | text or null | no | The id of the clip on the track it goes right after, or null for first. Wins over index when that clip is there. |
-| `before` | text or null | no | The id of the clip on the track it goes right before, or null for last, when after doesn't place it. |
 
 Example:
 
@@ -256,8 +254,6 @@ To check the result (verify `frames`): Render the frames it left and the frames 
 | `from` | whole number 0 or more | no | Its new first frame (a whole number of frames, 0 or more). |
 | `track` | text | no | The id of the track to move it to. Default: its own track. |
 | `index` | whole number 0 or more | no | Its place in the target track's clips, from 0. Default: where it was on its own track, in start order on another. |
-| `after` | text or null | no | The id of the clip on the target track it goes right after, or null for first. Wins over index when that clip is there. |
-| `before` | text or null | no | The id of the clip on the target track it goes right before, or null for last, when after doesn't place it. |
 
 Example:
 
@@ -535,8 +531,6 @@ To check the result (verify `frames`): An empty track draws nothing: read the pr
 |---|---|---|---|
 | `track` | object | yes | The track as project.json holds it: name and kind ("visual" or "audio") at least, and clips (default: none). |
 | `index` | whole number 0 or more | no | Its place in the tracks, from 0: the first is drawn at the bottom. Default: last, on top. |
-| `after` | text or null | no | The id of the track it goes right after, or null for first. Wins over index when that track is there. |
-| `before` | text or null | no | The id of the track it goes right before, or null for last, when after doesn't place it. |
 
 Example:
 
@@ -633,8 +627,6 @@ To check the result (verify `frames`): Render the frames of the clip it was adde
 | `clip` | text | yes | The id of the clip. |
 | `modifier` | object | yes | The modifier as project.json holds it: type at least (learn `modifier:<name>` for its props), and props (default: {}). |
 | `index` | whole number 0 or more | no | Its place in the clip's modifiers, from 0. Default: last. |
-| `after` | text or null | no | The id of the clip's modifier it goes right after, or null for first. Wins over index when that modifier is there. |
-| `before` | text or null | no | The id of the clip's modifier it goes right before, or null for last, when after doesn't place it. |
 
 Example:
 

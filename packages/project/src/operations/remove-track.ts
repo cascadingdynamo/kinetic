@@ -43,7 +43,7 @@ export const removeTrack: Operation<RemoveTrackPayload> = {
 
   invert(before, p, after) {
     const { track, ti } = findTrack(before, p.track) as NonNullable<ReturnType<typeof findTrack>>;
-    const place = { index: ti, ...neighboursAt(before.tracks as unknown[], ti) };
+    const place = neighboursAt(before.tracks as unknown[], ti);
     return withMutesBack(before, after, { type: "addTrack", payload: { track, ...place } });
   },
 };

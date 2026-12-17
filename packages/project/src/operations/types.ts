@@ -63,7 +63,7 @@ export interface Operation<P> {
  *   (setProp vs setKeyframe, moveClip vs trimClip).
  * - `verify`: how to check the result (`VerifyKind`), with a sentence: what `ChangeResult.verify`
  *   starts from.
- * - `fields`: every payload member, described; a number names its unit from a fixed list
+ * - `fields`: every payload member but the undo-only ones (`UndoOnlyField`), described; a number names its unit from a fixed list
  *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count);
  *   time is never in seconds. The type makes a missing member a compile error; a guard also checks the members
  *   against the schema.
@@ -71,11 +71,18 @@ export interface Operation<P> {
  * - `refusals`: at least one payload refused on `exampleProject()`, with when that happens; the
  *   doc prints the reason the operation really gives, so it can't drift.
  */
+/**
+ * Payload members only undo calls use (their schemas carry `UNDO_ONLY`, neighbours.ts): agents
+ * don't learn them (`payloadFields` leaves them out), so `about` doesn't describe them. The about
+ * guard keeps this list and the marks in step.
+ */
+export type UndoOnlyField = "after" | "before" | "keepList";
+
 export interface OperationAbout<P> {
   summary: string;
   whenToUse: string;
   verify: { kind: VerifyKind; why: string };
-  fields: { [K in keyof Required<P>]: string };
+  fields: { [K in keyof Required<P> as K extends UndoOnlyField ? never : K]: string };
   example: P;
   refusals: readonly OperationRefusal[];
 }

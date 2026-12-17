@@ -19,6 +19,7 @@ import {
   touchesOverlap,
   undoFootprint,
 } from "../src/index.js";
+import { firstDifference } from "../src/operations/self-check.js";
 import { editingDoc } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
 import { randomCall, seeded } from "./random-edits.js";
@@ -160,6 +161,109 @@ describe("undo and redo never take back the other track's change unasked", () =>
     expect(checked).toBeGreaterThan(500);
     expect(losses).toEqual([]);
   }, 60_000);
+
+  it(`${SEEDS} seeded batches that change something and change it back: their undo writes only what the batch changed (#78 P1)`, () => {
+    const losses: unknown[] = [];
+    let checked = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rnd = seeded(seed);
+      let d = editingDoc() as ProjectDoc;
+      for (let i = 0; i < 4; i++) {
+        const c = randomCall(d, rnd, i);
+        const r = c && run(d, [c]);
+        if (r) d = r.doc;
+      }
+      // a change and its own undo inside one batch, with another change before, between or after
+      const cg = randomCall(d, rnd, 9);
+      const G = cg && run(d, [cg]);
+      if (!cg || !G) continue;
+      const where = Math.floor(rnd() * 3);
+      const cx = randomCall(where === 0 ? d : G.doc, rnd, 10);
+      if (!cx) continue;
+      const batch =
+        where === 0
+          ? [cx, cg, ...G.inverse]
+          : where === 1
+            ? [cg, cx, ...G.inverse]
+            : [cg, ...G.inverse, cx];
+      const A = run(d, batch);
+      if (!A) continue;
+      const tA = touchedValues(d, A.doc);
+      if (tA.length === 0) continue;
+      const back = run(A.doc, A.inverse);
+      if (!back || firstDifference(back.doc, d) !== null)
+        losses.push({ seed, batch, inexact: true });
+      const cb = randomCall(A.doc, rnd, 11);
+      const B = cb && run(A.doc, [cb]);
+      if (!cb || !B) continue;
+      const tB = touchedValues(A.doc, B.doc);
+      if (tB.length === 0 || touchesOverlap(undoFootprint(tA, A.inverse), tB)) continue;
+      checked++;
+      const l = lost(B.doc, A.inverse, tB);
+      if (l && l.length > 0) losses.push({ seed, batch, other: cb, lost: l });
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(losses).toEqual([]);
+  }, 120_000);
+
+  it("an agent's order changed and changed back is not undone over your later order (#78 P1)", () => {
+    const d = editingDoc() as ProjectDoc;
+    const ids = (l: unknown) => (l as { id: string }[]).map((x) => x.id).join(",");
+    const tracks = (x: ProjectDoc) => ids(x.tracks);
+    const mods = (x: ProjectDoc) => ids(clipOf(x, "c2")?.modifiers);
+    const cases: [OperationCall[], OperationCall, (x: ProjectDoc) => string][] = [
+      [
+        [
+          { type: "reorderTracks", payload: { order: ["a3", "t1", "t2"] } },
+          { type: "reorderTracks", payload: { order: ["t1", "t2", "a3"] } },
+          { type: "setTrackMeta", payload: { track: "t1", name: "Agent" } },
+        ],
+        { type: "reorderTracks", payload: { order: ["t2", "a3", "t1"] } },
+        tracks,
+      ],
+      [
+        [
+          { type: "moveModifier", payload: { clip: "c2", modifier: "m1", index: 1 } },
+          { type: "moveModifier", payload: { clip: "c2", modifier: "m1", index: 0 } },
+          { type: "setClipMeta", payload: { clip: "c1", name: "Agent" } },
+        ],
+        { type: "moveModifier", payload: { clip: "c2", modifier: "m2", index: 0 } },
+        mods,
+      ],
+    ];
+    for (const [agent, yours, show] of cases) {
+      const A = run(d, agent);
+      const B = A && run(A.doc, [yours]);
+      if (!A || !B) throw new Error("refused");
+      const tB = touchedValues(A.doc, B.doc);
+      expect(touchesOverlap(undoFootprint(touchedValues(d, A.doc), A.inverse), tB)).toBe(false);
+      const u = run(B.doc, A.inverse);
+      expect(u && show(u.doc)).toBe(show(B.doc));
+    }
+  });
+
+  it("undoing an added modifier after the other one was removed leaves an empty list", () => {
+    const d = editingDoc() as ProjectDoc;
+    const one = run(d, [{ type: "removeModifier", payload: { clip: "c2", modifier: "m2" } }]);
+    const A =
+      one &&
+      run(one.doc, [
+        { type: "addModifier", payload: { clip: "c2", modifier: { type: "Shadow" } } },
+      ]);
+    const B =
+      A && run(A.doc, [{ type: "removeModifier", payload: { clip: "c2", modifier: "m1" } }]);
+    if (!B || !A) throw new Error("refused");
+    const u = run(B.doc, A.inverse);
+    expect(u && clipOf(u.doc, "c2")?.modifiers).toEqual([]);
+    // and the redo of a removal that left others
+    const R = run(d, [{ type: "removeModifier", payload: { clip: "c2", modifier: "m2" } }]);
+    const U = R && run(R.doc, R.inverse);
+    const B2 =
+      U && run(U.doc, [{ type: "removeModifier", payload: { clip: "c2", modifier: "m1" } }]);
+    if (!B2 || !U) throw new Error("refused");
+    const redo = run(B2.doc, U.inverse);
+    expect(redo && clipOf(redo.doc, "c2")?.modifiers).toEqual([]);
+  });
 
   it("a batch keeps no undo of a call that changed nothing (#78 P1)", () => {
     const d0 = editingDoc() as ProjectDoc;
