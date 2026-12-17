@@ -7,8 +7,8 @@
  * of a drawing's numbers only place a detail, and naming those buried the ones that matter:
  * - A duration or a speed: a number the clock (`time.frame`, `time.clipFrame`, or a name for one)
  *   is divided or multiplied by.
- * - A count: how often a loop or an `Array.from` repeats, from 10 on. Fewer is a part of the
- *   drawing (four legs, five planks).
+ * - A count: how often a loop that counts by one or an `Array.from` repeats, from 10 on. Fewer is a
+ *   part of the drawing (four legs, five planks), and a loop in steps ends at a place (`x < 1920`).
  * - A main size, and any of the above by name: `fontSize = 120`, `speed = 3`. `width`, `height`
  *   and `radius` only as the whole name: `doorWidth` is a detail of something.
  * - A color that is assigned (`fillStyle = "#fff"`, `accent = "red"`), not one of the many given
@@ -311,41 +311,99 @@ const namesSetting = (name: string) =>
       ?.toLowerCase() ?? "",
   );
 
-/** The name that the value at `k` is given to: `size = 4`, `size: number = 4`, `size = -4`. */
+/** The `=` that sets what the value at `k` is a part of, with no bracket between; else -1. */
+function setAt(toks: Tok[], k: number): number {
+  for (let j = k - 1; j >= 0; j--) {
+    const { kind, text } = toks[j] as Tok;
+    if (text === "=") return j;
+    if (kind === "punct" && /^[;,()[\]{}]$|^=>$/.test(text)) return -1;
+  }
+  return -1;
+}
+
+/** The name that the value at `k` is given to: `size = 4`, `size: number = 4`, `size = -4`,
+    `size = big ? 4 : 3`. */
 function assignedTo(toks: Tok[], k: number): string | undefined {
-  const sign = toks[k - 1]?.text === "-" ? 1 : 0;
-  const eq = k - 1 - sign;
+  const before = toks[k - 1]?.text === "-" ? k - 2 : k - 1;
+  const eq = /^[?:]$/.test(toks[before]?.text ?? "") ? setAt(toks, before) : before;
   if (toks[eq]?.text !== "=") return undefined;
   const name = toks[eq - 2]?.text === ":" ? toks[eq - 3] : toks[eq - 1];
   return name?.kind === "id" ? name.text : undefined;
 }
 
-/** How often something repeats: `i < 24` in a `for` header, `{ length: 24 }`. */
-const isCount = (toks: Tok[], k: number, inFor: boolean) =>
+/** How often something repeats: `i < 24` in the header of a `for` that counts by one (`counts`),
+    `{ length: 24 }`. */
+const isCount = (toks: Tok[], k: number, counts: boolean) =>
   Number((toks[k] as Tok).text) >= 10 &&
-  ((inFor && /^<=?$/.test(toks[k - 1]?.text ?? "")) ||
+  ((counts && /^<=?$/.test(toks[k - 1]?.text ?? "")) ||
     (toks[k - 1]?.text === ":" && toks[k - 2]?.text === "length"));
 
 const CLOCK = /^(?:frame|clipFrame)$/;
 
+/** The token after the clock at `k`, or after the `/ time.fps` that makes seconds of it. */
+function afterClock(toks: Tok[], k: number): number {
+  if (toks[k + 1]?.text !== "/") return k + 1;
+  let j = k + 2;
+  while (toks[j + 1]?.text === ".") j += 2;
+  return toks[j]?.text === "fps" ? j + 1 : k + 1;
+}
+
+/** Whether `k` is the name in `Math.max` or `Math.min`, which only keep the clock in bounds. */
+const isBound = (toks: Tok[], k: number) =>
+  /^(?:max|min)$/.test(toks[k]?.text ?? "") && toks[k - 2]?.text === "Math";
+
+/** Whether the clock that ends before `k` is still a time at the end of what it is in: something may
+    be added to it, but dividing or comparing it makes another value of it. */
+function staysTime(toks: Tok[], k: number): boolean {
+  if (/^[*/%([]$/.test(toks[k]?.text ?? "")) return false;
+  for (let j = k; j < toks.length; j++) {
+    const { kind, text } = toks[j] as Tok;
+    if (text === "(" || text === "[") {
+      j = closing(toks, j);
+      if (j === -1) return false;
+    } else if (kind === "punct" && !/^[.+*/%-]$/.test(text)) return /^[;,)}]$/.test(text);
+  }
+  return true;
+}
+
 /** What this file calls the clock: `frame`, `clipFrame`, `f` (Kinetic's own examples' name) and
-    each name it gives one of them (`const now = time.clipFrame - 10`).
+    each name it gives one of them (`now = time.clipFrame - 10`, `t = time.frame / time.fps`,
+    `since = Math.max(0, time.frame - 5)`, `{ frame: n } = time`).
     shortcut: a helper's parameter of another name isn't known; follow the calls if that matters. */
 function clocks(toks: Tok[]): Set<string> {
   const names = new Set(["frame", "clipFrame", "f"]);
+  const textAt = (k: number) => toks[k]?.text ?? "";
   toks.forEach((t, k) => {
-    if (t.kind !== "id" || !CLOCK.test(t.text) || /^[*/%(]$/.test(toks[k + 1]?.text ?? "")) return;
+    if (t.kind !== "id" || !names.has(t.text)) return;
+    if (!CLOCK.test(t.text) && textAt(k - 1) === ".") return;
+    if (CLOCK.test(t.text) && textAt(k + 1) === ":" && /^[{,]$/.test(textAt(k - 1))) {
+      const end = toks.findIndex((x, n) => n > k && x.text === "}");
+      const name = toks[k + 2];
+      if (name?.kind === "id" && /^[,}]$/.test(textAt(k + 3)) && textAt(end + 1) === "=")
+        names.add(name.text);
+      return;
+    }
+    if (!staysTime(toks, afterClock(toks, k))) return;
     let j = k - 1;
-    while (toks[j]?.kind === "id" || toks[j]?.kind === "num" || /^[.+-]$/.test(toks[j]?.text ?? ""))
-      j--;
-    const name = toks[j]?.text === "=" ? toks[j - 1] : undefined;
+    // one of several values, until the bracket that holds them turns out to be a bound's
+    let listed = false;
+    for (; j >= 0; j--) {
+      const { kind, text } = toks[j] as Tok;
+      if (kind === "id" || kind === "num" || /^[.+-]$/.test(text)) continue;
+      if (text === ",") listed = true;
+      else if (text === "(" && isBound(toks, j - 1)) {
+        if (!staysTime(toks, closing(toks, j) + 1)) return;
+        listed = false;
+      } else break;
+    }
+    const name = textAt(j) === "=" && !listed ? toks[j - 1] : undefined;
     if (name?.kind === "id") names.add(name.text);
   });
   return names;
 }
 
 /** Whether the clock is multiplied or divided by the number at `k`, alone or in brackets:
-    `f / 12`, `0.3 * time.frame`, `(f - start) / 12`. */
+    `f / 12`, `0.3 * time.frame`, `(f - start) / 12`, `Math.max(0, f - 5) / 12`. */
 function scalesClock(toks: Tok[], k: number, clock: ReadonlySet<string>): boolean {
   const isClock = (t: Tok | undefined) => t?.kind === "id" && clock.has(t.text);
   if (toks[k - 1]?.text === "*" || toks[k - 1]?.text === "/") {
@@ -359,10 +417,12 @@ function scalesClock(toks: Tok[], k: number, clock: ReadonlySet<string>): boolea
       else if (text === "(") depth--;
       if (depth === 0) {
         const called = toks[j - 1];
-        if (found && (called?.kind !== "id" || REGEX_AFTER_WORDS.has(called.text))) return true;
+        const plain = called?.kind !== "id" || REGEX_AFTER_WORDS.has(called.text);
+        if (found && (plain || isBound(toks, j - 1))) return true;
         break;
       }
-      found ||= depth === 1 && isClock(toks[j]) && /^[-+)]$/.test(toks[j + 1]?.text ?? "");
+      found ||=
+        depth === 1 && isClock(toks[j]) && /^[-+)]$/.test(toks[afterClock(toks, j)]?.text ?? "");
     }
   }
   if (toks[k + 1]?.text !== "*") return false;
@@ -373,14 +433,7 @@ function scalesClock(toks: Tok[], k: number, clock: ReadonlySet<string>): boolea
 }
 
 /** Whether the color at `k` is what a name or a style is set to, a choice between two too. */
-function isAssigned(toks: Tok[], k: number): boolean {
-  for (let j = k - 1; j >= 0; j--) {
-    const { kind, text } = toks[j] as Tok;
-    if (text === "=") return toks[j - 1]?.kind === "id";
-    if (kind === "punct" && /^[;,()[\]{}]$|^=>$/.test(text)) return false;
-  }
-  return false;
-}
+const isAssigned = (toks: Tok[], k: number) => toks[setAt(toks, k) - 1]?.kind === "id";
 
 export type LiteralKind = "color" | "text" | "number";
 
@@ -400,11 +453,17 @@ export function drawLiterals(source: string): {
   const toks = lex(source);
   const clock = clocks(toks);
   const hints = new Map<string, LiteralHint>();
-  const open: { inFor: boolean }[] = [];
+  /** Each open bracket: whether it is the header of a `for` that counts by one. */
+  const open: boolean[] = [];
   toks.forEach((t, k) => {
     const prev = toks[k - 1];
     if (t.kind === "punct") {
-      if ("([{".includes(t.text)) open.push({ inFor: t.text === "(" && prev?.text === "for" });
+      if ("([{".includes(t.text))
+        open.push(
+          t.text === "(" &&
+            prev?.text === "for" &&
+            toks.slice(k, closing(toks, k)).some((x) => x.text === "++"),
+        );
       else if (")]}".includes(t.text)) open.pop();
       return;
     }
@@ -416,7 +475,7 @@ export function drawLiterals(source: string): {
       if (
         isSetting(t.text) &&
         ((name !== undefined && namesSetting(name)) ||
-          isCount(toks, k, open.at(-1)?.inFor === true) ||
+          isCount(toks, k, open.at(-1) === true) ||
           scalesClock(toks, k, clock))
       )
         kind = "number";

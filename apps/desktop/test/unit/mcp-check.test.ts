@@ -3,7 +3,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClipError } from "@kinetic/engine";
-import { isRefusal, type Problem } from "@kinetic/project";
+import { componentHints, isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
@@ -260,6 +260,67 @@ describe("asked again in the same session", () => {
     ]);
   });
 
+  describe("knows a problem by its place", () => {
+    const unknown = (path: Problem["path"], clipId = "c1"): Problem => ({
+      severity: "warning",
+      code: "unknown-prop",
+      message: '"Blur" has no prop "zap"',
+      path: [...path, "props", "zap"],
+      clipId,
+    });
+    const clip = (id: string, ...modifiers: string[]) => ({
+      id,
+      modifiers: modifiers.map((m) => ({ id: m })),
+    });
+    /** Writes a project with these tracks, and checks it. */
+    const checked = async (tracks: object[][], ...problems: Problem[]) => {
+      const json = { schemaVersion: 3, tracks: tracks.map((clips, i) => ({ id: `t${i}`, clips })) };
+      writeFileSync(join(project, "project.json"), JSON.stringify(json));
+      find(...problems);
+      return told();
+    };
+    const at = (track: number, i: number, modifier?: number) => [
+      ...["tracks", track, "clips", i],
+      ...(modifier === undefined ? [] : ["modifiers", modifier]),
+    ];
+
+    it("gives the same words about another modifier, also when the first was corrected", async () => {
+      const tracks = [[clip("c1", "m1", "m2")]];
+      await checked(tracks, unknown(at(0, 0, 0)));
+      const both = await checked(tracks, unknown(at(0, 0, 0)), unknown(at(0, 0, 1)));
+      expect(both).toMatchObject({ already_given: 1, problems: [{ code: "unknown-prop" }] });
+      expect(both.problems[0]?.path).toBe("tracks.0.clips.0.modifiers.1.props.zap");
+      await checked(tracks, unknown(at(0, 0, 0)));
+      const other = await checked(tracks, unknown(at(0, 0, 1)));
+      expect(other.problems).toHaveLength(1);
+      expect(other).not.toHaveProperty("already_given");
+    });
+
+    it("doesn't take a clip for new that moved, to another track too", async () => {
+      await checked([[clip("c1", "m1")], []], unknown(at(0, 0, 0)));
+      const later = await checked([[clip("c0"), clip("c1", "m1")], []], unknown(at(0, 1, 0)));
+      expect(later).toMatchObject({ problems: [], already_given: 1 });
+      const moved = await checked([[], [clip("c1", "m1")]], unknown(at(1, 0, 0)));
+      expect(moved).toMatchObject({ problems: [], already_given: 1 });
+      // another clip in its place
+      const other = await checked([[], [clip("c2", "m1")]], unknown(at(1, 0, 0), "c2"));
+      expect(other.problems).toHaveLength(1);
+    });
+
+    it("doesn't take the same cuts for new when the clip starts later", async () => {
+      const cuts = (frame: number): Problem => ({
+        severity: "suggestion",
+        code: "hidden-cuts",
+        message: `Cuts at frame ${frame}`,
+        path: at(0, 0),
+        clipId: "c1",
+        places: [{ what: `frame ${frame}` }],
+      });
+      await checked([[clip("c1")]], cuts(100));
+      expect(await checked([[clip("c1")]], cuts(130))).toMatchObject({ already_given: 1 });
+    });
+  });
+
   it("doesn't take for given what didn't fit", async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
       ...warning,
@@ -272,6 +333,68 @@ describe("asked again in the same session", () => {
     const next = await told();
     expect(next.already_given).toBe(first.problems.length);
     expect(next.problems[0]?.message).toMatch(new RegExp(`^${first.problems.length} `));
+  });
+
+  describe("when not everything fits", () => {
+    const texts = (n: number, file: string) =>
+      componentHints(
+        `function d(ctx) {\n${Array.from({ length: n }, (_, i) => `ctx.fillText("Line ${i} of the words drawn in this film", 40, 0);`).join("\n")}\n}`,
+        file,
+      );
+    type Places = { what: string }[];
+    const placesOf = (a: Answer, file: string) =>
+      a.problems.filter((p) => p.file === file).flatMap((p) => p.places as Places);
+
+    it("cuts a long list of places, says so, and goes on from there until all is given", async () => {
+      const problems = [
+        ...texts(130, "components/A.ts"),
+        ...texts(100, "components/B.ts"),
+        warning,
+      ];
+      find(...problems);
+      const answers = [await told({ all: true })];
+      expect(answers[0]?.problems.map((p) => p.code)).toEqual(["odd-size", "literal-in-draw"]);
+      expect(answers[0]?.problems_left).toBe(2);
+      expect(answers[0]?.note).toContain('{"more":true}');
+      while (answers.at(-1)?.problems_left && answers.length < 20)
+        answers.push(await told({ more: true }));
+      expect(host.inspect).toHaveBeenCalledTimes(1);
+
+      for (const [i, p] of problems.slice(0, 2).entries()) {
+        const all = answers.flatMap((a) => placesOf(a, p.file as string));
+        expect(all).toEqual(p.places);
+        let left = p.places?.length ?? 0;
+        for (const part of answers.flatMap((a) => a.problems).filter((x) => x.file === p.file)) {
+          left -= (part.places as Places).length;
+          expect(part.places_left, `file ${i}`).toBe(left || undefined);
+        }
+      }
+      for (const a of answers)
+        expect(JSON.stringify(a).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      expect(answers.at(-1)?.note).not.toContain('{"more":true}');
+      find(...problems);
+      expect(await told()).toMatchObject({ problems: [], already_given: 3 });
+    });
+
+    it("reaches what comes after many errors, and then looks at the project again", async () => {
+      const many = Array.from({ length: 40 }, (_, i) => ({
+        ...broken,
+        message: `${i} ${"x".repeat(400)}`,
+      }));
+      find(...many, warning);
+      const seen = [...(await told()).problems];
+      for (let i = 0; i < 10 && seen.length < 41; i++) {
+        const answer = await told({ more: true });
+        expect(answer).toMatchObject({ ok: false });
+        expect(answer.note).toMatch(/wasn't looked at again/);
+        seen.push(...answer.problems);
+      }
+      expect(seen.map((p) => p.message)).toEqual([...many.map((p) => p.message), "Odd."]);
+      find(warning);
+      const fresh = await told({ more: true });
+      expect(fresh).toMatchObject({ ok: true, problems: [], already_given: 1 });
+      expect(fresh.note).toMatch(/^Nothing was left/);
+    });
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type Problem,
   type Project,
   type Refusal,
+  stablePath,
   validateProject,
 } from "@kinetic/project";
 import { z } from "zod";
@@ -47,6 +48,12 @@ const input = z.strictObject({
     .describe(
       "true: also the warnings and suggestions an earlier check gave, and every place of each suggestion.",
     ),
+  more: z
+    .boolean()
+    .optional()
+    .describe(
+      "true: the rest of the last check, when its answer had `problems_left`. It needs no other argument.",
+    ),
 });
 
 export const problem = z.strictObject({
@@ -70,6 +77,7 @@ export const problem = z.strictObject({
       }),
     )
     .optional(),
+  places_left: z.int().optional(),
   reason: z.string().optional(),
 });
 type Found = z.output<typeof problem>;
@@ -317,11 +325,8 @@ export function failuresOf(
   return [...failed.values()];
 }
 
-/** So many places of one suggestion at most, or its entry wouldn't fit in the answer. */
-const MAX_PLACES = 100;
-
-/** A problem as the answer gives it; `places`: with the places of a suggestion. */
-const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>, places: boolean): Found => ({
+/** A problem as the answer gives it, without its places. */
+const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   severity: p.severity,
   code: p.code,
   message: cut(p.message, 500),
@@ -332,27 +337,94 @@ const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>, places: boolean): 
   ...(p.code === "component-build"
     ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
     : {}),
-  ...(places && p.places ? { places: p.places.slice(0, MAX_PLACES) } : {}),
   ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
 });
 
 const span = (first: number, last: number) =>
   first === last ? `frame ${first}` : `frames ${first} to ${last}`;
 
-/** What a warning or suggestion says, for knowing it again: each of its places apart, without its
-    line, so code that moved isn't new. */
-const keysOf = (p: Problem): string[] =>
-  (p.places?.map(({ what }) => what) ?? [p.message]).map((what) =>
-    JSON.stringify([p.code, p.file, p.clipId, what, p.muted?.reason]),
-  );
+/** How a warning or suggestion is known again in `json`, the project it is about: by where it is,
+    with ids for places in a list (`stablePath`), and from its clip on, so one that moved isn't new.
+    A file's suggestion by each of its values apart, without the line. What has no place, by its
+    words. */
+function keysOf(p: Problem, json: unknown): string[] {
+  const key = (what: string) => JSON.stringify([p.code, p.file, p.clipId, what, p.muted?.reason]);
+  if (p.clipId !== undefined) {
+    const track = stablePath(json, p.path.slice(0, 4));
+    return [key(p.path[0] === "tracks" ? stablePath(json, p.path).slice(track.length) : "")];
+  }
+  if (p.places) return p.places.map(({ what }) => key(what));
+  return [key(p.path.length > 0 ? stablePath(json, p.path) : p.message)];
+}
 
-/** The keys of what each project's last checks told, by its folder. In memory: a server runs for one
-    client's session. */
-const toldOf = new Map<string, ReadonlySet<string>>();
+/** A problem still to be given, with its keys. `places`: those still to be given, each with the key
+    at its index where it has one of its own. */
+interface Entry {
+  found: Found;
+  keys: string[];
+  places?: NonNullable<Problem["places"]>;
+}
+type Answer = z.output<typeof output>;
+
+/** What each project's last check left, by its folder. In memory: a server runs for one client's
+    session. */
+interface Last {
+  /** The keys of what was told and is still there. */
+  told: Set<string>;
+  /** The answer without its problems, and those that didn't fit, for `more`. */
+  head: Answer;
+  left: Entry[];
+}
+const lastOf = new Map<string, Last>();
+
+const size = (v: unknown) => JSON.stringify(v).length + 1;
+const MORE = ' Not everything fitted: {"more":true} gives the rest.';
+
+/** The next answer of `last`: as many of the problems left as fit, the places of one in part if
+    need be, which stays the first one left. Any other problem is short enough for an answer.
+    `first`: what the note starts with. */
+function nextAnswer(last: Last, first = ""): Answer {
+  const answer: Answer = { ...last.head, note: first + last.head.note, problems: [], muted: [] };
+  let room = MAX_ANSWER.concise - size({ ...answer, problems_left: 100_000 }) - size(MORE);
+  const give = (found: Found, keys: readonly string[]) => {
+    room -= size(found);
+    (found.reason === undefined ? answer.problems : answer.muted).push(found);
+    for (const key of keys) last.told.add(key);
+  };
+  for (let entry = last.left[0]; entry; entry = last.left[0]) {
+    const { found, keys, places } = entry;
+    const whole = places ? { ...found, places } : found;
+    if (size(whole) <= room) {
+      give(whole, keys);
+      last.left.shift();
+      continue;
+    }
+    if (places) {
+      let n = 0;
+      let rest = room - size({ ...found, places: [], places_left: 100_000 });
+      for (const p of places) {
+        rest -= size(p);
+        if (rest < 0) break;
+        n++;
+      }
+      if (n > 0) {
+        const part = { places: places.slice(0, n), places_left: places.length - n };
+        give({ ...found, ...part }, keys.slice(0, n));
+        last.left[0] = { found, keys: keys.slice(n), places: places.slice(n) };
+      }
+    }
+    answer.problems_left = last.left.length;
+    answer.note += MORE;
+    break;
+  }
+  return answer;
+}
 
 const ORDER = ["error", "warning", "suggestion"] as const;
 
-function answerOf(
+/** What a check found, all of it still to be given (`nextAnswer`). */
+function resultOf(
+  json: unknown,
   project: Project | null,
   { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
   range: Range | null,
@@ -361,25 +433,25 @@ function answerOf(
   asked: boolean,
   /** What earlier checks told of this project, and whether to give that again. */
   { told, all: everything }: { told: ReadonlySet<string>; all: boolean },
-): { answer: z.output<typeof output>; told: ReadonlySet<string> } {
+): Last {
   const clip = clipOf(project);
   const failed = drawn?.failed ?? [];
   // an error is always given again: an agent that tried to correct it must see that it didn't
   const given = (p: Problem) =>
-    !everything && p.severity !== "error" && keysOf(p).every((key) => told.has(key));
+    !everything && p.severity !== "error" && keysOf(p, json).every((key) => told.has(key));
   const before = problems.filter(given);
-  const keys = new Map<Found, string[]>();
-  const all: Found[] = [
-    ...failed,
-    ...[unfinished, drawn?.unfinished].filter((p) => p !== undefined),
+  const all: Entry[] = [
+    ...[...failed, unfinished, drawn?.unfinished]
+      .filter((p) => p !== undefined)
+      .map((found) => ({ found, keys: [] })),
     ...problems
       .filter((p) => !given(p))
-      .map((p) => {
-        const found = foundOf(p, clip, everything);
-        keys.set(found, keysOf(p));
-        return found;
-      })
-      .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),
+      .map((p) => ({
+        found: foundOf(p, clip),
+        keys: keysOf(p, json),
+        ...(everything && p.places ? { places: p.places } : {}),
+      }))
+      .sort((a, b) => ORDER.indexOf(a.found.severity) - ORDER.indexOf(b.found.severity)),
   ];
 
   const frames = range && drawn ? drawn.next - range.first : 0;
@@ -415,7 +487,7 @@ function answerOf(
   ].join(" ");
   const slow =
     drawn && project && slowDrawing(drawn.costs, left !== undefined, project.settings.fps, clip);
-  const answer: z.output<typeof output> = {
+  const head: Answer = {
     ok: !hasErrors(problems) && failed.length === 0 && !unfinished && !drawn?.unfinished,
     // left out where nothing was to be drawn: true would read as "every frame is fine"
     ...(asked || unfinished ? { complete: drawn !== null && left === undefined } : {}),
@@ -428,22 +500,14 @@ function answerOf(
     ...(before.length > 0 ? { already_given: before.length } : {}),
     muted: [],
   };
-  // only what is still there, as one that comes back is new. But a project that can't be drawn
-  // doesn't give all of its suggestions, so then nothing is forgotten
-  const now = new Set(blocked ? told : before.flatMap(keysOf));
-  // what isn't muted first: that is what the agent can act on
-  const order = [...all.filter((p) => p.reason === undefined), ...all.filter((p) => p.reason)];
-  let room = MAX_ANSWER.concise - JSON.stringify({ ...answer, problems_left: 100_000 }).length;
-  for (const [n, p] of order.entries()) {
-    room -= JSON.stringify(p).length + 1;
-    if (room < 0) {
-      answer.problems_left = order.length - n;
-      break;
-    }
-    (p.reason === undefined ? answer.problems : answer.muted).push(p);
-    for (const key of keys.get(p) ?? []) now.add(key);
-  }
-  return { answer, told: now };
+  return {
+    // only what is still there, as one that comes back is new. But a project that can't be drawn
+    // doesn't give all of its suggestions, so then nothing is forgotten
+    told: new Set(blocked ? told : before.flatMap((p) => keysOf(p, json))),
+    head,
+    // what isn't muted first: that is what the agent can act on
+    left: [...all.filter((e) => !e.found.reason), ...all.filter((e) => e.found.reason)],
+  };
 }
 
 export const check = defineTool({
@@ -464,7 +528,7 @@ export const check = defineTool({
     "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
     "- `slow_drawing` is there only when more than 1 frame in 20 took longer to draw than it has at the project's frame rate, or so slow that the call's time ran out; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for a range under 30 frames or on a busy computer.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
-    "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
+    '- `problems_left` says how many didn\'t fit, one given in part included (`places_left`). Errors come first: correct those and check again, or get the rest with {"more":true} until there is no `problems_left`.',
     "- A suggestion is one entry per file or clip: how many places, and the first few. It is advice: leave what is meant to be as it is.",
     '- A warning or suggestion is given once. Later checks only count it in `already_given` while it is still there; errors are given every time. {"all":true} gives everything, with every place of each suggestion (`places`).',
     "",
@@ -478,6 +542,9 @@ export const check = defineTool({
   async run(given, context) {
     const dir = await context.project(given.project);
     if (typeof dir !== "string") return dir;
+    const last = lastOf.get(dir);
+    if (given.more && last && last.left.length > 0)
+      return nextAnswer(last, "The rest of the last check: the project wasn't looked at again. ");
     const over = new AbortController();
     const timer = setTimeout(() => over.abort(), MAX_CALL_MS);
     const limit = {
@@ -492,12 +559,15 @@ export const check = defineTool({
       const { project } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
       const drawn = range && (await draw(loaded, range, context, limit, clipOf(project)));
       const asked = given.from_frame !== undefined || given.to_frame !== undefined;
-      const { answer, told } = answerOf(project, looked, range, drawn, asked, {
-        told: toldOf.get(dir) ?? new Set(),
+      const result = resultOf(loaded.json, project, looked, range, drawn, asked, {
+        told: last?.told ?? new Set(),
         all: given.all === true,
       });
-      toldOf.set(dir, told);
-      return answer;
+      lastOf.set(dir, result);
+      return nextAnswer(
+        result,
+        given.more ? "Nothing was left of the last check, so this is a new one. " : "",
+      );
     } finally {
       clearTimeout(timer);
     }

@@ -42,12 +42,49 @@ describe("drawLiterals: the numbers someone would change", () => {
     ).toEqual(["number 15", "number 7"]);
   });
 
+  it("under a name for the clock in seconds, taken out of time, or kept from going below 0", () => {
+    expect(
+      literals(`    const t = time.frame / time.fps;
+    const y = Math.sin(t * 6);
+    const { frame: n, fps } = time;
+    const a = n / 18;
+    const s = n / fps, b = s * 7;
+    const since = Math.max(0, time.frame - 5);
+    const c = since / 14;
+    const d = Math.max(0, time.frame - 5) / 16;`),
+    ).toEqual(["number 6", "number 18", "number 7", "number 14", "number 16"]);
+  });
+
+  it("not under a name for how far something is, or for another value beside the clock", () => {
+    expect(
+      literals(`    const part = Math.max(0, time.frame - 5) / props.length;
+    const x = part * 40;
+    const seen = wave(time.frame), other = on ? frame : m;
+    const y = seen * 30 + m * 50;
+    const age = time.frame - i * 4;
+    const kick = age < 0 ? 0 : wave(age), late = age - 5 > 0;
+    const z = kick * 16 + late * 17;`),
+    ).toEqual([]);
+  });
+
   it("a count: a loop or a list that repeats 10 times or more", () => {
     expect(
       literals(`    for (let i = 0; i < 85; i++) star(i);
     const dots = Array.from({ length: 24 }, (_, i) => i);
     for (let leg = 0; leg < 4; leg++) line(leg);`),
     ).toEqual(["number 85", "number 24"]);
+  });
+
+  it("not where a loop that goes in steps ends: that is a place", () => {
+    expect(literals("    for (let x = 0; x < 1920; x += 40) line(x);")).toEqual([]);
+  });
+
+  it("a size that is one of two", () => {
+    expect(
+      literals(`    const size = props.items.length > 3 ? 120 : 80;
+    const gap = big ? 30 : 20;
+    const speed = { slow: 3 };`),
+    ).toEqual(["number 120", "number 80"]);
   });
 
   it("a size, a duration, a speed or a count by its name", () => {

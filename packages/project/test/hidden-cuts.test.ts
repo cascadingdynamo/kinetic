@@ -46,14 +46,25 @@ const found = (transform: Record<string, Keys>, clip: Record<string, unknown> = 
     BUILTIN_MODIFIERS,
   ).problems;
 
-/** A value that jumps at each of `frames`: between two keys a frame apart. */
-const cutAt = (...frames: number[]): Keys =>
-  frames.flatMap(
+/** A value that moves slowly in each shot and jumps at each of `frames`: between two keys a frame
+    apart. */
+const cutAt = (...frames: number[]): Keys => [
+  [0, 0],
+  ...frames.flatMap(
     (f, i): Keys => [
-      [f - 1, i % 2 ? 100 : 0],
+      [f - 1, i % 2 ? 110 : 10],
       [f, i % 2 ? 0 : 100],
     ],
-  );
+  ),
+];
+/** Values that jump to and fro for 12 frames, and then are at `rest` again. */
+const glitch = (from: number, rest = 0): Keys => [
+  [from - 1, rest],
+  ...[14, -14, 9, -11, 14, -14].map((v, i): Keys[number] => [from + i * 2, rest + v * 5, "hold"]),
+  [from + 12, rest],
+];
+const beat = (every: number, easing: string): Keys =>
+  Array.from({ length: 6 }, (_, i) => [i * every, i % 2 ? 110 : 100, easing]);
 const three = (keys: () => Keys) => ({ x: keys(), y: keys(), rotation: keys() });
 
 describe("hidden cuts", () => {
@@ -74,7 +85,8 @@ describe("hidden cuts", () => {
   it("are found after hold keys too, and named by the project's frames", () => {
     const held = (): Keys => [
       [0, 0, "hold"],
-      [200, 100, "hold"],
+      [200, 100],
+      [390, 90, "hold"],
       [400, 0],
     ];
     const [p] = found(three(held), { from: 100, offset: 50 });
@@ -103,6 +115,38 @@ describe("hidden cuts", () => {
         [200, 5, "hold"],
         [400, 5],
       ]),
+      {},
+    ],
+    ["glitch bursts", three(() => [[0, 0, "hold"], ...glitch(100), ...glitch(400)]), {}],
+    [
+      "glitch bursts in a movement that goes on",
+      three(() => [[0, 0], ...glitch(100, 50), ...glitch(400, 80), [600, 100]]),
+      {},
+    ],
+    [
+      "short flashes",
+      three(() => [
+        [0, 0, "hold"],
+        [150, 1, "hold"],
+        [153, 0, "hold"],
+        [450, 1, "hold"],
+        [453, 0, "hold"],
+      ]),
+      {},
+    ],
+    ["jumps on the beat, every 2 seconds", three(() => beat(60, "hold")), {}],
+    ["jumps on a slow beat", three(() => beat(120, "hold")), {}],
+    [
+      "a pulse that jumps and eases back",
+      three(() =>
+        [120, 300, 480].flatMap(
+          (f): Keys => [
+            [f - 1, 1],
+            [f, 1.2, "easeOutCubic"],
+            [f + 60, 1],
+          ],
+        ),
+      ),
       {},
     ],
   ] as [string, Record<string, Keys>, object][])("not %s", (_, transform, clip) => {
