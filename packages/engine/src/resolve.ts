@@ -62,8 +62,8 @@ export interface ResolvableProject {
  * The audio clips an audio mix plays: those on audio tracks that are not muted, minus disabled
  * clips. (Locked tracks still play: a lock is an editing rule.)
  *
- * Kinetic has no audio export yet, so nothing calls this today. It is the required entry point
- * for that mix (and any audio preview): build the mix from this list, never from
+ * Kinetic has no audio export yet: export-sound.ts counts what one leaves out. It is the required
+ * entry point for that mix (and any audio preview): build the mix from this list, never from
  * `project.tracks` directly, so muted tracks and disabled clips stay silent.
  */
 export function audibleAudioClips(project: {

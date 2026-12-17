@@ -86,6 +86,18 @@ it("passes on how far it is to a client that asked", async () => {
   expect((await call({ out_file: "b.mp4" })).data).toBeDefined();
 });
 
+it("warns of the sound it leaves out, and only then", async () => {
+  // the example has one sound
+  expect((await call({ out_file: "a.mp4" })).data).toMatchObject({
+    file: "a.mp4",
+    warnings: [expect.stringContaining("1 audio clip is left out")],
+  });
+  const doc = exampleProject();
+  const tracks = (doc.tracks as { kind: string }[]).filter((t) => t.kind !== "audio");
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, tracks }));
+  expect((await call({ out_file: "b.mp4" })).data).toMatchObject({ warnings: [] });
+});
+
 it("names the clips that weren't drawn, within the budget", async () => {
   const errors = (n: number) =>
     Array.from({ length: n }, (_, i) => ({

@@ -61,7 +61,10 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     dir: string,
     outFile: string,
     o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
-  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
+  ): Promise<
+    | Refusal
+    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+  >;
 }
 
 /** One chain of reads, as it was at `seq`. */

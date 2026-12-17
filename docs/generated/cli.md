@@ -149,7 +149,9 @@ kinetic export <dir> --out <file.mp4> [--as <name>] [--json]
 
 Export the whole project as an MP4 (H.264).
 
-Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video's length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.
+Exports have no sound yet. An export of a project whose audio clips should sound says how many it left out, as a `warning:` line (JSON: `warnings`, a list of texts). The video is still made, and a warning alone exits 0, as with validate.
+
+Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","warnings","out","seconds","renderSeconds"}` (`seconds` is the video's length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.
 
 The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1, and an `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.
 

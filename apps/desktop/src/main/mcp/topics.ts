@@ -8,6 +8,7 @@ import {
   BUILTIN_MODIFIERS,
   DRAW_TIME_FIELDS,
   EASING_NAMES,
+  NO_SOUND_YET,
   type PropDef,
 } from "@kinetic/engine";
 import {
@@ -103,6 +104,7 @@ export const OPERATION_RULES: readonly string[] = [
   "- Give a new clip, track, asset or modifier an id that nothing else in the project has. Every one is refused an id that is taken, except that a new clip isn't refused the id of a modifier or a key: don't give it one. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.",
   "- A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.",
   `- An easing is a name (${EASING_NAMES.map((n) => `\`${n}\``).join(", ")}) or { "cubicBezier": [x1, y1, x2, y2] }.`,
+  `- ${NO_SOUND_YET}: audio clips are kept in the project, but a video is made without them.`,
   '- Asset paths are relative to the project folder, with "/" between folders.',
   "- The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.",
   "- A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.",

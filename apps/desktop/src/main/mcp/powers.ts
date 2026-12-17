@@ -6,7 +6,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, relative } from "node:path";
-import { projectLength } from "@kinetic/engine";
+import { exportWarnings, projectLength } from "@kinetic/engine";
 import { createOperationContext, isRefusal, type Refusal, touchedValues } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
@@ -234,7 +234,11 @@ export function powersOf(
         await noteMade(made, file);
         const { json } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
-        return { seconds: projectLength(json) / fps, ...r };
+        return {
+          seconds: projectLength(json) / fps,
+          warnings: exportWarnings(json as never),
+          ...r,
+        };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
           // a file was made there after the last look: refused as any other
