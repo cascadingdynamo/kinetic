@@ -1,0 +1,130 @@
+/**
+ * The render host's page checking a range (`check` jobs): one worker for all of it, stopped by the
+ * watchdog, the last frame or the time. With a stand-in for the worker; what a real one sends:
+ * integration/render-host.test.ts.
+ */
+import type { ClipError } from "@kinetic/engine";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { FromWorker, HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
+
+class FakeWorker {
+  onmessage: ((e: { data: FromWorker }) => void) | undefined;
+  readonly got: ToWorker[] = [];
+  readonly terminate = vi.fn();
+  constructor() {
+    workers.push(this);
+  }
+  postMessage(m: ToWorker) {
+    this.got.push(m);
+    if (m.type === "load") this.say({ type: "loaded", problems: [], components: {} });
+  }
+  say(data: FromWorker) {
+    this.onmessage?.({ data });
+  }
+  /** What a worker sends for one frame. */
+  checked(frame: number, clipErrors: ClipError[] = []) {
+    this.say({ type: "drew", frame });
+    this.say({ type: "checked", frame, clipErrors });
+  }
+}
+let workers: FakeWorker[] = [];
+let replies: HostReply[] = [];
+let give: (job: HostJob) => void = () => {};
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: 1000 });
+  vi.resetModules();
+  workers = [];
+  replies = [];
+  vi.stubGlobal("Worker", FakeWorker);
+  vi.stubGlobal("window", {
+    addEventListener: () => {},
+    hostApi: {
+      onJob: (f: typeof give) => {
+        give = f;
+      },
+      reply: (m: HostReply) => void (m.type !== "heartbeat" && replies.push(m)),
+      diagnostics: () => {},
+    },
+  });
+  await import("../../src/host/host.js");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const start = (o: { first: number; last: number; until?: number; skip?: string[] }) => {
+  const load = { project: {}, componentCode: "", assets: [] };
+  const limits = { frameTimeoutMs: 3000, stallTimeoutMs: 30_000, loadTimeoutMs: 10_000 };
+  give({ type: "check", jobId: 7, load, until: 1e9, skip: [], ...limits, ...o });
+};
+const checked = () => replies.filter((r) => r.type === "checked");
+const worker = (n = 0) => workers[n] as FakeWorker;
+const error = (clipId: string, frame: number, kind: ClipError["kind"] = "draw-threw") => ({
+  clipId,
+  component: "C",
+  frame,
+  kind,
+  message: `${clipId} at ${frame}`,
+});
+
+it("draws the whole range in one worker, and tells each frame's errors", () => {
+  start({ first: 4, last: 6, skip: ["old"] });
+  expect(worker().got[1]).toEqual({
+    type: "check",
+    first: 4,
+    last: 6,
+    skip: ["old"],
+    frameTimeoutMs: 3000,
+  });
+  worker().checked(4);
+  worker().checked(5, [error("a", 5)]);
+  expect(worker().terminate).not.toHaveBeenCalled();
+  worker().checked(6, [error("a", 6)]);
+  expect(checked()).toEqual([
+    { type: "checked", jobId: 7, frame: 4, clipErrors: [], ended: false },
+    { type: "checked", jobId: 7, frame: 5, clipErrors: [error("a", 5)], ended: false },
+    { type: "checked", jobId: 7, frame: 6, clipErrors: [error("a", 6)], ended: true },
+  ]);
+  expect(workers).toHaveLength(1);
+  expect(worker().terminate).toHaveBeenCalledOnce();
+});
+
+it("goes on at the frame that froze, not from the start, with that clip left out", () => {
+  start({ first: 0, last: 3 });
+  worker().checked(0, [error("b", 0)]);
+  worker().say({ type: "drawing", clipId: "a", component: "C", frame: 1 });
+  vi.advanceTimersByTime(3000);
+  expect(worker().terminate).toHaveBeenCalledOnce();
+  expect(replies).toContainEqual({ type: "skipped", jobId: 7, clipId: "a" });
+  expect(worker(1).got[1]).toMatchObject({ type: "check", first: 1, last: 3, skip: ["a"] });
+
+  // the frame that froze says so once; each later one says that the clip stays disabled
+  worker(1).checked(1, [error("a", 1, "timed-out"), error("b", 1)]);
+  worker(1).checked(2, [error("a", 2, "timed-out")]);
+  expect(checked().map((r) => r.clipErrors)).toEqual([
+    [error("b", 0)],
+    [
+      { ...error("a", 1, "timed-out"), message: "draw() took longer than 3000 ms and was stopped" },
+      error("b", 1),
+    ],
+    [error("a", 2, "timed-out")],
+  ]);
+});
+
+it("starts no new frame once the time is over, but always finishes one", () => {
+  start({ first: 0, last: 9, until: 900 });
+  worker().checked(0);
+  expect(checked()).toMatchObject([{ frame: 0, ended: true }]);
+  expect(worker().terminate).toHaveBeenCalledOnce();
+});
+
+it("stops when it is cancelled", () => {
+  start({ first: 0, last: 9 });
+  worker().checked(0);
+  give({ type: "cancel", jobId: 7 });
+  expect(worker().terminate).toHaveBeenCalledOnce();
+  worker().checked(1);
+  expect(checked()).toHaveLength(1);
+});

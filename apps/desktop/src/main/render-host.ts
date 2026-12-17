@@ -120,7 +120,7 @@ export interface JobOptions {
   loadTimeoutMs?: number;
 }
 
-type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" | "strip" }>;
+type Result = Extract<HostReply, { type: "frame" | "checked" | "done" | "inspected" | "strip" }>;
 
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -131,12 +131,14 @@ interface Pending {
   /** Key prefix and hash for remembering watchdog skips. */
   project: string;
   hash: string;
-  /** Clips the watchdog stopped in this job. */
+  /** Clips the watchdog stopped in this job; in a `check`, on the frame it is at. */
   stopped: string[];
   resolve(r: Result): void;
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
+  onChecked?: OnChecked;
 }
+type OnChecked = (frame: number, clipErrors: ClipError[]) => void;
 
 /** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
     reason (#15), never left out. */
@@ -404,6 +406,14 @@ export class RenderHost {
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
         return;
+      case "checked":
+        this.heartbeat.warm();
+        p.stopped.length = 0; // they are in its clip errors
+        p.onChecked?.(msg.frame, msg.clipErrors);
+        if (!msg.ended) return;
+        this.finish(msg.jobId);
+        p.resolve(msg);
+        return;
       case "skipped":
         if (typeof msg.clipId === "string") {
           this.skips.set(`${p.project}\0${msg.clipId}`, p.hash);
@@ -460,7 +470,10 @@ export class RenderHost {
     load: LoadPayload,
     job: (jobId: number, limits: JobLimits) => HostJob,
     signal?: AbortSignal,
-    o: JobOptions & { onProgress?: ((done: number, total: number) => void) | undefined } = {},
+    o: JobOptions & {
+      onProgress?: ((done: number, total: number) => void) | undefined;
+      onChecked?: OnChecked;
+    } = {},
   ): Promise<{ result: Promise<Result>; problems: Problem[] }> {
     if (this.closed) throw new Error("render host is closed");
     // A crash while waiting replaces `ready` with the new window's promise: wait for the current one.
@@ -503,6 +516,7 @@ export class RenderHost {
         resolve: res,
         reject: rej,
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
+        ...(o.onChecked ? { onChecked: o.onChecked } : {}),
       });
     });
     const limits: JobLimits = {
@@ -582,6 +596,29 @@ export class RenderHost {
       clipErrors: r.clipErrors,
       bounds: r.bounds,
     };
+  }
+
+  /**
+   * Draws the frames `first` to `last` in one job and makes no picture: `onChecked` gets each one's
+   * clip errors as it is done. From `until` on (as `Date.now()`) no new frame is started, but one is
+   * always drawn. Stopped by `signal`, it rejects as `renderFrame` does, about the frame it was at.
+   */
+  async checkFrames(
+    p: LoadedProject,
+    range: { first: number; last: number; until: number },
+    onChecked: OnChecked,
+    signal?: AbortSignal,
+    o?: JobOptions,
+  ): Promise<void> {
+    const load = await this.payload(p);
+    const { result } = await this.run(
+      p,
+      load,
+      (jobId, limits) => ({ type: "check", jobId, load, ...range, ...limits }),
+      signal,
+      { ...o, onChecked },
+    );
+    await result;
   }
 
   /** Puts frames that are drawn already into one labelled picture (frame-strip.ts). */

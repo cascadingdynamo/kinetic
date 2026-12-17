@@ -73,6 +73,7 @@ Adding to one of these must not need edits elsewhere.
 | New visual element or effect | **Component registry** (built-ins + the project's own components folder) |
 | New effect applied to any clip (shadow, blur, glow...) | **Modifier registry** (`packages/engine/src/modifiers/`, ADR 0010) |
 | New kind of edit | **Operation registry**: operation = schema + validate + apply + invert |
+| New tool for AI agents (MCP) | **Tool registry** (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017): `defineTool` in a file of its own, added to `BUILT_IN`; guide `docs/guide/ax.md` |
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (ADR 0015, `docs/decisions/0015-clip-sources.md`; component clips are the only one today) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |

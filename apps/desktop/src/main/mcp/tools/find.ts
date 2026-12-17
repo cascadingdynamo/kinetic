@@ -42,6 +42,7 @@ import {
 import { type Page, pagesOf } from "../pages.js";
 import { readerOf, type Told } from "../shown.js";
 import { defineTool, type ToolContext } from "../tool.js";
+import { WRITE_COMPONENT } from "../topics.js";
 import { NOT_IN_VALUES, valueItems, valuesAt } from "../values.js";
 
 const input = z.strictObject({
@@ -330,6 +331,8 @@ function narrowed(
   const one = resolveItem(found, item, "item", ["kind", ...CLIP_FILTERS]);
   if (!isRefusal(one)) return [one];
   const there = matching(all, item);
+  if (one.code === "item.notFound" && there.length === 0 && kinds.includes("component"))
+    return { ...one, fix: `${one.fix} ${WRITE_COMPONENT}` };
   if (one.code !== "item.notFound" || there.length === 0) return one;
   const used = (["kind", "query", ...OF_CLIPS] as const).filter((k) => given[k] !== undefined);
   // those that leave it out by themselves
@@ -561,7 +564,10 @@ function answersOf(
       ? []
       : given.changed_by_others
         ? ["Nothing here was changed by others that you haven't seen."]
-        : ["Nothing matches. find without arguments lists everything."]),
+        : [
+            "Nothing matches. find without arguments lists everything.",
+            ...(given.kind === "component" ? [WRITE_COMPONENT] : []),
+          ]),
   ];
   const head = {
     project: {

@@ -1,3 +1,5 @@
+import type { UnitWord } from "./units.js";
+
 export type TransformKey = "x" | "y" | "scale" | "rotation" | "opacity" | "anchorX" | "anchorY";
 
 export const TRANSFORM_KEYS: readonly TransformKey[] = [
@@ -19,6 +21,25 @@ export interface Transform {
   anchorX: number;
   anchorY: number;
 }
+
+/** What each value is, for `learn` and the docs (the type makes a missing one a compile error). */
+export const TRANSFORM_FIELDS: {
+  readonly [K in TransformKey]: { unit: UnitWord; does: string };
+} = {
+  x: { unit: "pixels", does: "How far it is moved to the right; below 0 to the left." },
+  y: { unit: "pixels", does: "How far it is moved down; below 0 up." },
+  scale: {
+    unit: "multiplier",
+    does: "Its size, the same in width and height: 2 is twice as big, 0 shows nothing.",
+  },
+  rotation: { unit: "degrees", does: "How far it is turned clockwise; below 0 the other way." },
+  opacity: { unit: "fraction 0–1", does: "How solid it is: 0 can't be seen." },
+  anchorX: {
+    unit: "pixels",
+    does: "The point it is scaled and rotated around, from the left edge of the frame. The default is the middle.",
+  },
+  anchorY: { unit: "pixels", does: "The same point, from the top edge of the frame." },
+};
 
 /** Identity transform; the anchor is the frame center. */
 export function defaultTransform(width: number, height: number): Transform {

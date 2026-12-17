@@ -31,6 +31,7 @@ const COMPONENTS = {
 const renderer = vi.fn(async () => ({
   inspect: async () => ({ problems: [] as Problem[], components: COMPONENTS }),
   renderFrame: () => Promise.reject(new Error("find draws nothing")),
+  checkFrames: () => Promise.reject(new Error("find draws nothing")),
   strip: () => Promise.reject(new Error("find draws nothing")),
   componentTable: () => null,
 }));
@@ -427,6 +428,13 @@ describe("narrowing", () => {
     const { answer } = await page({ query: "nothing like it" });
     expect(answer.items).toEqual([]);
     expect(answer.note).toContain("Nothing matches");
+  });
+
+  it("sends to the guide for a component that isn't there", async () => {
+    const guide = expect.stringContaining("guide:components");
+    expect(await refused({ item: "Ring", kind: "component" })).toMatchObject({ fix: guide });
+    expect((await page({ query: "Ring", kind: "component" })).answer.note).toEqual(guide);
+    expect(await refused({ item: "Ring", kind: "clip" })).not.toMatchObject({ fix: guide });
   });
 
   it("starts the render window only for what needs the components", async () => {
