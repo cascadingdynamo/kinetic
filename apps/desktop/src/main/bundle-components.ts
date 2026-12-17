@@ -1,11 +1,13 @@
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { builtinModules } from "node:module";
-import { join, relative, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { componentHints, type Problem } from "@kinetic/project";
 import type { Message, Plugin } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
+import { isInside } from "./library.js";
+import { readlinkOnce, wayOut } from "./way-out.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
 
@@ -26,12 +28,67 @@ const VIRTUAL_SOURCE =
     be named (`host/host.ts`). */
 const LOADING = "kinetic:loading/";
 
-function inside(root: string, file: string): boolean {
-  const rel = relative(root, file);
-  return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
+/** The endings esbuild adds to an import, in its order, and those it takes for a script's own. */
+const ENDINGS = [".tsx", ".ts", ".jsx", ".js", ".css", ".json"];
+const INSTEAD: Record<string, string[]> = {
+  ".js": [".ts", ".tsx"],
+  ".jsx": [".ts", ".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+};
+
+/** The files esbuild looks for when `spec` means `target`, in its order. */
+function candidates(target: string, spec: string): string[] {
+  const inFolder = ENDINGS.map((e) => join(target, `index${e}`));
+  if (/(^|[\\/])\.{0,2}$/.test(spec)) return inFolder;
+  const ending = extname(target);
+  const instead = (INSTEAD[ending] ?? []).map((e) => target.slice(0, -ending.length) + e);
+  return [target, ...ENDINGS.map((e) => target + e), ...instead, ...inFolder];
 }
 
-function componentsPlugin(projectDir: string, dependencies: string): Plugin {
+/**
+ * Whether an import leads outside, asked before esbuild looks for it: esbuild follows every link.
+ * `also` is the project's folder as it was given.
+ * shortcut: what a package.json ("main") or a tsconfig.json ("extends", "paths") names is esbuild's
+ * to follow, and is refused only afterwards; knowing it first would take a resolver of our own.
+ */
+function outsideCheck(projectDir: string, dependencyRoot: string, also: string) {
+  const readlink = readlinkOnce();
+  const there = (p: string) => stat(p).catch(() => null);
+  const leads = async (root: string, files: string[]) => {
+    for (const file of files) {
+      const out = await wayOut(root, file, root === projectDir ? { readlink, also } : { readlink });
+      // links that never end lead nowhere: no file for esbuild either
+      if (out === file && isInside(root, file)) continue;
+      if (out !== null) return true;
+      if ((await there(file))?.isFile()) return false;
+    }
+    return false;
+  };
+  return {
+    file: (spec: string, from: string, root: string) => {
+      const target = resolve(from, spec);
+      return leads(root, candidates(target, target === root ? "." : spec));
+    },
+    package: async (spec: string, from: string) => {
+      const name = spec
+        .split("/")
+        .slice(0, spec.startsWith("@") ? 2 : 1)
+        .join("/");
+      // from the importing file's folder up, as esbuild goes, to the first that has the package
+      for (let at = from; at === dependencyRoot || isInside(dependencyRoot, at); at = dirname(at)) {
+        const folder = join(at, "node_modules");
+        if (await leads(dependencyRoot, candidates(join(folder, spec), spec))) return true;
+        if (at === dependencyRoot || (await there(join(folder, name)))) return false;
+      }
+      return false;
+    },
+  };
+}
+
+function componentsPlugin(projectDir: string, dependencyRoot: string, also: string): Plugin {
+  const dependencies = join(dependencyRoot, "node_modules");
+  const outside = outsideCheck(projectDir, dependencyRoot, also);
   return {
     name: "kinetic-components",
     setup(b) {
@@ -43,8 +100,17 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         if (spec.startsWith(LOADING)) return { path: spec, namespace: VIRTUAL_NS };
         if (isBlocked(spec))
           return { errors: [{ text: `'${spec}' is not available to components` }] };
-        const bare =
-          !spec.startsWith(".") && !spec.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(spec);
+        const bare = !spec.startsWith(".") && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
+        const refusal = bare
+          ? `Could not resolve "${spec}" from the project folder`
+          : `'${spec}' is outside the project folder`;
+        const byPackage = isInside(dependencies, args.importer);
+        if (
+          await (bare
+            ? outside.package(spec, args.resolveDir)
+            : outside.file(spec, args.resolveDir, byPackage ? dependencyRoot : projectDir))
+        )
+          return { errors: [{ text: refusal }] };
         const r = await b.resolve(spec, {
           kind: args.kind,
           importer: args.importer,
@@ -53,18 +119,11 @@ function componentsPlugin(projectDir: string, dependencies: string): Plugin {
         });
         if (r.errors.length > 0) return { errors: r.errors, warnings: r.warnings };
         const real = await realpath(r.path).catch(() => r.path);
-        if (bare) {
-          // Bare imports resolve only from the project's own node_modules, never the app's.
-          if (!inside(dependencies, real)) {
-            return { errors: [{ text: `Could not resolve "${spec}" from the project folder` }] };
-          }
-        } else if (
-          !inside(projectDir, real) &&
-          !(inside(dependencies, args.importer) && inside(dependencies, real))
-        ) {
-          return { errors: [{ text: `'${spec}' is outside the project folder` }] };
-        }
-        return { path: r.path };
+        // Bare imports resolve only from the project's own node_modules, never the app's.
+        const own = bare
+          ? isInside(dependencies, real)
+          : isInside(projectDir, real) || (byPackage && isInside(dependencies, real));
+        return own ? { path: r.path } : { errors: [{ text: refusal }] };
       });
       b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
         if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };
@@ -110,9 +169,19 @@ export async function bundleComponents(
   dependencyRoot?: string,
 ): Promise<{ code: string | null; problems: Problem[] }> {
   const dir = await realpath(projectDir);
+  const also = resolve(projectDir);
+  const components = join(dir, "components");
+  const out = await wayOut(dir, components, { also });
+  if (out !== null && out !== components) {
+    const message = "The components folder is a link that leads outside the project folder";
+    return {
+      code: null,
+      problems: [{ severity: "error", code: "component-build", message, path: [] }],
+    };
+  }
   let files: string[];
   try {
-    const entries = await readdir(join(dir, "components"), { withFileTypes: true });
+    const entries = await readdir(components, { withFileTypes: true });
     files = entries
       .filter((e) => e.isFile() && isComponentEntry(`components/${e.name}`))
       .map((e) => e.name)
@@ -143,12 +212,7 @@ export async function bundleComponents(
       sourcemap: "inline",
       write: false,
       logLevel: "silent",
-      plugins: [
-        componentsPlugin(
-          dir,
-          join(dependencyRoot ? await realpath(dependencyRoot) : dir, "node_modules"),
-        ),
-      ],
+      plugins: [componentsPlugin(dir, dependencyRoot ? await realpath(dependencyRoot) : dir, also)],
     });
     const out = result.outputFiles?.[0]?.text;
     return { code: out ?? null, problems: await hints(dir, files) };

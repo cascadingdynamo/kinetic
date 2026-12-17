@@ -3,7 +3,7 @@
  * followed. Every path an agent gives goes through `resolveProject` or `confine`. Also the name a
  * client gets in History, and the block that sets a client up (`kinetic mcp --config`).
  */
-import { lstat, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
@@ -98,43 +98,6 @@ export async function isOutside(dir: string, file: string): Promise<boolean> {
   const root = await leadsTo(dir, REAL);
   const inside = root === undefined ? "" : await confine(root, file, "");
   return typeof inside !== "string" && inside.code === "path.outside";
-}
-
-/**
- * Where `given` (from `root`, or in full) leaves the project folder `root`, a folder from
- * `resolveProject`; null when it stays inside. Nothing outside is looked at, so this comes before
- * the user's yes: only a link's own text is read, and the rest of the path is added to it.
- * shortcut: a full path by another name of the folder (through a link above it) counts as
- * outside; the folders as the command gave them would be needed here to know them.
- */
-export async function wayOut(
-  root: string,
-  given: string,
-  o: { path: typeof path.posix; readlink: (p: string) => Promise<string> } = { path, readlink },
-): Promise<string | null> {
-  const { isAbsolute, join, relative, resolve, sep } = o.path;
-  const parts = (p: string) => p.split(sep === "\\" ? /[\\/]/ : sep);
-  const full = resolve(root, given);
-  if (!isInside(root, full, o.path)) return full;
-  const rest = parts(relative(root, full));
-  let at = root;
-  // as many links as Linux follows
-  for (let links = 0; rest.length > 0; ) {
-    const next = join(at, rest.shift() as string);
-    if (next !== root && !isInside(root, next, o.path)) return join(next, ...rest);
-    const to = await o.readlink(next).catch(() => null);
-    if (to === null) at = next;
-    else if (++links > 40) return full;
-    else if (!isAbsolute(to)) rest.unshift(...parts(to));
-    else {
-      // its `..` stay: the disk follows a link before them
-      const [start, ...more] = [to.slice(0, root.length), ...parts(to.slice(root.length))];
-      if (relative(root, start) !== "" || more[0] !== "") return join(to, ...rest);
-      rest.unshift(...more);
-      at = root;
-    }
-  }
-  return null;
 }
 
 export const outsideRefusal = (given: string, field: string): AccessRefusal & { fix: string } => ({

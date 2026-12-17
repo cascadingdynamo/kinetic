@@ -20,10 +20,10 @@ import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
-import { wayOut } from "../../src/main/mcp/projects.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
+import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 

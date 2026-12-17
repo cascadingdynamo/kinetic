@@ -10,8 +10,8 @@ import {
   resolveProject,
   resolveProjects,
   setupBlock,
-  wayOut,
 } from "../../src/main/mcp/projects.js";
+import { wayOut } from "../../src/main/way-out.js";
 import { AGENT_NAME } from "../../src/shared/change-by.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -257,6 +257,20 @@ describe("wayOut", () => {
     expect(await wayOut(one, join("self", "d.mp4"))).toBeNull();
     symlinkSync("round", join(one, "round"));
     expect(await wayOut(one, "round")).not.toBeNull();
+  });
+
+  it("knows the folder by the name it was opened by too", async () => {
+    const also = join(base, "alias");
+    link(one, also);
+    mkdirSync(join(one, "media"));
+    link(join(also, "media"), join(one, "by-alias"));
+    link(`${also}2`, join(one, "other"));
+    for (const path of [join("by-alias", "a.png"), join(also, "media", "a.png")]) {
+      expect(await wayOut(one, path, { also }), path).toBeNull();
+      expect(await wayOut(one, path), path).toBe(join(also, "media", "a.png"));
+    }
+    expect(await wayOut(one, join("other", "a.png"), { also })).toBe(join(`${also}2`, "a.png"));
+    expect(await wayOut(one, join(also, "..", "a.png"), { also })).toBe(join(base, "a.png"));
   });
 
   it("knows Windows' paths, and asks the disk only about the project", async () => {

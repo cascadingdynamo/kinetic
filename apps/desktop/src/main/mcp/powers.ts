@@ -21,6 +21,7 @@ import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf } from "../revision-of.js";
+import { wayOut } from "../way-out.js";
 import { quote, quotePath } from "./approval.js";
 import type { Turn } from "./edit-queue.js";
 import {
@@ -35,7 +36,7 @@ import {
   noteMade,
 } from "./export-file.js";
 import { isObj, type Obj } from "./items.js";
-import { outsideRefusal, resolveProject, wayOut } from "./projects.js";
+import { outsideRefusal, resolveProject } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers } from "./tool.js";
 
