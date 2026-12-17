@@ -1,0 +1,102 @@
+/**
+ * `export`: makes the project's video. Which file it may write is decided in export-file.ts, behind
+ * `context.can.exporting`; a file outside the project needs the user's second yes (`also`).
+ */
+import { isRefusal } from "@kinetic/project";
+import { z } from "zod";
+import { MAX_ANSWER } from "../budgets.js";
+import { cut } from "../items.js";
+import { defineTool } from "../tool.js";
+
+const input = z.strictObject({
+  project: z
+    .string()
+    .optional()
+    .describe("The project's folder. May be left out while the server has one project."),
+  out_file: z
+    .string()
+    .describe(
+      'The video to make, ending in .mp4: a path from the project\'s folder, such as "draft.mp4", or one in full. Its folder must be there.',
+    ),
+  overwrite: z
+    .boolean()
+    .optional()
+    .describe("true: replace a video this server made, unless someone changed it since."),
+});
+
+const output = z.strictObject({
+  file: z.string(),
+  seconds: z.number(),
+  problems: z.array(z.string()),
+  clip_errors: z.array(
+    z.strictObject({ clip: z.string(), at_frame: z.int(), message: z.string() }),
+  ),
+  left_out: z
+    .strictObject({ problems: z.int().optional(), clip_errors: z.int().optional() })
+    .optional(),
+});
+
+/** `all` within the budget: what doesn't fit is counted. */
+function short(all: z.output<typeof output>): z.output<typeof output> {
+  const out = { ...all };
+  for (const key of ["problems", "clip_errors"] as const)
+    for (let n = all[key].length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
+      n = Math.floor(n * 0.9);
+      Object.assign(out, { [key]: all[key].slice(0, n) });
+      out.left_out = { ...out.left_out, [key]: all[key].length - n };
+    }
+  return out;
+}
+
+export const exportTool = defineTool({
+  name: "export",
+  owner: "kinetic",
+  purpose: "Make a video file of it",
+  resource: "the project",
+  access: "exporting",
+  also: {
+    category: "outsideFiles",
+    when: async ({ project, out_file }, context) => {
+      // no path at all: refused as such (exportFile)
+      if (out_file.includes("\0")) return false;
+      const dir = await context.project(project);
+      return typeof dir === "string" && (await context.isOutside(dir, out_file));
+    },
+  },
+  description: [
+    "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
+    "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
+    "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal gives a free one.",
+    "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
+    "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",
+  ].join("\n"),
+  input,
+  output,
+  hints: { readOnly: false, destructive: true },
+  example: { out_file: "draft.mp4" },
+  evals: ["export-a-draft"],
+  async run({ project, out_file, overwrite }, context) {
+    const { exporting } = context.can;
+    if (!exporting) throw new Error("export was given no power to export");
+    const dir = await context.project(project);
+    if (isRefusal(dir)) return dir;
+    const r = await exporting(dir, out_file, {
+      ...(overwrite === undefined ? {} : { overwrite }),
+      ...(context.progress ? { onProgress: context.progress } : {}),
+    });
+    if (isRefusal(r)) return r;
+    return short({
+      file: out_file,
+      seconds: Math.round(r.seconds * 100) / 100,
+      problems: r.problems.map((p) => {
+        const muted = p.muted ? `, muted by the user: ${cut(p.muted.reason, 100)}` : "";
+        return `${p.severity}${muted}: ${cut(p.message, 300)}`;
+      }),
+      clip_errors: r.clipErrors.map((e) => ({
+        clip: e.clipId,
+        at_frame: e.frame,
+        message: cut(e.message, 300),
+      })),
+    });
+  },
+});

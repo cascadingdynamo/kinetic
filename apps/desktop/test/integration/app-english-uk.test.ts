@@ -31,7 +31,7 @@ const PANELS = ["checks", "preview", "inspector", "timeline"];
 const apps: AppHarness[] = [];
 let dir: string | undefined;
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit();
+  for (const a of apps.splice(0)) await a.quit("cleanup");
   if (dir) removeTestDir(dir);
   dir = undefined;
 });

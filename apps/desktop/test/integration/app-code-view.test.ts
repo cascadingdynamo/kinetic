@@ -17,7 +17,7 @@ beforeAll(async () => {
   app = await launchApp({ size: [1280, 800] });
 });
 afterAll(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
 });
 
 const lines = (n: number) =>

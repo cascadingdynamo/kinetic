@@ -1053,8 +1053,10 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
   it("export is refused only with --as, before anything is rendered; its name has apply's rules", async () => {
     const dir = join(fixtures, "ok");
     const out = join(tmpRoot, "access.mp4");
-    const blocked = profile("no-export", { "kinetic.agents.exporting": "blocked" });
-    const ask = profile("ask-export", { "kinetic.agents.exporting": "ask" });
+    // the video lies outside the project, which has a row of its own
+    const outside = { "kinetic.agents.outsideFiles": "allowed" };
+    const blocked = profile("no-export", { ...outside, "kinetic.agents.exporting": "blocked" });
+    const ask = profile("ask-export", { ...outside, "kinetic.agents.exporting": "ask" });
     for (const [code, userData] of [
       ["blocked", blocked],
       ["ask", ask],
@@ -1082,7 +1084,7 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
     expect(text.code).toBe(1);
     expect(text.stderr).toContain('"Agent Exports"');
     expect(text.stderr).toContain("Nothing was written.");
-    const bad = await as(profile("any", {}), "export", dir, "--out", out, "--as", " ");
+    const bad = await as(profile("any", outside), "export", dir, "--out", out, "--as", " ");
     expect(bad.code).toBe(2);
     expect(bad.stderr).toContain("--as must be");
     expect(existsSync(out)).toBe(false);
@@ -1090,7 +1092,19 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
     expect((await as(blocked, "export", dir, "--out", out)).code).toBe(0);
     expect(existsSync(out)).toBe(true);
     rmSync(out);
-    const allowed = profile("export", { "kinetic.agents.editing": "blocked" });
+    const first = await as(
+      profile("ask-outside", {}),
+      "export",
+      dir,
+      "--out",
+      out,
+      "--as",
+      "Claude",
+    );
+    expect(first.code).toBe(1);
+    expect(first.stderr).toContain('"Files Outside the Project"');
+    expect(existsSync(out)).toBe(false);
+    const allowed = profile("export", { ...outside, "kinetic.agents.editing": "blocked" });
     expect((await as(allowed, "export", dir, "--out", out, "--as", "Claude")).code).toBe(0);
     expect(existsSync(out)).toBe(true);
   }, 120_000);

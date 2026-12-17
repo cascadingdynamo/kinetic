@@ -233,6 +233,22 @@ describe("guard 2: the input", () => {
   });
 });
 
+describe("a second category", () => {
+  const also = { category: "outsideFiles", when: async () => true };
+  const EXPORTS = { ...WRITES, access: "exporting" };
+  it("comes only after a first one that has a power, and is another", () => {
+    expect(problems({ ...EXPORTS, also })).toBe("");
+    expect(problems({ ...WRITES, access: "outsideFiles" })).toContain(
+      '"outsideFiles" is not one of',
+    );
+    expect(problems({ also })).toContain("also");
+    const reads = { name: "set_setting", access: () => null };
+    expect(problems({ ...WRITES, ...reads, also })).toContain("also");
+    expect(problems({ ...EXPORTS, also: { ...also, category: "exporting" } })).toContain("also");
+    expect(problems({ ...EXPORTS, also: { ...also, category: "publishing" } })).toContain("also");
+  });
+});
+
 describe("the example", () => {
   it("must be an input the tool takes, short enough for a refusal", () => {
     expect(all({ example: { quary: "beat" } })).toContain("example is not an input it takes");

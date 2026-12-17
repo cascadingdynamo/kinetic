@@ -67,10 +67,18 @@ describe("built-ins", () => {
   it("Text without a font asset is a missing-asset error (no fallback font)", () => {
     expect(run("Text", { text: "x", font: "" }).errors[0]?.kind).toBe("missing-asset");
     expect(run("Caption", { text: "x", font: "" }).errors[0]?.kind).toBe("missing-asset");
+    // it says what isn't set, and how to set it (#495)
+    expect(run("Text", { text: "x" }).errors[0]?.message).toBe(
+      "No font is set: set one of the project's font assets, or add the font file to them first",
+    );
   });
 
   it("Image fits and requires an asset", () => {
-    expect(run("Image", { asset: "" }).errors[0]?.kind).toBe("missing-asset");
+    expect(run("Image", { asset: "" }).errors[0]).toMatchObject({
+      kind: "missing-asset",
+      message:
+        "No image is set: set one of the project's image assets, or add the image file to them first",
+    });
     const { calls, errors } = run("Image", { asset: "pic", w: 100, h: 100, fit: "contain" });
     expect(errors).toEqual([]);
     expect(calls.find((c) => c.op === "drawImage")?.args).toEqual([bitmap, 50, 25, 100, 50]);

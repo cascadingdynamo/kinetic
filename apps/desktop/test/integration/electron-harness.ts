@@ -37,8 +37,10 @@ export interface Driver {
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
-      how often the window was hidden (an app driver that counts it). */
-  quit(): Promise<QuitAnswer>;
+      how often the window was hidden (an app driver that counts it). "cleanup", for an app no
+      test looks at any more: the same quit, but it doesn't wait for a snapshot under way (about
+      14 s on the slow disk). Anything read after the quit needs the plain one. */
+  quit(how?: "cleanup"): Promise<QuitAnswer>;
 }
 
 /** What an app's quit answered: how often the window was hidden by then. */
@@ -542,7 +544,7 @@ export async function startDriver(
         return undefined;
       });
     },
-    async quit() {
+    async quit(how) {
       let written: boolean | undefined;
       let notes: string[] = [];
       let windowHides: number | undefined;
@@ -558,7 +560,7 @@ export async function startDriver(
         const t = setTimeout(() => child.kill("SIGKILL"), quitHangGuardFor(env));
         let r: Answer;
         try {
-          r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
+          r = await driver.call<Answer>({ cmd: "quit", how }).catch(() => ({}) as Answer);
           written = r.written;
           windowHides = r.windowHides;
           notes = r.notes ?? [];

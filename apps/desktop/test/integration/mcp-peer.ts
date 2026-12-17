@@ -91,6 +91,13 @@ export class Peer {
       });
   }
 
+  /** What it told of how far its calls are, in percent. */
+  progress(): number[] {
+    return this.lines().flatMap((m) =>
+      m.method === "notifications/progress" ? [Number(m.params?.progress ?? -1)] : [],
+    );
+  }
+
   send(message: object): void {
     this.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   }

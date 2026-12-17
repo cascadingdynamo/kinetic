@@ -77,7 +77,7 @@ describe("the Timeline panel's frame ceilings", () => {
         await a.waitFor(`${STORE}.playback.playing`);
         const stats = (await a.ui(measureFrames(60, CLIPS))) as Frames;
         record(stats, ".play");
-        await a.quit();
+        await a.quit("cleanup");
         return stats;
       });
       expect(tries.at(-1), JSON.stringify(tries)).toEqual([]);
@@ -103,7 +103,7 @@ describe("the Timeline panel's frame ceilings", () => {
         const stats = (await a.ui(measureFrames(60, CLIPS, pan))) as Frames;
         record(stats);
         expect(stats.clips).toBeLessThan(500);
-        await a.quit();
+        await a.quit("cleanup");
         return stats;
       });
       expect(tries.at(-1), JSON.stringify(tries)).toEqual([]);

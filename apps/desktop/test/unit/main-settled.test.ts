@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { trackMainWork, trackSnapshots, workTracker } from "../integration/main-settled.js";
+import {
+  snapshotWaits,
+  trackMainWork,
+  trackSnapshots,
+  workTracker,
+} from "../integration/main-settled.js";
 
 const later = () => {
   let resolve!: () => void;
@@ -98,5 +103,39 @@ describe("trackSnapshots", () => {
     expect(t.running()).toEqual(["snapshot", "snapshot"]);
     w.resolve();
     await t.idle(1000);
+  });
+});
+
+describe("snapshotWaits", () => {
+  it("changes no wait until it lets go; then waits begun before and after it end", async () => {
+    const copy = later();
+    class Snapshots {
+      whenIdle(): Promise<void> {
+        return copy.p as Promise<void>;
+      }
+    }
+    const letGo = snapshotWaits(Snapshots);
+    let ended = false;
+    const before = new Snapshots().whenIdle().then(() => {
+      ended = true;
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(ended).toBe(false);
+    letGo(); // the copy itself never ends here
+    await before;
+    await new Snapshots().whenIdle();
+  });
+
+  it("a wait nobody let go ends with its snapshot", async () => {
+    const copy = later();
+    class Snapshots {
+      whenIdle(): Promise<void> {
+        return copy.p as Promise<void>;
+      }
+    }
+    snapshotWaits(Snapshots);
+    const wait = new Snapshots().whenIdle();
+    copy.resolve();
+    await wait;
   });
 });

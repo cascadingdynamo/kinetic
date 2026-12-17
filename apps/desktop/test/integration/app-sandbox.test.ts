@@ -22,7 +22,7 @@ const BADGE = '[data-status="sandbox"]';
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 
@@ -57,7 +57,7 @@ describe("sandbox badge", () => {
 
   it("shows with --no-sandbox, moves nothing, and is reached by keyboard", async () => {
     const before = await layout(await start());
-    await app?.quit();
+    await app?.quit("cleanup");
     const a = await start(["--no-sandbox"]);
     expect(await a.ui("window.kinetic.app.facts.sandbox")).toBe("off");
     expect(
