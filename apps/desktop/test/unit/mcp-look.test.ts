@@ -8,6 +8,7 @@ import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box } from "../../src/main/frame-strip.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { look } from "../../src/main/mcp/tools/look.js";
@@ -80,6 +81,7 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
       if (!("before" in input)) throw new Error("look opened the record of what was seen");
       return seen.of(dir);
     },
+    settings: settingsReader({ userDataDir: "/none", settings: [] }),
     agent: "agent:test",
     signal,
     renderer: async () => host,

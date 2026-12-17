@@ -43,11 +43,13 @@ beforeEach(() => {
   host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
 const NO: Refusal = { code: "agentAccess.blocked", message: "No." };
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const powers = (o: Partial<Asked> = {}) =>
   powersOf(
     [project],
     async () => host,
     seen,
+    NO_SETTINGS,
   )("agent:test", {
     categories: [],
     allowed: async () => null,
@@ -256,7 +258,7 @@ describe("the file an export may write", () => {
     });
   });
   const server = (platform = process.platform) =>
-    powersOf([project], async () => host, seen, platform);
+    powersOf([project], async () => host, seen, NO_SETTINGS, platform);
   type Server = ReturnType<typeof server>;
   let its: Server;
   beforeEach(() => {
@@ -429,6 +431,7 @@ describe("the file an export may write", () => {
           return host;
         },
         seen,
+        NO_SETTINGS,
       );
       host.exportMp4.mockImplementationOnce(async (_project, out) => {
         writeFileSync(out, VIDEO);

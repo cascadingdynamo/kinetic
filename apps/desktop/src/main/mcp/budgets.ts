@@ -3,6 +3,8 @@
 
 /** An answer, as its JSON. `detailed` is for an agent that asked for every value. */
 export const MAX_ANSWER = { concise: 8000, detailed: 32_000 } as const;
+/** The value a setting had, as `set_setting` gives it back: an answer has room for it. */
+export const MAX_OLD_VALUE = MAX_ANSWER.detailed - 2000;
 /** How many values the record of what agents have seen keeps, per project, in its chains of reads and
     again in its list of changes. About 20 MB at most. */
 export const MAX_UNSEEN = 200_000;
