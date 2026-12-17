@@ -15,6 +15,7 @@ Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignore
 ## What a render returns
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
+- `strip(project, picture)` puts frames that are drawn already into one labelled picture (`apps/desktop/src/main/frame-strip.ts` says where each goes). The host page draws it, not the worker, so component code can't change a label.
 - `exportMp4(project, out, onProgress, signal)` writes `out` and returns problems and clip errors (one entry per clip and error, at the first frame it happened).
 - `inspect` and `renderFrame` also take a `signal`. Aborted, they reject with an `AbortError` whose `stopped` names the clips the watchdog stopped in that job.
 - Problems never stop a render, with four exceptions, where the call fails with `RenderBlockedError` (it carries the problems): the project file is missing or unparsable, it fails schema validation (wrong shape, bad settings), the component files do not build, or a component file doesn't finish loading (see [stalls](#stalls-and-a-frozen-host-page)).

@@ -125,7 +125,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "render-frame <dir> --frame <n> --out <file.png> [--json]",
     summary: "Render one frame to a PNG file.",
     notes: [
-      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project is a usage error: `frame must be between 0 and <last frame>`. JSON fields: `frame`, `out`.",
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project is a usage error: `frame must be between 0 and <last frame>`. An `--out` that would replace a file the project is made of (project.json and its backups, an asset, a component, a technique, other code in the project folder), that would take the place of a missing asset or that is in its `.kinetic` folder is refused (exit 1), also through a link, and nothing is written. JSON fields: `frame`, `out`.",
     ],
     positionals: [DIR],
     options: [
@@ -144,12 +144,52 @@ export const CLI_COMMANDS: CliCommand[] = [
     ],
   },
   {
+    name: "contact-sheet",
+    usage:
+      "contact-sheet <dir> --out <file.png> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>] [--changes] [--crop <x,y,width,height>] [--safe-zone <app>] [--json]",
+    summary: "Put several frames into one PNG, each under its frame number and time.",
+    notes: [
+      "The same picture as the MCP server's `look` tool gives an agent: at most 16 frames, drawn as render-frame draws them. Without `--frames`, `--every` or `--changes` they are spread evenly over the range, which is the whole video without `--from` and `--to`. `--changes` shows, for each cut and key in the range, the frame before it, its own and the one after. Choose the frames in one way. A range can have more than fit: the output says where to go on.",
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project, a crop outside the frame or a project that can't be drawn is refused (exit 1), and nothing is written. So is an `--out` that render-frame refuses. What `--safe-zone` finds is advice and never changes the exit code.",
+      "JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), `note`, `next_from_frame`, `not_drawn_frames` (drawing stops after 30 seconds, and the command then exits 1), `frozen_clips` (clips whose drawing never ended in one of those), `component_code` (changes when the components' code does), `clips` (what is on screen, with the box of its content in pixels of the frame), `outside_safe_zone` and `left_out` (how many entries didn't fit the agents' limit). A refusal has the shape of every refused command (see [apply](#apply)).",
+    ],
+    positionals: [DIR],
+    options: [
+      { name: "out", value: "file.png", required: true, description: "Where to write the PNG." },
+      { name: "frames", value: "n,n,...", description: "These frames, at most 16." },
+      { name: "from", value: "n", description: "The range's first frame." },
+      { name: "to", value: "n", description: "The range's last frame, included." },
+      { name: "every", value: "n", description: "Every n-th frame of the range." },
+      { name: "changes", description: "The frames around each cut and key of the range." },
+      {
+        name: "crop",
+        value: "x,y,width,height",
+        description: "Show only this part of each frame, in pixels of the frame.",
+      },
+      {
+        name: "safe-zone",
+        value: "app",
+        description: "Also say which clips this app would cover: tiktok, shorts or reels.",
+      },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "written, no errors"],
+      [
+        EXIT.problems,
+        "the project has errors, a clip failed or frames are missing for lack of time (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't)",
+      ],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
     name: "export",
     usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
-      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
+      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1, and an `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
       "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
       'An agent gives `--as <name>`, as with apply; a person exporting leaves it out. With it the export follows "Agent Exports" in Settings > Agents: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). Nothing is rendered or written then; with `--json` the one line has the shape of every refused command (see [apply](#apply)).',
     ],
