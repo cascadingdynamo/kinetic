@@ -6,14 +6,14 @@ Guides that agents read with `learn`, from `apps/desktop/src/main/mcp/topics.ts`
 
 How to write a component of the project's own.
 
-A component is one TypeScript file in the project: the props a clip can set, and a `draw` function that paints a frame.
+A component is one TypeScript file in the project: the props a clip can set, and a `draw` that paints a frame.
 
 ## The file
 
 - Kinetic's tools don't write component files: write it yourself with the file access you have. Kinetic neither gives nor limits that access: Agent Edits in its settings covers only its own tools. If you can't write files, give the user the code and its path.
 <!-- docs-check: ignore-next-line -->
-- Its path is `components/<Name>.ts`, beside `project.json`: directly in `components`, and not `.tsx`. Each such file has one component, as its `export default`.
-- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists those there): the name of a built-in would replace it.
+- Its path is `components/<Name>.ts`, beside `project.json`: directly in `components`, and not `.tsx`. Each has one component, its `export default`.
+- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists them): the name of a built-in would replace it.
 
 ## A whole example
 
@@ -59,18 +59,18 @@ export default defineComponent({
 
 ## props
 
-What a clip can change, each one a call:
+Each is a call:
 
 - `p.number`, `p.int`: `{ default, min, max, step, unit }`. `p.color`: `{ default: "#rrggbb" }`, or `#rrggbbaa`. `p.text`: `{ default, multiline }`. `p.boolean`: `{ default }`. `p.select`: `{ options: ["a", "b"], default }`.
 - `p.asset({ kind: "image" })` or `"font"`: the id of one of the project's assets. It has no default.
 - `p.list(p.number())`, `p.object({ label: p.text(), value: p.number() })`: several values in one.
 - All take `title` (a label) and `description` (one sentence), which the user sees. A number's `unit` is one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier, count. With `frames` it keeps its time when the project's fps changes.
-- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number, like `fear`, and put keys on that.
-- Make every color, text, size and timing that a clip may change a prop: `check` suggests it for one written inside `draw`. Put a value that never changes in a constant at the top of the file.
+- A clip can put keys on a number, int, color, select or asset. `draw` gets the value at its frame. To direct a character, draw all of it from one number, like `fear`, and put keys on that. A `Back` easing can go past `min` and `max`.
+- Make every color, text, size and timing that a clip may change a prop: `check` suggests it for one inside `draw`. One that never changes is a constant at the top of the file.
 
 ## draw(ctx, props, time, h)
 
-`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them anew. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there, so that needs no props (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:
+`ctx` is the canvas 2D context of the frame, 0, 0 at the top left. The clips of lower tracks (the first is at the bottom) are on it already, so never clear it. Its transform and `globalAlpha` hold the clip's own: add to them (`ctx.translate`, `ctx.globalAlpha *= 0.5`), never set them. Draw around the middle of the frame: the clip's `transform` moves, scales, turns and fades it from there, without props (`guide:transform`). `props` are the clip's values with the defaults filled in, read only. `time` has:
 
 | Field | Meaning |
 |---|---|
@@ -85,7 +85,7 @@ What a clip can change, each one a call:
 
 SVG paths (`Path2D`), glows (`ctx.shadowBlur` with `shadowColor`) and `ctx.filter = "blur(30px)"` work too.
 
-Time an intro from `clipFrame` and an exit from `clipDuration - clipFrame`, never from `frame`, so that the clip can be moved: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.
+Time an intro from `clipFrame` and an exit from `clipDuration - clipFrame`, never from `frame`, as the clip may move: `h.ease("easeOutCubic", time.clipFrame / 20)` goes from 0 to 1 in 20 frames.
 
 `h` has:
 
@@ -93,28 +93,28 @@ Time an intro from `clipFrame` and an exit from `clipDuration - clipFrame`, neve
 |---|---|
 | `h.image(id)` | The image asset with this id, for `ctx.drawImage`, with its `width` and `height` in pixels. Without such an asset the clip fails to draw. |
 | `h.font(id)` | The family name of the font asset with this id, to be quoted: `ctx.font = props.size + 'px "' + h.font(props.font) + '"'`. Without such an asset the clip fails to draw. |
-| `h.drawComponent(name, props)` | Draws another component here, with the same `time`. Props left out take their default. What `ctx` is set to (position, opacity) holds for it, and is as before afterwards. |
-| `h.ease(easing, t)` | First holds `t` to 0 to 1, then eases it: 0 gives 0, 1 gives 1, and between them the `Back` easings go beyond. `easing` is a name or a `cubicBezier`, as in `guide:editing`. |
-| `h.lerp(a, b, t)` | `a + (b - a) * t`. It holds `t` to nothing: below 0 or above 1 it goes beyond `a` and `b`. |
+| `h.drawComponent(name, props)` | Draws another component here, with the same `time`. Props left out take their default; give plain values, not keys. What `ctx` is set to holds for it, and is the same afterwards. |
+| `h.ease(easing, t)` | Eases `t`, held to 0 to 1: 0 gives 0, 1 gives 1, and the `Back` easings go beyond between them. `easing` is a name or a `cubicBezier`, as in `guide:editing`. |
+| `h.lerp(a, b, t)` | `a + (b - a) * t`. With `t` below 0 or above 1 it goes beyond `a` and `b`. |
 
 ## The same frame, the same picture
 
-Frames are drawn in any order and more than once, so `draw` works everything out from `props` and `time`, and keeps nothing for the next:
+Frames are drawn in any order, so `draw` works all out from `props` and `time`, and keeps nothing:
 
-- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip. For chance, use `time.random(n)` with a different `n` for each value.
-- `draw` isn't `async` and returns nothing. It must be fast: all clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.
+- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip when `draw` calls them. Nothing stops them at the top of a file, but don't: the picture would differ each time. For chance, use `time.random(n)` in `draw`, with another `n` for each value.
+- `draw` isn't `async` and returns nothing. All clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.
 - Use only the project's fonts (`guide:fonts`).
 
 ## bounds(props, env)
 
-Optional, beside `draw`: gives `{ x, y, width, height }`, the box around the content at rest, before the clip's `transform`, for the user's handles in the Preview. `env` has `width`, `height`, `font(id)` and `measureText(text, { font })`.
+Optional, beside `draw`: gives `{ x, y, width, height }`, the box around the content before the clip's `transform`, for the handles in the Preview. `env` has `width`, `height`, `font(id)` and `measureText(text, { font })`.
 
 ## Imports
 
-- `"kinetic"` gives `defineComponent`, `p`, `ease` and `EASING_NAMES`.
+- `"kinetic"` has `defineComponent`, `p`, `ease` and `EASING_NAMES`.
 <!-- docs-check: ignore-next-line -->
-- Share code between components in files in `components/lib`, imported by a relative path.
-- npm packages come from the project's own `node_modules`. Node's modules aren't there.
+- Code that components share goes in `components/lib`, imported by a relative path.
+- npm packages come from the project's `node_modules`. Node's own modules aren't there.
 
 A project can't have modifiers of its own: a clip takes Kinetic's (the `modifier:<name>` topics).
 
@@ -127,7 +127,7 @@ A project can't have modifiers of its own: a clip takes Kinetic's (the `modifier
 {"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Face","from":0,"duration":90,"props":{"fear":{"keyframes":[{"frame":30,"value":1,"easing":"easeInOutCubic"},{"frame":60,"value":0}]}}}}}
 ```
 
-3. Call check with the clip's frames: only then are errors inside `draw` found. Then call look.
+3. Call check with the clip's frames: only that finds errors inside `draw`. Then call look.
 
 # guide:transform
 
@@ -156,7 +156,21 @@ Set a value that doesn't move with edit, as one of its `calls`:
 {"type":"setProp","payload":{"clip":"<clip id>","path":["transform","scale"],"value":0.5}}
 ```
 
-To move it, first call `setAnimated` for the same `path`, then `setKeyframe` for each key. A key's `frame` is a frame of the video, not of the clip.
+To move it, start from its last key: set that value, make it one key with `setAnimated`, then add each earlier key with `setKeyframe`, with the `easing` with which it moves to the next. `setAnimated` gives its key no easing, so the last is the one to make with it. All can be `calls` of one edit. A key's `frame` is a frame of the video, not of the clip. From 600 pixels left of its place to its place, in 30 frames:
+
+```json
+{"type":"setProp","payload":{"clip":"<clip id>","path":["transform","x"],"value":0}}
+```
+```json
+{"type":"setAnimated","payload":{"clip":"<clip id>","path":["transform","x"],"animated":true,"frame":30}}
+```
+```json
+{"type":"setKeyframe","payload":{"clip":"<clip id>","path":["transform","x"],"frame":0,"value":-600,"easing":"easeOutCubic"}}
+```
+
+A value that has keys already refuses the first two: only add or change keys, or first make it static with `setAnimated` and `animated` false.
+
+A new clip can have its keys from the start, in `addClip`, without ids: `"transform":{"x":{"keyframes":[{"frame":100,"value":-600,"easing":"easeOutCubic"},{"frame":130,"value":0}]}}`.
 
 # guide:fonts
 
@@ -168,7 +182,7 @@ The built-in Text and Caption need a font that is an asset of the project: witho
 1. Put the font's file into the project's folder, say in `assets/fonts`. Kinetic's tools don't copy files: use the file access you have, or ask the user to do it. Where to get one:
    - The user has a font they want, and the right to use it. Ask them.
    <!-- docs-check: ignore-next-line -->
-   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its licence, `LICENSE.txt`, beside it. Every project made from Example has both, so copy both from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.
+   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so copy both from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.
 2. Make it an asset and use its id, with edit. Both can be `calls` of one edit:
 
 ```json
@@ -196,7 +210,7 @@ What Kinetic can't do yet (sound, transitions, masks, parents) and what to do in
 
 - There are no transitions: let two clips on two tracks overlap, and put keys on the `opacity` or `x` of the upper one.
 - A clip has no mask and no blend mode to set. A component of your own can do both in `draw`: `ctx.clip()` cuts what it draws, and `ctx.globalCompositeOperation` blends it with the clips below. If that clip has a modifier, it blends only with what it drew itself.
-- No clip can be the parent of others. A group (`setClipGroup`) only selects them and moves them in time together. To move several things as one, draw them in one component, with `h.drawComponent` for those that are components already, and move that clip.
+- No clip can be the parent of others. A group (`setClipGroup`) is only for the user, whose clicks and drags take all of it. An operation changes only the clips you name: to move several in time, name them all in `moveClips`. To move several things as one on screen, draw them in one component, with `h.drawComponent` for those that are components already, and move that clip.
 - A project can't have modifiers of its own: a clip takes Kinetic's (the `modifier:<name>` topics).
 
 ## A seamless loop
@@ -209,7 +223,7 @@ const turn = (time.clipFrame / time.clipDuration) * CYCLES * Math.PI * 2;
 const sway = Math.sin(turn) * props.sway;
 ```
 
-With keys, give the first value again at frame N, not at N - 1. Then call look with the last two frames and the first two together, such as 298, 299, 0 and 1 of 300: each step should look alike.
+With keys, give the first value again at frame N, not at N - 1. For a spin that is the first value plus a whole number of times 360. Then call look with the last two frames and the first two together, such as 298, 299, 0 and 1 of 300: each step should look alike.
 
 ## Undo
 

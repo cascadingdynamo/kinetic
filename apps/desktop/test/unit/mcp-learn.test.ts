@@ -8,12 +8,25 @@ import {
   DRAW_HELPER_WORDS,
   DRAW_TIME_FIELDS,
   defaultTransform,
+  defineComponent,
   EASING_NAMES,
+  PROP_KIND_TRAITS,
   p,
   TRANSFORM_KEYS,
   UNIT_WORDS,
 } from "@kinetic/engine";
-import { getOperation, isRefusal, projectSchema, publicOperationTypes } from "@kinetic/project";
+import {
+  applyBatch,
+  createOperationContext,
+  exampleProject,
+  getOperation,
+  isRefusal,
+  type OperationCall,
+  type Project,
+  type ProjectDoc,
+  projectSchema,
+  publicOperationTypes,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
@@ -23,6 +36,7 @@ import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
 import { MAX_FILES, MAX_TECHNIQUES } from "../../src/main/techniques.js";
+import { blankProjectText } from "../../src/main/templates/make-generated.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
@@ -307,6 +321,68 @@ describe("the guides for a first project", () => {
     expect(code).toContain('"Face"');
   });
 
+  it("the calls the guides show run as they are, the keys of a motion in one batch", async () => {
+    const guides = await Promise.all(
+      ["components", "fonts", "transform"].map((name) => body(`guide:${name}`)),
+    );
+    const source = /```ts\n([\s\S]*?)```/.exec(guides[0] ?? "")?.[1] ?? "";
+    const js = source.replace(/^import.*$/m, "").replace("export default", "return");
+    const face = new Function("defineComponent", "p", js)(defineComponent, p);
+    const ctx = createOperationContext(new Map([...BUILTIN_COMPONENTS, ["Face", face]]));
+    const callsOf = (text = "", clip = "") =>
+      [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) =>
+        JSON.parse((m[1] as string).replace("<track id>", "main").replace("<clip id>", clip)),
+      );
+    const run = (doc: ProjectDoc, calls: OperationCall[]) => {
+      const r = applyBatch(doc, calls, ctx);
+      if ("problem" in r) throw new Error(r.problem);
+      return r.doc as unknown as Project;
+    };
+    const blank = JSON.parse(blankProjectText(1920, 1080));
+    expect(run(blank, callsOf(guides[1])).assets).toHaveLength(1);
+    const first = run(blank, callsOf(guides[0]));
+    const id = first.tracks[0]?.clips[0]?.id ?? "";
+    const calls = callsOf(guides[2], id);
+    expect(calls.map((c) => c.type)).toEqual(["setProp", "setProp", "setAnimated", "setKeyframe"]);
+    const moved = run(first as unknown as ProjectDoc, calls).tracks[0]?.clips[0];
+    expect(moved).toMatchObject({
+      transform: {
+        scale: 0.5,
+        x: {
+          keyframes: [
+            { frame: 0, value: -600, easing: "easeOutCubic" },
+            { frame: 30, value: 0 },
+          ],
+        },
+      },
+    });
+    // the same for a new clip, without ids
+    const keys = /`("transform":.*?\]\}\})`/.exec(guides[2] ?? "")?.[1] ?? "";
+    const clip = {
+      component: "Face",
+      from: 100,
+      duration: 60,
+      props: {},
+      ...JSON.parse(`{${keys}}`),
+    };
+    const added = run(blank, [{ type: "addClip", payload: { track: "main", clip } }]);
+    expect(added.tracks[0]?.clips[0]).toMatchObject(JSON.parse(`{${keys}}`));
+  });
+
+  it("every kind of prop it shows can be made as shown, and has keys where it says so", async () => {
+    const text = await body("guide:components");
+    const keyed = /put keys on an? ([^.]*)\./.exec(text)?.[1] ?? "";
+    for (const [kind, { animatableByDefault }] of Object.entries(PROP_KIND_TRAITS))
+      expect(keyed.includes(kind), kind).toBe(animatableByDefault);
+    const made = (call: string) => new Function("p", `return ${call}`)(p);
+    for (const call of ['p.asset({ kind: "image" })', "p.list(p.number())"]) {
+      expect(text).toContain(`\`${call}\``);
+      made(call);
+    }
+    const object = /`(p\.object\(.*?\))`/.exec(text)?.[1] ?? "";
+    expect(made(object).default).toEqual({ label: "", value: 0 });
+  });
+
   it("says who writes a file, and nothing of Kinetic controlling it", async () => {
     expect(await body("guide:components")).toMatch(/Kinetic neither gives nor limits that access/);
     for (const topic of ["guide:components", "guide:fonts"])
@@ -375,7 +451,38 @@ describe("the guides for a first project", () => {
           " ",
         ),
       );
-      for (const { name } of listTools()) expect(name).not.toMatch(/audio|sound|wave|beat/);
+      // a new tool: does it hear, or write files?
+      expect(
+        listTools()
+          .map((t) => t.name)
+          .sort(),
+      ).toEqual(["check", "edit", "find", "learn", "look"]);
+    });
+
+    it("no modifier that masks, blends or is a transition", () => {
+      expect([...BUILTIN_MODIFIERS.keys()].sort()).toEqual(["Blur", "Shadow"]);
+    });
+
+    it("a Blank project has no assets, so no font (#439)", () => {
+      expect(JSON.parse(blankProjectText(1920, 1080)).assets).toEqual([]);
+    });
+
+    it("a group holds nothing together: an operation moves only the clips it names", () => {
+      const doc = exampleProject();
+      const r = applyBatch(
+        doc,
+        [
+          { type: "setClipGroup", payload: { clips: ["title", "box"], group: "g" } },
+          { type: "moveClip", payload: { clip: "box", from: 150 } },
+        ],
+        createOperationContext(BUILTIN_COMPONENTS),
+      );
+      if ("problem" in r) throw new Error(r.problem);
+      const clips = (r.doc as unknown as Project).tracks.flatMap(
+        (t): { id: string; from: number }[] => [...t.clips],
+      );
+      expect(clips.find((c) => c.id === "box")?.from).toBe(150);
+      expect(clips.find((c) => c.id === "title")?.from).toBe(0);
     });
 
     it("no sound is played or put into a video", () => {

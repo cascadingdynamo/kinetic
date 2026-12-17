@@ -68,15 +68,15 @@ export const DRAW_HELPER_WORDS: {
   },
   drawComponent: {
     call: "h.drawComponent(name, props)",
-    does: "Draws another component here, with the same `time`. Props left out take their default. What `ctx` is set to (position, opacity) holds for it, and is as before afterwards.",
+    does: "Draws another component here, with the same `time`. Props left out take their default; give plain values, not keys. What `ctx` is set to holds for it, and is the same afterwards.",
   },
   ease: {
     call: "h.ease(easing, t)",
-    does: "First holds `t` to 0 to 1, then eases it: 0 gives 0, 1 gives 1, and between them the `Back` easings go beyond. `easing` is a name or a `cubicBezier`, as in `guide:editing`.",
+    does: "Eases `t`, held to 0 to 1: 0 gives 0, 1 gives 1, and the `Back` easings go beyond between them. `easing` is a name or a `cubicBezier`, as in `guide:editing`.",
   },
   lerp: {
     call: "h.lerp(a, b, t)",
-    does: "`a + (b - a) * t`. It holds `t` to nothing: below 0 or above 1 it goes beyond `a` and `b`.",
+    does: "`a + (b - a) * t`. With `t` below 0 or above 1 it goes beyond `a` and `b`.",
   },
 };
 
