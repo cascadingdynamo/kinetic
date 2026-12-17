@@ -35,7 +35,7 @@ Tracks with a toggle on are listed after the problems as `note:` lines (a hidden
 ## inspect
 
 ```
-kinetic inspect <dir> [--json]
+kinetic inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]
 ```
 
 Summarize a project: settings, tracks, clips and every component's props.
@@ -44,15 +44,24 @@ Clips are listed with `from` and `to` in frames (`to` is exclusive) and in secon
 
 The first line, `Revision: <revision>` (JSON: `revision`), names this read of project.json: 16 hex digits of a hash of its bytes, then `-` and 15 hex digits of this read's own, so two reads of the same bytes differ; null when it could not be read. Give it whole as `--base`. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.
 
+`--clip` gives the values one clip is drawn with instead, frame by frame: every prop and transform value after keyframes and easing, worked out by the code that draws, so a script never needs that maths. Without `--frames` or a range it is every frame the clip is drawn at, at most 10,000 in one run. A frame outside the clip or past the video's end is refused (exit 1). A disabled clip or one on a hidden track has values too, and `not_on_screen` says why it isn't seen. **Motion written inside a component's code isn't in them**: they are what the code is given.
+
+JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
+| `--clip <id>` | no | The values of this clip: its id or exact name. |
+| `--frames <n,n,...>` | no | With --clip: at these frames. |
+| `--from <n>` | no | With --clip: the first frame of a range. |
+| `--to <n>` | no | With --clip: the range's last frame, included. |
+| `--every <n>` | no | With --clip: every n-th frame of the range. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | no errors |
-| 1 | the project has errors |
+| 1 | the project has errors, or the clip has no such values |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 
@@ -234,7 +243,7 @@ A `project` setting is kept in project.json, so `set` and `reset` of one also fo
 
 It is safe while Kinetic is open: a change to a `user` or `machine` setting shows there at once, and neither ever writes over the other's values. A `project-local` one shows once the project is opened again. A setting that needs a restart says so (`restart`).
 
-JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal has the shape of [apply](#apply)'s, always with a `fix`: `refused` is `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.
+JSON fields: `list` gives `settings` and `unreadable` (why a file's values could not be read); `get` gives `setting`; `set` and `reset` give `setting`, `before` (the value in use until then, and whether it was `stored`), `written` (false when nothing had to change), `restart`, `note` (when it shows, if not at once) and, for a `project` setting, `snapshot`. A setting is `id`, `title`, `section`, `scope`, `access`, `description`, `applies`, `accepts` (what a value may be), `default`, `value`, `stored` (false: the default is in use), `bad` (the stored value can't be used), or `noValue` in place of a value: `blocked`, `needsProject` or `unreadable`. A refusal has the shape of [apply](#apply)'s, always with a `fix`: `refused` is `code`, `message`, `fix`, and `field`, `accepted` (near ids, or what a value may be) and `errno` when known. Codes: `setting.unknown`, `setting.badValue`, `setting.askFirst`, `setting.blocked`, `setting.needsProject`, `setting.notAProject`, `setting.fileNotReady` (Kinetic must start once first), `setting.fileUnusable`, `setting.prefsUnusable`, `setting.projectUnusable`, `setting.storedUnusable` (the stored value can't be used: only the user replaces it), `setting.busy`, `setting.writeFailed`, and those of `apply` for a `project` setting.
 
 | Argument | Required | Meaning |
 |---|---|---|

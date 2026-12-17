@@ -12,7 +12,7 @@ import { readAgentNotes } from "../../src/main/agent-write.js";
 import { applyCalls, readBatch } from "../../src/main/cli-apply.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
-import { powersOf } from "../../src/main/mcp/powers.js";
+import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
@@ -85,6 +85,8 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+const NO_SETTINGS = { userDataDir: "/none", settings: [] };
+
 /** A server of its own, as far as a call goes through it (server.ts). */
 function serve(
   gate: CallContext["gate"] = async () => ({ access: "allowed" }),
@@ -93,13 +95,19 @@ function serve(
 ) {
   const seen = new SeenProjects();
   const queue = new EditQueue();
-  const powers = powersOf([dir], () => Promise.reject(new Error("no export here")), seen);
+  const powers = powersOf(
+    [dir],
+    () => Promise.reject(new Error("no export here")),
+    seen,
+    NO_SETTINGS,
+  );
   return async (tool: Tool, input: object, signal = new AbortController().signal) => {
     const turn = tool.access === "editing" ? queue.enter() : undefined;
     const answer = await runTool(tool, input, {
       project: async () => dir,
       isOutside: async () => false,
       reads: seen.hear(input, [dir]),
+      settings: settingsReader(NO_SETTINGS),
       agent: "agent:Test",
       signal,
       renderer: async () => ({

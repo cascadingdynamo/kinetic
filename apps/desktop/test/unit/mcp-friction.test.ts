@@ -34,6 +34,7 @@ import type { ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { serveMcp } from "../../src/main/mcp/server.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import type { RenderHost } from "../../src/main/render-host.js";
+import { coreSettings } from "../../src/shared/settings/core.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const at = vi.hoisted(() => ({ profile: "" }));
@@ -104,6 +105,7 @@ async function serving(
     const ended = serveMcp({
       projects: [o.project],
       userDataDir: profile,
+      settings: coreSettings([]),
       diagnostics: { log: () => {}, reportCrash: async () => undefined } as unknown as Diagnostics,
       renderHost: o.renderHost ?? (() => Promise.reject(new Error(`${MARK} no window`))),
       stopSignals: [],
@@ -216,6 +218,15 @@ describe.skipIf(process.platform === "win32")("the server", () => {
             edit(`${MARK}.refused`, {}),
             { ...edit("moveClip", { clip: MARK }), read_id: MARK },
           ],
+          list_settings: [{}, { query: MARK }, { setting_id: MARK }, { cursor: MARK }],
+          set_setting: [
+            { setting_id: MARK, value: MARK },
+            { setting_id: "kinetic.output.runsKept", value: MARK },
+            { setting_id: "kinetic.output.runsKept", value: { [MARK]: MARK } },
+            { setting_id: "kinetic.output.runsKept", value: 5 },
+            { setting_id: "kinetic.output.runsKept", value: 5, reset: true },
+            { setting_id: "kinetic.editing.editorCommand", value: MARK },
+          ],
         };
         for (const { name } of (await list()).result?.tools ?? []) {
           const calls = [
@@ -254,6 +265,8 @@ describe.skipIf(process.platform === "win32")("the server", () => {
       "operation.unknown",
       "clip.notFound",
       "read.expired",
+      "setting.valueOrReset",
+      "setting.askFirst",
     ])
       expect([...codes]).toContain(code);
     expect([...codes]).not.toContain("other");

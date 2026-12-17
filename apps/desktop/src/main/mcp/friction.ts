@@ -26,19 +26,21 @@ const CODES = new Set(
   `approval.declined approval.dryRun approval.notAsAsked approval.nothing approval.outdated
   approval.unanswered approval.waiting arguments.badValue arguments.missing arguments.unknown
   arguments.wrongType asset.badPath asset.notFound asset.path batch.badLabel batch.empty
-  batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange clip.notFound
-  clip.overlap conflict.baseUnknown conflict.changedSince export.badName export.blocked
-  export.cannotWrite export.exists export.inUse export.noFolder export.notMp4 export.notYours
-  export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone find.leftOut
-  item.ambiguous item.notFound key.notFound learn.cursorGone learn.topicOrQuery learn.unknownTopic
-  learn.unreadable look.badCrop look.badFrame look.badRange look.cantDraw look.noChanges look.oneWay
-  look.stalled look.zoneNotForSize modifier.notFound modifier.unknownType moveClips.beforeZero
-  moveClips.indexes moveClips.noTrack moveClips.repeated moveClips.unreadableTrack operation.internal
-  operation.unknown path.outside path.unusable project.gone project.linksOut project.needed
-  project.notJson project.notObject project.notReachable project.tooDeep project.unreadable
-  project.writeFailed read.expired read.otherProject read.refresh tool.failed track.locked
-  track.notFound updateSettings.clipTooShort updateSettings.keysCollide updateSettings.propBelowMin
-  updateSettings.propPastMax`.split(/\s+/),
+  batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
+  clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badName
+  export.blocked export.cannotWrite export.exists export.inUse export.noFolder export.notMp4
+  export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
+  find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
+  learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
+  look.cantDraw look.noChanges look.oneWay look.stalled look.zoneNotForSize modifier.notFound
+  modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack moveClips.repeated
+  moveClips.unreadableTrack operation.internal operation.unknown path.outside path.unusable
+  project.gone project.linksOut project.needed project.notJson project.notObject
+  project.notReachable project.tooDeep project.unreadable project.writeFailed read.expired
+  read.otherProject read.refresh setting.cursorGone setting.idAlone setting.oldValueTooLong
+  setting.valueOrReset setting.valueTooLong tool.failed track.locked track.notFound
+  updateSettings.clipTooShort updateSettings.keysCollide updateSettings.propBelowMin
+  updateSettings.propPastMax values.badFrame values.none`.split(/\s+/),
 );
 /** What every operation can be refused with, after its name and a dot. */
 const OF_OPERATIONS = ["badPayload", "tooDeep", "failed", "undoImpossible", "refused"];
