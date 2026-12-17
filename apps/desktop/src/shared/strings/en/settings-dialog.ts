@@ -289,9 +289,9 @@ export const settingsDialog = {
     note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program saved project.json with them changed.",
   },
   "settings.restart.failed": {
-    text: "Couldn't save before restarting, so Kinetic is still running",
+    text: "Couldn't finish saving, so Kinetic didn't restart",
     slot: "toast",
-    note: "Warning toast when Restart Now couldn't write the settings or the project first: nothing was restarted.",
+    note: "Warning toast when Restart Now couldn't write the settings or the project first, or the disk was too slow to finish in time: nothing was restarted.",
   },
   "settings.row.machine": {
     text: "Saved on this computer only, not in exported settings",

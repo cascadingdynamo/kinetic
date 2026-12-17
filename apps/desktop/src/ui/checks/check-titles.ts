@@ -22,6 +22,7 @@ const TITLES: Record<ProblemCode, () => UiText<"status">> = {
   "unknown-prop": () => t("checks.title.unknownProp"),
   "unknown-asset": () => t("checks.title.unknownAsset"),
   "asset-kind-mismatch": () => t("checks.title.assetKindMismatch"),
+  "asset-not-set": () => t("checks.title.assetNotSet"),
   "component-build": () => t("checks.title.componentBuild"),
   "unreadable-asset-file": () => t("checks.title.unreadableAssetFile"),
   "missing-asset-file": () => t("checks.title.missingAssetFile"),

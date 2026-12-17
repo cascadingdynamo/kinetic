@@ -531,6 +531,18 @@ describe("kinetic mcp", () => {
   });
 });
 
+it.runIf(process.platform === "linux")(
+  "says what to do when its setup names a screen that is gone",
+  async () => {
+    const { command, args, env } = await place.setup();
+    const { WAYLAND_DISPLAY: _, ...left } = env ?? {};
+    const gone = { DISPLAY: ":4242", XAUTHORITY: join(place.base, "gone") };
+    const server = new Peer(command, args, { ...clientEnv(), ...left, ...gone });
+    await server.end();
+    expect(server.stderr).toContain("kinetic mcp <folder> --config");
+  },
+);
+
 describe("the go-between", () => {
   /** Starts it as on Windows, with `script` (run by plain Node) in Kinetic's place. */
   const between = (script: string) => {

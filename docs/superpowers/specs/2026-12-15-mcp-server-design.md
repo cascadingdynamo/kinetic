@@ -264,7 +264,9 @@ line gets `kinetic learn`.
 ### `edit`
 
 In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
-Out: the shared `ChangeResult`.
+Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
+`would_apply` stands in place of `applied`, and there is no `verify`. `applied` is there only when
+something was written. A `note` says why nothing was written.
 
 - `read_id`: from the agent's own latest `find`. An edit gives no new one.
 - `request_id`: one for everything done for one user message, so it is one History entry and one Undo.
@@ -279,13 +281,13 @@ Out: the shared `ChangeResult`.
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
-{ "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
-  "verify": { "kind": "frames", "ranges": [{ "from": 0, "to": 89 }] }, "warnings": [] }
+{ "saved": true, "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
+  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] }, "warnings": [] }
 ```
 
 ### `check`
 
-In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, `problems` (with a fix where one is known),
+In: `project?`, `from_frame?`, `to_frame?`. Out: `ok`, with a range `complete` and `checked` (its first and last frame), `problems` (with a fix where one is known),
 `muted`. With a range it also draws those frames and reports clips that fail; after 30 s it stops and gives `next_from_frame`. Without one it draws
 nothing, as `kinetic validate`, and says so.
 
@@ -293,7 +295,8 @@ nothing, as `kinetic validate`, and says so.
 { "from_frame": 0, "to_frame": 89 }
 ```
 ```json
-{ "ok": false, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
+{ "ok": false, "complete": true, "note": "Drawn: frames 0 to 89.",
+  "checked": { "from_frame": 0, "to_frame": 89 }, "drawn_frames": 90, "problems": [{ "code": "draw-threw",
   "clip": { "id": "bars", "name": "Bars" }, "at_frame": 42, "message": "values is empty" }] }
 ```
 

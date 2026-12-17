@@ -655,11 +655,12 @@ class Cli {
         JSON.stringify({
           ok: true,
           ...base,
+          // before what reads as done
+          written: r.written,
+          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // the shared ChangeResult: applied, changed, created, verify, warnings
           ...r.result,
           ...(read.label ? { label: read.label } : {}),
-          written: r.written,
-          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
           // the --base of a next write that builds on this one; null when it can't be one

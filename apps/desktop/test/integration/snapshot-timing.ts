@@ -1,4 +1,5 @@
-import { INPUT_WAIT_MS, SNAPSHOT_STEPS, slowWritesMs } from "./app-harness.js";
+import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
+import { INPUT_WAIT_MS, slowWritesMs } from "./app-harness.js";
 
 // Each restore (including Undo and Redo) checks the source and live files, takes
 // and verifies a backup, then replaces the component and the project file.

@@ -344,7 +344,8 @@ export class ProjectSession {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.flush();
+      // the running reload schedules another when it ends
+      if (!this.running) this.reading = this.flush();
     }, RELOAD_DEBOUNCE_MS);
   }
 
@@ -484,10 +485,10 @@ export class ProjectSession {
         // but a component's reload has no need to wait for that write: its own reload tells it
         if (!changed.includes("project.json") && this.known?.equals(bytes))
           return { bytes, writes: this.writes };
-        ({ bytes, notes } = await withWriteLock(this.dir, look, { io: this.io }).catch(() => ({
-          bytes,
-          notes,
-        })));
+        ({ bytes, notes } = await withWriteLock(this.dir, look, {
+          io: this.io,
+          signal: this.closing.signal,
+        }).catch(() => ({ bytes, notes })));
       }
       if (bytes) await this.observe(bytes, notes);
       return { bytes, writes: this.writes };
@@ -520,7 +521,6 @@ export class ProjectSession {
 
   private async flush(): Promise<void> {
     if (this.closed || this.gone) return;
-    if (this.running) return; // the running reload schedules another when it ends
     this.running = true;
     let changedNow: string[] = [];
     try {
@@ -531,6 +531,7 @@ export class ProjectSession {
       // counted as project.json is read, under the writes' lock: a write that ends after it makes
       // this payload count as older, and noteWrite has already asked for the reload that reads it
       const { bytes, writes } = await this.readProject(changed);
+      if (this.closed) return;
       const loaded = await this.load(bytes);
       const load = await buildLoadPayload(loaded);
       const waveSources = load ? await this.waves.refresh(audioFilesOf(loaded)) : undefined;
@@ -623,8 +624,18 @@ export class ProjectSession {
     return this.writes;
   }
 
+  private readonly closing = new AbortController();
+  /** The last reload started. */
+  private reading: Promise<void> = Promise.resolve();
+
+  /** After `close`: resolves once a reload under way has let go of the folder's files and lock. */
+  whenRead(): Promise<void> {
+    return this.reading;
+  }
+
   close(): void {
     this.closed = true;
+    this.closing.abort(); // never waits on for another Kinetic's write
     this.waves.close();
     this.stopWatching();
   }

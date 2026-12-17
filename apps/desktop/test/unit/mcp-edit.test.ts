@@ -18,6 +18,7 @@ import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
+import { input as lookInput } from "../../src/main/mcp/tools/look.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
@@ -104,6 +105,7 @@ function serve(
       renderer: async () => ({
         inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
+        checkFrames: () => Promise.reject(new Error("not here")),
         strip: () => Promise.reject(new Error("not here")),
         componentTable,
       }),
@@ -150,7 +152,16 @@ describe("an edit", () => {
     const applied = await applyCalls(copy, calls, createOperationContext(TABLE));
     const edited = await server(edit, ask(await look(), calls));
     expect(edited.ok, edited.text).toBe(true);
-    expect(applied).toMatchObject({ ok: true, result: edited.data });
+    if (!applied.ok || applied.result.verify.kind !== "project") throw new Error("not a project");
+    // the frames are named as look takes them
+    const { ranges = [], ...verify } = applied.result.verify;
+    const named = ranges.map((r) => ({ from_frame: r.from, to_frame: r.to }));
+    expect(named).toHaveLength(1);
+    expect(edited.data).toEqual({
+      saved: true,
+      ...applied.result,
+      verify: { ...verify, ranges: named },
+    });
     expect(readFileSync(join(dir, "project.json"))).toEqual(
       readFileSync(join(copy, "project.json")),
     );
@@ -160,7 +171,7 @@ describe("an edit", () => {
     const id = await look();
     const before = project();
     const dry = await server(edit, ask(id, [size(77)], { dry_run: true }));
-    expect(dry.data).toMatchObject({ applied: 1, changed: [{ id: "c1" }] });
+    expect(dry.data).toMatchObject({ saved: false, would_apply: 1, changed: [{ id: "c1" }] });
     expect(project()).toEqual(before);
     save((d) => {
       d.tracks[0].clips[0].props.size = 5;
@@ -168,6 +179,35 @@ describe("an edit", () => {
     expect((await server(edit, ask(id, [size(77)], { dry_run: true }))).ok).toBe(false);
     expect((await server(edit, ask(id, [size(77)]))).text).toContain("conflict.changedSince");
     expect(project().tracks[0].clips[0].props.size).toBe(5);
+  });
+
+  it("says first whether it was written, in text and data alike (#515)", async () => {
+    const id = await look();
+    const run = async (calls: OperationCall[], dry_run: boolean) => {
+      const { ok, text, data } = await server(edit, ask(id, calls, { dry_run }));
+      expect(ok, text).toBe(true);
+      expect(JSON.parse(text)).toEqual(data);
+      return { text, data };
+    };
+    const dry = await run([size(77)], true);
+    expect(dry.text).toMatch(/^\{"saved":false,"note":"Nothing was written: this was a dry run\./);
+    // what reads as done, or sends the agent to frames that are as they were
+    for (const key of ["applied", "verify"]) expect(dry.data).not.toHaveProperty(key);
+    const real = await run([size(77)], false);
+    expect(real.text).toMatch(/^\{"saved":true,"applied":1,/);
+    expect(real.data).toMatchObject({ verify: { kind: "frames" } });
+    for (const key of ["note", "would_apply"]) expect(real.data).not.toHaveProperty(key);
+    // it is 77 already
+    const same = await run([size(77)], false);
+    expect(same.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: the project already is as/,
+    );
+    expect(same.data).not.toHaveProperty("applied");
+    const again = await run([size(77)], true);
+    expect(again.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: this was a dry run, and the project already is as/,
+    );
+    expect(again.data).toMatchObject({ would_apply: 1 });
   });
 
   it("stays in the budget, and says what it left out", async () => {
@@ -245,8 +285,9 @@ describe("the answer is true and complete", () => {
     many(1);
     const add = (from: number) =>
       clip("addClip", { track: "t1", clip: { component: "Titel", from, duration: 5, props: {} } });
-    expect((await run([add(20)])).warnings).toEqual([expect.stringContaining('"Titel"')]);
-    expect((await run([add(40)])).warnings).toHaveLength(1);
+    const guide = expect.stringContaining("guide:components");
+    expect((await run([add(20)])).warnings).toEqual([guide, expect.stringContaining('"Titel"')]);
+    expect((await run([add(40)])).warnings).toHaveLength(2);
     expect((await run([width(300)])).warnings).toEqual([]);
     // not known to be unknown while the components don't build
     server = serve(undefined, undefined, () => null);
@@ -287,8 +328,22 @@ describe("the answer is true and complete", () => {
     many(60, 10);
     expect((await run(sizes(51))).verify).toEqual({
       kind: "frames",
-      ranges: [{ from: 0, to: expect.any(Number) }],
+      ranges: [{ from_frame: 0, to_frame: expect.any(Number) }],
     });
+  });
+
+  it("gives the frames it knows, as look takes them, and why to look at all of it (#471)", async () => {
+    many(2);
+    const { verify } = await run([
+      clip("setProp", { clip: "c2", path: ["props", "size"], value: 31 }),
+      clip("updateSettings", { width: 640 }),
+    ]);
+    expect(verify).toEqual({
+      kind: "project",
+      why: expect.stringContaining("across the project"),
+      ranges: [{ from_frame: 10, to_frame: 19 }],
+    });
+    expect(lookInput.safeParse(verify.ranges?.[0]).success).toBe(true);
   });
 });
 
@@ -626,6 +681,17 @@ describe("a refusal", () => {
     const payload = { clip: "c1", path: ["props", "sise"], value: 3 };
     const { text } = await server(edit, ask(await look(), call("setProp", payload)));
     expect(text).toMatch(/has no prop "sise".*\bsize\b/);
+  });
+
+  it("sends to the guide when a clip's component isn't known or doesn't build", async () => {
+    save((d) => {
+      d.tracks[0].clips[0].component = "Titel";
+    });
+    const unknown = await server(edit, ask(await look(), [size(3)]));
+    expect(unknown.text).toMatch(/doesn't know the component[\s\S]*Fix: .*guide:components/);
+    server = serve(undefined, undefined, () => null);
+    const broken = await server(edit, ask(await look(), [size(3)]));
+    expect(broken.text).toMatch(/didn't compile[\s\S]*Fix: .*guide:components/);
   });
 
   it("shows a whole clip for one without props", async () => {

@@ -22,8 +22,8 @@ const FRAME = 120;
 let app: AppHarness | undefined;
 let live: AppHarness | undefined;
 afterAll(async () => {
-  await app?.quit();
-  await live?.quit();
+  await app?.quit("cleanup");
+  await live?.quit("cleanup");
   removeTestDir(tmpRoot);
 });
 

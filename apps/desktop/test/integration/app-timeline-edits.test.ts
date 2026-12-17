@@ -39,7 +39,7 @@ import { clearShot, STORE, TL } from "./timeline-window.js";
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit().catch(() => {});
+  for (const a of apps.splice(0)) await a.quit("cleanup").catch(() => {});
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 

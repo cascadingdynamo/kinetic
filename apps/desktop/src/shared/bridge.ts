@@ -398,8 +398,8 @@ export interface KineticBridge {
     create(req: NewProjectRequest): Promise<CreateResult>;
     /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */
     chooseParent(start: string, title: string): Promise<string | null>;
-    /** Closes the open project (the next launch starts at the start screen). */
-    close(): Promise<void>;
+    /** The session actually closed, or null when a newer request won. */
+    close(): Promise<number | null>;
     /**
      * Test hooks only (absent otherwise): registers these templates in main's registry too, so
      * Create finds templates a test added to the page's registry. Ids are `<owner>.<name>`.

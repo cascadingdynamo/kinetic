@@ -27,7 +27,7 @@ import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
+import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -55,6 +55,7 @@ type Cmd =
   | { id: number; cmd: "launchArrives"; folder?: string }
   | { id: number; cmd: "endingNotes" }
   | { id: number; cmd: "releaseLibraryReads" }
+  | { id: number; cmd: "snapshotCount" }
   | { id: number; cmd: "snapshotsTaken"; timeoutMs: number }
   | {
       id: number;
@@ -76,7 +77,7 @@ type Cmd =
   | { id: number; cmd: "allWindows" }
   | { id: number; cmd: "mainThrottling" }
   | { id: number; cmd: "win"; key: string; op: WinOp }
-  | { id: number; cmd: "quit" };
+  | { id: number; cmd: "quit"; how?: "cleanup" };
 
 /** What a test does to one extra window (`a.win(key)`, app-harness.ts). */
 type WinOp =
@@ -237,8 +238,8 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
-/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
-    gate, as on a stalled disk. */
+/** `holdWrites`: while set, each settings file write (or only those of `file`; "snapshots" holds
+    the snapshots' files instead) waits at this gate, as on a stalled disk. */
 let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
@@ -403,6 +404,7 @@ trackMainWork(mainWork, ipcMain, StateStore);
 // The project snapshots, apart: whenSettled() does not wait for them (snapshotsTaken() does).
 const snapshotWork = workTracker();
 trackSnapshots(snapshotWork, ProjectSnapshots);
+const letGoOfSnapshots = snapshotWaits(ProjectSnapshots);
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -479,6 +481,10 @@ startWindowApp({
       if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
         await held.released;
       return await io.writeFile(path, data);
+    },
+    writeNew: async (path, data) => {
+      if (writesHeld?.file === "snapshots" && path.includes(".partial-")) await writesHeld.released;
+      return await io.writeNew(path, data);
     },
   }),
   restartSeam: {
@@ -935,6 +941,8 @@ startWindowApp({
       case "releaseLibraryReads":
         releaseLibrary();
         return { ok: true };
+      case "snapshotCount":
+        return snapshotWork.running().length;
       case "snapshotsTaken":
         await snapshotWork.idle(c.timeoutMs);
         return { ok: true };
@@ -1036,6 +1044,7 @@ startWindowApp({
   };
   process.on("message", (m: Cmd) => {
     if (m.cmd === "quit") {
+      if (m.how === "cleanup") letGoOfSnapshots();
       // The app's one quit path: the last saves (bounded), then the answer, then the exit once
       // the answer has gone out. The harness's exit bound then covers only the process ending,
       // and it hears whether every settings write landed. Every process of this app goes with

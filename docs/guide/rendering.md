@@ -15,9 +15,10 @@ Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignore
 ## What a render returns
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
+- `checkFrames(project, range, onChecked, signal)` draws a range only to find its clip errors, for the `check` tool: one job and one worker, and a PNG only of the first frame, which fails when the canvas is larger than one can be. After a clip freezes it goes on at that frame. As in an export, what a component keeps between frames stays.
 - `strip(project, picture)` puts frames that are drawn already into one labelled picture (`apps/desktop/src/main/frame-strip.ts` says where each goes). The host page draws it, not the worker, so component code can't change a label.
 - `exportMp4(project, out, onProgress, signal)` writes `out` and returns problems and clip errors (one entry per clip and error, at the first frame it happened).
-- `inspect` and `renderFrame` also take a `signal`. Aborted, they reject with an `AbortError` whose `stopped` names the clips the watchdog stopped in that job.
+- `inspect`, `renderFrame` and `checkFrames` also take a `signal`. Aborted, they reject with an `AbortError` whose `stopped` names the clips the watchdog stopped in that job (for `checkFrames`, on the frame it was at).
 - Problems never stop a render, with four exceptions, where the call fails with `RenderBlockedError` (it carries the problems): the project file is missing or unparsable, it fails schema validation (wrong shape, bad settings), the component files do not build, or a component file doesn't finish loading (see [stalls](#stalls-and-a-frozen-host-page)).
 - A component module that builds but fails when it is loaded (for example a top-level `import()` that is refused) does not block: it is a `component-build` problem and its clips draw placeholders with `unknown-component` clip errors.
 
@@ -31,7 +32,7 @@ When a component throws during drawing, the [worker](../../apps/desktop/src/work
 
 ## Fonts and images
 - Each font asset is registered under the family `kinetic-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
-- A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
+- A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. A clip whose font or image isn't set gets the same, with a message that says which and how to set one. There is never a fallback font.
 
 ## The watchdog
 Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).

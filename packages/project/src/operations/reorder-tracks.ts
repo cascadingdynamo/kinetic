@@ -19,8 +19,8 @@ export const reorderTracks: Operation<ReorderTracksPayload> = {
     whenToUse:
       "To change which track draws on top of which. To move one clip to another track use moveClip.",
     verify: {
-      kind: "project",
-      why: "Layer order can change any frame where clips overlap: render across the project.",
+      kind: "frames",
+      why: "Render the frames where clips of the tracks that changed places overlap: no other can look different.",
     },
     fields: { order: "Every track id once, in the new order." },
     example: { order: ["background", "locked", "main", "audio"] },

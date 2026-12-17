@@ -9,11 +9,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { browseWait } from "./snapshot-timing.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit();
+  for (const a of apps.splice(0)) await a.quit("cleanup");
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 const profile = () => {
@@ -43,7 +44,8 @@ async function closeProject(a: AppHarness) {
   await a.ui(
     "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close Project')).click()",
   );
-  await a.waitFor(START);
+  // the close waits for the opening copy
+  await a.waitFor(START, browseWait("the project closed"));
 }
 const openRecent = (a: AppHarness) =>
   a.ui("document.querySelector('.k-start-recent-item').click(), 0");

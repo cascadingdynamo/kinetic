@@ -69,7 +69,9 @@ export type ToWorker =
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
   /** Preview: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
   | { type: "bitmap"; frame: number; skip: string[]; frameTimeoutMs: number }
-  | { type: "export"; skip: string[]; frameTimeoutMs: number };
+  | { type: "export"; skip: string[]; frameTimeoutMs: number }
+  /** Draw these frames only to find their clip errors: no picture is made. */
+  | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
 
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
@@ -91,6 +93,8 @@ export type FromWorker =
       clips: ClipGeometry[];
     }
   | { type: "progress"; done: number; total: number }
+  /** One frame of a `check` is done. */
+  | { type: "checked"; frame: number; clipErrors: ClipError[] }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
   | { type: "fatal"; message: string; blocked?: boolean }
@@ -126,6 +130,16 @@ export interface StripPicture {
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
   | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
+  /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
+      frame is started, but one is always drawn. Answered with a `checked` for each frame. */
+  | ({
+      type: "check";
+      jobId: number;
+      load: LoadPayload;
+      first: number;
+      last: number;
+      until: number;
+    } & JobLimits)
   /** Load and validate only (no frame drawn); answered with `inspected`. */
   | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
   /** Puts finished frames into one picture. No component code runs; answered with `strip`. */
@@ -157,6 +171,8 @@ export type HostReply =
     }
   | { type: "strip"; jobId: number; png: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
+  /** `ended`: the last one of the job. */
+  | { type: "checked"; jobId: number; frame: number; clipErrors: ClipError[]; ended: boolean }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
