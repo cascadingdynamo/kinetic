@@ -426,7 +426,8 @@ it("a Blank project gets a component and text from what learn says alone", async
     ...fonts,
   ]);
 
-  const checked = await server.call("check", { from_frame: 100, to_frame: 160 });
+  // the text ends at 89, the component starts at 100
+  const checked = await server.call("check", { from_frame: 85, to_frame: 145 });
   expect(checked.result?.structuredContent).toMatchObject({ ok: true, problems: [] });
   const colours = async (frame: number) => {
     const { png, told } = await lookWith(server, { frames: [frame] });

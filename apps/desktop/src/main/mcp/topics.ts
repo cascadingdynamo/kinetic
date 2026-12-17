@@ -313,7 +313,7 @@ const limitLines = (): string[] => [
   `- ${NO_MODIFIERS}\n`,
   "## WebGL (experimental)\n",
   "- A component can draw with WebGL on an `OffscreenCanvas` of its own and put that on the frame with `ctx.drawImage`. It works today; a later version may change that.",
-  "- It needs a usable graphics card. Without one, `getContext` gives `null`: throw an error in `draw` that says so. The clip then fails like any other: a red placeholder, in an exported video too, and no simpler picture in its place.",
+  "- It needs a usable graphics card. Without one, `getContext` can give `null`: throw an error in `draw` that says so. Throw one too when a shader doesn't compile or `gl.isContextLost()`, or the clip is blank and nothing reports it. A clip that throws fails like any other: a red placeholder, in an exported video too, and no simpler picture in its place.",
   "- Pixels can differ between computers, graphics cards and drivers, and two exports on one computer aren't promised to match. Tell the user so.",
   "- Make the canvas once per component file, not per frame, but get its context and build the shaders in the first `draw`: an error at the top of a file stops every component of the project. Clips that share the component share the canvas, so draw each frame whole, from `props` and `time` alone.\n",
   "## A seamless loop\n",
