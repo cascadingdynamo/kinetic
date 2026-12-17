@@ -3,10 +3,13 @@
  * followed. Every path an agent gives goes through `resolveProject` or `confine`. Also the name a
  * client gets in History, and the block that sets a client up (`kinetic mcp --config`).
  */
-import { lstat, realpath, stat } from "node:fs/promises";
+import { access, constants, lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
+import { CodedError } from "../../shared/coded-error.js";
+import { userDataFromEnv } from "../launch-args.js";
 import { isInside } from "../library.js";
 
 /** A seam for tests: Windows paths on any computer. */
@@ -217,4 +220,33 @@ export function setupBlock(folders: readonly string[], install: Install): string
     /[\u0080-\uffff]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
+}
+
+/** The setup block of this run's own install: the one `kinetic mcp --config` prints and Settings
+    copies. `added` goes after the folders. Throws for a folder that can't be used, and for a Mac
+    app whose path won't last. */
+export async function ownSetupBlock(
+  folders: readonly string[],
+  added: readonly string[] = [],
+): Promise<string> {
+  // A disk image, and the place macOS runs a fresh download from (App Translocation), are
+  // read-only; a folder someone keeps an app in isn't, on another drive either.
+  if (process.platform === "darwin")
+    await access(process.execPath, constants.W_OK).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "EROFS")
+        throw new CodedError(
+          "appNotInstalled",
+          {},
+          "Kinetic runs from a place that won't last: move it to the Applications folder first",
+        );
+    });
+  const script = process.defaultApp ? process.argv[1] : undefined;
+  return setupBlock([...(await resolveProjects(folders)), ...added], {
+    platform: process.platform,
+    execPath: process.execPath,
+    ...(script === undefined ? {} : { script: path.resolve(script) }),
+    // beside main.cjs, the one bundle the window and the commands both run from
+    bridge: path.join(path.dirname(fileURLToPath(import.meta.url)), "mcp-bridge.cjs"),
+    env: { ...process.env, KINETIC_USER_DATA: userDataFromEnv() },
+  });
 }

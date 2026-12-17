@@ -330,7 +330,10 @@ textarea {
   height: var(--k-space-5);
 }
 .k-btn:disabled,
-.k-btn:disabled:hover {
+.k-btn:disabled:hover,
+.k-btn[aria-disabled="true"],
+.k-btn[aria-disabled="true"]:hover,
+.k-btn[aria-disabled="true"]:active {
   background: var(--k-panel-2);
   border-color: var(--k-line);
   color: var(--k-faint);

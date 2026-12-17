@@ -35,6 +35,7 @@ import {
   agentAccess,
 } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
@@ -56,11 +57,11 @@ import {
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
 import { KeptHost } from "./kept-host.js";
-import { userDataFromEnv, userPath } from "./launch-args.js";
+import { userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { frictionReport, frictionText } from "./mcp/friction.js";
 import { itemsOf, resolveItem } from "./mcp/items.js";
-import { isOutside, resolveProjects, setupBlock } from "./mcp/projects.js";
+import { isOutside, ownSetupBlock, resolveProjects } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
@@ -802,22 +803,15 @@ class Cli {
   }
 
   async mcp(folders: readonly string[], o: Options): Promise<number> {
-    const projects = await resolveProjects(folders.map((f) => userPath(f))).catch((e: Error) => {
-      throw new UsageError(`mcp: ${e.message}`);
-    });
+    const unusable = (e: Error) => {
+      throw new UsageError(`mcp: ${ipcMessage(e)}`);
+    };
+    const given = folders.map((f) => userPath(f));
     if (o.config) {
-      const script = process.defaultApp ? process.argv[1] : undefined;
-      await out(
-        setupBlock(o.dev ? [...projects, "--dev"] : projects, {
-          platform: process.platform,
-          execPath: process.execPath,
-          ...(script === undefined ? {} : { script: resolve(script) }),
-          bridge: join(dirname(fileURLToPath(import.meta.url)), "mcp-bridge.cjs"),
-          env: { ...process.env, KINETIC_USER_DATA: userDataFromEnv() },
-        }),
-      );
+      await out(await ownSetupBlock(given, o.dev ? ["--dev"] : []).catch(unusable));
       return EXIT.ok;
     }
+    const projects = await resolveProjects(given).catch(unusable);
     const end = await serveMcp({
       projects,
       userDataDir: app.getPath("userData"),

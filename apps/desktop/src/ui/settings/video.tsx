@@ -37,7 +37,7 @@ import { Select } from "../look/kit/Select.js";
 import type { Text } from "../look/kit/text.js";
 import { useStore } from "../store.js";
 import { FactRow } from "./SettingRow.js";
-import { matchesWords, parseQuery, textsOf } from "./search.js";
+import { findsText, textsOf } from "./search.js";
 import { useTimeFormat } from "./time-format.js";
 import { recordAction, registerUndoFact, type SettingSnap } from "./undo.js";
 import { inSettings } from "./window-key.js";
@@ -297,9 +297,7 @@ export function videoFacts(project: Project, format: TimeFormat): VideoFact[] {
     finds it (none is a registry setting: never "changed", never applied after a restart, never
     an extension's). */
 export function factMatches(query: string, fact: VideoFact): boolean {
-  const q = parseQuery(query);
-  if (q.changed || q.restart || q.owners.length > 0) return false;
-  return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
+  return findsText(query, [fact.label, ...textsOf(fact.titleKey), fact.value]);
 }
 
 /** What a video setting's box (the kit's InlineNumber) calls, wired to the history. */

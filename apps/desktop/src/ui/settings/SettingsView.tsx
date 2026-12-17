@@ -43,7 +43,7 @@ import {
   settingsAskedCount,
   subscribeSettingsTarget,
 } from "../commands/overlays.js";
-import { runCommand } from "../commands/registry.js";
+import { commandName, getCommands, runCommand, unavailableReason } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
 import { AlertIcon, CheckIcon, ErrorIcon, MoreIcon, SearchIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
@@ -61,6 +61,7 @@ import { Notice } from "../look/kit/Notice.js";
 import { SearchField } from "../look/kit/SearchField.js";
 import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import { requestCloseWindow } from "../windows/index.js";
@@ -75,7 +76,7 @@ import {
 } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
 import { FOCUSABLE, SettingRow } from "./SettingRow.js";
-import { isEmptyQuery, searchSettings } from "./search.js";
+import { findsText, isEmptyQuery, searchSettings, textsOf } from "./search.js";
 import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
 import { useTimeFormat } from "./time-format.js";
 import { factMatches, VideoRows, videoFacts } from "./video.js";
@@ -109,6 +110,44 @@ export function tabView(
     section,
     rows: rowsOf(section.id, defs),
   }));
+}
+
+const commandOf = (id: string) => getCommands().find((c) => c.id === id);
+
+/** The section's actions `query` finds by name, in English too (all, while nothing is searched). */
+export function actionsFound(section: SectionDef, query: string): string[] {
+  return (section.actions ?? []).filter((id) => {
+    const c = commandOf(id);
+    if (c === undefined) return false;
+    return isEmptyQuery(query) || findsText(query, [commandName(c), ...textsOf(`command.${id}`)]);
+  });
+}
+
+/** A section's action (`SectionDef.actions`): a button where its settings' controls are, named by
+    its command; greyed with the reason when it can't run, still a Tab stop so that is heard. */
+export function ActionRow({ id }: { id: string }) {
+  const c = commandOf(id);
+  if (!c) return null;
+  const reason = unavailableReason(c, SETTINGS_WINDOW);
+  return (
+    <div className="k-settings-row k-settings-action" data-action={id}>
+      <span className="k-settings-label-cell" />
+      <div className="k-settings-control">
+        <span className="k-settings-fit">
+          {/* always in the tooltip: the button stays the same one, with its focus */}
+          <Tooltip title={reason ?? commandName(c)} disabled={reason === undefined}>
+            <Button
+              {...(reason === undefined
+                ? { onClick: () => void inSettings(() => runCommand(id)) }
+                : { "aria-disabled": true })}
+            >
+              {commandName(c)}
+            </Button>
+          </Tooltip>
+        </span>
+      </div>
+    </div>
+  );
 }
 
 /** Where the dialog opens: the target setting's tab and section, else the App tab's first. */
@@ -287,12 +326,14 @@ function SettingsBody({
   const format = useTimeFormat();
   const facts = tab === "project" ? videoFacts(project, format) : [];
   const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
-  const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
-  const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
+  const countOf = (s: SectionDef) =>
+    (s.id === VIDEO ? foundFacts.length : (found.perSection[s.id] ?? 0)) +
+    actionsFound(s, query).length;
+  const total = shown.reduce((n, s) => n + countOf(s.section), 0);
   // A section's badge says what it holds (search matches), never how many of its settings differ
   // from their defaults (owner, 2026-12-03).
   const items: SectionListItem<string>[] = shown.map(({ section: s }) => {
-    const matches = countOf(s.id);
+    const matches = countOf(s);
     return {
       value: s.id,
       title: keyText(s.title),
@@ -330,13 +371,16 @@ function SettingsBody({
         ) : (
           current.rows.map((def) => <SettingRow key={def.id} def={def} />)
         )}
+        {actionsFound(current.section, query).map((id) => (
+          <ActionRow key={id} id={id} />
+        ))}
       </div>
     );
   else if (total === 0)
     body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
   else
     body = shown.map(({ section: s, rows }) => {
-      if (countOf(s.id) === 0) return null;
+      if (countOf(s) === 0) return null;
       return (
         <section
           key={s.id}
@@ -355,6 +399,9 @@ function SettingsBody({
                 .filter((d) => foundIds.has(d.id))
                 .map((def) => <SettingRow key={def.id} def={def} />)
             )}
+            {actionsFound(s, query).map((id) => (
+              <ActionRow key={id} id={id} />
+            ))}
           </div>
         </section>
       );

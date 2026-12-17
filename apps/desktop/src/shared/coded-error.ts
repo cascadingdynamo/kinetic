@@ -19,13 +19,16 @@ export type EditorFailureCode =
   | "notFile"
   | "notOpenable";
 
+/** Every code: the editor's, and an app that has to be moved first (main/mcp/projects.ts). */
+export type FailureCode = EditorFailureCode | "appNotInstalled";
+
 export const CODE_MARK = "[code] ";
 
 const CODED = /^\[code\] (\{[^\n]*\})\n/;
 
 export class CodedError extends Error {
   constructor(
-    readonly code: EditorFailureCode,
+    readonly code: FailureCode,
     readonly values: Readonly<Record<string, string>>,
     english: string,
   ) {
@@ -42,7 +45,7 @@ export function withoutCode(message: string): string {
 /** The code and values of a `CodedError`, also after it crossed IPC (its message, unwrapped). */
 export function codeOf(
   message: string,
-): { code: EditorFailureCode; values: Record<string, string> } | null {
+): { code: FailureCode; values: Record<string, string> } | null {
   const m = CODED.exec(message);
   if (!m?.[1]) return null;
   try {
@@ -51,7 +54,7 @@ export function codeOf(
       return null;
     const values: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed.values)) if (typeof v === "string") values[k] = v;
-    return { code: parsed.code as EditorFailureCode, values };
+    return { code: parsed.code as FailureCode, values };
   } catch {
     return null;
   }

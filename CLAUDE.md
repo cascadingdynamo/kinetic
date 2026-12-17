@@ -81,6 +81,7 @@ Adding to one of these must not need edits elsewhere.
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
+| A button in Settings that runs a command | **Section actions** (ADR 0018): the command's id in the section's `actions` in `CORE_SECTIONS` |
 | New project template (Blank, Example, later user-saved or from an extension) | **Templates registry** (ADR 0013, `docs/decisions/0013-templates-registry.md`): id, title key, default size, and a source that makes its files (generated, or copied from a resource); the New Project dialog lists whatever it holds |
 | New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
 | Something that differs by OS or install | **Machine facts** (`apps/desktop/src/shared/machine-facts.ts`, ADR 0012): read with `machineFacts()`, declare `requires: [...]`; UI code never checks the platform itself (a guard) |
@@ -103,6 +104,7 @@ Adding to one of these must not need edits elsewhere.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
 - **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file, then run `npm run format:snapshot`. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump, only its reason (`npm run format:snapshot -- --no-bump "<member>: <why>"`); see `docs/decisions/0009-settings-registry.md`.
 - **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts`. From an extension: `api.registerSetting({ id: "<owner>.<section>.<name>", section, scope, kind, default, title })` (its own section through `api.registerSettingsSection`; title keys are its own), read with `api.settings.get`, written with `api.settings.set` (own ids only); add a contract test. Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
+- **Section action** (a button in Settings): register the command, then add its id to the section's `actions` in `CORE_SECTIONS` (`apps/desktop/src/shared/settings/core.ts`). Kinetic's own sections only. Guide: `docs/guide/settings.md`.
 - **New UI text:** a key in the area file of `apps/desktop/src/shared/strings/en/` that holds its neighbours, with its slot and translator note; never a literal. From an extension: an in-tree one adds its keys there under its owner id and reads them with `api.t`; any other calls `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })` (each entry must pass the copy lint) and then `api.t`. Panel and command titles and toasts take only `api.t` text. Guide: `docs/guide/strings.md`.
 
 ## When a request doesn't fit an extension point
