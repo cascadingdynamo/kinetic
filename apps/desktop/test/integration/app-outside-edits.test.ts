@@ -373,6 +373,14 @@ describe("the project ends while writes are under way (#283)", () => {
     expect(readFileSync(copy)).toEqual(original);
   });
 
+  it("a cleanup quit leaves the opening copy unfinished (the harness's own, not the app's)", async () => {
+    const { file, a } = await openCopy(undefined, (app) => app.holdWrites(true, "snapshots"));
+    app = undefined;
+    // the copy is held for good: a quit that waited for it would fail at its bound
+    await a.quit("cleanup");
+    expect(await listSnapshots(join(file, ".."))).toEqual([]);
+  });
+
   it.each(["close", "quit"])(
     "%s keeps your last edits and an agent's, and leaves no lock or half copy",
     async (how) => {

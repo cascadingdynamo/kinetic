@@ -42,7 +42,7 @@ import {
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 /** The main window or Settings' (`app.win("settings")`): what these tests drive in either. */
@@ -471,7 +471,7 @@ inWindow("Settings", () => {
       await until(s, resetShown(INCLUDE));
       expect(await s.ui(LAYOUT)).toEqual(layout);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -498,7 +498,7 @@ inWindow("Settings", () => {
       await until(s, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
       await until(s, `document.activeElement === ${control}`);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -546,7 +546,7 @@ inWindow("Settings", () => {
       await hover(again, label);
       await until(again, `(${tooltip}) === ${JSON.stringify(WORDS)}`);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(locales);
@@ -851,7 +851,7 @@ inWindow("Settings", () => {
         await until(app, `${stored("user", UI_SCALE)}.then(v => v === null)`);
         await until(app, `${stored("user", LANG)}.then(v => v === null)`);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
       }
@@ -871,7 +871,7 @@ inWindow("Settings", () => {
         await until(app, `${stored("user", UI_SCALE)}.then(v => v === null)`);
         await until(app, `${stored("user", LANG)}.then(v => v === null)`);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
       }
@@ -970,7 +970,7 @@ inWindow("Settings", () => {
         expect(await s.ui(NOT_ASKING)).toBe(true);
         expect(await s.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
         removeTestDir(out);
@@ -998,7 +998,7 @@ inWindow("Settings", () => {
           await app.ui("window.__kineticTest.settings.getValue('kinetic.appearance.uiScale')"),
         ).toBe(1.5);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
         removeTestDir(out);
@@ -1047,7 +1047,7 @@ inWindow("Settings", () => {
           await app.ui("window.__kineticTest.settings.getValue('kinetic.appearance.uiScale')"),
         ).toBe(1.25);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
         removeTestDir(out);
@@ -1086,7 +1086,7 @@ inWindow("Settings", () => {
       await hover(s, text);
       await until(s, `(${tooltip})?.endsWith('so, wie sie vorher waren') === true`);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(locales);
@@ -1139,7 +1139,7 @@ inWindow("Settings", () => {
       await until(s, `!${isCut}`);
       await until(s, `!${tipped}`);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(locales);
@@ -1262,7 +1262,7 @@ inWindow("Settings", () => {
       }
     } finally {
       // a failed check leaves the app running: its profile can't be removed while it runs
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(locales);
@@ -1558,7 +1558,7 @@ describe("the language (plan Task 8)", () => {
       await until(app, `${toasts("Xx: 1 séttîngs wéré ünüsàblé")} === 1`);
       expect(await app.ui(toasts("1 setting had an unusable value; it uses its default"))).toBe(0);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -1577,7 +1577,7 @@ describe("the language (plan Task 8)", () => {
       const stored = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
       expect(stored.values[LANGUAGE]).toBe("zz");
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -1646,7 +1646,7 @@ describe("settings import and export (plan Task 11)", () => {
       await until(app, `window.__kineticTest.settings.getValue("${UI}") === 1`);
       expect(await app.ui(stored("user", REPORT))).toBe("null");
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(out);
@@ -1706,7 +1706,7 @@ describe("settings import and export (plan Task 11)", () => {
         await until(s, "!!document.activeElement?.closest('[data-settings-search]')");
         expect(await app.ui(toastCount("Import"))).toBe(0);
       } finally {
-        await app?.quit();
+        await app?.quit("cleanup");
         app = undefined;
         removeTestDir(dir);
         removeTestDir(out);
@@ -1821,7 +1821,7 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       expect(await agent()).toBe("ran");
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values).toEqual({});
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
       removeTestDir(tmp);
@@ -1874,7 +1874,7 @@ describe("a choice whose stored value can't be used", () => {
         app = undefined;
       }
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -1980,7 +1980,7 @@ inWindow("the cue on a setting", () => {
       for (const d of [got?.dx, got?.dy, got?.dw, got?.dh])
         expect(Math.abs(d ?? 99)).toBeLessThanOrEqual(1);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(dir);
     }
@@ -2034,7 +2034,7 @@ inWindow("a question inside an action (Task 21 review)", () => {
       press(s, "Escape");
       await until(app, SETTINGS_CLOSED);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeExampleCopy(proj);
     }
@@ -2097,7 +2097,7 @@ inWindow("a question inside an action (Task 21 review)", () => {
       await until(s, NOT_ASKING);
       expect(await s.ui(TITLES)).toEqual([]);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeExampleCopy(proj);
     }

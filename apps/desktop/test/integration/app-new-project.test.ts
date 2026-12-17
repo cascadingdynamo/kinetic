@@ -53,7 +53,7 @@ let app: AppHarness | undefined;
 /** Folders a test made for itself (its own Documents, a profile, a read-only parent). */
 const temps: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   process.env.KINETIC_TEST_DOCUMENTS = docs;
   for (const d of temps.splice(0)) removeTestDir(d);

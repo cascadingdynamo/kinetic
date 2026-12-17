@@ -107,3 +107,20 @@ export function trackSnapshots(
     return tracker.track("snapshot", take.apply(this, args));
   };
 }
+
+/**
+ * Wraps the project snapshots' `whenIdle`, which the app's ending waits on (before the app makes
+ * any). Returns the call that lets every such wait go, for a cleanup quit: the process then exits
+ * with the copy unfinished, as a quit at its bound does.
+ */
+export function snapshotWaits(snapshots: { prototype: { whenIdle(): Promise<void> } }): () => void {
+  let letGo = () => {};
+  const gone = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  const whenIdle = snapshots.prototype.whenIdle;
+  snapshots.prototype.whenIdle = function (this: unknown) {
+    return Promise.race([whenIdle.call(this), gone]);
+  };
+  return letGo;
+}

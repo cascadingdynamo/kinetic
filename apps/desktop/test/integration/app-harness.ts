@@ -552,8 +552,8 @@ export interface AppHarness {
       window's timers run in that page, ADR 0016). */
   mainThrottling(): Promise<boolean>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
-      hides it first, when it was shown). */
-  quit(): Promise<QuitAnswer>;
+      hides it first, when it was shown). "cleanup": see `Driver.quit`. */
+  quit(how?: "cleanup"): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -849,8 +849,8 @@ export async function launchApp(o: {
     async kill() {
       await driver.kill();
     },
-    async quit() {
-      return await driver.quit();
+    async quit(how) {
+      return await driver.quit(how);
     },
     win(key) {
       const step = <T>(op: Record<string, unknown>) =>
@@ -939,7 +939,7 @@ export async function launchApp(o: {
     // the caller never gets the harness, so nothing else would quit this app; a quit that
     // fails is a note after the launch's own error, never in its place
     const notes: string[] = [];
-    await harness.quit().catch((q: unknown) => {
+    await harness.quit("cleanup").catch((q: unknown) => {
       notes.push(q instanceof Error ? q.message : String(q));
     });
     throw e instanceof Error ? withNotes(e, notes) : e;
