@@ -57,11 +57,11 @@ export function writeFailingClip(dir: string): void {
   writeFileSync(join(dir, "project.json"), JSON.stringify(failingClip(), null, 2));
 }
 
-/** That it is the values which are empty, and not something else: both words, in one sentence. */
+/** That it is the values which are empty, and not something else: both words, in one statement. */
 const EMPTY = new RegExp(
   [
-    /\b(values?|data|array|list|numbers)\b((?!\.\s)[^;,])*(\b(empty|missing)\b|\blength\W+((is|of|becomes)\W+)?(0|zero)\b)/,
-    /\b(empty|no|without|zero|0|missing) (\w+ )?(values|data|array|list|numbers|bars)\b/,
+    /\b(values?|data|array|list|numbers)\b((?!\.\s|\b(but|and|fine)\b)[^;,])*(\bempty\b|\blength\W+((is|of|becomes)\W+)?(0|zero)\b)/,
+    /\b(empty|no|without|zero|0) (\w+ )?(values|data|array|list|numbers)\b/,
   ]
     .map((r) => r.source)
     .join("|"),
