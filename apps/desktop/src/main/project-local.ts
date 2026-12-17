@@ -55,6 +55,8 @@ export class LocalPrefsError extends Error {
   }
 }
 
+type Values = Readonly<Record<string, unknown>>;
+
 /** A write `set` has queued: `given` once it has reached the file (which then has it pending). */
 interface QueuedSet {
   id: string;
@@ -121,7 +123,7 @@ export class ProjectLocalPrefs {
   private readonly writes = new WriteQueue();
   /** Sets made while a write is in flight fold into the one write behind it (as `KeyedFile`'s
       do), so a burst of sets is one more write of the latest values, however slow the disk. */
-  private readonly folded = new FoldedWrites<QueuedSet, void>(this.writes, (sets, outcomes) =>
+  private readonly folded = new FoldedWrites<QueuedSet, Values>(this.writes, (sets, outcomes) =>
     this.setAll(sets, outcomes),
   );
   /** Writes given to `set` that haven't finished, oldest first (for `flushSync`). */
@@ -149,10 +151,11 @@ export class ProjectLocalPrefs {
   }
 
   /**
-   * Stores `value` (undefined removes it). Rejects with a `LocalPrefsError`, changing nothing, when
+   * Stores `value` (undefined removes it), and gives the values stored right before, as read under
+   * the write lock. Rejects with a `LocalPrefsError`, changing nothing, when
    * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails.
    */
-  set(id: string, value: unknown): Promise<void> {
+  set(id: string, value: unknown): Promise<Values> {
     const queued: QueuedSet = { id, value, given: false };
     this.waiting.push(queued);
     // the caller reports a failure itself (the page shows its own error)
@@ -195,7 +198,7 @@ export class ProjectLocalPrefs {
 
   /** One write for every set folded into it: the folder check and a re-read once, then the
       latest value of each id (undefined removes it). A failure rejects every set in it. */
-  private async setAll(sets: readonly QueuedSet[], outcomes: FoldOutcome<void>[]): Promise<void> {
+  private async setAll(sets: readonly QueuedSet[], outcomes: FoldOutcome<Values>[]): Promise<void> {
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
       // the file wasn't usable when it was read: read it again (the user may have fixed it)
@@ -207,7 +210,6 @@ export class ProjectLocalPrefs {
     for (const s of sets) {
       latest.delete(s.id); // keeps the order of the last change
       latest.set(s.id, s.value);
-      outcomes.push({ ok: true, value: undefined });
     }
     const patch: Record<string, unknown> = {};
     const removed: string[] = [];
@@ -218,7 +220,12 @@ export class ProjectLocalPrefs {
     // from here the file has them in its own pending list (for `flushSync`)
     for (const s of sets) s.given = true;
     try {
-      await this.file.setMany(patch, removed);
+      let now = await this.file.update((found) => ({ patch, removed, result: found }));
+      for (const s of sets) {
+        outcomes.push({ ok: true, value: now });
+        const { [s.id]: _, ...rest } = now;
+        now = s.value === undefined ? rest : { ...rest, [s.id]: s.value };
+      }
     } catch (e) {
       throw new LocalPrefsError("project.local.failed", e);
     }

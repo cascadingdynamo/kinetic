@@ -1,11 +1,12 @@
 /**
- * Settings for agents (#104): list, read, set and reset, as `kinetic settings` does and the MCP
- * server's `list_settings` and `set_setting` will. No argv and no stdout here. Everything comes from
+ * Settings for agents (#104): list, read, set and reset, as `kinetic settings` and the MCP server's
+ * `list_settings` and `set_setting` do. No argv and no stdout here. Everything comes from
  * the settings registry, so a new setting needs no change here.
  *
  * Who calls can't be told from an agent, so each setting's own level (`agentAccessOf`) always
- * decides and nothing turns it off: `allowed` is read and written; `ask` is read, and a write is
- * refused so that the user is asked; `blocked` is neither read nor written, only named. A write of a
+ * decides: `allowed` is read and written; `ask` is read, and a write is refused unless it comes with
+ * the MCP server's approval of exactly this change (`checkSetting` says what to ask about); `blocked`
+ * is neither read nor written, only named, whatever comes with it. A write of a
  * project setting changes project.json, so Agent Edits (shared/agent-access.ts) must allow it too.
  *
  * A value is checked by the setting's own schema and scope (`checkScopedWrite`) and stored where
@@ -22,8 +23,9 @@ import { agentAccess } from "../shared/agent-access.js";
 import { agentAccessOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../shared/settings/types.js";
 import { storedUserSettings } from "./agent-access.js";
-import { type ApplyResult, applyCalls } from "./cli-apply.js";
+import { type ApplyResult, applyCalls, type SeenCheck } from "./cli-apply.js";
 import { type FileIo, ioOf, KeyedFile, reasonOf } from "./keyed-file.js";
+import type { Approval } from "./mcp/approval.js";
 import { PENDING_SUFFIX } from "./pending-file.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { prefsOf } from "./project-session.js";
@@ -48,7 +50,21 @@ export interface AgentSettingsOptions {
   /** Who writes, shown in History for a project setting (default `kinetic apply`'s). */
   agent?: string;
   io?: Partial<FileIo>;
+  /** Ends a write that hasn't started: it rejects with the signal's reason. */
+  signal?: AbortSignal;
+  /** One more no, asked right before the write too, for a project setting under the write lock. */
+  allowed?: () => Promise<SettingsRefusal | null>;
+  /** One Allow Once: makes Ask First a yes for the one change it was about, once. It opens nothing
+      that is Blocked. */
+  approval?: Approval;
+  /** For a project setting, as `applyCalls` takes them: the request the write belongs to in
+      History, and the check that it replaces nothing the agent hasn't seen. */
+  request?: string;
+  seen?: SeenCheck;
 }
+
+/** A value to store, or null to remove the stored one. */
+export type SettingChange = { value: unknown } | null;
 
 export type { SettingsRefusal };
 export type Refused = { ok: false; refusal: SettingsRefusal };
@@ -76,6 +92,11 @@ export interface SettingEntry {
   noValue?: "blocked" | "needsProject" | "unreadable";
 }
 
+export interface ValueBefore {
+  value: unknown;
+  stored: boolean;
+}
+
 export type SettingWritten = {
   ok: true;
   setting: SettingEntry;
@@ -83,6 +104,8 @@ export type SettingWritten = {
   written: boolean;
   /** True when the change waits for a restart of Kinetic. */
   restart: boolean;
+  /** The value that was in use right before, and whether it was stored (else it is the default). */
+  before: ValueBefore;
   /** When the change shows, if not at once. */
   note?: string;
   /** A project setting's write, as `kinetic apply` reports it (its snapshot included). */
@@ -138,14 +161,20 @@ function find(id: string, o: AgentSettingsOptions): { def: AnySettingDef } | Ref
 
 const isBlocked = (def: AnySettingDef) => agentAccessOf(def) === "blocked";
 
+type Values = Readonly<Record<string, unknown>>;
+
 /** A scope's stored values and how to write one (undefined removes it; answers whether the file
     was written), or why they can't be used. */
 interface Store {
-  values: Readonly<Record<string, unknown>>;
+  values: Values;
+  /** `before`: the stored values right before the write, as read under the write lock. */
   write(
     id: string,
     value: unknown,
-  ): Promise<Pick<SettingWritten, "written" | "note" | "change"> | Refused>;
+    may: () => Promise<SettingsRefusal | null>,
+  ): Promise<(Pick<SettingWritten, "written" | "note" | "change"> & { before: Values }) | Refused>;
+  /** Why a write now would be refused, as far as that can be told without one. */
+  refuses?(id: string, value: unknown): Promise<SettingsRefusal | null>;
 }
 
 async function openAppFile(
@@ -165,22 +194,23 @@ async function openAppFile(
       : null;
   const early = await waits();
   if (early) return refuse(early);
+  /** The app's changes from while the file was held go on top of it at its next start: a write now
+      would be lost under them, or set them aside. */
+  const pends = async (): Promise<SettingsRefusal | null> =>
+    (await io.lstat(join(dir, name + PENDING_SUFFIX)).catch(() => null))
+      ? {
+          code: "setting.busy",
+          message: `Kinetic has changes waiting to be saved to ${name}.`,
+          fix: "Try again in a minute. If they still wait, quit Kinetic and start it again.",
+        }
+      : null;
   // only reads: a broken file stays where it is for the app, which has its backup
   const { file, read } = await KeyedFile.load(dir, name, io, {
     createDir: false,
     setAside: false,
     beforeWrite: async () => {
-      const late = await waits();
+      const late = (await waits()) ?? (await pends());
       if (late) throw new SettingsRefusedError(late);
-      const pending = await io.lstat(join(dir, name + PENDING_SUFFIX)).catch(() => null);
-      // the app's changes from while the file was held go on top of it at its next start: a write
-      // now would be lost under them, or set them aside
-      if (pending)
-        throw new SettingsRefusedError({
-          code: "setting.busy",
-          message: `Kinetic has changes waiting to be saved to ${name}.`,
-          fix: "Try again in a minute. If they still wait, quit Kinetic and start it again.",
-        });
     },
   });
   if (read !== "ok" && read !== "missing")
@@ -191,17 +221,15 @@ async function openAppFile(
     });
   return {
     values: file.values(),
+    refuses: pends,
     async write(id, value) {
       await io.mkdir(dir, true);
-      if (value !== undefined) {
-        await file.set(id, value);
-        return { written: true };
-      }
-      const written = await file.update((values) => {
-        const had = Object.hasOwn(values, id);
-        return { removed: had ? [id] : [], result: had };
+      return file.update((before) => {
+        if (value !== undefined)
+          return { patch: { [id]: value }, result: { written: true, before } };
+        const written = Object.hasOwn(before, id);
+        return { removed: written ? [id] : [], result: { written, before } };
       });
-      return { written };
     },
   };
 }
@@ -231,10 +259,13 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
   return {
     values: prefs.values(),
     async write(id, value) {
-      if (value === undefined && !Object.hasOwn(prefs.values(), id)) return { written: false };
-      await prefs.set(id, value);
+      const found = prefs.values();
+      if (value === undefined && !Object.hasOwn(found, id))
+        return { written: false, before: found };
+      const before = await prefs.set(id, value);
       return {
         written: true,
+        before,
         note: "If the project is open in Kinetic, it shows once the project is opened again.",
       };
     },
@@ -242,35 +273,57 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
 }
 
 function openProject(dir: string, text: string, o: AgentSettingsOptions): Store | Refused {
-  const parsed = parseProjectText(text);
-  const values = "json" in parsed ? prefsOf(parsed.json) : undefined;
+  const valuesIn = (bytes: string): Values | undefined => {
+    const parsed = parseProjectText(bytes);
+    return "json" in parsed ? prefsOf(parsed.json) : undefined;
+  };
+  const values = valuesIn(text);
   if (values === undefined)
     return refuse({
       code: "setting.fileUnusable",
       message: `project.json in ${dir} can't be read as a project.`,
       fix: `Run \`kinetic validate ${dir}\` to see what is wrong, fix it, then try again.`,
     });
+  const run = async (
+    id: string,
+    value: unknown,
+    more: Pick<NonNullable<Parameters<typeof applyCalls>[5]>, "dryRun" | "allowed">,
+  ): Promise<Extract<ApplyResult, { ok: true }> | Refused> => {
+    const payload = value === undefined ? { id } : { id, value };
+    const r = await applyCalls(
+      dir,
+      [{ type: "setProjectPref", payload }],
+      createOperationContext(),
+      o.io,
+      o.signal,
+      {
+        ...(o.agent === undefined ? {} : { agent: o.agent }),
+        ...(o.request === undefined ? {} : { request: o.request }),
+        ...(o.seen === undefined ? {} : { seen: o.seen }),
+        ...more,
+      },
+    );
+    if (r.ok) return r;
+    const { index: _, type: __, at: ___, fix, ...refusal } = r.refusal;
+    return refuse({
+      ...refusal,
+      fix: fix ?? "Correct what the message names, then try again.",
+    });
+  };
   return {
     values,
-    async write(id, value) {
-      const payload = value === undefined ? { id } : { id, value };
-      const r = await applyCalls(
-        dir,
-        [{ type: "setProjectPref", payload }],
-        createOperationContext(),
-        o.io,
-        undefined,
-        o.agent === undefined ? {} : { agent: o.agent },
-      );
-      if (r.ok) return { written: r.written, change: r };
-      const { code, message, field, errno, fix } = r.refusal;
-      return refuse({
-        code,
-        message,
-        ...(field === undefined ? {} : { field }),
-        ...(errno === undefined ? {} : { errno }),
-        fix: fix ?? "Correct what the message names, then try again.",
-      });
+    async write(id, value, may) {
+      let before: Values = values;
+      const allowed = async (bytes: Buffer) => {
+        before = valuesIn(bytes.toString("utf8")) ?? {};
+        return may();
+      };
+      const r = await run(id, value, { allowed });
+      return "refusal" in r ? r : { written: r.written, change: r, before };
+    },
+    async refuses(id, value) {
+      const r = await run(id, value, { dryRun: true });
+      return "refusal" in r ? r.refusal : null;
     },
   };
 }
@@ -296,7 +349,7 @@ async function open(def: AnySettingDef, o: AgentSettingsOptions): Promise<Store 
 /** `def` with its value from `values`; a blocked setting is only named, whatever is given. */
 function entryOf(
   def: AnySettingDef,
-  from: { values: Readonly<Record<string, unknown>> } | { noValue: SettingEntry["noValue"] },
+  from: { values: Values } | { noValue: SettingEntry["noValue"] },
 ): SettingEntry {
   const named = {
     id: def.id,
@@ -314,9 +367,14 @@ function entryOf(
     default: def.default,
   };
   if (!("values" in from)) return { ...about, noValue: from.noValue ?? "unreadable" };
-  const stored = Object.hasOwn(from.values, def.id);
-  const { value, bad } = resolveValue(def, from.values[def.id], stored);
-  return { ...about, value, stored, ...(bad ? { bad } : {}) };
+  return { ...about, ...valueIn(def, from.values) };
+}
+
+/** The value of `def` in use when `values` are stored. */
+function valueIn(def: AnySettingDef, values: Values): ValueBefore & { bad?: true } {
+  const stored = Object.hasOwn(values, def.id);
+  const { value, bad } = resolveValue(def, values[def.id], stored);
+  return { value, stored, ...(bad ? { bad } : {}) };
 }
 
 /** Every setting with its value. One whose value can't be given says why (`noValue`); `problems`
@@ -395,39 +453,111 @@ function writeRefusal(def: AnySettingDef, e: unknown): Refused {
   });
 }
 
-/** `change` null: a reset. A missing value (undefined) is refused as a bad one, never a reset. */
-async function write(
-  id: string,
-  change: { value: unknown } | null,
+/** What stands in the way of changing `def` now: a refusal no one can lift here, or else one that
+    an approval lifts. */
+async function levels(
+  def: AnySettingDef,
   o: AgentSettingsOptions,
-): Promise<SettingWritten | Refused> {
-  const found = find(id, o);
-  if ("refusal" in found) return found;
-  const { def } = found;
-  const level = levelRefusal(def);
-  if (level) return refuse(level);
+): Promise<{ no?: SettingsRefusal; asks?: SettingsRefusal }> {
+  const own = levelRefusal(def);
+  if (own && isBlocked(def)) return { no: own };
   // a project setting is kept in project.json: writing it is an edit of the project
   if (def.scope === "project") {
     const editing = agentAccess("editing", await storedUserSettings(o.userDataDir, ioOf(o.io)));
-    if (editing.access !== "allowed") return refuse(editing.refusal);
+    if (editing.access === "blocked") return { no: editing.refusal };
+    if (editing.access === "ask") return { asks: own ?? editing.refusal };
   }
+  return own ? { asks: own } : {};
+}
+
+/** What an approval is for: this very change, in this project when it is one's setting. */
+const exactOf = (def: AnySettingDef, change: SettingChange, o: AgentSettingsOptions) => ({
+  setting: def.id,
+  change,
+  ...(def.scope === "project" || def.scope === "project-local" ? { project: o.projectDir } : {}),
+});
+
+/** The setting `id` and where it is kept, once nothing but a question stands in the way of
+    `change`. A missing value (undefined) is refused as a bad one, never a reset. */
+async function ready(
+  id: string,
+  change: SettingChange,
+  o: AgentSettingsOptions,
+  canAsk: boolean,
+): Promise<{ def: AnySettingDef; store: Store; asks?: SettingsRefusal } | Refused> {
+  const found = find(id, o);
+  if ("refusal" in found) return found;
+  const { def } = found;
+  const { no, asks } = await levels(def, o);
+  const refusal = no ?? (canAsk ? undefined : asks);
+  if (refusal) return refuse(refusal);
   const bad = change && badValue(def, change.value, o);
   if (bad) return bad;
   const store = await open(def, o);
-  if ("refusal" in store) return store;
+  return "refusal" in store ? store : { def, store, ...(asks ? { asks } : {}) };
+}
+
+/**
+ * Whether `change` may be made, writing nothing: a refusal no yes would lift, or else what has to
+ * be asked first (`asks`), if anything. `exact` is what its approval must be for; `refusal` is the
+ * answer where nobody can be asked.
+ */
+export async function checkSetting(
+  id: string,
+  change: SettingChange,
+  o: AgentSettingsOptions,
+): Promise<
+  | { ok: true; asks?: { refusal: SettingsRefusal; title: string; scope: Scope; exact: unknown } }
+  | Refused
+> {
+  const r = await ready(id, change, o, true);
+  if ("refusal" in r) return r;
+  const { def, store, asks: refusal } = r;
+  if (!refusal) return { ok: true };
+  const no = await store.refuses?.(id, change?.value);
+  if (no) return refuse(no);
+  const { scope } = def;
+  return {
+    ok: true,
+    asks: { refusal, title: english(def.title), scope, exact: exactOf(def, change, o) },
+  };
+}
+
+async function write(
+  id: string,
+  change: SettingChange,
+  o: AgentSettingsOptions,
+): Promise<SettingWritten | Refused> {
+  const r = await ready(id, change, o, o.approval !== undefined);
+  if ("refusal" in r) return r;
+  const { def, store } = r;
+  // the approval has one use, and a write may ask again: for each of its tries
+  let approved = false;
+  const may = async () => {
+    const { no = await o.allowed?.(), asks } = await levels(def, o);
+    o.signal?.throwIfAborted();
+    if (no || !asks) return no ?? null;
+    approved ||= o.approval?.use(exactOf(def, change, o)) === true;
+    return approved ? null : asks;
+  };
+  const no = await may();
+  if (no) return refuse(no);
   let done: Awaited<ReturnType<Store["write"]>>;
   try {
-    done = await store.write(id, change?.value);
+    done = await store.write(id, change?.value, may);
   } catch (e) {
+    if (o.signal?.aborted) throw e;
     return writeRefusal(def, e);
   }
   if ("refusal" in done) return done;
   const restart = done.written && def.applies === "restart";
+  const { value, stored } = valueIn(def, done.before);
   return {
     ok: true,
     setting: entryOf(def, { values: change ? { [id]: change.value } : {} }),
     ...(restart ? { note: "It takes effect once Kinetic is restarted." } : {}),
     ...done,
+    before: { value, stored },
     restart,
   };
 }
