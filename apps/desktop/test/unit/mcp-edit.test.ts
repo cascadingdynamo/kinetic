@@ -18,6 +18,7 @@ import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
+import { input as lookInput } from "../../src/main/mcp/tools/look.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
@@ -149,7 +150,12 @@ describe("an edit", () => {
     const applied = await applyCalls(copy, calls, createOperationContext(TABLE));
     const edited = await server(edit, ask(await look(), calls));
     expect(edited.ok, edited.text).toBe(true);
-    expect(applied).toMatchObject({ ok: true, result: edited.data });
+    if (!applied.ok || applied.result.verify.kind !== "project") throw new Error("not a project");
+    // the frames are named as look takes them
+    const { ranges = [], ...verify } = applied.result.verify;
+    const named = ranges.map((r) => ({ from_frame: r.from, to_frame: r.to }));
+    expect(named).toHaveLength(1);
+    expect(edited.data).toEqual({ ...applied.result, verify: { ...verify, ranges: named } });
     expect(readFileSync(join(dir, "project.json"))).toEqual(
       readFileSync(join(copy, "project.json")),
     );
@@ -286,8 +292,22 @@ describe("the answer is true and complete", () => {
     many(60, 10);
     expect((await run(sizes(51))).verify).toEqual({
       kind: "frames",
-      ranges: [{ from: 0, to: expect.any(Number) }],
+      ranges: [{ from_frame: 0, to_frame: expect.any(Number) }],
     });
+  });
+
+  it("gives the frames it knows, as look takes them, and why to look at all of it (#471)", async () => {
+    many(2);
+    const { verify } = await run([
+      clip("setProp", { clip: "c2", path: ["props", "size"], value: 31 }),
+      clip("updateSettings", { width: 640 }),
+    ]);
+    expect(verify).toEqual({
+      kind: "project",
+      why: expect.stringContaining("across the project"),
+      ranges: [{ from_frame: 10, to_frame: 19 }],
+    });
+    expect(lookInput.safeParse(verify.ranges?.[0]).success).toBe(true);
   });
 });
 

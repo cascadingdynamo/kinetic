@@ -564,7 +564,7 @@ Puts the tracks in a new layer order (the first is drawn at the bottom). Undo pu
 
 When to use it: To change which track draws on top of which. To move one clip to another track use moveClip.
 
-To check the result (verify `project`): Layer order can change any frame where clips overlap: render across the project.
+To check the result (verify `frames`): Render the frames where clips of the tracks that changed places overlap: no other can look different.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|

@@ -6,6 +6,7 @@
 import {
   type ChangeResult,
   createOperationContext,
+  type FrameRange,
   getOperation,
   isRefusal,
   publicOperationTypes,
@@ -57,16 +58,16 @@ const input = z.strictObject({
 });
 
 const named = z.array(z.strictObject({ id: z.string(), name: z.string() }));
+// named as `look` and `check` take them
+const ranges = z.array(z.strictObject({ from_frame: z.int(), to_frame: z.int() }));
 const output = z.strictObject({
   applied: z.int(),
   changed: named,
   created: named,
   verify: z.union([
-    z.strictObject({
-      kind: z.literal("frames"),
-      ranges: z.array(z.strictObject({ from: z.int(), to: z.int() })),
-    }),
-    z.strictObject({ kind: z.enum(["none", "project", "read"]) }),
+    z.strictObject({ kind: z.literal("frames"), ranges }),
+    z.strictObject({ kind: z.literal("project"), why: z.string(), ranges: ranges.optional() }),
+    z.strictObject({ kind: z.enum(["none", "read"]) }),
   ]),
   warnings: z.array(z.string()),
   left_out: z
@@ -86,22 +87,24 @@ const operations = () =>
 
 /** `r` within the budget: what doesn't fit is counted, warnings cut first and the ids of new things last. */
 function short({ verify, ...r }: ChangeResult): z.output<typeof output> {
-  const ranges = verify.kind === "frames" ? verify.ranges : [];
+  const framesOf = (all: readonly FrameRange[]) => {
+    const each = all.map((x) => ({ from_frame: x.from, to_frame: x.to }));
+    // one that covers them all; they are in order
+    const [first, last] = [each[0], each.at(-1)];
+    return each.length > 50 && first && last ? [{ ...first, to_frame: last.to_frame }] : each;
+  };
   const out: z.output<typeof output> = {
     ...r,
-    // one that covers them all
     verify:
-      ranges.length > 50
-        ? {
-            kind: "frames",
-            ranges: [
-              {
-                from: Math.min(...ranges.map((x) => x.from)),
-                to: Math.max(...ranges.map((x) => x.to)),
-              },
-            ],
-          }
-        : verify,
+      verify.kind === "frames"
+        ? { kind: "frames", ranges: framesOf(verify.ranges) }
+        : verify.kind === "project"
+          ? {
+              kind: "project",
+              why: verify.why,
+              ...(verify.ranges ? { ranges: framesOf(verify.ranges) } : {}),
+            }
+          : verify,
   };
   for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
@@ -150,7 +153,7 @@ export const edit = defineTool({
     '- Before you use an operation for the first time, read its topic with learn: {"topic":"operation:moveClip"}.',
     "- A refusal says which call is wrong and shows one that works.",
     "- `request_id` only groups edits for Undo: an edit sent twice runs twice. If you don't know whether one was made, call find.",
-    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at, `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
+    "- The answer: `changed` and `created` name what was touched and made, `verify` which frames to look at (with kind `project` any can differ: its `ranges` first, then the whole video), `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
     "",

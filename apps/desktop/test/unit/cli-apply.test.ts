@@ -2364,11 +2364,21 @@ describe("the text output", () => {
         written: false,
         dryRun: true,
         wouldWrite: true,
-        result: result({ applied: 2, verify: { kind: "project" } }),
+        result: result({
+          applied: 2,
+          verify: { kind: "project", why: "", ranges: [{ from: 5, to: 9 }] },
+        }),
       }),
     ).toBe(
-      "Dry run: 2 changes would apply to p/project.json; nothing was written.\nTo check it, render frames across the project (kinetic render-frame).",
+      "Dry run: 2 changes would apply to p/project.json; nothing was written.\nTo check it, render frames across the project, 5-9 among them (kinetic render-frame).",
     );
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        result: result({ verify: { kind: "project", why: "" } }),
+      }),
+    ).toContain("render frames across the project (kinetic render-frame)");
     expect(
       formatApplied("p/project.json", 1, {
         ok: true,
