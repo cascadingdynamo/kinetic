@@ -4,12 +4,13 @@
  */
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { shownFrames } from "../../../../evals/mcp/cycling.js";
 import { KNOWN_GOOD } from "../../../../evals/mcp/known-good.js";
 import {
   type EvalTask,
@@ -42,7 +43,22 @@ it.each(playable)("%s can be passed", async (name) => {
   expect(STAND_IN.command).not.toBe(CLAUDE.command);
   const task = await loadEvalTask(name);
   const { transcript, projectDir } = await runTask(STAND_IN, base, name, task, 1);
-  expect(await scoreOf(name, task, transcript, projectDir)).toMatchObject({
+  // shortcut: diagnostic for a Windows-only failure of look (#570): what each call answered and
+  // what the server logged as warn or error; remove once it is understood
+  const logs = join(projectDir, "..", "diagnostics", "logs");
+  const told = [
+    ...transcript.calls.map(
+      (c) =>
+        `${c.tool}${c.refused ? " (refused)" : ""}, frames [${shownFrames(c.answer)}]: ${c.answer.slice(0, 400)}`,
+    ),
+    ...(existsSync(logs) ? readdirSync(logs) : []).flatMap((f) =>
+      readFileSync(join(logs, f), "utf8")
+        .split("\n")
+        .filter((l) => /"level":"(warn|error)"/.test(l))
+        .map((l) => l.slice(0, 400)),
+    ),
+  ].join("\n");
+  expect(await scoreOf(name, task, transcript, projectDir), told).toMatchObject({
     faults: [],
     passed: true,
     cost_usd: 0.01,

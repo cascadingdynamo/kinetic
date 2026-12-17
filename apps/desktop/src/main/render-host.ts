@@ -268,9 +268,11 @@ export class RenderHost {
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
       if (!current()) return;
       // from component code, keeping its shared references: measured before anything walks it
-      // (#78); a frame's PNG counts its bytes, anything else what JSON would write of it
+      // (#78); a frame's PNG counts its bytes, an export's MP4 none (a long video is larger than
+      // the limit, and bytes are never walked), anything else what JSON would write of it
       const png = "png" in msg && msg.png instanceof Uint8Array ? msg.png : undefined;
-      const rest = png ? { ...msg, png: null } : msg;
+      const mp4 = "mp4" in msg && msg.mp4 instanceof Uint8Array;
+      const rest = png ? { ...msg, png: null } : mp4 ? { ...msg, mp4: null } : msg;
       if (jsonBytes(rest, MAX_REPLY_BYTES) + (png?.byteLength ?? 0) > MAX_REPLY_BYTES)
         this.tooLarge(msg);
       else this.onReply(msg);

@@ -2,6 +2,9 @@
  * Failures the render window reports, from its reply to the crash report of a running server (#424).
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
@@ -119,4 +122,23 @@ it("a frame's PNG counts its bytes, so a large picture still arrives", async () 
   const png = new Uint8Array(8 * 1024 * 1024);
   page.extra = { type: "frame", png, clipErrors: [], bounds: {} };
   expect((await host.renderFrame(project, 0)).png.byteLength).toBe(png.byteLength);
+});
+
+it("an export's MP4 is never measured as JSON, so a long video still arrives", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+  try {
+    // over the reply limit itself: only what a page could walk is bounded, never the video
+    const mp4 = new Uint8Array(40 * 1024 * 1024);
+    page.extra = { type: "done", mp4, clipErrors: [] };
+    const json = {
+      schemaVersion: 3,
+      settings: { width: 16, height: 16, fps: 30, durationFrames: 1, background: "#000" },
+      assets: [],
+      tracks: [],
+    };
+    await host.exportMp4({ ...project, dir, json } as LoadedProject, join(dir, "out.mp4"));
+    expect(statSync(join(dir, "out.mp4")).size).toBe(mp4.byteLength);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
