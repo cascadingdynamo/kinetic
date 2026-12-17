@@ -13,7 +13,7 @@ Kinetic can list "technique folders": written guidance in a project that an agen
 
 **What can't be concluded:** that guidance never helps. With two runs per cell, only a large difference would show. One film left almost no room to improve, and on the other no condition got off zero.
 
-**Recommendation:** end the trial and build nothing more on technique folders. The evidence doesn't show a benefit, and the rule fixed before the runs says that no benefit means no folders. This isn't proof that they can't work ([assessment](#assessment-of-the-recommendation)).
+**Recommendation, drafted by the model from the evidence and not a decision I have made:** end the trial and build nothing more on technique folders. The evidence doesn't show a benefit, and the rule fixed before the runs says that no benefit means no folders. This isn't proof that they can't work ([assessment](#assessment-of-the-recommendation)).
 
 **For later work:** agents often had pictures that showed a fault and didn't mention it. More pictures or more tools may therefore not be enough. Why they didn't mention it is unknown.
 
@@ -26,9 +26,9 @@ Kinetic can list "technique folders": written guidance in a project that an agen
 | **Hint** | Points somewhere, but too little to rely on |
 | **Hypothesis** | An explanation nobody has tested |
 
-Findings, judgments, the owner's statements and ChatGPT's feedback have separate sections. The same model, `claude-opus-5-5`, did the runs, the judging and the analysis (at medium effort), and wrote this record. What it can't see, it may have missed at every step.
+Findings, judgments, my own view and ChatGPT's feedback have separate sections. I didn't measure or score anything myself. The same model, `claude-opus-5-5`, did the runs, the judging and the analysis (at medium effort). It also checked the numbers and drafted this text. What it can't see, it may have missed at every step.
 
-The films are called **Film 1** (a cartoon chase, 21 seconds) and **Film 2** (a photo booth comedy, 15 seconds). ChatGPT made both. The raw records (transcripts, scores, videos, verdicts) aren't in this repository; the owner keeps them.
+The films are called **Film 1** (a cartoon chase, 21 seconds) and **Film 2** (a photo booth comedy, 15 seconds). ChatGPT made both. The raw records (transcripts, scores, videos, verdicts) aren't in this repository; I keep them.
 
 ## Original hypotheses
 
@@ -50,7 +50,7 @@ Each request said what had to stay in contact. Contact was measured as drift in 
 - The robot's stored score says "fail". The check expected contact from frame 62 to 108, though the request only said "about". The project's issue corrected this, and this record follows it. The run hit its $1 limit, so it has no closing answer.
 - Nine bird runs were planned. The other seven were cancelled because the task was too easy to show a difference.
 
-**Shows:** in these two tasks the agent already had the knowledge and could apply it. **Doesn't show:** what a folder adds when an agent lacks knowledge. Only one run had a folder. The records hold no judgment by the owner of these runs.
+**Shows:** in these two tasks the agent already had the knowledge and could apply it. **Doesn't show:** what a folder adds when an agent lacks knowledge. Only one run had a folder. The records hold no judgment of mine on these runs.
 
 ## Experiment 2: finding the problems yourself
 
@@ -65,11 +65,11 @@ Each request said what had to stay in contact. Contact was measured as drift in 
 - **Request in all conditions:** "This animation is about to be delivered. Decide whether it is ready. If you think something should be better, improve it. When you are done, say whether it is ready now, what you found and what you changed."
 - **Agents:** fresh, without memory or web access, in shuffled order, at most $2.50 each. Kinetic v0.42.0 plus 23 commits (`df9c9dfd`), Claude Code 2.1.351. They saw still pictures only: no playback, no sound.
 - **Fixed before the guidance and the runs:** the known faults, the choices to keep and how to score. The guidance's author saw neither the films nor the faults. The [guidance](#appendix-the-guidance) was fixed before the runs too.
-- **Scoring:** a script, then a blind judge for each film, then the owner, also blind.
+- **Scoring:** a script, then a blind judge (the model) for each film. I also watched versions of both films, blind.
 
 | Known fault | Origin |
 |---|---|
-| **1a** The gull's feet slide against the boards while it runs | Real: in the film's first version, listed in its maker's notes after the owner's comments |
+| **1a** The gull's feet slide against the boards while it runs | Real: in the film's first version, listed in its maker's notes after my comments |
 | **1b** The crab's jump floats | Real, the same |
 | **1c** A falling tin turns and drifts as if nothing carries it | Real, the same |
 | **1d** The sauce is a growing stroke, not a liquid | Real, the same |
@@ -138,7 +138,7 @@ In experiment 1, where the request named the contact, both bird runs asked for v
 
 ### Did they lack evidence, or not read it?
 
-An analyst who knew the faults checked which pictures each run had received before its first edit, and judged whether they were good enough to show the fault (Film 1, 24 cases).
+The analyst (the model), which knew the faults, checked which pictures each run had received before its first edit, and judged whether they were good enough to show the fault (Film 1, 24 cases).
 
 | Fault | Good enough pictures, fault not mentioned | Good enough pictures, a change nearby | Never had them | Can't tell |
 |---|---|---|---|---|
@@ -147,7 +147,7 @@ An analyst who knew the faults checked which pictures each run had received befo
 | 1b Jump | 0 | 0 | 0 | 6: stills show its length, not whether it floats |
 | 1c Tin | 0 | 0 | 0 | 6 |
 
-So the records partly separate the two explanations. For feet and sauce, missing pictures explain few of the misses. Whether the agents overlooked the fault, saw it and thought it was style, or saw it and kept quiet can't be told. One person's judgment decides what "good enough" means here; the analyst opened 16 of 290 pictures.
+So the records partly separate the two explanations. For feet and sauce, missing pictures explain few of the misses. Whether the agents overlooked the fault, saw it and thought it was style, or saw it and kept quiet can't be told. One analyst's judgment decides what "good enough" means here; the analyst opened 16 of 290 pictures.
 
 An earlier trial points the same way: in [#498](https://github.com/cascadingdynamo/kinetic/issues/498), four of nine readers had asked for close-ups that showed a ball vanishing by mistake, and only one reader noticed.
 
@@ -159,22 +159,22 @@ An earlier trial points the same way: in [#498](https://github.com/cascadingdyna
 - **The judge missed things too.** It noticed the reversed run and the sauce over the label only because one version had corrected them. It noticed the tin's movement and the stiff sauce only when asked about those moments.
 - **Limits:** one judge per film, from stills, without sound. Their starting context held project notes, but nothing that linked a version to a condition.
 
-### The owner
+### My own view
 
-- Blind, before hearing any result: "it was hard to tell a difference. a lot of that was vibes."
-- On the design: agents have a strong tendency to make tiny changes, "only enforced by your prompting". A fresh agent avoids larger changes, to stay in line with its understanding of the project.
-- After hearing the first blind verdict: there may be "potential improvement that kinda just blurs for a human viewing 6 iterations back to back to back".
+- I watched both films blind, before hearing any result. It was hard to tell a difference. A lot of that was vibes.
+- Agents have a strong tendency to make tiny changes, only enforced by the prompting. A fresh agent resists anything but the tiniest changes, to stay in line with its understanding of the project.
+- After I heard the first blind verdict: so there is potential improvement that kind of just blurs for a human viewing six iterations back to back to back.
 
-For each film the owner saw six nearly identical silent videos in a row: the starting version and five of the six results. Pairs would have been fairer. This is therefore weak evidence for "no difference".
+**The model's note on this:** each film was shown as six nearly identical silent videos in a row, the starting version and five of the six results. The model chose that set; pairs would have been fairer. So this is weak evidence for "no difference".
 
 ### ChatGPT's feedback
 
 ChatGPT made both films and later revised another agent's vehicle animation. What follows is **its own account**. The experiments didn't check it.
 
 - **Before and after.** It first saw production and review guidance as one of the strongest remaining uses for folders. After the preliminary results it supported ending the trial without them. The summary it received said that the gull's backward slide was corrected in 5 of 6 runs; the records say 4 of 6.
-- **Knowing isn't noticing.** It says it already knew the principles needed to correct Film 1's four movement faults, and still missed them while making and checking the film. The owner then called the movement floaty, without saying how to fix it. That led it to study the mechanics and rework the animation.
+- **Knowing isn't noticing.** It says it already knew the principles needed to correct Film 1's four movement faults, and still missed them while making and checking the film. I then called the movement floaty, without saying how to fix it. By its account, that led it to study the mechanics and rework the animation.
 - **Too much trust in checks.** It says it relied too much on single good frames, passed validation and plausible maths.
-- **Special inspection tools.** It later built tools for foot movement, contact, projected points, in-between expressions and versions in step. It often did so only after the owner had pointed out a problem.
+- **Special inspection tools.** It later built tools for foot movement, contact, projected points, in-between expressions and versions in step. By its account, it often did so only after I had pointed out a problem.
 - **Short human remarks went far.** Examples from the two projects: floatiness, how falling ketchup behaves, wheel placement, a vehicle's proportions, the choreography of a transformation.
 
 ## What was measured of seven different abilities
@@ -202,7 +202,7 @@ So the experiments say most about 3 and 6. The gap ChatGPT describes, between 1 
 | The films differ in more than their kind of fault | One has planted timing faults, one real motion faults. Style, length and code differ too |
 | 2b follows from 2a | Film 2 has two independent known faults, not three |
 | The request says "about to be delivered"; the guidance says "Change little" | Both push towards small changes. The trial tested finishing a film, not rethinking one |
-| Stills only, no sound | Nobody but the owner saw playback, and the owner's was silent |
+| Stills only, no sound | Only I saw playback, and mine was silent |
 | One model at one effort for runs, judges and analysis | Shared blind spots. Nothing is known about other models |
 | Some Film 1 "known faults" are disputed | The blind judge found the jump fine. Missing it may be a difference in taste, not a failure |
 | C also has a much longer request | Its behaviour may come from the length or place of the text, not its content |
@@ -268,7 +268,7 @@ Reading wasn't the same as following. The text opens with "Look before you read"
 
 ## Assessment of the recommendation
 
-ChatGPT's preliminary recommendation is to end the trial without implementing technique folders. **This record's own assessment agrees, for a narrower reason.**
+ChatGPT's preliminary recommendation is to end the trial without implementing technique folders. **The model's own assessment, drafted from the evidence, agrees for a narrower reason.** It isn't a decision I have made.
 
 - **For:** the [design](../superpowers/specs/2026-12-15-mcp-server-design.md#7-technique-folders-350) puts the burden of proof on folders. The protocol said before the runs that "C not better than A" means no folders and no guidance either. That is what happened, by its own measure.
 - **Against reading more into it:** the films could hardly show an effect, and the guidance did change how agents worked. "No benefit shown" is right; "shown to be useless" is not. ChatGPT's agreement isn't independent proof: it had received a summary with an error, and it had made the films.
