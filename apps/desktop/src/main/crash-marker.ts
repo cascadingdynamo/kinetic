@@ -13,12 +13,10 @@
  */
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CrashSummary } from "../diagnostics/index.js";
+import { type CrashSummary, WINDOW_PROCS } from "../diagnostics/index.js";
 
 const FILE = "session.marker";
 const UNSEEN = "unseen-crash.json";
-/** Only these processes are the window app itself. */
-const COUNTED = new Set<string>(["app", "ui"]);
 
 interface Marker {
   state: "running" | "clean";
@@ -134,7 +132,7 @@ export function lastSession(
   const newest = reports
     .filter(
       (r) =>
-        COUNTED.has(r.proc) &&
+        WINDOW_PROCS.has(r.proc) &&
         ((m !== undefined && m !== "unreadable" && counts(m, r.time)) ||
           (unseen !== undefined && Date.parse(r.time) >= Date.parse(unseen.since))),
     )

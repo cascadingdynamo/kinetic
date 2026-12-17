@@ -3,6 +3,7 @@
  * goes through the go-between; the tests of the go-between itself run it everywhere. With the app
  * open: app-mcp.test.ts.
  */
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -32,6 +33,14 @@ function longProject(frames = 300) {
 }
 
 describe("kinetic mcp", () => {
+  it.runIf(process.platform === "darwin")("isn't in the Dock of a Mac", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const info = execFileSync("lsappinfo", ["info", `#${server.child.pid}`], { encoding: "utf8" });
+    // a program with a Dock icon is "Foreground"
+    expect(/type="(\w+)"/.exec(info)?.[1], info).toBe("UIElement");
+  });
+
   it("records where agents stumble with --dev only, and kinetic friction prints it", async () => {
     const recorded = () => readdirSync(place.profile).filter((n) => n.startsWith("mcp-friction"));
     const session = async (...more: string[]) => {
@@ -202,6 +211,10 @@ describe("kinetic mcp", () => {
     expect(boom.result?.isError).toBe(true);
     expect(textOf(boom)).toContain("tool.failed");
     expect(textOf(boom)).not.toContain("boom in a tool");
+    // the same error again: the same answer, and still one report (#424)
+    expect(textOf(await server.call("boom"))).toBe(textOf(boom));
+    const reports = readdirSync(join(place.base, "diagnostics", "crashes"));
+    expect(reports.filter((name) => name !== "native")).toHaveLength(1);
     expect((await server.call("echo", { text: "still here" })).result).toMatchObject({
       structuredContent: { text: "still here", agent: "agent:test client" },
     });

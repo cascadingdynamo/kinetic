@@ -267,7 +267,7 @@ line gets `kinetic learn`.
 
 ### `edit`
 
-In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
+In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 500 operation calls), `dry_run?`.
 Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
 `would_apply` stands in place of `applied`, and there is no `verify`. `applied` is there only when
 something was written. A `note` says why nothing was written.
@@ -277,7 +277,8 @@ something was written. A `note` says why nothing was written.
   It only groups: an edit sent twice runs twice.
 - A member that an operation doesn't have is refused, never dropped.
 - Edits run in the order their calls came in, one queue for the whole server.
-- When the answer is too long, warnings are cut first; `left_out` counts what is missing of each list.
+- `warnings` come before the lists of ids. When the answer is too long, warnings are cut first, down to
+  about 2,000 characters, then the ids; `left_out` counts what is missing of each list.
   The project's own settings are never in `changed`.
 
 ```json
@@ -285,8 +286,8 @@ something was written. A `note` says why nothing was written.
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
-{ "saved": true, "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
-  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] }, "warnings": [] }
+{ "saved": true, "applied": 1, "warnings": [], "changed": [{ "id": "title", "name": "Title" }], "created": [],
+  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] } }
 ```
 
 ### `check`
@@ -536,9 +537,11 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
 - **The wording in Settings changes when forms exist.** Today each row says "Ask First has the agent ask
   you, and stops it until you choose Allowed here." With a form that is only half true: you can also
   allow one action in your AI app. Without one it stays true, and on the command line always.
-- **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
-  remove 1 in Moon Mail.") and one required choice, Allow Once or Don't Allow. Text from the agent or
-  the project is quoted and shortened. One action that needs two rows is asked once.
+- **The form** has one or two sentences built by Kinetic (`"claude-code" wants to change 1 clip
+  ("Badge") in "Moon Mail".`) and one required choice, Allow Once or Don't Allow. Text from the agent or
+  the project is quoted and shortened. It names up to three clips for each of change, add and remove,
+  by the names the Timeline shows before the edit, then "and N more" (#451); clips shown with one name
+  are one name with their number (`2 × "Badge"`). One action that needs two rows is asked once.
 - **The counts come from a preview inside Kinetic that is never returned to the agent.** Under Ask
   First a dry run is refused, as on the command line. An edit that would be refused anyway is refused
   without asking you.

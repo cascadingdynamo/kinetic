@@ -70,9 +70,11 @@ export function fileStamp(d = new Date()): string {
   return d.toISOString().replace(/:/g, "-");
 }
 
+/** Starts with the time, so the order of ids is the order of time. */
 export function newReportId(): string {
   return `${fileStamp()}-${randomBytes(3).toString("hex")}`;
 }
+export const REPORT_ID = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z-[0-9a-f]{6}$/;
 
 /** Build-time injection (Task 9) replaces this. For dev and the CLI: latest git tag, else 0.0.0-dev. */
 export function resolveAppVersion(): string {

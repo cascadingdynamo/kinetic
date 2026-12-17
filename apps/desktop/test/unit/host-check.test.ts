@@ -128,3 +128,12 @@ it("stops when it is cancelled", () => {
   worker().checked(1);
   expect(checked()).toHaveLength(1);
 });
+
+it("passes on how long a frame took to draw", () => {
+  start({ first: 0, last: 9 });
+  const cost = { ms: 40, clips: [["a", 40]] as [string, number][] };
+  worker().say({ type: "checked", frame: 0, clipErrors: [], cost });
+  worker().checked(1);
+  expect(checked()[0]).toMatchObject({ cost });
+  expect(checked()[1]).not.toHaveProperty("cost");
+});

@@ -181,6 +181,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       if (win && !win.isDestroyed()) {
         if (win.isMinimized()) win.restore();
         win.focus();
+        // a Mac keeps the app in front that was there, unless told that the user asked for this one
+        if (process.platform === "darwin" && !o.offscreen && !o.hidden) app.focus({ steal: true });
       }
     },
     turnBack: () => turnBack(),

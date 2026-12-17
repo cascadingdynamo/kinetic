@@ -422,6 +422,38 @@ describe("the user makes the same move while the agent's write is under way", ()
   });
 });
 
+describe("a broken project.json that is repaired (#449)", () => {
+  const broken = [
+    ["isn't JSON", "{"],
+    ["has no track list", JSON.stringify({ ...doc(), tracks: null })],
+    [
+      "has a track without clips",
+      JSON.stringify({ ...doc(), tracks: [{ id: "t1", clips: null }] }),
+    ],
+  ] as const;
+  const repaired = doc();
+  clipIn(repaired, "b").props.text = "user";
+
+  it.each(broken)("a first find that %s showed nothing", async (_, text) => {
+    writeFileSync(join(dir, "project.json"), text);
+    expect(await a.ask()).toMatchObject({ code: "project.unreadable" });
+    write(repaired);
+    const id = await a.find({ kind: "track" });
+    const refusal = await refusedThenPasses("read.refresh", id, set("b", "agent"));
+    expect(nextCall(refusal)).toMatchObject({ ...only("b"), kind: "clip" });
+    // something new replaces nothing
+    await passes(id, add("new", 200));
+  });
+
+  it.each(broken)("one read earlier doesn't pass over a file that %s", async (_, text) => {
+    const id = await a.find();
+    writeFileSync(join(dir, "project.json"), text);
+    expect(await a.ask({ read_id: id })).toMatchObject({ code: "project.unreadable" });
+    write(repaired);
+    await refusedThenPasses(undefined, id, set("b", "agent"));
+  });
+});
+
 describe("an id or a cursor from an older session, in a call that is refused", () => {
   const cursor = `cur_${"0123456789abcdef".repeat(2)}`;
   it.each([

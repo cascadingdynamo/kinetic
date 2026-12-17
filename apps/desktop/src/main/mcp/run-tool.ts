@@ -138,8 +138,12 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
     : undefined;
 };
 
+/** A tool's refusal. `wrong`: what is wrong in a file, which may hold the file's own words, so it
+    is given as data beside Kinetic's sentence. */
+type ToolRefusal = Refusal & { fix?: string; wrong?: readonly string[] };
+
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
-export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): string {
+export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   const { code } = refusal;
   // without a stack, should one have got in
   const message = refusal.message.replace(/\n\s+at [\s\S]*/, "");
@@ -164,7 +168,8 @@ export function refusalText(tool: Tool, refusal: Refusal & { fix?: string }): st
       added += lines[n++];
     text += n < values.length ? added + more(values.length - n) : added;
   };
-  const { accepted, conflicts } = refusal;
+  const { accepted, conflicts, wrong } = refusal;
+  if (wrong !== undefined) list("What is wrong", wrong);
   if (conflicts?.length)
     list(
       code === "read.refresh" ? "Not shown to you as it is now" : "Changed since you read it",
@@ -295,7 +300,7 @@ export async function runTool(
 ): Promise<ToolAnswer> {
   const { gate, powers, report, onRefusal, form, ...rest } = context;
   const refused = (
-    refusal: Refusal & { fix?: string },
+    refusal: ToolRefusal,
     fields: readonly string[] = [fieldIn(tool, refusal) ?? []].flat(),
   ): ToolAnswer => {
     onRefusal?.({ code: refusal.code, fields });

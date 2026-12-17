@@ -12,6 +12,7 @@ import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "
 import { afterAll, beforeAll, expect } from "vitest";
 import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
+import { slowWritesMs } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
@@ -215,9 +216,9 @@ export async function closeMenus(
 }
 
 /**
- * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
- * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
- * take up to twice this before it fails. One number, so a settle() never gives up on a loaded
+ * The bound on "the page has handled the input and drawn it": `waitFor`'s default on a normal disk
+ * (`defaultWaitMs`), and the bound on each of `settle()`'s two waits in turn (marker seen, then
+ * frames drawn), so one settle() can take up to twice this before it fails. One number, so a settle() never gives up on a loaded
  * page sooner than the wait right after it would. 10 s: under CPU load a frame can take seconds;
  * a bound only decides how long a real failure takes to report.
  */
@@ -233,7 +234,14 @@ export const INPUT_WAIT_MS = 10_000;
  */
 export const OPEN_WAIT_MS = 20_000;
 
-export { slowWritesMs } from "../helpers/test-timeouts.js";
+export { slowWritesMs };
+
+/**
+ * The default bound of `waitFor` and `whenSettled`: INPUT_WAIT_MS, plus the time one project save
+ * takes in the slow-disk mode (`slowMs` each file step). A save takes about 8.5 s at 400 ms a
+ * step, so a short stall of the machine failed a save that worked (#546).
+ */
+export const defaultWaitMs = (slowMs: number) => INPUT_WAIT_MS + slowWritesMs(1, slowMs);
 
 /**
  * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns
@@ -300,7 +308,7 @@ export function shiftedFrames(frames: string[], last: string): string[] {
 }
 
 export interface WaitOptions {
-  /** How long to poll before failing (default INPUT_WAIT_MS). */
+  /** How long to poll before failing (default `defaultWaitMs`: INPUT_WAIT_MS on a normal disk). */
   timeoutMs?: number;
   /** Fail at once if `js` is already true: the wait must be for the effect of what comes next. */
   mustStartFalse?: boolean;
@@ -417,7 +425,7 @@ export interface AppHarness {
    * the page, two frames in a row. It looks at the page and main in turn until a look at main
    * finds no work started since the last one. Wait with it after input whose effect is a write
    * or a slide, before reading what was saved or measuring. Fails, naming what is still busy,
-   * after `timeoutMs` (default INPUT_WAIT_MS). Needs test hooks.
+   * after `timeoutMs` (default `defaultWaitMs`: INPUT_WAIT_MS on a normal disk). Needs test hooks.
    */
   whenSettled(timeoutMs?: number): Promise<void>;
   /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
@@ -673,7 +681,9 @@ export async function launchApp(o: {
     assertTestLive("input");
     order.input(ev);
   };
-  const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
+  // set once the launch has asked the app how slow its disk is, before any of these waits
+  let waitMs = INPUT_WAIT_MS;
+  const whenSettled = (timeoutMs = waitMs) =>
     settledLoop(
       {
         settle,
@@ -687,7 +697,7 @@ export async function launchApp(o: {
       timeoutMs,
     );
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
-    const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
+    const timeoutMs = opts.timeoutMs ?? waitMs;
     const label = opts.label ?? js;
     if (opts.mustStartFalse && (await order.firstCheck(js)))
       throw new Error(`expectChange(${label}): already true before the input`);
@@ -931,8 +941,10 @@ export async function launchApp(o: {
         );
       }
     }
-    const slowDisk = slowDiskMismatch(process.env, await harness.slowIoMs());
+    const slowMs = await harness.slowIoMs();
+    const slowDisk = slowDiskMismatch(process.env, slowMs);
     if (slowDisk) throw new Error(slowDisk);
+    waitMs = defaultWaitMs(slowMs);
     if (o.folder) {
       // The project opens a moment after the page loads; until then the start screen is up and
       // the editor behind it ignores input. A folder that cannot open leaves the start screen up,

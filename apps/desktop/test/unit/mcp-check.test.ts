@@ -9,7 +9,10 @@ import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
 import type { RenderHost } from "../../src/main/render-host.js";
+import type { DrawCost } from "../../src/worker/protocol.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const busy = vi.fn(() => false);
 
 let project: string;
 beforeEach(() => {
@@ -38,10 +41,12 @@ const host = {
     async (frame: number, _?: AbortSignal): Promise<ClipError[]> =>
       [10, 11, 12].includes(frame) ? [failure(frame)] : [],
   ),
+  /** How long one frame took; none for the first ones. */
+  cost: vi.fn((_: number): DrawCost | undefined => undefined),
   /** As the render window does it: frame by frame, none after `until`, but always one. */
   checkFrames: vi.fn<RenderHost["checkFrames"]>(async (_, { first, last, until }, tell, signal) => {
     for (let frame = first; frame <= last; frame++) {
-      tell(frame, await host.draw(frame, signal));
+      tell(frame, await host.draw(frame, signal), host.cost(frame));
       signal?.throwIfAborted();
       // timing-budget: the tests that reach the limit set the clock themselves
       if (Date.now() >= until) return;
@@ -53,6 +58,8 @@ const host = {
 beforeEach(() => {
   host.inspect.mockReset();
   host.draw.mockReset();
+  host.cost.mockReset();
+  busy.mockReset();
   host.checkFrames.mockClear();
 });
 
@@ -66,6 +73,7 @@ interface Answer {
   problems: Record<string, unknown>[];
   problems_left?: number;
   muted: Record<string, unknown>[];
+  slow_drawing?: Record<string, unknown>;
 }
 const call = (input: object = {}, signal = new AbortController().signal) =>
   check.run(
@@ -73,6 +81,7 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
     {
       project: async () => project,
       renderer: async () => host,
+      busy,
       signal,
     } as unknown as ToolContext,
   );
@@ -366,6 +375,113 @@ describe("with a range", () => {
     });
     await expect(call({ from_frame: 0 }, stop.signal)).rejects.toThrow(/abort/i);
     expect(host.draw).toHaveBeenCalledOnce();
+  });
+});
+
+describe("how long drawing takes", () => {
+  /** The fixture has 30 fps, so a frame has 33.3 ms. */
+  const took = (ms: (frame: number) => number) =>
+    host.cost.mockImplementation((frame) => ({ ms: ms(frame), clips: [["c1", ms(frame)]] }));
+
+  it("says so when it is more than a frame has, and is no problem", async () => {
+    host.draw.mockResolvedValue([]);
+    host.cost.mockImplementation((frame) =>
+      frame < 10
+        ? { ms: 900, clips: [], warmUp: true }
+        : frame < 25
+          ? { ms: 20, clips: [] }
+          : {
+              ms: 100 + frame,
+              clips: [
+                ["tiny", 1],
+                ["c1", 60],
+                ["b", 10],
+                ["a", frame === 29 ? 50 : 25],
+                ["d", 5],
+              ],
+            },
+    );
+    const answer = await told({ from_frame: 0 });
+    expect(answer).toMatchObject({ ok: true, complete: true, problems: [] });
+    expect(answer.slow_drawing).toEqual({
+      frame_budget_ms: 33.3,
+      median_ms: 20,
+      p95_ms: 128,
+      worst_ms: 129,
+      clips: [
+        { id: "c1", name: "c1", ms: 60 },
+        { id: "a", name: "a", ms: 30 },
+        { id: "b", name: "b", ms: 10 },
+      ],
+      note: expect.stringMatching(
+        /blur, isn't counted, so the slowest clip may be missing.*this computer.*not a benchmark.*Check the range again/,
+      ),
+    });
+  });
+
+  it.each([
+    ["every frame is in time", (): number => 33],
+    ["one frame alone is slow, as noise makes one", (f: number) => (f === 20 ? 900 : 5)],
+  ])("says nothing when %s", async (_, ms) => {
+    took(ms);
+    expect(await told({ from_frame: 0 })).not.toHaveProperty("slow_drawing");
+  });
+
+  it("says nothing about too few frames", async () => {
+    took(() => 50);
+    expect(await told({ to_frame: 18 })).not.toHaveProperty("slow_drawing");
+    expect(await told({ to_frame: 19 })).toHaveProperty("slow_drawing");
+  });
+
+  describe("when the call's time ran out before 20 frames were timed", () => {
+    /** Each frame takes `ms`, and the first ten warm up. */
+    const each = (ms: number) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      host.draw.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + ms);
+        return [];
+      });
+      host.cost.mockImplementation((frame) => ({
+        ms,
+        clips: [["c1", ms]],
+        ...(frame < 10 ? { warmUp: true } : {}),
+      }));
+    };
+
+    it.each([
+      [1000, 25],
+      [3000, 9],
+    ])("says so at %i ms a frame, without a 95th percentile", async (ms, frames) => {
+      each(ms);
+      const answer = await told({ from_frame: 0 });
+      expect(answer).toMatchObject({ ok: true, complete: false, drawn_frames: frames });
+      expect(answer.slow_drawing).toEqual({
+        frame_budget_ms: 33.3,
+        median_ms: ms,
+        worst_ms: ms,
+        clips: [{ id: "c1", name: "c1", ms }],
+        note: expect.stringMatching(
+          new RegExp(`^The call's time ran out after ${frames} frames, too few for`),
+        ),
+      });
+    });
+
+    it("says nothing when it was the loading that took the time", async () => {
+      each(50);
+      host.inspect.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + MAX_DRAW_MS + 1);
+        return { problems: [], components: {} };
+      });
+      const answer = await told({ from_frame: 0 });
+      expect(answer).toMatchObject({ complete: false, drawn_frames: 1 });
+      expect(answer).not.toHaveProperty("slow_drawing");
+    });
+  });
+
+  it("says nothing while more programs want to run than the computer has cores", async () => {
+    took(() => 50);
+    busy.mockReturnValue(true);
+    expect(await told({ from_frame: 0 })).not.toHaveProperty("slow_drawing");
   });
 });
 
