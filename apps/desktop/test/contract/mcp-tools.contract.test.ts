@@ -45,6 +45,9 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "find.badRange": { from_frame: 9, to_frame: 3 },
     "find.leftOut": { item: "titles-1", track: "captions" },
     "find.clipsOnly": { kind: "track", from_frame: 3 },
+    "find.whichClip": { values_at_frames: [3] },
+    "values.badFrame": { item: "titles-1", values_at_frames: [3] },
+    "values.none": { project: "short", item: "titles-9", values_at_frames: [405] },
     "find.cursorGone": { cursor: "cur_nope" },
     "find.cursorElse": { cursor: "<cursor>", kind: "track" },
     "project.unreadable": { project: "broken" },
@@ -180,15 +183,16 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     mkdirSync(uses, { recursive: true });
     const assets = [{ id: "v", type: "video", path: "used.mp4" }];
     writeFileSync(join(uses, "project.json"), JSON.stringify({ ...manyClips(), assets }));
-    for (const [name, width] of [
-      ["stalls", 1080],
-      ["wide", 3840],
+    for (const [name, change] of [
+      ["stalls", {}],
+      ["wide", { width: 3840 }],
+      ["short", { durationFrames: 60 }],
     ] as const) {
       mkdirSync(join(base, name), { recursive: true });
       const doc = manyClips();
       writeFileSync(
         join(base, name, "project.json"),
-        JSON.stringify({ ...doc, settings: { ...doc.settings, width } }),
+        JSON.stringify({ ...doc, settings: { ...doc.settings, ...change } }),
       );
     }
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {

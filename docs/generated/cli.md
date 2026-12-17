@@ -35,7 +35,7 @@ Tracks with a toggle on are listed after the problems as `note:` lines (a hidden
 ## inspect
 
 ```
-kinetic inspect <dir> [--json]
+kinetic inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]
 ```
 
 Summarize a project: settings, tracks, clips and every component's props.
@@ -44,15 +44,24 @@ Clips are listed with `from` and `to` in frames (`to` is exclusive) and in secon
 
 The first line, `Revision: <revision>` (JSON: `revision`), names this read of project.json: 16 hex digits of a hash of its bytes, then `-` and 15 hex digits of this read's own, so two reads of the same bytes differ; null when it could not be read. Give it whole as `--base`. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.
 
+`--clip` gives the values one clip is drawn with instead, frame by frame: every prop and transform value after keyframes and easing, worked out by the code that draws, so a script never needs that maths. Without `--frames` or a range it is every frame the clip is drawn at, at most 10,000 in one run. A frame outside the clip or past the video's end is refused (exit 1). A disabled clip or one on a hidden track has values too, and `not_on_screen` says why it isn't seen. **Motion written inside a component's code isn't in them**: they are what the code is given.
+
+JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
+| `--clip <id>` | no | The values of this clip: its id or exact name. |
+| `--frames <n,n,...>` | no | With --clip: at these frames. |
+| `--from <n>` | no | With --clip: the first frame of a range. |
+| `--to <n>` | no | With --clip: the range's last frame, included. |
+| `--every <n>` | no | With --clip: every n-th frame of the range. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | no errors |
-| 1 | the project has errors |
+| 1 | the project has errors, or the clip has no such values |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 
