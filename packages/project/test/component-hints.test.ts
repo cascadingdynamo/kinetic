@@ -67,6 +67,24 @@ describe("drawLiterals: the numbers someone would change", () => {
     ).toEqual([]);
   });
 
+  it("a name for the clock only where it is declared, and not where a helper has the same one", () => {
+    const helper = "function outBounce(t) { return 7.5625 * t * t; }";
+    const named = "    const t = time.frame / time.fps;";
+    expect(literals(`${named}\n    const y = outBounce(t * 6);`, helper)).toEqual(["number 6"]);
+    expect(literals(`${named}\n    dots.forEach((d, i) => line(t * 6, i));`)).toEqual(["number 6"]);
+    expect(literals(`${named}\n    line(o.t * 7);`)).toEqual([]);
+    for (const inner of [
+      "const ease = (t: number): number => 7.5625 * t;",
+      "const ease = t => 7.5625 * t;",
+      "const ease = ({ t }) => { return 7.5625 * t; };",
+      "function ease(t) { return 7.5625 * t; }",
+      "for (const t of props.items) line(t * 7);",
+      "if (on) { const n = 1, t = props.x; line(t * 7); }",
+      "if (on) { const { t } = props; line(t * 7); }",
+    ])
+      expect(literals(`${named}\n    ${inner}`), inner).toEqual([]);
+  });
+
   it("a count: a loop or a list that repeats 10 times or more", () => {
     expect(
       literals(`    for (let i = 0; i < 85; i++) star(i);

@@ -307,17 +307,21 @@ describe("asked again in the same session", () => {
       expect(other.problems).toHaveLength(1);
     });
 
-    it("doesn't take the same cuts for new when the clip starts later", async () => {
-      const cuts = (frame: number): Problem => ({
+    it("doesn't take the same cuts for new when the clip starts later, but more cuts", async () => {
+      const cuts = (...frames: number[]): Problem => ({
         severity: "suggestion",
         code: "hidden-cuts",
-        message: `Cuts at frame ${frame}`,
+        message: `Cuts at frame ${frames.join()}`,
         path: at(0, 0),
         clipId: "c1",
-        places: [{ what: `frame ${frame}` }],
+        places: frames.map((f) => ({ what: `frame ${f}` })),
       });
-      await checked([[clip("c1")]], cuts(100));
-      expect(await checked([[clip("c1")]], cuts(130))).toMatchObject({ already_given: 1 });
+      const ask = (p: Problem) => checked([[clip("c1")]], p);
+      await ask(cuts(100, 200));
+      expect(await ask(cuts(130, 230))).toMatchObject({ problems: [], already_given: 1 });
+      // more of them are new, fewer aren't
+      expect((await ask(cuts(130, 230, 330, 430))).problems).toHaveLength(1);
+      expect(await ask(cuts(130, 230, 330))).toMatchObject({ problems: [], already_given: 1 });
     });
   });
 
@@ -336,6 +340,10 @@ describe("asked again in the same session", () => {
   });
 
   describe("when not everything fits", () => {
+    it("tells that `more` needs the project when several are open", () => {
+      expect(check.input.shape.more.description).toMatch(/`project` when several are open/);
+    });
+
     const texts = (n: number, file: string) =>
       componentHints(
         `function d(ctx) {\n${Array.from({ length: n }, (_, i) => `ctx.fillText("Line ${i} of the words drawn in this film", 40, 0);`).join("\n")}\n}`,

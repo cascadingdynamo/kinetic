@@ -366,21 +366,91 @@ function staysTime(toks: Tok[], k: number): boolean {
   return true;
 }
 
+/** For each token, the bracket it is in (-1: none), and for each bracket, where it closes. */
+function nesting(toks: Tok[]): { inside: number[]; end: Map<number, number> } {
+  const open = [-1];
+  const end = new Map([[-1, toks.length]]);
+  const inside = toks.map((t, k) => {
+    if (t.kind === "punct" && ")]}".includes(t.text) && open.length > 1)
+      end.set(open.pop() as number, k);
+    const at = open.at(-1) as number;
+    if (t.kind === "punct" && "([{".includes(t.text)) open.push(k);
+    return at;
+  });
+  return { inside, end };
+}
+
+/** Where each name is given a value or is a parameter. */
+function declarations(toks: Tok[], { inside, end }: ReturnType<typeof nesting>) {
+  const textAt = (k: number) => toks[k]?.text ?? "";
+  const isParams = (open: number) => {
+    const after = textAt((end.get(open) ?? toks.length) + 1);
+    const named = toks[open - 1]?.kind === "id";
+    return (
+      textAt(open) === "(" &&
+      (textAt(open - 1) === "function" ||
+        textAt(open - 2) === "function" ||
+        after === "=>" ||
+        (after === ":" && !named) ||
+        (after === "{" && named && !/^(?:if|for|while|switch)$/.test(textAt(open - 1))))
+    );
+  };
+  /** The brackets in which a name is a new one: parameters and `{ a } =`, those inside them too. */
+  const binds = new Map([[-1, false]]);
+  const found = new Map<string, number[]>();
+  toks.forEach((t, k) => {
+    const at = inside[k] as number;
+    if (end.has(k))
+      binds.set(
+        k,
+        binds.get(at) === true || isParams(k) || textAt((end.get(k) as number) + 1) === "=",
+      );
+    if (t.kind !== "id") return;
+    if (
+      binds.get(at) ||
+      /^(?:=|=>)$/.test(textAt(k + 1)) ||
+      /^(?:const|let|var)$/.test(textAt(k - 1))
+    )
+      found.set(t.text, [...(found.get(t.text) ?? []), k]);
+  });
+  return found;
+}
+
+/** Whether the token at an index is the clock. */
+type IsClock = (k: number) => boolean;
+
 /** What this file calls the clock: `frame`, `clipFrame`, `f` (Kinetic's own examples' name) and
     each name it gives one of them (`now = time.clipFrame - 10`, `t = time.frame / time.fps`,
-    `since = Math.max(0, time.frame - 5)`, `{ frame: n } = time`).
+    `since = Math.max(0, time.frame - 5)`, `{ frame: n } = time`), that one only in the brackets
+    that declare it, and not if the name is declared again in them (a helper's own `t`).
     shortcut: a helper's parameter of another name isn't known; follow the calls if that matters. */
-function clocks(toks: Tok[]): Set<string> {
-  const names = new Set(["frame", "clipFrame", "f"]);
+function clocks(toks: Tok[]): IsClock {
   const textAt = (k: number) => toks[k]?.text ?? "";
+  const nested = nesting(toks);
+  const declared = declarations(toks, nested);
+  /** The brackets in which each name is the clock. */
+  const scopes = new Map<string, [from: number, to: number][]>();
+  /** The name at `k` is the clock in the bracket `from`. */
+  const add = (k: number, from: number) => {
+    const to = nested.end.get(from) ?? toks.length;
+    const name = textAt(k);
+    if (!declared.get(name)?.every((d) => d === k || d < from || d > to)) return;
+    scopes.set(name, [...(scopes.get(name) ?? []), [from, to]]);
+  };
+  const isClock: IsClock = (k) => {
+    const t = toks[k];
+    if (t?.kind !== "id") return false;
+    if (CLOCK.test(t.text) || t.text === "f") return true;
+    if (textAt(k - 1) === ".") return false;
+    return scopes.get(t.text)?.some(([from, to]) => from < k && k < to) === true;
+  };
   toks.forEach((t, k) => {
-    if (t.kind !== "id" || !names.has(t.text)) return;
-    if (!CLOCK.test(t.text) && textAt(k - 1) === ".") return;
+    if (!isClock(k) || (t.text === "f" && textAt(k - 1) === ".")) return;
     if (CLOCK.test(t.text) && textAt(k + 1) === ":" && /^[{,]$/.test(textAt(k - 1))) {
       const end = toks.findIndex((x, n) => n > k && x.text === "}");
       const name = toks[k + 2];
       if (name?.kind === "id" && /^[,}]$/.test(textAt(k + 3)) && textAt(end + 1) === "=")
-        names.add(name.text);
+        add(k + 2, nested.inside[nested.inside[k] as number] ?? -1);
       return;
     }
     if (!staysTime(toks, afterClock(toks, k))) return;
@@ -397,17 +467,16 @@ function clocks(toks: Tok[]): Set<string> {
       } else break;
     }
     const name = textAt(j) === "=" && !listed ? toks[j - 1] : undefined;
-    if (name?.kind === "id") names.add(name.text);
+    if (name?.kind === "id") add(j - 1, nested.inside[j - 1] as number);
   });
-  return names;
+  return isClock;
 }
 
 /** Whether the clock is multiplied or divided by the number at `k`, alone or in brackets:
     `f / 12`, `0.3 * time.frame`, `(f - start) / 12`, `Math.max(0, f - 5) / 12`. */
-function scalesClock(toks: Tok[], k: number, clock: ReadonlySet<string>): boolean {
-  const isClock = (t: Tok | undefined) => t?.kind === "id" && clock.has(t.text);
+function scalesClock(toks: Tok[], k: number, isClock: IsClock): boolean {
   if (toks[k - 1]?.text === "*" || toks[k - 1]?.text === "/") {
-    if (isClock(toks[k - 2])) return true;
+    if (isClock(k - 2)) return true;
     // a bracket's own level only, and not a call: `wave(f) * 3` scales something else
     let depth = 0;
     let found = false;
@@ -421,15 +490,14 @@ function scalesClock(toks: Tok[], k: number, clock: ReadonlySet<string>): boolea
         if (found && (plain || isBound(toks, j - 1))) return true;
         break;
       }
-      found ||=
-        depth === 1 && isClock(toks[j]) && /^[-+)]$/.test(toks[afterClock(toks, j)]?.text ?? "");
+      found ||= depth === 1 && isClock(j) && /^[-+)]$/.test(toks[afterClock(toks, j)]?.text ?? "");
     }
   }
   if (toks[k + 1]?.text !== "*") return false;
   // `3 * time.clipFrame`: to the end of the member's path
   let j = k + 2;
   while (toks[j + 1]?.text === ".") j += 2;
-  return isClock(toks[j]);
+  return isClock(j);
 }
 
 /** Whether the color at `k` is what a name or a style is set to, a choice between two too. */
@@ -451,7 +519,7 @@ export function drawLiterals(source: string): {
   hints: LiteralHint[];
 } {
   const toks = lex(source);
-  const clock = clocks(toks);
+  const isClock = clocks(toks);
   const hints = new Map<string, LiteralHint>();
   /** Each open bracket: whether it is the header of a `for` that counts by one. */
   const open: boolean[] = [];
@@ -476,7 +544,7 @@ export function drawLiterals(source: string): {
         isSetting(t.text) &&
         ((name !== undefined && namesSetting(name)) ||
           isCount(toks, k, open.at(-1) === true) ||
-          scalesClock(toks, k, clock))
+          scalesClock(toks, k, isClock))
       )
         kind = "number";
     } else if (t.kind === "str" || (t.kind === "tpl" && !t.subst)) {

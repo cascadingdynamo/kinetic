@@ -5,7 +5,7 @@
  *
  * A title's values jump too. What tells a cut: each of its values jumps once and not again for the
  * length of a shot, it moves in the shot before or after (a beat or a step only holds), and it
- * doesn't come back to what it was (a pulse does). That misses cuts between still shots and very
+ * doesn't come back to the value it held before (a pulse does). That misses cuts between still shots and very
  * short ones: better than a false alarm.
  */
 import { eachKeyframed } from "./keyframe-ids.js";
@@ -54,7 +54,9 @@ function cutsOf(keys: readonly Key[], shot: number): number[] {
       typeof b.value !== "number" ||
       Math.abs(b.value - a.value) >= span * LARGE;
     const moves = step(i - 1) === "moves" || step(i + 1) === "moves";
-    const comesBack = keys.slice(i, jumps[n + 1]).some((k) => same(k, a));
+    // after a move, going back to its end is the next shot making the same one
+    const comesBack =
+      step(i - 1) === "holds" && keys.slice(i, jumps[n + 1]).some((k) => same(k, a));
     return alone && large && moves && !comesBack ? [b.frame] : [];
   });
 }

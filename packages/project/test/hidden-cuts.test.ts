@@ -93,6 +93,18 @@ describe("hidden cuts", () => {
     expect(p?.places).toEqual([{ what: "frame 250" }, { what: "frame 450" }]);
   });
 
+  it("are found when every shot makes the same move", () => {
+    const pushIn = (): Keys =>
+      [0, 180, 330, 480].flatMap(
+        (f): Keys => [
+          [f, 0],
+          [f + 149, 40],
+        ],
+      );
+    const keys = (): Keys => pushIn().map(([f, v]) => [f === 149 ? 179 : f, v]);
+    expect(found(three(keys))[0]?.places).toHaveLength(3);
+  });
+
   it.each([
     ["one cut", three(() => cutAt(180)), {}],
     ["two values that jump", { x: cutAt(180, 330), y: cutAt(180, 330) }, {}],

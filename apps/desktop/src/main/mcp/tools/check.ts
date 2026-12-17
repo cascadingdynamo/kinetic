@@ -52,7 +52,7 @@ const input = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      "true: the rest of the last check, when its answer had `problems_left`. It needs no other argument.",
+      "true: the rest of the last check, when its answer had `problems_left`. Give only `project` when several are open.",
     ),
 });
 
@@ -345,13 +345,14 @@ const span = (first: number, last: number) =>
 
 /** How a warning or suggestion is known again in `json`, the project it is about: by where it is,
     with ids for places in a list (`stablePath`), and from its clip on, so one that moved isn't new.
-    A file's suggestion by each of its values apart, without the line. What has no place, by its
-    words. */
+    A file's suggestion by each of its values apart, without the line; a clip's by how many places
+    it has, so more of them are new. What has no place, by its words. */
 function keysOf(p: Problem, json: unknown): string[] {
   const key = (what: string) => JSON.stringify([p.code, p.file, p.clipId, what, p.muted?.reason]);
   if (p.clipId !== undefined) {
     const track = stablePath(json, p.path.slice(0, 4));
-    return [key(p.path[0] === "tracks" ? stablePath(json, p.path).slice(track.length) : "")];
+    const at = p.path[0] === "tracks" ? stablePath(json, p.path).slice(track.length) : "";
+    return p.places ? p.places.map((_, n) => key(`${at} ${n}`)) : [key(at)];
   }
   if (p.places) return p.places.map(({ what }) => key(what));
   return [key(p.path.length > 0 ? stablePath(json, p.path) : p.message)];
@@ -528,7 +529,7 @@ export const check = defineTool({
     "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
     "- `slow_drawing` is there only when more than 1 frame in 20 took longer to draw than it has at the project's frame rate, or so slow that the call's time ran out; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for a range under 30 frames or on a busy computer.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
-    '- `problems_left` says how many didn\'t fit, one given in part included (`places_left`). Errors come first: correct those and check again, or get the rest with {"more":true} until there is no `problems_left`.',
+    '- `problems_left` says how many didn\'t fit, one given in part included (`places_left`). Errors come first: correct those and check again, or get the rest with {"more":true} (and `project`, when several are open) until there is no `problems_left`.',
     "- A suggestion is one entry per file or clip: how many places, and the first few. It is advice: leave what is meant to be as it is.",
     '- A warning or suggestion is given once. Later checks only count it in `already_given` while it is still there; errors are given every time. {"all":true} gives everything, with every place of each suggestion (`places`).',
     "",
