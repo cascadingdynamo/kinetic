@@ -22,6 +22,13 @@ export interface ClipGeometry {
   bounds: Bounds | null;
 }
 
+/** How long drawing one frame took, in ms: the clips' code and what the canvas does at once, not
+    the painting it puts off. `clips`: id and ms of each, only when the frame took longer than it has. */
+export interface DrawCost {
+  ms: number;
+  clips: [id: string, ms: number][];
+}
+
 export interface LoadAsset {
   id: string;
   kind: AssetKind;
@@ -93,8 +100,8 @@ export type FromWorker =
       clips: ClipGeometry[];
     }
   | { type: "progress"; done: number; total: number }
-  /** One frame of a `check` is done. */
-  | { type: "checked"; frame: number; clipErrors: ClipError[] }
+  /** One frame of a `check` is done. `cost`: none for the first ones a worker draws. */
+  | { type: "checked"; frame: number; clipErrors: ClipError[]; cost?: DrawCost }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
   | { type: "fatal"; message: string; blocked?: boolean }
@@ -175,7 +182,14 @@ export type HostReply =
   | { type: "strip"; jobId: number; png: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
   /** `ended`: the last one of the job. */
-  | { type: "checked"; jobId: number; frame: number; clipErrors: ClipError[]; ended: boolean }
+  | {
+      type: "checked";
+      jobId: number;
+      frame: number;
+      clipErrors: ClipError[];
+      ended: boolean;
+      cost?: DrawCost;
+    }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };

@@ -33,6 +33,7 @@ import { type ComponentTable, tableAfterLoad } from "../shared/component-table.j
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
   ClipBoundsMap,
+  DrawCost,
   HostJob,
   HostReply,
   JobLimits,
@@ -138,7 +139,7 @@ interface Pending {
   onProgress?: (done: number, total: number) => void;
   onChecked?: OnChecked;
 }
-type OnChecked = (frame: number, clipErrors: ClipError[]) => void;
+type OnChecked = (frame: number, clipErrors: ClipError[], cost?: DrawCost) => void;
 
 /** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
     reason (#15), never left out. */
@@ -409,7 +410,7 @@ export class RenderHost {
       case "checked":
         this.heartbeat.warm();
         p.stopped.length = 0; // they are in its clip errors
-        p.onChecked?.(msg.frame, msg.clipErrors);
+        p.onChecked?.(msg.frame, msg.clipErrors, msg.cost);
         if (!msg.ended) return;
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -600,8 +601,9 @@ export class RenderHost {
 
   /**
    * Draws the frames `first` to `last` in one job and makes no picture: `onChecked` gets each one's
-   * clip errors as it is done. From `until` on (as `Date.now()`) no new frame is started, but one is
-   * always drawn. Stopped by `signal`, it rejects as `renderFrame` does, about the frame it was at.
+   * clip errors as it is done, and after the first ones how long drawing it took. From `until` on
+   * (as `Date.now()`) no new frame is started, but one is always drawn. Stopped by `signal`, it
+   * rejects as `renderFrame` does, about the frame it was at.
    */
   async checkFrames(
     p: LoadedProject,

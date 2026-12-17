@@ -431,7 +431,12 @@ throw new Error("no such thing");`,
 });
 
 describe("RenderHost.checkFrames", () => {
-  type Checked = { ok: boolean; frames: [number, ClipErr[]][]; error?: { name: string } };
+  type Checked = {
+    ok: boolean;
+    frames: [number, ClipErr[]][];
+    costs: [number, { ms: number; clips: [string, number][] }][];
+    error?: { name: string };
+  };
   const broken = () =>
     makeProject({
       components: {
@@ -457,7 +462,8 @@ describe("RenderHost.checkFrames", () => {
       const one = await d.call<RenderResult>({ cmd: "render", dir: drawn, frame });
       each.push([frame, one.clipErrors]);
     }
-    expect(r).toEqual({ ok: true, frames: each });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.frames).toEqual(each);
     expect(each.map(([, errors]) => errors.length)).toEqual([1, 1, 2, 3, 3, 3, 3]);
     expect(each[0]?.[1]).toMatchObject([{ clipId: "measures", kind: "timed-out" }]);
   });
@@ -476,6 +482,25 @@ describe("RenderHost.checkFrames", () => {
     });
     expect(checked.ok).toBe(false);
     expect(drawn).toContain(checked.error?.message);
+  });
+
+  it("times the drawing, and names the clips of a frame that takes longer than it has", async () => {
+    const busy =
+      "draw(c) { let n = 0; for (let i = 0; i < 3e7; i++) n += Math.sqrt(i); c.globalAlpha = n > 0 ? 1 : 0; }";
+    const dir = makeProject({
+      components: { Busy: component("Busy", busy) },
+      clips: [[clip("bar", "Rect")], [clip("busy", "Busy")]],
+      settings: { fps: 120 },
+    });
+    const r = await d.call<Checked>({ cmd: "check", dir, first: 0, last: 12 });
+    // the first ten warm up
+    expect(r.costs.map(([frame]) => frame)).toEqual([10, 11, 12]);
+    for (const [, { ms, clips }] of r.costs) {
+      const of = Object.fromEntries(clips);
+      expect(ms).toBeGreaterThan(1000 / 120);
+      expect(of.busy).toBeGreaterThan(ms / 2);
+      expect(of.bar).toBeLessThan(of.busy as number);
+    }
   });
 
   it("stops when it is aborted, and the next job runs", async () => {

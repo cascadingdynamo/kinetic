@@ -3,6 +3,7 @@
  * own stdio server. It lists only what is in the registry and runs each call through `runTool`.
  */
 import { Socket } from "node:net";
+import { availableParallelism, loadavg } from "node:os";
 import { type Readable, Writable } from "node:stream";
 import {
   type CallToolResult,
@@ -199,6 +200,8 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
             agent,
             signal,
             ...(progressToken === undefined ? {} : { progress }),
+            // Windows has no such number and always gives 0
+            busy: () => (loadavg()[0] ?? 0) > availableParallelism(),
             renderer: async () => {
               const host = await o.renderHost();
               return {
