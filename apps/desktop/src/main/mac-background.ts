@@ -12,6 +12,8 @@ import { parseLaunch } from "./launch-args.js";
 /** Call before the app is ready, as early as possible: until then the Dock may show an icon. */
 export function runInBackground(): void {
   app.setActivationPolicy("accessory");
+  // never by itself at the start: Electron sends it only for macOS's reopen event, which goes to
+  // an app that already runs (applicationShouldHandleReopen)
   app.on("activate", () => openWindowApp());
   app.on("open-file", (event, path) => {
     event.preventDefault();
@@ -19,23 +21,30 @@ export function runInBackground(): void {
   });
 }
 
-/** Starts the window app as Finder does: a process of its own that outlives this one, without what
-    the AI app set for it. With a window open already, that one comes to the front instead. */
+/** What the window about to open gets: each of many files opened together is an event of its own. */
+let next: { folder?: string } | undefined;
+
+/** Starts the window app as Finder does: the user's normal one, in a process of its own that
+    outlives this one. With a window open already, that one comes to the front instead. */
 function openWindowApp(path?: string): void {
   // macOS has just put this process in the Dock, to show the window it expects
   app.setActivationPolicy("accessory");
   // from source the bundle is Electron's own, which knows nothing of Kinetic
   if (!app.isPackaged) return;
+  if (!next) {
+    next = {};
+    setTimeout(start, 100);
+  }
+  if (path !== undefined && parseLaunch([path]).mode === "window") next.folder = path;
+}
+
+function start(): void {
   const bundle = dirname(dirname(dirname(process.execPath)));
-  const profile = process.env.KINETIC_USER_DATA;
-  const isFolder = path !== undefined && parseLaunch([path]).mode === "window";
-  const args = [
-    "-n",
-    bundle,
-    ...(profile ? ["--env", `KINETIC_USER_DATA=${profile}`] : []),
-    ...(isFolder ? ["--args", path] : []),
-  ];
-  execFile("/usr/bin/open", args, (e) => {
+  const args = ["-n", bundle, ...(next?.folder ? ["--args", next.folder] : [])];
+  next = undefined;
+  // `open` passes its variables on, and the server's profile isn't the user's
+  const { KINETIC_USER_DATA: _, ...env } = process.env;
+  execFile("/usr/bin/open", args, { env }, (e) => {
     if (e) process.stderr.write(`kinetic: could not open the window: ${e.message}\n`);
   });
 }

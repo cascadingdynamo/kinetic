@@ -1,5 +1,6 @@
 /** What a command does with what macOS hands it. That it isn't in the Dock: mcp-server.test.ts. */
-import { beforeEach, expect, it, vi } from "vitest";
+import { dirname } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   app: { setActivationPolicy: vi.fn(), on: vi.fn(), isPackaged: true },
@@ -12,43 +13,59 @@ import { runInBackground } from "../../src/main/mac-background.js";
 
 const { app, execFile } = mocks;
 const heard = (event: string) => app.on.mock.calls.find(([e]) => e === event)?.[1];
-const opened = () => execFile.mock.calls.map(([, args]) => args);
+const opened = () => {
+  vi.runAllTimers();
+  return execFile.mock.calls.map(([, args]) => args);
+};
+const APP = "/Apps/Kinetic.app";
+const preventDefault = vi.fn();
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   app.isPackaged = true;
-  vi.stubEnv("KINETIC_USER_DATA", undefined);
-  vi.spyOn(process, "execPath", "get").mockReturnValue("/Apps/Kinetic.app/Contents/MacOS/Kinetic");
+  vi.spyOn(process, "execPath", "get").mockReturnValue(`${APP}/Contents/MacOS/Kinetic`);
+  runInBackground();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
-it("opens a window in a process of its own, with the folder if it is one", () => {
-  runInBackground();
-  expect(app.setActivationPolicy).toHaveBeenCalledWith("accessory");
+it("opens a window in a process of its own, and leaves the Dock each time macOS puts it there", () => {
+  expect(app.setActivationPolicy.mock.calls).toEqual([["accessory"]]);
   heard("activate")();
-  // macOS puts it in the Dock when it hands it something
-  expect(app.setActivationPolicy).toHaveBeenCalledTimes(2);
+  expect(app.setActivationPolicy.mock.calls).toEqual([["accessory"], ["accessory"]]);
+  expect(opened()).toEqual([["-n", APP]]);
+  heard("activate")();
+  expect(opened()).toHaveLength(2);
+});
+
+it("opens one window for all that comes at once, with the last folder", () => {
   const folder = import.meta.dirname;
-  const preventDefault = vi.fn();
-  heard("open-file")({ preventDefault }, folder);
-  heard("open-file")({ preventDefault }, `${folder}/gone.json`);
-  expect(preventDefault).toHaveBeenCalledTimes(2);
-  expect(opened()).toEqual([
-    ["-n", "/Apps/Kinetic.app"],
-    ["-n", "/Apps/Kinetic.app", "--args", folder],
-    ["-n", "/Apps/Kinetic.app"],
-  ]);
+  heard("activate")();
+  for (const path of [dirname(folder), folder, `${folder}/gone.json`])
+    heard("open-file")({ preventDefault }, path);
+  expect(preventDefault).toHaveBeenCalledTimes(3);
+  expect(opened()).toEqual([["-n", APP, "--args", folder]]);
+  // the folder isn't kept for the next time
+  heard("activate")();
+  expect(opened()[1]).toEqual(["-n", APP]);
 });
 
-it("keeps to the profile it was started with", () => {
-  vi.stubEnv("KINETIC_USER_DATA", "/a profile");
-  runInBackground();
+it("opens the user's normal Kinetic, not one on the profile of the server", () => {
+  vi.stubEnv("KINETIC_USER_DATA", "p");
+  vi.stubEnv("HOME", "/Users/me");
   heard("activate")();
-  expect(opened()).toEqual([["-n", "/Apps/Kinetic.app", "--env", "KINETIC_USER_DATA=/a profile"]]);
+  expect(opened()).toEqual([["-n", APP]]);
+  const env = execFile.mock.calls[0]?.[2].env;
+  expect(env).toMatchObject({ HOME: "/Users/me" });
+  expect(env).not.toHaveProperty("KINETIC_USER_DATA");
 });
 
 it("opens nothing from source, where the bundle is Electron's", () => {
   app.isPackaged = false;
-  runInBackground();
   heard("activate")();
   expect(app.setActivationPolicy).toHaveBeenCalledTimes(2);
   expect(opened()).toEqual([]);
