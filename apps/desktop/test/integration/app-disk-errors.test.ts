@@ -20,7 +20,7 @@ let app: AppHarness | undefined;
 const temps: string[] = [];
 const files: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const f of files.splice(0)) chmodSync(f, 0o644);
   for (const d of temps.splice(0)) removeTestDir(d);

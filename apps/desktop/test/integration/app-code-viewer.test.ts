@@ -87,7 +87,7 @@ beforeAll(async () => {
   await app.waitFor(`!!${PANEL}`, { label: "the Code panel is shown" });
 });
 afterAll(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   if (temp) removeTestDir(temp);
 });
 

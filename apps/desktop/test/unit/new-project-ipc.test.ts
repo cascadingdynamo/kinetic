@@ -57,6 +57,7 @@ vi.mock("../../src/main/project-session.js", () => {
       return 1;
     }
     close() {}
+    async whenRead() {}
   }
   return { ProjectSession: FakeSession };
 });
