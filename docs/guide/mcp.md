@@ -36,15 +36,81 @@ The file holds paths of this computer, so don't share it with the project. Make 
 
 **More than one project:** name each folder, with spaces between: `kinetic mcp "/videos/intro" "/videos/outro" --config`.
 
+## Connect ChatGPT's desktop app or Codex
+ChatGPT's desktop app, the Codex command line and the Codex extension for code editors share one setup, so you do this once. Their commands and settings here are those of Codex 0.178.0, read in its [documentation](https://learn.chatgpt.com/docs/extend/mcp) and source in December 2026. A later version can differ. ChatGPT in the browser doesn't read this setup.
+
+**On a Mac, with the Codex command line:** run this with your own path, in full:
+
+```sh
+codex mcp add kinetic -- /Applications/Kinetic.app/Contents/MacOS/Kinetic mcp "/path/to/my project"
+```
+
+For more than one project, name each folder at the end. Running the line again replaces Kinetic's whole entry, also [what you allowed there](#allow-kinetics-edits-there).
+
+**On Windows and Linux, or without the command line:** Kinetic needs a few more values there, so take them from its own setup.
+
+1. Print the setup with the [command for your computer](#connect-claude-code), without the last part (`> .mcp.json` or `| Set-Content .mcp.json`). On Windows end it with `| Set-Clipboard`, which copies it.
+2. Open Codex's settings file, **config.toml**, in the folder `.codex` in your home folder. Make it if it isn't there.
+3. Add this at the end. Copy what stands after `"command":` and `"args":` as it is, without a comma at its end. Do the same with each line of `"env"`, with `=` in place of the `:` after the name. Leave the `env` part out if your setup has none.
+
+   ```toml
+   [mcp_servers.kinetic]
+   command = "/opt/Kinetic/kinetic"
+   args = ["mcp", "/path/to/my project"]
+
+   [mcp_servers.kinetic.env]
+   DISPLAY = ":0"
+   ```
+
+In ChatGPT's desktop app you can also use **Settings > MCP servers > Add server**, with **STDIO** and the same values.
+
+Then start the app again. In the Codex command line **/mcp** lists Kinetic.
+
+### Work in the project's folder
+Let the chat work in your Kinetic project's folder, the one that holds project.json. In ChatGPT's desktop app, choose **Edit project** in the menu of the ChatGPT project, then **Add folder** and **Make primary**; new chats start there. With the Codex command line, start `codex` in that folder.
+
+It matters because an agent writes a component's code with the app's own file editing, not with a Kinetic tool. For a file outside the folder the chat works in, the app asks each time.
+
+### Who asks what
+Three questions can come up. Only the last one is Kinetic's.
+
+| The question | Who asks | When |
+|---|---|---|
+| May it edit this file? | ChatGPT or Codex | The agent edits a file itself, such as a component, outside the chat's folder |
+| May Kinetic run the tool `edit`? | ChatGPT or Codex | Each change to the project through Kinetic, as `edit` can also delete. Reading, checking and looking don't ask |
+| "… wants to change 1 clip in …" | Kinetic | Only when **Agent Edits** is on [Ask First](#choose-what-agents-may-do) |
+
+That is how it is with the app's usual settings. With **Approve for me**, another AI answers the app's own questions for you.
+
+### Allow Kinetic's edits there
+If the second question comes too often, you can allow that one tool. Choose **Always allow** when Codex asks (in ChatGPT's desktop app the words can differ), or add this to config.toml and start the app again:
+
+```toml
+[mcp_servers.kinetic.tools.edit]
+approval_mode = "approve"
+```
+
+**What you give up:** the app no longer stops before a change through Kinetic, in any chat that uses this setup. While **Agent Edits** is Allowed, nobody asks you then: an agent can change or delete clips in every project folder you named, and you see it only afterwards.
+
+**What stays:**
+- **Settings > Agents** in Kinetic still counts. Blocked refuses every change through Kinetic, and Ask First still asks.
+- [Undo Agent Change](#undo-what-an-agent-did) and History work as before, for a project that is open in Kinetic.
+- The app still asks before it edits files outside the chat's folder itself.
+
+To take it back, remove those two lines. Don't turn off the app's questions as a whole for this: they also cover commands and files that have nothing to do with Kinetic, and Kinetic can undo none of that.
+
+### Ask First in these apps
+Nobody has tried this yet. Going by its source, Codex 0.178.0 can show Kinetic's question with both choices, also once you allowed `edit`. If you didn't, two questions can come for one change: first Codex's, then Kinetic's. With Codex's questions turned off as a whole, the Codex command line answers Kinetic's question with no, and Kinetic refuses the change. What ChatGPT's desktop app shows can't be read in that source.
+
 ## Connect another app
 Most apps that use MCP take the same setup. In Claude Desktop, going by [its instructions](https://modelcontextprotocol.io/docs/develop/connect-local-servers):
 
-1. Print the setup with the command above, without the last part (`> .mcp.json` or `| Set-Content .mcp.json`). On Windows end it with `| Set-Clipboard`, which copies it.
+1. Print the setup with the [command for your computer](#connect-claude-code), without the last part (`> .mcp.json` or `| Set-Content .mcp.json`). On Windows end it with `| Set-Clipboard`, which copies it.
 2. In Claude Desktop open **Settings**, then **Developer**, and click **Edit Config**.
 3. If the file is empty, paste the setup. If not, [add Kinetic to what is there](#add-kinetic-to-a-file-you-already-have).
 4. Quit Claude Desktop completely and start it again.
 
-Nobody has tried Kinetic with Claude Desktop, or with any app but Claude Code, yet. See [what was tried](#what-was-tried).
+Nobody has tried Kinetic with Claude Desktop yet. See [what was tried](#what-was-tried).
 
 ### Add Kinetic to a file you already have
 The setup looks like this. Your own paths are in it:
@@ -137,6 +203,9 @@ State of 16 December 2026. Tell us when you try something that is missing here.
 | A change to a project through it | Yes | Yes, on Windows Server 2025 | Yes, `.deb` and AppImage on Ubuntu 22.04 and 24.04 |
 | Claude Code connects to it | Yes | No | No |
 | Kinetic's question (Ask First) | Yes, in Claude Code 2.1.349 | No | No |
+| ChatGPT's desktop app reads, looks, checks and edits | Yes, with Kinetic 0.37.0 and 0.38.0. It asked for each component file it edited outside the chat's folder | No | No |
+| Kinetic's question (Ask First) in ChatGPT's desktop app or Codex | No | No | No |
+| The Codex command line, or its extension for code editors | No | No | No |
 | Any other AI app | No | No | No |
 
 For the exact options see the [CLI reference](../generated/cli.md#mcp). How the server and its tools are built: [ax.md](ax.md#agent-tools).

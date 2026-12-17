@@ -76,7 +76,7 @@ The MCP server (being built, #414) lists only what the tool registry holds (`app
 - **Coverage:** a purpose, a resource, a description of at most 4,000 characters, an access category (or `"reads"`) and at least one eval task. No two tools share both purpose and resource. Only `set_setting` may work the category out from the input: the setting decides it.
 - **Input:** `z.strictObject` at every depth, every parameter described and of a type (`z.any()` is refused). Frames are named in the parameter (`from_frame`); any other number says its unit from `UNIT_WORDS` in its name or description, and seconds are refused. No bare `id`, `user` or `from`. The payloads of `edit`'s calls are left to the operations' own check, and the type and unit of `set_setting`'s `value` to the setting.
 - **Output:** strict too, but a map by name is fine. Every id has its name beside it (`id` and `name`, `clip_id` and `clip_name`), except `read_id`, `request_id` and `cursor_id`. It must have a JSON schema as the client gets it, so no transforms.
-- **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse.
+- **Hints:** a tool that only reads is read-only and not destructive; any other is the reverse. The server adds to every tool that it isn't open to the world outside (`annotationsOf` in `apps/desktop/src/main/mcp/tool.ts`): each works on the user's own folders. A tool that reaches the network needs a hint of its own first.
 - **Names:** Kinetic's are bare (`find`), an extension's are `<owner>.<name>`. Two names that differ only by `.` and `_` are refused.
 
 - **Example:** one input the tool takes, shown with every refusal of bad arguments.

@@ -26,6 +26,7 @@ import { agentOfClient, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
+import { annotationsOf } from "./tool.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -149,10 +150,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           inputSchema: published(tool.input, "input"),
           // a tool that declares one must give structured data
           ...(tool.picture ? {} : { outputSchema: published(tool.output, "output") }),
-          annotations: {
-            readOnlyHint: tool.hints.readOnly,
-            destructiveHint: tool.hints.destructive,
-          },
+          annotations: annotationsOf(tool),
         },
         (input: unknown, ctx) => {
           const { envelope, inputResponses } = ctx.mcpReq;

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { MAX_DESCRIPTION } from "../../src/main/mcp/budgets.js";
 import { listTools, registerTool, toolProblems } from "../../src/main/mcp/registry.js";
-import { defineTool, type Tool } from "../../src/main/mcp/tool.js";
+import { annotationsOf, defineTool, type Tool } from "../../src/main/mcp/tool.js";
 
 // taken before this file registers its own
 const KINETICS_OWN = listTools();
@@ -51,6 +51,17 @@ describe("every tool Kinetic registers", () => {
       expect(toolProblems(tool)).toEqual([]);
       for (const name of tool.evals) await loadEvalTask(name);
     }
+  });
+});
+
+describe("what a client is told of a tool", () => {
+  it("has every hint, and that nothing reaches past this computer, for a new tool too", () => {
+    for (const tool of [...KINETICS_OWN, good])
+      expect(annotationsOf(tool)).toEqual({
+        readOnlyHint: tool.hints.readOnly,
+        destructiveHint: tool.hints.destructive,
+        openWorldHint: false,
+      });
   });
 });
 

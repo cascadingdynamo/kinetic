@@ -151,6 +151,15 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
 
 export type Tool = ToolDeclaration<z.ZodObject, z.ZodObject>;
 
+/** What the server tells a client of `tool`, for its own questions. Never the gate. */
+export const annotationsOf = ({ hints }: Pick<Tool, "hints">) => ({
+  readOnlyHint: hints.readOnly,
+  destructiveHint: hints.destructive,
+  // a client takes true when it is left out. No tool reaches past the user's own folders, and the
+  // render window blocks the network; one that does needs a hint of its own
+  openWorldHint: false,
+});
+
 /** Types `run` and `access` by the tool's own schemas. The rules are checked by `registerTool`. */
 export function defineTool<I extends z.ZodObject, O extends z.ZodObject>(
   tool: ToolDeclaration<I, O>,
