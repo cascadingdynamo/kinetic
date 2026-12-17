@@ -309,13 +309,18 @@ function toProblem(m: Message, fallbackFile: string | undefined): Problem {
   return problem;
 }
 
-/** The "make it a prop" suggestions of each component file (asked only after a clean build: a
-    file that doesn't build has its build error to fix first). A file gone since the build has none. */
+/** A code file of the components folder, as the build names it (from the project folder), not one of
+    a package in it. */
+const PROJECT_CODE = /^components\/(?!(?:.*\/)?node_modules\/).*\.[cm]?[jt]sx?$/;
+
+/** The "make it a prop" suggestion of each of the project's own code files in the build, so a value
+    counts the same in a file the components share (asked only after a clean build: a file that
+    doesn't build has its build error to fix first). A file gone since the build has none. */
 async function hints(dir: string, files: string[]): Promise<Problem[]> {
   const out: Problem[] = [];
   for (const f of files) {
-    const text = await readFile(join(dir, "components", f), "utf8").catch(() => null);
-    if (text !== null) out.push(...componentHints(text, `components/${f}`));
+    const text = await readFile(join(dir, f), "utf8").catch(() => null);
+    if (text !== null) out.push(...componentHints(text, f));
   }
   return out;
 }
@@ -370,11 +375,13 @@ export async function bundleComponents(
       bundle: true,
       sourcemap: "inline",
       write: false,
+      metafile: true,
       logLevel: "silent",
       plugins: [componentsPlugin(dir, dependencies, outside)],
     });
     const out = result.outputFiles?.[0]?.text;
-    return { code: out ?? null, problems: await hints(dir, files) };
+    const own = Object.keys(result.metafile.inputs).filter((f) => PROJECT_CODE.test(f));
+    return { code: out ?? null, problems: await hints(dir, own.sort()) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;

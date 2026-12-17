@@ -426,6 +426,9 @@ export interface KineticBridge {
     onOpenRequested(cb: (dir: string) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
+    /** Copies what connects an AI app to the open project (`kinetic mcp --config`'s block).
+        Resolves to nothing: it holds this computer's paths. Rejects when it wasn't copied. */
+    copyAiSetup(): Promise<void>;
     /**
      * Opens a file of the open project (a path relative to its folder) in the editor command from
      * settings, or in the first known editor found (Kate, then VS Code). `line` starts at 1. Rejects, with a message

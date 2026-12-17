@@ -108,6 +108,16 @@ export async function stepSelect(
   })()`);
 }
 
+/** Closes the open project. On a slow disk a close may answer that it is still saving (its
+    opening backup, say; Windows runners stall for seconds): asked again, as a user would. */
+export async function closeProject(a: Pick<AppHarness, "ui">): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    if (!(await a.ui("!!window.__kineticPreview.store.getState().project"))) return;
+  }
+  throw new Error("closeProject: the project is still open after 4 tries");
+}
+
 /** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
     as "!" with Shift, as a US keyboard does). */
 export function typeText(a: Pick<AppHarness, "input">, text: string): void {

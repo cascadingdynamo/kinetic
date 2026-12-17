@@ -1,9 +1,10 @@
 /**
  * Live Checks' filters (#15): which rows the panel lists. View state in the store
  * (`checksFilter`), never project data, and not kept across launches on purpose: a filter
- * forgotten from last time would hide an error without anyone noticing. The counts (summary,
- * status bar) never follow the filters, so they stay correct while rows are hidden; the agents'
- * list knows nothing of them.
+ * forgotten from last time would hide an error without anyone noticing. The counts of errors and
+ * warnings (summary, status bar) never follow the filters, so they stay correct while rows are
+ * hidden; suggestions are counted in the summary only while they are listed. The agents' list knows
+ * nothing of the filters.
  */
 import type { ApiCheckKind, ApiSeverity } from "../extension-api/index.js";
 
@@ -30,6 +31,16 @@ export interface ChecksFilter {
   readonly muted: boolean;
 }
 
+/** What the panel lists until the user chooses: what is known to be wrong. Suggestions are advice,
+    one choice in the filter menu away, so an empty list means something (#467). */
+export const DEFAULT_CHECKS: ChecksFilter = Object.freeze({
+  severities: Object.freeze(["error", "warning"] as const),
+  kinds: Object.freeze(["project", "code", "design"] as const),
+  selectedOnly: false,
+  muted: false,
+});
+
+/** Every severity and kind, in the filter menu's order. */
 export const ALL_CHECKS: ChecksFilter = Object.freeze({
   severities: Object.freeze(["error", "warning", "suggestion"] as const),
   kinds: Object.freeze(["project", "code", "design"] as const),
@@ -39,12 +50,13 @@ export const ALL_CHECKS: ChecksFilter = Object.freeze({
 
 export const kindOf = (e: FilteredCheck): ApiCheckKind => e.kind ?? "project";
 
-/** Whether the filter lists fewer checks than the default (listing muted ones lists more). */
+/** Whether the filter leaves out some of what the default lists (suggestions and muted checks only
+    add to it). */
 export function narrows(f: ChecksFilter): boolean {
   return (
     f.selectedOnly ||
-    f.severities.length < ALL_CHECKS.severities.length ||
-    f.kinds.length < ALL_CHECKS.kinds.length
+    DEFAULT_CHECKS.severities.some((s) => !f.severities.includes(s)) ||
+    DEFAULT_CHECKS.kinds.some((k) => !f.kinds.includes(k))
   );
 }
 
@@ -56,7 +68,8 @@ export function toggled<V extends string>(list: readonly V[], v: V, all: readonl
 }
 
 /** The rows to list, in order: the filter, the selection's clips, and what the grace holds back.
-    An idle muted entry (listed with Muted Checks) passes any severity, and any kind unless it
+    Muted Checks lists a muted suggestion too while suggestions are off, or it couldn't be unmuted
+    from there. An idle muted entry (listed with Muted Checks) passes any severity, and any kind unless it
     knows its own. */
 export function shownChecks<E extends FilteredCheck>(
   list: readonly E[],
@@ -67,7 +80,9 @@ export function shownChecks<E extends FilteredCheck>(
   return list.filter(
     (e) =>
       (f.muted || e.muted === undefined) &&
-      (e.idle === true || f.severities.includes(e.severity)) &&
+      (e.idle === true ||
+        (e.muted !== undefined && e.severity === "suggestion") ||
+        f.severities.includes(e.severity)) &&
       ((e.idle === true && e.kind === undefined) || f.kinds.includes(kindOf(e))) &&
       (!f.selectedOnly || (e.clip !== undefined && selectedClips.includes(e.clip))) &&
       !held(e),

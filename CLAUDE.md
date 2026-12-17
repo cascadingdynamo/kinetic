@@ -81,6 +81,7 @@ Adding to one of these must not need edits elsewhere.
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
+| A button in Settings that runs a command | **Section actions** (ADR 0018): the command's id in the section's `actions` in `CORE_SECTIONS` |
 | New project template (Blank, Example, later user-saved or from an extension) | **Templates registry** (ADR 0013, `docs/decisions/0013-templates-registry.md`): id, title key, default size, and a source that makes its files (generated, or copied from a resource); the New Project dialog lists whatever it holds |
 | New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
 | Something that differs by OS or install | **Machine facts** (`apps/desktop/src/shared/machine-facts.ts`, ADR 0012): read with `machineFacts()`, declare `requires: [...]`; UI code never checks the platform itself (a guard) |
@@ -101,8 +102,9 @@ Adding to one of these must not need edits elsewhere.
 - **Clip source:** implement the clip source interface in the engine (what a clip's content looks like at a content frame; the engine keeps the shared members and the time mapping). Register it by `type`. Facts agents need (`fields`, `assets`, `inspector`) are pure code that runs without the window. Add resolve tests and a golden frame. Guide: `docs/decisions/0015-clip-sources.md`.
 - **AI backend:** implement `AgentBackend` in its own file. Select it in settings. Never call a specific AI from the UI directly.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
-- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump; see `docs/decisions/0009-settings-registry.md`.
+- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file, then run `npm run format:snapshot`. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump, only its reason (`npm run format:snapshot -- --no-bump "<member>: <why>"`); see `docs/decisions/0009-settings-registry.md`.
 - **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts`. From an extension: `api.registerSetting({ id: "<owner>.<section>.<name>", section, scope, kind, default, title })` (its own section through `api.registerSettingsSection`; title keys are its own), read with `api.settings.get`, written with `api.settings.set` (own ids only); add a contract test. Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
+- **Section action** (a button in Settings): register the command, then add its id to the section's `actions` in `CORE_SECTIONS` (`apps/desktop/src/shared/settings/core.ts`). Kinetic's own sections only. Guide: `docs/guide/settings.md`.
 - **New UI text:** a key in the area file of `apps/desktop/src/shared/strings/en/` that holds its neighbours, with its slot and translator note; never a literal. From an extension: an in-tree one adds its keys there under its owner id and reads them with `api.t`; any other calls `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })` (each entry must pass the copy lint) and then `api.t`. Panel and command titles and toasts take only `api.t` text. Guide: `docs/guide/strings.md`.
 
 ## When a request doesn't fit an extension point
@@ -127,7 +129,8 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, that the old working name is gone (outside history folders), and that every task of a new plan has a risk tier; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
-- `npm run eval:mcp -- --limit <US dollars>` gives the MCP eval tasks to an AI app: it costs money, so only with the owner's yes to the amount; `-- --dry` is free (guide: `docs/guide/ax.md`, Measured)
+- `npm run eval:mcp -- --limit <US dollars>` gives the MCP eval tasks to an AI app: it costs money: agreed is one round with `--limit 2` before a release that changes agent tools, anything else only with the owner's yes to the amount; `-- --dry` is free (guide: `docs/guide/ax.md`, Measured)
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
+- `npm run format:snapshot` rewrites the project format's snapshot after a new `schemaVersion` and its migration; a change without one needs `-- --no-bump "<member>: <why>"`
 - `npm run version:next | changelog` preview the next version and the changelog
 - `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; building the Windows installer on Linux needs `wine`); on a Mac, the Mac app only. It takes the heavy lock (waits its turn behind test runs) and prints one line when memory is short, without waiting for it. Guide: `docs/guide/packaging.md`

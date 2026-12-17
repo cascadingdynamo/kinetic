@@ -51,6 +51,7 @@
     "preeval:mcp": "npm run ensure:electron",
     "eval:mcp": "tsx evals/mcp/run.ts",
     "api:snapshot": "tsx apps/desktop/test/contract/api-surface.ts --write",
+    "format:snapshot": "tsx packages/project/test/format-surface.ts --write",
     "docs:gen": "tsx scripts/docs/generate.ts",
     "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts && tsx scripts/docs/check-plans.ts",
     "docs:size": "tsx scripts/docs/size-report.ts",

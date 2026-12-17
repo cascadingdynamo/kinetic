@@ -35,7 +35,7 @@ Every recommendation here and every item in the list below it is accepted.
 | D7 | Which folders can it reach? | Only project folders named in the setup text you paste into your AI app. You add a line for each new project | Any folder: no setup per project, but any project on your computer is in reach |
 | D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework. The first release reads folders you add; none come with it yet | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
 | D9 | Should Kinetic record where agents struggle (#74)? | Only in a mode for developers, off by default, kept on your computer. You learn nothing from ordinary use | Always on with an off switch: more to learn from, but it records everyone |
-| D10 | When do we run tests that cost money? | By hand, and before a release that changes a tool. One first run shows the cost, then you set a limit. **I have no cost figure yet** | Before every release: catches more, costs more |
+| D10 | When do we run tests that cost money? | By hand, and one round before a release that changes the tools agents use, for at most $2 (owner, 2026-12-17): [the rule](../../guide/ax.md#measured) | Before every release: catches more, costs more |
 | D11 | Which AI apps can connect? | Current ones, and the older ones the official MCP package itself supports. Nothing extra is built for others | Current ones only: less testing, but apps that haven't updated can't connect |
 | D12 | How much goes in the first release? | All eight tools, with a simpler `look`. **You asked for these, and they come in the release after:** comparing before and after, a view that follows a moving clip, showing one clip alone (#210), and the friction report (#74) | Everything at once: nothing waits, but the first release grows by two tasks and comes later |
 
@@ -176,7 +176,7 @@ sessions that both choose `r1` stay apart.
 - An item is described as people do, `"Title, 0:02–0:05, Text track"`, with its id beside it. Inputs
   that name a clip or track take the id or the exact name. Two matches are refused, listing each with
   its track and time.
-- **Budgets to start with** (T5 settles them): a default answer is at most 8,000 characters, about
+- **Budgets to start with** (T5, which was to settle them, was [not run](#t1-and-t5-not-run-no-need-shown)): a default answer is at most 8,000 characters, about
   2,000 tokens; a `detailed` one 32,000; a tool description 4,000. A cut answer says how many items are
   missing and which argument narrows it.
 - Schemas are strict. Results carry structured data and a short text form, except `look` (T2).
@@ -262,12 +262,12 @@ gives a short index. Out: `title`, `summary`, `body`, `example?`, `source` (`kin
 ```
 
 It reads what the generated docs are made from. `edit` lists the operation names, and a wrong payload
-is refused with a valid example. T1 compares this with putting all 27 schemas in `edit`. The command
-line gets `kinetic learn`.
+is refused with a valid example. T1 was to compare this with putting all 27 schemas in `edit`
+([not run](#t1-and-t5-not-run-no-need-shown)). The command line gets `kinetic learn`.
 
 ### `edit`
 
-In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 100 operation calls), `dry_run?`.
+In: `project?`, `read_id`, `request_id`, `label?`, `calls` (1 to 500 operation calls), `dry_run?`.
 Out: `saved` (whether the project was written), then the shared `ChangeResult`. After a dry run `saved` is false,
 `would_apply` stands in place of `applied`, and there is no `verify`. `applied` is there only when
 something was written. A `note` says why nothing was written.
@@ -277,7 +277,8 @@ something was written. A `note` says why nothing was written.
   It only groups: an edit sent twice runs twice.
 - A member that an operation doesn't have is refused, never dropped.
 - Edits run in the order their calls came in, one queue for the whole server.
-- When the answer is too long, warnings are cut first; `left_out` counts what is missing of each list.
+- `warnings` come before the lists of ids. When the answer is too long, warnings are cut first, down to
+  about 2,000 characters, then the ids; `left_out` counts what is missing of each list.
   The project's own settings are never in `changed`.
 
 ```json
@@ -285,8 +286,8 @@ something was written. A `note` says why nothing was written.
   "calls": [{ "type": "setProp", "payload": { "clip": "title", "path": ["props", "size"], "value": 160 } }] }
 ```
 ```json
-{ "saved": true, "applied": 1, "changed": [{ "id": "title", "name": "Title" }], "created": [],
-  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] }, "warnings": [] }
+{ "saved": true, "applied": 1, "warnings": [], "changed": [{ "id": "title", "name": "Title" }], "created": [],
+  "verify": { "kind": "frames", "ranges": [{ "from_frame": 0, "to_frame": 89 }] } }
 ```
 
 ### `check`
@@ -372,6 +373,11 @@ saw it, or, after an expired id, one it hasn't been shown.** In a session with n
 agent never saw, and that nobody changed since the server's first `find`, may be written.
 The cost: an agent can replace an older value it never looked at. Undo takes it back. This is the rule
 `kinetic apply` has, with "last saw" made exact for reads that show only part of a project.
+
+**Supporting evidence (2026-12-17).** An independent investigation of MCP servers tested Kinetic v0.43.0
+and v0.44.0 directly and confirmed this protection: an edit didn't overwrite a change made in between
+that its agent hadn't actually seen. That supports keeping the chain of reads. It doesn't lift the limits
+listed below.
 
 ### Why the agent passes `read_id`
 
@@ -536,9 +542,11 @@ itself. The server's wrapper doesn't ask a second time for `set_setting`.
 - **The wording in Settings changes when forms exist.** Today each row says "Ask First has the agent ask
   you, and stops it until you choose Allowed here." With a form that is only half true: you can also
   allow one action in your AI app. Without one it stays true, and on the command line always.
-- **The form** has one or two sentences built by Kinetic ("Claude Code wants to change 3 clips and
-  remove 1 in Moon Mail.") and one required choice, Allow Once or Don't Allow. Text from the agent or
-  the project is quoted and shortened. One action that needs two rows is asked once.
+- **The form** has one or two sentences built by Kinetic (`"claude-code" wants to change 1 clip
+  ("Badge") in "Moon Mail".`) and one required choice, Allow Once or Don't Allow. Text from the agent or
+  the project is quoted and shortened. It names up to three clips for each of change, add and remove,
+  by the names the Timeline shows before the edit, then "and N more" (#451); clips shown with one name
+  are one name with their number (`2 × "Badge"`). One action that needs two rows is asked once.
 - **The counts come from a preview inside Kinetic that is never returned to the agent.** Under Ask
   First a dry run is refused, as on the command line. An edit that would be refused anyway is refused
   without asking you.
@@ -675,11 +683,11 @@ questions asked. A fifth is held out and never used for tuning.
 
 | Trial | Question | Decides |
 |---|---|---|
-| T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? | `edit`'s input |
+| T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? **[Not run](#t1-and-t5-not-run-no-need-shown)** | `edit`'s input |
 | T2 | Which picture size and layout can a model read? Is a picture kept beside structured data? | `look`'s output |
 | T3 | Does a technique folder help, and in which format? | #350's format |
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? **Done:** Windows through a go-between, Linux directly | D1 on Windows |
-| T5 | Structured data or Markdown; the budgets | Result format |
+| T5 | Structured data or Markdown; the budgets. **[Not run](#t1-and-t5-not-run-no-need-shown)** | Result format |
 
 **T2 was run once** (2026-12-16; its code is in the history, `evals/mcp/picture-trial.ts` at 0ef5b8cd):
 Claude Code 2.1.348, headless, with only
@@ -709,6 +717,19 @@ right, 64 were marked as unreadable and none was wrong.
   client; bold sans-serif codes, white on one dark colour, in 12 portrait frames. It says nothing about
   thin or pale text, busy pictures, motion or judging a layout. No broader comparison is planned (owner).
 
+### T1 and T5: not run, no need shown
+
+Owner, 2026-12-17. In the three rounds of the [baseline](../../guide/ax.md#measured) agents passed 30 of
+30 tasks, and the only refusals were the two a round that the tasks provoke. So finding commands through
+`learn` and today's answers and budgets work reliably for the tested tasks, which is enough for now.
+
+- **What this doesn't show:** that today's way of finding commands, or the answers' format, is the best
+  one. No other was tried. The tasks are fairly easy, so a perfect score can't rank designs, and it was
+  one model at one effort. Tokens for Arabic, Chinese and emoji weren't measured: the budgets count
+  characters, and "about four to a token" probably fails there.
+- **What would justify taking them up again:** agents fail or are refused more often on edits, they read
+  much more text, or harder real work shows trouble with finding commands or with long answers.
+
 ## 13. Guards
 
 From the owner's comment on #210. The first six run in `npm run check:fast`.
@@ -721,7 +742,7 @@ From the owner's comment on #210. The first six run in `npm run check:fast`.
 | 4 | Names beside ids | An id in an output needs a name beside it. `read_id`, `request_id` and cursors (`cursor_id` too) are exempt |
 | 5 | Errors | Every refusal, bad arguments included, has a code, a cause and a fix or example, fits the text limit and has no stack trace |
 | 6 | Annotations | Both hints are set and agree with the category |
-| 7 | Eval regression | Fails a run when scores, tokens or errors get worse than a threshold. **The threshold is open:** one baseline can't show how much scores vary by chance. The plan first measures what a run costs, then proposes a threshold after three baseline runs, and the owner decides |
+| 7 | Eval regression | Not in `check:fast`: it costs money. One round before a release that changes the tools agents use, held against a baseline of three. A task that fails again when repeated fails the round; more tokens are only looked into. [The rule](../../guide/ax.md#measured) |
 
 ## 14. Delivery
 
@@ -740,20 +761,20 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 |---|---|
 | Few workflow tools, one atomic `edit` | §2, D2 |
 | Names over ids | §2; guard 4 |
-| Context budget, filters, `response_format`, narrowing hints | §2; guard 3. Numbers settled by T5 |
+| Context budget, filters, `response_format`, narrowing hints | §2; guard 3. The numbers are those to start with: T5 was not run (§12) |
 | Actionable errors | §2, Refusals; guard 5 |
 | Descriptions, units, clear names, strict schemas | §2; guard 2 |
 | Annotations tied to #103 | §2 table; guard 6 |
 | Evals from day one, held-out set, metrics | §12. Tasks from day one, paid runs later |
 | Evals on the showcase and template projects (#145, #146) | §12. **Partly open**, #145: the Example is used; the Feature Showcase is parked |
-| Namespacing, JSON or Markdown | T5. Names follow §10 |
+| Namespacing, JSON or Markdown | Structured data and a short text form (§2); T5 was not run (§12). Names follow §10 |
 
 ### #210, the comments
 
 | Point | Answer |
 |---|---|
 | Seven guards at one registry | §13, ADR 0017 |
-| Guard 7: trigger and budget are the owner's | D10. **Open: the spending limit and the threshold**, set after the first measured run (#414) |
+| Guard 7: trigger and budget are the owner's | D10, guard 7: [the rule](../../guide/ax.md#measured) (#414) |
 | Extension tools: one registry, `<owner>.<name>`, fixed categories | §10 |
 | Agent-facing contributions are data or headless code; the line in ADR 0007 | §10; the plan's first task adds the line |
 | Same behaviour with the app open or closed | §1 |

@@ -5,7 +5,8 @@
  * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  *
  * The bar on top is always there: the counts (the registry's: muted checks left out, the filters
- * never followed) and the filter menu (`checks/filter.ts`, view state). While a filter hides rows
+ * never followed, but suggestions counted only while they are listed) and the filter menu
+ * (`checks/filter.ts`, view state). While a filter hides errors, warnings or a kind of check
  * the funnel is tinted and its description says so; each filter change says how many rows are
  * listed now (a polite live region). A warning or suggestion about one clip, or a suggestion about
  * a component file, has a mute button at its end (`checks-mute.tsx`); a muted one, and a muted
@@ -377,7 +378,10 @@ export function ChecksPanel() {
   const selected = useStore((s) => s.selection.clips);
   const [muting, setMuting] = useState<CheckEntry | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { errors, warnings, suggestions } = checkCounts();
+  const counts = checkCounts();
+  const { errors, warnings } = counts;
+  // advice is counted only where it is listed: on its own it says nothing is wrong
+  const suggestions = filter.severities.includes("suggestion") ? counts.suggestions : 0;
   const shown = shownChecks(list, filter, selected, heldBack);
   // what the filters list, held back or not: an edit in progress never brings up an empty state
   const listed = shown.length > 0 || shownChecks(list, filter, selected, () => false).length > 0;

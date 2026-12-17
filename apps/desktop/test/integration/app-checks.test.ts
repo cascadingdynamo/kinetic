@@ -278,26 +278,47 @@ export default defineComponent({
     );
     await a.ui(`${button}.click()`);
     const row = "[data-panel-body=checks] [data-check=literal-in-draw]";
+    const summary = "document.querySelector('.k-checks-summary [data-badge-group]')";
+    const badges = `[...${summary}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`;
+    // not listed and not counted until the user asks: the panel says that all checks pass (#467)
+    await a.waitFor(
+      "document.querySelector('[data-panel-body=checks]')?.textContent.includes('All checks pass')",
+      { label: "the panel passes" },
+    );
+    expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(false);
+    expect(await a.ui(badges)).toEqual([]);
+    const bar = await a.ui(
+      "document.querySelector('[data-checks-filter]').getBoundingClientRect().x",
+    );
+    await clickOn(a, "[data-checks-filter]");
+    await a.waitFor("!!document.querySelector('[role=menu]')", { label: "filter menu open" });
+    await clickOn(a, {
+      js: "[...document.querySelectorAll('[role=menuitemcheckbox]')].find((e) => e.textContent.includes('Suggestions'))",
+    });
     await vi.waitFor(
       async () =>
         expect(await a.ui(`document.querySelector('${row}')?.dataset.severity`)).toBe("suggestion"),
       { timeout: INPUT_WAIT_MS },
     );
     expect(await a.ui(`document.querySelector('${row} .k-check-message').textContent`)).toBe(
-      'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes',
+      'Live has 1 fixed value clips can\'t change: "#ff0000" (line 6). Make it a prop, or keep it as a named constant at the top of the file',
     );
     expect(await a.ui(`document.querySelector('${row} .k-check-where').textContent`)).toBe(
       "components/Live.ts:6:21",
     );
-    const summary = "document.querySelector('.k-checks-summary [data-badge-group]')";
     expect(await a.ui(`${summary}.querySelector('.k-visually-hidden').textContent`)).toBe(
       "1 suggestion",
     );
+    expect(await a.ui(badges)).toEqual(["suggestion1"]);
+    // nothing moved, and the funnel isn't tinted: nothing that may be wrong is hidden
+    expect(
+      await a.ui("document.querySelector('[data-checks-filter]').getBoundingClientRect().x"),
+    ).toBe(bar);
     expect(
       await a.ui(
-        `[...${summary}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`,
+        "document.querySelector('[data-checks-filter]').classList.contains('k-iconbtn--on')",
       ),
-    ).toEqual(["suggestion1"]);
+    ).toBe(false);
   });
 
   it("the Live Checks summary is a badge group with the words in its label", async () => {

@@ -16,6 +16,13 @@ import { join } from "node:path";
 import { p } from "@kinetic/engine";
 import { applyBatch, createOperationContext, type ProjectDoc } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  BASELINE,
+  compare,
+  definitionOf,
+  type Saved,
+  unmeasured,
+} from "../../../../evals/mcp/baseline.js";
 import { BAD_KEY, cycling, pedal, writeCycling } from "../../../../evals/mcp/cycling.js";
 import { KNOWN_GOOD } from "../../../../evals/mcp/known-good.js";
 import { evalTaskNames, loadEvalTask, REPO } from "../../../../evals/mcp/load-task.js";
@@ -845,6 +852,7 @@ describe("the runner", () => {
     costs: number[];
     each?: number;
     names?: string[];
+    baseline?: readonly Saved[];
     /** What comes back instead, once the costs are used up. */
     last?: (results: string) => Omit<Run, "projectDir">;
   }) {
@@ -857,6 +865,7 @@ describe("the runner", () => {
       limit: o.limit,
       each: o.each ?? 0.1,
       about,
+      ...(o.baseline ? { baseline: o.baseline } : {}),
       results,
       say: (line) => told.push(line),
       run: async (_name, _task, budget) => {
@@ -984,5 +993,140 @@ describe("the runner", () => {
       { plugins: [ownPart, { name: "theirs", path: "/builtin" }] },
     ])
       expect(isolationFaults({ ...init, ...bad }), JSON.stringify(bad)).not.toEqual([]);
+  });
+
+  it("runs a failed task twice more, once, when there is a baseline to judge by", async () => {
+    const o = { names: ["find-a-clip"], limit: 5, costs: [0.1, 0.1, 0.1, 0.1] };
+    const { told, saved } = await run({ ...o, baseline: BASELINE });
+    expect(saved.scores).toHaveLength(3);
+    expect(told).toContain("REGRESSION  find-a-clip");
+    expect((await run(o)).saved.scores).toHaveLength(1);
+    // the repeats come out of the same limit
+    const short = await run({ ...o, limit: 0.25, baseline: BASELINE });
+    expect(short.saved.scores).toHaveLength(2);
+  });
+});
+
+describe("the baseline", () => {
+  const first = BASELINE[0] as Saved;
+  /** The first round of the baseline, with other results for some tasks, in the order they ran. */
+  const round = (
+    change: Partial<Saved> = {},
+    ...more: [task: string, passed: boolean][]
+  ): Saved => ({
+    ...first,
+    scores: [
+      ...first.scores.filter((s) => !more.some(([task]) => task === s.task)),
+      ...more.map(([task, passed]) => ({
+        ...(first.scores.find((s) => s.task === task) as Saved["scores"][number]),
+        passed,
+      })),
+    ],
+    ...change,
+  });
+  const said = (saved: Saved) => compare(saved, BASELINE).lines.join("\n");
+  /** The first round with `factor` times the tokens. */
+  const wordy = (factor: number) => {
+    const scores = first.scores.map((s) => {
+      const { input, output, cache_read, cache_write } = s.tokens;
+      const all = (input + output + cache_read + cache_write) * factor;
+      return { ...s, tokens: { input: all, output: 0, cache_read: 0, cache_write: 0 } };
+    });
+    return round({ scores });
+  };
+
+  it("is whole rounds under one set of conditions, all passed, and names nobody", () => {
+    expect(BASELINE).toHaveLength(3);
+    const tasks = first.scores.map((s) => [s.task, s.definition]);
+    for (const { scores, stopped, model, effort, app } of BASELINE) {
+      expect(scores.map((s) => [s.task, s.definition])).toEqual(tasks);
+      expect(scores.every((s) => s.passed && s.definition)).toBe(true);
+      expect(stopped).toBeUndefined();
+      expect({ model, effort, app }).toEqual({
+        model: first.model,
+        effort: first.effort,
+        app: first.app,
+      });
+    }
+    expect(JSON.stringify(BASELINE)).not.toMatch(/\/(Users|home|private|var)\/|@/);
+  });
+
+  it("calls a task a regression only when a repeat fails too", () => {
+    const task = "find-a-clip";
+    const runs = (...passed: boolean[]) =>
+      round({}, ...passed.map((p): [string, boolean] => [task, p]));
+    expect(compare(round(), BASELINE).regressed).toBe(false);
+    expect(compare(runs(false, true, true), BASELINE).regressed).toBe(false);
+    expect(said(runs(false, true, true))).toContain("no regression");
+    for (const again of [
+      [false, true],
+      [true, false],
+      [false, false],
+    ])
+      expect(compare(runs(false, ...again), BASELINE).regressed).toBe(true);
+    // one repeat that failed is enough, one that passed isn't
+    expect(compare(runs(false, false), BASELINE).regressed).toBe(true);
+    expect(compare(runs(false, true), BASELINE).regressed).toBe(false);
+    for (const cut of [runs(false), runs(false, true)]) expect(said(cut)).toContain("Not settled");
+  });
+
+  it("asks to look into more than 15% more tokens, and never calls that a regression", () => {
+    expect(said(wordy(1.1))).not.toContain("Look into it");
+    expect(said(wordy(1.2))).toContain("Look into it");
+    expect(compare(wordy(3), BASELINE).regressed).toBe(false);
+    // a repeat isn't more text, and some tasks are held against the same ones
+    expect(said(round({}, ["planted-contact", false], ["planted-contact", true]))).not.toContain(
+      "Look into it",
+    );
+    const some = wordy(1.2);
+    expect(said({ ...some, scores: some.scores.slice(0, 3) })).toContain("same 3 tasks");
+  });
+
+  it("says when a task, the scorer or a condition isn't the baseline's", () => {
+    expect(said(round())).not.toMatch(/baseline needed|Conditions differ|Not in the baseline/);
+    const [one, ...others] = first.scores as [Saved["scores"][number]];
+    const changed = said(round({ scores: [{ ...one, definition: "other" }, ...others] }));
+    expect(changed).toContain(`New baseline needed for ${one.task}`);
+    expect(changed).toContain("same 9 tasks");
+    expect(said(round({ scores: [{ ...one, task: "new-one" }] }))).toContain(
+      "Not in the baseline: new-one",
+    );
+    for (const other of [
+      { model: "other" },
+      { effort: "other" },
+      { app: { ...first.app, version: "other" } },
+      { limit_usd: 9 },
+    ])
+      expect(said(round(other))).toContain("Conditions differ");
+  });
+
+  it("knows a task by its own file, its project's and the scorer's", async () => {
+    const of = async (name: string) => definitionOf(name, await loadEvalTask(name));
+    const clip = await of("find-a-clip");
+    expect(clip).toBe(await of("find-a-clip"));
+    expect(clip).not.toBe(await of("bigger-title"));
+    const task = await loadEvalTask("blocked-export");
+    expect(definitionOf("blocked-export", task)).not.toBe(
+      definitionOf("blocked-export", { ...task, project: "apps/desktop/test/fixtures/ok" }),
+    );
+  });
+
+  it("says when agent tools changed since the last whole round, and never stops a release", () => {
+    const asked: string[] = [];
+    const since = (files: string) => (version: string) => {
+      asked.push(version);
+      return files;
+    };
+    expect(unmeasured(BASELINE, since(""))).toBeUndefined();
+    expect(unmeasured(BASELINE, since("a-tool.ts\n"))).toContain("Agent tools changed");
+    const later = round({ at: "2999-01-01T00:00:00.000Z", kinetic: "v9.0.0-1-gabc-dirty" });
+    const part = round({ at: "2999-01-02T00:00:00.000Z", scores: first.scores.slice(1) });
+    const cut = round({ at: "2999-01-03T00:00:00.000Z", stopped: "the limit" });
+    unmeasured([later, part, cut, ...BASELINE], since(""));
+    expect(asked).toEqual([first.kinetic, first.kinetic, "v9.0.0-1-gabc"]);
+    const gone = unmeasured(BASELINE, () => {
+      throw new Error("bad revision");
+    });
+    expect(gone).toContain("can't tell");
   });
 });

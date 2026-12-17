@@ -142,4 +142,7 @@ export interface SectionDef {
   tab: Tab;
   /** Sort order within its tab, lowest first. */
   order: number;
+  /** Commands it offers, by id: a button each, under its settings (ADR 0018). Kinetic's own
+      sections only. */
+  actions?: readonly string[];
 }

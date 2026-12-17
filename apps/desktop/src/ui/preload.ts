@@ -191,6 +191,7 @@ const bridge: KineticBridge = {
       };
     },
     revealFolder: () => ipcRenderer.invoke("project:revealFolder"),
+    copyAiSetup: () => ipcRenderer.invoke("project:copyAiSetup"),
     openInEditor: (file, line) => ipcRenderer.invoke("project:openInEditor", file, line),
     locateClip: (clip) => ipcRenderer.invoke("project:locateClip", clip),
     // Only the path of a file the user dropped; the page never gets other file access.

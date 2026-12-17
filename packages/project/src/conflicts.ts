@@ -48,6 +48,9 @@ export function upgraded(doc: ProjectDoc): ProjectDoc | null {
 const isRate = (t: Value) => t.clip === undefined && t.path.join(".") === "settings.fps";
 const WHOLE: Touched[] = [{ path: [] }];
 const isWhole = (t: Touched) => isValue(t) && t.clip === undefined && t.path.length === 0;
+/** The track list as one value: on one side it was broken, so no clip can be told apart. */
+const isTrackList = (t: Touched) =>
+  isValue(t) && t.clip === undefined && t.path.length === 1 && t.path[0] === "tracks";
 
 /**
  * The values others changed since the agent's read. One write: from what it read (`seen`) to
@@ -55,8 +58,8 @@ const isWhole = (t: Touched) => isValue(t) && t.clip === undefined && t.path.len
  * changed before that (`theirs`, what this gave at the step before; the request's ledger keeps
  * it). So a value stays changed until the agent reads again, also when it was put back, and the
  * request's own writes are in no part of it. A `seen` in an older format is upgraded first, so
- * only real changes count; one that can't be, or more than `MAX_TOUCHED` values, is the whole
- * project.
+ * only real changes count; one that can't be, one whose track list was broken (it showed no clip,
+ * #449), or more than `MAX_TOUCHED` values, is the whole project.
  */
 export function changedSince(
   seen: ProjectDoc,
@@ -67,6 +70,7 @@ export function changedSince(
   if (from === null || theirs.some(isWhole)) return WHOLE;
   // uncapped: the cap applies to all of it, below
   const all = addChanged(theirs, touchedValues(from, now, Number.POSITIVE_INFINITY));
+  if (all.some(isTrackList)) return WHOLE;
   let values = all.filter((t) => !isShiftMarker(t));
   // a frame rate change rewrites frames everywhere, and the rate alone stops every edit that
   // carries some (`withFrameRate`): past the cap it stands for them, so other edits still pass

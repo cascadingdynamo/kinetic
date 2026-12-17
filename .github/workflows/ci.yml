@@ -6,6 +6,12 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to a PR cancels that PR's older run. A push to main gets a group of its own: a
+# group holds one pending run and a newer one replaces it, so quick merges would lose runs that
+# release.yml waits for.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest

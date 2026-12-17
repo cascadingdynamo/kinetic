@@ -1,17 +1,19 @@
 /**
  * Live Checks' filters (#15): view state, never project data. By severity, by kind (project
- * data, code, design), "Selected Clips Only", and whether muted checks show. The counts never
- * follow the filters (they are the registry's), so they stay correct while rows are hidden.
+ * data, code, design), "Selected Clips Only", and whether muted checks show. Until the user
+ * chooses, suggestions are left out (#467). The registry's counts never follow the filters.
  */
 import { describe, expect, it } from "vitest";
 import {
   ALL_CHECKS,
   type ChecksFilter,
+  DEFAULT_CHECKS,
   narrows,
   shownChecks,
   toggled,
 } from "../../src/ui/checks/filter.js";
 import type { CheckEntry } from "../../src/ui/checks/registry.js";
+import { useStore } from "../../src/ui/store.js";
 
 const e = (
   message: string,
@@ -30,15 +32,26 @@ const show = (f: Partial<ChecksFilter>, selected: string[] = [], held = (_: Chec
   shownChecks(LIST, { ...ALL_CHECKS, ...f }, selected, held).map((x) => x.message);
 
 describe("Live Checks' filters", () => {
-  it("shows every check but the muted ones by default", () => {
+  it("lists errors and warnings by default: suggestions and muted ones are a choice", () => {
+    expect(useStore.getState().checksFilter).toBe(DEFAULT_CHECKS);
+    expect(show(DEFAULT_CHECKS)).toEqual(["schema", "prop on c1", "contrast on c2", "draw on c2"]);
     expect(show({})).toEqual(["schema", "prop on c1", "hint", "contrast on c2", "draw on c2"]);
+    // the funnel is tinted only while something that may be wrong is hidden
+    expect(narrows(DEFAULT_CHECKS)).toBe(false);
     expect(narrows(ALL_CHECKS)).toBe(false);
   });
 
   it("by severity", () => {
     expect(show({ severities: ["warning"] })).toEqual(["prop on c1", "contrast on c2"]);
     expect(show({ severities: ["suggestion"] })).toEqual(["hint"]);
-    expect(narrows({ ...ALL_CHECKS, severities: ["error", "warning"] })).toBe(true);
+    expect(narrows({ ...ALL_CHECKS, severities: ["error", "suggestion"] })).toBe(true);
+  });
+
+  it("Muted Checks lists a muted suggestion while suggestions are off", () => {
+    const list = [e("hint", { severity: "suggestion", kind: "code", muted: "the brand red" })];
+    const run = (muted: boolean) =>
+      shownChecks(list, { ...DEFAULT_CHECKS, muted }, [], () => false).length;
+    expect([run(false), run(true)]).toEqual([0, 1]);
   });
 
   it("by kind (a check that names none is about the project)", () => {

@@ -19,6 +19,7 @@
  * spot agrees with the refusal, and `unread` counts the clips left out.
  */
 import { CLIP_LABELS, type ClipLabel, type ClipSpan, eachKeyframeId } from "@kinetic/project";
+import { clipName, textOf } from "../../../../shared/clip-name.js";
 import type { FrameRange } from "./frames.js";
 
 type Obj = Record<string, unknown>;
@@ -173,11 +174,6 @@ const byFrame = (a: Mark, b: Mark) => a.frame - b.frame;
 
 const LABELS: ReadonlySet<unknown> = new Set(CLIP_LABELS);
 const labelOf = (v: unknown): boolean => LABELS.has(v);
-const text = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim() !== "" ? v : undefined;
-/** A clip's shown name: its own, else its component or (an audio clip) its asset's id. */
-const nameOf = (c: Obj): string =>
-  text(c.name) ?? text(c.component) ?? text(c.asset) ?? String(c.id);
 
 /** What a track's build leaves for the next build: its marks, and whether it read every clip. */
 interface Built {
@@ -263,15 +259,15 @@ function buildTrack(
     const box: ClipBox = {
       source: c,
       id: c.id,
-      name: nameOf(c),
+      name: clipName(c),
       ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),
       enabled: c.enabled !== false,
-      ...(text(c.group) ? { group: c.group as string } : {}),
+      ...(textOf(c.group) ? { group: c.group as string } : {}),
       track: index,
       from: c.from,
       end,
       ...k,
-      ...(t.kind === "audio" && text(c.asset)
+      ...(t.kind === "audio" && textOf(c.asset)
         ? {
             sound: {
               asset: c.asset as string,
