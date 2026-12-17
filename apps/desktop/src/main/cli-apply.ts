@@ -973,7 +973,8 @@ export function formatApplied(
         ? `The project as it was is in ${r.snapshot.path}.`
         : `Snapshot not taken: ${r.snapshot.notTaken}`,
     );
-  const check = checkText(r.result.verify);
+  // after a dry run the frames are as they were
+  const check = r.dryRun ? null : checkText(r.result.verify);
   if (check) lines.push(check);
   for (const w of r.result.warnings) lines.push(`Warning: ${w}`);
   if (r.revision) lines.push(`Revision: ${r.revision}`);

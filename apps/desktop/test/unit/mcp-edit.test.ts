@@ -104,6 +104,7 @@ function serve(
       renderer: async () => ({
         inspect,
         renderFrame: () => Promise.reject(new Error("not here")),
+        checkFrames: () => Promise.reject(new Error("not here")),
         strip: () => Promise.reject(new Error("not here")),
         componentTable,
       }),
@@ -155,7 +156,11 @@ describe("an edit", () => {
     const { ranges = [], ...verify } = applied.result.verify;
     const named = ranges.map((r) => ({ from_frame: r.from, to_frame: r.to }));
     expect(named).toHaveLength(1);
-    expect(edited.data).toEqual({ ...applied.result, verify: { ...verify, ranges: named } });
+    expect(edited.data).toEqual({
+      saved: true,
+      ...applied.result,
+      verify: { ...verify, ranges: named },
+    });
     expect(readFileSync(join(dir, "project.json"))).toEqual(
       readFileSync(join(copy, "project.json")),
     );
@@ -165,7 +170,7 @@ describe("an edit", () => {
     const id = await look();
     const before = project();
     const dry = await server(edit, ask(id, [size(77)], { dry_run: true }));
-    expect(dry.data).toMatchObject({ applied: 1, changed: [{ id: "c1" }] });
+    expect(dry.data).toMatchObject({ saved: false, would_apply: 1, changed: [{ id: "c1" }] });
     expect(project()).toEqual(before);
     save((d) => {
       d.tracks[0].clips[0].props.size = 5;
@@ -173,6 +178,35 @@ describe("an edit", () => {
     expect((await server(edit, ask(id, [size(77)], { dry_run: true }))).ok).toBe(false);
     expect((await server(edit, ask(id, [size(77)]))).text).toContain("conflict.changedSince");
     expect(project().tracks[0].clips[0].props.size).toBe(5);
+  });
+
+  it("says first whether it was written, in text and data alike (#515)", async () => {
+    const id = await look();
+    const run = async (calls: OperationCall[], dry_run: boolean) => {
+      const { ok, text, data } = await server(edit, ask(id, calls, { dry_run }));
+      expect(ok, text).toBe(true);
+      expect(JSON.parse(text)).toEqual(data);
+      return { text, data };
+    };
+    const dry = await run([size(77)], true);
+    expect(dry.text).toMatch(/^\{"saved":false,"note":"Nothing was written: this was a dry run\./);
+    // what reads as done, or sends the agent to frames that are as they were
+    for (const key of ["applied", "verify"]) expect(dry.data).not.toHaveProperty(key);
+    const real = await run([size(77)], false);
+    expect(real.text).toMatch(/^\{"saved":true,"applied":1,/);
+    expect(real.data).toMatchObject({ verify: { kind: "frames" } });
+    for (const key of ["note", "would_apply"]) expect(real.data).not.toHaveProperty(key);
+    // it is 77 already
+    const same = await run([size(77)], false);
+    expect(same.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: the project already is as/,
+    );
+    expect(same.data).not.toHaveProperty("applied");
+    const again = await run([size(77)], true);
+    expect(again.text).toMatch(
+      /^\{"saved":false,"note":"Nothing was written: this was a dry run, and the project already is as/,
+    );
+    expect(again.data).toMatchObject({ would_apply: 1 });
   });
 
   it("stays in the budget, and says what it left out", async () => {
