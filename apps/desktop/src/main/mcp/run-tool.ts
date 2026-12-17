@@ -25,7 +25,7 @@ import {
 /** What the server gives each call. */
 export interface CallContext extends Omit<ToolContext, "can" | "show"> {
   /** Asks the user's settings (`agentAccess`), read again for each call. */
-  gate(category: AgentAccessCategory): Promise<AccessAnswer>;
+  gate(categories: readonly AgentAccessCategory[]): Promise<AccessAnswer>;
   /** The powers of one call, which ask `allowed` again before they act. */
   powers(asked: Asked): Powers;
   /** Keeps an error inside Kinetic for the user's diagnostics: the agent isn't told its text. */
@@ -265,14 +265,19 @@ const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
     that none covers its input. Throws for anything else, so it is never taken for "no gate
     needed": another tool's function, or one that gives undefined, a promise or "reads". */
-function categoryOf(tool: Tool, input: never): AgentAccessCategory | null {
+function categoryOf(tool: Tool, input: never): keyof Powers | null {
   const { access } = tool;
   if (access === "reads") return null;
   if (typeof access === "function" && tool.name !== SET_SETTING)
     throw new Error(`${tool.name}: only ${SET_SETTING} may work its access out from the input`);
   const category = typeof access === "function" ? access(input) : access;
   if (category === null && typeof access === "function") return null;
-  if (category !== null && AGENT_ACCESS_CATEGORIES.includes(category)) return category;
+  if (
+    category !== null &&
+    category !== "outsideFiles" &&
+    AGENT_ACCESS_CATEGORIES.includes(category)
+  )
+    return category;
   throw new Error(`${tool.name}: access gave ${JSON.stringify(category)}, which is no category`);
 }
 
@@ -304,8 +309,13 @@ export async function runTool(
     let can = {};
     let asks: ToolAnswer["asks"];
     if (category !== null) {
+      const { also } = tool;
+      const second = also ? await also.when(input.data as never, rest) : false;
+      // a guess could leave out what the user must allow
+      if (typeof second !== "boolean") throw new Error(`${tool.name}: also.when gave no yes or no`);
+      const categories = also && second ? [category, also.category] : [category];
       const setting = async () => {
-        const answer = await gate(category);
+        const answer = await gate(categories);
         // last: it may have ended while the settings were read
         return signal.aborted ? ({ access: "blocked", refusal: STOPPED } as const) : answer;
       };
@@ -352,8 +362,8 @@ export async function runTool(
       if (first.access === "blocked" || (first.access === "ask" && !form))
         return first.refusal === STOPPED ? stopped() : refused(first.refusal);
       if (no) return refused(no);
-      // only its own category's power is ever in the handler's hands
-      can = { [category]: powers({ allowed, signal })[category] };
+      // only what was allowed or can be asked about is ever in the handler's hands
+      can = { [category]: powers({ categories, allowed, signal })[category] };
     }
     signal.throwIfAborted();
     started = true;

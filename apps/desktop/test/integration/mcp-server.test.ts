@@ -3,7 +3,7 @@
  * goes through the go-between; the tests of the go-between itself run it everywhere. With the app
  * open: app-mcp.test.ts.
  */
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
@@ -22,6 +22,14 @@ beforeEach(() => {
   place = new Place();
 });
 afterEach(() => place.remove());
+/** Makes the project take a while to export. */
+function longProject(frames = 300) {
+  const file = join(place.project, "project.json");
+  const json = JSON.parse(readFileSync(file, "utf8"));
+  json.settings.durationFrames = frames;
+  json.tracks[0].clips[0].duration = frames;
+  writeFileSync(file, JSON.stringify(json));
+}
 
 describe("kinetic mcp", () => {
   it("starts from its setup block and lists the same tools to new and old clients", async () => {
@@ -295,15 +303,74 @@ describe("kinetic mcp", () => {
     expect(await readAgentNotes(place.project)).toHaveLength(written);
   });
 
-  it("exports only inside the project", async () => {
+  it("exports where the user allows it, tells how far it is, and replaces only its own", async () => {
     const server = await place.serve();
     await server.hello();
-    const outside = await server.call("export", { out_file: "../a.mp4" });
-    expect(textOf(outside)).toContain("path.outside");
-    const inside = await server.call("export", { out_file: "a.mp4" });
-    expect(inside.result?.isError, textOf(inside)).toBeUndefined();
+    const outside = join(place.base, "a.mp4");
+    expect(textOf(await server.call("export", { out_file: "../a.mp4" }))).toMatch(
+      /agentAccess\.ask.*"Files Outside the Project"/,
+    );
+    expect(existsSync(outside)).toBe(false);
+
+    const made = await server.request("tools/call", {
+      name: "export",
+      arguments: { out_file: "a.mp4" },
+      _meta: { progressToken: "how far" },
+    });
+    expect(made.result, textOf(made)).toMatchObject({
+      structuredContent: { file: "a.mp4", seconds: 1, clip_errors: [] },
+    });
+    const told = server.progress();
+    expect(told.length).toBeGreaterThan(1);
+    expect(told).toEqual([...new Set(told)].sort((a, b) => a - b));
+    expect(told.at(-1)).toBe(100);
+    const again = { out_file: "a.mp4", overwrite: true };
+    expect((await server.call("export", again)).result?.isError).toBeUndefined();
+    expect(textOf(await server.call("export", { out_file: "a.mp4" }))).toContain("export.exists");
+    writeFileSync(join(place.project, "a.mp4"), "the user's");
+    expect(textOf(await server.call("export", again))).toContain("export.notYours");
+    expect(readFileSync(join(place.project, "a.mp4"), "utf8")).toBe("the user's");
+
+    const values = { "kinetic.agents.outsideFiles": "allowed" };
+    writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
+    const allowed = await server.call("export", { out_file: "../a.mp4" });
+    expect(allowed.result, textOf(allowed)).toMatchObject({
+      structuredContent: { file: "../a.mp4" },
+    });
+    expect(existsSync(outside)).toBe(true);
+  });
+
+  it("leaves no video once the user blocks exports while it renders", async () => {
+    longProject();
+    const server = await place.serve();
+    await server.hello();
+    const params = {
+      name: "export",
+      arguments: { out_file: "a.mp4" },
+      _meta: { progressToken: 1 },
+    };
+    const ended = server.request("tools/call", params);
+    await server.until(() => server.progress().length > 0);
+    const values = { "kinetic.agents.exporting": "blocked" };
+    writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
+    expect(textOf(await ended)).toContain("agentAccess.blocked");
+    expect(readdirSync(place.project).filter((n) => n.startsWith("a.mp4"))).toEqual([]);
+  });
+
+  it("gives the video and names the clip when one can't be drawn", async () => {
+    const file = join(place.project, "components", "Badge.ts");
+    const broken = readFileSync(file, "utf8").replace(
+      /draw\([^)]*\)\s*\{/,
+      '$& throw new Error("no ink");',
+    );
+    writeFileSync(file, broken);
+    const server = await place.serve();
+    await server.hello();
+    const { result } = await server.call("export", { out_file: "a.mp4" });
+    expect(result).toMatchObject({
+      structuredContent: { clip_errors: [expect.objectContaining({ clip: "c1" })] },
+    });
     expect(existsSync(join(place.project, "a.mp4"))).toBe(true);
-    expect(existsSync(join(place.base, "a.mp4"))).toBe(false);
   });
 
   it("opens one render window for calls made together", async () => {
@@ -366,25 +433,25 @@ describe("kinetic mcp", () => {
     ["", false],
     [", also one whose id a later call took", true],
   ])("stops an export when the input closes%s, and leaves no file", async (_, again) => {
-    const json = JSON.parse(readFileSync(join(place.project, "project.json"), "utf8"));
-    json.settings.durationFrames = 3000;
-    json.tracks[0].clips[0].duration = 3000;
-    writeFileSync(join(place.project, "project.json"), JSON.stringify(json));
+    longProject(3000);
     const server = await place.serve();
     await server.hello();
     server.send({
       id: 99,
       method: "tools/call",
-      params: { name: "export", arguments: { out_file: "a.mp4" } },
+      params: {
+        name: "export",
+        arguments: { out_file: "a.mp4" },
+        _meta: { progressToken: "how far" },
+      },
     });
-    await server.until(() => server.stderr.includes("export under way"));
+    await server.until(() => server.progress().length > 0);
     if (again) {
       const params = { name: "echo", arguments: { text: "a" } };
       server.send({ id: 99, method: "tools/call", params });
       await server.until(() => server.lines().some((m) => m.id === 99));
     }
     expect(await server.end()).toBe(0);
-    expect(server.stderr).toContain("export ended: AbortError");
     expect(existsSync(join(place.project, "a.mp4.partial"))).toBe(false);
     expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
   });
@@ -438,6 +505,18 @@ describe("kinetic mcp", () => {
     expect(gone.stderr).toContain("there is no folder");
   });
 });
+
+it.runIf(process.platform === "linux")(
+  "says what to do when its setup names a screen that is gone",
+  async () => {
+    const { command, args, env } = await place.setup();
+    const { WAYLAND_DISPLAY: _, ...left } = env ?? {};
+    const gone = { DISPLAY: ":4242", XAUTHORITY: join(place.base, "gone") };
+    const server = new Peer(command, args, { ...clientEnv(), ...left, ...gone });
+    await server.end();
+    expect(server.stderr).toContain("kinetic mcp <folder> --config");
+  },
+);
 
 describe("the go-between", () => {
   /** Starts it as on Windows, with `script` (run by plain Node) in Kinetic's place. */

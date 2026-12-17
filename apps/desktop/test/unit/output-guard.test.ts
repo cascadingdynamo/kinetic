@@ -123,6 +123,29 @@ it("knows an asset that project.json has named since it was read, and one it has
   expect(await why(join(dir, "media/logo.png"))).not.toBeNull();
 });
 
+it("never looks at an asset outside the project, and still refuses its name", async () => {
+  const there = join(base, "Movies", "there.png");
+  const gone = join(base, "Movies", "gone.png");
+  write(there);
+  const assets = [there, gone, "../Movies/there.png", "../Movies/gone.png"].map((path, i) => ({
+    id: `${i}`,
+    type: "image",
+    path,
+  }));
+  for (const path of [...assets.map((a) => a.path), "/elsewhere/x.png"]) {
+    const named = { assets: [{ id: "o", type: "image", path }] };
+    vi.mocked(stat).mockClear();
+    expect(await why(join(dir, "renders/old.png"), named)).toBeNull();
+    expect(await why(join(dir, "renders/new.png"), named)).toBeNull();
+    const asked = vi.mocked(stat).mock.calls.map(([p]) => String(p));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.filter((p) => /Movies|elsewhere/.test(p))).toEqual([]);
+  }
+  expect(await why(there, { assets: assets.slice(0, 1) })).not.toBeNull();
+  expect(await why(there, { assets: assets.slice(2, 3) })).not.toBeNull();
+  expect(await why(join(base, "Movies", "free.png"), { assets })).toBeNull();
+});
+
 it("refuses a new file where a missing asset belongs, in any spelling", async () => {
   const gone = { assets: [{ id: "g", type: "image", path: "media/Caf\u00e9.png" }] };
   for (const name of ["Caf\u00e9.png", "caf\u00e9.PNG", "Cafe\u0301.png"])

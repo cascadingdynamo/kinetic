@@ -12,7 +12,6 @@ import { loadProjectFolder } from "../../src/main/project-folder.js";
 import "../../src/main/index.js";
 
 const READS = { access: "reads", hints: { readOnly: true, destructive: false } } as const;
-const WRITES = { readOnly: false, destructive: true };
 const common = { owner: "kinetic", evals: ["none"], description: "For a test." };
 const text = z.string().describe("Any text.");
 const empty = z.strictObject({});
@@ -55,33 +54,6 @@ registerTool(
       const { loaded } = await project(context);
       const r = await (await context.renderer()).renderFrame(loaded, at_frame);
       return { clip_errors: r.clipErrors.length, bytes: r.png.length };
-    },
-  }),
-);
-
-registerTool(
-  defineTool({
-    ...common,
-    name: "export",
-    purpose: "Make a video",
-    resource: "a video",
-    access: "exporting",
-    hints: WRITES,
-    input: z.strictObject({ out_file: text }),
-    output: empty,
-    example: { out_file: "a.mp4" },
-    run: async ({ out_file }, context) => {
-      const { dir } = await project(context);
-      const r = await context.can
-        .exporting?.(dir, out_file, (done) => {
-          if (done === 1) console.error("export under way");
-        })
-        .catch((e) => {
-          console.error(`export ended: ${e.name}`);
-          throw e;
-        });
-      if (!r) throw new Error("no power to export");
-      return "code" in r ? r : {};
     },
   }),
 );

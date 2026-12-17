@@ -21,6 +21,7 @@ import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
 import { defineTool, type ToolContext } from "../tool.js";
+import { WRITE_COMPONENT } from "../topics.js";
 
 /** How long one call takes, loading included: an MCP client gives a call up after 60 s by default. */
 export const MAX_CALL_MS = 30_000;
@@ -59,8 +60,11 @@ export const problem = z.strictObject({
 type Found = z.output<typeof problem>;
 const output = z.strictObject({
   ok: z.boolean(),
-  drawn_frames: z.int(),
+  // right after ok: an app may show no more than the start
+  complete: z.boolean().optional(),
   note: z.string(),
+  checked: z.strictObject({ from_frame: z.int(), to_frame: z.int() }).optional(),
+  drawn_frames: z.int(),
   next_from_frame: z.int().optional(),
   problems: z.array(problem),
   problems_left: z.int().optional(),
@@ -69,9 +73,10 @@ const output = z.strictObject({
 
 /** What to do about a clip that fails to draw. */
 const FIXES: Readonly<Record<ClipError["kind"], string>> = {
-  "unknown-component": "Use a component that find lists, or correct the component's file.",
+  "unknown-component": `Use a component that find lists, or correct or write the component's file. ${WRITE_COMPONENT}`,
   "draw-threw": "Correct the component's code, or the props that this clip gives it.",
-  "missing-asset": "Put the asset's file back, or give the clip another asset.",
+  "missing-asset":
+    'Give the clip one of the project\'s assets, or put the missing file back. How to get a font: learn {"topic":"guide:fonts"}.',
   "impure-call":
     "Work everything out from `time` and the props (`time.random(n)` for chance), so each frame always draws the same.",
   "timed-out":
@@ -243,6 +248,9 @@ export function failuresOf(
   return [...failed.values()];
 }
 
+const span = (first: number, last: number) =>
+  first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+
 const ORDER = ["error", "warning", "suggestion"] as const;
 
 function answerOf(
@@ -250,6 +258,8 @@ function answerOf(
   { problems, blocked, unfinished }: Awaited<ReturnType<typeof inspected>>,
   range: Range | null,
   drawn: Awaited<ReturnType<typeof draw>> | null,
+  /** A range was given, also when nothing could be drawn. */
+  asked: boolean,
 ): z.output<typeof output> {
   const clip = clipOf(project);
   const failed = drawn?.failed ?? [];
@@ -264,6 +274,10 @@ function answerOf(
         ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
         ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
         ...place(p),
+        ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
+        ...(p.code === "component-build"
+          ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
+          : {}),
         ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
       }))
       .sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)),
@@ -271,6 +285,8 @@ function answerOf(
 
   const frames = range && drawn ? drawn.next - range.first : 0;
   const left = range && drawn && drawn.next <= range.last ? drawn.next : undefined;
+  const checked =
+    range && frames > 0 ? { first: range.first, last: range.first + frames - 1 } : null;
   const hidden = project?.tracks.some(
     (t) =>
       t.kind === "visual" &&
@@ -278,7 +294,7 @@ function answerOf(
       range !== null &&
       t.clips.some((c) => c.from <= range.last && c.from + c.duration > range.first),
   );
-  const onward = left === undefined ? "" : `go on with from_frame ${left}`;
+  const onward = `Go on with from_frame ${left} and to_frame ${range?.last}.`;
   const note = [
     unfinished
       ? "No frame was drawn: the project didn't finish loading in time."
@@ -286,15 +302,20 @@ function answerOf(
         ? "No frame was drawn: the project can't be drawn until its errors are corrected."
         : range === null
           ? "No frame was drawn: this checked project.json, the components' code, the props and the assets. Give from_frame and to_frame to draw as well."
-          : frames === 0
-            ? `No frame was drawn to its end in the ${SECONDS} s a call has: ${onward}.`
-            : `Frames ${range.first} to ${range.first + frames - 1} were drawn${left === undefined ? "" : `, not frame ${left} to ${range.last}: ${onward}`}.`,
+          : checked === null
+            ? `No frame was drawn to its end in the ${SECONDS} s a call has. ${onward}`
+            : left === undefined
+              ? `Drawn: ${span(checked.first, checked.last)}.`
+              : `Not complete: \`ok\` doesn't cover ${span(left, range.last)}. Drawn: ${span(checked.first, checked.last)}. ${onward}`,
     ...(hidden ? ["Clips on a hidden track aren't drawn, so they weren't checked."] : []),
   ].join(" ");
   const answer: z.output<typeof output> = {
     ok: !hasErrors(problems) && failed.length === 0 && !unfinished && !drawn?.unfinished,
-    drawn_frames: frames,
+    // left out where nothing was to be drawn: true would read as "every frame is fine"
+    ...(asked || unfinished ? { complete: drawn !== null && left === undefined } : {}),
     note,
+    ...(checked ? { checked: { from_frame: checked.first, to_frame: checked.last } } : {}),
+    drawn_frames: frames,
     ...(left === undefined ? {} : { next_from_frame: left }),
     problems: [],
     muted: [],
@@ -327,7 +348,8 @@ export const check = defineTool({
     "",
     "How to read the answer:",
     "- `ok` is true when no error was found in what was checked. Warnings and suggestions don't change it.",
-    "- `note` says what was drawn. A long range can take more than one call: `next_from_frame` is where to go on.",
+    "- `complete` is false while frames of your range weren't checked: `ok` doesn't cover those. A long range can take more than one call: go on from `next_from_frame` until `complete` is true, and call the range fine only if `ok` was true each time. Without a range there is no `complete`, unless loading didn't finish.",
+    "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
     "",
@@ -354,7 +376,8 @@ export const check = defineTool({
       if (range && "code" in range) return range;
       const { project } = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
       const drawn = range && (await draw(loaded, range, context, limit, clipOf(project)));
-      return answerOf(project, looked, range, drawn);
+      const asked = given.from_frame !== undefined || given.to_frame !== undefined;
+      return answerOf(project, looked, range, drawn, asked);
     } finally {
       clearTimeout(timer);
     }

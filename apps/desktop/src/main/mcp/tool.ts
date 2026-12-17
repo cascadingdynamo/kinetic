@@ -27,6 +27,8 @@ export interface Action {
 
 /** What a power checks with, right before it acts. */
 export interface Asked {
+  /** The categories the call needs, none of them Blocked: the tool's own, then `also`'s. */
+  categories: readonly AgentAccessCategory[];
   /**
    * Whether the call may do this now: its end, then the user's setting as it is now, then the one
    * Allow Once the call may have come with. Null: it may. A power gets a yes nowhere else. Once it
@@ -39,7 +41,7 @@ export interface Asked {
 
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
-export interface Powers extends Record<AgentAccessCategory, unknown> {
+export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFiles">, unknown> {
   /** Runs the calls on the project in `dir` as one change by this client's agent (`applyCalls`),
       after the edits that came before it, unless they would replace something it hasn't seen. */
   editing(
@@ -53,12 +55,13 @@ export interface Powers extends Record<AgentAccessCategory, unknown> {
       "label" | "dryRun" | "request"
     >,
   ): Promise<ApplyResult>;
-  /** Exports the project in `dir` to `outFile`, inside its folder. */
+  /** Exports the project in `dir` to `outFile`: a new file, or with `overwrite` a video this server
+      made, inside the project's folder unless the user also allows files outside it. */
   exporting(
     dir: string,
     outFile: string,
-    onProgress?: (done: number, total: number) => void,
-  ): Promise<Refusal | Awaited<ReturnType<RenderHost["exportMp4"]>>>;
+    o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
+  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
 }
 
 /** One chain of reads, as it was at `seq`. */
@@ -71,6 +74,9 @@ export interface Chain extends Unseen {
   /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
       older session. */
   rootless: boolean;
+  /** Started from an id of an earlier server: `changed` also holds what is only different from what
+      that one showed. */
+  earlier?: true;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
@@ -80,13 +86,15 @@ export interface Reads {
   /**
    * Reads the project with `load` and opens the chain `readId` goes on (a new one without an id), as
    * of that very read. `chain` is null when project.json can't be read as a project; `known` is
-   * false for an id the server doesn't have. A refusal for another project's id.
+   * false for an id the server doesn't have, and `restarted` true for one of an earlier server.
+   * A refusal for another project's id.
    */
   snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,
   ): Promise<
-    { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean } | (Refusal & { fix: string })
+    | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
+    | (Refusal & { fix: string })
   >;
   /** project.json as `readId` last showed it, only for an id this server gave and while those bytes
       are kept. It opens nothing: showing it counts as no read. */
@@ -100,6 +108,9 @@ export interface Reads {
 export interface ToolContext {
   /** The reachable project the input names, or the only one (`resolveProject`). */
   project(given?: string): Promise<string | Refusal>;
+  /** Whether `file` (from the project in `dir`, or in full) lies outside it: told without a look at
+      what is there (`wayOut`). */
+  isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
   /** Who the client says it is: a label for History, never a permission. */
@@ -113,6 +124,8 @@ export interface ToolContext {
   /** Gives the agent this picture (PNG) before the answer's text. Only for a tool that declares
       `picture`. */
   show(png: Uint8Array): void;
+  /** Tells the client how far the call is; none when it didn't ask to be told. */
+  progress?: (done: number, total: number) => void;
   /** What the tool's category allows, once the user's setting did. Empty for a tool that only
       reads, and when `access` gave null. */
   can: Readonly<Partial<Powers>>;
@@ -132,6 +145,12 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
    * handler calls asks instead.
    */
   access: AgentAccessCategory | "reads" | ((input: z.output<I>) => AgentAccessCategory | null);
+  /** A second category, which `access` can't give: it counts when `when` says so of the input, and
+      both must allow the call then, as one answer. The first always counts. */
+  also?: {
+    category: AgentAccessCategory;
+    when(input: z.output<I>, context: Pick<ToolContext, "project" | "isOutside">): Promise<boolean>;
+  };
   /** What the agent reads to choose it. */
   description: string;
   /** Strict (`z.strictObject`), every member described. */

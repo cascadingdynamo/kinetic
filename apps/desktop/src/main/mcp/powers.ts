@@ -1,26 +1,52 @@
 /**
  * What an allowed tool changes or exports a project with. Each power looks at the paths again, then
  * asks again, and only then acts: a handler may hold on to it, and the user may have said no since.
- * An edit does both once more under the write lock. Under Ask First the `Action` they hand over says
- * exactly what they are about to do (run-tool.ts asks).
+ * An edit does both once more under the write lock, an export right before its video gets its name.
+ * Under Ask First the `Action` they hand over says exactly what they are about to do (run-tool.ts asks).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { basename, relative } from "node:path";
-import { createOperationContext, type Refusal, touchedValues } from "@kinetic/project";
+import { readlink } from "node:fs/promises";
+import path, { basename, relative } from "node:path";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, projectLength } from "@kinetic/engine";
+import {
+  createOperationContext,
+  isRefusal,
+  type Refusal,
+  touchedValues,
+  validateProject,
+} from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
-import { loadProjectFolder } from "../project-folder.js";
+import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
-import { revisionOf } from "../revision-of.js";
+import { hashOf } from "../revision-of.js";
 import { quote, quotePath } from "./approval.js";
 import type { Turn } from "./edit-queue.js";
+import {
+  badName,
+  blocked,
+  dropOwnSecondName,
+  exportFile,
+  failureOf,
+  type Made,
+  NOTHING_TO_EXPORT,
+  notAsAsked,
+  noteMade,
+} from "./export-file.js";
 import { isObj, type Obj } from "./items.js";
-import { confine, resolveProject } from "./projects.js";
+import { outsideRefusal, resolveProject, wayOut } from "./projects.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Powers } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
+
+/** Stops an export right before its video gets its name. */
+class NotAllowed extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(refusal.message);
+  }
+}
 
 const OUTDATED: Refusal & { fix: string } = {
   code: "approval.outdated",
@@ -79,13 +105,19 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
+  platform: NodeJS.Platform = process.platform,
 ) {
+  const made: Made = new Map();
   const server = randomUUID();
   /** A request's id in History: this server's own, and in the form a note takes, whatever the
       agent called it. */
   const requestOf = (id: string) =>
     createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
-  return (agent: `agent:${string}`, { allowed, signal }: Asked, turn?: Turn): Powers => ({
+  return (
+    agent: `agent:${string}`,
+    { categories, allowed, signal }: Asked,
+    turn?: Turn,
+  ): Powers => ({
     async editing(dir, given, operations, { readId, label, dryRun, request }) {
       const refused = (r: Refusal): ApplyResult => ({
         ok: false,
@@ -125,7 +157,7 @@ export function powersOf(
                   nothing = answer;
                   return NOTHING;
                 }
-                about = revisionOf(plan.bytes);
+                about = hashOf(plan.bytes);
                 return {
                   wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
@@ -143,27 +175,112 @@ export function powersOf(
             const still = await resolveProject(projects, project);
             if (typeof still !== "string") return still;
             const no = await allowed(action);
-            return no ?? (about !== undefined && about !== revisionOf(bytes) ? OUTDATED : null);
+            return no ?? (about !== undefined && about !== hashOf(bytes) ? OUTDATED : null);
           },
         });
       });
     },
-    async exporting(dir, outFile, onProgress) {
-      const project = await resolveProject(projects, dir);
-      if (typeof project !== "string") return project;
-      const file = await confine(project, outFile, "out_file");
-      if (typeof file !== "string") return file;
-      const host = await renderHost();
-      const loaded = await loadProjectFolder(project);
-      const revision = loaded.bytes && revisionOf(loaded.bytes);
-      const code = loaded.componentCode;
-      const action: Action = {
-        ask: async () => ({
-          wants: `export ${quote(basename(project))} to ${quotePath(relative(project, file))}`,
-          exact: { project, revision, code, file },
-        }),
+    async exporting(dir, outFile, { overwrite = false, onProgress }) {
+      type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
+      const paths = platform === "win32" ? path.win32 : path.posix;
+      const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
+        const { json, bytes, componentCode: code, problems } = loaded;
+        // it would only fail after the answer; the render window draws nothing without these either
+        const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+        if (code === null || valid.project === null) {
+          const why = [...(valid.project ? [] : valid.problems), ...problems].find(
+            (p) => p.severity === "error",
+          );
+          return blocked(why?.message ?? "It has errors.");
+        }
+        if (projectLength(json) === 0) return NOTHING_TO_EXPORT;
+        const over = as === "replace" ? " and replace the video this server made there" : "";
+        // the folder by itself, so that no long name hides it
+        const where = outside
+          ? `${quotePath(paths.basename(file))} in ${quotePath(paths.dirname(file), 300)}, a folder outside the project${over && ","}`
+          : quotePath(relative(project, file));
+        return {
+          wants: `export ${quote(basename(project))} to ${where}${over}`,
+          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite },
+        };
       };
-      return (await allowed(action)) ?? host.exportMp4(loaded, file, onProgress, signal);
+      // the same one at each look, so that one yes covers the last look too
+      const action: Action = {};
+      // the file outside the project that a question was about, as far as it was known then
+      let asked: Target | undefined;
+      /** The project and the file as they are now, and whether the call may still do this. */
+      const look = async (): Promise<(Refusal & { fix?: string }) | Target> => {
+        const project = await resolveProject(projects, dir);
+        if (typeof project !== "string") return project;
+        const loaded = await loadProjectFolder(project);
+        const outside = categories.includes("outsideFiles");
+        const { json } = loaded;
+        // which files the project uses can't be told
+        if (json === null)
+          return {
+            code: "export.blocked",
+            message: "project.json can't be read, so nothing can be exported.",
+            fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
+          };
+        const bad = badName(outFile, platform);
+        if (bad) return bad;
+        const out = await wayOut(project, outFile, { path: paths, readlink });
+        if (out !== null) {
+          if (!outside) return outsideRefusal(outFile, "out_file");
+          // nobody looks there before the yes: on Windows a look alone can send the user's login to
+          // another computer, and a refusal would tell the agent what is on the disk
+          const as = overwrite && made.has(out) ? "replace" : "new";
+          action.ask ??= async () => {
+            asked = { loaded, file: out, as };
+            return wanted(project, asked, true);
+          };
+          const no = await allowed(action);
+          if (no) return no;
+        }
+        const target = await exportFile(project, outFile, {
+          outside: out !== null,
+          overwrite,
+          made,
+          json,
+        });
+        if (isRefusal(target)) return target;
+        if (
+          asked &&
+          (target.file !== asked.file || (target.as === "replace" && asked.as === "new"))
+        )
+          return notAsAsked(outFile, target.file);
+        const now = { loaded, ...target };
+        action.ask ??= async () => wanted(project, now, false);
+        return (await allowed(action)) ?? now;
+      };
+      const first = await look();
+      if (isRefusal(first)) return first;
+      const host = await renderHost();
+      const { loaded, file } = first;
+      try {
+        if (first.as === "replace") await dropOwnSecondName(made, file);
+        const r = await host.exportMp4(loaded, file, onProgress, signal, async () => {
+          const last = await look();
+          if (isRefusal(last)) throw new NotAllowed(last);
+          if (last.file !== file) throw new Error(`cannot write ${file}: its folder was moved`);
+          // a new file was asked for and allowed: one put there since is never replaced.
+          // shortcut: a change to this server's own video between this and the rename is lost
+          return first.as === "new" ? "new" : last.as;
+        });
+        await noteMade(made, file);
+        const { json } = loaded;
+        const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
+        return { seconds: projectLength(json) / fps, ...r };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          // a file was made there after the last look: refused as any other
+          const now = await look();
+          if (isRefusal(now)) return now;
+        }
+        const refusal = error instanceof NotAllowed ? error.refusal : failureOf(error);
+        if (refusal === null) throw error;
+        return refusal;
+      }
     },
   });
 }

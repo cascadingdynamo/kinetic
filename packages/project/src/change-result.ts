@@ -24,7 +24,13 @@ import { validateProject } from "./validate.js";
 export type Verify =
   | { kind: "none" }
   | { kind: "frames"; ranges: FrameRange[] }
-  | { kind: "project" }
+  | {
+      kind: "project";
+      /** Why every frame may look different, in a sentence. */
+      why: string;
+      /** The frames known to change, left out when there are none: look at these first. */
+      ranges?: FrameRange[];
+    }
   | { kind: "read" };
 
 export interface Named {
@@ -95,7 +101,7 @@ function warningsOf(doc: ProjectDoc, ctx: OperationContext): string[] {
 /**
  * How to check the change, from the calls' kinds and where it can show. The scope narrows a
  * "frames" kind (to its ranges, to "read" or "none") and can also raise it to "project", when a
- * frames operation turned out to change the settings or the layers' order.
+ * frames operation turned out to change the settings. "project" keeps the frames it names.
  */
 export function verifyOf(
   before: ProjectDoc,
@@ -109,11 +115,17 @@ export function verifyOf(
     const own = getOperation(c.type)?.about?.verify.kind ?? "project";
     return RANK[own] > RANK[k] ? own : k;
   }, "none");
-  if (most === "none" || most === "read" || most === "project") return { kind: most };
-  const scope = touchedScope(before, after, touched);
-  // raised: what changed shows on every frame
-  if (scope.project) return { kind: "project" };
-  if (scope.ranges.length > 0) return { kind: "frames", ranges: scope.ranges };
+  if (most === "none" || most === "read") return { kind: most };
+  const { ranges, ...scope } = touchedScope(before, after, touched);
+  // or raised: what changed shows on every frame
+  if (most === "project" || scope.project) {
+    const abouts = calls.map((c) => getOperation(c.type)?.about?.verify);
+    const why =
+      abouts.find((v) => v?.kind === "project")?.why ??
+      "Every frame can change: render across the project.";
+    return { kind: "project", why, ...(ranges.length > 0 ? { ranges } : {}) };
+  }
+  if (ranges.length > 0) return { kind: "frames", ranges };
   return { kind: scope.read ? "read" : "none" };
 }
 
@@ -151,7 +163,7 @@ export function changeResult(
     applied: calls.length,
     changed,
     created,
-    verify: verifyOf(before, after, calls, touched),
+    verify: verifyOf(before, after, calls, values),
     warnings,
   };
 }

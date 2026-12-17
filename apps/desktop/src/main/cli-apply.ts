@@ -32,6 +32,7 @@ import {
   changeResult,
   conflictRefusal,
   createOperationContext,
+  type FrameRange,
   followMoves,
   getOperation,
   movedWarning,
@@ -972,7 +973,8 @@ export function formatApplied(
         ? `The project as it was is in ${r.snapshot.path}.`
         : `Snapshot not taken: ${r.snapshot.notTaken}`,
     );
-  const check = checkText(r.result.verify);
+  // after a dry run the frames are as they were
+  const check = r.dryRun ? null : checkText(r.result.verify);
   if (check) lines.push(check);
   for (const w of r.result.warnings) lines.push(`Warning: ${w}`);
   if (r.revision) lines.push(`Revision: ${r.revision}`);
@@ -981,15 +983,15 @@ export function formatApplied(
 
 /** How to check a change, as a line of the text output (none when nothing needs checking). */
 function checkText(v: Verify): string | null {
+  const list = (ranges: readonly FrameRange[]) => {
+    const each = ranges.map((x) => (x.from === x.to ? `${x.from}` : `${x.from}-${x.to}`));
+    return each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
+  };
   switch (v.kind) {
-    case "frames": {
-      const each = v.ranges.map((x) => (x.from === x.to ? `${x.from}` : `${x.from}-${x.to}`));
-      const list =
-        each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
-      return `To check it, render frames ${list} (kinetic render-frame).`;
-    }
+    case "frames":
+      return `To check it, render frames ${list(v.ranges)} (kinetic render-frame).`;
     case "project":
-      return "To check it, render frames across the project (kinetic render-frame).";
+      return `To check it, render frames across the project${v.ranges ? `, ${list(v.ranges)} among them` : ""} (kinetic render-frame).`;
     case "read":
       return "To check it, read the project back (kinetic inspect).";
     default:

@@ -74,6 +74,7 @@ async function readId(of = seen): Promise<string> {
 const call = (input: object = {}, signal = new AbortController().signal) =>
   runTool(look, input, {
     project: async () => project,
+    isOutside: async () => false,
     // a picture shows no value as it is in project.json, so a look never counts as having seen one
     reads: (dir) => {
       if (!("before" in input)) throw new Error("look opened the record of what was seen");

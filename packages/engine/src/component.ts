@@ -1,9 +1,16 @@
 import type { ease } from "./easing.js";
 import { type PropDef, propProblem } from "./props.js";
 
+/** What a clip without its font or image is told, where it is checked and where it is drawn. */
+export const noAssetSet = (kind: string, prop?: string): string =>
+  `No ${kind} is set${prop === undefined ? "" : ` in "${prop}"`}: set one of the project's ${kind} assets, or add the ${kind} file to them first`;
+
 export class MissingAssetError extends Error {
-  constructor(readonly assetId: string) {
-    super(`Missing asset: ${assetId}`);
+  constructor(
+    readonly assetId: string,
+    kind = "asset",
+  ) {
+    super(assetId === "" ? noAssetSet(kind) : `Missing asset: ${assetId}`);
     this.name = "MissingAssetError";
   }
 }
@@ -52,6 +59,33 @@ export interface DrawHelpers {
   ease: typeof ease;
   lerp(a: number, b: number, t: number): number;
 }
+
+/** Each helper's call and what it does, for `learn` and the docs (the type makes a missing one a
+    compile error). */
+export const DRAW_HELPER_WORDS: {
+  readonly [K in keyof DrawHelpers]: { call: string; does: string };
+} = {
+  image: {
+    call: "h.image(id)",
+    does: "The image asset with this id, for `ctx.drawImage`, with its `width` and `height` in pixels.",
+  },
+  font: {
+    call: "h.font(id)",
+    does: "The family name of the font asset with this id, to be quoted: `ctx.font = props.size + 'px \"' + h.font(props.font) + '\"'`.",
+  },
+  drawComponent: {
+    call: "h.drawComponent(name, props)",
+    does: "Draws another component here, with the same `time`. Props left out take their default; give plain values, not keys. What `ctx` is set to holds for it, and is the same afterwards.",
+  },
+  ease: {
+    call: "h.ease(easing, t)",
+    does: "Eases `t`, held to 0 to 1: 0 gives 0, 1 gives 1, and the `Back` easings go beyond between them. `easing` is a name or a `cubicBezier`, as in `guide:editing`.",
+  },
+  lerp: {
+    call: "h.lerp(a, b, t)",
+    does: "`a + (b - a) * t`, also for `t` below 0 or above 1.",
+  },
+};
 
 export type DrawFn<P> = (
   ctx: OffscreenCanvasRenderingContext2D,

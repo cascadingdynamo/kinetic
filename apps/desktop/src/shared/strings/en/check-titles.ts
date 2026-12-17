@@ -80,6 +80,11 @@ export const checkTitles = {
     slot: "status",
     note: "Name of the Live Checks check that finds an asset used as another kind (an image as a font), shown in quotes in its Mute and Unmute buttons.",
   },
+  "checks.title.assetNotSet": {
+    text: "No font or image set",
+    slot: "status",
+    note: "Name of the Live Checks check that finds a clip whose font or image isn't set, shown in quotes in its Mute and Unmute buttons.",
+  },
   "checks.title.componentBuild": {
     text: "Component build",
     slot: "status",

@@ -31,7 +31,7 @@ import { layoutSettled } from "./layout-settled.js";
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit();
+  for (const a of apps.splice(0)) await a.quit("cleanup");
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 

@@ -60,7 +60,7 @@ function expectTipUnder(t: TipPlace | null, text: string): void {
 let app: AppHarness | undefined;
 const profiles: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const d of profiles.splice(0)) removeTestDir(d);
 });
@@ -114,7 +114,7 @@ describe("look", () => {
       const scaled = (await app.ui("window.devicePixelRatio")) as number;
       expect(scaled / base).toBeCloseTo(1.5, 1);
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(userDataDir);
     }
@@ -906,7 +906,7 @@ describe.skipIf(!shots).each([
         await app.capture(),
       );
     } finally {
-      await app?.quit();
+      await app?.quit("cleanup");
       app = undefined;
       removeTestDir(userDataDir);
     }

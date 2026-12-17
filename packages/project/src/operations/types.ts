@@ -99,7 +99,7 @@ export interface OperationRefusal {
 /**
  * How to check an operation's result (Task 47): `none` (a name, a label, a setting that draws
  * nothing), `frames` (render the frames it touched: `ChangeResult.verify` names the ranges),
- * `project` (render across the project: size, frame rate, layer order), `read` (read the project
+ * `project` (render across the project: size, frame rate, background), `read` (read the project
  * back: an asset added, nothing drawn yet).
  */
 export type VerifyKind = "none" | "frames" | "project" | "read";

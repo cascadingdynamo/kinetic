@@ -17,7 +17,7 @@ import {
 
 let app: AppHarness | undefined;
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
 });
 const until = (a: AppHarness, js: string) => a.waitFor(js);

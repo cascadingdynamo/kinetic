@@ -317,6 +317,11 @@ export const errorsAndWrites = {
     slot: "confirm",
     note: "Title of the question when the user closes the project, or opens another one, while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
   },
+  "project.unsaved.stillSaving": {
+    text: "Project kept open: last changes still being saved",
+    slot: "toast",
+    note: "Toast when the user closes the project (or opens another) and its last changes, or the backup copy made of them, are still on their way to a slow disk: nothing was closed or lost.",
+  },
   "project.unsaved.body": {
     text: "{count, plural, one {# change isn't in project.json. To keep it, choose “Cancel”, then “Retry Save”.} other {# changes aren't in project.json. To keep them, choose “Cancel”, then “Retry Save”.}}",
     slot: "description",

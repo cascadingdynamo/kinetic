@@ -1201,6 +1201,9 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
   return false;
 }
 
+/** Resolves once every change asked for so far has been answered: written, refused or kept. */
+export const changesAnswered = (): Promise<void> => queue.then(() => {});
+
 /** How many changes on screen main couldn't write yet (a disk error): 0 when all are saved. */
 export function unsavedCount(): number {
   return unsaved.length;

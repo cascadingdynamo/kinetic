@@ -197,6 +197,62 @@ describe("the one leaving gate (review 48B I3): every path that changes the proj
     });
   }
 
+  it.each(["reopened", "failed create", "superseded"])(
+    "a late close clears only the session actually closed (%s, #283)",
+    async (outcome) => {
+      const p = await import("../../src/ui/project.js");
+      const { useStore } = await import("../../src/ui/store.js");
+      push(payload({ sessionId: 1 }));
+      const pendingClose = Promise.withResolvers<number | null>();
+      close.mockReturnValueOnce(pendingClose.promise);
+      const leaving = p.closeProject();
+      await vi.waitFor(() => expect(close).toHaveBeenCalled());
+      if (outcome === "reopened") {
+        await p.openProjectFolder("/p");
+        push(payload({ sessionId: 2 }));
+      } else if (outcome === "failed create") {
+        create.mockResolvedValueOnce({ ok: false, reason: "taken" });
+        await p.createProject({
+          name: "n",
+          parent: "/",
+          templateId: "blank",
+          width: 640,
+          height: 480,
+        });
+      }
+      pendingClose.resolve(outcome === "superseded" ? null : 1);
+      await leaving;
+      expect(useStore.getState().project?.sessionId).toBe(
+        outcome === "reopened" ? 2 : outcome === "superseded" ? 1 : undefined,
+      );
+    },
+  );
+
+  it.each(["open", "close", "create"] as const)(
+    "%s refused because saving hasn't finished says so in a toast (#283)",
+    async (name) => {
+      const p = await import("../../src/ui/project.js");
+      const { useStore } = await import("../../src/ui/store.js");
+      const { ProjectError } = await import("../../src/shared/project-error.js");
+      push(payload({ sessionId: 1 }));
+      const toast = vi.spyOn(useStore.getState(), "toast");
+      const failure = { message: "Try again.", project: true, cause: "stillSaving" };
+      try {
+        if (name === "close") close.mockRejectedValueOnce(new ProjectError("Try again."));
+        else if (name === "open") open.mockResolvedValueOnce({ ok: false, ...failure });
+        await (name === "create"
+          ? p.failOpenRequest(failure as never)
+          : paths[name](p).catch(() => {}));
+        expect(toast.mock.calls).toEqual([
+          ["Project kept open: last changes still being saved", "bad"],
+        ]);
+        expect(useStore.getState().project?.sessionId).toBe(1);
+      } finally {
+        toast.mockRestore();
+      }
+    },
+  );
+
   it("only ui/project.ts calls main to open, create or close a project, each behind leaveProject()", () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), "../../src/ui");
     const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((f) =>
