@@ -1,9 +1,16 @@
 import type { ease } from "./easing.js";
 import { type PropDef, propProblem } from "./props.js";
 
+/** What a clip without its font or image is told, where it is checked and where it is drawn. */
+export const noAssetSet = (kind: string, prop?: string): string =>
+  `No ${kind} is set${prop === undefined ? "" : ` in "${prop}"`}: set one of the project's ${kind} assets, or add the ${kind} file to them first`;
+
 export class MissingAssetError extends Error {
-  constructor(readonly assetId: string) {
-    super(`Missing asset: ${assetId}`);
+  constructor(
+    readonly assetId: string,
+    kind = "asset",
+  ) {
+    super(assetId === "" ? noAssetSet(kind) : `Missing asset: ${assetId}`);
     this.name = "MissingAssetError";
   }
 }

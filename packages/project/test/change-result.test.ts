@@ -9,6 +9,7 @@ import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
+  applyOperation,
   changeResult,
   createOperationContext,
   exampleProject,
@@ -237,4 +238,31 @@ describe("touchedScope", () => {
       ranges: [],
     });
   });
+});
+
+it("a title added without a font is accepted with a warning, and can be changed and undone (#495)", () => {
+  const before = exampleProject();
+  const added: OperationCall = {
+    type: "addClip",
+    payload: {
+      track: "main",
+      clip: { id: "bare", component: "Text", from: 200, duration: 30, props: { text: "Hi" } },
+    },
+  };
+  const c = ctx();
+  const add = applyOperation(before, added, c);
+  if ("problem" in add) throw new Error(add.problem);
+  expect(changeResult(before, add.doc, [added], c).warnings).toEqual([
+    expect.stringMatching(/^Clip "bare": No font is set in "font": /),
+  ]);
+  const moved: OperationCall = { type: "moveClip", payload: { clip: "bare", from: 210 } };
+  const move = applyOperation(add.doc, moved, c);
+  if ("problem" in move) throw new Error(move.problem);
+  // only what a change adds is said again
+  expect(changeResult(add.doc, move.doc, [moved], c).warnings).toEqual([]);
+  const back = applyOperation(move.doc, move.inverse, c);
+  if ("problem" in back) throw new Error(back.problem);
+  expect(back.doc).toEqual(add.doc);
+  const gone = applyOperation(back.doc, add.inverse, c);
+  expect("problem" in gone ? gone.problem : gone.doc).toEqual(before);
 });

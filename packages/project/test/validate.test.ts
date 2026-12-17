@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hasErrors, validateProject } from "../src/index.js";
-import { clip, minimal, registry } from "./fixtures.js";
+import { clip, kf, minimal, registry } from "./fixtures.js";
 
 type Json = Record<string, unknown>;
 function setClips(j: Json, clips: unknown[]): void {
@@ -312,7 +312,7 @@ describe("validateProject", () => {
   });
 });
 
-import { BUILTIN_MODIFIERS, defineComponent, p } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, defineComponent, p } from "@kinetic/engine";
 
 function cardRegistry() {
   const Card = defineComponent<unknown>({
@@ -467,5 +467,53 @@ describe("a file with a schema error is still checked where it parses (r3 I1)", 
     ]);
     const found = errors(j);
     expect(found).toEqual([["schema", "tracks.0.clips.1.from"]]);
+  });
+});
+
+describe("a built-in component whose font or image isn't set (#495)", () => {
+  const problems = (component: string, props: object) => {
+    const j = minimal();
+    j.assets = [
+      { id: "inter", type: "font", path: "f.ttf" },
+      { id: "pic", type: "image", path: "p.png" },
+    ];
+    setClips(j, [clip("a", 0, 30, { component, props })]);
+    const all = new Map([...registry, ...BUILTIN_COMPONENTS]);
+    return validateProject(j, all, BUILTIN_MODIFIERS).problems;
+  };
+  const keyed = (...values: string[]) => ({
+    keyframes: values.map((value, i) => kf(`k${i}`, i, value)),
+  });
+
+  it("warns at the prop, saying what is missing and how to add it", () => {
+    expect(problems("Text", { text: "Hi" })).toEqual([
+      {
+        severity: "warning",
+        code: "asset-not-set",
+        message:
+          'No font is set in "font": set one of the project\'s font assets, or add the font file to them first',
+        path: ["tracks", 0, "clips", 0, "props", "font"],
+        clipId: "a",
+      },
+    ]);
+    expect(problems("Image", {})).toMatchObject([
+      { code: "asset-not-set", message: expect.stringMatching(/^No image is set in "asset": /) },
+    ]);
+  });
+
+  it("an empty id, or one key with an empty id, is not set either", () => {
+    for (const font of ["", keyed("inter", "")])
+      expect(problems("Caption", { font }).map((x) => x.code)).toEqual(["asset-not-set"]);
+  });
+
+  it("says nothing once it is set, or when its value has a problem of its own", () => {
+    expect(problems("Text", { font: "inter" })).toEqual([]);
+    expect(problems("Text", { font: keyed("inter", "inter") })).toEqual([]);
+    expect(problems("Text", { font: "ghost" }).map((x) => x.code)).toEqual(["unknown-asset"]);
+    expect(problems("Text", { font: 5 }).map((x) => x.code)).toEqual(["invalid-prop"]);
+  });
+
+  it("says nothing of a project's own component: it may draw without the asset", () => {
+    expect(problems("Box", {})).toEqual([]);
   });
 });

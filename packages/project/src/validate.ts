@@ -1,8 +1,10 @@
 import {
+  BUILTIN_COMPONENTS,
   isKeyframed,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
   type ModifierRegistry,
+  noAssetSet,
   type PropDef,
   p,
   propValueSchema,
@@ -680,6 +682,24 @@ function validateOnce(
       return;
     }
     checkValues(c.component, def.props, c.props, [...cp, "props"], clipId);
+    // a built-in can't draw without its asset; a project's own component may, so only drawing tells
+    if (!BUILTIN_COMPONENTS.has(c.component)) return;
+    for (const [key, pd] of Object.entries(def.props)) {
+      if (pd.kind !== "asset") continue;
+      const value = Object.hasOwn(c.props, key) ? c.props[key] : pd.default;
+      const held = isKeyframed(value as never)
+        ? (value as { keyframes: ({ value?: unknown } | null)[] }).keyframes.map((k) => k?.value)
+        : [value];
+      // a warning: such a clip could always be added, and an edit may not add an error
+      if (held.includes(""))
+        add(
+          "warning",
+          "asset-not-set",
+          noAssetSet(pd.meta.assetKind ?? "asset", key),
+          [...cp, "props", key],
+          clipId,
+        );
+    }
   }
 
   /** Checks `values` against `defs` (a component's or a modifier's props, named `owner`). */

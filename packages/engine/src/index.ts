@@ -13,6 +13,7 @@ export {
   type DrawTime,
   defineComponent,
   MissingAssetError,
+  noAssetSet,
   type TextStyle,
 } from "./component.js";
 export {
