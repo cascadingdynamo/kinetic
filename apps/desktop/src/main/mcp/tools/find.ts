@@ -12,6 +12,7 @@ import {
 import {
   CURRENT_SCHEMA_VERSION,
   isRefusal,
+  isShiftMarker,
   migrate,
   type Project,
   type Refusal,
@@ -21,6 +22,7 @@ import {
 import { z } from "zod";
 import { tableAfterLoad } from "../../../shared/component-table.js";
 import type { ComponentInfo } from "../../../worker/describe-components.js";
+import type { Unseen } from "../../cli-apply.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import {
@@ -399,7 +401,7 @@ export async function findPage(
   const reads = context.reads(dir);
   const start = await reads.snapshot(given.read_id, () => loadProjectFolder(dir));
   if (isRefusal(start)) return start;
-  const { loaded, chain, unseen } = start;
+  const { loaded, chain, unseen, restarted } = start;
   const read =
     loaded.json === null
       ? { project: null, problems: loaded.problems }
@@ -428,7 +430,15 @@ export async function findPage(
   if (isRefusal(items)) return items;
 
   const { bytes } = loaded;
-  const pages = answersOf(given, project, doc, components, items, reads.mark);
+  const pages = answersOf(
+    given,
+    project,
+    doc,
+    components,
+    items,
+    reads.mark,
+    restarted && !changed_by_others ? restartNote(unseen) : [],
+  );
   const ids = await reads.found(
     chain,
     bytes,
@@ -461,6 +471,20 @@ function currentForm(json: unknown): Obj | null {
 const newCursor = (mark: string) =>
   `cur_${mark}${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
 
+/** What an agent with a read id of an earlier server is told, when something is unseen for it. */
+function restartNote({ changed, unshown }: Unseen): string[] {
+  const from = "Your read_id is from an earlier run of Kinetic's server, and";
+  if (unshown.length > 0)
+    return [
+      `${from} this one can't tell what you saw: nothing counts as seen until a find here shows it whole. Before you edit an item, find it with response_format detailed and the new read_id.`,
+    ];
+  const n = changed.filter((t) => !isShiftMarker(t)).length;
+  if (n === 0) return [];
+  return [
+    `${from} ${n === 1 ? "1 value" : `${n} values`} changed since then, perhaps by you: this one can't tell. Before you edit, call find with changed_by_others and the new read_id.`,
+  ];
+}
+
 /** Every page of one find, still without its read id, and what each showed beside those before it. */
 function answersOf(
   given: Input,
@@ -469,11 +493,13 @@ function answersOf(
   components: Awaited<ReturnType<typeof componentsOf>> | undefined,
   items: readonly Item[],
   mark: string,
+  about: readonly string[] = [],
 ): Pick<FoundPage, "answer" | "shown">[] {
   const { settings, tracks, assets } = project;
   const { width, height, fps, background, durationFrames } = settings;
   const length = projectLength(project);
   const notes = [
+    ...about,
     ...(components === null
       ? [
           "This project's components don't load, so none are listed here and clips don't say what they take.",
