@@ -113,7 +113,8 @@ if (mode === "child") {
 }
 `;
 
-describe("the app a run starts", () => {
+// not on Windows: no paid run starts there (`whyNotHere`)
+describe.skipIf(process.platform === "win32")("the app a run starts", () => {
   // long: only a test that shortens one waits for it, and one that should not need it fails
   const WAITS = { start: 600_000, run: 600_000, end: 300 };
   const servers: Server[] = [];

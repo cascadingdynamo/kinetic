@@ -31,6 +31,7 @@ import {
   type Run,
   runEvals,
   STAND_IN,
+  whyNotHere,
 } from "../../../../evals/mcp/run.js";
 import {
   FALSE_ALARM,
@@ -791,6 +792,13 @@ describe("the runner", () => {
       ["blocked-export"],
     ])
       expect(() => optionsOf(bad), bad.join(" ")).toThrow();
+  });
+
+  it("pays for no run on Windows, where it couldn't surely end one", () => {
+    expect(whyNotHere(CLAUDE, "win32")).toContain("cost money");
+    expect(whyNotHere(STAND_IN, "win32")).toBeUndefined();
+    for (const platform of ["darwin", "linux"] as const)
+      expect(whyNotHere(CLAUDE, platform)).toBeUndefined();
   });
 
   it("plans a dry run with the stand-in only, and nothing without a limit", () => {

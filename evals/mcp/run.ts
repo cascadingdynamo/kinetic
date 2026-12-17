@@ -402,6 +402,13 @@ export async function runTask(
   return { transcript, projectDir, ...(ended ? { ended } : {}) };
 }
 
+/** Why `app` may not run on this system, if so. Windows has no signal that asks a program to end, and
+    no group to end what it started: a stopped run could go on, and cost money. */
+export const whyNotHere = (app: App, platform = process.platform): string | undefined =>
+  platform === "win32" && app !== STAND_IN
+    ? "Nothing was started: on Windows a stopped run could go on and cost money. Use macOS or Linux, or --dry."
+    : undefined;
+
 /** What the options come to: the app, the limit, and what a task is expected to cost. */
 export function planOf(argv: string[]) {
   const { limit, dry, names } = optionsOf(argv);
@@ -424,6 +431,12 @@ async function main() {
   );
   if (limit === undefined) {
     console.error(`Nothing was started: give a limit.\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+  const no = whyNotHere(app);
+  if (no) {
+    console.error(no);
     process.exitCode = 2;
     return;
   }
