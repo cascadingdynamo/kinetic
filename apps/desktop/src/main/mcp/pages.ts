@@ -53,11 +53,12 @@ function assemble(item: Item, values: readonly ItemValue[], follows: boolean) {
   };
 }
 
-/** The first characters of `text` whose JSON is at most `room`, never half of a sign. */
-function piece(text: string, room: number): string {
-  let out = text.slice(0, room);
-  while (sizeOf(out) - 2 > room) out = out.slice(0, Math.floor(out.length * 0.8));
-  return out.length < text.length ? out.replace(/[\uD800-\uDBFF]$/, "") : out;
+/** The first characters of `text` whose JSON is at most `room`, never half of a sign. One sign at
+    least, whatever the room: who takes a text piece by piece gets to its end. */
+export function piece(text: string, room: number): string {
+  let out = text.slice(0, Math.max(room, 1));
+  while (out.length > 1 && sizeOf(out) - 2 > room) out = out.slice(0, Math.floor(out.length * 0.8));
+  return out.length < text.length ? out.replace(/[\uD800-\uDBFF]$/, "") || text.slice(0, 2) : out;
 }
 
 /** `room`: the characters a page has for its items. `detailed`: with every value, not in short. */

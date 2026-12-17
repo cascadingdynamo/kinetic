@@ -26,9 +26,13 @@ import {
   shiftsOf,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KEPT_NOTES, noteAgentWrite, readAgentNotes } from "../../src/main/agent-write.js";
+import {
+  KEPT_NOTES,
+  readAgentNotes,
+  noteAgentWrite as startNote,
+} from "../../src/main/agent-write.js";
 import type { FileIo } from "../../src/main/atomic-file.js";
-import { applyCalls } from "../../src/main/cli-apply.js";
+import { applyCalls as startApply } from "../../src/main/cli-apply.js";
 import type { BundleComponents } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
 import {
@@ -37,7 +41,7 @@ import {
   type OutsideChange,
   outsideExact,
 } from "../../src/main/project-write.js";
-import { hashOf, keepRevision, revisionOf } from "../../src/main/revisions.js";
+import { hashOf, revisionOf, keepRevision as startKeep } from "../../src/main/revisions.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -51,6 +55,19 @@ let ft: FakeTimeIo;
 /** The io the session and the writes use: `ft.io`, with a test's step run first (`before`). */
 let before: Partial<Record<keyof FileIo, (path: string) => void>>;
 let io: FileIo;
+
+/**
+ * `start`, run to its end on fake time. A write may wait on a timer (a busy file tried again, its
+ * turn at the lock) that fires only while a test moves the clock, so a plain `await` of one can
+ * hang (#455). Await the names made here; a `start…` is for a write that other work overlaps.
+ */
+const timed =
+  <A extends unknown[], R>(start: (...args: A) => Promise<R>) =>
+  (...args: A) =>
+    ft.run(start(...args));
+const applyCalls = timed(startApply);
+const noteAgentWrite = timed(startNote);
+const keepRevision = timed(startKeep);
 
 const bundle = vi.fn<BundleComponents>(async () => ({ code: "", problems: [] }));
 
@@ -122,15 +139,17 @@ const pref = (n: number): OperationCall => ({
   type: "setProjectPref",
   payload: { id: "test.own.n", value: n },
 });
-const write = (
+const startWrite = (
   s: ProjectSession,
   calls: OperationCall[],
   exact?: { before: string; after: string },
 ) =>
   applyProjectBatch(s.dir, calls, io, undefined, exact, createOperationContext(), s.writeWatch());
 
+const write = timed(startWrite);
+
 /** An undo or redo through main's writer, as ipc.ts sends one. */
-const flip = (s: ProjectSession, calls: OperationCall[]) =>
+const flip = timed((s: ProjectSession, calls: OperationCall[]) =>
   applyProjectBatch(
     s.dir,
     calls,
@@ -142,7 +161,8 @@ const flip = (s: ProjectSession, calls: OperationCall[]) =>
     {
       flip: true,
     },
-  );
+  ),
+);
 
 describe("an undo that finds an outside save (Task 19 fix round 1)", () => {
   it("one that touched what the undo writes refuses it as changed outside, and is told first", async () => {
@@ -595,6 +615,19 @@ describe("several agent writes before the app looks (#398)", () => {
     expect(o.changes.map((c) => c.by)).toEqual(["agent:C"]);
   });
 
+  it("an agent's write that waits to try a busy file again ends on fake time (#455)", async () => {
+    const o = await openCopy();
+    let busy = 1;
+    before.rename = (path) => {
+      if (path.includes("agent-write") && busy-- > 0)
+        throw Object.assign(new Error("busy"), { code: "EPERM" });
+    };
+    await agent(o.dir, 1, "A");
+    expect(busy).toBeLessThan(0); // it was tried again
+    await look(o);
+    expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
+  });
+
   it("a write whose revisions can't be kept still has its name", async () => {
     const o = await openCopy();
     before.writeFile = (path) => {
@@ -787,19 +820,19 @@ describe("several agent writes before the app looks (#398)", () => {
     const b = withWriteLock(
       o.dir,
       async () => {
-        await noteAgentWrite(o.dir, { before: one, next: two }, "agent:B", {}, io);
+        await startNote(o.dir, { before: one, next: two }, "agent:B", {}, io);
         noted();
         await landing;
         saveOutside(o.dir, two);
       },
       { io },
     );
-    await there;
+    await ft.run(there);
     fw.emit(o.dir, "project.json");
     await ft.advance(500);
     expect(o.changes).toEqual([]); // it waits for that write to end
     land();
-    await b;
+    await ft.run(b);
     await until("both told", () => o.changes.length === 2);
     expect(o.changes.map((c) => c.by)).toEqual(["agent:A", "agent:B"]);
     expect(readdirSync(join(o.dir, ".kinetic"))).not.toContain("write.lock");
@@ -850,6 +883,44 @@ describe("outside edits", () => {
     expect(changes[0]?.before.equals(original)).toBe(true);
   });
 
+  /** Another program holds project.json: the next `times` reads of it fail. */
+  const heldFor = (times: number) => {
+    before.readFile = (path) => {
+      if (path.endsWith("project.json") && times-- > 0)
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    };
+  };
+
+  it("a save whose first read fails, held by another program, is still told (#456)", async () => {
+    const { dir, changes, original } = await openCopy();
+    const next = Buffer.from(withSize(original.toString("utf8"), 321));
+    heldFor(1);
+    saveOutside(dir, next);
+    await until("the save told", () => changes.length === 1);
+    expect(changes[0]?.after).toEqual(next);
+  });
+
+  it("while a save stays held, the app's next write never replaces it, and tells it once it can", async () => {
+    const { dir, file, got, changes, s, original } = await openCopy();
+    const next = Buffer.from(withSize(original.toString("utf8"), 321));
+    heldFor(Number.POSITIVE_INFINITY);
+    saveOutside(dir, next);
+    await until("the reload", () => reloads(got).length === 1);
+    expect(reloads(got)[0]?.problems.map((p) => p.message)).toEqual([
+      "Couldn't read project.json.",
+    ]);
+    expect(await write(s, [pref(1)])).toHaveProperty("problem");
+    expect(readFileSync(file)).toEqual(next);
+    expect(changes).toEqual([]);
+
+    before = {};
+    expect(await write(s, [pref(1)])).toMatchObject({ write: 2 });
+    expect(changes.map((c) => c.after)).toEqual([next]);
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    expect(doc.prefs).toEqual({ "test.own.n": 1 });
+    expect(doc.tracks[0].clips[0].props.size).toBe(321);
+  });
+
   it("a save that changes only spacing is no change", async () => {
     const { dir, got, changes, original } = await openCopy();
     saveOutside(dir, JSON.stringify(JSON.parse(original.toString("utf8"))));
@@ -865,7 +936,7 @@ describe("outside edits", () => {
       before[step] = (path) => {
         if (path.startsWith(dir)) fw.emit(dir, "project.json");
       };
-    const answers = Array.from({ length: 20 }, (_, i) => write(s, [pref(i)]));
+    const answers = Array.from({ length: 20 }, (_, i) => startWrite(s, [pref(i)]));
     let done = 0;
     for (const a of answers) void a.then(() => done++);
     await until("every write", () => done === answers.length);

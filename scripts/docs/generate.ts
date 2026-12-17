@@ -1,13 +1,12 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import {
-  BUILTIN_COMPONENTS,
-  BUILTIN_MODIFIERS,
-  DRAW_TIME_FIELDS,
-  type PropDef,
-} from "@kinetic/engine";
-import { VIDEO_FORMATS } from "@kinetic/project";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
+import {
+  drawTimeLines,
+  propLines,
+  videoFormatLines,
+} from "../../apps/desktop/src/main/mcp/topics.ts";
 import {
   FACT_KEYS,
   FACT_PROFILES,
@@ -40,45 +39,20 @@ export type Generator = { out: string; generate(): Promise<string> };
  */
 export const generators: Generator[] = [];
 
-function propRow(name: string, d: PropDef): string {
-  const m = d.meta;
-  const limits: string[] = [];
-  if (m.min !== undefined) limits.push(`min ${m.min}`);
-  if (m.max !== undefined) limits.push(`max ${m.max}`);
-  if (m.options) limits.push(`options: ${m.options.join(", ")}`);
-  if (m.assetKind) limits.push(`${m.assetKind} asset`);
-  const def = d.default === "" ? "(none)" : `\`${JSON.stringify(d.default)}\``;
-  const c = (v: string | undefined) => (v ? cell(v) : "-");
-  return `| ${name} | ${c(m.title)} | ${d.kind} | ${c(m.unit)} | ${def} | ${limits.join("; ") || "-"} | ${d.animatable ? "yes" : "no"} | ${c(m.description)} |`;
-}
-
-const PROP_TABLE = [
-  "| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |",
-  "|---|---|---|---|---|---|---|---|",
-];
-
 generators.push({
   out: "docs/generated/components.md",
   async generate() {
     const parts = [
       "# The `time` argument\n",
       "What `draw(ctx, props, time, h)` gets as `time` (see [writing components](../guide/components.md)).\n",
-      "| Field | Meaning |",
-      "|---|---|",
-      ...Object.entries(DRAW_TIME_FIELDS).map(([k, v]) => `| ${k} | ${v} |`),
-      "",
+      ...drawTimeLines(),
       "# Built-in components\n",
       "Title, unit and description are each prop's words: the Inspector's label and tooltip, and what agents read ([ax.md](../guide/ax.md#prop-and-modifier-words)).\n",
     ];
     for (const def of [...BUILTIN_COMPONENTS.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
-      parts.push(
-        `## ${def.name}\n`,
-        ...PROP_TABLE,
-        ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
-        "",
-      );
+      parts.push(`## ${def.name}\n`, ...propLines(def.props));
     }
     parts.push(
       "# Modifiers\n",
@@ -87,13 +61,7 @@ generators.push({
     for (const def of [...BUILTIN_MODIFIERS.values()].sort((a, b) =>
       a.type.localeCompare(b.type),
     )) {
-      parts.push(
-        `## ${def.type}\n`,
-        `${def.summary}\n`,
-        ...PROP_TABLE,
-        ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
-        "",
-      );
+      parts.push(`## ${def.type}\n`, `${def.summary}\n`, ...propLines(def.props));
     }
     return parts.join("\n");
   },
@@ -121,15 +89,7 @@ generators.push({
 generators.push({
   out: "docs/generated/video-formats.md",
   async generate() {
-    return [
-      "# Video formats\n",
-      "| Name | Size | Aspect | Typical use |",
-      "|---|---|---|---|",
-      ...VIDEO_FORMATS.map(
-        (v) => `| ${v.name} | ${v.width} × ${v.height} | ${v.aspect} | ${v.use || "-"} |`,
-      ),
-      "",
-    ].join("\n");
+    return ["# Video formats\n", ...videoFormatLines()].join("\n");
   },
 });
 

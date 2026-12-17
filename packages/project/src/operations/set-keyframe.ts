@@ -1,4 +1,4 @@
-import type { Easing } from "@kinetic/engine";
+import { EASING_NAMES, type Easing } from "@kinetic/engine";
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, type Obj, takenIds } from "./clips.js";
@@ -54,8 +54,7 @@ export const setKeyframe: Operation<SetKeyframePayload> = {
       key: "The id of the key to change. Left out: a new key.",
       frame: "The key's frame, in project frames (like the clip's from).",
       value: "The value at that key, of the prop's kind.",
-      easing:
-        "The easing of the segment leaving the key: a name (linear, hold, easeInQuad, easeOutCubic, …) or { cubicBezier: [x1, y1, x2, y2] }; null: none. Left out: a new key has none, a changed key keeps its own.",
+      easing: `The easing of the segment leaving the key: a name (${EASING_NAMES.join(", ")}) or { cubicBezier: [x1, y1, x2, y2] }; null: none. Left out: a new key has none, a changed key keeps its own.`,
     },
     example: {
       clip: "title",

@@ -480,7 +480,9 @@ function answersOf(
         ]
       : []),
     ...(components?.built === false
-      ? ["Some of this project's components don't build, so they can be missing here."]
+      ? [
+          "Some of this project's components don't build, so they can be missing here: check says why.",
+        ]
       : []),
     ...(items.length > 0
       ? []

@@ -89,6 +89,9 @@ const ALLOWED: Record<string, string> = {
     "a folder on disk, as deep as the system's path limit allows",
   "apps/desktop/src/main/snapshots.ts: removeTree":
     "a folder on disk, as deep as the system's path limit allows",
+  "apps/desktop/src/main/techniques.ts: walk": "its own cap: 3 levels of folders",
+  "apps/desktop/src/main/mcp/topics.ts: typeText":
+    "an operation's payload schema, written in code, not JSON",
   "apps/desktop/src/main/templates/stale-builds.ts: removeTree":
     "a folder on disk, as deep as the system's path limit allows",
   "apps/desktop/src/ui/look/kit/Menu.tsx: countEntries": "the app's own menus",
