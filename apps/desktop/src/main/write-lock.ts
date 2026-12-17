@@ -59,7 +59,7 @@ import {
 import { utimes } from "node:fs/promises";
 import { uptime as osUptime } from "node:os";
 import { join, resolve } from "node:path";
-import { type FileIo, ioOf } from "./atomic-file.js";
+import { type FileIo, ioOf, unlinkWithRetry } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 
@@ -296,6 +296,32 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     return untouched && unchanged(bytes, mtime);
   };
 
+  /** Removes a lock: its token's file `name`, then the folder. Windows can deny either for an
+      instant, and still lists a file that is going away; an empty lock left behind would hold up
+      every write until it counts as left over. Another token in it is never waited for. */
+  const remove = async (name: string) => {
+    let tries = 0;
+    await unlinkWithRetry(io, join(path, name), async (file) => {
+      try {
+        await io.unlink(file);
+      } catch (e) {
+        // the try before removed it after all
+        if (tries++ === 0 || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    });
+    await unlinkWithRetry(io, path, async () => {
+      try {
+        await io.rmdir(path);
+      } catch (e) {
+        const going =
+          process.platform === "win32" &&
+          (e as NodeJS.ErrnoException).code === "ENOTEMPTY" &&
+          (await io.readdir(path)).every((n) => n === name);
+        throw going ? Object.assign(new Error("the lock is going away"), { code: "EBUSY" }) : e;
+      }
+    });
+  };
+
   const deadline = monotonic() + (o.waitMs ?? WAIT_MS);
   let holder: number | null = null;
   // A late rmdir can at worst take a new, still-empty directory. If we wrote our
@@ -324,10 +350,7 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     };
     const release = async () => {
       try {
-        if (verifiedAtStop || (await mine())) {
-          await io.unlink(owner);
-          await io.rmdir(path);
-        }
+        if (verifiedAtStop || (await mine())) await remove(name);
       } catch {
         // Gone already or unreadable. A later write judges the lease.
       } finally {
@@ -370,6 +393,7 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     const names = await io.readdir(path);
     if (names.length === 0) {
       if (!(await stale(path, Buffer.alloc(0)))) return false;
+      await io.rmdir(path);
     } else {
       const entry = names[0];
       if (!entry || !/^[0-9a-f]{16}\.json$/.test(entry)) return false;
@@ -382,9 +406,8 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
       if (!(await stale(file, bytes))) return false;
       if (!(await plainDirectory())) return false;
       if (!(await io.readFile(file)).equals(bytes) || !(await stale(file, bytes))) return false;
-      await io.unlink(file);
+      await remove(entry);
     }
-    await io.rmdir(path);
     return true;
   };
 
@@ -412,8 +435,9 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
       if (code === "EROFS") return setupFailed(e);
       if (code === "EACCES" || code === "EPERM") {
         deniedSince ??= monotonic();
-        const until = Math.min(deniedSince + DENIED_MS, deadline);
-        if (process.platform !== "win32" || monotonic() >= until) return setupFailed(e);
+        const lasts = monotonic() - deniedSince >= DENIED_MS;
+        if (process.platform !== "win32" || lasts) return setupFailed(e);
+        if (monotonic() >= deadline) throw new WriteLocked(holder);
         await sleep(o.pollMs ?? POLL_MS);
         continue;
       }
