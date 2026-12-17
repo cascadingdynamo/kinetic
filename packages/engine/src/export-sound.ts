@@ -1,0 +1,18 @@
+/**
+ * The one place that knows that exports have no sound. Delete this file once they do (#435): the
+ * compiler then names every text and answer that still says so.
+ */
+import { projectLength } from "./length.js";
+import { audibleAudioClips } from "./resolve.js";
+
+/** The start of a sentence, or one by itself with a full stop. */
+export const NO_SOUND_YET = "Exports have no sound yet";
+
+/** What an export of `project` says beside its video: nothing about a project that is silent anyway.
+    Never a problem of the project, so `check` and Live Checks don't have it. */
+export function exportWarnings(project: Parameters<typeof audibleAudioClips>[0]): string[] {
+  const end = projectLength(project);
+  const n = audibleAudioClips(project).filter((c) => c.volume !== 0 && c.from < end).length;
+  if (n === 0) return [];
+  return [`${NO_SOUND_YET}: ${n} audio clip${n === 1 ? " is" : "s are"} left out of the video.`];
+}

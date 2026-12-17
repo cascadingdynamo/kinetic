@@ -2,6 +2,7 @@
  * `export`: makes the project's video. Which file it may write is decided in export-file.ts, behind
  * `context.can.exporting`; a file outside the project needs the user's second yes (`also`).
  */
+import { NO_SOUND_YET } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { MAX_ANSWER } from "../budgets.js";
@@ -27,6 +28,7 @@ const input = z.strictObject({
 const output = z.strictObject({
   file: z.string(),
   seconds: z.number(),
+  warnings: z.array(z.string()),
   problems: z.array(z.string()),
   clip_errors: z.array(
     z.strictObject({ clip: z.string(), at_frame: z.int(), message: z.string() }),
@@ -65,6 +67,7 @@ export const exportTool = defineTool({
   },
   description: [
     "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
+    `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal gives a free one.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
@@ -88,6 +91,7 @@ export const exportTool = defineTool({
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
+      warnings: r.warnings,
       problems: r.problems.map((p) => {
         const muted = p.muted ? `, muted by the user: ${cut(p.muted.reason, 100)}` : "";
         return `${p.severity}${muted}: ${cut(p.message, 300)}`;

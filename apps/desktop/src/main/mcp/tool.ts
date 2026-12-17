@@ -71,7 +71,10 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     dir: string,
     outFile: string,
     o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
-  ): Promise<Refusal | ({ seconds: number } & Awaited<ReturnType<RenderHost["exportMp4"]>>)>;
+  ): Promise<
+    | Refusal
+    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+  >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
       and only with what the agent has seen. `project`: as the input names it. */
@@ -196,6 +199,15 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
 }
 
 export type Tool = ToolDeclaration<z.ZodObject, z.ZodObject>;
+
+/** What the server tells a client of `tool`, for its own questions. Never the gate. */
+export const annotationsOf = ({ hints }: Pick<Tool, "hints">) => ({
+  readOnlyHint: hints.readOnly,
+  destructiveHint: hints.destructive,
+  // a client takes true when it is left out. No tool reaches past the user's own folders, and the
+  // render window blocks the network; one that does needs a hint of its own
+  openWorldHint: false,
+});
 
 /** Types `run` and `access` by the tool's own schemas. The rules are checked by `registerTool`. */
 export function defineTool<I extends z.ZodObject, O extends z.ZodObject>(

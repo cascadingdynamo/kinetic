@@ -12,6 +12,7 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   type ClipError,
+  exportWarnings,
   FIT_TO_CLIPS,
   projectLength,
 } from "@kinetic/engine";
@@ -627,6 +628,7 @@ class Cli {
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
     const shape = structure(loaded);
     const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
+    const warnings = shape ? exportWarnings(shape) : [];
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(
@@ -635,6 +637,7 @@ class Cli {
           ok: code === EXIT.ok,
           problems: r.problems,
           clipErrors: r.clipErrors,
+          warnings,
           out: outFile,
           seconds,
           renderSeconds,
@@ -642,6 +645,7 @@ class Cli {
       );
     } else {
       await out(`Wrote ${outFile} (${seconds ?? "?"} s of video) in ${renderSeconds} s`);
+      for (const w of warnings) await out(`warning: ${w}`);
       await report(r.problems, r.clipErrors);
     }
     return code;

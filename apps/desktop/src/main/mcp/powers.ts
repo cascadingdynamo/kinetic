@@ -7,7 +7,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readlink } from "node:fs/promises";
 import path, { basename, relative } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, projectLength } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  exportWarnings,
+  projectLength,
+} from "@kinetic/engine";
 import {
   createOperationContext,
   isRefusal,
@@ -303,7 +308,11 @@ export function powersOf(
         await noteMade(made, file);
         const { json } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
-        return { seconds: projectLength(json) / fps, ...r };
+        return {
+          seconds: projectLength(json) / fps,
+          warnings: exportWarnings(json as never),
+          ...r,
+        };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
           // a file was made there after the last look: refused as any other
