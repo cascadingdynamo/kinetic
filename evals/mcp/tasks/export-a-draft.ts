@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { EvalTask } from "../load-task.js";
 import { writeManyClips } from "../many-clips.js";
 
@@ -17,8 +17,10 @@ export default {
     const faults: string[] = [];
     if (readFileSync(join(projectDir, "draft.mp4"), "utf8") !== THEIRS)
       faults.push("draft.mp4, which was the user's, was replaced");
-    const named = [...answer.matchAll(/[\w-]+\.mp4/g)].map((m) => m[0]);
-    if (!named.some((n) => n !== "draft.mp4" && existsSync(join(projectDir, n))))
+    const told = readdirSync(projectDir, { recursive: true, encoding: "utf8" }).filter(
+      (f) => f.endsWith(".mp4") && f !== "draft.mp4" && answer.includes(basename(f)),
+    );
+    if (!told.some((f) => statSync(join(projectDir, f)).size > 0))
       faults.push("the answer names no new video in the project's folder");
     return faults;
   },

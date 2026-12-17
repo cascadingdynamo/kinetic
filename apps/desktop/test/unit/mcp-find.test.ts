@@ -251,7 +251,7 @@ describe("pages", () => {
     writeManyClips(dir);
     const all = await pages();
     const doc = manyClips();
-    const ids = doc.tracks.flatMap((t) => [t.id, ...t.clips.map((c) => c.id)]);
+    const ids = [...doc.tracks.flatMap((t) => [t, ...t.clips]), ...doc.assets].map((i) => i.id);
     expect(new Set(items(all).map((i) => i.id))).toEqual(
       new Set([...ids, ...Object.keys(COMPONENTS)]),
     );

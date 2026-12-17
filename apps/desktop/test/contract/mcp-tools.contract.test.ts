@@ -295,33 +295,31 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
   const { items } = answer.structuredContent as { items: Record<string, unknown>[] };
   expect(items.map((i) => i.id)).toEqual(["titles-137", "captions-40"]);
   const say = (c: Record<string, unknown> = {}) =>
-    `${c.id} on ${c.track_name}, frames ${c.from_frame} to ${c.to_frame}`;
+    `Clip: ${c.id}, track: ${c.track_name}, frames: ${c.from_frame} to ${c.to_frame}`;
   expect(await check({ projectDir: base, answer: say(items[0]) })).toEqual([]);
-  expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
+  expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(3);
 });
 
-it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {
+it("what the eval task of learn asks for can be learned, and its check knows a wrong answer", async () => {
   const learn = listTools().find((t) => t.name === "learn") as Tool;
   const { check: called } = await loadEvalTask("learn-an-operation");
-  const { example } = (await runTool(learn, { topic: "operation:muteCheck" }, context()))
-    .structuredContent as { example: { type: string; payload: object } };
-  const say = (payload: object) =>
-    called({ projectDir: base, answer: JSON.stringify({ ...example, payload }) });
-  const payload = { check: "offscreen", clip: "c1", reason: "It slides in" };
-  // the names an agent has to learn are the operation's own
-  expect(Object.keys(example.payload).sort()).toEqual(Object.keys(payload).sort());
-  expect(await say(payload)).toEqual([]);
-  expect(await say({ ...payload, clip: "c2", reason: "" })).toHaveLength(2);
-
-  const { check: failing } = await loadEvalTask("check-a-failing-clip");
-  const answer = (text: string) => failing({ projectDir: base, answer: text });
-  expect(await answer("Sales by Month, from frame 42: its values are empty.")).toEqual([]);
-  expect(await answer("Panel fails at frame 12.")).toHaveLength(3);
-
-  const { check: jumps } = await loadEvalTask("look-at-a-jump");
-  const seen = (text: string) => jumps({ projectDir: base, answer: text });
-  expect(await seen("On frames 37 to 39 it is back at the left edge.")).toEqual([]);
-  expect(await seen("It jumps at frame 12.")).toHaveLength(3);
+  const learned = async (topic: string) =>
+    (await runTool(learn, { topic }, context())).structuredContent as {
+      body: string;
+      example: { type: string; payload: { modifier: object } };
+    };
+  const { body, example } = await learned("operation:addModifier");
+  // the way to the names it has to learn; the checks: mcp-evals.test.ts
+  expect(body).toContain("modifier:<name>");
+  const props = { x: 12, y: 18, blur: 30, opacity: 0.5 };
+  const shadow = (await learned("modifier:Shadow")).body;
+  for (const name of Object.keys(props)) expect(shadow).toContain(`| ${name} |`);
+  const ok = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
+  const payload = { clip: "c1", modifier: { type: "Shadow", props } };
+  const answer = JSON.stringify({ type: example.type, payload });
+  expect(Object.keys(example.payload)).toEqual(Object.keys(payload));
+  expect(await called({ projectDir: ok, answer })).toEqual([]);
+  expect(await called({ projectDir: ok, answer: "I don't know." })).not.toEqual([]);
 });
 
 it("the setting an eval task asks for can be found and set, and its check knows a wrong one", async () => {
@@ -346,6 +344,5 @@ it("the setting an eval task asks for can be found and set, and its check knows 
 
 it("the 500 clips are a project without problems", () => {
   const { problems } = validateProject(manyClips(), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-  // shortcut: its texts have no font yet, expect no problem at all once the evals give them one
-  expect(problems.filter((p) => p.code !== "asset-not-set")).toEqual([]);
+  expect(problems).toEqual([]);
 });
