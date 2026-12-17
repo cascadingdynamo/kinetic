@@ -39,7 +39,8 @@ if (config) {
     else if (method === "tools/list") {
       const names = mode === "no edit tool" ? ["find"] : ["find", "edit", "a_new_one"];
       say({ id, result: { tools: names.map((name) => ({ name })) } });
-    } else if (params.name === "find")
+    } else if (mode === "never answers find") return;
+    else if (params.name === "find")
       say({ id, result: { content: [], structuredContent: { read_id: "r1" } } });
     else if (mode === "refuses the edit")
       say({ id, result: { isError: true, content: [{ type: "text", text: "blocked by x" }] } });
@@ -53,7 +54,10 @@ if (config) {
   });
   lines.on("close", () => {
     if (mode === "half a line last") process.stdout.write('{"jsonrpc":"2.0"}');
-    if (mode === "stays open") setInterval(() => {}, 1000);
+    if (mode === "stays open") {
+      console.error(`pid ${process.pid}.`);
+      setInterval(() => {}, 1000);
+    }
     if (mode === "ends with 3") process.exitCode = 3;
   });
 }

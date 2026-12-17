@@ -5,10 +5,9 @@
  * Importing render-host registers the privileged schemes, which must happen before the app is
  * ready; startApp() sets the app identity and starts diagnostics, also before ready.
  */
-import { writeSync } from "node:fs";
 import { app } from "electron";
 import { runCli, usageFailure } from "./cli.js";
-import { goneScreen } from "./gone-screen.js";
+import { hintGoneScreen } from "./gone-screen.js";
 import { parseLaunch, testHooksEnabled, userArgs } from "./launch-args.js";
 import "./render-host.js";
 import { startApp } from "./start.js";
@@ -28,8 +27,7 @@ if (launch.mode === "window") {
   });
 } else {
   // here, not in the command: without a screen Electron ends before it is ready
-  const gone = args[0] === "mcp" && process.platform === "linux" && goneScreen(process.env);
-  if (gone) writeSync(process.stderr.fd, `${gone}\n`);
+  hintGoneScreen(args);
   let diagnostics: ReturnType<typeof startApp> | undefined;
   try {
     diagnostics = startApp();

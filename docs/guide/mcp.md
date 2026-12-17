@@ -71,7 +71,7 @@ In Kinetic open **Settings > Agents**. Each row has three choices, and a new cho
 | **Ask First** | Your AI app shows Kinetic's question. If it can't show one, Kinetic refuses |
 | **Blocked** | Kinetic refuses, and tells the agent not to work around it |
 
-**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. Both start as Allowed. An agent can't change these rows through Kinetic.
+**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. An agent can only do that with Kinetic's commands for now, not through this connection. Both start as Allowed. An agent can't change these rows through Kinetic.
 
 There is no row for reading: an agent can read everything in the folders you named.
 
@@ -117,7 +117,7 @@ In Claude Code, **/mcp** shows whether Kinetic is connected.
 - **See what Kinetic says.** Run the command from step 3 again without its last part. If something is wrong with the folder, the message says so.
 
 ### Linux: it worked before the last login
-The setup says which screen Kinetic uses to draw frames, and on some systems that changes with each login. Kinetic then ends at once with "the screen this setup names isn't there". Make the setup file again and restart your AI app.
+The setup says which screen Kinetic uses to draw frames, and on some systems that changes with each login. If it stopped connecting after a login, make the setup file again and restart your AI app.
 
 ### The agent says it was refused
 The refusal names the row in **Settings > Agents**. Change it there if you want to let the agent go on. If it says that Kinetic can't tell what you chose, choose again in every row that shows no choice.

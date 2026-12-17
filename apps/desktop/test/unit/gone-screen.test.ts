@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { goneScreen } from "../../src/main/gone-screen.js";
+import { describe, expect, it, vi } from "vitest";
+import { goneScreen, hintGoneScreen } from "../../src/main/gone-screen.js";
 
 const on = (env: Record<string, string>, ...there: string[]) =>
   goneScreen(env, (path) => there.includes(path));
@@ -39,5 +39,27 @@ describe("goneScreen", () => {
     const text = on(env, ...there);
     expect(text).toContain(named);
     expect(text).toContain("kinetic mcp <folder> --config");
+  });
+});
+
+describe("hintGoneScreen", () => {
+  const written = (args: string[], platform: NodeJS.Platform = "linux") => {
+    const write = vi.fn();
+    hintGoneScreen(args, platform, {}, write);
+    return write.mock.calls.length;
+  };
+
+  it("speaks only where the server starts on Linux, not where its setup is made", () => {
+    expect(written(["mcp", "/p"])).toBe(1);
+    expect(written(["mcp", "/p", "--config"])).toBe(0);
+    expect(written(["export", "/p"])).toBe(0);
+    expect(written(["mcp", "/p"], "darwin")).toBe(0);
+  });
+
+  it("never stops a start when standard error is closed", () => {
+    const closed = () => {
+      throw new Error("EPIPE");
+    };
+    expect(() => hintGoneScreen(["mcp", "/p"], "linux", {}, closed)).not.toThrow();
   });
 });

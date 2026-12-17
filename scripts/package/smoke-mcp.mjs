@@ -9,11 +9,15 @@
  * Usage: node scripts/package/smoke-mcp.mjs <new work folder> <launcher> [launcher args...]
  *
  * KINETIC_USER_DATA or XDG_CONFIG_HOME must name a profile for this run. It knows two tools, find
- * and edit; others may come and go. SMOKE_MCP_END_MS (tests only): how long the server may take to
- * end once its input is closed.
+ * and edit; others may come and go. SMOKE_MCP_END_MS and SMOKE_MCP_ALL_MS (tests only): how long
+ * the server may take to end once its input is closed, and the whole check.
+ *
+ * Its limit: a process the server leaves behind is noticed only while it holds the server's output
+ * open, as Electron's own do. One that was detached from it is not looked for.
  */
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +26,9 @@ const [work, ...launcher] = process.argv.slice(2);
 const FIXTURE = fileURLToPath(new URL("../../apps/desktop/test/fixtures/ok", import.meta.url));
 const ANSWER_MS = 60_000;
 const END_MS = Number(process.env.SMOKE_MCP_END_MS ?? 5_000);
+/** Less than smoke.sh gives the whole run (180 s), so that this says where it hung. */
+const ALL_MS = Number(process.env.SMOKE_MCP_ALL_MS ?? 150_000);
+let step = "the start";
 
 /** What the MCP SDK's client (2.5.0) passes on to a server, besides the block's own `env`. */
 const PASSED_ON =
@@ -94,6 +101,7 @@ const notProtocol = (text) =>
 let next = 1;
 async function request(p, method, params = {}) {
   const id = next++;
+  step = params.name ?? method;
   p.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
   const deadline = Date.now() + ANSWER_MS;
   for (;;) {
@@ -125,13 +133,15 @@ async function main() {
   const profile = KINETIC_USER_DATA || XDG_CONFIG_HOME;
   if (!profile) fail("set KINETIC_USER_DATA or XDG_CONFIG_HOME: it needs a profile of its own");
   const project = join(work, "Ünï cödé 日本 proj");
-  cpSync(FIXTURE, project, { recursive: true });
+  // not cpSync: in Node 22 its native code garbles such a name on Windows
+  await cp(FIXTURE, project, { recursive: true });
   const size = () =>
     JSON.parse(readFileSync(join(project, "project.json"), "utf8")).tracks[0].clips[0].props.size;
 
   // 1. the setup block, as the user makes it (docs/guide/mcp.md): in the project's folder
   const [given, ...before] = launcher;
   const program = /[\\/]/.test(given) ? resolve(given) : given;
+  step = "--config";
   const printed = start(program, [...before, "mcp", ".", "--config"], process.env, project);
   if (!(await endsWithin(printed, ANSWER_MS))) fail("--config didn't end");
   if (printed.ended !== "exit 0") fail(`--config: ${printed.ended}`);
@@ -159,6 +169,7 @@ async function main() {
     calls: [{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 160 } }],
   });
   if (size() !== 160) fail(`project.json holds size ${size()}, not 160`);
+  step = "the server's end";
   server.child.stdin.end();
   if (!(await endsWithin(server, END_MS)))
     fail(`still running ${END_MS / 1000} s after its input was closed`);
@@ -170,6 +181,7 @@ async function main() {
 
   // 3. on Linux, a block made before a new login, which can name a screen that is gone
   if (process.platform !== "linux") return;
+  step = "the start with an old setup block";
   const { WAYLAND_DISPLAY: _, ...left } = block.env;
   const old = start(block.command, block.args, {
     ...clientEnv,
@@ -186,11 +198,17 @@ async function main() {
   console.log("an old setup block: says how to make a new one");
 }
 
-main().catch((e) => {
+function stop(e) {
   console.error(`mcp smoke FAIL: ${e instanceof Failure ? e.message : e.stack}`);
   for (const p of started) {
     if (p.err) console.error(`--- its standard error (last part):\n${p.err.slice(-4000)}`);
     p.child.kill("SIGKILL");
   }
   process.exit(1);
-});
+}
+
+setTimeout(
+  () => stop(new Failure(`not done after ${ALL_MS / 1000} s, waiting for ${step}`)),
+  ALL_MS,
+).unref();
+main().catch(stop);

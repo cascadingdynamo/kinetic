@@ -3,7 +3,7 @@
  * move it. Without a screen Electron ends with "Missing X server or $DISPLAY", which helps nobody:
  * this says it first. Linux only.
  */
-import { existsSync } from "node:fs";
+import { existsSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** What to tell the user when the screen that `env` names isn't there; undefined when it is, or when
@@ -22,5 +22,23 @@ export function goneScreen(
   const named = Object.entries({ WAYLAND_DISPLAY, DISPLAY, XAUTHORITY })
     .flatMap(([name, value]) => (value ? [`${name}=${value}`] : []))
     .join(", ");
-  return `kinetic: the screen this setup names isn't there (${named || "no DISPLAY"}). If Kinetic ends now, the setup is from an earlier login: make it again with \`kinetic mcp <folder> --config\` and replace it in your AI app.`;
+  return `kinetic: can't find the screen this setup names (${named || "no DISPLAY"}). If Kinetic ends now, the setup may be from an earlier login: make it again with \`kinetic mcp <folder> --config\` and replace it in your AI app.`;
+}
+
+/** Writes that hint to standard error when `args` start the server on Linux. Not for `--config`,
+    which makes the setup. */
+export function hintGoneScreen(
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  write: (text: string) => void = (text) => void writeSync(2, text),
+): void {
+  if (platform !== "linux" || args[0] !== "mcp" || args.includes("--config")) return;
+  const hint = goneScreen(env);
+  if (!hint) return;
+  try {
+    write(`${hint}\n`);
+  } catch {
+    // nobody reads standard error: no reason not to start
+  }
 }

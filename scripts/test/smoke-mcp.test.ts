@@ -67,11 +67,30 @@ describe("smoke-mcp.mjs", () => {
     expect(r.status).toBe(1);
   });
 
-  it("fails, and stops the server, when it outlives its input", () => {
+  it("fails, and stops the server, when it outlives its input", async () => {
     const r = smoke("stays open", { SMOKE_MCP_END_MS: "300" });
     expect(r.stderr).toContain("still running");
     expect(r.status).toBe(1);
+    const pid = Number(/pid (\d+)\./.exec(r.stderr)?.[1]);
+    const runs = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    try {
+      await expect.poll(runs, { timeout: 5_000 }).toBe(false);
+    } finally {
+      if (runs()) process.kill(pid, "SIGKILL");
+    }
   });
+
+  it("says where it hung, before smoke.sh ends it", () => {
+    const r = smoke("never answers find", { SMOKE_MCP_ALL_MS: "3000" });
+    expect(r.stderr).toContain("not done after 3 s, waiting for find");
+    expect(r.status).toBe(1);
+  }, 20_000);
 
   it("never runs on the user's own profile", () => {
     const r = smoke("", { KINETIC_USER_DATA: "", XDG_CONFIG_HOME: "" });
