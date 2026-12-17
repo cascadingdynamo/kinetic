@@ -273,6 +273,8 @@ describe("under the write lock", () => {
     const asked = await call(edit, wide());
     const answer = await waiting(3, saveOther, yes(asked));
     expect(text(answer)).toContain("approval.outdated");
+    // `look` shows the project too, but only `find` counts as reading it
+    expect(text(answer)).toContain("Call `find`");
     expect(answer.asks).toBeUndefined();
     expect(width()).toBe(1080);
   });

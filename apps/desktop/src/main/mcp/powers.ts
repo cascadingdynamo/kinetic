@@ -25,7 +25,7 @@ export type PowerHost = Pick<RenderHost, "exportMp4">;
 const OUTDATED: Refusal & { fix: string } = {
   code: "approval.outdated",
   message: "The project changed after Kinetic's question was answered. Nothing was changed.",
-  fix: "Read the project again. If the edit still fits, call again: Kinetic asks once more.",
+  fix: "Call `find` again. If the edit still fits, make it again: Kinetic asks once more.",
 };
 
 /** Ends the question about an edit that changes nothing: its answer is ready. */
