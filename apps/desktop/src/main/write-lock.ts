@@ -350,7 +350,13 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     };
     const release = async () => {
       try {
-        if (verifiedAtStop || (await mine())) await remove(name);
+        let own = verifiedAtStop;
+        // Windows can deny the look at it for an instant, as it can the removal
+        if (!own)
+          await unlinkWithRetry(io, owner, async () => {
+            own = await mine();
+          });
+        if (own) await remove(name);
       } catch {
         // Gone already or unreadable. A later write judges the lease.
       } finally {

@@ -877,6 +877,18 @@ describe("withWriteLock", () => {
       }
     });
 
+    it("leaves no lock when reading its own token is denied once", async () => {
+      let denied = false;
+      const readFile = async (path: string) => {
+        if (denied) return REAL_IO.readFile(path);
+        denied = true;
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      };
+      await withWriteLock(dir, async () => {}, { io: { readFile } });
+      expect(denied).toBe(true);
+      expect(existsSync(lock())).toBe(false);
+    });
+
     it("leaves a lock another process took meanwhile", async () => {
       let tries = 0;
       const rmdir = async (path: string) => {
