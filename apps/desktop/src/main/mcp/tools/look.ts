@@ -797,6 +797,7 @@ export const look = defineTool({
     `Shows frames of a Kinetic project as one picture: up to ${MAX_CELLS} cells, each under its frame number and its time in the video, drawn as the export draws them. Look after each change that shows, and before you say that something looks right.`,
     "",
     "- Without arguments: frames spread evenly over the whole video.",
+    "- Frames spread over a long video show poses, not movement: to judge movement, look at neighbouring frames.",
     '- Motion: a short range, each frame: {"from_frame":40,"to_frame":52,"every_frames":1}.',
     '- Cuts and keys: {"at":"changes"}, with a range for part of the video. It shows the frame before each, its own and the one after.',
     '- Details: fewer frames, or `crop`. One frame alone is the largest: {"frames":[48]}. `note` says which text is too small to read at this size.',
