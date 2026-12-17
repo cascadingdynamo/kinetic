@@ -1,16 +1,6 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  parse,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { componentHints, type Problem } from "@kinetic/project";
 import type { Loader, Message, Plugin, PluginBuild } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
@@ -96,19 +86,18 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
   const check = async (root: string, target: string, refusal: string): Promise<string | null> => {
     if (target !== root && (await leaves(root, target))) return refusal;
     const name = folded(basename(target));
-    // a whole name may hold a "?", but what follows one is also left out
-    const stems = [name, name.replace(/[?#].*/, "")].flatMap((n) => [
-      n,
-      n.replace(/\.[cm]?jsx?$/, ""),
-    ]);
+    const stems = [name, name.replace(/\.[cm]?jsx?$/, "")];
     const named = (n: string) =>
       stems.some((stem) => n === stem || (n.startsWith(stem) && ENDING.test(n.slice(stem.length))));
     const beside = dirname(target);
     const index = (n: string) => n.startsWith("index") && ENDING.test(n.slice("index".length));
     if (target !== root && (await linkOut(root, beside, named)) !== null) return refusal;
     if ((await linkOut(root, target, index)) !== null) return refusal;
-    for (const folder of target === root ? [target] : [beside, target]) {
-      const at = await real(folder);
+    const links = (await linksIn(beside)).filter((n) => named(folded(n)));
+    for (const path of target === root
+      ? [target]
+      : [beside, target, ...links.map((n) => join(beside, n))]) {
+      const at = await real(path);
       const why = at && (await settings(at));
       if (why) return why;
     }
@@ -133,22 +122,39 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
       }
       return null;
     },
-    /** Whether `pattern` ("../lib/**" + "/*.ts") leads outside, or any link in the folder it is for. */
+    /** Why `pattern` ("../lib/**" + "/*.ts") is refused: it leads outside, or a link in its folder. */
     pattern: async (root: string, from: string, pattern: string) => {
       const folders = [resolve(from, pattern.replace(/[^/\\]*\*.*$/s, "."))];
       const seen = new Set<string>();
       for (const at of folders) {
-        if (at !== root && (await leaves(root, at))) return true;
+        if (at !== root && (await leaves(root, at)))
+          return `'${pattern}' is outside the project folder, or a link in there leads outside`;
         const folder = await real(at);
         if (folder === null || seen.has(folder)) continue;
         seen.add(folder);
+        const why = await settings(folder);
+        if (why) return why;
         for (const e of await entries(at))
           if (e.isDirectory() || e.isSymbolicLink()) folders.push(join(at, e.name));
       }
-      return false;
+      return null;
     },
   };
 }
+
+/** The files esbuild reads as code, by their ending: one without any too. */
+const CODE: Record<string, Loader> = {
+  "": "js",
+  ".js": "js",
+  ".mjs": "js",
+  ".cjs": "js",
+  ".jsx": "jsx",
+  ".ts": "ts",
+  ".mts": "ts",
+  ".cts": "ts",
+  ".tsx": "tsx",
+};
+const DATA = [".json", ".txt"];
 
 /** Code that may hold an import with a pattern: an `import(` or `require` of more than one plain
     string, or an escape, which may spell either. */
@@ -183,7 +189,11 @@ async function patternsIn(build: PluginBuild, code: string, loader: Loader): Pro
 
 /** A last, empty source map comment: the one esbuild follows. It would read the files that a map
     names, wherever they are. What the file itself says stays as it is, strings and lines too. */
-const NO_MAP = 'sourceMappingURL=data:application/json,{"version":3,"sources":[],"mappings":""}';
+const NO_MAP =
+  '//# sourceMappingURL=data:application/json,{"version":3,"sources":[],"mappings":""}';
+/** On the last line, so that an error at the end keeps its line, unless a comment may hold it. */
+const withoutMap = (code: string) =>
+  (/\/\/|<!--|-->|#!/.test(code.slice(code.lastIndexOf("\n") + 1)) ? "\n" : " ") + NO_MAP;
 
 function componentsPlugin(
   projectDir: string,
@@ -209,11 +219,12 @@ function componentsPlugin(
           : `'${spec}' is outside the project folder`;
         const byPackage = isInside(dependencies, args.importer);
         const root = byPackage ? dependencyRoot : projectDir;
-        // a style sheet's is a file beside it first, also without "./"
-        const beside = !bare || /^(import-rule|url-token|composes-from)$/.test(args.kind);
-        const why =
-          (beside && (await outside.file(root, resolve(args.resolveDir, spec), refusal))) ||
-          (bare && (await outside.package(spec, args.resolveDir, refusal)));
+        let why: string | null = null;
+        // a whole name may hold a "?" or a "#", but esbuild also leaves out what follows one
+        for (const path of new Set([spec, spec.replace(/[?#].*$/s, "")]))
+          why ??= bare
+            ? await outside.package(path, args.resolveDir, refusal)
+            : await outside.file(root, resolve(args.resolveDir, path), refusal);
         if (why) return { errors: [{ text: why }] };
         const r = await b.resolve(spec, {
           kind: args.kind,
@@ -229,31 +240,40 @@ function componentsPlugin(
           : isInside(projectDir, real) || (byPackage && isInside(dependencies, real));
         return own ? { path: r.path } : { errors: [{ text: refusal }] };
       });
-      b.onLoad({ filter: /\.([cm]?[jt]s|[jt]sx|css)$/, namespace: "file" }, async (args) => {
-        // `with { type: "text" }` and the like: no code
-        if (args.with.type !== undefined) return undefined;
+      b.onLoad({ filter: /.*/, namespace: "file" }, async (args) => {
+        // no code: esbuild follows nothing in it
+        const { type } = args.with;
+        if (type !== undefined)
+          return ["text", "bytes", "json"].includes(type)
+            ? undefined
+            : {
+                errors: [{ text: `Importing with a type attribute of "${type}" is not supported` }],
+              };
+        const ending = /\.[^.]*$/.exec(basename(args.path))?.[0] ?? "";
+        if (DATA.includes(ending)) return undefined;
+        const file = relative(projectDir, args.path).split(sep).join("/");
+        const loader = Object.hasOwn(CODE, ending) ? CODE[ending] : undefined;
+        if (loader === undefined) {
+          const text =
+            ending === ".css"
+              ? `${file} is a style sheet, which a component can only import as text: with { type: "text" }`
+              : `No loader is configured for "${ending}" files: ${file}`;
+          return { errors: [{ text }] };
+        }
         const bytes = await readFile(args.path).catch(() => null);
         if (bytes === null) return undefined; // esbuild says why
         const text = bytes.toString("utf8");
-        const type = extname(args.path).slice(1);
         const errors = [];
-        if (type !== "css")
-          for (const m of await patternsIn(b, text, type.replace(/^[cm]/, "") as Loader)) {
-            const pattern =
-              /"((?:\\.|[^"\\])*)"/.exec(m.text)?.[1]?.replaceAll("\\\\", "\\") ?? "..";
-            const root = isInside(dependencies, args.path) ? dependencyRoot : projectDir;
-            if (!(await outside.pattern(root, dirname(args.path), pattern))) continue;
-            const file = relative(projectDir, args.path);
-            errors.push({
-              text: `'${pattern}' is outside the project folder, or a link in there leads outside`,
-              location: { ...m.location, file },
-            });
-          }
-        const end = type === "css" ? `\n/*# ${NO_MAP} */` : `\n//# ${NO_MAP}`;
+        for (const m of await patternsIn(b, text, loader)) {
+          const pattern = /"((?:\\.|[^"\\])*)"/.exec(m.text)?.[1]?.replaceAll("\\\\", "\\") ?? "..";
+          const root = isInside(dependencies, args.path) ? dependencyRoot : projectDir;
+          const why = await outside.pattern(root, dirname(args.path), pattern);
+          if (why) errors.push({ text: why, location: { ...m.location, file } });
+        }
         const contents = text.includes("sourceMappingURL")
-          ? Buffer.concat([bytes, Buffer.from(end)])
+          ? Buffer.concat([bytes, Buffer.from(withoutMap(text))])
           : bytes;
-        return { contents, loader: "default", errors };
+        return { contents, loader, errors };
       });
       b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, ({ path }) => {
         if (!path.startsWith(LOADING)) return { contents: VIRTUAL_SOURCE, loader: "js" };

@@ -232,6 +232,8 @@ describe("an import", () => {
     ["a package with a dot", ".far", "node_modules/.far", "node_modules/pkg/index.js"],
     ["something after a ?", "../lib.ts?x", "lib.ts", "shared/lib.ts"],
     ["something after a #", "../lib#x", "lib.ts", "shared/lib.ts"],
+    ["a path after a ?", "../lib.ts?x/y", "lib.ts", "shared/lib.ts"],
+    ["a path after a # in a package", "pkg/lib#x/y", "node_modules/pkg/lib.js", "shared/lib.ts"],
     ["another ending beside the file", "../lib", "lib.json", "lib.ts"],
   ])("with a link outside for %s", async (_, spec, at, own) => {
     write(join(outside, "index.js"), "export const a = 1;");
@@ -243,21 +245,42 @@ describe("an import", () => {
     expect(gone).toEqual(there);
   });
 
-  it.skipIf(!FILE_LINKS)("in a style sheet is a file beside it first", async () => {
-    for (const [name, text] of [
-      ["e.css", '@import "e.css";'],
-      ["e.png", "a{background:url(e.png)}"],
-    ] as const) {
-      mkdirSync(outside, { recursive: true });
-      write(join(outside, name));
-      link(join(outside, name), join(dir, "components", name));
-      write(join(dir, "components", "s.css"), text);
-      const { there, gone } = await both('import "./s.css";');
-      expect(there.map(([m]) => m)).toContain(
-        `Could not resolve "${name}" from the project folder`,
-      );
-      expect(gone).toEqual(there);
-    }
+  it("of a style sheet is refused, and it is text when asked for", async () => {
+    const css = "a{color:red}\n/*# sourceMappingURL=m.map */\n/* open";
+    write(join(dir, "components", "s.css"), css);
+    expect(await messages('import "./s.css";')).toEqual([
+      [
+        'components/s.css is a style sheet, which a component can only import as text: with { type: "text" }',
+        "components/X.ts",
+        1,
+      ],
+    ]);
+    write(
+      join(dir, "components", "X.ts"),
+      `import css from "./s.css" with { type: "text" }; console.log(css);\n${COMPONENT}`,
+    );
+    const { code, problems } = await bundleComponents(dir);
+    expect(problems).toEqual([]);
+    expect(code).toContain("color:red");
+  });
+
+  it("of data works, and a kind Kinetic doesn't know is refused", async () => {
+    write(join(dir, "shared", "a.json"), '{"a":1}');
+    write(join(dir, "shared", "a.txt"), "text");
+    write(join(dir, "shared", "b.js"), "export {};");
+    write(join(dir, "shared", "a.TS"), "export {};");
+    expect(
+      await messages('import j from "../shared/a.json"; import t from "../shared/a.txt"; j; t;'),
+    ).toEqual([]);
+    expect((await messages('import "../shared/b.js" with { type: "odd" };'))[0]?.[0]).toBe(
+      'Importing with a type attribute of "odd" is not supported',
+    );
+    const [said] = await messages('import "../shared/a.TS";');
+    expect(said).toEqual([
+      'No loader is configured for ".TS" files: shared/a.TS',
+      "components/X.ts",
+      1,
+    ]);
   });
 
   it.skipIf(!FILE_LINKS).each([
@@ -303,6 +326,41 @@ describe("an import", () => {
       for (const at of ["lib", "deep/er/lib", "node_modules/pkg"]) link(outside, join(dir, at));
       const { there, gone } = await both(`export const z = (n: string) => ${code};`);
       expect(there).toEqual([refusal(pattern)]);
+      expect(gone).toEqual(there);
+    });
+
+    it.each(["evil", ".ts", "e.v.mts"])(
+      "is refused in every file esbuild takes for code: %s",
+      async (name) => {
+        write(join(outside, "lib.ts"), "export const a = 'SECRET';");
+        write(
+          join(dir, "components/lib", name),
+          'export const z = (n) => import("../../../outside/" + n + ".ts");',
+        );
+        const { there, gone } = await both(`import { z } from "./lib/${name}"; console.log(z);`);
+        expect(there).toEqual([
+          [refusal("../../../outside/**/*.ts")[0], `components/lib/${name}`, 1],
+        ]);
+        expect(gone).toEqual(there);
+      },
+    );
+
+    it.skipIf(!FILE_LINKS).each([
+      ["a folder above its own", 'export const z = (n: string) => import("../sub/a/b/" + n);'],
+      ["a folder above where a link leads", 'import "../one";'],
+    ])("is refused for linked settings in %s", async (_, code) => {
+      write(join(dir, "sub/a/b/one.ts"), "export const a = 1;");
+      write(join(outside, "t.json"), "{}");
+      link(join(outside, "t.json"), join(dir, "sub/a/tsconfig.json"));
+      link(join(dir, "sub/a/b/one.ts"), join(dir, "one.ts"));
+      const { there, gone } = await both(code);
+      expect(there).toEqual([
+        [
+          "sub/a/tsconfig.json is a link that leads outside the project folder",
+          "components/X.ts",
+          1,
+        ],
+      ]);
       expect(gone).toEqual(there);
     });
 
@@ -368,7 +426,22 @@ describe("an import", () => {
       );
     });
 
+    it("isn't followed in a file without an ending", async () => {
+      write(join(outside, "o.txt"), "SECRET");
+      const url = inline(map({ sources: [pathToFileURL(join(outside, "o.txt"))] }));
+      write(join(dir, "components/lib/y"), `export const a = 1;\n//# sourceMappingURL=${url}`);
+      write(
+        join(dir, "components/X.ts"),
+        `import { a } from "./lib/y"; console.log(a);\n${COMPONENT}`,
+      );
+      const found = mapOf((await bundleComponents(dir)).code);
+      expect(JSON.stringify(found)).not.toContain("SECRET");
+    });
+
     it("leaves the line of an error as it is", async () => {
+      write(join(dir, "components/lib/y.js"), "//# sourceMappingURL=m.map\n/* open");
+      const [open] = await messages('import "./lib/y.js";');
+      expect(open?.slice(1)).toEqual(["components/lib/y.js", 2]);
       const [said] = await messages("//# sourceMappingURL=m.map\n\nconst = 1;");
       expect(said?.slice(1)).toEqual(["components/X.ts", 3]);
     });
