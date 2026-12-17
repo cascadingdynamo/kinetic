@@ -110,6 +110,9 @@ export interface ViewportApi {
   stepBy(fx: number, fy: number): void;
   /** Back to "fit": the caller's scale follows the box again. */
   fit(): void;
+  /** The surface's wheel handler, for a part beside it that scrolls with it (the Timeline's ruler):
+      add it with `passive: false`. */
+  onWheel(e: WheelEvent): void;
   /** For `<Viewport view>`: the surface's ref and pointer handlers. */
   bind: ViewportBind;
 }
@@ -184,6 +187,19 @@ export function useViewport(o: ViewportOptions): ViewportApi {
   // The surface: measured (with its fit padding), and the wheel, which must not be passive.
   const el = useRef<HTMLDivElement | null>(null);
   const detach = useRef<(() => void) | null>(null);
+  const onWheel = useCallback(
+    (e: WheelEvent) => {
+      const { o: opts, size: s } = latest.current;
+      const room = panRoom(model.current, s, opts.content, opts.axis);
+      const intent = wheelIntent(e, opts.axis, s, room);
+      const r = el.current?.getBoundingClientRect();
+      if (!intent || !r) return;
+      e.preventDefault();
+      if ("zoom" in intent) zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, intent.zoom);
+      else panBy(intent.pan.x, intent.pan.y);
+    },
+    [zoomAt, panBy],
+  );
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       detach.current?.();
@@ -202,24 +218,13 @@ export function useViewport(o: ViewportOptions): ViewportApi {
       measure();
       const ro = new (hostWindow(node).ResizeObserver)(measure);
       ro.observe(node);
-      const onWheel = (e: WheelEvent) => {
-        const { o: opts, size: s } = latest.current;
-        const room = panRoom(model.current, s, opts.content, opts.axis);
-        const intent = wheelIntent(e, opts.axis, s, room);
-        if (!intent) return;
-        e.preventDefault();
-        if ("zoom" in intent) {
-          const r = node.getBoundingClientRect();
-          zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, intent.zoom);
-        } else panBy(intent.pan.x, intent.pan.y);
-      };
       node.addEventListener("wheel", onWheel, { passive: false });
       detach.current = () => {
         ro.disconnect();
         node.removeEventListener("wheel", onWheel);
       };
     },
-    [zoomAt, panBy],
+    [onWheel],
   );
 
   // A drag pans (one gesture, wireScrub); two touch fingers pinch.
@@ -333,6 +338,7 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     panBy,
     stepBy,
     fit,
+    onWheel,
     bind: { ref, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp },
   };
 }
