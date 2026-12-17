@@ -2213,7 +2213,9 @@ inWindow("a question inside an action (Task 21 review)", () => {
  * room (the label column is as wide as the longest label needs, and gives up room only when the
  * values truly need it), every row's value
  * starts at one left edge, and the last used column (the resets, else the badges) ends at the
- * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. "ok" or what is wrong.
+ * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. An action's row can never
+ * use a badge or a reset, so it has neither: its button starts at the same left edge and stays
+ * inside the pane's. "ok" or what is wrong.
  */
 const ROW_GRID = `(() => {
   const pane = document.querySelector('[data-settings] .k-settings-pane');
@@ -2225,6 +2227,12 @@ const ROW_GRID = `(() => {
   const lefts = new Set(rows.map((r) => Math.round(r.children[1].getBoundingClientRect().left)));
   if (lefts.size !== 1) return 'values start at ' + [...lefts].join(', ');
   for (const r of rows) {
+    if (r.matches('[data-action]')) {
+      const b = r.querySelector('button').getBoundingClientRect();
+      if (Math.abs(b.left - [...lefts][0]) >= 1) return 'action starts at ' + b.left;
+      if (b.right >= edge + 1) return 'action ends at ' + b.right + ', the edge is ' + edge;
+      continue;
+    }
     const used = [...r.querySelectorAll('.k-settings-states .k-badge-group, .k-settings-reset')]
       .filter((e) => e.getClientRects().length > 0)
       .map((e) => e.getBoundingClientRect().right);
