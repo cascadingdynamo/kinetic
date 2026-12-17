@@ -29,7 +29,7 @@ import { px } from "./png-measure.js";
 let app: AppHarness | undefined;
 const profiles: string[] = [];
 afterEach(async () => {
-  await app?.quit();
+  await app?.quit("cleanup");
   app = undefined;
   for (const d of profiles.splice(0)) removeTestDir(d);
 });

@@ -461,7 +461,7 @@ export function literalHintMessage(
   component: string,
   h: Pick<LiteralHint, "kind" | "literal">,
 ): string {
-  return `${component}'s draw uses the fixed ${h.kind} ${h.literal}. Make it a prop with ${PROP_MAKER[h.kind]} so each clip can set it in the Inspector`;
+  return `${component}'s draw uses the fixed ${h.kind} ${h.literal}. Make it a prop with ${PROP_MAKER[h.kind]} so each clip can set it in the Inspector, or name it in a constant at the top of the file if it never changes`;
 }
 
 /**

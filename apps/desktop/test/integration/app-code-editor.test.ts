@@ -190,7 +190,7 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
     s = await openEditor(app);
   });
   afterAll(async () => {
-    await app?.quit();
+    await app?.quit("cleanup");
   });
 
   it("opens with the selected clip's file, its tab active, saved", async () => {
@@ -662,7 +662,7 @@ describe.skipIf(!realExtraWindows())("Code Editor rendering", () => {
         expect(await settledText(app, proj, TITLE)).toBe(original);
         await app.waitFor(red, fileWait("Undo restores the red title"));
       } finally {
-        await app.quit();
+        await app.quit("cleanup");
       }
     },
   );
@@ -671,7 +671,7 @@ describe.skipIf(!realExtraWindows())("Code Editor rendering", () => {
 describe.skipIf(!realExtraWindows())("Code diagnostics (Task 26C)", () => {
   let app: AppHarness;
   afterAll(async () => {
-    await app?.quit();
+    await app?.quit("cleanup");
   });
 
   let original: string;

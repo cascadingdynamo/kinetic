@@ -6,6 +6,7 @@
       "docs": [
         "CLAUDE.md",
         "docs/generated/components.md",
+        "docs/generated/guides.md",
         "docs/guide/components.md",
         "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"
       ]
@@ -34,6 +35,7 @@
         "CLAUDE.md",
         "README.md",
         "docs/generated/cli.md",
+        "docs/generated/guides.md",
         "docs/generated/machine-facts.md",
         "docs/generated/settings.md",
         "docs/guide/app-shell.md",
@@ -41,6 +43,7 @@
         "docs/guide/copy.md",
         "docs/guide/diagnostics.md",
         "docs/guide/look.md",
+        "docs/guide/mcp.md",
         "docs/guide/rendering.md",
         "docs/guide/settings.md",
         "docs/guide/strings.md",
@@ -64,6 +67,7 @@
         "CLAUDE.md",
         "README.md",
         "docs/VERSIONING.md",
+        "docs/guide/mcp.md",
         "docs/guide/packaging.md",
         "docs/brand/README.md"
       ]

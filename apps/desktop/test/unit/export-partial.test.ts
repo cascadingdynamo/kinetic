@@ -582,24 +582,28 @@ describe("finish with a look right before the video gets its name", () => {
     expect(files()).toEqual(["video.mp4"]);
   });
 
-  it("a look that fails says nothing of the name: refused, not renamed over it", async () => {
-    const renamed: string[] = [];
-    const c = await claimWith({
-      link: noLinks,
-      rename: async (from, to) => {
-        renamed.push(to);
-        await rename(from, to);
-      },
-      beforeRename: async () => "new",
-    });
-    // the look at a name inside a file fails with ENOTDIR
-    writeFileSync(join(dir, "file"), "");
-    await expect(c.finish(join(dir, "file", "video.mp4"))).rejects.toMatchObject({
-      code: "ENOTDIR",
-      syscall: "lstat",
-    });
-    expect(renamed).toEqual([]);
-  });
+  // Windows says ENOENT of a name inside a file, as of any free name, and then refuses the rename
+  it.skipIf(process.platform === "win32")(
+    "a look that fails says nothing of the name: refused, not renamed over it",
+    async () => {
+      const renamed: string[] = [];
+      const c = await claimWith({
+        link: noLinks,
+        rename: async (from, to) => {
+          renamed.push(to);
+          await rename(from, to);
+        },
+        beforeRename: async () => "new",
+      });
+      // the look at a name inside a file fails with ENOTDIR
+      writeFileSync(join(dir, "file"), "");
+      await expect(c.finish(join(dir, "file", "video.mp4"))).rejects.toMatchObject({
+        code: "ENOTDIR",
+        syscall: "lstat",
+      });
+      expect(renamed).toEqual([]);
+    },
+  );
 
   it("a link that reports failure but happened (a network drive) is the video, unmarked", async () => {
     const c = await claimWith({

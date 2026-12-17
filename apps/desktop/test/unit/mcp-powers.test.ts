@@ -308,7 +308,9 @@ describe("the file an export may write", () => {
     linkSync(join(project, "assets/Clip é.mp4"), join(project, "hard.mp4"));
     const spellings = ["assets/Clip é.mp4", "assets/../assets/Clip é.mp4", "hard.mp4"];
     uses("assets/Clip é.mp4");
-    for (const name of [...spellings, "ASSETS/CLIP É.MP4", "assets/Clip e\u0301.mp4"])
+    // a folder of its own where letter case counts, as on Linux
+    if (existsSync(join(project, "ASSETS"))) spellings.push("ASSETS/CLIP É.MP4");
+    for (const name of [...spellings, "assets/CLIP É.MP4", "assets/Clip e\u0301.mp4"])
       expect(await save(name, { overwrite: true }), name).toMatchObject({ code: "export.inUse" });
     // one that is missing would be taken for the project's own
     uses("assets/lost.mp4");

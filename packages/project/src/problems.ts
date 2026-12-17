@@ -14,6 +14,7 @@ export type ProblemCode =
   | "unknown-prop"
   | "unknown-asset"
   | "asset-kind-mismatch"
+  | "asset-not-set"
   | "component-build"
   | "unreadable-asset-file"
   | "missing-asset-file"
