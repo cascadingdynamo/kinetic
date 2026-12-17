@@ -220,7 +220,7 @@ async function draw(
 
 const tenth = (ms: number) => Math.round(ms * 10) / 10;
 
-/** What drawing takes when at least one frame in 20 takes longer than it has; else nothing. Silence
+/** What drawing takes when more than one frame in 20 takes longer than it has; else nothing. Silence
     isn't "fast": most painting isn't timed, and neither is a busy computer or a short range. */
 function slowDrawing(
   costs: readonly DrawCost[],
@@ -393,7 +393,7 @@ export const check = defineTool({
     "- `ok` is true when no error was found in what was checked. Warnings and suggestions don't change it.",
     "- `complete` is false while frames of your range weren't checked: `ok` doesn't cover those. A long range can take more than one call: go on from `next_from_frame` until `complete` is true, and call the range fine only if `ok` was true each time. Without a range there is no `complete`, unless loading didn't finish.",
     "- `checked` has the first and last frame that were drawn, and `note` says it in words.",
-    "- `slow_drawing` is there only when at least 1 frame in 20 took longer to draw than it has at the project's frame rate; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for fewer than 30 frames or on a busy computer.",
+    "- `slow_drawing` is there only when more than 1 frame in 20 took longer to draw than it has at the project's frame rate; `clips` has up to three that took the most, with their average share of those slow frames. It isn't an error. Without it, playing can still be slow: most painting, such as blur, isn't timed, and nothing is said for fewer than 30 frames or on a busy computer.",
     "- `muted` has what the user chose not to be told about, with the `reason`: leave it alone.",
     "- `problems_left` says how many didn't fit. Errors come first: correct those, then check again.",
     "",
