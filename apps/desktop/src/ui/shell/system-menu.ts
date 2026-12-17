@@ -21,7 +21,6 @@ import {
   runsInWindow,
   subscribeCommands,
 } from "../commands/registry.js";
-import { subscribeHistory } from "../history.js";
 import { modalOpen, subscribeHolds } from "../look/kit/close-guard.js";
 import { subscribeCommandInputs } from "../palette/live.js";
 import { currentWindowKey, runInWindow, windowDocument } from "../window-scope.js";
@@ -145,7 +144,6 @@ export function startSystemMenu(bridge = window.kinetic.menu): () => void {
   const offs = [
     subscribeCommands(changed),
     subscribeCommandInputs(changed),
-    subscribeHistory(changed),
     subscribeHolds(changed),
     subscribeWindows(windowMoved),
     bridge.onRun((id) => {

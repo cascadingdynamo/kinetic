@@ -8,6 +8,7 @@ import {
   registerCommand,
 } from "../../src/ui/commands/registry.js";
 import { holdClose } from "../../src/ui/look/kit/close-guard.js";
+import { clearSettingsUndo } from "../../src/ui/settings/undo.js";
 import { startSystemMenu, systemMenu } from "../../src/ui/shell/system-menu.js";
 import { setWindowScope } from "../../src/ui/window-scope.js";
 
@@ -131,6 +132,16 @@ describe("startSystemMenu", () => {
     vi.runAllTimers();
     expect(sent).toHaveLength(2);
     expect(item(sent[1], "zz.tick")).toMatchObject({ checked: true });
+  });
+
+  it("follows what Settings can undo, which changes after the setting itself has", () => {
+    let on = true;
+    command({ id: "zz.undo", when: () => on });
+    const { sent } = start();
+    on = false;
+    clearSettingsUndo();
+    vi.runAllTimers();
+    expect(item(sent.at(-1), "zz.undo")).toMatchObject({ disabled: true });
   });
 
   it("says when a text field has the focus", () => {

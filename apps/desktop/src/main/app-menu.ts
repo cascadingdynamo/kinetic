@@ -190,7 +190,6 @@ export function createSystemMenu(o: {
   let shape: string | undefined;
   let built: Menu | undefined;
   let now: SystemMenu | undefined;
-  let chosen: () => boolean = () => false;
   const update = () => {
     if (!built || !now) return;
     for (const e of now.menus.flatMap((m) => m.items)) {
@@ -207,6 +206,8 @@ export function createSystemMenu(o: {
   };
   return (menu) => {
     now = menu;
+    // each menu's own: an open one still runs what is chosen in it after a newer one replaced it
+    let chosen: () => boolean = () => false;
     const template = systemMenuTemplate(menu, (id) => {
       // Electron has flipped the tick of an on/off item: the page says what it is
       update();

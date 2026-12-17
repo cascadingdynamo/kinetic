@@ -214,6 +214,16 @@ describe("createSystemMenu", () => {
     expect(ran).toEqual(["file.new"]);
   });
 
+  it("runs an item chosen in a menu that a newer one replaced while it was open", () => {
+    const { menus, ran, show } = start();
+    show(model());
+    menus[0]?.emit("menu-will-show");
+    show(model({ file: [command("file.open")] }));
+    const old = menus[0]?.getMenuItemById("file.new") as Item;
+    (old.click as () => void)();
+    expect(ran).toEqual(["file.new"]);
+  });
+
   it("a click leaves the tick as the page has it", () => {
     const { show, item, click } = start();
     show(model());

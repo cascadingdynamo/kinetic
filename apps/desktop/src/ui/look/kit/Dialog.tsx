@@ -182,6 +182,13 @@ export function Dialog({
     }
   }, [open, inline]);
 
+  // Taken off the page while open, the browser fires no `toggle`: said here, for what follows a
+  // window's dialogs (the Mac's menu bar, shell/system-menu.ts).
+  useEffect(() => {
+    const doc = ref.current?.ownerDocument;
+    return () => void doc?.dispatchEvent(new Event("toggle"));
+  }, []);
+
   return (
     <dialog
       ref={ref}
