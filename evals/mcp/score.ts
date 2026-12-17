@@ -21,7 +21,7 @@ interface Result {
   is_error?: boolean;
   result?: string;
   num_turns?: number;
-  total_cost_usd?: number;
+  total_cost_usd?: unknown;
   modelUsage?: Record<
     string,
     Record<
@@ -33,6 +33,8 @@ interface Result {
 
 export interface Transcript {
   init: Init | undefined;
+  /** Whether the model has said or done something, which costs money. */
+  began: boolean;
   calls: ToolCall[];
   result: Result | undefined;
 }
@@ -49,7 +51,7 @@ interface Block {
 
 /** Reads the lines so far. One that isn't a message is passed over: the app's own notices. */
 export function readTranscript(lines: readonly string[]): Transcript {
-  const out: Transcript = { init: undefined, calls: [], result: undefined };
+  const out: Transcript = { init: undefined, began: false, calls: [], result: undefined };
   const open = new Map<string, ToolCall>();
   for (const line of lines) {
     let message: { type?: string; subtype?: string; message?: { content?: unknown } };
@@ -60,6 +62,7 @@ export function readTranscript(lines: readonly string[]): Transcript {
     }
     if (message?.type === "system" && message.subtype === "init") out.init = message as Init;
     if (message?.type === "result") out.result = message as Result;
+    if (message?.type === "result" || message?.type === "assistant") out.began = true;
     const content = message?.message?.content;
     for (const block of (Array.isArray(content) ? content : []) as Block[]) {
       if (block.type === "tool_use") {
@@ -93,20 +96,28 @@ export interface Score {
   questions: number;
   turns: number;
   tokens: { input: number; output: number; cache_read: number; cache_write: number };
-  /** The app's own estimate at list prices; null when none came back. */
+  /** See `costOf`. */
   cost_usd: number | null;
   /** Every model the app used for it, helpers included. */
   models: string[];
   ended: string;
 }
 
+/** The app's own estimate, at list prices. Null for anything but an amount: a session that crashed
+    gives zeros, though it did cost something. */
+export function costOf({ result }: Transcript): number | null {
+  const usd = result?.total_cost_usd;
+  return typeof usd === "number" && Number.isFinite(usd) && usd > 0 ? usd : null;
+}
+
 /** `projectDir`: the agent's copy, as it left it. */
 export async function scoreOf(
   name: string,
   task: EvalTask,
-  { calls, result }: Transcript,
+  transcript: Transcript,
   projectDir: string,
 ): Promise<Score> {
+  const { calls, result } = transcript;
   const ended = result?.subtype ?? "no result";
   const answer = result?.result ?? "";
   const faults: string[] = [];
@@ -138,8 +149,7 @@ export async function scoreOf(
       cache_read: sum("cacheReadInputTokens"),
       cache_write: sum("cacheCreationInputTokens"),
     },
-    // a session that crashed gives zeros, though it did cost something
-    cost_usd: result?.total_cost_usd || null,
+    cost_usd: costOf(transcript),
     models: Object.keys(result?.modelUsage ?? {}),
     ended,
   };

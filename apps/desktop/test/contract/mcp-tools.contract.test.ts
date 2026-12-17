@@ -243,9 +243,9 @@ it("the clip the eval task asks for can be found, and the check knows a wrong an
   const { items } = answer.structuredContent as { items: Record<string, unknown>[] };
   expect(items.map((i) => i.id)).toEqual(["titles-137", "captions-40"]);
   const say = (c: Record<string, unknown> = {}) =>
-    `${c.id} on ${c.track_name}, frames ${c.from_frame} to ${c.to_frame}`;
+    `Clip: ${c.id}, track: ${c.track_name}, frames: ${c.from_frame} to ${c.to_frame}`;
   expect(await check({ projectDir: base, answer: say(items[0]) })).toEqual([]);
-  expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(4);
+  expect(await check({ projectDir: base, answer: say(items[1]) })).toHaveLength(3);
 });
 
 it("what the other eval tasks ask for can be learned, and their checks know a wrong answer", async () => {

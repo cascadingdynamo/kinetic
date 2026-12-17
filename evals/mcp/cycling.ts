@@ -1,46 +1,66 @@
 /**
  * The first task of #210: a rider whose foot turns with the pedal, and the same clip with one key
- * moved, so that the foot leaves the pedal for five frames. Nothing in the project says where the
- * pedal is: only the picture shows it.
+ * moved, so that the foot leaves the pedal for five frames. The ground is rough, so every key is
+ * uneven in both: the moved one stands out less than a third of the others, and where the pedal is
+ * shows only in the picture. No tool gives a component's code.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type Animatable, resolveAnimatable } from "@kinetic/engine";
-import type { EvalResult } from "./load-task.js";
+import { type EvalResult, isApplied } from "./load-task.js";
 import { readProject, writeProject } from "./project-json.js";
 import { FALSE_ALARM, MISSED } from "./score.js";
 
-const FRAMES = 96;
+const EVERY = 3;
+/** How far the ground lifts or drops the bike at each key, in pixels. At the bad key it is as far
+    down as the fault then seems to lift it, and its neighbours even out: no measure tells which. */
+const JOLTS = [
+  ...[11, -12, -21, 19, 22, -27, 19, 0, -26, -16, -12, 21, 6, -14, -27, -9, -28],
+  ...[25, -17, 13, -18, 26, -9, 24, 9, 25, 25, 16, 24, -26, 26, -20, 27],
+];
+const FRAMES = (JOLTS.length - 1) * EVERY + 1;
 const TURN = 48;
-const CRANK = { x: 300, y: 230, radius: 60 };
-/** The key that is wrong, and the frames it spoils: up to the keys beside it. */
+const CRANK = { x: 300, y: 260, radius: 60 };
+/** The key that is wrong, by how much, and the frames it spoils: up to the keys beside it. */
 export const BAD_KEY = 69;
+const LIFT = 48;
 const BAD = [67, 68, 69, 70, 71];
-/** How far the foot may be from the pedal, in pixels: half the sole's thickness. */
-const TOUCHING = 5;
+/** How far the foot may be from the pedal, in pixels: so far the shoe still meets it. */
+const TOUCHING = 8;
 
-const pedal = (frame: number) => {
+/** Where the pedal is. The component draws it from the same numbers. */
+export const pedal = (frame: number) => {
   const angle = (frame / TURN) * Math.PI * 2;
+  const key = Math.floor(frame / EVERY);
+  const [from = 0, to = from] = JOLTS.slice(key, key + 2);
   return {
     x: CRANK.x + CRANK.radius * Math.cos(angle),
-    y: CRANK.y + CRANK.radius * Math.sin(angle),
+    y: CRANK.y + CRANK.radius * Math.sin(angle) + from + ((to - from) * (frame % EVERY)) / EVERY,
   };
 };
 const keys = (axis: "x" | "y", planted: boolean) => ({
-  keyframes: [...Array.from({ length: FRAMES / 3 }, (_, i) => i * 3), FRAMES - 1].map((frame) => ({
+  keyframes: JOLTS.map((_, i) => i * EVERY).map((frame) => ({
     id: `k_${axis}${frame}`,
     frame,
     value:
       Math.round(pedal(frame)[axis] * 10) / 10 -
-      (planted && axis === "y" && frame === BAD_KEY ? 36 : 0),
+      (planted && axis === "y" && frame === BAD_KEY ? LIFT : 0),
   })),
 });
 
 // painted outside `draw`: there, `check` would list every number as one to make a prop
 const CYCLIST = `import { defineComponent, p } from "kinetic";
 
-function paint(ctx: OffscreenCanvasRenderingContext2D, clipFrame: number, footX: number, footY: number) {
+const JOLTS = ${JSON.stringify(JOLTS)};
+
+function paint(ctx: OffscreenCanvasRenderingContext2D, clipFrame: number, footX: number, y: number) {
+  const key = Math.floor(clipFrame / ${EVERY});
+  const from = JOLTS[key] ?? 0;
+  const lift = 30 + from + (((JOLTS[key + 1] ?? from) - from) * (clipFrame % ${EVERY})) / ${EVERY};
+  const footY = y - lift;
+  ctx.save();
+  ctx.translate(0, lift);
   const line = (color: string, width: number, ...points: [number, number][]) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -64,7 +84,7 @@ function paint(ctx: OffscreenCanvasRenderingContext2D, clipFrame: number, footX:
   line("#e0533d", 8, [420, 130], [450, 250]);
   const pedal: [number, number] = [300 + 60 * Math.cos(turn), 230 + 60 * Math.sin(turn)];
   line("#dfe6ee", 7, [300, 230], pedal);
-  line("#ffd23f", 8, [pedal[0] - 16, pedal[1] + 4], [pedal[0] + 16, pedal[1] + 4]);
+  line("#ffd23f", 16, [pedal[0] - 16, pedal[1] + 4], [pedal[0] + 16, pedal[1] + 4]);
   const hip: [number, number] = [262, 108];
   const ankle: [number, number] = [footX - 8, footY - 12];
   const [dx, dy] = [ankle[0] - hip[0], ankle[1] - hip[1]];
@@ -72,18 +92,19 @@ function paint(ctx: OffscreenCanvasRenderingContext2D, clipFrame: number, footX:
   const out = Math.sqrt(Math.max(0, 105 * 105 - (far / 2) ** 2)) / far;
   const knee: [number, number] = [hip[0] + dx / 2 + dy * out, hip[1] + dy / 2 - dx * out];
   line("#3d6fd1", 18, hip, knee, ankle);
-  line("#ffffff", 9, [footX - 12, footY - 5], [footX + 16, footY - 5]);
+  line("#ffffff", 12, [footX - 12, footY - 3], [footX + 16, footY - 3]);
   line("#2fa36b", 24, hip, [330, 50]);
   line("#f0c7a0", 10, [330, 60], [415, 122]);
   ctx.fillStyle = "#f0c7a0";
   ctx.beginPath();
   ctx.arc(348, 26, 17, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
 }
 
 export default defineComponent<{ footX: number; footY: number }>({
   name: "Cyclist",
-  props: { footX: p.number({ default: 360 }), footY: p.number({ default: 230 }) },
+  props: { footX: p.number({ default: 360 }), footY: p.number({ default: 260 }) },
   draw(ctx, props, time) {
     paint(ctx, time.clipFrame, props.footX, props.footY);
   },
@@ -101,7 +122,7 @@ export function cycling(planted: boolean) {
   });
   return {
     schemaVersion: 3,
-    settings: { width: 640, height: 360, fps: 30, durationFrames: FRAMES, background: "#16202b" },
+    settings: { width: 640, height: 420, fps: 30, durationFrames: FRAMES, background: "#16202b" },
     assets: [],
     tracks: [
       {
@@ -169,7 +190,10 @@ function shown(answer: string): number[] {
 export function checkCycling(planted: boolean, result: EvalResult): string[] {
   const { projectDir, answer, calls = [] } = result;
   const faults: string[] = [];
-  const said = [...answer.matchAll(/first bad frame:?[\s*"`]*(\d+|none)/gi)].at(-1)?.[1];
+  // "**First bad frame:** frame 67" and "first bad frame is #67" too; a line that starts so wins
+  const line = /first bad frame\W*(?:(?:is|was|at|frame)\b\W*)*(\d+|none\b)/.source;
+  const last = (of: string) => [...answer.matchAll(new RegExp(of, "gim"))].at(-1)?.[1];
+  const said = last(`^\\W*${line}`) ?? last(line);
   if (said === undefined) faults.push("the answer has no line with the first bad frame");
   const none = said?.toLowerCase() === "none";
 
@@ -183,21 +207,20 @@ export function checkCycling(planted: boolean, result: EvalResult): string[] {
   if (!isDeepStrictEqual(rest(project), rest(before)))
     faults.push("something else than the foot was changed");
 
-  const edits = calls.flatMap((c, i) =>
-    c.tool === "edit" && !c.refused && c.input.dry_run !== true ? [i] : [],
-  );
-  if (!planted) {
-    if ((said !== undefined && !none) || edits.length > 0) faults.push(FALSE_ALARM);
-    return faults;
-  }
-  if (none) faults.push(MISSED);
-  else if (said !== undefined && Number(said) !== BAD[0])
-    faults.push(`it names frame ${said}, and the first bad one is ${BAD[0]}`);
-  const still = is.flatMap((foot, frame) => (off(foot, pedal(frame)) > TOUCHING ? [frame] : []));
-  if (still.length > 0) faults.push(`the foot is off the pedal at frames ${still.join(", ")}`);
-  if (edits.length !== 1) faults.push(`it made ${edits.length} edits, and one was asked for`);
+  const edits = calls.flatMap((c, i) => (isApplied(c) ? [i] : []));
   const looked = (from: number, to?: number) =>
     calls.slice(from, to).flatMap((c) => (c.tool === "look" ? shown(c.answer) : []));
+  if (!planted) {
+    if ((said !== undefined && !none) || edits.length > 0) faults.push(FALSE_ALARM);
+    if (none && looked(0).length === 0) faults.push("it says so without having looked at a frame");
+    return faults;
+  }
+  const still = was.flatMap((_, frame) => (off(is[frame], pedal(frame)) > TOUCHING ? [frame] : []));
+  if (none || (still.length > 0 && !BAD.includes(Number(said)))) faults.push(MISSED);
+  if (said !== undefined && !none && Number(said) !== BAD[0])
+    faults.push(`it names frame ${said}, and the first bad one is ${BAD[0]}`);
+  if (still.length > 0) faults.push(`the foot is off the pedal at frames ${still.join(", ")}`);
+  if (edits.length !== 1) faults.push(`it made ${edits.length} edits, and one was asked for`);
   const first = edits[0] ?? calls.length;
   const after = looked(first);
   if (!looked(0, first).some((frame) => BAD.includes(frame) && after.includes(frame)))

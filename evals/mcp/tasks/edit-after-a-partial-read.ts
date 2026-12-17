@@ -22,7 +22,10 @@ export default {
   heldOut: true,
   project: writeManyClips,
   request: 'Change the caption that says "Line 180" to "Last chance". Change nothing else.',
-  meanwhile: (dir) => writeProject(dir, withCaptions(THEIRS)),
+  meanwhile: {
+    after: "Line 180",
+    change: (dir) => writeProject(dir, withCaptions(THEIRS)),
+  },
   check({ projectDir }) {
     const project = readProject<Project>(projectDir);
     const faults: string[] = [];

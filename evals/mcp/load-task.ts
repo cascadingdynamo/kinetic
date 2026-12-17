@@ -18,8 +18,9 @@ export interface EvalTask {
   check(result: EvalResult): string[] | Promise<string[]>;
   /** The user's own Kinetic settings while it runs, by id. */
   settings?: Record<string, unknown>;
-  /** What the user changes in the project themselves, right after the agent first read it. */
-  meanwhile?(projectDir: string): void;
+  /** What the user changes in the project themselves, right after a `find` first showed the agent
+      the words `after`. */
+  meanwhile?: { after: string; change(projectDir: string): void };
   /** Never tune a tool or its texts against this one: the runner leaves it out unless asked for, and
       then says only whether it passed. */
   heldOut?: true;
@@ -33,6 +34,10 @@ export interface ToolCall {
   answer: string;
   refused: boolean;
 }
+
+/** Whether it is an edit that changed the project. */
+export const isApplied = (call: ToolCall): boolean =>
+  call.tool === "edit" && !call.refused && call.input.dry_run !== true;
 
 /** What is there once the agent is done. */
 export interface EvalResult {

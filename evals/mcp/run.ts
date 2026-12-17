@@ -19,8 +19,15 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { type EvalTask, evalTaskNames, loadEvalTask, REPO } from "./load-task.js";
-import { type Init, readTranscript, type Score, scoreOf, type Transcript } from "./score.js";
+import { type EvalTask, evalTaskNames, loadEvalTask, REPO, type ToolCall } from "./load-task.js";
+import {
+  costOf,
+  type Init,
+  readTranscript,
+  type Score,
+  scoreOf,
+  type Transcript,
+} from "./score.js";
 
 const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
@@ -28,8 +35,11 @@ const EFFORT = "medium";
     prices and the size of the tools' texts, never measured. */
 const GUESS_USD = 0.35;
 const STAND_IN_USD = 0.01;
-/** A run that hangs is ended after this long. */
-const MAX_RUN_MS = 20 * 60_000;
+/** What one task may cost, in US dollars: one that goes astray doesn't spend the whole limit. */
+export const MAX_TASK_USD = 1;
+/** In milliseconds: a run is ended when it hasn't said within `start` what it has, and after `run`
+    at the latest. Asked to end, the app gets `end` to say what it cost. */
+const WAITS = { start: 90_000, run: 20 * 60_000, end: 5_000 };
 const RESULTS = join(import.meta.dirname, "results");
 const USAGE = "npm run eval:mcp -- --limit <US dollars> [--held-out] [task...], or -- --dry";
 
@@ -88,11 +98,21 @@ function measuredUsd(): number | undefined {
 }
 
 /** Without what names this computer's user: a fault can quote a path. */
-const impersonal = (text: string, projectDir: string) =>
+export const impersonal = (text: string, projectDir = "<project>") =>
   text
     .replaceAll(projectDir, "<project>")
+    .replaceAll(realpathSync(tmpdir()), "<temp>")
     .replaceAll(homedir(), "~")
     .replaceAll(userInfo().username, "<user>");
+
+/** One run of a task. */
+export interface Run {
+  transcript: Transcript;
+  /** In a folder of this run's own. */
+  projectDir: string;
+  /** Why it was ended before its time: then it says nothing about the task. */
+  ended?: string;
+}
 
 export interface RunOptions {
   names: readonly string[];
@@ -104,11 +124,7 @@ export interface RunOptions {
   /** The folder the results are saved in. */
   results: string;
   say(line: string): void;
-  run(
-    name: string,
-    task: EvalTask,
-    budget: number,
-  ): Promise<{ transcript: Transcript; projectDir: string }>;
+  run(name: string, task: EvalTask, budget: number): Promise<Run>;
 }
 
 /** Runs the tasks one by one and saves after each, so that a run cut short keeps what it paid for. */
@@ -132,8 +148,25 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
       break;
     }
     const task = await loadEvalTask(name);
-    const { transcript, projectDir } = await run(name, task, left);
+    let ran: Run;
+    try {
+      ran = await run(name, task, Math.min(left, MAX_TASK_USD));
+    } catch (e) {
+      const why = impersonal(e instanceof Error ? e.message : String(e));
+      saved.stopped = `${name} broke off, and what it cost isn't known: ${why}`;
+      break;
+    }
+    const { transcript, projectDir, ended } = ran;
+    if (ended) {
+      const cost = costOf(transcript);
+      saved.cost_usd = round(saved.cost_usd + (cost ?? 0));
+      const known = cost === null ? "isn't known" : `is $${cost}`;
+      saved.stopped = `${name} was ended, and what it cost ${known}: ${ended}`;
+      break;
+    }
     const { faults, ...score } = await scoreOf(name, task, transcript, projectDir);
+    // beside the project it left, also for a held-out task: to see whether the scorer is wrong
+    writeFileSync(join(projectDir, "..", "faults.json"), JSON.stringify(faults, null, 2));
     const told = task.heldOut ? undefined : faults.map((f) => impersonal(f, projectDir));
     saved.model ??= transcript.init?.model;
     saved.scores.push({ ...score, ...(told ? { faults: told } : {}) });
@@ -158,15 +191,22 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
 /** Built-in tools Claude Code keeps when it is told to have none. */
 const KEPT = ["EndConversation", "WaitForMcpServers"];
 
+/** Whether Kinetic's server, and so its tools, isn't there yet: the app waits for it. */
+const isWaiting = ({ mcp_servers = [] }: Init) =>
+  mcp_servers.length === 1 &&
+  mcp_servers[0]?.name === "kinetic" &&
+  mcp_servers[0].status === "pending";
+
 /** Why a session isn't one with Kinetic's server alone, from what it says at its start. */
-export function isolationFaults({ tools = [], mcp_servers = [], plugins = [] }: Init): string[] {
+export function isolationFaults(init: Init): string[] {
+  const { tools = [], mcp_servers = [], plugins = [] } = init;
   const own = tools.filter((t) => t.startsWith("mcp__kinetic__"));
   const other = tools.filter((t) => !own.includes(t) && !KEPT.includes(t));
   const servers = mcp_servers.map((s) => `${s.name} (${s.status})`);
   return [
-    ...(own.length === 0 ? ["it has none of Kinetic's tools"] : []),
+    ...(own.length === 0 && !isWaiting(init) ? ["it has none of Kinetic's tools"] : []),
     ...(other.length > 0 ? [`it has other tools: ${other.join(", ")}`] : []),
-    ...(servers.join() === "kinetic (connected)"
+    ...(servers.join() === "kinetic (connected)" || isWaiting(init)
       ? []
       : [`its servers are: ${servers.join(", ") || "none"}`]),
     ...(plugins.length > 0 ? [`it has plugins: ${plugins.map((p) => p.name).join(", ")}`] : []),
@@ -211,6 +251,8 @@ const appEnv = () => ({
   CLAUDE_CODE_MCP_ALLOWLIST_ENV: "1",
   DISABLE_AUTOUPDATER: "1",
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+  // how long it waits for Kinetic's server before it first asks the model
+  MCP_TIMEOUT: "60000",
   // the tools are there from the first turn, so that a run measures them and not a search for them
   ENABLE_TOOL_SEARCH: "false",
 });
@@ -223,7 +265,8 @@ export async function runTask(
   name: string,
   task: EvalTask,
   budget: number,
-): Promise<{ transcript: Transcript; projectDir: string }> {
+  waits = WAITS,
+): Promise<Run> {
   // the agent is told where it is: a folder named after the task would give a control away
   const place = mkdtempSync(join(base, "run-"));
   const at = (folder: string) => join(place, folder);
@@ -257,79 +300,137 @@ export async function runTask(
     [...app.args, "--mcp-config", at("mcp.json"), "--max-budget-usd", String(budget)],
     {
       cwd: at("empty"),
-      env: { ...appEnv(), KINETIC_EVAL_TASK: name },
+      env: { ...appEnv(), ...(app === STAND_IN ? { KINETIC_EVAL_TASK: name } : {}) },
       stdio: ["pipe", "pipe", "inherit"],
-      timeout: MAX_RUN_MS,
+      // in a group of its own, so that all it started can be ended with it
+      detached: true,
     },
   );
-  const ended = new Promise<void>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", () => resolve());
-  });
-  child.stdin.on("error", () => {});
-  child.stdin.end(task.request);
+  const kill = () => {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // nothing of it is left
+    }
+  };
+  let ended: string | undefined;
+  const endNow = (why: string) => {
+    ended ??= why;
+    kill();
+  };
+  // on SIGINT, and not on SIGTERM, it still says what it cost
+  const end = (why: string) => {
+    if (ended) return kill();
+    ended = why;
+    child.kill("SIGINT");
+    timers.push(setTimeout(kill, waits.end));
+  };
+  const onSignal = (signal: NodeJS.Signals) => end(`the runner got ${signal}`);
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, onSignal);
+  process.on("exit", kill);
 
   const lines: string[] = [];
-  let faults: string[] | undefined;
+  let init: Init | undefined;
+  const UNSAID = "it didn't say at its start what it has";
+  const timers = [
+    setTimeout(() => {
+      if (!init) endNow(UNSAID);
+    }, waits.start),
+    setTimeout(() => end(`it took more than ${waits.run / 60_000} minutes`), waits.run),
+  ];
   let { meanwhile } = task;
-  const reading = (async () => {
-    for await (const line of createInterface({ input: child.stdout })) {
-      lines.push(line);
-      const { init, calls } = readTranscript(lines);
-      if (init && !faults) {
-        faults = isolationFaults(init);
-        // before its first request to the model, or soon after
-        if (faults.length > 0) child.kill();
+  try {
+    const closed = new Promise<void>((resolve, reject) => {
+      child.on("error", reject);
+      // what it left running would keep its output open
+      child.on("exit", kill);
+      child.on("close", () => resolve());
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(task.request);
+    const reading = (async () => {
+      for await (const line of createInterface({ input: child.stdout })) {
+        lines.push(line);
+        const so = readTranscript(lines);
+        init = so.init;
+        const faults = init ? isolationFaults(init) : [];
+        if (faults.length > 0) endNow(`it wasn't isolated: ${faults.join("; ")}`);
+        if (!init && so.began) endNow(UNSAID);
+        const { after, change } = meanwhile ?? {};
+        const shows = (c: ToolCall) =>
+          c.tool === "find" && !c.refused && after !== undefined && c.answer.includes(after);
+        if (change && so.calls.some(shows)) {
+          change(projectDir);
+          meanwhile = undefined;
+        }
       }
-      if (meanwhile && calls.some((c) => c.tool === "find" && c.answer && !c.refused)) {
-        meanwhile(projectDir);
-        meanwhile = undefined;
-      }
-    }
-  })();
-  await Promise.all([ended, reading]);
-  // none of a held-out task, so that nobody reads why it failed and tunes against it
-  if (!task.heldOut)
+    })();
+    await Promise.all([closed, reading]);
+  } finally {
+    for (const timer of timers) clearTimeout(timer);
+    kill();
+    for (const signal of signals) process.off(signal, onSignal);
+    process.off("exit", kill);
     writeFileSync(join(base, `${basename(place)} ${name}.jsonl`), lines.join("\n"));
-  if (faults && faults.length > 0)
-    throw new Error(`The session wasn't isolated, so it was ended: ${faults.join("; ")}`);
-  return { transcript: readTranscript(lines), projectDir };
+  }
+  const transcript = readTranscript(lines);
+  if (!transcript.init) ended ??= UNSAID;
+  else if (isWaiting(transcript.init) && transcript.calls.every((c) => KEPT.includes(c.tool)))
+    ended ??= "Kinetic's server never got ready";
+  return { transcript, projectDir, ...(ended ? { ended } : {}) };
+}
+
+/** What the options come to: the app, the limit, and what a task is expected to cost. */
+export function planOf(argv: string[]) {
+  const { limit, dry, names } = optionsOf(argv);
+  const measured = dry ? undefined : measuredUsd();
+  return {
+    names,
+    app: dry ? STAND_IN : CLAUDE,
+    limit: limit ?? (dry ? 1 : undefined),
+    each: dry ? STAND_IN_USD : (measured ?? GUESS_USD),
+    basis: dry ? "made up by the stand-in" : measured ? "as in the saved results" : "a guess",
+    /** Whether the results are kept with the repository. */
+    saved: !dry,
+  };
 }
 
 async function main() {
-  const { limit: given, dry, names } = optionsOf(process.argv.slice(2));
-  const measured = dry ? STAND_IN_USD : measuredUsd();
-  const each = measured ?? GUESS_USD;
+  const { names, app, limit, each, basis, saved } = planOf(process.argv.slice(2));
   console.log(
-    `${names.length} tasks, about $${round(each * names.length)} in all: $${round(each)} each, ${
-      dry ? "made up by the stand-in" : measured ? "as in the saved results" : "a guess"
-    }.`,
+    `${names.length} tasks, about $${round(each * names.length)} in all: $${round(each)} each, ${basis}. None gets more than $${MAX_TASK_USD}.`,
   );
-  const limit = given ?? (dry ? 1 : undefined);
   if (limit === undefined) {
     console.error(`Nothing was started: give a limit.\n${USAGE}`);
     process.exitCode = 2;
     return;
   }
   console.log(`It stops at $${limit}; the last answer before that can go a little past it.`);
-  const app = dry ? STAND_IN : CLAUDE;
   const git = ["describe", "--tags", "--always", "--dirty"];
-  const version = execFileSync(app.command, [...(dry ? app.args : []), "--version"]).toString();
+  const version = execFileSync(app.command, [
+    ...(app === STAND_IN ? app.args : []),
+    "--version",
+  ]).toString();
   const base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-")));
-  await runEvals({
+  const { stopped } = await runEvals({
     names,
     limit,
     each,
     about: {
       kinetic: execFileSync("git", git, { cwd: REPO }).toString().trim(),
       effort: EFFORT,
-      app: { name: dry ? "stand-in" : "Claude Code", version: version.trim().split(" ")[0] ?? "" },
+      app: {
+        name: app === STAND_IN ? "stand-in" : "Claude Code",
+        version: version.trim().split(" ")[0] ?? "",
+      },
     },
-    results: dry ? join(base, "results") : RESULTS,
+    results: saved ? RESULTS : join(base, "results"),
     say: console.log,
     run: (name, task, budget) => runTask(app, base, name, task, budget),
   });
   console.log(`What each run wrote and left is in ${base}. It can name you: don't share it.`);
+  if (stopped) process.exitCode = 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
