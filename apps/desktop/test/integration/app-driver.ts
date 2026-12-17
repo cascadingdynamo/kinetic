@@ -28,6 +28,7 @@ import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { type MacMenuOp, macMenu } from "./mac-menu-probe.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
@@ -50,6 +51,7 @@ type Cmd =
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
+  | { id: number; cmd: "macMenu"; op: MacMenuOp }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
@@ -927,6 +929,8 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "macMenu":
+        return macMenu(app.window, c.op);
       case "holdWrites":
         if (c.on && !writesHeld) {
           let release: () => void = () => {};

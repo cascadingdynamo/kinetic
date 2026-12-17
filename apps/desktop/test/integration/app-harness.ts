@@ -16,6 +16,7 @@ import { slowWritesMs } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
+import type { MacMenuOp } from "./mac-menu-probe.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 import { assertTestLive } from "./test-gate.js";
@@ -490,6 +491,8 @@ export interface AppHarness {
   zoom(): Promise<number>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
+  /** The probe menu of app-mac-menu.test.ts (mac-menu-probe.ts). */
+  macMenu(op: MacMenuOp): Promise<unknown>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
@@ -772,6 +775,7 @@ export async function launchApp(o: {
     },
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
+    macMenu: (op) => order.readOther(() => driver.call({ cmd: "macMenu", op })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
