@@ -4,10 +4,12 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type AgentSettingsOptions,
+  checkSetting,
   getSetting,
   listSettings,
   type Refused,
@@ -18,6 +20,9 @@ import { readAgentNotes } from "../../src/main/agent-write.js";
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { runSettings, valueFromText } from "../../src/main/cli-settings.js";
 import { KeyedFile } from "../../src/main/keyed-file.js";
+import { Approvals } from "../../src/main/mcp/approval.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
+import { AGENT_ACCESS_SETTINGS } from "../../src/shared/agent-access.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { agentAccessOf, defineSetting } from "../../src/shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../../src/shared/settings/types.js";
@@ -139,7 +144,7 @@ describe("each scope", () => {
   });
 
   it("says when a change waits for a restart", async () => {
-    expect(await setSetting("kinetic.output.runsKept", 5, o)).toMatchObject({
+    expect(await setSetting("kinetic.output.runSizeMb", 5, o)).toMatchObject({
       restart: true,
       note: expect.stringContaining("restart"),
     });
@@ -205,6 +210,373 @@ describe("each access level", () => {
   });
 });
 
+describe("one approval (an Allow Once over MCP)", () => {
+  const approvals = new Approvals();
+  const ASK = made("acme.video.look", "project", "ask");
+  const prefs = () => json(join(o.projectDir, "project.json")).prefs;
+  const editing = (level: string) => store(keyed({ [AGENT_ACCESS_SETTINGS.editing.id]: level }));
+  beforeEach(() => {
+    o.settings = [...CORE_SETTINGS, PROJECT, ASK];
+  });
+  type Change = Parameters<typeof checkSetting>[1];
+  /** The yes to what `checkSetting` says a change would ask about. */
+  const yesTo = async (id: string, change: Change) => {
+    const check = await checkSetting(id, change, o);
+    if (!check.ok || !check.asks) throw new Error(`asks nothing: ${JSON.stringify(check)}`);
+    const { state } = approvals.ask("?", "call", check.asks.exact);
+    const approval = approvals.read(state, "call");
+    if (!approval) throw new Error("no approval");
+    return approval;
+  };
+
+  it("writes a setting whose level is ask, once", async () => {
+    const approval = await yesTo(KEPT, { value: 5 });
+    expect(await setSetting(KEPT, 5, { ...o, approval })).toMatchObject({
+      ok: true,
+      written: true,
+    });
+    expect(refusal(await setSetting(KEPT, 5, { ...o, approval })).code).toBe("setting.askFirst");
+    expect(await getSetting(KEPT, o)).toMatchObject({ setting: { value: 5 } });
+    const back = await yesTo(KEPT, null);
+    expect(await resetSetting(KEPT, { ...o, approval: back })).toMatchObject({ written: true });
+  });
+
+  it("covers the setting's own level and Agent Edits together", async () => {
+    editing("ask");
+    for (const { id } of [ASK, PROJECT]) {
+      const approval = await yesTo(id, { value: 5 });
+      expect(await setSetting(id, 5, { ...o, approval })).toMatchObject({ written: true });
+      expect(prefs()[id]).toBe(5);
+    }
+  });
+
+  it("covers no other setting, value, project or reset, and isn't used up by them", async () => {
+    const approval = await yesTo(KEPT, { value: 5 });
+    const elsewhere = join(root, "other");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "project.json"), TEXT);
+    for (const r of [
+      await setSetting(KEPT, 6, { ...o, approval }),
+      await setSetting(KEPT, 5, { ...o, approval, projectDir: elsewhere }),
+      await setSetting("kinetic.output.reportIncludeOutput", true, { ...o, approval }),
+      await resetSetting(KEPT, { ...o, approval }),
+    ])
+      expect(refusal(r).code).toBe("setting.askFirst");
+    expect(await setSetting(KEPT, 5, { ...o, approval })).toMatchObject({ written: true });
+  });
+
+  it("covers one setting of two alike, the value it was asked about, and the words asked", async () => {
+    const [one, two] = ["Output", "System"].map((x) => `kinetic.output.reportInclude${x}`) as [
+      string,
+      string,
+    ];
+    const refused = async (id: string, value: unknown, more: object) =>
+      expect(refusal(await setSetting(id, value, { ...o, ...more })).code).toBe("setting.askFirst");
+    const approval = await yesTo(one, { value: true });
+    await refused(two, true, { approval });
+    await refused(one, true, { approval, says: "something else" });
+    expect(await setSetting(one, true, { ...o, approval })).toMatchObject({ written: true });
+    const late = await yesTo(one, { value: false });
+    store(keyed({}));
+    await refused(one, false, { approval: late });
+  });
+
+  it.each([
+    ["blocked", "agentAccess.blocked"],
+    ["nonsense", "agentAccess.unreadable"],
+  ])("never turns %s into yes, also when the row changed since", async (level, code) => {
+    editing("ask");
+    for (const { id } of [ASK, PROJECT]) {
+      const approval = await yesTo(id, { value: 5 });
+      editing(level);
+      expect(refusal(await setSetting(id, 5, { ...o, approval })).code).toBe(code);
+      expect(refusal(await checkSetting(id, { value: 5 }, o)).code).toBe(code);
+      editing("ask");
+    }
+    expect(readFileSync(join(o.projectDir, "project.json"), "utf8")).toBe(TEXT);
+  });
+
+  it("never opens what is closed to agents: each Agents row, however it is written", async () => {
+    editing("ask");
+    const { state } = approvals.ask("?", "call", {});
+    const approval = approvals.read(state, "call") ?? undefined;
+    const given = { ...o, ...(approval ? { approval } : {}) };
+    for (const { id } of Object.values(AGENT_ACCESS_SETTINGS)) {
+      for (const r of [
+        await setSetting(id, "allowed", given),
+        await resetSetting(id, given),
+        await checkSetting(id, { value: "allowed" }, o),
+        await checkSetting(id, null, o),
+      ])
+        expect(refusal(r).code).toBe("setting.blocked");
+      for (const other of [
+        id.toUpperCase(),
+        ` ${id}`,
+        `${id} `,
+        `${id}.`,
+        id.replace(".", "\u2024"),
+      ])
+        for (const r of [
+          await setSetting(other, "allowed", given),
+          await resetSetting(other, given),
+          await checkSetting(other, null, o),
+        ])
+          expect(refusal(r).code).toBe("setting.unknown");
+    }
+    expect(json(appFile()).values).toEqual({ [AGENT_ACCESS_SETTINGS.editing.id]: "ask" });
+  });
+
+  it("the Agents rows in a project's files count for nothing", async () => {
+    editing("blocked");
+    const rows = { [AGENT_ACCESS_SETTINGS.editing.id]: "allowed" };
+    mkdirSync(join(o.projectDir, ".kinetic"));
+    writeFileSync(join(o.projectDir, ".kinetic", "prefs.json"), keyed(rows));
+    writeFileSync(
+      join(o.projectDir, "project.json"),
+      JSON.stringify({ ...exampleProject(), prefs: rows }),
+    );
+    expect(refusal(await setSetting(PROJECT.id, 5, o)).code).toBe("agentAccess.blocked");
+  });
+
+  it("covers no value stored while the write waits for the lock: it asks again", async () => {
+    const report = "kinetic.output.reportIncludeOutput";
+    const localFolder = join(o.projectDir, ".kinetic");
+    mkdirSync(localFolder);
+    mkdirSync(o.userDataDir);
+    const doc = { ...exampleProject(), prefs: { [ASK.id]: 8 } };
+    for (const [id, value, folder, file, text] of [
+      [report, true, o.userDataDir, appFile(), keyed({ [report]: false })],
+      [KEPT, 5, o.projectDir, join(localFolder, "prefs.json"), keyed({ [KEPT]: 20 })],
+      [ASK.id, 5, o.projectDir, join(o.projectDir, "project.json"), JSON.stringify(doc)],
+    ] as const) {
+      const approval = await yesTo(id, { value });
+      const used = Promise.withResolvers<void>();
+      const use = approval.use.bind(approval);
+      approval.use = (exact) => {
+        used.resolve();
+        return use(exact);
+      };
+      const { written } = await withWriteLock(folder, async () => {
+        const written = setSetting(id, value, { ...o, approval });
+        await used.promise;
+        writeFileSync(file, text);
+        return { written };
+      });
+      expect(refusal(await written).code, id).toBe("setting.askFirst");
+      expect(readFileSync(file, "utf8"), id).toBe(text);
+    }
+  });
+
+  it("a row set to Blocked while the write waits writes nothing", async () => {
+    editing("ask");
+    const approval = await yesTo(PROJECT.id, { value: 5 });
+    let reached = () => {};
+    const waits = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    // the snapshot is taken right before the wait for the lock
+    const mkdir: FileIo["mkdir"] = async (path, recursive) => {
+      await REAL_IO.mkdir(path, recursive);
+      reached();
+    };
+    const { written } = await withWriteLock(o.projectDir, async () => {
+      const written = setSetting(PROJECT.id, 5, { ...o, approval, io: { mkdir } });
+      await waits;
+      editing("blocked");
+      return { written };
+    });
+    expect(refusal(await written).code).toBe("agentAccess.blocked");
+    expect(readFileSync(join(o.projectDir, "project.json"), "utf8")).toBe(TEXT);
+  });
+
+  it("a no of the caller's own, also one that comes while the write waits, writes nothing", async () => {
+    const no = { code: "test.no", message: "No.", fix: "None." };
+    for (const id of [RANGE, PROJECT.id])
+      for (const answers of [[no], ...(id === RANGE ? [] : [[null, no]])]) {
+        const left = [...answers];
+        const allowed = async () => left.shift() ?? null;
+        const r = await setSetting(id, id === RANGE ? { in: 1, out: 5 } : 5, { ...o, allowed });
+        expect(r).toEqual({ ok: false, refusal: expect.objectContaining(no) });
+        expect(left).toEqual([]);
+      }
+    expect(existsSync(join(o.projectDir, ".kinetic", "prefs.json"))).toBe(false);
+    expect(readFileSync(join(o.projectDir, "project.json"), "utf8")).toBe(TEXT);
+  });
+
+  it("a call that was stopped writes nothing", async () => {
+    const signal = AbortSignal.abort();
+    for (const id of [UI_SCALE, RANGE, PROJECT.id]) {
+      const value = id === UI_SCALE ? 1.5 : id === RANGE ? null : 5;
+      await expect(setSetting(id, value, { ...o, signal })).rejects.toThrow("aborted");
+    }
+    expect(existsSync(appFile())).toBe(false);
+    expect(existsSync(join(o.projectDir, ".kinetic", "prefs.json"))).toBe(false);
+    expect(readFileSync(join(o.projectDir, "project.json"), "utf8")).toBe(TEXT);
+  });
+
+  it("nothing is asked about what would be refused anyway", async () => {
+    const code = async (id: string, change: Change) =>
+      refusal(await checkSetting(id, change, o)).code;
+    expect(await code(KEPT, { value: 0 })).toBe("setting.badValue");
+    expect(await code("kinetic.no.such", { value: 0 })).toBe("setting.unknown");
+    expect(await code(EDITOR, { value: "vim" })).toBe("setting.blocked");
+    const report = "kinetic.output.reportIncludeOutput";
+    store("{}", "settings.json.pending");
+    expect(await code(report, { value: true })).toBe("setting.busy");
+    store("{ nope");
+    expect(await code(report, { value: true })).toBe("setting.fileUnusable");
+    rmSync(appFile("settings.json.pending"));
+    store(keyed({}));
+    writeFileSync(join(o.projectDir, "project.json"), "{ nope");
+    expect(await code(ASK.id, { value: 5 })).toBe("setting.projectUnusable");
+    const free = await checkSetting(UI_SCALE, { value: 1.5 }, { ...o, userDataDir: root });
+    expect(free).toMatchObject({ ok: true, was: { value: 1, stored: false } });
+    expect(free).not.toHaveProperty("asks");
+  });
+
+  it("an edit of project.json that its write would refuse is refused before it is asked", async () => {
+    const doc = { ...exampleProject(), prefs: "none" };
+    writeFileSync(join(o.projectDir, "project.json"), JSON.stringify(doc));
+    const write = refusal(await setSetting(PROJECT.id, 5, o)).code;
+    expect(refusal(await checkSetting(ASK.id, { value: 5 }, o)).code).toBe(write);
+  });
+
+  it("only the server's own files have to do with approvals; the command line can't pass one", () => {
+    const src = fileURLToPath(new URL("../../src/", import.meta.url));
+    const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .map((f) => f.replaceAll("\\", "/"))
+      .filter((f) => /\.tsx?$/.test(f) && !f.startsWith("main/mcp/"));
+    expect(files).toContain("main/cli-settings.ts");
+    const told = files.filter((f) => /\bapprovals?\b/i.test(readFileSync(join(src, f), "utf8")));
+    expect(told).toEqual(["main/agent-settings.ts"]);
+    // it only takes one
+    const text = readFileSync(join(src, "main/agent-settings.ts"), "utf8");
+    expect(text.match(/^import .*approval.*$/gm)).toEqual([
+      'import type { Approval } from "./mcp/approval.js";',
+    ]);
+  });
+});
+
+describe("the value a write replaced", () => {
+  it("is what was stored, or the default, marked as not stored", async () => {
+    for (const [id, one, two] of [
+      [UI_SCALE, 1.2, 1.5],
+      [RANGE, { in: 1, out: 5 }, { in: 2, out: 6 }],
+      [PROJECT.id, 4, 5],
+    ] as const) {
+      const fallback = o.settings.find((d) => d.id === id)?.default;
+      const none = { before: { value: fallback, stored: false } };
+      expect(await setSetting(id, one, o), id).toMatchObject(none);
+      expect(await setSetting(id, two, o), id).toMatchObject({
+        before: { value: one, stored: true },
+      });
+      expect(await resetSetting(id, o), id).toMatchObject({ before: { value: two, stored: true } });
+      expect(await resetSetting(id, o), id).toMatchObject({ written: false, ...none });
+    }
+  });
+
+  it("is another process's, written while this one waited", async () => {
+    store(keyed({ [UI_SCALE]: 1.1 }));
+    await setSetting(RANGE, { in: 1, out: 5 }, o);
+    await setSetting(PROJECT.id, 4, o);
+    const file = join(o.projectDir, "project.json");
+    /** Runs the write once it has read its file, with `other` written by then. */
+    const after = async (
+      path: string,
+      other: () => void,
+      run: (io: Partial<FileIo>) => unknown,
+    ) => {
+      let read = false;
+      const readFile: FileIo["readFile"] = async (p) => {
+        const bytes = await REAL_IO.readFile(p);
+        if (!read && p === path) {
+          read = true;
+          other();
+        }
+        return bytes;
+      };
+      return run({ readFile });
+    };
+    const user = await after(
+      appFile(),
+      () => store(keyed({ [UI_SCALE]: 1.3 })),
+      (io) => setSetting(UI_SCALE, 1.5, { ...o, io }),
+    );
+    expect(user).toMatchObject({ written: true, before: { value: 1.3, stored: true } });
+    const local = join(o.projectDir, ".kinetic", "prefs.json");
+    const range = await after(
+      local,
+      () => writeFileSync(local, keyed({ [RANGE]: { in: 3, out: 7 } })),
+      (io) => setSetting(RANGE, null, { ...o, io }),
+    );
+    expect(range).toMatchObject({ before: { value: { in: 3, out: 7 }, stored: true } });
+    const doc = json(file);
+    doc.prefs[PROJECT.id] = 9;
+    const pref = await after(
+      file,
+      () => writeFileSync(file, JSON.stringify(doc)),
+      (io) => resetSetting(PROJECT.id, { ...o, io }),
+    );
+    expect(pref).toMatchObject({ before: { value: 9, stored: true } });
+  });
+
+  describe("when nothing was stored and the app stores one while a reset starts", () => {
+    const local = () => join(o.projectDir, ".kinetic", "prefs.json");
+    /** Stores `values` as the app does, right after the first look found no file. */
+    const meanwhile = (values: Record<string, unknown>): Partial<FileIo> => {
+      let looked = false;
+      return {
+        async readFile(path) {
+          try {
+            return await REAL_IO.readFile(path);
+          } finally {
+            if (path === local() && !looked) {
+              looked = true;
+              mkdirSync(join(o.projectDir, ".kinetic"), { recursive: true });
+              writeFileSync(path, keyed(values));
+            }
+          }
+        },
+      };
+    };
+
+    it("the reset removes it and says so (#504)", async () => {
+      const range = { in: 3, out: 7 };
+      const io = meanwhile({ [RANGE]: range, "acme.a.b": 1 });
+      expect(await resetSetting(RANGE, { ...o, io })).toMatchObject({
+        written: true,
+        before: { value: range, stored: true },
+      });
+      expect(json(local()).values).toEqual({ "acme.a.b": 1 });
+    });
+
+    it("a yes given while nothing was stored doesn't cover it", async () => {
+      const approvals = new Approvals();
+      const check = await checkSetting(KEPT, null, o);
+      if (!check.ok || !check.asks) throw new Error("asks nothing");
+      const approval = approvals.read(approvals.ask("?", "call", check.asks.exact).state, "call");
+      if (!approval) throw new Error("no approval");
+      const io = meanwhile({ [KEPT]: 20 });
+      expect(refusal(await resetSetting(KEPT, { ...o, io, approval })).code).toBe(
+        "setting.askFirst",
+      );
+      expect(json(local()).values).toEqual({ [KEPT]: 20 });
+    });
+
+    it("a reset with nothing to remove leaves the file as it is", async () => {
+      expect(await resetSetting(RANGE, o)).toMatchObject({ written: false });
+      expect(existsSync(local())).toBe(false);
+      const text = keyed({ "acme.a.b": 1 });
+      mkdirSync(join(o.projectDir, ".kinetic"), { recursive: true });
+      writeFileSync(local(), text);
+      const r = await resetSetting(RANGE, o);
+      expect(r).toMatchObject({ written: false });
+      expect(r).not.toHaveProperty("note");
+      expect(readFileSync(local(), "utf8")).toBe(text);
+    });
+  });
+});
+
 describe("list", () => {
   it("has every setting; project ones have a value only with a project", async () => {
     const { projectDir: _, ...without } = o;
@@ -233,6 +605,28 @@ describe("list", () => {
 });
 
 describe("refusals", () => {
+  it("a stored value that can't be used is neither replaced nor reset", async () => {
+    const local = join(o.projectDir, ".kinetic", "prefs.json");
+    mkdirSync(join(o.projectDir, ".kinetic"));
+    mkdirSync(o.userDataDir);
+    const doc = { ...exampleProject(), prefs: { [PROJECT.id]: "lots" } };
+    o.settings = [...CORE_SETTINGS, PROJECT];
+    for (const [id, value, file, text] of [
+      [UI_SCALE, 1.5, appFile(), keyed({ [UI_SCALE]: 99 })],
+      [RANGE, { in: 1, out: 5 }, local, keyed({ [RANGE]: { in: 9, out: 3 } })],
+      [PROJECT.id, 5, join(o.projectDir, "project.json"), JSON.stringify(doc)],
+    ] as const) {
+      writeFileSync(file, text);
+      for (const r of [
+        await checkSetting(id, { value }, o),
+        await setSetting(id, value, o),
+        await resetSetting(id, o),
+      ])
+        expect(refusal(r).code, id).toBe("setting.storedUnusable");
+      expect(readFileSync(file, "utf8"), id).toBe(text);
+    }
+  });
+
   it("an unknown id gives the near ones", async () => {
     for (const id of ["kinetic.appearance.uiscal", "uiScale", "x".repeat(5000)]) {
       const r = refusal(await setSetting(id, 1, o));
@@ -346,7 +740,7 @@ describe("files the app has yet to look after are never written", () => {
     const prefs = join(o.projectDir, ".kinetic", "prefs.json");
     mkdirSync(join(o.projectDir, ".kinetic"));
     writeFileSync(prefs, "{ nope");
-    expect(refusal(await setSetting(RANGE, null, o)).code).toBe("setting.fileUnusable");
+    expect(refusal(await setSetting(RANGE, null, o)).code).toBe("setting.prefsUnusable");
     expect(readFileSync(prefs, "utf8")).toBe("{ nope");
   });
 });
@@ -370,13 +764,13 @@ describe("beside the open app and other agents", () => {
       app.set("app.a.one", 1),
       setSetting("kinetic.appearance.paletteRows", 9, o),
       app.set("app.a.two", 2),
-      setSetting("kinetic.output.runsKept", 5, o),
+      setSetting("kinetic.output.runSizeMb", 5, o),
     ]);
     await app.set("app.a.three", 3);
     expect(json(appFile()).values).toEqual({
       [UI_SCALE]: 1.2,
       "kinetic.appearance.paletteRows": 9,
-      "kinetic.output.runsKept": 5,
+      "kinetic.output.runSizeMb": 5,
       "app.a.one": 1,
       "app.a.two": 2,
       "app.a.three": 3,
@@ -403,6 +797,8 @@ describe("the command's text and JSON (cli-settings.ts)", () => {
       json: { setting: { value: 1.25 }, written: true, restart: false },
     });
     expect(set.text).toContain(`${UI_SCALE} = 1.25`);
+    expect(set).toMatchObject({ json: { before: { value: 1, stored: false } } });
+    expect(set.text).toContain("Before: 1 (default)");
     const get = await runSettings({ action: "get", id: UI_SCALE }, o);
     expect(get).toMatchObject({ json: { setting: { value: 1.25, stored: true } } });
     const pref = await runSettings({ action: "set", id: PROJECT.id, value: "4" }, o);

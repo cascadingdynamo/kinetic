@@ -11,8 +11,9 @@ import {
   AGENT_ACCESS_CATEGORIES,
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
-import { type Approvals, type Question, quote, type Reply, refusedAnswer } from "./approval.js";
+import { type Approvals, type Question, type Reply, refusedAnswer } from "./approval.js";
 import { MAX_REFUSAL } from "./budgets.js";
+import { quote } from "./quote.js";
 import {
   type Action,
   type Asked,
@@ -74,14 +75,18 @@ const FIXES: Readonly<Record<string, string>> = {
     "Try again in a moment. If it stays so, ask the user to open Kinetic and set it again in Settings > Agents.",
   "setting.unknown": "Use one of the ids listed, or call list_settings to see every one.",
   "setting.blocked":
-    "Leave it alone: the user blocked it, so Kinetic's tools neither read nor change it.",
+    "Leave it alone: Kinetic's tools neither read nor change it. The user does, in Kinetic.",
   "setting.askFirst": ASK_IN_SETTINGS,
   "setting.badValue": "Give a value that fits what is accepted.",
   "setting.needsProject": "Ask the user which project: this setting is kept per project.",
   "setting.notAProject": "Ask the user: this server's project folder must hold project.json.",
+  "setting.storedUnusable": "Tell the user: they change or reset it in Kinetic.",
   "setting.busy": "Nothing was written. Try again in a minute.",
   "setting.fileNotReady": "Ask the user to start Kinetic once. Then try again.",
   "setting.fileUnusable": REPAIR,
+  "setting.prefsUnusable":
+    "Ask the user to correct .kinetic/prefs.json in the project, or to move it aside to start from the defaults. Then try again.",
+  "setting.projectUnusable": SEE_PROBLEMS,
   "setting.writeFailed": "Tell the user what the system reported. Then try again.",
   "project.write.noProject": "Ask the user: this server's project folder must hold project.json.",
   "project.write.unreadable": SEE_PROBLEMS,
@@ -265,7 +270,7 @@ const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
     that none covers its input. Throws for anything else, so it is never taken for "no gate
     needed": another tool's function, or one that gives undefined, a promise or "reads". */
-function categoryOf(tool: Tool, input: never): keyof Powers | null {
+function categoryOf(tool: Tool, input: never): Exclude<AgentAccessCategory, "outsideFiles"> | null {
   const { access } = tool;
   if (access === "reads") return null;
   if (typeof access === "function" && tool.name !== SET_SETTING)
@@ -308,6 +313,15 @@ export async function runTool(
     const category = categoryOf(tool, input.data as never);
     let can = {};
     let asks: ToolAnswer["asks"];
+    const call = [tool.name, rest.agent, input.data];
+    const { approvals, reply } = form ?? {};
+    const yes = reply && approvals?.read(reply.state, call);
+    const no = reply && refusedAnswer(reply.answer);
+    if (no?.code === "approval.declined") yes?.end();
+    const put = (by: Approvals, { wants, exact }: { wants: string; exact: unknown }) => {
+      const text = `${quote(rest.agent.slice("agent:".length))} wants to ${wants}.`;
+      asks ??= by.ask(text, call, exact);
+    };
     if (category !== null) {
       const { also } = tool;
       const second = also ? await also.when(input.data as never, rest) : false;
@@ -319,11 +333,6 @@ export async function runTool(
         // last: it may have ended while the settings were read
         return signal.aborted ? ({ access: "blocked", refusal: STOPPED } as const) : answer;
       };
-      const call = [tool.name, rest.agent, input.data];
-      const { approvals, reply } = form ?? {};
-      const yes = reply && approvals?.read(reply.state, call);
-      const no = reply && refusedAnswer(reply.answer);
-      if (no?.code === "approval.declined") yes?.end();
       let approved: Action | undefined;
       let acted: Action | undefined;
       const decide = async (action: Action) => {
@@ -340,10 +349,7 @@ export async function runTool(
           if (now.access === "ask") {
             if (acted) return now.refusal;
             if (!asks && yes?.use(what.exact)) approved = action;
-            else {
-              const text = `${quote(rest.agent.slice("agent:".length))} wants to ${what.wants}.`;
-              asks ??= approvals.ask(text, call, what.exact);
-            }
+            else put(approvals, what);
           }
         }
         if (now.access === "blocked") return now.refusal;
@@ -364,6 +370,17 @@ export async function runTool(
       if (no) return refused(no);
       // only what was allowed or can be asked about is ever in the handler's hands
       can = { [category]: powers({ categories, allowed, signal })[category] };
+    } else if (tool.name === SET_SETTING) {
+      if (no) return refused(no);
+      const question = (what: { wants: string; exact: unknown }) => {
+        if (!approvals) return null;
+        put(approvals, what);
+        return WAITING;
+      };
+      // its setting decides, and what makes the write asks it: no category is let through here
+      const allowed = async () => STOPPED;
+      const setting = { approval: yes ?? null, question };
+      can = { setting: powers({ categories: [], allowed, signal, setting }).setting };
     }
     signal.throwIfAborted();
     started = true;

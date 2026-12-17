@@ -21,8 +21,9 @@ export const isObj = (v: unknown): v is Obj =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const ITEM_KINDS = ["track", "clip", "asset", "component"] as const;
-/** `project`: what belongs to no item, like its settings. `removed`: what isn't there any more. */
-export type ItemKind = (typeof ITEM_KINDS)[number] | "project" | "removed";
+/** `project`: what belongs to no item, like its settings. `removed`: what isn't there any more.
+    `values`: a clip's at frames (values.ts). */
+export type ItemKind = (typeof ITEM_KINDS)[number] | "project" | "removed" | "values";
 
 /** One value of an item, at its place in the answer: `["props", "size"]`, `["other", "label"]`. */
 export interface ItemValue {
