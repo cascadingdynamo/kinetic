@@ -4,30 +4,15 @@
  * (stand-in.ts) that has no model. Guide: docs/guide/ax.md, Measured.
  */
 import { execFileSync, spawn } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { BASELINE, compare, definitionOf, RESULTS, type Saved, savedRounds } from "./baseline.js";
 import { type EvalTask, evalTaskNames, loadEvalTask, REPO, type ToolCall } from "./load-task.js";
-import {
-  costOf,
-  type Init,
-  readTranscript,
-  type Score,
-  scoreOf,
-  type Transcript,
-} from "./score.js";
+import { costOf, type Init, readTranscript, scoreOf, type Transcript } from "./score.js";
 
 const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
@@ -40,7 +25,6 @@ export const MAX_TASK_USD = 1;
 /** In milliseconds: a run is ended when it hasn't said within `start` what it has, and after `run`
     at the latest. Asked to end, the app gets `end` to say what it cost. */
 const WAITS = { start: 90_000, run: 20 * 60_000, end: 5_000 };
-const RESULTS = join(import.meta.dirname, "results");
 const USAGE = "npm run eval:mcp -- --limit <US dollars> [--held-out] [task...], or -- --dry";
 
 const HELD_OUT = new Set<string>();
@@ -82,27 +66,9 @@ export function optionsOf(argv: string[]) {
 
 const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
 
-/** What a saved file says. */
-interface Saved {
-  at: string;
-  /** Tag, commits since and commit: `git describe`. */
-  kinetic: string;
-  model: string | undefined;
-  effort: string;
-  app: { name: string; version: string };
-  /** The app's own parts that it lists as plugins: two setups of one version can differ. */
-  plugins?: string[];
-  limit_usd: number;
-  cost_usd: number;
-  stopped?: string;
-  scores: (Omit<Score, "faults"> & { faults?: string[] })[];
-}
-
 /** What one task costs on average in the saved results of this model and effort. */
 function measuredUsd(): number | undefined {
-  const files = existsSync(RESULTS) ? readdirSync(RESULTS).filter((f) => f.endsWith(".json")) : [];
-  const costs = files
-    .map((f) => JSON.parse(readFileSync(join(RESULTS, f), "utf8")) as Saved)
+  const costs = savedRounds()
     .filter((s) => s.model === MODEL && s.effort === EFFORT)
     .flatMap((s) => s.scores.flatMap((score) => score.cost_usd ?? []));
   return costs.length === 0 ? undefined : costs.reduce((a, b) => a + b) / costs.length;
@@ -132,6 +98,8 @@ export interface RunOptions {
   /** What one is expected to cost: none starts with less than this left. */
   each: number;
   about: Pick<Saved, "kinetic" | "effort" | "app">;
+  /** What the round is held against at its end. With it, a task that fails is run twice more. */
+  baseline?: readonly Saved[];
   /** The folder the results are saved in. */
   results: string;
   say(line: string): void;
@@ -139,7 +107,8 @@ export interface RunOptions {
 }
 
 /** Runs the tasks one by one and saves after each, so that a run cut short keeps what it paid for. */
-export async function runEvals({ names, limit, each, about, results, say, run }: RunOptions) {
+export async function runEvals(options: RunOptions) {
+  const { names, limit, each, about, baseline, results, say, run } = options;
   const at = new Date().toISOString();
   const saved: Saved = {
     at,
@@ -152,13 +121,15 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
   mkdirSync(results, { recursive: true });
   const file = join(results, `${at.slice(0, 19).replaceAll(":", "-")}.json`);
   const save = () => writeFileSync(file, `${JSON.stringify(saved, null, 2)}\n`);
-  for (const name of names) {
+  const queue = [...names];
+  for (const name of queue) {
     const left = round(limit - saved.cost_usd);
     if (left < each) {
       saved.stopped = `$${left} of the limit is left, and a task costs about $${round(each)}`;
       break;
     }
     const task = await loadEvalTask(name);
+    const definition = definitionOf(name, task);
     let ran: Run;
     try {
       ran = await run(name, task, Math.min(left, MAX_TASK_USD));
@@ -186,7 +157,9 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
     writeFileSync(join(projectDir, "..", "faults.json"), JSON.stringify(faults, null, 2));
     const told = task.heldOut ? undefined : faults.map((f) => impersonal(f, projectDir));
     saved.model ??= transcript.init?.model;
-    saved.scores.push({ ...score, ...(told ? { faults: told } : {}) });
+    if (baseline && !score.passed && !saved.scores.some((s) => s.task === name && !s.passed))
+      queue.push(name, name);
+    saved.scores.push({ ...score, definition, ...(told ? { faults: told } : {}) });
     saved.cost_usd = round(saved.cost_usd + (score.cost_usd ?? 0));
     const { input, output, cache_read, cache_write } = score.tokens;
     say(
@@ -202,7 +175,9 @@ export async function runEvals({ names, limit, each, about, results, say, run }:
   save();
   if (saved.stopped) say(`Stopped: ${saved.stopped}.`);
   say(`$${saved.cost_usd} in all. Saved in ${file}`);
-  return saved;
+  const verdict = baseline && saved.scores.length > 0 ? compare(saved, baseline) : undefined;
+  for (const line of verdict?.lines ?? []) say(line);
+  return { ...saved, regressed: verdict?.regressed === true };
 }
 
 /** Built-in tools Claude Code keeps when it is told to have none. */
@@ -447,7 +422,7 @@ async function main() {
     "--version",
   ]).toString();
   const base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-")));
-  const { stopped } = await runEvals({
+  const { stopped, regressed } = await runEvals({
     names,
     limit,
     each,
@@ -459,12 +434,13 @@ async function main() {
         version: version.trim().split(" ")[0] ?? "",
       },
     },
+    baseline: BASELINE,
     results: saved ? RESULTS : join(base, "results"),
     say: console.log,
     run: (name, task, budget) => runTask(app, base, name, task, budget),
   });
   console.log(`What each run wrote and left is in ${base}. It can name you: don't share it.`);
-  if (stopped) process.exitCode = 1;
+  if (stopped || regressed) process.exitCode = 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)

@@ -710,6 +710,12 @@ describe("PR workflows never package", () => {
     expect(load("release-preview.yml").on).toEqual({ pull_request: { branches: ["main"] } });
   });
 
+  it("release-preview.yml says when agent tools weren't measured since they changed", () => {
+    const runs = Object.values(load("release-preview.yml").jobs).flatMap((j) => j.steps);
+    const step = runs.find((s) => s.run?.includes("Merging this releases"));
+    expect(step?.run).toContain("tsx evals/mcp/baseline.ts");
+  });
+
   it("neither runs npm run package", () => {
     for (const name of ["ci.yml", "release-preview.yml"]) {
       const steps = Object.values(load(name).jobs).flatMap((j) => j.steps);

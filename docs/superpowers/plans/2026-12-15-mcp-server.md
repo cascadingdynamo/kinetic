@@ -344,11 +344,13 @@ Depends on no other branch: it may start as soon as the owner approves.
 
 **Files:** Create the runner and scorer in `evals/mcp/`, and an `eval:mcp` script in `package.json`. Test: a unit test for the scorer, with no model.
 
-- [ ] **Step 1:** Add the planted-fault task with its control, and those in the spec, section 12, that no tool's task covers. Hold out a fifth.
-- [ ] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
-- [ ] **Step 3:** The runner prints the expected cost and stops at a limit. **Measure the cost first:** one small run of a few tasks, then report the cost per task and for a whole baseline to the owner. No recurring budget or threshold before that.
-- [ ] **Step 4:** With the owner's yes to that cost, run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
-- [ ] **Step 5:** Run T1 and T5. T5 also measures tokens for Arabic, Chinese and emoji: the budgets count characters, and "four to a token" probably fails there, so an AI app could cut a page that Kinetic counts as shown. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
+- [x] **Step 1:** Add the planted-fault task with its control, and those in the spec, section 12, that no tool's task covers. Hold out a fifth.
+- [x] **Step 2: Failing scorer tests:** a known good and a known bad transcript get the right scores, false alarms and changed control frames included.
+- [x] **Step 3:** The runner prints the expected cost and stops at a limit. **Measure the cost first:** one small run of a few tasks, then report the cost per task and for a whole baseline to the owner. No recurring budget or threshold before that.
+- [x] **Step 4:** With the owner's yes to that cost, run the baseline three times. Report the cost and how much the scores vary, and propose guard 7's threshold from that. The owner sets the limit and the threshold (D10).
+- [x] **Step 5:** Run T1 and T5. T5 also measures tokens for Arabic, Chinese and emoji: the budgets count characters, and "four to a token" probably fails there, so an AI app could cut a page that Kinetic counts as shown. Change the tools only where the numbers say so, and record both in the spec. Commit `test: add the mcp evals`.
+
+  **Done without the trials** (owner, 2026-12-17): T1 and T5 were not run, no need shown; [why, and what would change that](../specs/2026-12-15-mcp-server-design.md#t1-and-t5-not-run-no-need-shown). The baseline, the limit and the rule for a regression are in [Measured](../../guide/ax.md#measured).
 
 ### Task 17: Packaged builds and the guide
 
