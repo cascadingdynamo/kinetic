@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { addAsset, assetsIn } from "./add-asset.js";
 import { isObj, type Obj } from "./clips.js";
@@ -32,16 +33,16 @@ export const restoreAsset: Operation<RestoreAssetPayload> = {
 
   validate(doc, p, ctx) {
     const id = p.assets[0]?.asset.id;
-    if (typeof id !== "string" || id === "") return "An asset put back needs its id";
+    if (typeof id !== "string" || id === "") return say`An asset put back needs its id`;
     for (const [i, a] of p.assets.entries()) {
-      if (a.asset.id !== id) return "The assets put back must share one id";
+      if (a.asset.id !== id) return say`The assets put back must share one id`;
       const reason = addAsset.validate(doc, { asset: a.asset }, ctx);
       if (reason !== null) return reason;
       const prev = p.assets[i - 1];
       if (prev !== undefined && a.index <= prev.index)
-        return "The assets put back must come in the order of their places";
+        return say`The assets put back must come in the order of their places`;
       const n = assetsIn(doc).length + i;
-      if (a.index > n) return `index ${a.index} is past the end of the assets (${n} assets)`;
+      if (a.index > n) return say`index ${a.index} is past the end of the assets (${n} assets)`;
     }
     return null;
   },

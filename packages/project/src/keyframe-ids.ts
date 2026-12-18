@@ -22,7 +22,7 @@ export function eachKeyframed(
   fn: (keyframes: unknown[], path: KeyframeIdPath) => void,
 ): void {
   const visit = (value: unknown, path: KeyframeIdPath) => {
-    if (isKeyframed(value as never)) fn((value as { keyframes: unknown[] }).keyframes, path);
+    if (isKeyframed(value)) fn((value as { keyframes: unknown[] }).keyframes, path);
   };
   if (isObj(clip.transform))
     for (const [key, value] of Object.entries(clip.transform))

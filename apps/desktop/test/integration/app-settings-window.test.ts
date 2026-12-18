@@ -7,7 +7,15 @@
  * still asking (R8). The window is a real one only on the private display or GitHub's Windows
  * runner (extra-windows.ts); elsewhere these skip.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,12 +24,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRAME_ROOM_PX } from "../../src/main/window-host.js";
 import { copyExample } from "../helpers/example.js";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   editKey,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
+  OPEN_WAIT_MS,
   press,
   typeText,
 } from "./app-harness.js";
@@ -445,6 +455,448 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
 
 const TOAST_EXPORTED =
   "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";
+
+const INVALID = "kate";
+const RESTART = "window.__kineticTest.api.runCommand('app.restart').then(() => 0)";
+const SEARCH = "document.querySelector('[data-settings-search] input')";
+const EDITOR_INPUT = `document.querySelector('${EDITOR_FIELD}')`;
+const SUBMIT_EDITOR = `${EDITOR_INPUT}.dispatchEvent(new window.KeyboardEvent("keydown", {
+  key: "Enter", bubbles: true, cancelable: true
+}))`;
+// An offscreen document can clear focus without the focusout React listens for.
+const BLUR_EDITOR = `(() => {
+  const input = ${EDITOR_INPUT};
+  let sent = false;
+  const note = () => { sent = true; };
+  input.addEventListener("focusout", note);
+  input.blur();
+  input.removeEventListener("focusout", note);
+  if (!sent) input.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  return 0;
+})()`;
+
+// The field's input and focus also work in an offscreen document without a click target.
+async function editorSettings(a: AppHarness) {
+  await a.ui(`(window.__kineticTest.openSettings({ settingId: "${EDITOR}" }), 0)`);
+  await a.waitFor(SETTINGS_OPEN, { label: "Settings opened" });
+  const s = a.win("settings");
+  await s.waitFor(`!!${EDITOR_INPUT}`, { label: "the editor command field" });
+  return s;
+}
+
+// Late input can already be on its way. dispatchEvent can deliver it even to an inert field.
+// Navigation, in contrast, must be possible only when the browser lets the search box take focus.
+function enterText(field: string, text: string, requireFocus = false): string {
+  return `(() => {
+    const input = ${field};
+    input.focus();
+    if (${requireFocus} && document.activeElement !== input) return false;
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    set.call(input, ${JSON.stringify(text)});
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    return true;
+  })()`;
+}
+
+it("a change to the same setting replaces typed text before blur or restart", async () => {
+  app = await launchApp({ size: [900, 650] });
+  const s = await editorSettings(app);
+  for (const [draft, incoming] of [
+    [TYPED, "code {file}"],
+    [INVALID, TYPED],
+  ] as const) {
+    await s.ui(enterText(EDITOR_INPUT, draft));
+    await app.ui(`window.kinetic.settings.set("machine", "${EDITOR}", "${incoming}")`);
+    await s.waitFor(`${EDITOR_INPUT}.value === "${incoming}"`, { label: "outside value received" });
+    await s.ui(BLUR_EDITOR);
+    await app.whenSettled();
+    expect(await app.ui(value(EDITOR))).toBe(incoming);
+  }
+  await app.ui(RESTART);
+  expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+});
+
+it("a saved or unchanged edit follows outside changes and reset, even on unmount", async () => {
+  app = await launchApp({ size: [900, 650] });
+  const s = await editorSettings(app);
+  await s.ui(enterText(EDITOR_INPUT, TYPED));
+  expect(await s.ui(SUBMIT_EDITOR)).toBe(false);
+  await app.whenSettled();
+  expect(await app.ui(value(EDITOR))).toBe(TYPED);
+  await s.ui(enterText(EDITOR_INPUT, INVALID));
+  await s.ui(enterText(EDITOR_INPUT, TYPED));
+  await s.ui(SUBMIT_EDITOR);
+  await app.ui(`window.kinetic.settings.set("machine", "${EDITOR}", "code {file}")`);
+  await s.waitFor(`${EDITOR_INPUT}.value === 'code {file}'`, { label: "outside change" });
+  // An outside write can also have supplied the same value while the user was typing.
+  await s.ui(enterText(EDITOR_INPUT, TYPED));
+  await app.ui(`window.kinetic.settings.set("machine", "${EDITOR}", "${TYPED}")`);
+  await app.waitFor(`${value(EDITOR)} === "${TYPED}"`, { label: "matching outside change" });
+  await s.ui(SUBMIT_EDITOR);
+  await s.ui(`document.querySelector('[data-setting="${EDITOR}"] [data-reset]').click()`);
+  await app.waitFor(`${value(EDITOR)} === ''`, { label: "editor reset" });
+  expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe("");
+  await s.ui(enterText(SEARCH, "no such setting", true));
+  await s.waitFor(`!${EDITOR_INPUT}`, { label: "editor unmounted" });
+  await app.whenSettled();
+  expect(await app.ui(value(EDITOR))).toBe("");
+});
+
+it("Settings Undo replaces an invalid edit before restart", async () => {
+  app = await launchApp({ size: [900, 650] });
+  await app.ui(`window.__kineticTest.settings.setValue("${EDITOR}", "code {file}")`);
+  const s = await editorSettings(app);
+  await s.ui(enterText(EDITOR_INPUT, TYPED));
+  await s.ui(SUBMIT_EDITOR);
+  await app.whenSettled();
+  expect(await app.ui(value(EDITOR))).toBe(TYPED);
+  await s.ui(enterText(EDITOR_INPUT, INVALID));
+  await s.ui(BLUR_EDITOR);
+  await s.waitFor(`${EDITOR_INPUT}.getAttribute("aria-invalid") === "true"`, {
+    label: "invalid edit",
+  });
+  await s.ui(`document.body.dispatchEvent(new window.KeyboardEvent("keydown", {
+    key: "z", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true
+  }))`);
+  await s.waitFor(`${EDITOR_INPUT}.value === "code {file}"`, { label: "Undo replaced the draft" });
+  await app.ui(RESTART);
+  expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+});
+
+it.each(["invalid", "newer", ...(process.platform === "win32" ? [] : ["failed", "retyped"])])(
+  "restart respects Reset and any later typing (%s text, #286)",
+  async (which) => {
+    app = await launchApp({ size: [900, 650] });
+    await app.ui(`window.__kineticTest.settings.setValue("${EDITOR}", "code {file}")`);
+    const s = await editorSettings(app);
+    const reset = () =>
+      s.ui(`document.querySelector('[data-setting="${EDITOR}"] [data-reset]').click()`);
+    await s.ui(enterText(EDITOR_INPUT, INVALID));
+    await s.ui(SUBMIT_EDITOR);
+    expect(await s.ui(`${EDITOR_INPUT}.getAttribute("aria-invalid")`)).toBe("true");
+    await app.whenSettled();
+    const file = join(app.userDataDir, "machine.json");
+    if (which === "failed" || which === "retyped") {
+      const saved = readFileSync(file);
+      try {
+        await app.holdWrites(true, "machine.json");
+        try {
+          await reset();
+          if (which === "retyped") {
+            await s.ui(enterText(EDITOR_INPUT, TYPED));
+            await s.ui(enterText(EDITOR_INPUT, ""));
+            await s.ui(SUBMIT_EDITOR);
+          }
+          rmSync(file);
+          mkdirSync(file);
+        } finally {
+          await app.holdWrites(false);
+        }
+        await s.waitFor("!!document.querySelector('[data-settings-said=failed]')", {
+          label: "Reset failed",
+        });
+        expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(which === "retyped" ? "" : INVALID);
+        await s.ui(enterText(EDITOR_INPUT, TYPED));
+        await s.ui(SUBMIT_EDITOR);
+        await app.whenSettled();
+        expect(await app.ui(value(EDITOR))).toBe("code {file}");
+        expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(TYPED);
+      } finally {
+        removeTestDir(file);
+        writeFileSync(file, saved);
+      }
+    }
+    await app.holdWrites(true, "machine.json");
+    try {
+      await reset();
+      if (which === "newer") await s.ui(enterText(EDITOR_INPUT, TYPED));
+    } finally {
+      await app.holdWrites(false);
+    }
+    await s.waitFor("!!document.querySelector('[data-settings-said=reset]')", {
+      label: "Reset succeeded",
+    });
+    if (which === "invalid") {
+      expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe("");
+      await s.ui(enterText(EDITOR_INPUT, INVALID));
+      expect(await s.ui(`${EDITOR_INPUT}.hasAttribute("aria-invalid")`)).toBe(false);
+      await s.ui(enterText(EDITOR_INPUT, ""));
+    }
+    await app.ui(RESTART);
+    expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+    await app.whenSettled();
+    expect(JSON.parse(readFileSync(file, "utf8")).values[EDITOR]).toBe(
+      which === "newer" ? TYPED : undefined,
+    );
+  },
+);
+
+it.each([false, true])(
+  "Import replaces an extension's text edit (later typing: %s)",
+  async (late) => {
+    const id = "test.grid.word";
+    const dir = newProfileDir();
+    temps.push(dir);
+    const file = join(dir, "import.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        kind: "kinetic-settings",
+        version: 1,
+        app: "0.0.0-test",
+        values: { [id]: "imported" },
+      }),
+    );
+    app = await launchApp({ size: [900, 650], settingsFile: file });
+    await app.ui(`(() => { const api = window.__kineticTest.api;
+    api.registerStrings("en", {
+      "${id}.title": { text: "Word", slot: "label", note: "A settings row." },
+    });
+    api.registerSetting({ id: "${id}", section: "editing", scope: "user",
+      kind: { type: "string", maxLength: 32 }, default: "", title: "${id}.title" });
+    return 0; })()`);
+    const s = await editorSettings(app);
+    const input = `document.querySelector('[data-setting="${id}"] input[type=text]')`;
+    await s.ui(enterText(input, "before"));
+    await app.whenSettled();
+    await app.holdWrites(true, "settings.json");
+    try {
+      await app.ui("(window.__kineticTest.api.runCommand('app.settings.import'), 0)");
+      if (late) {
+        await s.waitFor(`${input}.value === ""`, { label: "Import put the old edit aside" });
+        await s.ui(enterText(input, "after"));
+      }
+    } finally {
+      await app.holdWrites(false);
+    }
+    await app.waitFor(`${value(id)} === "imported"`, { label: "the imported word" });
+    await app.ui(RESTART);
+    expect((await app.restarts())[0]?.files).toMatchObject({
+      settings: { values: { [id]: late ? "after" : "imported" } },
+    });
+  },
+);
+
+// A folder in the place of machine.json fails just the editor write (as in app-settings).
+const failureTimes = [
+  "before hiding",
+  "after hiding",
+  "after Enter",
+  "after retyping",
+  "after two submissions",
+  "on Restart Now",
+];
+it.skipIf(process.platform === "win32").each(failureTimes)(
+  "a write rejected %s leaves the latest Settings text available for retry (#286)",
+  async (when) => {
+    const a = await launchApp({ size: [900, 650], mode: "shown" });
+    app = a;
+    const s = await editorSettings(a);
+    const question = when === "on Restart Now";
+    if (question) await a.ui(`window.__kineticTest.settings.setValue("${RUNS}", 20)`);
+    await s.ui(enterText(EDITOR_INPUT, INVALID));
+    await a.ui(RESTART);
+    expect(await s.ui(`${EDITOR_INPUT}.getAttribute("aria-invalid")`)).toBe("true");
+    await a.whenSettled();
+    const file = join(a.userDataDir, "machine.json");
+    const saved = existsSync(file) ? readFileSync(file) : undefined;
+    const fail = () => {
+      rmSync(file, { force: true });
+      mkdirSync(file);
+    };
+    const rejected = () =>
+      s.waitFor("!!document.querySelector('[data-settings-said=failed]')", {
+        label: "Settings reports a failed write",
+      });
+    const beforeHide = question || when === "before hiding";
+    const twice = when === "after two submissions";
+    const enter = twice || when === "after Enter" || when === "after retyping";
+    const expected = when === "after retyping" ? "code {file}" : TYPED;
+    await a.holdWrites(true, beforeHide ? "state.json" : "machine.json");
+    try {
+      if (enter) {
+        await s.ui(enterText(EDITOR_INPUT, "code {file}"));
+        expect(await s.ui(SUBMIT_EDITOR)).toBe(false);
+        expect(await a.ui(value(EDITOR))).toBe("code {file}");
+        await s.ui(enterText(EDITOR_INPUT, TYPED));
+        if (twice) {
+          await s.ui(SUBMIT_EDITOR);
+          expect(await a.ui(value(EDITOR))).toBe(TYPED);
+          await s.ui(enterText(EDITOR_INPUT, INVALID));
+        }
+        if (when === "after retyping") {
+          await s.ui(enterText(EDITOR_INPUT, expected));
+          await s.ui(SUBMIT_EDITOR);
+        }
+        fail();
+      } else {
+        await s.ui(enterText(EDITOR_INPUT, TYPED));
+        if (beforeHide) fail();
+        if (question) {
+          await a.focusMain();
+          await clickOn(a, "[data-status=restart] button");
+          await a.waitFor(PROMPT, { label: "the restart question" });
+          await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+          await clickOn(a, "[data-confirm-ok]");
+        } else await a.ui(`(window.__restart = ${RESTART}, 0)`);
+        if (beforeHide) {
+          await rejected();
+          expect((await a.windowShown()).hides).toBe(0);
+        } else {
+          await expect
+            .poll(async () => (await a.windowShown()).hides, { timeout: OPEN_WAIT_MS })
+            .toBe(1);
+          fail();
+        }
+      }
+      await a.holdWrites(false);
+      if (question) await a.waitFor(`!${PROMPT}`, { label: "the restart question closed" });
+      else if (!enter) await a.ui("window.__restart");
+      await rejected();
+      if (twice) await a.whenSettled();
+    } finally {
+      await a.holdWrites(false);
+      removeTestDir(file);
+      if (saved) writeFileSync(file, saved);
+    }
+    expect((await a.restarts()).map((x) => x.step)).toEqual([]);
+    expect(await a.ui(value(EDITOR))).toBe("");
+    if (twice) {
+      await a.ui(RESTART);
+      expect(await a.restarts()).toEqual([]);
+      expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(INVALID);
+      await s.ui(enterText(EDITOR_INPUT, TYPED));
+    }
+    expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(expected);
+    expect(await s.ui(`document.activeElement === ${EDITOR_INPUT}`)).toBe(true);
+    await a.ui(RESTART);
+    expect((await a.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+    expect(JSON.parse(readFileSync(file, "utf8")).values[EDITOR]).toBe(expected);
+  },
+);
+
+it("direct restart pauses Settings navigation until a launch cancels it (#286)", async () => {
+  const a = await launchApp({ size: [900, 650], mode: "shown" });
+  app = a;
+  const s = await editorSettings(a);
+  await a.whenSettled();
+  await a.holdWrites(true, "machine.json");
+  try {
+    expect(await s.ui(enterText(EDITOR_INPUT, TYPED, true))).toBe(true);
+    await a.ui(`(window.__restart = ${RESTART}, 0)`);
+    await expect.poll(async () => (await a.windowShown()).hides, { timeout: OPEN_WAIT_MS }).toBe(1);
+    const inert = await s.ui(`!!${SEARCH}.closest("[inert]")`);
+    const canSearch = await s.ui(`(${SEARCH}.focus(), document.activeElement === ${SEARCH})`);
+    await a.launchArrives();
+    await a.ui("window.__restart");
+    expect(await a.restarts()).toEqual([]);
+    expect(inert).toBe(true);
+    expect(canSearch).toBe(false);
+  } finally {
+    await a.holdWrites(false);
+  }
+  await s.waitFor(`document.activeElement === ${EDITOR_INPUT}`, {
+    label: "focus returned to Settings",
+  });
+  expect(await s.ui(enterText(SEARCH, "no such setting", true))).toBe(true);
+  await s.waitFor(`!${EDITOR_INPUT}`, { label: "search filters out the editor" });
+  expect(await s.ui(enterText(SEARCH, "", true))).toBe(true);
+  await s.waitFor(`${EDITOR_INPUT}?.value === ${JSON.stringify(TYPED)}`, {
+    label: "the saved editor",
+  });
+});
+
+it.each([
+  { action: "close", before: INVALID, late: [], submit: "none" },
+  { action: "restart", before: INVALID, late: [], submit: "blur" },
+  { action: "restart", before: TYPED, late: [], submit: "none" },
+  { action: "restart", before: TYPED, late: [], submit: "Enter" },
+  { action: "restart", before: TYPED, late: [], submit: "blur" },
+  { action: "restart", before: "", late: [INVALID], submit: "none" },
+  { action: "restart", before: "", late: [TYPED], submit: "none" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "none" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "Enter" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "blur" },
+  { action: "restart", before: "code {file}", late: [INVALID, TYPED], submit: "blur" },
+])(
+  "$action preserves Settings text (before $before, late $late, submit $submit) (#286)",
+  async ({ action, before, late, submit }) => {
+    const profile = newProfileDir();
+    temps.push(profile);
+    app = await launchApp({ size: [900, 650], userDataDir: profile });
+    const s = await editorSettings(app);
+    const field = EDITOR_INPUT;
+    const type = (text: string) => s.ui(enterText(field, text));
+    if (before) {
+      await type(before);
+      expect(await s.ui(`[document.activeElement === ${field}, ${field}.value]`)).toEqual([
+        true,
+        before,
+      ]);
+    }
+    const submitText = async () => {
+      if (submit === "Enter") expect(await s.ui(SUBMIT_EDITOR)).toBe(false);
+      if (submit === "blur") await s.ui(BLUR_EDITOR);
+    };
+    if (action === "close") {
+      expect(await app.closeWindow()).toBe(true);
+    } else if (before === INVALID) {
+      await submitText();
+      await app.ui(RESTART);
+    } else {
+      // A restart writes state before hiding the windows. Hold that write and any earlier
+      // setting still saving, so its acknowledgement lands after any new typing.
+      await app.holdWrites(true);
+      let pending: unknown;
+      let navigated: unknown = false;
+      try {
+        if (!late.length) {
+          await submitText();
+          expect(await app.ui(value(EDITOR))).toBe(submit === "none" ? "" : before);
+        }
+        await app.ui(`(window.__restart = ${RESTART}, 0)`);
+        await app.ui("window.kinetic.state.get()");
+        pending = await app.ui(value(EDITOR));
+        for (const text of late) await type(text);
+        if (late.length) await submitText();
+        if (late.length && submit === "Enter")
+          navigated = await s.ui(enterText(SEARCH, "no such setting", true));
+      } finally {
+        await app.holdWrites(false);
+      }
+      await app.ui("window.__restart");
+      expect(navigated).toBe(false);
+      expect(pending).toBe(before);
+    }
+    const text = late.at(-1) ?? before;
+    if (text === INVALID || late.length > 0) {
+      expect((await app.restarts()).map((x) => x.step)).toEqual([]);
+      await s.waitFor(`document.activeElement === ${field}`, { label: "the focused field" });
+      expect(await s.ui(`${field}.value`)).toBe(text);
+      expect(await app.ui(value(EDITOR))).toBe(before === INVALID ? "" : before);
+      if (text === INVALID) {
+        expect(await s.ui(`${field}.getAttribute("aria-invalid")`)).toBe("true");
+        expect(
+          await s.ui(
+            `document.getElementById(${field}.getAttribute("aria-describedby").split(" ")[0]).textContent`,
+          ),
+        ).toContain("{file}");
+        await type(TYPED);
+      }
+      expect(await s.ui(`${field}.hasAttribute("aria-invalid")`)).toBe(false);
+      if (action !== "close") {
+        await app.ui(RESTART);
+      } else {
+        const a = app;
+        app = undefined;
+        await a.closeToQuit();
+      }
+    }
+    if (app) expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+    const machine = JSON.parse(readFileSync(join(profile, "machine.json"), "utf8"));
+    expect(machine.values[EDITOR]).toBe(TYPED);
+  },
+);
 
 describe.skipIf(!realExtraWindows())("Settings' window and the ending (Task 7)", () => {
   /** The ending's warnings in a launch's session logs: a page that didn't save, a write still

@@ -5,6 +5,8 @@ import * as fsp from "node:fs/promises";
 export const PLAIN_READ_FLAGS =
   constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
+export class FileSizeChanged extends Error {}
+
 /** Reads at most `max` bytes from an open file. */
 export async function readCapped(h: fsp.FileHandle, max: number): Promise<Buffer> {
   const buf = Buffer.alloc(max);
@@ -31,7 +33,7 @@ export async function readPlainFile(path: string, maxBytes: number): Promise<Buf
     if (st.size > maxBytes)
       throw Object.assign(new Error("Expected a file within the size limit"), { code: "EFBIG" });
     const bytes = await readCapped(h, st.size + 1);
-    if (bytes.length !== st.size) throw new Error("File size changed during read");
+    if (bytes.length !== st.size) throw new FileSizeChanged("File size changed during read");
     return bytes;
   } finally {
     await h.close();

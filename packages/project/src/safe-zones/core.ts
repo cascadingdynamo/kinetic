@@ -2,7 +2,7 @@
  * Safe-zone core: map a set's regions (screen points) onto a video (pixels), the worst case over
  * several phones, and the Safe and Safest clear shapes. Ported from the prototype's <safe-core>
  * (spikes/dock-option-a/index.html:627-689) and clearShape/computeTiers (1475-1503), made pure: the
- * video size and the crop-marks toggle are parameters, not globals. Also reads a user's file.
+ * video size and the crop-marks toggle are parameters, not globals. Also converts user files to sets and back.
  * Imports only zod (through ./schema.js).
  */
 import {
@@ -14,6 +14,7 @@ import {
   SAFE_ZONES_FORMAT,
   type VideoSize,
   type ZoneSet,
+  type ZoneSetFile,
   ZoneSetFileSchema,
 } from "./schema.js";
 
@@ -681,7 +682,9 @@ export function viewersTiers(
   return tiers({ fit: "height", regions: view.regions }, view, [], video, crop, pad);
 }
 
-export type ReadResult = { ok: true; set: ZoneSet } | { ok: false; reason: string };
+type Invalid = { ok: false; reason: string };
+export type ReadResult = { ok: true; set: ZoneSet } | Invalid;
+type FileResult = { ok: true; file: ZoneSetFile } | Invalid;
 
 /**
  * Read a user's zone-set file (already parsed from JSON). `id` is the set's id, from the file name
@@ -692,7 +695,22 @@ export function readZoneSetFile(
   id: string,
   builtins: readonly Device[],
 ): ReadResult {
-  const fail = (reason: string): ReadResult => ({ ok: false, reason: oneLine(reason) });
+  const result = checkedFile(json, builtins);
+  if (!result.ok) return result;
+  const { kineticSafeZones: _v, ...fields } = result.file;
+  return { ok: true, set: { id, ...fields } };
+}
+
+/** Prepare a separate file object. The file name supplies the id and the writer owns the version. */
+export function writeZoneSetFile(set: ZoneSet, builtins: readonly Device[]): FileResult {
+  const { id: _id, ...fields } = set;
+  if (Object.hasOwn(fields, "kineticSafeZones"))
+    return { ok: false, reason: 'A set cannot specify the file version "kineticSafeZones".' };
+  return checkedFile({ kineticSafeZones: SAFE_ZONES_FORMAT, ...fields }, builtins);
+}
+
+function checkedFile(json: unknown, builtins: readonly Device[]): FileResult {
+  const fail = (reason: string): Invalid => ({ ok: false, reason: oneLine(reason) });
   if (json === null || typeof json !== "object" || Array.isArray(json))
     return fail("The file must hold one JSON object, in { }.");
   const version = (json as Record<string, unknown>).kineticSafeZones;
@@ -717,8 +735,7 @@ export function readZoneSetFile(
       `${first ? sentence(describeIssue(first, json)) : "The file isn't a valid safe-zone set."}${more}`,
     );
   }
-  const { kineticSafeZones: _v, ...fields } = parsed.data;
-  const set: ZoneSet = { id, ...fields };
+  const set = parsed.data;
 
   // What the schema alone can't see: screens nobody defines, and a video area that leaves no room
   // on one of the screens.
@@ -734,7 +751,7 @@ export function readZoneSetFile(
     if (!(a.w > 0 && a.h > 0))
       return fail(`"videoArea": leaves no room for the video on ${d.name}`);
   }
-  return { ok: true, set };
+  return { ok: true, file: set };
 }
 
 /** A reason about the whole file reads "The file has ...", not "has ...". */

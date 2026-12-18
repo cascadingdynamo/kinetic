@@ -35,6 +35,7 @@ import { serveMcp } from "../../src/main/mcp/server.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import type { RenderHost } from "../../src/main/render-host.js";
 import { coreSettings } from "../../src/shared/settings/core.js";
+import { agentWordProblems } from "../agent-words.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const at = vi.hoisted(() => ({ profile: "" }));
@@ -71,6 +72,7 @@ const toolNamed = (name: string) => listTools().find((t) => t.name === name) as 
 
 interface Answer {
   result?: {
+    instructions?: string;
     tools?: { name: string }[];
     isError?: boolean;
     content?: { text: string }[];
@@ -119,7 +121,7 @@ async function serving(
         answers.set(next, resolve);
         send({ id: next++, method, params });
       });
-    await ask("initialize", {
+    const hello = await ask("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
       clientInfo: { name: `${MARK} client`, version: "1" },
@@ -131,6 +133,7 @@ async function serving(
     );
     input.end();
     await ended;
+    expect(agentWordProblems(hello.result?.instructions), "MCP instructions").toEqual([]);
   } finally {
     process.stdout.write = write;
     Object.defineProperty(process, "stdin", was);
@@ -472,6 +475,7 @@ describe("what a line may hold", () => {
 
   it("the note's tool breaks no rule but the eval task, which can't run it", () => {
     const tool = new Friction(profile, "1.0.0").tool(listTools().map((t) => t.name));
+    expect(agentWordProblems(tool.description), tool.name).toEqual([]);
     expect(toolProblems(tool)).toEqual([expect.stringContaining("no eval task")]);
   });
 });

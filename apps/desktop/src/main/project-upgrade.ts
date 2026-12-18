@@ -57,12 +57,18 @@ export function isOlderVersion(json: unknown): boolean {
   return typeof v === "number" && Number.isInteger(v) && v >= 1 && v < CURRENT_SCHEMA_VERSION;
 }
 
-/** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
-export function readOnlyOf(json: unknown): "newer-version" | undefined {
+/** The only field we can interpret in a newer project. Keep its version so validation
+    still explains why this Kinetic can't read it. */
+export function newerProjectHeader(json: unknown): { schemaVersion: number } | undefined {
   const v = versionOf(json);
   return typeof v === "number" && Number.isInteger(v) && v > CURRENT_SCHEMA_VERSION
-    ? "newer-version"
+    ? { schemaVersion: v }
     : undefined;
+}
+
+/** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
+export function readOnlyOf(json: unknown): "newer-version" | undefined {
+  return newerProjectHeader(json) ? "newer-version" : undefined;
 }
 
 /**

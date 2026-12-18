@@ -2,7 +2,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS, resolveFrame } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  noHiddenBreaks,
+  resolveFrame,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
@@ -46,7 +52,7 @@ async function page(input: object = {}): Promise<FoundPage> {
   if (isRefusal(r)) throw new Error(`${r.code}: ${r.message}`);
   return r;
 }
-async function refused(input: object): Promise<Refusal & { fix?: string }> {
+async function refused(input: object): Promise<Refusal & { fix?: Sentence }> {
   const r = await ask(input);
   if (!isRefusal(r)) throw new Error("it answered");
   return r;
@@ -60,7 +66,7 @@ async function pages(input: object = {}): Promise<FoundPage[]> {
 }
 const items = (all: FoundPage[]) => all.flatMap((p) => p.answer.items);
 const names = (p: FoundPage) => p.answer.items.map((i) => i.id);
-const sizeOf = (p: FoundPage) => JSON.stringify(p.answer).length;
+const sizeOf = (p: FoundPage) => noHiddenBreaks(JSON.stringify(p.answer)).length;
 const shows = (shown: readonly Touched[], t: Touched) =>
   shown.some((s) => JSON.stringify(s) === JSON.stringify(t));
 
@@ -117,7 +123,7 @@ describe("the overview", () => {
         kind: "clip",
         id: "title",
         name: "Title",
-        where: "Title, 0:02–0:05, Words track",
+        where: '"Title", 0:02–0:05, "Words" track',
         track_id: "t1",
         track_name: "Words",
         from_frame: 60,
@@ -178,7 +184,12 @@ describe("the overview", () => {
     write(doc([visual("t1", "Words", [clip("a", 0)])]));
     const inspect = async () => ({
       problems: [
-        { severity: "error" as const, code: "component-build" as const, message: "no", path: [] },
+        {
+          severity: "error" as const,
+          code: "component-build" as const,
+          message: say`no`,
+          path: [],
+        },
       ],
       components: COMPONENTS,
     });
@@ -338,7 +349,7 @@ describe("pages", () => {
     });
     // repeating the arguments is fine
     expect(names(await page({ cursor, kind: "clip" }))).toEqual(names(await page({ cursor })));
-    const gone = { code: "project.gone", message: "It is gone." };
+    const gone = { code: "project.gone", message: say`It is gone.` };
     expect(
       await findPage(
         { cursor },
@@ -491,8 +502,8 @@ describe("naming one item", () => {
       code: "item.ambiguous",
       field: "item",
       accepted: [
-        { kind: "clip", id: "a", where: "Title, 0:00–0:03, Main track" },
-        { kind: "clip", id: "b", where: "Title, 0:10.8–0:13.8, Extra track" },
+        { kind: "clip", id: "a", where: '"Title", 0:00–0:03, "Main" track' },
+        { kind: "clip", id: "b", where: '"Title", 0:10.8–0:13.8, "Extra" track' },
       ],
     });
     expect(names(await page({ item: "Title", track: "Extra" }))).toEqual(["b"]);
@@ -561,7 +572,7 @@ describe("naming one item", () => {
     expect(r).toMatchObject({
       code: "find.leftOut",
       field: "item",
-      accepted: [{ kind: "clip", id: "b", where: "Title, 0:10.8–0:13.8, Extra track" }],
+      accepted: [{ kind: "clip", id: "b", where: '"Title", 0:10.8–0:13.8, "Extra" track' }],
     });
     expect(r.fix).toMatch(/`track`.*`to_frame`/);
     expect(await refused({ item: "b", query: "zebra" })).toMatchObject({ code: "find.leftOut" });
@@ -694,6 +705,7 @@ describe("detailed", () => {
 
   it.each([
     ["words", "word ".repeat(20_000)],
+    ["line breaks escaped when sent", "\u0085\u2028\u2029".repeat(3000)],
     ["signs that take two units", "😀é".repeat(20_000)],
     ["signs JSON writes long", "\u0001".repeat(20_000)],
   ])("pages a text too long for one answer: %s", async (_, text) => {

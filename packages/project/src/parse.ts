@@ -1,4 +1,4 @@
-import { MAX_JSON_DEPTH, tooDeepProblem } from "@kinetic/engine";
+import { MAX_JSON_DEPTH, quoted, say, tooDeepProblem } from "@kinetic/engine";
 import type { Problem } from "./problems.js";
 
 /**
@@ -152,7 +152,7 @@ export function parseProjectText(
     const problem: Problem = {
       severity: "error",
       code: "json-syntax",
-      message: `Invalid JSON at line ${line}, column ${column}: ${raw}`,
+      message: say`Invalid JSON at line ${line}, column ${column}: ${quoted(raw)}`,
       path: [],
       line,
       column,
@@ -160,7 +160,7 @@ export function parseProjectText(
     if (file !== undefined) problem.file = file;
     return { problem };
   }
-  const deep = tooDeepProblem(json, "project.json", MAX_JSON_DEPTH);
+  const deep = tooDeepProblem(json, say`project.json`, MAX_JSON_DEPTH);
   if (deep === null) return { json };
   const problem: Problem = { severity: "error", code: "json-too-deep", message: deep, path: [] };
   if (file !== undefined) problem.file = file;

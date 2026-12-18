@@ -8,7 +8,8 @@ import { readOnlyOf } from "./project-upgrade.js";
  * The worker's load message for a project, or null when the project cannot be rendered at all
  * (project.json missing, unparsable or failing the schema, or the components do not build).
  * That is the same rule as `RenderBlockedError`; any other problem still renders. A project from a
- * newer Kinetic is sent as it is, marked `readOnly` (the worker reports it and draws nothing).
+ * newer Kinetic arrives with only its version, marked `readOnly` so the page shows its notice
+ * without sending anything to the preview worker.
  */
 export async function buildLoadPayload(p: LoadedProject): Promise<LoadPayload | null> {
   if (p.json === null || p.componentCode === null) return null;

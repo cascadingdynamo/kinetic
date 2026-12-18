@@ -16,7 +16,7 @@ import {
 import { join, win32 } from "node:path";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
+import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
@@ -79,7 +79,7 @@ beforeEach(() => {
     try {
       await drawing();
       signal?.throwIfAborted();
-      await writeVideo(claimed.handle, VIDEO);
+      await writeVideoChunk(claimed.handle, 0, VIDEO, 0);
       await claimed.finish(out);
     } catch (e) {
       await claimed.discard();

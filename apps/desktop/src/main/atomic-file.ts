@@ -5,6 +5,7 @@
  * the moment the session ends, and copies that never overwrite an earlier one. No knowledge of
  * what the files hold.
  */
+
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -18,9 +19,10 @@ import {
 } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { MAX_JSON_DEPTH, say, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { fitFileName } from "../shared/file-name.js";
 import { readPlainFile } from "./bounded-file.js";
+import { jsonTextWithin } from "./store-json.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -71,8 +73,8 @@ export interface FileIo {
   rmdir(path: string): Promise<void>;
 }
 
-/** The largest settings, machine or state file read, or any file beside them (backup, pending,
-    lock). Far above what the app writes; a larger one counts as unreadable. */
+/** The largest settings, machine or state file read or written. The same read limit applies
+    to the files beside them (backup, pending, lock). */
 export const MAX_SETTINGS_FILE_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -252,7 +254,7 @@ export function parseJsonText(text: string | Uint8Array): unknown {
   const json: unknown = JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
   // a file nested too deep is unreadable like one that isn't JSON (#263): the walks after this
   // (checks, migrations, structured cloning to the page) would overflow on it
-  const deep = tooDeepProblem(json, "The file", MAX_JSON_DEPTH);
+  const deep = tooDeepProblem(json, say`The file`, MAX_JSON_DEPTH);
   if (deep !== null) throw new SyntaxError(deep);
   return json;
 }
@@ -603,21 +605,23 @@ export async function syncFolder(dir: string): Promise<void> {
 }
 
 /**
- * Writes `data` as JSON to `<dir>/<name>` atomically: a temp file, flushed, then a rename over the
- * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
- * setup), and the file keeps its mode.
- */
-/**
- * The text of a JSON file Kinetic writes (settings, state, pending changes): two-space indent and
- * a final newline. Throws, writing nothing, for data nested so deep that `parseJsonText` would
- * refuse the file (#263): one value must never make its whole file unreadable at the next start.
+ * Settings, state and pending changes must fit both the reader's depth and file size limits.
+ * Refuse before replacing a file that the next launch could otherwise read (#263, #266).
  */
 export function jsonFileText(data: unknown): string {
   if (tooDeepAt(data, MAX_JSON_DEPTH) !== null)
     throw new Error(`The file would be nested too deep (over ${MAX_JSON_DEPTH} levels)`);
-  return `${JSON.stringify(data, null, 2)}\n`;
+  const text = jsonTextWithin(data, MAX_SETTINGS_FILE_BYTES);
+  if (text === undefined)
+    throw Object.assign(new Error("The file would be too large"), { code: "EFBIG" });
+  return text;
 }
 
+/**
+ * Writes `data` as JSON to `<dir>/<name>` atomically: a temp file, flushed, then a rename over the
+ * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
+ * setup), and the file keeps its mode.
+ */
 export async function writeJsonAtomic(
   dir: string,
   name: string,

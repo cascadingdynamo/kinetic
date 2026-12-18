@@ -16,12 +16,15 @@ import { SnapshotSession } from "../../src/main/snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
+import { copyExample } from "../helpers/example.js";
+import { fakeWatch } from "./helpers/fake-watch.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
 const listeners = new Map<string, Handler>();
 
 vi.mock("electron", () => ({
+  app: undefined,
   ipcMain: {
     handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
     removeHandler: (channel: string) => handlers.delete(channel),
@@ -103,6 +106,7 @@ const answers: unknown[] = [];
 const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
 const PREF_UNDO = { type: "setProjectPref", payload: { id: "a.b.c" } };
 vi.mock("../../src/main/project-write.js", () => ({
+  isGoodProject: () => true,
   forgetProjectBytes: vi.fn(),
   outsideExact: () => EXACT,
   applyProjectBatch: vi.fn(
@@ -1169,6 +1173,51 @@ describe("snapshots of the open project (plan Task 21)", () => {
     expect(
       readFileSync(join(project, ".kinetic", "snapshots", name as string, "project.json"), "utf8"),
     ).toBe('{ "schemaVersion": 2, "read": "at open" }');
+  });
+
+  it("keeps the component bytes the open read, even if changed or removed before the copy (#461)", async () => {
+    copyExample(project);
+    const root = join(project, "components");
+    const source = Buffer.from(
+      '\uFEFFimport text from "./lib/note.txt";\r\nexport default { text };\r\n',
+    );
+    writeFileSync(join(root, "Extra.ts"), source);
+    writeFileSync(join(root, "lib/note.txt"), "original");
+    writeFileSync(join(root, "lib/unused.txt"), "support file");
+    const easing = readFileSync(join(root, "lib/easing.ts"));
+    const { ProjectSession } = await import("../../src/main/project-session.js");
+    const real = await vi.importActual<typeof import("../../src/main/project-session.js")>(
+      "../../src/main/project-session.js",
+    );
+    const opening = vi
+      .spyOn(ProjectSession, "open")
+      .mockImplementationOnce(async (dir, send, options) => {
+        const session = await real.ProjectSession.open(dir, send, {
+          ...options,
+          watch: fakeWatch().watch,
+        });
+        // Exactly between the real opening build and the copy. No sleep or filesystem watch.
+        writeFileSync(join(root, "Extra.ts"), "export default {};");
+        rmSync(join(root, "lib/easing.ts"));
+        writeFileSync(join(root, "lib/note.txt"), "changed");
+        writeFileSync(join(root, "New.ts"), "export default {};");
+        return session;
+      });
+    try {
+      expect(await call("project:open", project)).toEqual({ ok: true });
+      await snapshotsTaken();
+      const [name] = await listSnapshots(project);
+      const snaps = new ProjectSnapshots(project, { kept: () => 30 });
+      const files = await snaps.read(name as string);
+      expect(files.get("components/Extra.ts")).toEqual(source);
+      expect(files.get("components/lib/easing.ts")).toEqual(easing);
+      expect(files.get("components/lib/note.txt")?.toString()).toBe("original");
+      expect(files.get("components/lib/unused.txt")?.toString()).toBe("support file");
+      expect(files.has("components/New.ts")).toBe(false);
+      expect(outputLines()).toEqual([]);
+    } finally {
+      opening.mockRestore();
+    }
   });
 
   it("each write gets the open project's snapshot step", async () => {

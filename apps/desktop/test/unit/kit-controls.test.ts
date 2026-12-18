@@ -834,6 +834,20 @@ describe("HeaderRow", () => {
       '<div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-search"><input/></div><span class="k-headrow-more"><button type="button"></button></span></div>',
     );
   });
+
+  it("a lead control before the search, in the same row (Settings' App | Project)", () => {
+    const html = renderToStaticMarkup(
+      h(HeaderRow, {
+        lead: h("div", { role: "radiogroup" }),
+        search: h("input"),
+        more: h("button", { type: "button" }),
+        bar: true,
+      }),
+    );
+    expect(html).toBe(
+      '<div class="k-headrow k-headrow--bar"><div class="k-headrow-lead"><div role="radiogroup"></div></div><div class="k-headrow-search"><input/></div><span class="k-headrow-more"><button type="button"></button></span></div>',
+    );
+  });
 });
 
 describe("SearchField", () => {

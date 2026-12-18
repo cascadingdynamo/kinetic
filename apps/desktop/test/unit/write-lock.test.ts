@@ -5,6 +5,7 @@
  * through its seam (pids, clocks); the last tests hold it from a real second process.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { getEventListeners } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +30,7 @@ import {
   HEARTBEAT_MS,
   POLL_MS,
   TURN_MS,
+  WAIT_MS,
   WriteLocked,
   WriteLockFailed,
   withWriteLock,
@@ -38,6 +41,11 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 import { OTHER_PID } from "./helpers/other-pid.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, open: vi.fn(real.open) };
+});
 
 let dir: string;
 const lock = () => join(dir, ".kinetic", "write.lock");
@@ -51,6 +59,16 @@ const putLock = (body: unknown) => {
     typeof body === "string" ? body : JSON.stringify(body),
   );
 };
+
+/** The bounded reader gets the size from before the other process changed the file. */
+async function earlierSize(path: string, size: number) {
+  const h = await open(path, "r");
+  const st = await h.stat();
+  st.size = size;
+  vi.spyOn(h, "stat").mockResolvedValueOnce(st);
+  vi.mocked(open).mockResolvedValueOnce(h);
+}
+
 /**
  * Real wall-clock time (as file times are) plus `offset`, and a fake monotonic clock: each poll
  * moves it on, and `onPoll` runs (another holder's heartbeat, a clock jump).
@@ -157,6 +175,61 @@ describe("withWriteLock", () => {
       },
     });
     expect([ran, polls]).toEqual(["ran", 3]);
+  });
+
+  it("waits when a writer finishes its token between the size check and the read", async () => {
+    putLock(OTHER);
+    const file = owner();
+    const c = lease(() => {
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
+      rmSync(lock(), { recursive: true });
+    });
+    const result = await withWriteLock(dir, async () => "ran", {
+      ...c,
+      io: {
+        readFile: async (path, max) => {
+          if (path === file) await earlierSize(path, 0);
+          return REAL_IO.readFile(path, max);
+        },
+      },
+    });
+    expect([result, c.monotonic()]).toEqual(["ran", c.pollMs]);
+  });
+
+  it("restarts stale confirmation after a short read on the final check", async () => {
+    putLock(OTHER);
+    touchLock(Date.now() - 60_000);
+    const file = owner();
+    const c = lease();
+    let checks = 0;
+    const write = withWriteLock(dir, async () => "ran", {
+      ...c,
+      alive: () => true,
+      pollMs: CONFIRM_MS,
+      waitMs: 2 * CONFIRM_MS,
+      io: {
+        readFile: async (path, max) => {
+          if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2)
+            await earlierSize(path, statSync(path).size + 1);
+          return REAL_IO.readFile(path, max);
+        },
+      },
+    });
+    await expect(write).rejects.toBeInstanceOf(WriteLocked);
+    expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
+  });
+
+  it("reports a token read failure without entering or removing the lock", async () => {
+    putLock(OTHER);
+    const error = Object.assign(new Error("disk error"), { code: "EIO" });
+    const write = withWriteLock(dir, async () => "ran", {
+      ...lease(),
+      io: { readFile: () => Promise.reject(error) },
+    });
+    await expect(write).rejects.toBeInstanceOf(WriteLockFailed);
+    await expect(write).rejects.toHaveProperty("cause", error);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("refuses, running nothing, when the other write holds it through the wait", async () => {
@@ -596,6 +669,144 @@ describe("withWriteLock", () => {
       expect(existsSync(lock())).toBe(false);
     },
   );
+
+  it.each(["abort", "timeout", "zero wait"])(
+    "%s ends a queued wait even while the earlier write is stuck (#410)",
+    async (stop) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const ft = fakeTimeIo();
+      const ctl = new AbortController();
+      const release = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const first = withWriteLock(dir, async () => {
+        started.resolve();
+        await release.promise;
+        throw new Error("save failed");
+      }).catch((e) => e.message);
+      await started.promise;
+      const waiting = withWriteLock(dir, async () => calls.push("cancelled"), {
+        waitMs: stop === "zero wait" ? 0 : 100,
+        signal: ctl.signal,
+      }).catch((e) => e);
+      const next = withWriteLock(dir, async () => calls.push("next"));
+      const last = withWriteLock(dir, async () => calls.push("last"));
+      try {
+        if (stop === "abort") ctl.abort(new Error("stopped"));
+        if (stop === "timeout") await ft.advance(100);
+        else await ft.settle();
+        const outcome = await Promise.race([waiting, "still waiting"]);
+        if (stop === "abort") expect(outcome).toBe(ctl.signal.reason);
+        else expect(outcome).toBeInstanceOf(WriteLocked);
+        expect(getEventListeners(ctl.signal, "abort")).toHaveLength(0);
+        expect(calls).toEqual([]);
+      } finally {
+        release.resolve();
+        try {
+          await ft.run(Promise.all([first, waiting, next, last]));
+          expect(vi.getTimerCount()).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+      expect(await first).toBe("save failed");
+      expect(calls).toEqual(["next", "last"]);
+    },
+  );
+
+  it("uses one wait budget for the folder queue and another process's lock (#410)", async () => {
+    const c = lease();
+    const first = withWriteLock(dir, () => c.sleep(4_950), {
+      io: {
+        rmdir: async (path) => {
+          await REAL_IO.rmdir(path);
+          if (path === lock()) putLock(OTHER);
+        },
+      },
+    });
+    const queued = withWriteLock(dir, async () => "ran", {
+      ...c,
+      waitMs: 5_000,
+      alive: () => true,
+      sleep: async (ms) => {
+        await c.sleep(ms);
+        rmSync(lock(), { recursive: true });
+      },
+    });
+    await first;
+    await expect(queued).rejects.toBeInstanceOf(WriteLocked);
+    expect(c.monotonic()).toBe(5_000);
+  });
+
+  it.each([
+    ["abort", "claim"],
+    ["timeout", "claim"],
+    ["abort", "blocked folder"],
+    ["timeout", "blocked folder"],
+  ])("a queued write stops on %s during the final %s check (#410)", async (stop, step) => {
+    const folder = join(dir, ".kinetic");
+    if (step === "blocked folder") writeFileSync(folder, "not a folder");
+    const ctl = new AbortController();
+    const reason = new Error("cancelled");
+    let now = 0;
+    const first = withWriteLock(dir, async () => {
+      now = WAIT_MS - 1;
+    });
+    const interrupt = () => {
+      if (stop === "abort") ctl.abort(reason);
+      else now = WAIT_MS;
+    };
+    const write = vi.fn(async () => {});
+    const queued = withWriteLock(dir, write, {
+      signal: ctl.signal,
+      monotonic: () => now,
+      io: {
+        lstat: async (path) => {
+          const stat = await REAL_IO.lstat(path);
+          if (path === folder && stat.isFile()) interrupt();
+          return stat;
+        },
+        readdir: async (path) => {
+          const names = await REAL_IO.readdir(path);
+          if (path === lock()) interrupt();
+          return names;
+        },
+      },
+    });
+    await first;
+    if (stop === "abort") await expect(queued).rejects.toBe(reason);
+    else await expect(queued).rejects.toBeInstanceOf(WriteLocked);
+    expect(write).not.toHaveBeenCalled();
+    expect(existsSync(lock())).toBe(false);
+    expect(await withWriteLock(dir, async () => "next", { waitMs: 0 })).toBe("next");
+  });
+
+  it("shares the pause for another process even if the front writer gives up (#410)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const ft = fakeTimeIo();
+    const ctl = new AbortController();
+    try {
+      await withWriteLock(dir, () => ft.advance(TURN_MS));
+      const front = withWriteLock(dir, async () => "ran", { waitMs: POLL_MS }).catch((e) => e);
+      const next = withWriteLock(
+        dir,
+        async () => {
+          const started = performance.now();
+          expect(getEventListeners(ctl.signal, "abort")).toHaveLength(0);
+          ctl.abort();
+          return started;
+        },
+        { waitMs: 2 * POLL_MS + 1, signal: ctl.signal },
+      );
+      expect(await ft.run(Promise.all([front, next]))).toEqual([
+        expect.any(WriteLocked),
+        TURN_MS + 2 * POLL_MS,
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("after a second of writes without a gap, pauses once with the lock free", async () => {
     let t = 1_000_000;

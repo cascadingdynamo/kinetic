@@ -5,7 +5,7 @@
  * (a toast naming the file) and in Output (main's words). Its own module, so the window's kind
  * (`window.ts`) and its content (`CodeEditorView.tsx`) both read it.
  */
-import type { Refusal } from "@kinetic/project";
+import type { ShownRefusal } from "../../shared/bridge.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { mergeCodeText } from "../code/load.js";
 import { applyCodeChange, onCodeApplied, recordOutsideCode, setSnapshotGuard } from "../history.js";
@@ -41,7 +41,7 @@ export function say(fn: () => void): void {
   else fn();
 }
 
-function sayOutput(file: string, r: Refusal): void {
+function sayOutput(file: string, r: ShownRefusal): void {
   appendOutput({
     level: "warn",
     source: "Code",

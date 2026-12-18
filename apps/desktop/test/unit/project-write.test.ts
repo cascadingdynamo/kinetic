@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -17,9 +18,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { join } from "node:path";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
@@ -642,7 +642,7 @@ describe("applyProjectOperation", () => {
         checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined, core);
         return null;
       } catch (e) {
-        return e instanceof Error ? e.message : String(e);
+        return say`${quoted(e instanceof Error ? e.message : String(e))}`;
       }
     });
     expect(r).toMatchObject({
@@ -658,7 +658,7 @@ describe("applyProjectOperation", () => {
       dir,
       [set("test.prefs.a", 1), set("test.prefs.b", 2)],
       {},
-      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? "no" : null),
+      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? say`no` : null),
     );
     expect(r).toMatchObject({
       problem: { key: "project.write.undoImpossible" },
@@ -1054,7 +1054,7 @@ describe("the guard on the bytes a write read (#248)", () => {
   it("is given the bytes read and their document upgraded; its refusal writes nothing", async () => {
     writeFileSync(file(), V1);
     const seen: { bytes: string; version: unknown }[] = [];
-    const refusal = { code: "conflict.changedSince", message: "Changed since your read." };
+    const refusal = { code: "conflict.changedSince", message: say`Changed since your read.` };
     const r = await batch({
       guard: async (w) => {
         seen.push({ bytes: w.bytes.toString("utf8"), version: w.doc.schemaVersion });
@@ -1070,6 +1070,59 @@ describe("the guard on the bytes a write read (#248)", () => {
     writeFileSync(file(), SAMPLE);
     await batch({ guard: async () => ({ calls: [set("test.prefs.flag", false)], warnings: [] }) });
     expect(JSON.parse(read()).prefs["test.prefs.flag"]).toBe(false);
+  });
+
+  it("a missing folder separates the read-only preflight from the locked check", async () => {
+    writeFileSync(file(), SAMPLE);
+    const passes: [string, boolean][] = [];
+    await batch({
+      guard: async ({ phase }) => {
+        passes.push([phase, existsSync(join(dir, ".kinetic", "write.lock"))]);
+        return null;
+      },
+    });
+    expect(passes).toEqual([
+      ["preflight", false],
+      ["locked", true],
+    ]);
+  });
+
+  it("failed request tracking refuses the write before publishing any agent note", async () => {
+    writeFileSync(file(), SAMPLE);
+    let noted = false;
+    const r = await batch({
+      trackWrite: async () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      },
+      beforeWrite: async () => {
+        noted = true;
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    expect(noted).toBe(false);
+    expect(read()).toBe(SAMPLE);
+  });
+
+  it("settles each attempt under the same lock, even when another program saved first", async () => {
+    writeFileSync(file(), SAMPLE);
+    const lock = join(dir, ".kinetic", "write.lock");
+    const attempts: { written: boolean; sameLock: boolean }[] = [];
+    const r = await batch({
+      trackWrite: async () => {
+        const token = readdirSync(lock)[0];
+        if (attempts.length === 0) writeFileSync(file(), `${SAMPLE}\n`);
+        return async (written) => {
+          attempts.push({ written, sameLock: readdirSync(lock)[0] === token });
+          throw new Error("failed to update the ledger");
+        };
+      },
+    });
+    expect(attempts).toEqual([
+      { written: false, sameLock: true },
+      { written: true, sameLock: true },
+    ]);
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
   });
 });
 

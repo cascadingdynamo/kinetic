@@ -2,7 +2,16 @@
  * Plain-data description of each component's props (for `inspect`). Runs in the render worker,
  * where project components exist; the result crosses threads, so it holds only cloneable data.
  */
-import { BUILTIN_COMPONENTS, type ComponentRegistry, type PropDef } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  type ComponentRegistry,
+  joined,
+  jsonOf,
+  named,
+  type PropDef,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 
 /**
@@ -42,7 +51,7 @@ export interface ComponentInfo {
 function plain(v: unknown): unknown {
   try {
     const s = JSON.stringify(v);
-    return s === undefined ? null : JSON.parse(s);
+    return s === undefined ? null : (JSON.parse(s) as unknown);
   } catch {
     return null;
   }
@@ -96,13 +105,13 @@ export function describeComponents(
  * One prop as `kinetic inspect` prints it in text mode: kind (with its unit), default, limits and
  * whether it can be keyframed: `radius: number (pixels), default 0, min 0, animatable`.
  */
-export function propInfoLine(prop: string, d: PropInfo): string {
+export function propInfoLine(prop: string, d: PropInfo): Sentence {
   const limits = [
-    d.min !== undefined ? `min ${d.min}` : "",
-    d.max !== undefined ? `max ${d.max}` : "",
-    d.options ? `options ${d.options.join("|")}` : "",
-    d.assetKind ? `${d.assetKind} asset` : "",
-  ].filter(Boolean);
-  const kind = `${d.kind}${d.item ? ` of ${d.item.kind}` : ""}${d.unit ? ` (${d.unit})` : ""}`;
-  return `${prop}: ${kind}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`;
+    d.min !== undefined ? say`min ${d.min}` : null,
+    d.max !== undefined ? say`max ${d.max}` : null,
+    d.options ? say`options ${joined(d.options.map(named), "|")}` : null,
+    d.assetKind ? say`${named(d.assetKind)} asset` : null,
+  ].filter((l) => l !== null);
+  const kind = say`${named(d.kind)}${d.item ? say` of ${named(d.item.kind)}` : ""}${d.unit ? say` (${named(d.unit)})` : ""}`;
+  return say`${named(prop)}: ${kind}, default ${jsonOf(d.default)}${limits.length ? say`, ${joined(limits, ", ")}` : ""}${d.animatable ? ", animatable" : ""}`;
 }

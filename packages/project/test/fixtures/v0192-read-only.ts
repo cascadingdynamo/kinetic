@@ -7,6 +7,7 @@
  * stands for the shipped app reading a format 3 file (review M5), as v080-migrate.ts stands for
  * v0.8.0 reading format 2.
  */
+import type { Sentence } from "@kinetic/engine";
 import type { Problem } from "../../src/problems.js";
 
 const CURRENT_SCHEMA_VERSION = 2;
@@ -57,5 +58,6 @@ export function migrate(
 }
 
 function bad(code: Problem["code"], message: string, path: Problem["path"]): Problem {
-  return { severity: "error", code, message, path };
+  // a frozen copy of an old migration: its words were plain text then
+  return { severity: "error", code, message: message as Sentence, path };
 }

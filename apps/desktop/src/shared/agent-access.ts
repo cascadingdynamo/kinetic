@@ -5,6 +5,7 @@
  * setting, and the action names it (`access` in main/cli-commands.ts). A guard rail, not a
  * security boundary: an agent with a shell can change the files itself (docs/guide/ax.md).
  */
+import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { defineSetting, resolveValue } from "./settings/define.js";
 import type { AgentAccess, EnumSetting } from "./settings/types.js";
@@ -71,7 +72,7 @@ export const AGENT_ACCESS_SETTINGS = Object.fromEntries(
     `busy`: only for now, another program holds the file. */
 export type StoredSettings =
   | { values: Readonly<Record<string, unknown>> }
-  | { problem: string; busy?: true };
+  | { problem: Sentence; busy?: true };
 
 /** What each access setting holds once Kinetic can't tell what the user chose: no choice of theirs,
     so agents are refused and its row shows none chosen until they choose again. */
@@ -99,7 +100,7 @@ export const accessUnset = (values: Readonly<Record<string, unknown>>): boolean 
   );
 
 /** A refusal with what to do about it. */
-export type AccessRefusal = Refusal & { fix: string };
+export type AccessRefusal = Refusal & { fix: Sentence };
 
 /** The gate's answer; anything but "allowed" comes with the refusal to give the agent. */
 export type AccessAnswer =
@@ -119,27 +120,30 @@ export function agentAccess(
   const asked = [categories].flat();
   if (asked.length === 0) throw new Error("agentAccess was asked about no category");
   const named = (rows: readonly AgentAccessCategory[]) =>
-    `${rows.map((c) => `"${en[CATEGORIES[c].title].text}"`).join(" and ")} in Settings > Agents`;
+    say`${joined(
+      rows.map((c) => quoted(en[CATEGORIES[c].title].text)),
+      " and ",
+    )} in Settings > Agents`;
   const refuse = (
     access: "ask" | "blocked",
     code: string,
-    message: string,
-    fix: string,
+    message: Sentence,
+    fix: Sentence,
   ): AccessAnswer => ({ access, refusal: { code: `agentAccess.${code}`, message, fix } });
   if ("problem" in stored && stored.busy)
     return refuse(
       "blocked",
       "unreadable",
-      `Can't read ${named(asked)} for now: ${stored.problem}.`,
-      "Try again in a moment. If it stays so, tell the user which file is held.",
+      say`Can't read ${named(asked)} for now: ${stored.problem}.`,
+      say`Try again in a moment. If it stays so, tell the user which file is held.`,
     );
   const it = (rows: readonly unknown[]) => (rows.length > 1 ? "them" : "it");
   if ("problem" in stored)
     return refuse(
       "blocked",
       "unreadable",
-      `Can't read ${named(asked)}: ${stored.problem}. Only Kinetic itself repairs it.`,
-      `Ask the user to open Kinetic, then to set ${it(asked)} again in Settings > Agents.`,
+      say`Can't read ${named(asked)}: ${stored.problem}. Only Kinetic itself repairs it.`,
+      say`Ask the user to open Kinetic, then to set ${it(asked)} again in Settings > Agents.`,
     );
   const levels = asked.map((category) => {
     const def = AGENT_ACCESS_SETTINGS[category];
@@ -155,24 +159,24 @@ export function agentAccess(
     return refuse(
       "blocked",
       "blocked",
-      `${names(blocked)} ${are(blocked)} Blocked: only the user can change that.`,
-      "Tell the user. Don't work around it.",
+      say`${names(blocked)} ${are(blocked)} Blocked: only the user can change that.`,
+      say`Tell the user. Don't work around it.`,
     );
   if (unreadable.length > 0)
     return refuse(
       "blocked",
       "unreadable",
       unreadable.every((r) => r.raw === CHOOSE_AGAIN)
-        ? `${names(unreadable)} must be set again: Kinetic repaired its settings and can't tell what the user chose.`
-        : `${names(unreadable)} ${unreadable.length > 1 ? "hold values" : "holds a value"} Kinetic doesn't know. Only the user can set ${it(unreadable)} again.`,
-      `Ask the user to set ${it(unreadable)} again in Settings > Agents.`,
+        ? say`${names(unreadable)} must be set again: Kinetic repaired its settings and can't tell what the user chose.`
+        : say`${names(unreadable)} ${unreadable.length > 1 ? "hold values" : "holds a value"} Kinetic doesn't know. Only the user can set ${it(unreadable)} again.`,
+      say`Ask the user to set ${it(unreadable)} again in Settings > Agents.`,
     );
   if (ask.length > 0)
     return refuse(
       "ask",
       "ask",
-      `${names(ask)} ${are(ask)} Ask First: only the user lets an agent do this.`,
-      `Ask the user: they do it themselves in Kinetic, or set ${it(ask)} to Allowed there. A yes in the chat is not enough.`,
+      say`${names(ask)} ${are(ask)} Ask First: only the user lets an agent do this.`,
+      say`Ask the user: they do it themselves in Kinetic, or set ${it(ask)} to Allowed there. A yes in the chat is not enough.`,
     );
   return { access: "allowed" };
 }
