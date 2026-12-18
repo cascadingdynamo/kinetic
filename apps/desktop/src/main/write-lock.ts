@@ -10,19 +10,16 @@
  * The lock is a directory made exclusively. Its sole file, `<token>.json`, holds
  * `{ pid, token }` and, on Linux, `boot` (the kernel's boot id) and `ticks` (the process's start,
  * in raw clock ticks since that boot, from `/proc`): a random token, so only its owner removes
- * it, and the facts that tell a reused pid apart without a clock. It is a lease: its holder
- * touches the file (its mtime) every `HEARTBEAT_MS` while it holds it.
+ * it, and the facts that tell a reused pid apart without a clock. The holder still touches the
+ * file every `HEARTBEAT_MS` for earlier versions of Kinetic that rely on that heartbeat.
  *
  * A lock is stale, and removed, when:
  * - its process is gone, or it is this process's own but not held (a crash, and the pid came back);
- * - (Linux) it is from another boot, or the process with its pid started at other ticks (reused);
- * - without proof of a matching process start (Windows included, where pids come back soon),
- *   it has not been touched for `LEASE_MS`, or not since before the system started (`os.uptime`).
- * The last rule reads wall-clock times, which jump (an NTP step, a clock set by hand), so it also
- * needs the lock to have stayed exactly as it was (bytes and mtime) for `CONFIRM_MS` of this
- * process's monotonic clock while it watched: a live holder touches it within that, after any
- * jump. The wait itself runs on the monotonic clock too. A lock that is empty or unreadable is one
- * being written this instant: stale once older than `EMPTY_LOCK_GRACE_MS` and unchanged as above.
+ * - (Linux) it is from another boot, or the process with its pid started at other ticks (reused).
+ * A paused holder can resume at its final rename. A missed heartbeat or a timestamp before
+ * system startup cannot prove it is gone. If a pid looks live and reuse cannot be proven,
+ * wait for release or exit. An empty lock may still be under construction: it must be older
+ * than `EMPTY_LOCK_GRACE_MS` and unchanged for `CONFIRM_MS` on the monotonic clock.
  * Otherwise the write waits, checking every `POLL_MS`, for at most `WAIT_MS`, then is refused:
  * another Kinetic is writing. An abort (`signal`: Ctrl+C in `kinetic apply`) ends the wait,
  * writing nothing.
@@ -58,7 +55,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { utimes } from "node:fs/promises";
-import { uptime as osUptime } from "node:os";
 import { join, resolve } from "node:path";
 import { type Sentence, say } from "@kinetic/engine";
 import { type FileIo, ioOf, readStoreFile, unlinkWithRetry } from "./atomic-file.js";
@@ -83,10 +79,7 @@ export const TURN_MS = 1_000;
 export const EMPTY_LOCK_GRACE_MS = 10_000;
 /** How often a holder touches its lock. */
 export const HEARTBEAT_MS = 2_000;
-/** A lock not touched for this long is left over, whatever its pid. */
-export const LEASE_MS = 2 * WAIT_MS;
-/** How long a lock must stay exactly as it was, on the monotonic clock, before a wall-clock rule
-    may call it left over: more than two heartbeats, for file times as coarse as 2 s (FAT). */
+/** How long an empty lock must stay unchanged, even with file times as coarse as 2 s (FAT). */
 export const CONFIRM_MS = 5_000;
 
 interface LockBody {
@@ -105,8 +98,6 @@ export interface WriteLockSeam {
   startOf?: (pid: number) => number | undefined;
   /** This boot's id, when known (Linux); else undefined. */
   bootId?: () => string | undefined;
-  /** Seconds since the system started (`os.uptime`). */
-  uptime?: () => number;
   /** Wall-clock time (ms), as file times are. */
   now?: () => number;
   /** A clock that never jumps (ms); `now` when a test gives only that. */
@@ -114,7 +105,6 @@ export interface WriteLockSeam {
   pid?: number;
   waitMs?: number;
   pollMs?: number;
-  leaseMs?: number;
   sleep?: (ms: number) => Promise<void>;
   /** Sets a file's times (ms): the heartbeat. */
   touch?: (path: string, ms: number) => Promise<void>;
@@ -288,9 +278,7 @@ async function takeLock<T>(
   const alive = o.alive ?? pidAlive;
   const startOf = o.startOf ?? linuxStartOf;
   const now = o.now ?? Date.now;
-  const uptime = o.uptime ?? osUptime;
   const pid = o.pid ?? process.pid;
-  const leaseMs = o.leaseMs ?? LEASE_MS;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const touch = o.touch ?? ((p: string, ms: number) => utimes(p, ms / 1000, ms / 1000));
   const every =
@@ -342,10 +330,11 @@ async function takeLock<T>(
 
   /** Whether the lock read as `bytes` is left over. */
   const stale = async (file: string, bytes: Buffer): Promise<boolean> => {
-    const mtime = (await io.stat(file)).mtimeMs;
-    const age = now() - mtime;
     const b = bodyOf(bytes);
-    if (b === null) return age > EMPTY_LOCK_GRACE_MS && unchanged(bytes, mtime);
+    if (b === null) {
+      const mtime = (await io.stat(file)).mtimeMs;
+      return now() - mtime > EMPTY_LOCK_GRACE_MS && unchanged(bytes, mtime);
+    }
     if (b.pid === pid) return !held.has(b.token);
     if (!alive(b.pid)) return true;
     if (b.boot !== undefined && boot !== undefined) {
@@ -353,9 +342,7 @@ async function takeLock<T>(
       const start = b.ticks === undefined ? undefined : startOf(b.pid);
       if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
     }
-    // not touched for the lease, or not since the system started
-    const untouched = age > leaseMs || mtime < now() - uptime() * 1000 - 1000;
-    return untouched && unchanged(bytes, mtime);
+    return false;
   };
 
   /** Removes a lock: its token's file `name`, then the folder. Windows can deny either for an
