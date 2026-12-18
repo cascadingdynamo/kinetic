@@ -18,11 +18,13 @@ import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { notifyAll } from "../listeners.js";
+import { holdClose } from "../look/kit/close-guard.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
+import { restoreFocus } from "../look/kit/focus-modality.js";
 import { onEnding, settleEndingInput } from "../shell/app-ending.js";
 import { blockingInput } from "../shell/unsaved-ending.js";
 import { useStore } from "../store.js";
-import { carryWindow } from "../window-scope.js";
+import { carryWindow, focusAppWindow, MAIN_WINDOW, windowDocument } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
 import { sayFollowUp } from "./feedback.js";
 import {
@@ -171,7 +173,7 @@ export function restartAfterwards(
     returns a step for the kit to run once the question has released focus.
     `handedOff` once the request is sent: the restart is main's work from then on. */
 async function restartThenWait(handedOff: HandedOff) {
-  const restarted = startRestart();
+  const restarted = startRestart("question");
   if (typeof restarted === "function") return { changed: false, say: restarted };
   handedOff();
   // nothing restarted: the question closes, and nothing is said
@@ -193,7 +195,7 @@ onEnding(async () => {
  * turned it back (#147) or a field needs correction (#286).
  */
 export async function restartKinetic(): Promise<"cancelled" | undefined> {
-  const restarted = startRestart();
+  const restarted = startRestart("command");
   if (typeof restarted === "function") {
     restarted();
     return "cancelled";
@@ -202,20 +204,34 @@ export async function restartKinetic(): Promise<"cancelled" | undefined> {
 }
 
 /** A question must close before its caller can return focus to the field. */
-function startRestart() {
-  const show = blockingInput();
-  if (show) return show;
+function startRestart(from: "command" | "question") {
+  return blockingInput() ?? sendRestart(from === "command");
+}
+
+async function sendRestart(direct: boolean) {
+  const focused = direct ? windowDocument(SETTINGS_WINDOW)?.activeElement : undefined;
   // a value still being typed (Settings' field, never left) is sent before main refuses writes;
   // its write is then part of what the restart's ending waits for
   settleEndingInput();
+  // The question already blocks interaction. For the direct command, keep Settings inert too:
+  // search or a section change could unmount the field while main cannot accept its value.
+  // Main may never answer, so this hold must leave the OS free to end the app.
+  const release = direct
+    ? holdClose(() => focusAppWindow(MAIN_WINDOW), { in: MAIN_WINDOW, window: false })
+    : undefined;
   if (++restarting === 1) notifyAll(restartListeners, "restart");
-  return window.kinetic.app.restart().finally(() => {
-    if (--restarting > 0) return;
-    // Main has restored the windows. Remember the field before releasing the temporary hold.
-    const field = blockingInput();
-    notifyAll(restartListeners, "restart");
-    field?.();
-  });
+  try {
+    return await window.kinetic.app.restart();
+  } finally {
+    release?.();
+    if (--restarting === 0) {
+      // Main has restored the windows. Already delivered input takes priority over the old focus.
+      const field = blockingInput();
+      notifyAll(restartListeners, "restart");
+      if (field) field();
+      else if (focused) restoreFocus(focused);
+    }
+  }
 }
 
 /** Restarts asked of main and not answered yet. */

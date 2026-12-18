@@ -22,6 +22,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
+  OPEN_WAIT_MS,
   press,
   typeText,
 } from "./app-harness.js";
@@ -447,6 +448,58 @@ const TOAST_EXPORTED =
   "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";
 
 const INVALID = "kate";
+const RESTART = "window.__kineticTest.api.runCommand('app.restart').then(() => 0)";
+const SEARCH = "document.querySelector('[data-settings-search] input')";
+const EDITOR_INPUT = `document.querySelector('${EDITOR_FIELD}')`;
+
+// Late input can already be on its way. dispatchEvent can deliver it even to an inert field.
+// Navigation, in contrast, must be possible only when the browser lets the search box take focus.
+function enterText(field: string, text: string, requireFocus = false): string {
+  return `(() => {
+    const input = ${field};
+    input.focus();
+    if (${requireFocus} && document.activeElement !== input) return false;
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    set.call(input, ${JSON.stringify(text)});
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    return true;
+  })()`;
+}
+
+it("direct restart pauses Settings navigation until a launch cancels it (#286)", async () => {
+  const a = await launchApp({ size: [900, 650], mode: "shown" });
+  app = a;
+  await a.ui(`(window.__kineticTest.openSettings({ settingId: "${EDITOR}" }), 0)`);
+  await a.waitFor(SETTINGS_OPEN, { label: "Settings opened" });
+  const s = a.win("settings");
+  await s.waitFor(`!!${EDITOR_INPUT}`, { label: "the editor command field" });
+  await a.whenSettled();
+  await a.holdWrites(true, "machine.json");
+  try {
+    expect(await s.ui(enterText(EDITOR_INPUT, TYPED, true))).toBe(true);
+    await a.ui(`(window.__restart = ${RESTART}, 0)`);
+    await expect.poll(async () => (await a.windowShown()).hides, { timeout: OPEN_WAIT_MS }).toBe(1);
+    const inert = await s.ui(`!!${SEARCH}.closest("[inert]")`);
+    const canSearch = await s.ui(`(${SEARCH}.focus(), document.activeElement === ${SEARCH})`);
+    await a.launchArrives();
+    await a.ui("window.__restart");
+    expect(await a.restarts()).toEqual([]);
+    expect(inert).toBe(true);
+    expect(canSearch).toBe(false);
+  } finally {
+    await a.holdWrites(false);
+  }
+  await s.waitFor(`document.activeElement === ${EDITOR_INPUT}`, {
+    label: "focus returned to Settings",
+  });
+  expect(await s.ui(enterText(SEARCH, "no such setting", true))).toBe(true);
+  await s.waitFor(`!${EDITOR_INPUT}`, { label: "search filters out the editor" });
+  expect(await s.ui(enterText(SEARCH, "", true))).toBe(true);
+  await s.waitFor(`${EDITOR_INPUT}?.value === ${JSON.stringify(TYPED)}`, {
+    label: "the saved editor",
+  });
+});
+
 it.each([
   { action: "close", before: INVALID, late: [], submit: "none" },
   { action: "restart", before: INVALID, late: [], submit: "blur" },
@@ -469,18 +522,9 @@ it.each([
     await app.ui(`(window.__kineticTest.openSettings({ settingId: "${EDITOR}" }), 0)`);
     await app.waitFor(SETTINGS_OPEN, { label: "Settings opened" });
     const s = app.win("settings");
-    const field = `document.querySelector('${EDITOR_FIELD}')`;
+    const field = EDITOR_INPUT;
     await s.waitFor(`!!${field}`, { label: "the editor command field" });
-    const type = (text: string) =>
-      s.ui(`(() => {
-        const input = ${field};
-        input.focus();
-        const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-        set.call(input, ${JSON.stringify(text)});
-        input.dispatchEvent(new window.Event("input", { bubbles: true }));
-        return 0;
-      })()`);
-    const restart = "window.__kineticTest.api.runCommand('app.restart').then(() => 0)";
+    const type = (text: string) => s.ui(enterText(field, text));
     if (before) {
       await type(before);
       expect(await s.ui(`[document.activeElement === ${field}, ${field}.value]`)).toEqual([
@@ -512,26 +556,30 @@ it.each([
       expect(await app.closeWindow()).toBe(true);
     } else if (before === INVALID) {
       await submitText();
-      await app.ui(restart);
+      await app.ui(RESTART);
     } else {
       // A restart writes state before hiding the windows. Hold that write and any earlier
       // setting still saving, so its acknowledgement lands after any new typing.
       await app.holdWrites(true);
       let pending: unknown;
+      let navigated: unknown = false;
       try {
         if (!late.length) {
           await submitText();
           expect(await app.ui(value(EDITOR))).toBe(submit === "none" ? "" : before);
         }
-        await app.ui(`(window.__restart = ${restart}, 0)`);
+        await app.ui(`(window.__restart = ${RESTART}, 0)`);
         await app.ui("window.kinetic.state.get()");
         pending = await app.ui(value(EDITOR));
         for (const text of late) await type(text);
         if (late.length) await submitText();
+        if (late.length && submit === "Enter")
+          navigated = await s.ui(enterText(SEARCH, "no such setting", true));
       } finally {
         await app.holdWrites(false);
       }
       await app.ui("window.__restart");
+      expect(navigated).toBe(false);
       expect(pending).toBe(before);
     }
     const text = late.at(-1) ?? before;
@@ -551,7 +599,7 @@ it.each([
       }
       expect(await s.ui(`${field}.hasAttribute("aria-invalid")`)).toBe(false);
       if (action !== "close") {
-        await app.ui(restart);
+        await app.ui(RESTART);
       } else {
         const a = app;
         app = undefined;
