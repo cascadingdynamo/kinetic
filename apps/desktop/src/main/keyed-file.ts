@@ -698,8 +698,10 @@ export class KeyedFile {
     }
   }
 
-  private heldValues(values: Readonly<Record<string, unknown>>) {
-    return Object.fromEntries(Object.entries(values).filter(([id]) => this.held.has(id)));
+  private heldValues() {
+    return Object.fromEntries(
+      Object.entries(this.content.values).filter(([id]) => this.held.has(id)),
+    );
   }
 
   /** True if the values changed, undefined if the bytes were broken. */
@@ -714,7 +716,7 @@ export class KeyedFile {
     if (this.held.size) {
       // Once a key appears on disk, a later absence is a reset by another writer.
       for (const id of Object.keys(read.values)) this.held.delete(id);
-      read.values = { ...this.heldValues(this.content.values), ...read.values };
+      read.values = { ...this.heldValues(), ...read.values };
     }
     if (isDeepStrictEqual(read, this.content)) return false;
     this.content = read;
@@ -750,9 +752,9 @@ export class KeyedFile {
     return this.writes.run(async () => {
       const changed = await this.takeOutside().catch(() => undefined);
       if (changed === undefined) return;
-      // A reset may already be queued. Save only keys still present when this plan runs.
+      // Save the merged content without treating held values as explicit edits.
       if (this.held.size)
-        void this.update((now) => ({ patch: this.heldValues(now), result: 0 })).catch(() => {});
+        void this.fold(() => ({ write: this.held.size > 0, result: 0 })).catch(() => {});
       if (changed) this.reloaded();
     });
   }
@@ -825,6 +827,13 @@ export class KeyedFile {
     }
     this.content = next;
     return undefined;
+  }
+
+  /** The writer that holds the lock may still supply some of the missing keys. */
+  private waitForWriter(): void {
+    const record = newRecord(undefined);
+    if (this.held.size) record.changes.fill = this.heldValues();
+    this.holdBeside(record, false);
   }
 
   /** From now on changes go to the pending file, until the watch finds the file free. */
@@ -967,7 +976,7 @@ export class KeyedFile {
     // shortcut: what another process writes between this read and rename is lost, which beats
     // surely losing the changes; give a project's prefs a pending file if that ever shows
     if (this.inProject) return write();
-    this.holdBeside(newRecord(undefined), false);
+    this.waitForWriter();
     return this.flushPlans(plans);
   }
 
@@ -1030,7 +1039,7 @@ export class KeyedFile {
     } catch (e) {
       // nothing ran. Another process keeps the lock: the changes wait beside the file
       if (!(e instanceof WriteLocked) || !this.keepsPending) throw e;
-      if (!this.lock) this.holdBeside(newRecord(undefined), false);
+      if (!this.lock) this.waitForWriter();
       await this.runPlans(plans, outcomes);
     }
   }

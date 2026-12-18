@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedUserSettings } from "../../src/main/agent-access.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { ProjectLocalPrefs } from "../../src/main/project-local.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
@@ -278,6 +279,59 @@ describe("settings.json and machine.json", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it.each(["restart", "watch", "last save"] as const)(
+    "a blocked merge keeps newer disk values and explicit edits on %s",
+    async (resume) => {
+      const { file } = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+      await file.setMany({ keep: 11, changes: 22, edited: 1, reset: 1 });
+      rmSync(join(dir, "settings.json"));
+      await file.refresh();
+      put({ version: 2, values: {} });
+      const free = stuckLock(dir);
+      try {
+        if (resume === "last save") {
+          // The session ends after the automatic write is queued, before it runs.
+          const refreshing = file.refresh();
+          const editing = file.setMany({ edited: 2 }, ["reset"]);
+          await refreshing;
+          expect(file.flushSync()).toBe(true);
+          expect(read("settings.json.pending")).toMatchObject({
+            fill: { keep: 11, changes: 22 },
+            set: { edited: 2 },
+            removed: ["reset"],
+          });
+          await editing;
+        } else {
+          await file.refresh();
+          await file.whenWritten();
+          await file.setMany({ edited: 2 }, ["reset"]);
+        }
+        // The writer that held the lock finishes after the app wrote its pending changes.
+        put({ version: 2, values: { changes: 33, edited: 3, reset: 4 } });
+        const expected = { keep: 11, changes: 33, edited: 2 };
+        expect(await storedUserSettings(dir)).toEqual({ values: expected });
+        if (resume !== "watch") {
+          file.stop();
+          free();
+          const next = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+          await whenBackupsWritten();
+          expect(next.file.values()).toEqual(expected);
+        } else {
+          const joined = new Promise<void>((resolve) => {
+            file.onReloaded = resolve;
+          });
+          free();
+          await joined;
+          expect(file.values()).toEqual(expected);
+        }
+        expect(read("settings.json").values).toEqual(expected);
+        expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+      } finally {
+        file.stop();
+      }
+    },
+  );
+
   it("a blocked merge keeps only the app's missing values and reset in the pending file", async () => {
     const { file } = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
     await file.setMany({ "a.b.keep": 1, "a.b.reset": 1 });
@@ -289,7 +343,7 @@ describe("settings.json and machine.json", () => {
       await Promise.all([file.refresh(), file.remove("a.b.reset")]);
       await file.whenWritten();
       expect(read("settings.json.pending")).toMatchObject({
-        set: { "a.b.keep": 1 },
+        fill: { "a.b.keep": 1 },
         removed: ["a.b.reset"],
       });
     } finally {
