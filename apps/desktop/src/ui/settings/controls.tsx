@@ -324,7 +324,12 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
       reserveError
       onChange={change}
       onEnter={save}
-      onBlur={save}
+      onBlur={() => {
+        // A window losing focus can leave this field active, even as a restart returns to it.
+        const field = input.current;
+        if (field && field.ownerDocument.activeElement === field) return;
+        save();
+      }}
       {...(end ? { end: end(fill) } : {})}
     />
   );
