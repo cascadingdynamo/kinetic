@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Text of a project or an agent inside Kinetic's own sentences (docs/guide/ax.md, Refusals): a
  * value in quotes it can't close, on one line, so it never reads as Kinetic's own words. A guard
@@ -146,17 +148,60 @@ export const noHiddenBreaks = (text: string): string =>
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
+/** A value from zod's issue (an option of an enum or literal), as a sentence of Kinetic's names it. */
+const valueText = (v: unknown): Quoted =>
+  typeof v === "string" ? quoted(v) : jsonOf(typeof v === "bigint" ? String(v) : v);
+
+const zodWords = z.locales.en().localeError;
+
 /**
- * What zod says of an issue, as a sentence of Kinetic's. zod's own words hold none of the input but
- * the keys it didn't expect, which are quoted here; Kinetic's schemas put input in their messages
- * only through `quoted` (the guard test in mcp-project-text.test.ts plants marks to check both).
+ * What zod says of an issue, as a sentence of Kinetic's. zod's own words for an issue that carries
+ * values (options, keys, a prefix or pattern), which may be the project's, are never used: the
+ * sentence is Kinetic's, each value quoted. zod's words for the other codes hold only type names
+ * and numbers. A schema's own message is Kinetic's and stays; its schemas put input in one only
+ * through `quoted` (the guard test in mcp-project-text.test.ts plants marks to check them).
  */
-export function zodSays(issue: {
-  code: string;
-  message: string;
-  keys?: readonly PropertyKey[];
-}): Sentence {
-  if (issue.code === "unrecognized_keys" && issue.keys)
-    return say`Unrecognized ${issue.keys.length === 1 ? "key" : "keys"}: ${joined(issue.keys.map(quoted), ", ")}`;
-  return issue.message as Sentence;
+export function zodSays(issue: z.core.$ZodIssue): Sentence {
+  const own = (): Sentence | null => {
+    const said = zodWords({ ...issue, input: undefined });
+    return issue.message === (typeof said === "string" ? said : said?.message)
+      ? null
+      : (issue.message as Sentence);
+  };
+  const list = (vs: readonly unknown[]) => joined(vs.map(valueText), " | ");
+  switch (issue.code) {
+    case "unrecognized_keys":
+      return (
+        own() ??
+        say`Unrecognized ${issue.keys.length === 1 ? "key" : "keys"}: ${joined(issue.keys.map(quoted), ", ")}`
+      );
+    case "invalid_value":
+      return (
+        own() ??
+        (issue.values.length === 1
+          ? say`Expected ${valueText(issue.values[0])}`
+          : say`Expected one of ${list(issue.values)}`)
+      );
+    case "invalid_union": {
+      // a discriminated union's options; zod's types leave the member out
+      const options = (issue as { options?: readonly unknown[] }).options;
+      return options?.length
+        ? (own() ?? say`Invalid discriminator value. Expected ${list(options)}`)
+        : (issue.message as Sentence);
+    }
+    case "invalid_format":
+      if (issue.format === "starts_with")
+        return own() ?? say`Must start with ${quoted((issue as { prefix?: string }).prefix)}`;
+      if (issue.format === "ends_with")
+        return own() ?? say`Must end with ${quoted((issue as { suffix?: string }).suffix)}`;
+      if (issue.format === "includes")
+        return own() ?? say`Must include ${quoted((issue as { includes?: string }).includes)}`;
+      if (issue.format === "regex")
+        return own() ?? say`Must match the pattern ${quoted(issue.pattern)}`;
+      return issue.message as Sentence;
+    default:
+      // invalid_type, too_big, too_small, not_multiple_of, invalid_key, invalid_element and
+      // custom: zod's words hold only type names and numbers, or are the schema's own.
+      return issue.message as Sentence;
+  }
 }

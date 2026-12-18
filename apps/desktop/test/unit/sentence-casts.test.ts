@@ -4,9 +4,15 @@
  * that names one (directly, through an alias, a renamed import or `import(...)`), nor
  * to `never`, `any` or a literal, which go into a Sentence unchecked. Read from the syntax tree,
  * so a cast over two lines is one too. JSON.parse's `any` is cast at once (`as unknown`), and an
- * `any` written out is a lint error in src (biome.json). shortcut: a cast to a type that only has a
- * member of them (Problem, Refusal) isn't found, and could carry plain text in that member; with
- * the TypeScript API back (TS 7 has none in JS yet) check each cast's type for the brand.
+ * `any` written out is a lint error in src (biome.json).
+ *
+ * A backstop behind the brand, the mark-planting tests (mcp-project-text.test.ts) and review: it
+ * reads names, not types, so it doesn't catch `as typeof x`, `as ReturnType<typeof say>`, an
+ * indexed type (`Problem["message"]`), a generic `x as T`, a type predicate (`x is Sentence`), an
+ * assertion function (`asserts x is Sentence`), an overload whose signature returns a Sentence, `as
+ * unknown as SomeObjectType`, or a cast to an object type with a Sentence member (Problem,
+ * Refusal). shortcut: those limits, until the TypeScript API is back (TS 7 has none in JS yet) to
+ * check each cast's type for the brand.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
