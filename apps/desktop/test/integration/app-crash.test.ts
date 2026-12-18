@@ -341,6 +341,21 @@ describe("closed unexpectedly", () => {
     await expectNoDialog(second);
   }, 90000);
 
+  it("a profile Kinetic can't write to: the app starts and says this run isn't logged (#78)", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    // a file where the logs folder goes, a folder where the marker goes
+    writeFileSync(join(diagnosticsDir, "logs"), "x");
+    mkdirSync(join(userDataDir, "session.marker"));
+    const app = await launch({ userDataDir, diagnosticsDir });
+    await app.waitFor(
+      `window.__kineticTest.toasts().some((t) => t.includes("this run isn't logged"))`,
+      { label: "the not-logged notice" },
+    );
+    await expectNoDialog(app);
+    await app.quit();
+  }, 90000);
+
   it("a window error in a session that then quit cleanly → no dialog", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
