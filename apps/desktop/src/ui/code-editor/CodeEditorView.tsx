@@ -66,6 +66,7 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
   const asks = useSyncExternalStore(editorAsks.subscribe, editorAsks.get);
   const onTop = useSyncExternalStore(subscribeWindows, () => keepOnTop(windowKey));
   const goTo = useRef<HTMLSpanElement>(null);
+  const goToKey = fileShortcut("codeEditor.goToFile");
   const shown = tabs.find((tab) => tab.file === active) ?? null;
   const panel = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -95,11 +96,15 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
             icon={<SearchIcon />}
             aria-haspopup="menu"
             aria-expanded={asks.files}
-            aria-keyshortcuts={ariaKeyShortcuts(formatShortcut("Ctrl+P"))}
+            aria-keyshortcuts={goToKey?.aria}
             onClick={() => editorAsks.set({ files: !asks.files })}
           >
             <span className="k-ce-goto-text">{t("codeEditor.goToFile.button")}</span>
-            <Kbd className="k-ce-goto-key">{formatShortcut("Ctrl+P")}</Kbd>
+            {goToKey && (
+              <Kbd inControl className="k-ce-goto-key">
+                {goToKey.shown}
+              </Kbd>
+            )}
           </Button>
         </span>
         <CommandButton
@@ -167,11 +172,12 @@ export function CodeEditorView({ windowKey }: { windowKey: string }) {
   );
 }
 
-/** The keys of Close File as the tabs announce them ("Control+W"), from the command's own. */
-function closeKeys(): string | undefined {
-  const c = getCommands().find((x) => x.id === "codeEditor.closeFile");
+function fileShortcut(id: string) {
+  const c = getCommands().find((x) => x.id === id);
   const key = c ? shortcutIn(c).shortcut : undefined;
-  return key ? ariaKeyShortcuts(formatShortcut(key)) : undefined;
+  if (!key) return undefined;
+  const shown = formatShortcut(key);
+  return { shown, aria: ariaKeyShortcuts(shown) };
 }
 
 /** Switching sides keeps the same strip, focused tab and mounted code view. */
@@ -193,7 +199,7 @@ function Tabs({
       label={t("codeEditor.tabs")}
       panel={panel}
       value={tabs.find((tab) => tab.file === active)?.id.toString() ?? null}
-      closeKeys={closeKeys()}
+      closeKeys={fileShortcut("codeEditor.closeFile")?.aria}
       more={{
         label: (count) => t("codeEditor.more.count", { count }),
         list: t("codeEditor.more.list"),

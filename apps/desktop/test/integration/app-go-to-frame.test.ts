@@ -93,12 +93,11 @@ describe("go to frame: the readout", () => {
     expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(VALUE)})`)).toBe(true);
     expect(await a.ui("document.activeElement.tagName")).toBe("BUTTON");
     expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 42");
-    // Keyboard focus shows the tip at once, and the readout is described by it.
+    // Keyboard focus shows the full tip. The control exposes the hint and shortcut separately.
     await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"), {
       timeout: INPUT_WAIT_MS,
     });
-    // The focused button itself is described by the hint, and names its shortcut.
-    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit (G)");
+    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit");
     expect(await a.ui("document.activeElement.getAttribute('aria-keyshortcuts')")).toBe("G");
 
     press(a, "Enter");
@@ -536,7 +535,11 @@ describe("tooltips: what a screen reader hears", () => {
 
   it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {
     const a = await open();
-    expect(await describedAs(a, VALUE)).toBe("Double-click to edit (G)");
+    expect(await describedAs(a, VALUE)).toBe("Double-click to edit");
+    // The zoom gesture is part of the hint itself.
+    const zoom = '.k-transport [aria-label^="Zoom:"]';
+    expect(await describedAs(a, zoom)).toContain("+wheel");
+    expect(await attr(a, zoom, "aria-keyshortcuts")).toBe(null);
     // The copy is read through aria-describedby only, never as page text of its own.
     expect(
       await a.ui(`[...document.querySelectorAll('.k-tip-anchor > .k-visually-hidden')]
