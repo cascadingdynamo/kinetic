@@ -12,6 +12,7 @@ import { env } from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
+  clashesWith,
   type OperationCall,
   type ProjectDoc,
   type Touched,
@@ -23,9 +24,9 @@ import { firstDifference } from "../src/operations/self-check.js";
 import { editingDoc } from "./fixtures.js";
 import { mainProject } from "./main-oracle.js";
 import { testContext } from "./operation-kit.js";
-import { randomCall, seeded } from "./random-edits.js";
+import { clipOf, randomCall, ridesClip, seeded } from "./random-edits.js";
 
-/** Main before #78 (`main-oracle.ts`): the P1 fuzz counts a loss only where main's undo has none. */
+/** Where git has the baseline, also count how many losses the batch's undo prevented. */
 const main = await mainProject();
 
 const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
@@ -33,55 +34,6 @@ const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 const run = (d: ProjectDoc, calls: OperationCall[], P = { applyBatch }) => {
   const r = P.applyBatch(d, calls, testContext());
   return "problem" in r ? null : r;
-};
-
-type Obj = Record<string, unknown>;
-
-/** The value at `path` in `v`, a list with ids stepped by id as `Touched` names them. */
-const at = (v: unknown, path: readonly string[]): unknown =>
-  path.reduce<unknown>((x, k) => {
-    if (Array.isArray(x)) return x.find((i) => (i as Obj | null)?.id === k);
-    return x && typeof x === "object" ? (x as Obj)[k] : undefined;
-  }, v);
-
-/** Clip `id` of `doc`, on whichever track it sits. */
-const clipOf = (doc: ProjectDoc, id: string): Obj | undefined => {
-  for (const tr of (doc as { tracks?: { clips?: Obj[] }[] }).tracks ?? []) {
-    const c = tr.clips?.find((x) => x.id === id);
-    if (c) return c;
-  }
-  return undefined;
-};
-
-/** A keyframe's frame moved by a clip move (`moveClip`, `moveClips` shift them all with the clip), by exactly
-    the clip's own delta: anything else would be a loss the move hid. */
-const ridesClip = (
-  calls: readonly OperationCall[],
-  t: Touched,
-  before: ProjectDoc,
-  after: ProjectDoc,
-): boolean => {
-  if ("file" in t || t.path.at(-1) !== "frame" || t.path.at(-3) !== "keyframes" || !t.clip)
-    return false;
-  const clip = t.clip;
-  const moves = (c: OperationCall) => {
-    const p = c.payload as { clip?: string; clips?: unknown };
-    return c.type === "moveClip"
-      ? p.clip === clip
-      : c.type === "moveClips" && Array.isArray(p.clips) && p.clips.includes(clip);
-  };
-  if (!calls.some(moves)) return false;
-  const c0 = clipOf(before, clip);
-  const c1 = clipOf(after, clip);
-  const k0 = at(c0, t.path);
-  const k1 = at(c1, t.path);
-  return (
-    typeof c0?.from === "number" &&
-    typeof c1?.from === "number" &&
-    typeof k0 === "number" &&
-    typeof k1 === "number" &&
-    k1 - k0 === c1.from - c0.from
-  );
 };
 
 /** What running `calls` on `doc` wrote over the other track's `theirs`, keyframes riding aside. */
@@ -176,66 +128,59 @@ describe("undo and redo never take back the other track's change unasked", () =>
     expect(losses).toEqual([]);
   }, 60_000);
 
-  it.skipIf(!main)(
-    `${SEEDS} seeded batches that change something and change it back: their undo writes only what the batch changed (#78 P1)`,
-    () => {
-      const losses: unknown[] = [];
-      let checked = 0;
-      let spared = 0;
-      for (let seed = 1; seed <= SEEDS; seed++) {
-        const rnd = seeded(seed);
-        let d = editingDoc() as ProjectDoc;
-        for (let i = 0; i < 4; i++) {
-          const c = randomCall(d, rnd, i);
-          const r = c && run(d, [c]);
-          if (r) d = r.doc;
-        }
-        // a change and its own undo inside one batch, with another change before, between or after
-        const cg = randomCall(d, rnd, 9);
-        const G = cg && run(d, [cg]);
-        if (!cg || !G) continue;
-        const where = Math.floor(rnd() * 3);
-        const cx = randomCall(where === 0 ? d : G.doc, rnd, 10);
-        if (!cx) continue;
-        const order = (back: OperationCall[]) =>
-          where === 0 ? [cx, cg, ...back] : where === 1 ? [cg, cx, ...back] : [cg, ...back, cx];
-        const batch = order(G.inverse);
-        // as main writes it: main's own undo of cg
-        const MG = main?.applyBatch(d, [cg], testContext());
-        const M =
-          MG && !("problem" in MG) ? main?.applyBatch(d, order(MG.inverse), testContext()) : null;
-        const A = run(d, batch);
-        if (!A) continue;
-        const tA = touchedValues(d, A.doc);
-        if (tA.length === 0) continue;
-        const back = run(A.doc, A.inverse);
-        if (!back || firstDifference(back.doc, d) !== null)
-          losses.push({ seed, batch, inexact: true });
-        const cb = randomCall(A.doc, rnd, 11);
-        const B = cb && run(A.doc, [cb]);
-        if (!cb || !B) continue;
-        const tB = touchedValues(A.doc, B.doc);
-        if (tB.length === 0 || touchesOverlap(undoFootprint(tA, A.inverse), tB)) continue;
-        checked++;
-        const l = lost(B.doc, A.inverse, tB);
-        // main's undo of the same batch: where it too loses this, so may this one (`netUndo`: no
-        // put-back that writes only the net change gives the project back, so every call's own)
-        const was =
-          !main || !M || "problem" in M || firstDifference(M.doc, A.doc) !== null
-            ? []
-            : main.clashesWith(main.undoFootprint(tA, M.inverse), tB)
-              ? []
-              : lost(B.doc, M.inverse, tB, main);
-        if (l && l.length > 0 && !l.every((t) => touchesOverlap([t], was ?? [])))
-          losses.push({ seed, batch, other: cb, lost: l });
-        else if ((was?.length ?? 0) > 0 && l?.length === 0) spared++;
+  it(`${SEEDS} seeded batches that change something and change it back: their undo writes only what the batch changed (#78 P1)`, () => {
+    const losses: unknown[] = [];
+    let checked = 0;
+    let spared = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rnd = seeded(seed);
+      let d = editingDoc() as ProjectDoc;
+      for (let i = 0; i < 4; i++) {
+        const c = randomCall(d, rnd, i);
+        const r = c && run(d, [c]);
+        if (r) d = r.doc;
       }
-      expect(checked).toBeGreaterThan(500);
-      expect(spared).toBeGreaterThan(10);
-      expect(losses).toEqual([]);
-    },
-    120_000,
-  );
+      // a change and its own undo inside one batch, with another change before, between or after
+      const cg = randomCall(d, rnd, 9);
+      const G = cg && run(d, [cg]);
+      if (!cg || !G) continue;
+      const where = Math.floor(rnd() * 3);
+      const cx = randomCall(where === 0 ? d : G.doc, rnd, 10);
+      if (!cx) continue;
+      const order = (back: OperationCall[]) =>
+        where === 0 ? [cx, cg, ...back] : where === 1 ? [cg, cx, ...back] : [cg, ...back, cx];
+      const batch = order(G.inverse);
+      // as main writes it: main's own undo of cg
+      const MG = main?.applyBatch(d, [cg], testContext());
+      const M =
+        MG && !("problem" in MG) ? main?.applyBatch(d, order(MG.inverse), testContext()) : null;
+      const A = run(d, batch);
+      if (!A) continue;
+      const tA = touchedValues(d, A.doc);
+      if (tA.length === 0) continue;
+      const back = run(A.doc, A.inverse);
+      if (!back || firstDifference(back.doc, d) !== null)
+        losses.push({ seed, batch, inexact: true });
+      const cb = randomCall(A.doc, rnd, 11);
+      const B = cb && run(A.doc, [cb]);
+      if (!cb || !B) continue;
+      const tB = touchedValues(A.doc, B.doc);
+      if (tB.length === 0 || touchesOverlap(undoFootprint(tA, A.inverse), tB)) continue;
+      checked++;
+      const l = lost(B.doc, A.inverse, tB);
+      if (l && l.length > 0) losses.push({ seed, batch, other: cb, lost: l });
+      const was =
+        !main || !M || "problem" in M || firstDifference(M.doc, A.doc) !== null
+          ? []
+          : main.clashesWith(main.undoFootprint(tA, M.inverse), tB)
+            ? []
+            : lost(B.doc, M.inverse, tB, main);
+      if ((was?.length ?? 0) > 0 && l?.length === 0) spared++;
+    }
+    expect(checked).toBeGreaterThan(500);
+    if (main) expect(spared).toBeGreaterThan(10);
+    expect(losses).toEqual([]);
+  }, 120_000);
 
   it("an agent's order changed and changed back is not undone over your later order (#78 P1)", () => {
     const d = editingDoc() as ProjectDoc;
@@ -271,6 +216,26 @@ describe("undo and redo never take back the other track's change unasked", () =>
       const u = run(B.doc, A.inverse);
       expect(u && show(u.doc)).toBe(show(B.doc));
     }
+  });
+
+  // A batch can remove and re-add an item with the same id. If it has to put the old one
+  // back whole, the inverse itself must protect these values even when the batch didn't touch them.
+  const track = { type: "removeTrack", payload: { track: "t1" } };
+  const rename = { type: "setClipMeta", payload: { clip: "c2", name: "Yours" } };
+  it.each<[OperationCall, OperationCall]>([
+    [track, { type: "setTrackMeta", payload: { track: "t1", hidden: true } }],
+    [track, rename],
+    [{ type: "removeClip", payload: { clip: "c2" } }, rename],
+    [
+      { type: "removeModifier", payload: { clip: "c2", modifier: "m1" } },
+      { type: "setModifierEnabled", payload: { clip: "c2", modifier: "m1", enabled: false } },
+    ],
+  ])("the inverse of %j protects a later %j", (remove, change) => {
+    const d = editingDoc() as ProjectDoc;
+    const removed = run(d, [remove]);
+    const later = run(d, [change]);
+    if (!removed || !later) throw new Error("refused");
+    expect(clashesWith(undoFootprint([], removed.inverse), touchedValues(d, later.doc))).toBe(true);
   });
 
   it("undoing an added modifier after the other one was removed leaves an empty list", () => {

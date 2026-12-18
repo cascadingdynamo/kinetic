@@ -21,12 +21,16 @@ import {
   touchedValues,
   touchesCover,
   touchesOverlap,
+  undoFootprint,
   undoReach,
 } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
+import { tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
+import { reorderTracks } from "./reorder-tracks.js";
+import { valueUndoCall } from "./restore-values.js";
 import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
 import { firstDifference, sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
@@ -343,10 +347,10 @@ interface Step {
  * from `doc` to `result` (and what `undoReach` names, which the history checks too): a call's undo
  * writes back what that call changed, so a call whose change the batch took back again (one that
  * changed nothing, a reorder and its reverse) would leave an undo that takes back a later change
- * of the same values unseen (#78 P1). So: every undo when each call changed only what the batch
- * changed; else without the undos of calls that changed none of it, when that gives back `doc`
- * writing only that (`writesWithin`); else every undo, as before: a put-back worked out from the
- * two documents (`valueUndoCall`) may ask where they don't, or be refused, or reach too little.
+ * of the same values unseen (#78 P1). Try just the calls that changed only what the batch changed,
+ * then all calls that contributed to the result, then a direct inverse of the net change.
+ * Each candidate must give back `doc` exactly. If none works, History checks everything the
+ * original inverses restore (`undoReach`).
  */
 function netUndo(
   doc: ProjectDoc,
@@ -354,18 +358,30 @@ function netUndo(
   steps: readonly Step[],
   ctx: OperationContext,
 ): OperationCall[] {
-  const real = steps.filter((s) => !sameDocument(s.before, s.after));
-  const all = real.map((s) => s.undo).reverse();
-  if (real.length === 0) return [];
+  const real = steps.filter((s) => !sameDocument(s.before, s.after)).reverse();
+  const all = real.map((s) => s.undo);
+  if (real.length < 2) return all;
   const net = changedValues(doc, result);
-  const inNet = (s: Step) => touchesCover(net, changedValues(s.before, s.after));
-  if (real.every(inNet)) return all;
-  // without the calls that changed none of it: the batch changed back what they changed
-  const kept = real
-    .filter((s) => touchesOverlap(net, changedValues(s.before, s.after)))
-    .map((s) => s.undo)
-    .reverse();
-  return writesWithin(result, doc, kept, net, ctx) ? kept : all;
+  const within: OperationCall[] = [];
+  const kept: OperationCall[] = [];
+  for (const s of real) {
+    const changed = changedValues(s.before, s.after);
+    if (touchesCover(net, changed)) within.push(s.undo);
+    else if (!touchesOverlap(net, changed)) continue;
+    kept.push(s.undo);
+  }
+  if (within.length === real.length) return all;
+  if (writesWithin(result, doc, within, net, ctx)) return within;
+  if (kept.length !== within.length && writesWithin(result, doc, kept, net, ctx)) return kept;
+  // An item restored in the same batch may leave only a reorder or a name change. A value
+  // inverse must not reach a whole list, or depend on timing (a move carries future keys).
+  const one = sameDocument(net, [{ path: ["tracks", "#order"] }])
+    ? reorderTracks.invert(doc, { order: tracksOf(result).map((t) => t.id) }, result)
+    : valueUndoCall(doc, result);
+  const back = [one];
+  return touchesCover(net, undoFootprint([], back)) && writesWithin(result, doc, back, net, ctx)
+    ? back
+    : all;
 }
 
 /** What `call` wrote absolutely of `wrote`: a move's keys ride its clip, by the move's frames. */

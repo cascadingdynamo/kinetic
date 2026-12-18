@@ -1,9 +1,9 @@
 /**
  * A batch's undo keeps to what the whole batch changed (`netUndo`) and puts items back by their
  * neighbours, yet it may never be worse than main's undo (`mainProject`: main's own operations,
- * reach and conflict rule): for the same batch and the same later change, it may not ask where
- * main's doesn't, be refused where main's isn't, or write over the later change where main's
- * doesn't.
+ * reach and conflict rule). A later removal of an explicitly named neighbour can require a
+ * question even when main's index happens to work. Reject other extra questions, new refusals
+ * and every silent overwrite of a later change.
  *
  * `KINETIC_FUZZ_SEEDS=<n>` runs n times as many seeds.
  */
@@ -19,10 +19,11 @@ import {
   touchesOverlap,
 } from "../src/index.js";
 import { firstDifference } from "../src/operations/self-check.js";
-import { editingDoc } from "./fixtures.js";
+import { isKeyFrameLeaf } from "../src/touched.js";
+import { clip, editingDoc } from "./fixtures.js";
 import { mainProject } from "./main-oracle.js";
 import { noNewIds, testContext } from "./operation-kit.js";
-import { randomCall, seeded } from "./random-edits.js";
+import { clipOf, randomCall, ridesClip, seeded } from "./random-edits.js";
 
 const main = await mainProject();
 
@@ -32,27 +33,6 @@ const run = (d: ProjectDoc, calls: readonly OperationCall[], ctx = testContext()
   const r = applyBatch(d, calls, ctx);
   return "problem" in r ? null : r;
 };
-
-type Obj = Record<string, unknown>;
-
-/** The value at `path` in clip `clip` of `doc`, a list with ids stepped by id. */
-function valueAt(doc: ProjectDoc, clip: string, path: readonly string[]): unknown {
-  const c = (doc.tracks as { clips: Obj[] }[]).flatMap((t) => t.clips).find((x) => x.id === clip);
-  return path.reduce<unknown>((x, k) => {
-    if (Array.isArray(x)) return x.find((i) => (i as Obj | null)?.id === k);
-    return x && typeof x === "object" ? (x as Obj)[k] : undefined;
-  }, c);
-}
-
-/** A keyframe's frame moved with its clip, by the clip's own delta: kept, not lost (a clip moves
-    with its keyframes). */
-function ridesClip(t: Touched, was: ProjectDoc, now: ProjectDoc): boolean {
-  if ("file" in t || !t.clip || t.path.at(-1) !== "frame" || t.path.at(-3) !== "keyframes")
-    return false;
-  const d = (doc: ProjectDoc) => Number(valueAt(doc, t.clip as string, t.path));
-  const from = (doc: ProjectDoc) => Number(valueAt(doc, t.clip as string, ["from"]));
-  return d(now) - d(was) === from(now) - from(was);
-}
 
 /** What undoing with `inverse` after `later` does, as the history runs it: whether it asks, and
     what running it anyway gives (`doc`, none when refused) and writes over `later` (`lost`,
@@ -72,21 +52,23 @@ function undoAfter(
   inverse: OperationCall[],
   later: Touched[],
 ): Outcome {
-  const calls = P.rebaseCalls(inverse, P.shiftsOf(later));
+  const shifts = P.shiftsOf(later);
+  const calls = P.rebaseCalls(inverse, shifts);
   const asks = !calls || P.clashesWith(P.undoFootprint(touched, inverse), later);
   const r = calls && P.applyBatch(now, calls, noNewIds(), { judgedBy: before });
-  if (!r || "problem" in r) return { asks, doc: null, lost: [] };
-  const own = later.filter((t) => !ridesClip(t, was, now));
+  if (!calls || !r || "problem" in r) return { asks, doc: null, lost: [] };
+  const own = later.filter(
+    (t) => "file" in t || !t.clip || !shifts.has(t.clip) || !isKeyFrameLeaf(t.path),
+  );
   // a start put back moved by the later move (the undo follows it, #282) keeps that move
-  const from = (doc: ProjectDoc, clip: string) => Number(valueAt(doc, clip, ["from"]));
+  const from = (doc: ProjectDoc, clip: string) => Number(clipOf(doc, clip)?.from);
   const keepsMove = (t: Touched) =>
     !("file" in t) &&
     t.clip !== undefined &&
-    t.path.length === 1 &&
-    t.path[0] === "from" &&
+    (P.isShiftMarker(t) || (t.path.length === 1 && t.path[0] === "from")) &&
     from(r.doc, t.clip) - from(before, t.clip) === from(now, t.clip) - from(was, t.clip);
   const lost = touchedValues(now, r.doc).filter(
-    (t) => !ridesClip(t, now, r.doc) && !keepsMove(t) && touchesOverlap([t], own),
+    (t) => !ridesClip(calls, t, now, r.doc) && !keepsMove(t) && touchesOverlap([t], own),
   );
   return { asks, doc: r.doc, lost };
 }
@@ -101,9 +83,40 @@ function worse(mine: Outcome, theirs: Outcome): string | null {
   }
   // a refusal is better than a silent loss
   if (!mine.doc) return theirs.asks || !clean(theirs) ? null : "refused";
-  if (mine.lost.length === 0) return null;
-  if (theirs.asks || !theirs.doc) return "lost";
-  return mine.lost.every((t) => touchesOverlap([t], theirs.lost)) ? null : "lost";
+  return mine.lost.length === 0 ? null : "lost";
+}
+
+/** The one extra question History promises (#78 P2). Check both the actual neighbour
+    named in the inverse and the sole overlapping path, independently of the conflict rule. */
+function removedNeighbour(
+  inverse: OperationCall[],
+  touched: Touched[],
+  change: OperationCall,
+  later: Touched[],
+): boolean {
+  const fields: Record<string, string> = {
+    removeClip: "clip",
+    removeTrack: "track",
+    removeModifier: "modifier",
+  };
+  const field = fields[change.type];
+  const id = field && (change.payload as Record<string, unknown>)[field];
+  if (typeof id !== "string") return false;
+  const [hit, ...others] = branch
+    .undoFootprint(touched, inverse)
+    .filter((t) => touchesOverlap([t], later));
+  if (
+    !hit ||
+    others.length ||
+    "file" in hit ||
+    hit.path.at(-1) !== "#place" ||
+    hit.path.at(-2) !== id
+  )
+    return false;
+  return inverse.some(({ payload }) => {
+    const place = payload as { after?: string; before?: string };
+    return place.after === id || place.before === id;
+  });
 }
 
 /** The later change: half the time one that adds or takes out an item next to others, which a
@@ -152,7 +165,7 @@ function randomBatch(
 
 describe("a batch's undo is never worse than main's", () => {
   it.skipIf(!main)(
-    `${SEEDS} seeded batches, each with a later change: no extra question, refusal or loss`,
+    `${SEEDS} seeded batches, each with a later change: no extra question except for a removed neighbour, no new refusal or loss`,
     () => {
       if (!main) return;
       const bad: unknown[] = [];
@@ -199,7 +212,8 @@ describe("a batch's undo is never worse than main's", () => {
         if (tB.length === 0) continue;
         checked++;
         const theirs = undoAfter(main, d, A.doc, B.doc, tA, mainUndo, tB);
-        let why = worse(undoAfter(branch, d, A.doc, B.doc, tA, A.inverse, tB), theirs);
+        const mine = undoAfter(branch, d, A.doc, B.doc, tA, A.inverse, tB);
+        let why = worse(mine, theirs);
         // asking first is right where main's undo, then the later change's own undo, doesn't
         // give back the project before both (a put-back place the later change made ambiguous)
         if (why === "asks" && theirs.doc) {
@@ -209,6 +223,13 @@ describe("a batch's undo is never worse than main's", () => {
             "problem" in MB ? null : undoAfter(main, A.doc, B.doc, theirs.doc, tB, MB.inverse, tU);
           if (!next || next.asks || !next.doc || firstDifference(next.doc, d) !== null) why = null;
         }
+        if (
+          why === "asks" &&
+          mine.doc &&
+          mine.lost.length === 0 &&
+          removedNeighbour(A.inverse, tA, cb, tB)
+        )
+          continue;
         if (why) bad.push({ seed, batch, later: cb, why, inv: A.inverse });
       }
       expect(checked).toBeGreaterThan(1000);
@@ -216,6 +237,50 @@ describe("a batch's undo is never worse than main's", () => {
       expect(bad.map((b) => JSON.stringify(b))).toEqual([]);
     },
     300_000,
+  );
+
+  it.each([false, true])(
+    "removing a named neighbour needs a question (split first: %s)",
+    (split) => {
+      // Without the question, the two undos either misorder c1 and c2 (23994, 349521)
+      // or the second depends on a clip the first took away (194771).
+      const initial = editingDoc() as ProjectDoc;
+      const extra = run(initial, [
+        {
+          type: "addClip",
+          payload: { track: "t1", clip: clip("last", 120, 10) },
+        },
+      ]);
+      if (!extra) throw new Error("addClip refused");
+      const d = split ? initial : extra.doc;
+      const remove = { type: "removeClip", payload: { clip: "c2" } };
+      const yours = { type: "removeClip", payload: { clip: "c1" } };
+      const A = run(
+        d,
+        split ? [{ type: "splitClip", payload: { clip: "c2", at: 65 } }, remove] : [remove],
+      );
+      const B = A && run(A.doc, [yours]);
+      if (!A || !B) throw new Error("refused");
+      const a = touchedValues(d, A.doc);
+      const b = touchedValues(A.doc, B.doc);
+      expect(removedNeighbour(A.inverse, a, yours, b)).toBe(true);
+      expect(removedNeighbour(A.inverse, a, yours, [...b, ...a])).toBe(false);
+      const forced = undoAfter(branch, d, A.doc, B.doc, a, A.inverse, b);
+      expect(forced).toMatchObject({ asks: true, lost: [] });
+      if (!forced.doc) throw new Error("first undo refused");
+      const next = undoAfter(
+        branch,
+        A.doc,
+        B.doc,
+        forced.doc,
+        b,
+        B.inverse,
+        touchedValues(B.doc, forced.doc),
+      );
+      if (!next.doc) throw new Error("second undo refused");
+      expect(next.asks).toBe(split);
+      expect(firstDifference(next.doc, d)).toEqual(split ? null : ["tracks", 0, "clips", 0]);
+    },
   );
 
   it.each([

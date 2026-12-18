@@ -479,12 +479,11 @@ export function undoFootprint(
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
  * value there, every key of an animated prop or every member of an object), every frame value
  * of the project for a frame rate change's undo or redo (`restoreTiming`), each value a
- * `restoreValues` puts back, a moved clip's place (`moveClip` names its track, `moveClips` its places), each asset `restoreAsset` puts back, each clip a
- * `replaceClips` takes out or puts in (also inside a `restoreRemoved`, which puts the project's
- * `checks` back whole), each member a `restoreMembers` puts back, a pref, the place of each
- * neighbour a put-back item goes next to (`besides`), the order of a list a reorder's undo
- * puts back and each item it orders (by index), and the
- * whole project for a whole document (`replaceDocument`). A later change to anything here is
+ * `restoreValues` puts back, a moved clip's place, each track (including its clips), clip,
+ * modifier or asset restored, each clip `replaceClips` takes out, the project's `checks`
+ * (`restoreRemoved`), each member a `restoreMembers` puts back, a pref, the place of each
+ * neighbour a put-back item goes next to (`besides`), the order a reorder's undo puts back,
+ * and the whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
  * other operations reach what their change touched, which the entry already names: a batch's
  * undo keeps to what the whole batch changed (`netUndo`, operations/index.ts).
@@ -513,9 +512,17 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         break;
       }
       case "addTrack":
+        // A batch can take out a track and put it back, leaving only part of it in the net change.
+        if (isObj(p.track)) {
+          if (typeof p.track.id === "string") out.push({ path: ["tracks", p.track.id] });
+          if (Array.isArray(p.track.clips))
+            for (const clip of p.track.clips)
+              if (isObj(clip) && typeof clip.id === "string") out.push({ clip: clip.id, path: [] });
+        }
         out.push(...besides(["tracks"], p));
         break;
       case "addClip":
+        if (isObj(p.clip) && typeof p.clip.id === "string") out.push({ clip: p.clip.id, path: [] });
         out.push(...besides(["tracks", p.track, "clips"], p));
         break;
       case "reorderTracks":
@@ -527,8 +534,10 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         if (typeof p.clip === "string") out.push({ clip: p.clip, path: ["modifiers", "#order"] });
         break;
       case "addModifier":
-        if (typeof p.clip === "string")
-          out.push(...besides(["modifiers"], p).map((t) => ({ ...t, clip: p.clip as string })));
+        if (typeof p.clip !== "string") break;
+        if (isObj(p.modifier) && typeof p.modifier.id === "string")
+          out.push({ clip: p.clip, path: ["modifiers", p.modifier.id] });
+        for (const t of besides(["modifiers"], p)) out.push({ ...t, clip: p.clip });
         break;
       case "restoreRemoved":
         // the clips its call puts back, and the project's checks member whole

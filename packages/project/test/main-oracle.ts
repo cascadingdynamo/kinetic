@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { pid } from "node:process";
 import { pathToFileURL } from "node:url";
 
-export const ORACLE_COMMIT = "b862f34f6b3abb603d2b5a885afc62f75e65be33";
+export const ORACLE_COMMIT = "fd7405e403f32672c5e0ada2245831234de896fd";
 
 type Project = typeof import("../src/index.js");
 

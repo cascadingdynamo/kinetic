@@ -4,9 +4,56 @@
  * Some values are -0 and some objects have an own "__proto__" key, as a hand-written file may
  * (#264): every operation must keep them and its undo give them back.
  */
-import type { OperationCall, ProjectDoc } from "../src/index.js";
+import type { OperationCall, ProjectDoc, Touched } from "../src/index.js";
+import { isKeyFrameLeaf } from "../src/touched.js";
 
 type Obj = Record<string, unknown>;
+
+/** The value at `path` in `v`, a list with ids stepped by id as `Touched` names them. */
+const at = (v: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>((x, k) => {
+    if (Array.isArray(x)) return x.find((i) => (i as Obj | null)?.id === k);
+    return x && typeof x === "object" ? (x as Obj)[k] : undefined;
+  }, v);
+
+/** Clip `id` of `doc`, on whichever track it sits. */
+export const clipOf = (doc: ProjectDoc, id: string): Obj | undefined => {
+  for (const tr of (doc as { tracks?: { clips?: Obj[] }[] }).tracks ?? []) {
+    const c = tr.clips?.find((x) => x.id === id);
+    if (c) return c;
+  }
+  return undefined;
+};
+
+/** A keyframe must move by exactly the clip's moves. In these tests a trim only cuts inward
+    or undoes such a cut, so from and offset change equally and the key stays put. */
+export const ridesClip = (
+  calls: readonly OperationCall[],
+  t: Touched,
+  before: ProjectDoc,
+  after: ProjectDoc,
+): boolean => {
+  if ("file" in t || !isKeyFrameLeaf(t.path) || !t.clip) return false;
+  const clip = t.clip;
+  const moves = (c: OperationCall) => {
+    const p = c.payload as { clip?: string; clips?: unknown };
+    return c.type === "moveClip"
+      ? p.clip === clip
+      : c.type === "moveClips" && Array.isArray(p.clips) && p.clips.includes(clip);
+  };
+  if (!calls.some(moves)) return false;
+  const c0 = clipOf(before, clip);
+  const c1 = clipOf(after, clip);
+  const k0 = at(c0, t.path);
+  const k1 = at(c1, t.path);
+  return (
+    typeof c0?.from === "number" &&
+    typeof c1?.from === "number" &&
+    typeof k0 === "number" &&
+    typeof k1 === "number" &&
+    k1 - k0 === c1.from - Number(c1.offset ?? 0) - (c0.from - Number(c0.offset ?? 0))
+  );
+};
 
 /** mulberry32: a small seeded generator, the same numbers on every machine. */
 export function seeded(seed: number): () => number {

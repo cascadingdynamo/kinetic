@@ -128,6 +128,90 @@ describe("undo out of order through the history (#78)", () => {
     },
   );
 
+  // P1 seeds 3246, 3816 and 38109: the agent removed and restored the same track in one batch.
+  it.each([
+    [
+      "a layer reorder keeps your clip name",
+      [
+        call("removeTrack", { track: "t1" }),
+        call("reorderTracks", { order: ["t3", "t2"] }),
+        call("addTrack", { track: DOC.tracks[0], index: 1 }),
+      ],
+      call("setClipMeta", { clip: "c2", name: "Yours" }),
+    ],
+    [
+      "a frame rate change keeps your modifier order",
+      [
+        call("removeTrack", { track: "t1" }),
+        call("addTrack", { track: DOC.tracks[0], index: 0 }),
+        call("updateSettings", { fps: 24 }),
+      ],
+      call("moveModifier", { clip: "c2", modifier: "m2", index: 0 }),
+    ],
+    [
+      "a track name change keeps your frame rate",
+      [
+        call("removeTrack", { track: "t2" }),
+        call("addTrack", { track: { ...DOC.tracks[1], name: "Titles" }, index: 1 }),
+      ],
+      call("updateSettings", { fps: 25 }),
+    ],
+  ] as [string, OperationCall[], OperationCall][])("undoing %s", async (_, batch, yours) => {
+    const first = file;
+    const alone = applyBatchToText(first, [yours], createOperationContext(BUILTIN_COMPONENTS));
+    if ("problem" in alone) throw new Error(alone.problem);
+    await run("agent:bot", batch);
+    await run("you", [yours]);
+    expect(writes).toBe(2);
+    const both = file;
+    await undo("others");
+    expect(file).toBe(alone.text);
+    await h.redo("others");
+    await h.changesAnswered();
+    expect(file).toBe(both);
+    await undo("others");
+    await undo("you");
+    expect(file).toBe(first);
+    expect(asked).toBe(0);
+  });
+
+  it("Undo asks before shifting a later key across a move, trim and move back", async () => {
+    const batch = [
+      call("moveClip", { clip: "c2", from: 180 }),
+      call("trimClip", { clip: "c2", edge: "start", frame: 195 }),
+      call("moveClip", { clip: "c2", from: 60 }),
+    ];
+    const change = applyBatchToText(file, batch, createOperationContext(BUILTIN_COMPONENTS));
+    if ("problem" in change) throw new Error(change.problem);
+    await run("agent:bot", batch);
+    await run("you", [
+      call("setAnimated", { clip: "c2", path: ["transform", "x"], animated: true, frame: 60 }),
+    ]);
+    const both = file;
+    expect(writes).toBe(2);
+    // Undo moves the clip by +135 and -120. Undoing the trim itself never moves the key.
+    const back = applyBatchToText(file, change.inverse, createOperationContext(BUILTIN_COMPONENTS));
+    if ("problem" in back) throw new Error(back.problem);
+    expect(JSON.parse(back.text).tracks[0].clips[1]).toMatchObject({
+      from: 60,
+      duration: 30,
+      transform: { x: { keyframes: [{ frame: 75 }] } },
+    });
+    const redo = applyBatchToText(
+      back.text,
+      back.inverse,
+      createOperationContext(BUILTIN_COMPONENTS),
+    );
+    if ("problem" in redo) throw new Error(redo.problem);
+    expect(redo.text).toBe(both);
+    const decline = vi.fn(async () => false);
+    h.setConflictChooser(decline);
+    await undo("others");
+    expect(decline).toHaveBeenCalledOnce();
+    expect(file).toBe(both);
+    expect(writes).toBe(2);
+  });
+
   it("your and the agent's track removals undone in the other order: the layers as they were (P2)", async () => {
     const first = file;
     await run("you", [call("removeTrack", { track: "t1" })]);
