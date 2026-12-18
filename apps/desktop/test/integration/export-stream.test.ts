@@ -92,17 +92,20 @@ async function noise(settings: typeof small, measure = false) {
 }
 
 it("matches the original canvas encoder on every decoded frame", async () => {
-  const { dir } = await noise(small);
+  const { dir, out } = await noise(small);
   const page = join(dir, "decode.html");
   // Build the old path only for this comparison. Both encodings use this machine's codec.
   const reference = await build({
     bundle: true,
     write: false,
     platform: "browser",
+    loader: { ".mp4": "binary" },
     stdin: {
       resolveDir: import.meta.dirname,
       contents: `
-   import {Output,BufferTarget,Mp4OutputFormat,VideoSample,VideoSampleSource,QUALITY_HIGH} from "mediabunny";
+   import {Output,BufferTarget,Mp4OutputFormat,VideoSample,VideoSampleSource,QUALITY_HIGH,
+           Input,BufferSource,MP4,VideoSampleSink} from "mediabunny";
+   import exported from ${JSON.stringify(out)};
    ${draw}
    const {width,height,fps,durationFrames}=${JSON.stringify(small)};
    async function reference(){
@@ -121,24 +124,27 @@ it("matches the original canvas encoder on every decoded frame", async () => {
      }
      source.close();
      await output.finalize();
-     return URL.createObjectURL(new Blob([target.buffer],{type:"video/mp4"}));
+     return target.buffer;
    }
    async function decode(src) {
-     const video = document.createElement("video");
-     video.src=src;
-     await new Promise((ok,no)=>{video.oncanplay=ok; video.onerror=()=>no(video.error.message)});
+     // Seeking a video element can paint the same picture twice. Decode in presentation order.
+     const input=new Input({source:new BufferSource(src),formats:[MP4]});
      const canvas=new OffscreenCanvas(width,height);
      const ctx=canvas.getContext("2d",{willReadFrequently:true});
      const hashes=[];
-     for(let i=0;i<durationFrames;i++){
-       await new Promise(ok=>{video.onseeked=ok;video.currentTime=(i+0.5)/fps});
-       ctx.drawImage(video,0,0);
-       const hash=await crypto.subtle.digest("SHA-256",ctx.getImageData(0,0,width,height).data);
-       hashes.push(Array.from(new Uint8Array(hash)).join("."));
+     try{
+       const sink=new VideoSampleSink(await input.getPrimaryVideoTrack());
+       for await(const sample of sink.samples()){
+         try{sample.draw(ctx,0,0)}finally{sample.close()}
+         const hash=await crypto.subtle.digest("SHA-256",ctx.getImageData(0,0,width,height).data);
+         hashes.push(Array.from(new Uint8Array(hash)).join("."));
+       }
+     }finally{
+       input.dispose();
      }
      return hashes;
    }
-   window.result=(async()=>({expected:await decode(await reference()),actual:await decode("./out.mp4")}))();
+   window.result=(async()=>({expected:await decode(await reference()),actual:await decode(exported)}))();
    `,
     },
   });
@@ -148,16 +154,21 @@ it("matches the original canvas encoder on every decoded frame", async () => {
     cmd: "test-video",
     page: pathToFileURL(page).href,
   });
+  expect(decoded.expected).toHaveLength(small.durationFrames);
   expect(new Set(decoded.expected).size).toBe(small.durationFrames);
   expect(decoded.actual).toEqual(decoded.expected);
 });
 
-/** Hold the connection at 25% until the browser can play. Ignore Range requests so only
- * a fast-start file can pass. A browser stall releases the rest of the control file. */
+// The first quarter must contain enough video to fill a decoder's queue on every platform.
+const stream = { ...small, durationFrames: small.fps * 6 };
+
+/** Hold at 25% until playback advances. Ignore Range requests so only a fast-start file
+ * can pass. Release the control if the browser stalls waiting for its index. */
 async function playback(bytes: Buffer) {
   let sent = 0;
-  let metadata = 1;
-  let canPlay = 1;
+  let metadata: number | undefined;
+  let canPlay: number | undefined;
+  let playing: number | undefined;
   let release = () => {};
   const server = createServer((req, res) => {
     if (req.url === "/video") {
@@ -175,10 +186,11 @@ async function playback(bytes: Buffer) {
       };
       return;
     }
-    if (req.url === "/stalled") release();
-    if (req.url === "/metadata") metadata = Math.min(metadata, sent / bytes.length);
-    if (req.url === "/canplay") {
-      canPlay = Math.min(canPlay, sent / bytes.length);
+    if (req.url === "/no-index") release();
+    if (req.url === "/metadata") metadata ??= sent / bytes.length;
+    if (req.url === "/canplay") canPlay ??= sent / bytes.length;
+    if (req.url === "/playing") {
+      playing ??= sent / bytes.length;
       release();
     }
     if (req.url !== "/") {
@@ -189,13 +201,26 @@ async function playback(bytes: Buffer) {
     res.end(`<video muted></video><script>
      window.result=new Promise((resolve,reject)=>{
        const video=document.querySelector("video");
+       const deadline=setTimeout(()=>reject(new Error("Video playback did not finish")),20000);
        video.onerror=()=>reject(video.error.message);
-       video.onstalled=()=>fetch("/stalled");
-       let metadata;
-       video.onloadedmetadata=()=>{metadata=fetch("/metadata")};
-       video.oncanplay=async()=>{await metadata;await fetch("/canplay");video.play()};
-       video.onended=()=>resolve({duration:video.duration,ended:video.ended});
+       video.onstalled=()=>{
+         if(video.readyState===video.HAVE_NOTHING) fetch("/no-index").catch(reject);
+       };
+       const reports=[];
+       video.onloadedmetadata=()=>reports.push(fetch("/metadata"));
+       video.oncanplay=()=>reports.push(fetch("/canplay"));
+       video.ontimeupdate=()=>{
+         if(video.currentTime>0 && !video.paused){
+           video.ontimeupdate=null;
+           Promise.all(reports).then(()=>fetch("/playing")).catch(reject);
+         }
+       };
+       video.onended=()=>{
+         clearTimeout(deadline);
+         resolve({duration:video.duration,ended:video.ended});
+       };
        video.src="/video";
+       video.play().catch(reject);
      });
    </script>`);
   });
@@ -208,15 +233,15 @@ async function playback(bytes: Buffer) {
       page: `http://127.0.0.1:${at.port}/`,
     });
     expect(result.ended).toBe(true);
-    expect(result.duration).toBeCloseTo(small.durationFrames / small.fps, 3);
-    return { metadata, canPlay };
+    expect(result.duration).toBeCloseTo(stream.durationFrames / stream.fps, 3);
+    return { metadata, canPlay, playing };
   } finally {
     server.closeAllConnections();
     server.close();
   }
 }
 it("starts playing before 30% arrives, unlike a copy with its index at the end", async () => {
-  const { out } = await noise(small);
+  const { out } = await noise(stream);
   const bytes = readFileSync(out);
   const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
   const target = new BufferTarget();
@@ -228,9 +253,11 @@ it("starts playing before 30% arrives, unlike a copy with its index at the end",
   const fast = await playback(bytes);
   expect(fast.metadata).toBeLessThan(0.3);
   expect(fast.canPlay).toBeLessThan(0.3);
+  expect(fast.playing).toBeLessThan(0.3);
   const slow = await playback(Buffer.from(target.buffer));
   expect(slow.metadata).toBe(1);
   expect(slow.canPlay).toBe(1);
+  expect(slow.playing).toBe(1);
 });
 
 it.runIf(process.env.KINETIC_EXPORT_STRESS === "1")(
