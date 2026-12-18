@@ -12,7 +12,7 @@
  */
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { tooDeepAt } from "@kinetic/engine";
+import { jsonBytes, tooDeepAt } from "@kinetic/engine";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue } from "../shared/settings/define.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
@@ -474,8 +474,13 @@ export class SettingsTransfer {
    */
   async restore(previous: unknown): Promise<{ left: string[] }> {
     let json: string | undefined;
+    // measured before it is written out (#78): only a list as long as one remembered can match
+    const longest = Math.max(0, ...this.restorable.map((r) => Buffer.byteLength(r.json, "utf8")));
     try {
-      json = Array.isArray(previous) ? JSON.stringify(previous) : undefined;
+      json =
+        Array.isArray(previous) && jsonBytes(previous, longest) <= longest
+          ? JSON.stringify(previous)
+          : undefined;
     } catch {
       json = undefined;
     }

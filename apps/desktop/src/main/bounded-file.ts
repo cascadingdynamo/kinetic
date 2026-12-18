@@ -23,8 +23,13 @@ export async function readPlainFile(path: string, maxBytes: number): Promise<Buf
   const h = await fsp.open(path, PLAIN_READ_FLAGS);
   try {
     const st = await h.stat();
-    if (!st.isFile() || st.size > maxBytes)
-      throw new Error("Expected a plain file within the size limit");
+    // coded, so a caller tells the cases apart (`reasonOf`): a folder as reading one does
+    if (!st.isFile())
+      throw Object.assign(new Error("Expected a plain file"), {
+        code: st.isDirectory() ? "EISDIR" : "ENOTFILE",
+      });
+    if (st.size > maxBytes)
+      throw Object.assign(new Error("Expected a file within the size limit"), { code: "EFBIG" });
     const bytes = await readCapped(h, st.size + 1);
     if (bytes.length !== st.size) throw new Error("File size changed during read");
     return bytes;

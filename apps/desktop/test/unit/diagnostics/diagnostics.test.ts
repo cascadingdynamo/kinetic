@@ -20,7 +20,9 @@ import {
   redactPaths,
   resolveAppVersion,
 } from "../../../src/diagnostics/index.js";
+import { KEPT_REPORTS, MAX_REPORT_BYTES } from "../../../src/diagnostics/prune.js";
 import { SINK_TIMEOUT_MS } from "../../../src/diagnostics/sinks.js";
+import { HostDiagnosticsRelay } from "../../../src/main/host-diagnostics.js";
 
 let dir: string;
 const saved = process.env.KINETIC_DIAGNOSTICS_DIR;
@@ -122,6 +124,62 @@ describe("crash reports", () => {
       "kind",
       "proc",
     ]);
+  });
+
+  it("a worker flooding log lines and crashes outside any job writes small reports (#78)", async () => {
+    const d = init();
+    let now = 0;
+    const relay = new HostDiagnosticsRelay(d, undefined, () => now);
+    const big = "\u0001".repeat(21000);
+    for (let minute = 0; minute < 3; minute++) {
+      now = minute * 61000;
+      for (let i = 0; i < 200; i++)
+        relay.accept(
+          { type: "log", payload: { proc: "worker", level: "info", msg: "x", data: { s: big } } },
+          () => false,
+        );
+      for (let i = 0; i < 5; i++)
+        relay.accept(
+          {
+            type: "crash",
+            payload: { proc: "worker", kind: "exception", message: `m${minute}-${i}` },
+          },
+          () => false,
+        );
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    const reports = readdirSync(join(dir, "crashes"));
+    expect(reports).toHaveLength(15);
+    for (const id of reports) {
+      const text = readFileSync(join(dir, "crashes", id, "report.json"));
+      expect(text.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
+      // the newest lines are kept, as many as fit
+      expect(JSON.parse(text.toString()).logTail.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("a crash with a huge message still writes a report within the size", async () => {
+    const d = init();
+    const id = basename(
+      await d.reportCrash({
+        kind: "exception",
+        proc: "cli",
+        message: "m".repeat(5e6),
+        stack: "s".repeat(5e6),
+      }),
+    );
+    const text = readFileSync(join(dir, "crashes", id, "report.json"));
+    expect(text.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
+    expect(JSON.parse(text.toString()).message).toMatch(/^m+…$/);
+  });
+
+  it("the crashes folder keeps at most KEPT_REPORTS reports while a run writes them", async () => {
+    const d = init();
+    for (let i = 0; i < KEPT_REPORTS + 5; i++)
+      await d.reportCrash({ kind: "exception", proc: "cli", message: `m${i}` });
+    expect(readdirSync(join(dir, "crashes"))).toHaveLength(KEPT_REPORTS);
+    const newest = (await d.listReports())[0];
+    expect(newest?.message).toBe(`m${KEPT_REPORTS + 4}`);
   });
 
   it("limits logTail to 200 events", async () => {
@@ -265,7 +323,7 @@ describe("hostile data and failing providers", () => {
     expect(r.details.url).toBe("http://x.test/a");
     expect(r.details.m).toEqual({ k: 1 });
     expect(r.details.s).toEqual([1, 2]);
-    expect(r.details.b.type).toBe("Buffer");
+    expect(r.details.b).toBe("[Uint8Array: 2 bytes]"); // binary: its size, never its bytes
   });
 
   it("an id collision regenerates the id and never overwrites", async () => {
@@ -410,4 +468,31 @@ setTimeout(() => { throw new Error("with-sink"); }, 0);`,
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ kind: "rejection", message: "rejected" });
   }, 30000);
+});
+
+describe("the session log is bounded (#78)", () => {
+  it("cuts a long line and stops the file at its limit, with one line saying so", async () => {
+    const { MAX_LINE, MAX_LOG_FILE, SessionLogger } = await import(
+      "../../../src/diagnostics/logger.js"
+    );
+    const logger = new SessionLogger(join(dir, "s.jsonl"), "app");
+    const big = "x".repeat(MAX_LINE);
+    const n = Math.ceil(MAX_LOG_FILE / (MAX_LINE / 4)) + 10;
+    for (let i = 0; i < n; i++) logger.log("info", "m", { a: big.slice(0, MAX_LINE / 4 - 100) });
+    logger.log("info", "huge", { a: big, b: big });
+    await logger.flush();
+    const text = readFileSync(join(dir, "s.jsonl"), "utf8");
+    expect(text.length).toBeLessThan(MAX_LOG_FILE + MAX_LINE * 2);
+    expect(text.trimEnd().split("\n").at(-1)).toContain("Log file full");
+    expect(logger.logTail().at(-1)).toMatchObject({ msg: "huge", data: { a: "[Too large]" } });
+  });
+
+  it("an Error's message counts against the budget; a long one is cut", async () => {
+    const { sanitize, SANITIZE_BUDGET } = await import("../../../src/diagnostics/sanitize.js");
+    // 2 MB over IPC: one Error shared 30000 times, each standing for 1 MiB once written
+    const list = Array(30000).fill(new Error("x".repeat(2 ** 20)));
+    const text = JSON.stringify(sanitize({ list }));
+    expect(text.length).toBeLessThan(SANITIZE_BUDGET + 1024);
+    expect(text).toContain('"message":"xxx');
+  });
 });

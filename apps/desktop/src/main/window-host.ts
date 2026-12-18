@@ -41,6 +41,9 @@ export const CLOSE_ANSWER_MS = 2000;
 /** How long a prepared key waits for its open, and an allowed open for its window, before the
     key is free again (a page that prepared and never opened, a window Electron never made). */
 export const OPEN_WITHIN_MS = 10_000;
+/** Keys prepared and not opened yet that are remembered; the oldest goes first past this (#78:
+    the key space has no end, and a page may prepare and never open). */
+export const MAX_PREPARED = 64;
 
 // biome-ignore lint/suspicious/noExplicitAny: Electron's listeners take many shapes
 type Listener = (...a: any[]) => void;
@@ -392,7 +395,14 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       const o = opening.get(key);
       if (o && now() - o.at < OPEN_WITHIN_MS) throw new Error(`window "${key}" is still opening`);
       opening.delete(key);
+      // forgotten: the ones past their time, then the oldest past the cap
+      for (const [k, p] of prepared) if (now() - p.at >= OPEN_WITHIN_MS) prepared.delete(k);
+      prepared.delete(key);
       prepared.set(key, { spec, at: now() });
+      for (const k of prepared.keys()) {
+        if (prepared.size <= MAX_PREPARED) break;
+        prepared.delete(k);
+      }
     },
 
     handleOpen(url, frameName, features = "") {
