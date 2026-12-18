@@ -82,6 +82,14 @@ function store(text: string, name?: string) {
   mkdirSync(o.userDataDir, { recursive: true });
   writeFileSync(appFile(name), text);
 }
+/** Fail to check a pending file only while it exists. Missing files still report ENOENT. */
+const failPending =
+  (code: string): FileIo["lstat"] =>
+  async (path) => {
+    const entry = await REAL_IO.lstat(path);
+    if (path.endsWith(".pending")) throw Object.assign(new Error(`private-io ${path}`), { code });
+    return entry;
+  };
 /** The refusal of `r`, which keeps the rules of every refusal (docs/guide/ax.md). */
 function refusal(r: { ok: boolean }): Refused["refusal"] {
   if (r.ok) throw new Error("not refused");
@@ -626,9 +634,14 @@ describe("list", () => {
     expect(readFileSync(appFile(waiting), "utf8")).toBe(pending(id, next));
   });
 
-  it.each(["creates", "applies"])(
-    "withholds the old value if the app %s pending changes during the read",
-    async (action) => {
+  it.each([
+    ["creates", "ok"],
+    ["applies", "ok"],
+    ["creates", "EIO"],
+    ["applies", "EACCES"],
+  ] as const)(
+    "withholds the old value if the app %s pending changes during the read (check: %s)",
+    async (action, check) => {
       o.settings = [threads];
       const name = "machine.json";
       const waiting = `${name}.pending`;
@@ -644,9 +657,10 @@ describe("list", () => {
         }
         return bytes;
       };
-      expect(refusal(await getSetting(threads.id, { ...o, io: { readFile } })).code).toBe(
-        "setting.busy",
-      );
+      const lstat = check === "ok" ? REAL_IO.lstat : failPending(check);
+      const busy = refusal(await getSetting(threads.id, { ...o, io: { readFile, lstat } }));
+      expect(busy.code).toBe("setting.busy");
+      expect(JSON.stringify(busy)).not.toContain("private-io");
       if (action === "applies")
         expect(await getSetting(threads.id, o)).toMatchObject({ setting: { value: 6 } });
     },
@@ -801,6 +815,18 @@ describe("files the app has yet to look after are never written", () => {
     await unchanged("setting.busy");
   });
 
+  it("keeps both files and asks nothing when checking for pending changes fails", async () => {
+    store(keyed({ [UI_SCALE]: 1.5 }));
+    store(
+      JSON.stringify({ id: "x", set: { [UI_SCALE]: 2 }, removed: [] }),
+      "settings.json.pending",
+    );
+    o.io = { lstat: failPending("EBUSY") };
+    await unchanged("setting.busy");
+    const check = await checkSetting("kinetic.output.reportIncludeOutput", { value: true }, o);
+    expect(refusal(check).code).toBe("setting.busy");
+  });
+
   it("a damaged prefs.json of a project stays as it is", async () => {
     const prefs = join(o.projectDir, ".kinetic", "prefs.json");
     mkdirSync(join(o.projectDir, ".kinetic"));
@@ -844,6 +870,18 @@ describe("beside the open app and other agents", () => {
 });
 
 describe("the command's text and JSON (cli-settings.ts)", () => {
+  it("reports a failed pending check once, without the raw error or any affected value", async () => {
+    store(keyed({ [UI_SCALE]: 1.5 }));
+    store("{}", "settings.json.pending");
+    const list = await runSettings({ action: "list" }, { ...o, io: { lstat: failPending("EIO") } });
+    expect(list).toMatchObject({ ok: true, json: { unreadable: [{ code: "setting.busy" }] } });
+    expect(list.text).toContain("can't check");
+    expect(JSON.stringify(list)).not.toContain("private-io");
+    expect(list.ok && list.json.settings).toContainEqual(
+      expect.objectContaining({ id: UI_SCALE, noValue: "unreadable" }),
+    );
+  });
+
   it("takes choices and text as they are, the rest as JSON", () => {
     const def = (id: string) => CORE_SETTINGS.find((d) => d.id === id);
     expect(valueFromText(def(EDITOR), "true")).toBe("true");

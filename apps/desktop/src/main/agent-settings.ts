@@ -205,14 +205,23 @@ async function openAppFile(
   const early = await waits();
   if (early) return refuse(early);
   /** Until the app handles pending changes, a read could be stale and a write could be lost. */
-  const pends = async (): Promise<SettingsRefusal | null> =>
-    (await io.lstat(join(dir, name + PENDING_SUFFIX)).catch(() => null))
-      ? {
-          code: "setting.busy",
-          message: say`Kinetic has changes waiting to be saved to ${name}.`,
-          fix: say`Try again in a minute. If they still wait, quit Kinetic and start it again.`,
-        }
-      : null;
+  const pends = async (): Promise<SettingsRefusal | null> => {
+    try {
+      await io.lstat(join(dir, name + PENDING_SUFFIX));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      return {
+        code: "setting.busy",
+        message: say`Kinetic can't check whether ${name} has changes waiting to be saved.`,
+        fix: say`Try again in a minute. If this continues, ask the user to check access to the settings folder.`,
+      };
+    }
+    return {
+      code: "setting.busy",
+      message: say`Kinetic has changes waiting to be saved to ${name}.`,
+      fix: say`Try again in a minute. If they still wait, quit Kinetic and start it again.`,
+    };
+  };
   // The app may apply and remove a pending file during the read, or create one.
   const pending = intent === "read" ? await pends() : null;
   // only reads: a broken file stays where it is for the app, which has its backup
