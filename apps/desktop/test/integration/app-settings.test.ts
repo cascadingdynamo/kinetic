@@ -2030,7 +2030,12 @@ inWindow("the Agents section", () => {
     const s = await openSettingsOn(app, "kinetic.agents.editing");
     await sizeSettings(s, w, h);
     expect(await s.ui(NO_OVERFLOW)).toBe("ok");
-    expect(await s.ui(`document.querySelectorAll('[data-settings] [role=radio]').length`)).toBe(9);
+    // the section's own choices (App | Project in the header row is not one of them)
+    expect(
+      await s.ui(
+        `document.querySelectorAll('[data-settings] .k-settings-pane [role=radio]').length`,
+      ),
+    ).toBe(9);
     await shot(s, `agents-${w}`, "103");
   });
 });
