@@ -133,6 +133,57 @@ afterEach(() => {
 });
 
 describe("preview playback engine", () => {
+  it("loads no worker while paused and cannot retry twice before main grants a resume", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const load = st().project?.load;
+    if (!load) throw new Error("no project");
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      reason: "open",
+      changed: [],
+      problems: [],
+      load: { ...load, previewId: 1, recovery: { revision: "one", crashes: [], unknown: 2 } },
+    });
+    expect(pending).toEqual([]);
+    expect(st().checksSettled).toBe(true);
+    expect(st().workerProblems).toMatchObject([{ code: "crashed", severity: "error" }]);
+    expect(retryPreview(null)).toBe(true);
+    expect(retryPreview(null)).toBe(false);
+    expect(retryRender).toHaveBeenCalledExactlyOnceWith(1, "one", null);
+    expect(pending).toEqual([]);
+    st().setRenderState(1, { revision: "two", crashes: [], unknown: 0 });
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(canRetryPreview()).toBe(false);
+  });
+  it("retries crashed and timed-out clips together only after main accepts the palette action", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const load = st().project?.load;
+    if (!load) throw new Error("no project");
+    const crash = { clipId: "failed", frame: 0, component: "Boom" };
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      reason: "open",
+      changed: [],
+      problems: [],
+      load: { ...load, previewId: 1, recovery: { revision: "a", crashes: [crash], unknown: 0 } },
+    });
+    await answer();
+    const timedOut = skips.at(-1);
+    if (!timedOut) throw new Error("no worker");
+    timedOut.add("slow");
+    expect(retryPreview()).toBe(true);
+    expect(timedOut.has("slow")).toBe(true);
+    expect(retryPreview()).toBe(false);
+    st().setRenderState(1, { revision: "b", crashes: [], unknown: 0 });
+    await answer();
+    expect(timedOut.has("slow")).toBe(false);
+    expect(retryRender).toHaveBeenCalledOnce();
+  });
   it("never carries disabled clips or late frames across opens of the same code", async () => {
     const project = st().project;
     if (!project) throw new Error("no project");

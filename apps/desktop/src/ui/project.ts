@@ -435,6 +435,9 @@ export function connectProject(): () => void {
   });
   // another program's save: one entry on the others track (plan Task 19)
   const offOutside = bridge.onOutside(recordOutside);
+  const offRecovery = bridge.onRenderState?.((id, state) =>
+    useStore.getState().setRenderState(id, state),
+  );
   function show(p: ProjectPayload): void {
     // ... and its own project-local prefs
     if (p.reason === "open") {
@@ -485,6 +488,7 @@ export function connectProject(): () => void {
     offHistory();
     offPayload();
     offOutside();
+    offRecovery?.();
     offError();
     offRequested();
   };

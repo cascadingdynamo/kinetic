@@ -33,7 +33,6 @@ import {
   named,
   projectLength,
   quoted,
-  resolveFrame,
   say,
 } from "@kinetic/engine";
 import { markMuted, type Problem, validateProject } from "@kinetic/project";
@@ -41,6 +40,12 @@ import { app, BrowserWindow, powerMonitor, type Session, session } from "electro
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
+import {
+  crashProblems,
+  type DisabledClip,
+  disabledClips,
+  withCrashes,
+} from "../shared/render-recovery.js";
 import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
@@ -69,6 +74,7 @@ import { checkMp4 } from "./mp4-check.js";
 import { whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
 import { newerProjectHeader } from "./project-upgrade.js";
+import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
 
@@ -143,6 +149,7 @@ export interface JobOptions {
 type Result = Extract<HostReply, { type: "frame" | "checked" | "done" | "inspected" | "strip" }>;
 
 interface ExportStream {
+  recovery: string;
   spec: VideoSpec;
   out: string;
   handle: ClaimedPartial["handle"];
@@ -153,6 +160,10 @@ interface ExportStream {
 }
 
 interface Pending {
+  recovery: string;
+  disabled: DisabledClip[];
+  files: string[];
+  loading?: string | null;
   stream?: ExportStream;
   /** Only jobs that draw have a range. Its notice stays undefined until the load reply. */
   draw: { frame: number; last: number; notice?: DrawNotice | null } | undefined;
@@ -181,27 +192,20 @@ function drawRange(job: HostJob): Pending["draw"] {
   return undefined;
 }
 
-/** Check the worker's claim only when needed, against this job's own document. */
-function processGone(reason: string, p: Pending): Error {
-  const notice = p.draw?.notice;
-  const generic = new Error(`render host process gone (${reason}); the job was not completed`);
-  if (!notice) return generic;
-  try {
-    const { frame, clipId, component } = notice;
-    const { project } = validateProject(p.doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-    if (project && Number.isInteger(frame) && frame >= 0 && frame < projectLength(project)) {
-      const matches = resolveFrame(project, new Map(), frame).items.filter(
-        (c) => c.clipId === clipId,
-      );
-      if (matches.length === 1 && matches[0]?.component === component)
-        return new Error(
-          say`render host process gone (${named(reason)}) while drawing clip ${quoted(clipId)} (${quoted(component)}) at frame ${frame}`,
-        );
-    }
-  } catch {
-    // A failure to reconstruct the frame must never prevent the window from reopening.
+/** Unattributed losses can name the requested frame or a verified module being loaded. */
+function processGone(reason: string, draw: DrawNotice | undefined, job?: Pending): Error {
+  if (!draw) {
+    const frame =
+      job?.draw && job.draw.frame <= job.draw.last ? ` for frame ${job.draw.frame}` : "";
+    const file = job?.loading ? ` while loading ${quoted(job.loading)}` : "";
+    return new Error(
+      `render host process gone (${reason}); the job was not completed${frame}${file}`,
+    );
   }
-  return generic;
+  const { frame, clipId, component } = draw;
+  return new Error(
+    say`render host process gone (${named(reason)}) while drawing clip ${quoted(clipId)} (${quoted(component)}) at frame ${frame}. Kinetic disabled this component. Change its code or choose Try again in Live Checks.`,
+  );
 }
 
 /** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
@@ -234,6 +238,7 @@ export class RenderHost {
   private broken: Error | undefined;
   private readonly pending = new Map<number, Pending>();
   private readonly relay: HostDiagnosticsRelay;
+  private readonly recovery: RenderRecovery;
   /** `${project dir}\0${clipId}` -> the hash of the code and project.json the watchdog stopped it with */
   private readonly skips = new Map<string, string>();
   /** The component table of each project, from its last load (`componentTable`). */
@@ -248,6 +253,7 @@ export class RenderHost {
     private readonly diag: Diagnostics,
   ) {
     this.relay = new HostDiagnosticsRelay(diag);
+    this.recovery = new RenderRecovery(app.getPath("userData"), diag);
     this.heartbeat = new HeartbeatMonitor({ ...heartbeat, tickMs: 500 });
     powerMonitor.on("resume", this.onResume);
     this.partition = `render-host-${++instances}`;
@@ -360,7 +366,25 @@ export class RenderHost {
         this.markBroken("crashed before becoming ready, repeatedly");
         return;
       }
-      this.replaceWindow((p) => processGone(details.reason, p), decision.delayMs);
+      // One process may serve several jobs. Count a loss once per build, and leave unrelated
+      // projects alone when we have a validated draw.
+      const active = new Map<Pending, DrawNotice>();
+      const unknown = new Set<string>();
+      if (details.reason !== "clean-exit") {
+        for (const p of this.pending.values()) {
+          if (!p.recovery) continue;
+          const draw = verifiedDraw(p.doc, p.draw?.notice);
+          if (draw && !p.disabled.some(({ error }) => error.component === draw.component)) {
+            active.set(p, draw);
+            this.recovery.lost(p.recovery, draw);
+          } else unknown.add(p.recovery);
+        }
+        if (!active.size) for (const file of unknown) this.recovery.lost(file, undefined);
+      }
+      this.replaceWindow(
+        (p) => processGone(details.reason, active.get(p), active.size ? undefined : p),
+        decision.delayMs,
+      );
     });
 
     this.windowReady = false;
@@ -541,6 +565,9 @@ export class RenderHost {
     // Any further reply for this job supersedes its previous draw, including a watchdog skip.
     if (p.draw?.notice) p.draw.notice = null;
     switch (msg.type) {
+      case "loading":
+        p.loading = msg.file !== null && p.files.includes(msg.file) ? msg.file : null;
+        return;
       case "slow-draw":
         if (p.draw?.notice !== undefined) {
           p.draw.notice =
@@ -548,6 +575,7 @@ export class RenderHost {
         }
         return;
       case "loaded": {
+        p.loading = null;
         if (p.draw) p.draw.notice = null;
         for (const problem of msg.problems) p.problems.push(problem);
         const table = tableAfterLoad([...p.loadProblems, ...msg.problems], msg.components);
@@ -595,7 +623,7 @@ export class RenderHost {
         this.heartbeat.warm();
         if (p.draw) p.draw.frame++;
         p.stopped.length = 0; // they are in its clip errors
-        p.onChecked?.(msg.frame, msg.clipErrors, msg.cost);
+        p.onChecked?.(msg.frame, withCrashes(msg.clipErrors, p.disabled, msg.frame), msg.cost);
         if (!msg.ended) return;
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -640,7 +668,7 @@ export class RenderHost {
       case "frame":
         this.heartbeat.warm();
         this.finish(msg.jobId);
-        p.resolve(msg);
+        p.resolve({ ...msg, clipErrors: withCrashes(msg.clipErrors, p.disabled, p.draw?.frame) });
         return;
       case "inspected":
       case "strip":
@@ -667,6 +695,14 @@ export class RenderHost {
       else this.skips.delete(key);
     }
     return out;
+  }
+
+  private checkRecovery(file: string, doc: unknown, exporting: boolean): DisabledClip[] {
+    const state = this.recovery.read(file);
+    const disabled = disabledClips(doc, state);
+    if (state?.unknown === 2 || (exporting && disabled.length))
+      throw new RenderBlockedError(crashProblems(state, disabled), doc);
+    return disabled;
   }
 
   /** `signal` stops the job, also while it waits for the page: the result is an `abortError`. */
@@ -709,12 +745,21 @@ export class RenderHost {
       skip: this.skipsFor(project, hash),
     };
     const request = job(jobId, limits);
+    const recovery =
+      request.type === "strip"
+        ? ""
+        : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
+    const disabled = recovery ? this.checkRecovery(recovery, p.json, !!o.stream) : [];
+    if ("skip" in request) for (const { error } of disabled) request.skip.push(error.clipId);
     const problems: Problem[] = [];
     const stopped: string[] = [];
     let stop = () => {};
     const result = new Promise<Result>((res, rej) => {
       stop = () => this.stop(jobId, abortError(stopped));
       this.pending.set(jobId, {
+        recovery,
+        disabled,
+        files: p.componentFiles,
         draw: drawRange(request),
         loadProblems: p.problems,
         doc: p.json,
@@ -863,6 +908,8 @@ export class RenderHost {
         [...p.problems, ...(!valid.project ? valid.problems : [])],
         p.json,
       );
+    const recovery = recoveryFile(p.dir, p.componentCode ?? "");
+    this.checkRecovery(recovery, p.json, true);
     const total = projectLength(valid.project);
     if (total === 0) throw new NothingToExportError();
     const { width, height, fps } = valid.project.settings;
@@ -901,6 +948,7 @@ export class RenderHost {
       );
     }
     const stream: ExportStream = {
+      recovery,
       spec: video,
       out,
       handle: claimed.handle,
@@ -922,6 +970,8 @@ export class RenderHost {
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
       await claimed.finish(out, signal, async (length) => {
+        // Another process may have lost this component while we encoded the video.
+        this.checkRecovery(recovery, p.json, true);
         if (length !== stream.bytes)
           throw new Error("The video changed during export. Nothing was saved.");
         await checkMp4(claimed.handle, length, video);

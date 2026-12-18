@@ -10,13 +10,17 @@ import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { type HostJob, type HostReply, REPLY_CHANNEL } from "../../src/worker/protocol.js";
 import { countedShared, SHARED_LEVELS } from "../helpers/shared-refs.js";
 
 const page = vi.hoisted(() => ({
   says: (_: unknown) => {},
   chunk: async (_job: number, _position: number, _bytes: Uint8Array) => false,
-  run: undefined as ((jobId: number) => void) | undefined,
+  run: undefined as
+    | ((jobId: number, job: Exclude<HostJob, { type: "cancel" }>) => void)
+    | undefined,
+  profile: "",
   gone: () => {},
   message: "",
   extra: {} as Record<string, unknown>,
@@ -43,7 +47,7 @@ vi.mock("electron", () => {
       },
       send: (_channel: string, job: HostJob) => {
         if (job.type === "cancel") return;
-        if (page.run) return page.run(job.jobId);
+        if (page.run) return page.run(job.jobId, job);
         page.says({ type: "fatal", jobId: job.jobId, message: page.message, ...page.extra });
       },
     };
@@ -57,7 +61,7 @@ vi.mock("electron", () => {
     setPermissionRequestHandler: () => {},
   };
   return {
-    app: { isReady: () => true, whenReady: async () => {} },
+    app: { isReady: () => true, whenReady: async () => {}, getPath: () => page.profile },
     BrowserWindow,
     powerMonitor: { on: () => {}, off: () => {} },
     protocol: { registerSchemesAsPrivileged: () => {} },
@@ -101,17 +105,20 @@ const scene = {
 const reportCrash = vi.fn(async (_: { message: string }) => "crashes/id");
 let host: RenderHost;
 let failed: FailedCalls;
+const start = () => RenderHost.start({ diagnostics: { log: vi.fn(), reportCrash } as never });
 beforeEach(async () => {
+  page.profile = mkdtempSync(join(tmpdir(), "kinetic-render-profile-"));
   page.extra = {};
   page.run = undefined;
   reportCrash.mockClear();
   const diagnostics = { log: vi.fn(), reportCrash };
   failed = new FailedCalls(diagnostics);
-  host = await RenderHost.start({ diagnostics: diagnostics as never });
+  host = await start();
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
-  return host.close();
+  await host.close();
+  rmSync(page.profile, { recursive: true, force: true });
 });
 
 /** The messages that got a report, after a look failed with each of `messages`. */
@@ -174,6 +181,77 @@ it("tracks the current frame of a check", async () => {
   await expect(
     host.checkFrames(scene, { first: 0, last: 2, until: 1e9 }, () => {}),
   ).rejects.toThrow(`clip "a' b" ("Rect") at frame 1`);
+});
+
+it("keeps a crashed component out of later jobs and exports, even in a new host", async () => {
+  const input = { ...scene, dir: page.profile };
+  const jobs: Array<string[]> = [];
+  page.run = (jobId, job) => {
+    if (job.type === "strip") throw new Error("unexpected strip");
+    jobs.push(job.skip);
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    if (jobs.length === 1) {
+      page.says({ type: "slow-draw", jobId, draw });
+      page.gone();
+    } else if (job.type === "check") {
+      // A worker can omit the placeholder's error. Main still knows what it disabled.
+      page.says({ type: "checked", jobId, frame: 1, clipErrors: [], ended: true });
+    } else page.says({ type: "fatal", jobId, message: "unexpected job" });
+  };
+  await expect(host.renderFrame(input, 1)).rejects.toThrow(/process gone/);
+  expect(jobs).toEqual([[]]);
+  await host.close();
+  host = await start();
+  const changed = structuredClone(input);
+  const replacement = changed.json.tracks[0]?.clips[0];
+  if (!replacement) throw new Error("missing test clip");
+  replacement.id = "replacement";
+  const checked = vi.fn();
+  const check = (p: LoadedProject) =>
+    host.checkFrames(p, { first: 1, last: 1, until: 1e9 }, checked);
+  await check(changed);
+  expect(jobs[1]).toEqual(["replacement"]);
+  expect(checked.mock.calls[0]?.[1]).toMatchObject([
+    { clipId: "replacement", component: "Rect", frame: 1, kind: "crashed" },
+  ]);
+  const out = join(page.profile, "out.mp4");
+  writeFileSync(out, "keep");
+  await expect(host.exportMp4(changed, out)).rejects.toMatchObject({
+    name: "RenderBlockedError",
+    problems: [
+      expect.objectContaining({ code: "crashed", clipId: "replacement", severity: "error" }),
+    ],
+  });
+  expect(readFileSync(out, "utf8")).toBe("keep");
+  expect(existsSync(`${out}.partial`)).toBe(false);
+  expect(jobs).toHaveLength(2);
+  await check({ ...input, dir: join(page.profile, "other") });
+  await check({ ...input, componentCode: "changed" });
+  expect(jobs.slice(-2)).toEqual([[], []]);
+});
+
+it("gives the requested frame and last verified loading file for a loss before drawing", async () => {
+  page.run = (jobId) => {
+    page.says({ type: "loading", file: "components/A.ts", jobId });
+    page.gone();
+  };
+  await expect(
+    host.renderFrame({ ...scene, componentFiles: ["components/A.ts"] }, 1),
+  ).rejects.toThrow(/frame 1.*components\/A\.ts/);
+});
+
+it("bounds unknown renderer losses, without treating a forged name as a crash", async () => {
+  let jobs = 0;
+  page.run = (jobId) => {
+    jobs++;
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    page.says({ type: "slow-draw", jobId, draw: { ...draw, component: "other" } });
+    page.gone();
+  };
+  for (let n = 0; n < 2; n++)
+    await expect(host.renderFrame(scene, 1)).rejects.toThrow(/process gone/);
+  await expect(host.renderFrame(scene, 1)).rejects.toMatchObject({ name: "RenderBlockedError" });
+  expect(jobs).toBe(2);
 });
 
 it.each([
@@ -301,6 +379,30 @@ it("reports the active export frame and discards its partial", async () => {
     /clip "a' b" \("Rect"\) at frame 1/,
     scene,
   );
+});
+
+it("checks for a crash in another process before publishing the completed video", async () => {
+  const input = { ...scene, dir: page.profile };
+  const memory = new RenderRecovery(page.profile);
+  const out = join(page.profile, "old.mp4");
+  writeFileSync(out, "keep");
+  page.run = async (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("test output"));
+    for (let done = 1; done <= 3; done++) page.says({ type: "progress", jobId, done, total: 3 });
+    page.says({ type: "done", jobId, frames: 3, clipErrors: [] });
+  };
+  const check = vi.fn(async () => {
+    memory.lost(recoveryFile(input.dir, ""), draw);
+    return "replace" as const;
+  });
+  await expect(host.exportMp4(input, out, undefined, undefined, check)).rejects.toMatchObject({
+    name: "RenderBlockedError",
+    problems: [expect.objectContaining({ code: "crashed", clipId: draw.clipId })],
+  });
+  expect(check).toHaveBeenCalledOnce();
+  expect(readFileSync(out, "utf8")).toBe("keep");
+  expect(existsSync(`${out}.partial`)).toBe(false);
 });
 
 it("rejects unexpected or repeated progress and premature completion", async () => {

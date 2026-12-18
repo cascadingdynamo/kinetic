@@ -122,6 +122,62 @@ async function loadedWorker(pw: PreviewWorker, p = payload()): Promise<FakeWorke
 }
 
 describe("PreviewWorker", () => {
+  it("reports only the active slow draw to main and clears it on completion or disposal", async () => {
+    const slowDraw = vi.fn();
+    vi.stubGlobal("window", { kinetic: { project: { slowDraw } } });
+    const pw = new PreviewWorker();
+    const w = await loadedWorker(pw, { ...payload(), previewId: 8 });
+    const draw = { clipId: "a", component: "Text", frame: 4 };
+    const f = pw.frame(4);
+    w.reply({ type: "drawing", ...draw });
+    vi.advanceTimersByTime(249);
+    expect(slowDraw).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(slowDraw).toHaveBeenCalledWith(8, draw);
+    w.reply({ type: "drawing", ...draw, clipId: "slow" });
+    expect(slowDraw).toHaveBeenLastCalledWith(8, null);
+    w.bitmap(4);
+    await f;
+    vi.advanceTimersByTime(250);
+    expect(slowDraw).toHaveBeenCalledTimes(2);
+    const next = failure(pw.frame(4));
+    w.reply({ type: "drawing", ...draw });
+    vi.advanceTimersByTime(250);
+    pw.dispose();
+    await next;
+    expect(slowDraw).toHaveBeenLastCalledWith(8, null);
+    expect(slowDraw).toHaveBeenCalledTimes(4);
+  });
+
+  it("skips every instance of the crashed component without letting a watchdog retry clear it", async () => {
+    const pw = new PreviewWorker();
+    const p = payload();
+    const clips = (p.project as { tracks: [{ clips: [{ component: string }] }] }).tracks[0].clips;
+    clips[0].component = "Rect";
+    const recovery = {
+      revision: "one",
+      unknown: 0 as const,
+      crashes: [{ clipId: "slow", component: "Text", frame: 4 }],
+    };
+    const w = await loadedWorker(pw, { ...p, recovery });
+    expect(pw.retry()).toEqual([]);
+    const f = pw.frame(2);
+    expect(w.requests()[0]?.skip).toEqual(["slow", "a"]);
+    w.bitmap(2);
+    await f;
+    const invalid = pw.frame(3);
+    w.reply({ type: "drawing", clipId: "slow", component: "Text", frame: 3 });
+    w.bitmap(3);
+    await expect(invalid).rejects.toThrow("invalid message");
+    expect(w.terminated).toBe(true);
+    pw.dispose();
+    const paused = new PreviewWorker();
+    await expect(paused.load({ ...p, recovery: { ...recovery, unknown: 2 } })).rejects.toThrow(
+      /paused/,
+    );
+    expect(FakeWorker.all).toHaveLength(1);
+    paused.dispose();
+  });
   it("starts the render worker module and loads the project into it", async () => {
     const pw = new PreviewWorker({});
     const w = await loadedWorker(pw);

@@ -7,6 +7,11 @@
  */
 import { t, type UiText } from "./strings/index.js";
 
+/** The editor page itself cannot start. Main shows the system error box in its default language. */
+export function restartFailure() {
+  return { title: t("app.startFailed"), message: t("app.restartFailed") };
+}
+
 /**
  * One notice. `reason` (plain English, such as "the disk is full") is for the diagnostics log
  * only: the toast stays one short line.
@@ -26,6 +31,7 @@ export type Notice =
   | { key: "settings.notice.agentsChoose" }
   | { key: "settings.notice.saveFailed" }
   | { key: "app.notice.restarted" }
+  | { key: "app.notice.crashClosed"; project: string }
   // Kinetic's own folder (the profile, its diagnostics folder) can't be written: no session log,
   // crash reports or "closed unexpectedly" record this run
   | { key: "app.notice.notLogged"; reason?: string }
@@ -73,6 +79,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":
       return t("app.notice.restarted");
+    case "app.notice.crashClosed":
+      return t("app.notice.crashClosed", { project: n.project });
     case "app.notice.notLogged":
       return t("app.notice.notLogged");
     case "project.local.notice.damaged":

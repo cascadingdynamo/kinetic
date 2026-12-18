@@ -17,6 +17,7 @@
 import { useSyncExternalStore } from "react";
 import { componentFiles, publishedTable } from "../../../shared/component-table.js";
 import { soloView } from "../../../shared/solo.js";
+import { t } from "../../../shared/strings/index.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
 import { gestureInProgress, subscribeGesture } from "../../history.js";
@@ -68,6 +69,8 @@ export function usePreviewUi(): PreviewUiState {
 
 let worker: PreviewWorker | undefined;
 let loaded: LoadPayload | undefined;
+/** A palette retry releases the Preview watchdog only when main confirms the same request. */
+let retryAll: number | undefined;
 /** What the worker should draw for `loaded`: the same, or its solo view (`drawnOf`). */
 let drawn: LoadPayload | undefined;
 let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | undefined;
@@ -170,6 +173,7 @@ export function startPlayback(): () => void {
     worker?.dispose();
     worker = undefined;
     loaded = undefined;
+    retryAll = undefined;
     drawn = undefined;
     loadPending = false;
     inFlight = null;
@@ -199,12 +203,27 @@ function sync(s: StoreState, prev: StoreState): void {
       inFlight = "frame";
     }
     const codeChanged = loaded?.componentCode !== load?.componentCode;
+    const paused = load?.recovery?.unknown === 2;
+    if (
+      load?.previewId !== loaded?.previewId ||
+      load?.recovery?.revision !== loaded?.recovery?.revision
+    ) {
+      if (
+        retryAll !== undefined &&
+        retryAll === load?.previewId &&
+        load.recovery?.unknown === 0 &&
+        !load.recovery.crashes.length
+      )
+        worker?.retry();
+      retryAll = undefined;
+      setUi({ retrying: null });
+    }
     loaded = load;
     drawn = view;
     failedFrame = null;
     if (opened || previousSolo !== soloCache?.solo || !samePicture(prev.project, s.project))
       setShown(null);
-    if (opened || !load || load.readOnly) {
+    if (opened || !load || load.readOnly || paused) {
       // Even projects with identical component code and clip ids have separate watchdogs.
       worker?.dispose();
       worker = undefined;
@@ -213,8 +232,9 @@ function sync(s: StoreState, prev: StoreState): void {
       setUi({ error: null, retrying: null });
       if (load) clearCanvas();
       else if (ui.full) void setPreviewFull(false);
+      if (paused && s.project) publishComponents(s.project.dir, null, false);
     }
-    if (load && !load.readOnly) {
+    if (load && !load.readOnly && !paused) {
       if (codeChanged && ui.retrying) setUi({ retrying: null });
       worker ??= new PreviewWorker();
       loadPending = true;
@@ -324,7 +344,17 @@ function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): voi
   );
 }
 
-export function canRetryPreview(clip?: string): boolean {
+function heldByMain(clip?: string | null): boolean {
+  const recovery = loaded?.recovery;
+  if (!recovery) return false;
+  if (clip === null) return recovery.unknown === 2;
+  if (clip === undefined) return recovery.unknown === 2 || recovery.crashes.length > 0;
+  return store().clipErrors.some((e) => e.clipId === clip && e.kind === "crashed");
+}
+
+export function canRetryPreview(clip?: string | null): boolean {
+  if (heldByMain(clip)) return !ui.retrying;
+  if (clip === null) return false;
   const disabled = worker?.disabled;
   if (!disabled?.size) return false;
   if (clip !== undefined) return disabled.has(clip) && !ui.retrying?.has(clip);
@@ -333,8 +363,30 @@ export function canRetryPreview(clip?: string): boolean {
 }
 
 /** Repaint even a paused or failed frame. The old bitmap still has the placeholder. */
-export function retryPreview(clip?: string): boolean {
-  if (!worker || !canRetryPreview(clip)) return false;
+export function retryPreview(clip?: string | null): boolean {
+  if (!canRetryPreview(clip)) return false;
+  if (heldByMain(clip)) {
+    const id = loaded?.previewId;
+    const state = loaded?.recovery;
+    if (id === undefined || !state) return false;
+    const ids = store()
+      .clipErrors.filter((e) => e.kind === "crashed")
+      .map((e) => e.clipId);
+    if (clip === undefined) retryAll = id;
+    setUi({ retrying: new Set(ids) });
+    // The main process publishes a new state before we redraw. Never optimistically release a skip.
+    void window.kinetic.project
+      .retryRender(id, state.revision, clip)
+      .catch(() => false)
+      .then((ok) => {
+        if (ok || id !== loaded?.previewId || state !== loaded.recovery) return;
+        retryAll = undefined;
+        setUi({ retrying: null });
+        store().toast(t("preview.retryFailed"), "bad");
+      });
+    return true;
+  }
+  if (!worker || clip === null) return false;
   const ids = worker.retry(clip);
   if (inFlight) inFlight = "before-retry";
   failedFrame = null;

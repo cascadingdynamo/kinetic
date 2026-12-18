@@ -7,6 +7,12 @@ import { type ClipError, FIT_TO_CLIPS, projectLength } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
+import {
+  crashProblems,
+  disabledClips,
+  type RenderState,
+  withCrashes,
+} from "../shared/render-recovery.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { ownText } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
@@ -96,6 +102,7 @@ export interface StoreState {
       count): a view keyed on it starts afresh with each, as the Timeline's zoom and extent do. */
   opens: number;
   applyPayload(p: ProjectPayload): void;
+  setRenderState(previewId: number, state: RenderState | undefined): void;
   /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
       project is open or it is already shown. fps and duration follow its settings. */
   showDocument(doc: unknown): void;
@@ -212,6 +219,17 @@ const INITIAL_PLAYBACK: PlaybackState = {
 
 let nextToastId = 1;
 
+/** A frame changes many times per second. Recheck the document only when the load changes. */
+const holds = new WeakMap<LoadPayload, ReturnType<typeof disabledClips>>();
+function heldClips(load: LoadPayload) {
+  let clips = holds.get(load);
+  if (!clips) {
+    clips = disabledClips(load.project, load.recovery);
+    holds.set(load, clips);
+  }
+  return clips;
+}
+
 const problemKey = (p: Problem) => JSON.stringify([p.severity, p.code, p.message, p.path]);
 let merged: { problems: Problem[]; worker: Problem[]; all: Problem[] } | undefined;
 
@@ -238,7 +256,8 @@ export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">):
 
 /** Whether there is anything to play: an open project longer than 0 frames (#273). The Play
     button, Space and the Play commands all ask this. */
-export const canPlay = (s: Pick<StoreState, "project">): boolean => (s.project?.length ?? 0) > 0;
+export const canPlay = (s: Pick<StoreState, "project">): boolean =>
+  (s.project?.length ?? 0) > 0 && s.project?.load?.recovery?.unknown !== 2;
 
 /** The playback once the project is `length` frames long: the frame kept inside it, and paused
     when there is nothing to play (#273: a length of 0 never keeps playing, looping or not). */
@@ -279,13 +298,19 @@ export const useStore = create<StoreState>()((set, get) => ({
         },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
         problems: p.problems,
-        workerProblems: [],
-        clipErrors: [],
-        checksSettled: load.readOnly !== undefined || (p.reason !== "open" && s.checksSettled),
+        workerProblems: crashProblems(load.recovery, []),
+        clipErrors: withCrashes([], heldClips(load)),
+        checksSettled:
+          load.readOnly !== undefined ||
+          load.recovery?.unknown === 2 ||
+          (p.reason !== "open" && s.checksSettled),
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
-            : followLength(s.playback, length),
+            : followLength(
+                load.recovery?.unknown === 2 ? { ...s.playback, playing: false } : s.playback,
+                length,
+              ),
         selection:
           p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
@@ -313,6 +338,26 @@ export const useStore = create<StoreState>()((set, get) => ({
     set({ problems: [...p.problems, ...extra], workerProblems: [] });
   },
 
+  setRenderState(previewId, recovery) {
+    const { project, playback, clipErrors } = get();
+    if (!project || project.load.previewId !== previewId) return;
+    const load = { ...project.load, recovery };
+    set({
+      project: { ...project, load },
+      workerProblems: crashProblems(recovery, []),
+      clipErrors: withCrashes(
+        clipErrors.filter((e) => e.kind !== "crashed"),
+        heldClips(load),
+      ),
+      ...(recovery?.unknown === 2
+        ? {
+            playback: { ...playback, playing: false },
+            checksSettled: true,
+          }
+        : {}),
+    });
+  },
+
   showDocument(doc) {
     const project = get().project;
     if (!project || project.load.readOnly || project.load.project === doc) return;
@@ -326,6 +371,14 @@ export const useStore = create<StoreState>()((set, get) => ({
         length: settings.length,
       },
       playback: followLength(s.playback, settings.length),
+      ...(load.recovery?.crashes.length
+        ? {
+            clipErrors: withCrashes(
+              s.clipErrors.filter((e) => e.kind !== "crashed"),
+              heldClips(load),
+            ),
+          }
+        : {}),
       selection: pruneSelection(s.selection, doc),
     }));
   },
@@ -417,6 +470,8 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
   },
   setClipErrors(clipErrors) {
+    const load = get().project?.load;
+    if (load?.recovery?.crashes.length) clipErrors = withCrashes(clipErrors, heldClips(load));
     // A reload clears the displayed errors. Compare against what is still visible,
     // so the next frame can report the same failure again after a second reload.
     const shown = get().clipErrors;

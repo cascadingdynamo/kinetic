@@ -12,6 +12,7 @@ import { loadProjectFolder } from "./project-folder.js";
 import { LOCAL_DIR } from "./project-local.js";
 import type { ProjectSession } from "./project-session.js";
 import { documentOf } from "./project-write.js";
+import { type RenderRecovery, recoveryFile } from "./render-recovery.js";
 import { restoreSnapshot, snapshotDigest } from "./snapshot-restore.js";
 import { MAX_SNAPSHOT_BYTES, type ProjectSnapshots, SNAPSHOTS_DIR } from "./snapshots.js";
 
@@ -32,6 +33,7 @@ export class SnapshotSession {
     readonly store: ProjectSnapshots,
     private readonly live: ProjectSession | undefined,
     private readonly io: Partial<FileIo> = {},
+    private readonly recovery?: RenderRecovery,
   ) {}
 
   async preview(name: unknown): Promise<SnapshotPreview> {
@@ -50,6 +52,8 @@ export class SnapshotSession {
         bundle: () => bundleComponents(root, this.dir),
       });
       const load = await buildLoadPayload(loaded);
+      if (load && this.recovery)
+        load.recovery = this.recovery.read(recoveryFile(this.dir, load.componentCode));
       if (!this.live && (!load || load.readOnly))
         return refuse("invalid", "The saved copy cannot be opened for recovery.");
       if (selection !== this.selection) return snapshotExpired();

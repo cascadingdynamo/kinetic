@@ -7,13 +7,14 @@
 import type { OperationCall, Problem, ProjectDoc, Refusal, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
+import type { RenderState } from "./render-recovery.js";
 import type {
   ImportPlan,
   ImportResult,
@@ -461,6 +462,10 @@ export interface KineticBridge {
       components: Record<string, ComponentInfo> | null,
       complete: boolean,
     ): void;
+    slowDraw(previewId: number, draw: DrawNotice | null): void;
+    /** A clip id retries its component, null resumes after an unknown crash, omitted retries all. */
+    retryRender(previewId: number, revision: string, clip?: string | null): Promise<boolean>;
+    onRenderState(cb: (previewId: number, state: RenderState | undefined) => void): () => void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */

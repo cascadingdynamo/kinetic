@@ -12,10 +12,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { SnapshotSession } from "../../src/main/snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
+import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { copyExample } from "../helpers/example.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -146,6 +148,7 @@ let dispose: () => void;
 /** Resolves once the snapshots asked for so far have ended. */
 let snapshotsTaken: () => Promise<void>;
 let finishSnapshots: () => Promise<void>;
+let rendererGone: (close: boolean) => Promise<string | undefined>;
 let creates: CreatesInFlight;
 let stalled = false;
 let closeWaitMs: number | undefined;
@@ -201,6 +204,7 @@ beforeEach(async () => {
   creates = new CreatesInFlight();
   const h = registerBridgeHandlers({
     creates,
+    recovery: new RenderRecovery(home),
     settings: service,
     get snapshotWaitMs() {
       return stalled ? 0 : (closeWaitMs ?? FLUSH_WAIT_MS);
@@ -222,6 +226,7 @@ beforeEach(async () => {
   dispose = () => h.dispose();
   snapshotsTaken = () => h.whenSnapshotsTaken();
   finishSnapshots = h.finishSnapshots;
+  rendererGone = h.rendererGone;
   openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
@@ -231,6 +236,87 @@ afterEach(async () => {
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
+});
+
+describe("renderer recovery belongs to the open project", () => {
+  const draw = { clipId: "box", component: "Rect", frame: 1 };
+  const doc = {
+    schemaVersion: 3,
+    settings: { width: 16, height: 16, fps: 30, durationFrames: 3, background: "#000000" },
+    assets: [],
+    tracks: [
+      {
+        id: "t",
+        kind: "visual",
+        name: "T",
+        clips: [{ id: "box", component: "Rect", from: 1, duration: 2, props: { w: 1, h: 1 } }],
+      },
+    ],
+  };
+  function latest() {
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data as ProjectPayload;
+    if (!p?.load) throw new Error("missing project payload");
+    return p.load;
+  }
+  function listener(channel: string) {
+    const send = listeners.get(channel);
+    if (!send) throw new Error(`no listener ${channel}`);
+    return send;
+  }
+  async function opened() {
+    await call("project:open", project);
+    watcher({
+      dir: project,
+      name: "p",
+      load: { project: doc, componentCode: "v1", assets: [] },
+      problems: [],
+      changed: [],
+      reason: "reload",
+    });
+    return latest().previewId;
+  }
+
+  it("requires a loss and the same draw, editor, open and revision to record or retry", async () => {
+    const id = await opened();
+    const key = recoveryFile(project, "v1");
+    const disk = new RenderRecovery(home);
+    const subframe = { sender: wc, senderFrame: {} };
+    listener("project:slowDraw")(ui, id, draw);
+    expect(disk.read(key)).toBeUndefined();
+    listener("project:listening")(subframe);
+    expect(latest().previewId).toBe(id);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    const { previewId, recovery } = latest();
+    expect(previewId).not.toBe(id);
+    expect(recovery?.crashes).toEqual([draw]);
+    const retry = (id: unknown, clip = "box") =>
+      call("project:retryRender", id, recovery?.revision, clip);
+    const handler = handlers.get("project:retryRender");
+    if (!handler) throw new Error("no retry handler");
+    expect(() => handler(subframe, previewId, recovery?.revision, "box")).toThrow(/window/);
+    expect(await retry(id)).toBe(false);
+    expect(await retry(previewId, "other")).toBe(false);
+    expect(disk.read(key)?.crashes).toEqual([draw]);
+    expect(await retry(previewId)).toBe(true);
+    expect(await retry(previewId)).toBe(false);
+    expect(disk.read(key)?.crashes).toEqual([]);
+  });
+
+  it("a stale draw or a subframe cannot name a clip after a switch", async () => {
+    const old = await opened();
+    const current = await opened();
+    const slow = listener("project:slowDraw");
+    slow(ui, old, draw);
+    slow({ sender: wc, senderFrame: {} }, current, draw);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    expect(latest().recovery).toMatchObject({ crashes: [], unknown: 2 });
+    expect(await rendererGone(true)).toBe("p");
+    sent.length = 0;
+    listener("project:listening")(ui);
+    expect(sent.find((m) => m.channel === "project:payload")).toBeUndefined();
+  });
 });
 
 describe("waveform work belongs to one project open (#340)", () => {
@@ -1260,7 +1346,7 @@ describe("snapshots of the open project (plan Task 21)", () => {
 describe("an open main is asked for while the page runs (a second launch, Task 20 review)", () => {
   it("goes to the page, which opens it as its own Open does (asking about unsaved changes)", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
-    listeners.get("project:listening")?.({ sender: wc });
+    listeners.get("project:listening")?.(ui);
     sent.length = 0;
     openFolder("/somewhere/else");
     await turn();
@@ -1276,7 +1362,7 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     const first = vi.spyOn(ProjectSession, "open").mockReturnValueOnce(delayed);
     try {
       openFolder(project, { restore: true });
-      listeners.get("project:listening")?.({ sender: wc });
+      listeners.get("project:listening")?.(ui);
       expect(first).toHaveBeenCalledTimes(1);
       await call("project:open", project);
       reject(new Error("late restore failure"));
@@ -1291,7 +1377,7 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     openFolder(project);
     await turn();
     expect(sent.filter((m) => m.channel === "project:openRequested")).toEqual([]);
-    listeners.get("project:listening")?.({ sender: wc });
+    listeners.get("project:listening")?.(ui);
     await vi.waitFor(() => expect(sent.some((m) => m.channel === "project:payload")).toBe(true));
   });
 });

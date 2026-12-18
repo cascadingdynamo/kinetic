@@ -123,8 +123,10 @@ export const unmuteCalls = (targets: readonly MuteTarget[]) =>
   targets.map((payload) => ({ type: "unmuteCheck", payload }));
 
 /** An extension can place its own check in the same group. */
-const timeoutClip = (p: CheckEntry) =>
-  p.sourceId === "checks.clips" && p.code === "timed-out" ? p.clip : undefined;
+const disabledClip = (p: CheckEntry) =>
+  p.sourceId === "checks.clips" && (p.code === "timed-out" || p.code === "crashed")
+    ? p.clip
+    : undefined;
 
 function Row({
   p,
@@ -141,7 +143,12 @@ function Row({
   retrying: boolean;
   onRetry: (clip: string) => void;
 }) {
-  const clip = timeoutClip(p);
+  const clip = disabledClip(p);
+  const crashed = useStore((s) =>
+    p.code === "crashed" && clip !== undefined
+      ? s.clipErrors.find((e) => e.kind === "crashed" && e.clipId === clip)?.component
+      : undefined,
+  );
   const sev = p.idle ? IDLE : SEVERITY[p.severity];
   const label = sev.word();
   const where = p.where ?? "";
@@ -195,7 +202,11 @@ function Row({
           <IconButton
             size="row"
             icon={<RestartIcon />}
-            label={t("checks.row.retry", { clip: userText(clip) })}
+            label={
+              crashed === undefined
+                ? t("checks.row.retry", { clip: userText(clip) })
+                : t("checks.row.retryComponent", { component: userText(crashed) })
+            }
             {...(retrying ? { disabledReason: t("checks.row.retrying") } : {})}
             data-retry
             onClick={() => onRetry(clip)}
@@ -363,7 +374,7 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
       p.code,
       p.clip,
       p.file,
-      timeoutClip(p) === undefined ? p.message : null,
+      disabledClip(p) === undefined ? p.message : null,
     ]);
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
@@ -426,7 +437,13 @@ function useRefocus(
     if (left) {
       returning.current = null;
       // A source may remove the row after the operation resolves. Wait only for this edit.
-      const current = left.load === useStore.getState().project?.load;
+      const load = useStore.getState().project?.load;
+      const current =
+        left.load === load ||
+        (left.retry !== undefined &&
+          load?.previewId !== undefined &&
+          left.load.previewId === load.previewId &&
+          left.load.project === load.project);
       if (
         current &&
         keys.includes(left.key) &&

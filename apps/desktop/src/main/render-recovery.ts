@@ -1,0 +1,252 @@
+/** Main owns renderer losses. A draw notice is only a clue until Electron reports the loss. */
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  jsonBytes,
+  projectLength,
+  resolveFrame,
+} from "@kinetic/engine";
+import { validateProject } from "@kinetic/project";
+import { z } from "zod";
+import type { Diagnostics } from "../diagnostics/index.js";
+import type { ProjectPayload } from "../shared/bridge.js";
+import { disabledClips, type RenderState } from "../shared/render-recovery.js";
+import type { DrawNotice, LoadPayload } from "../worker/protocol.js";
+import { parseJsonText, writeJsonSync } from "./atomic-file.js";
+import { withWriteLockSync } from "./write-lock.js";
+
+const Draw = z.strictObject({
+  clipId: z.string(),
+  component: z.string(),
+  frame: z.int().nonnegative(),
+});
+const State = z.strictObject({
+  revision: z.uuid(),
+  crashes: z.array(Draw),
+  unknown: z.literal([0, 1, 2]),
+});
+
+const MAX_RELOADS = 3;
+
+/** A page can finish loading and still die immediately. Only closing the failing project
+    earns a fresh budget. Give a repeatedly failing start screen a final bounded attempt. */
+export class WindowRestarts {
+  private reloads = 0;
+
+  next(): "reload" | "close-project" | "stop" {
+    if (++this.reloads <= MAX_RELOADS) return "reload";
+    return this.reloads === MAX_RELOADS + 1 ? "close-project" : "stop";
+  }
+
+  projectClosed(): void {
+    this.reloads = 0;
+  }
+}
+
+/** Neither a different spelling of the same folder nor a project.json edit authorizes a retry. */
+export function recoveryFile(dir: string, code: string): string {
+  let folder = resolve(dir);
+  try {
+    folder = realpathSync.native(folder);
+  } catch {
+    // A moved or unavailable project still has its original absolute path.
+  }
+  const hash = createHash("sha256").update(folder).update("\0").update(code).digest("hex");
+  return `render-${hash}.json`;
+}
+
+export function verifiedDraw(doc: unknown, notice: unknown): DrawNotice | undefined {
+  const { data } = Draw.safeParse(notice);
+  if (!data) return;
+  try {
+    const { project } = validateProject(doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    if (!project || data.frame >= projectLength(project)) return;
+    const matches = resolveFrame(project, new Map(), data.frame).items.filter(
+      (c) => c.clipId === data.clipId,
+    );
+    const clip = matches[0];
+    if (matches.length === 1 && clip && clip.component === data.component)
+      return { clipId: clip.clipId, component: clip.component, frame: data.frame };
+  } catch {
+    // A failed reconstruction must never prevent the window from reopening.
+  }
+}
+
+export class RenderRecovery {
+  /** A read-only profile still has to stop a crash loop in this process. */
+  private readonly unsaved = new Map<string, { base: string | undefined; state: RenderState }>();
+
+  constructor(
+    readonly userData: string,
+    private readonly diagnostics?: Pick<Diagnostics, "log">,
+  ) {}
+
+  read(file: string): RenderState | undefined {
+    const disk = this.disk(file);
+    const local = this.unsaved.get(file);
+    if (!local) return disk;
+    // A lock failure in this process must not hide a later loss in another one or let a
+    // button referring to the old state clear it.
+    if (disk?.revision !== local.base) {
+      const crashes = new Map(local.state.crashes.map((c) => [c.component, c]));
+      for (const c of disk?.crashes ?? []) crashes.set(c.component, c);
+      local.base = disk?.revision;
+      local.state = {
+        revision: randomUUID(),
+        crashes: [...crashes.values()],
+        unknown: Math.min(2, local.state.unknown + (disk?.unknown ?? 0)) as RenderState["unknown"],
+      };
+    }
+    return local.state;
+  }
+
+  private disk(file: string): RenderState | undefined {
+    const path = join(this.userData, file);
+    try {
+      const stat = lstatSync(path);
+      if (stat.isFile() && stat.size <= 4 * 1024 * 1024) {
+        const result = State.safeParse(parseJsonText(readFileSync(path)));
+        if (result.success) return result.data;
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    }
+    // Do not guess that it is safe to render when we can't read an existing record.
+    return { revision: "unreadable", unknown: 2, crashes: [] };
+  }
+
+  lost(file: string, draw: DrawNotice | undefined, preview = false): void {
+    const update = (): RenderState => {
+      const old = this.read(file);
+      const crashes = old?.crashes ?? [];
+      const unknown = old?.unknown ?? 0;
+      if (draw)
+        return {
+          revision: randomUUID(),
+          unknown,
+          crashes: [...crashes.filter((c) => c.component !== draw.component), draw],
+        };
+      return { revision: randomUUID(), crashes, unknown: preview || unknown ? 2 : 1 };
+    };
+    // Commit before replacing the renderer. A concurrent CLI and window must keep both losses.
+    const stored = withWriteLockSync(this.userData, () => this.save(file, update()));
+    if (!stored?.value) {
+      const base = this.disk(file)?.revision;
+      this.unsaved.set(file, { base, state: update() });
+      this.diagnostics?.log("warn", "Could not save renderer recovery. Kept for this session.");
+    }
+  }
+
+  /** Only a request from the live editor for the same failure can clear it. */
+  retry(file: string, revision: string, component?: string | null): RenderState | undefined {
+    const release = (persist: boolean) => {
+      const state = this.read(file);
+      if (!state || state.revision !== revision) return;
+      const crashes =
+        component === undefined ? [] : state.crashes.filter((c) => c.component !== component);
+      if (typeof component === "string" && crashes.length === state.crashes.length) return;
+      if (component === null && state.unknown !== 2) return;
+      const next: RenderState = {
+        revision: randomUUID(),
+        crashes,
+        unknown: typeof component === "string" ? state.unknown : 0,
+      };
+      if (persist && this.save(file, next)) return next;
+      // Only an exclusively local hold may be released locally. A durable record stays
+      // authoritative until a successful write under its lock.
+      if (this.unsaved.has(file) && !this.disk(file)) {
+        this.unsaved.set(file, { base: undefined, state: next });
+        return next;
+      }
+    };
+    const result = withWriteLockSync(this.userData, () => release(true));
+    if (!result) return release(false);
+    return result?.value;
+  }
+
+  private save(file: string, state: RenderState): boolean {
+    if (this.disk(file)?.revision === "unreadable") return false;
+    if (!writeJsonSync(this.userData, file, state)) return false;
+    this.unsaved.delete(file);
+    return true;
+  }
+}
+
+/** Only the current main-window load can name a draw or release a recorded failure.
+    The page never supplies a folder, component identity or project document. */
+export class PreviewRecovery {
+  private next = 0;
+  private current:
+    | { id: number; file: string; load: LoadPayload; recovery: RenderState | undefined }
+    | undefined;
+  private draw: DrawNotice | undefined;
+
+  constructor(
+    private readonly storage: RenderRecovery,
+    private readonly publish: (id: number, state: RenderState | undefined) => void,
+  ) {}
+
+  attach(p: ProjectPayload): ProjectPayload {
+    if (!p.load) return p;
+    this.clear();
+    if (p.load.readOnly || typeof p.load.componentCode !== "string") return p;
+    const id = ++this.next;
+    const file = recoveryFile(p.dir, p.load.componentCode);
+    const recovery = this.storage.read(file);
+    this.current = { id, file, load: p.load, recovery };
+    return { ...p, load: { ...p.load, previewId: id, recovery } };
+  }
+
+  slow(id: unknown, value: unknown): void {
+    if (!this.current || this.current.id !== id) return;
+    this.draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
+  }
+
+  lost(): void {
+    const current = this.current;
+    if (!current) return;
+    const draw = verifiedDraw(current.load.project, this.draw);
+    this.storage.lost(current.file, draw, true);
+    this.clear();
+  }
+
+  clear(): void {
+    this.current = undefined;
+    this.draw = undefined;
+  }
+
+  refresh(name: string | null): void {
+    const c = this.current;
+    if (!c || (name !== null && name !== c.file)) return;
+    const state = this.storage.read(c.file);
+    // A missing file is not a retry. A host's first unidentified loss is only a counter:
+    // don't restart the editor's worker to draw the same frame again.
+    if (!state || state.revision === c.recovery?.revision) return;
+    const held = (s?: RenderState) => s?.unknown === 2 || !!s?.crashes.length;
+    if (!held(state) && !held(c.recovery)) return;
+    c.recovery = state;
+    this.publish(c.id, state);
+  }
+
+  retry(id: unknown, revision: unknown, clip: unknown): boolean {
+    const c = this.current;
+    if (!c || c.id !== id || typeof revision !== "string" || c.recovery?.revision !== revision)
+      return false;
+    let component: string | null | undefined;
+    if (clip === null) component = null;
+    else if (clip !== undefined) {
+      if (typeof clip !== "string") return false;
+      const match = disabledClips(c.load.project, this.storage.read(c.file)).find(
+        ({ error }) => error.clipId === clip,
+      );
+      if (!match) return false;
+      component = match.error.component;
+    }
+    const next = this.storage.retry(c.file, revision, component);
+    this.refresh(c.file);
+    return next !== undefined;
+  }
+}
