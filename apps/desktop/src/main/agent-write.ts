@@ -82,14 +82,34 @@ export async function dropAgentNotes(
   ids: readonly string[],
   ioPart: Partial<FileIo> = {},
 ): Promise<void> {
+  const drop = async (io: FileIo) => {
+    const notes = await notesForUpdate(dir, io);
+    const kept = notes.filter((n) => !ids.includes(n.id));
+    if (kept.length !== notes.length) await writeNotes(dir, kept, io);
+  };
+  // Retry a failed cleanup once, always from the current file. Don't restart the
+  // scanner wait if readWithRetry or writeTextAtomic already retried the file step.
   const io = ioOf(ioPart);
-  const notes = await notesForUpdate(dir, io).catch((e: NodeJS.ErrnoException) => {
-    // A stale note could name a later save. Give a shortage of file handles one more try.
-    if (e.code !== "EMFILE" && e.code !== "ENFILE") throw e;
-    return notesForUpdate(dir, io);
-  });
-  const kept = notes.filter((n) => !ids.includes(n.id));
-  if (kept.length !== notes.length) await writeNotes(dir, kept, io);
+  let failedReads = 0;
+  let renames = 0;
+  try {
+    await drop({
+      ...io,
+      async readFile(...args) {
+        ++failedReads;
+        const bytes = await io.readFile(...args);
+        failedReads = 0;
+        return bytes;
+      },
+      rename(...args) {
+        ++renames;
+        return io.rename(...args);
+      },
+    });
+  } catch (e) {
+    if (e instanceof SyntaxError || failedReads > 1 || renames > 1) throw e;
+    await drop(io);
+  }
 }
 
 /** Only a missing file starts a new list. An observer's fallback must never reach disk (#428). */

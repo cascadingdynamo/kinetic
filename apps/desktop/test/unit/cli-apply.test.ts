@@ -2198,7 +2198,8 @@ describe("applyCalls with a base (#248)", () => {
             ok: false,
             refusal: { code: "project.write.diskFull" },
           });
-          expect(reads).toBeGreaterThan(0);
+          if (fault === "persistently") expect(reads).toBe(2);
+          else expect(reads).toBeGreaterThanOrEqual(2);
           const kept = await readAgentNotes(dir);
           expect(kept.slice(0, notes.length)).toEqual(notes);
           if (fault === "once") expect(kept).toEqual(notes);

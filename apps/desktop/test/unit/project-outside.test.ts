@@ -33,7 +33,7 @@ import {
   readAgentNotes,
   noteAgentWrite as startNote,
 } from "../../src/main/agent-write.js";
-import type { FileIo } from "../../src/main/atomic-file.js";
+import { type FileIo, RENAME_RETRY_MS } from "../../src/main/atomic-file.js";
 import { applyCalls as startApply } from "../../src/main/cli-apply.js";
 import type { BundleComponents } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
@@ -661,23 +661,97 @@ describe("several agent writes before the app looks (#398)", () => {
     expect(whose(o)).toEqual([[undefined, undefined]]); // B's name is missing
   });
 
-  it("the note of a write that failed is dropped: a person saving the same is not the agent", async () => {
+  it.each([
+    { step: "readFile", code: undefined },
+    { step: "readFile", code: "EIO" },
+    { step: "writeFile", code: "EMFILE" },
+    { step: "writeFile", code: "EBUSY" },
+    { step: "rename", code: "EAGAIN" },
+  ] as const)(
+    "a person saving the same bytes after a failed write stays outside (cleanup $step, $code, #428)",
+    async ({ step, code }) => {
+      const o = await openCopy();
+      const one = await agent(o.dir, 1, "A");
+      await look(o);
+      const next = Buffer.from(one.toString("utf8").replace('"test.own.n": 1', '"test.own.n": 2'));
+      expect(prefOf(next)).toBe(2);
+      let attempts = 0;
+      before.rename = (path) => {
+        if (!path.includes("project.json")) return;
+        before[step] = (file) => {
+          if (file.includes(AGENT_WRITE) && ++attempts === 1 && code)
+            throw Object.assign(new Error("transient failure"), { code });
+        };
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      };
+      expect(
+        await applyCalls(o.dir, [pref(2)], createOperationContext(), io, undefined, { agent: "B" }),
+      ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+      before = {};
+      saveOutside(o.dir, next);
+      await until("the save told", () => o.changes.length === 2);
+      expect(o.changes[1]?.by).toBeUndefined();
+      // A real scanner can also hold a later read or rename for a moment.
+      expect(attempts).toBeGreaterThanOrEqual(code ? 2 : 1);
+      expect((await readAgentNotes(o.dir)).map((n) => n.by)).toEqual(["agent:A"]);
+    },
+  );
+
+  it.each(["readFile", "rename"] as const)(
+    "a persistently busy %s gets only one scanner retry budget (#428)",
+    async (step) => {
+      const o = await openCopy();
+      await agent(o.dir, 1, "A");
+      const ids = (await readAgentNotes(o.dir)).map((n) => n.id);
+      let tries = 0;
+      before[step] = (path) => {
+        if (!path.includes(AGENT_WRITE)) return;
+        ++tries;
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      };
+      await expect(
+        ft.run(withWriteLock(o.dir, () => dropAgentNotes(o.dir, ids, io), { io })),
+      ).rejects.toMatchObject({ code: "EBUSY" });
+      expect(tries).toBe(RENAME_RETRY_MS.length + 1);
+    },
+  );
+
+  it("after a busy read clears, a failed rename retries from the current notes (#428)", async () => {
     const o = await openCopy();
-    const one = await agent(o.dir, 1, "A");
-    await look(o);
-    const next = Buffer.from(one.toString("utf8").replace('"test.own.n": 1', '"test.own.n": 2'));
-    expect(prefOf(next)).toBe(2);
-    before.rename = (path) => {
-      if (path.includes("project.json")) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    await agent(o.dir, 1, "A");
+    const ids = (await readAgentNotes(o.dir)).map((n) => n.id);
+    await agent(o.dir, 2, "B");
+    const notes = join(o.dir, ".kinetic", AGENT_WRITE);
+    before.readFile = (path) => {
+      if (path !== notes) return;
+      delete before.readFile;
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
     };
-    expect(
-      await applyCalls(o.dir, [pref(2)], createOperationContext(), io, undefined, { agent: "B" }),
-    ).toMatchObject({ ok: false });
-    before = {};
-    expect((await readAgentNotes(o.dir)).map((n) => n.by)).toEqual(["agent:A"]);
-    saveOutside(o.dir, next);
-    await until("the save told", () => o.changes.length === 2);
-    expect(o.changes[1]?.by).toBeUndefined();
+    before.rename = (path) => {
+      if (!path.includes(AGENT_WRITE)) return;
+      before = {};
+      writeFileSync(notes, readFileSync(notes, "utf8").replace("agent:B", "agent:C"));
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    };
+    await ft.run(withWriteLock(o.dir, () => dropAgentNotes(o.dir, ids, io), { io }));
+    expect((await readAgentNotes(o.dir)).map((n) => n.by)).toEqual(["agent:C"]);
+  });
+
+  it("cleanup never replaces an unparseable file with an earlier list (#428)", async () => {
+    const o = await openCopy();
+    await agent(o.dir, 1, "A");
+    const ids = (await readAgentNotes(o.dir)).map((n) => n.id);
+    const notes = join(o.dir, ".kinetic", AGENT_WRITE);
+    before.writeFile = (path) => {
+      if (!path.includes(AGENT_WRITE)) return;
+      before = {};
+      writeFileSync(notes, "[{");
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    };
+    await expect(
+      ft.run(withWriteLock(o.dir, () => dropAgentNotes(o.dir, ids, io), { io })),
+    ).rejects.toThrow(SyntaxError);
+    expect(readFileSync(notes, "utf8")).toBe("[{");
   });
 
   it("a write tried again after another save leaves the note of the try that landed only", async () => {
