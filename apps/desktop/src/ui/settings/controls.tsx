@@ -23,11 +23,14 @@ import { Slider } from "../look/kit/Slider.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Toggle } from "../look/kit/Toggle.js";
 import type { Text } from "../look/kit/text.js";
-import { holdInvalidInput } from "../shell/unsaved-ending.js";
+import { onEndingInput } from "../shell/app-ending.js";
+import { holdEndingInput } from "../shell/unsaved-ending.js";
 import { focusAppWindow } from "../window-scope.js";
 import { resetSetting, saveSetting } from "./feedback.js";
 import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
+import { getValue } from "./registry.js";
+import { useRestarting } from "./restart.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { recorded } from "./undo.js";
 import { useBad, useSetting } from "./use-setting.js";
@@ -238,16 +241,19 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
   }, [value]);
   const error = textError(def, text);
   const invalid = error !== undefined;
+  const restarting = useRestarting();
+  // A late correction is valid but cannot be sent until main turns the restart back.
+  const blocked = invalid || (restarting && text !== value);
   const input = useRef<HTMLInputElement>(null);
   // Quit can arrive before blur. Put the field's accessible description in place before focus.
   useLayoutEffect(() => {
-    if (!invalid) return;
-    return holdInvalidInput(SETTINGS_WINDOW, () => {
-      flushSync(() => setTried(true));
+    if (!blocked) return;
+    return holdEndingInput(SETTINGS_WINDOW, () => {
+      flushSync(() => setTried(invalid));
       focusAppWindow(SETTINGS_WINDOW);
       input.current?.focus();
     });
-  }, [invalid]);
+  }, [blocked, invalid]);
   const showsError = tried && invalid;
   const told = useRef(onError);
   told.current = onError;
@@ -257,10 +263,13 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
       setTried(true);
       return;
     }
-    if (next !== value) void commitValue(def, next);
+    if (!restarting && next !== value && next !== getValue(def.id)) void commitValue(def, next);
   };
   const saveRef = useRef(save);
   saveRef.current = save;
+  // An unfocused document can clear its active field without dispatching blur. Settle it too.
+  // If blur already saved, the registry has the new value even while the disk is busy.
+  useLayoutEffect(() => onEndingInput(() => saveRef.current()), []);
   useEffect(() => () => saveRef.current(), []);
   const fill = (next: string) => {
     latest.current = next;

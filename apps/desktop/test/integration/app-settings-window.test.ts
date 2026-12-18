@@ -446,9 +446,22 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
 const TOAST_EXPORTED =
   "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";
 
-it.each(["close", "restart", "restart with late typing"])(
-  "%s returns to invalid Settings text, then saves the correction (#286)",
-  async (action) => {
+const INVALID = "kate";
+it.each([
+  { action: "close", before: INVALID, late: [], submit: "none" },
+  { action: "restart", before: INVALID, late: [], submit: "blur" },
+  { action: "restart", before: TYPED, late: [], submit: "none" },
+  { action: "restart", before: TYPED, late: [], submit: "Enter" },
+  { action: "restart", before: TYPED, late: [], submit: "blur" },
+  { action: "restart", before: "", late: [INVALID], submit: "none" },
+  { action: "restart", before: "", late: [TYPED], submit: "none" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "none" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "Enter" },
+  { action: "restart", before: "", late: [INVALID, TYPED], submit: "blur" },
+  { action: "restart", before: "code {file}", late: [INVALID, TYPED], submit: "blur" },
+])(
+  "$action preserves Settings text (before $before, late $late, submit $submit) (#286)",
+  async ({ action, before, late, submit }) => {
     const profile = newProfileDir();
     temps.push(profile);
     app = await launchApp({ size: [900, 650], userDataDir: profile });
@@ -468,48 +481,84 @@ it.each(["close", "restart", "restart with late typing"])(
         return 0;
       })()`);
     const restart = "window.__kineticTest.api.runCommand('app.restart').then(() => 0)";
-    if (action === "restart with late typing") {
-      // A restart writes state before hiding the windows. Enter text during that write.
-      await app.holdWrites(true, "state.json");
+    if (before) {
+      await type(before);
+      expect(await s.ui(`[document.activeElement === ${field}, ${field}.value]`)).toEqual([
+        true,
+        before,
+      ]);
+    }
+    const submitText = async () => {
+      if (submit === "Enter")
+        expect(
+          await s.ui(`${field}.dispatchEvent(new window.KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true, cancelable: true
+        }))`),
+        ).toBe(false);
+      if (submit === "blur")
+        // An offscreen document can clear focus without the focusout React listens for.
+        await s.ui(`(() => {
+          const input = ${field};
+          let sent = false;
+          const note = () => { sent = true; };
+          input.addEventListener("focusout", note);
+          input.blur();
+          input.removeEventListener("focusout", note);
+          if (!sent) input.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+          return 0;
+        })()`);
+    };
+    if (action === "close") {
+      expect(await app.closeWindow()).toBe(true);
+    } else if (before === INVALID) {
+      await submitText();
+      await app.ui(restart);
+    } else {
+      // A restart writes state before hiding the windows. Hold that write and any earlier
+      // setting still saving, so its acknowledgement lands after any new typing.
+      await app.holdWrites(true);
+      let pending: unknown;
       try {
+        if (!late.length) {
+          await submitText();
+          expect(await app.ui(value(EDITOR))).toBe(submit === "none" ? "" : before);
+        }
         await app.ui(`(window.__restart = ${restart}, 0)`);
         await app.ui("window.kinetic.state.get()");
-        await type("kate");
+        pending = await app.ui(value(EDITOR));
+        for (const text of late) await type(text);
+        if (late.length) await submitText();
       } finally {
         await app.holdWrites(false);
       }
       await app.ui("window.__restart");
-    } else {
-      await type("kate");
-      if (action === "restart") {
-        await s.ui(`(${field}.blur(), 0)`);
+      expect(pending).toBe(before);
+    }
+    const text = late.at(-1) ?? before;
+    if (text === INVALID || late.length > 0) {
+      expect((await app.restarts()).map((x) => x.step)).toEqual([]);
+      await s.waitFor(`document.activeElement === ${field}`, { label: "the focused field" });
+      expect(await s.ui(`${field}.value`)).toBe(text);
+      expect(await app.ui(value(EDITOR))).toBe(before === INVALID ? "" : before);
+      if (text === INVALID) {
+        expect(await s.ui(`${field}.getAttribute("aria-invalid")`)).toBe("true");
+        expect(
+          await s.ui(
+            `document.getElementById(${field}.getAttribute("aria-describedby").split(" ")[0]).textContent`,
+          ),
+        ).toContain("{file}");
+        await type(TYPED);
+      }
+      expect(await s.ui(`${field}.hasAttribute("aria-invalid")`)).toBe(false);
+      if (action !== "close") {
         await app.ui(restart);
       } else {
-        expect(await app.closeWindow()).toBe(true);
+        const a = app;
+        app = undefined;
+        await a.closeToQuit();
       }
     }
-    expect(await app.restarts()).toEqual([]);
-    await s.waitFor(
-      `${field}.getAttribute("aria-invalid") === "true" && document.activeElement === ${field}`,
-      { label: "the error on the focused field" },
-    );
-    expect(await s.ui(`${field}.value`)).toBe("kate");
-    expect(await app.ui(value(EDITOR))).toBe("");
-    expect(
-      await s.ui(
-        `document.getElementById(${field}.getAttribute("aria-describedby").split(" ")[0]).textContent`,
-      ),
-    ).toContain("{file}");
-    await type(TYPED);
-    expect(await s.ui(`${field}.hasAttribute("aria-invalid")`)).toBe(false);
-    if (action !== "close") {
-      await app.ui(restart);
-      expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
-    } else {
-      const a = app;
-      app = undefined;
-      await a.closeToQuit();
-    }
+    if (app) expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
     const machine = JSON.parse(readFileSync(join(profile, "machine.json"), "utf8"));
     expect(machine.values[EDITOR]).toBe(TYPED);
   },

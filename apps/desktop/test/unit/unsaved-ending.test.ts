@@ -243,7 +243,7 @@ describe("invalid input at the end (#286)", () => {
     const finish = vi.fn(async () => {});
     holdQuitForWrites(app, finish, { closeHeld: () => closeHeld(win as never) });
     const off = ending.holdCloseWhileUnsaved();
-    const corrected = ending.holdInvalidInput("settings", focus);
+    const corrected = ending.holdEndingInput("settings", focus);
     app.quit();
     await blocked;
     expect(focus).toHaveBeenCalledOnce();
@@ -259,7 +259,7 @@ describe("invalid input at the end (#286)", () => {
   it("keeps Settings open if the quit also asks it to close, leaving unrelated windows alone", async () => {
     closeRequests.length = 0;
     const focus = vi.fn();
-    const corrected = ending.holdInvalidInput("settings", focus);
+    const corrected = ending.holdEndingInput("settings", focus);
     await ending.closeBlocked("settings");
     await ending.closeBlocked("preview");
     expect(closeRequests).toEqual(["preview"]);
@@ -270,7 +270,7 @@ describe("invalid input at the end (#286)", () => {
   it("shows the field before offering to discard project edits and never counts it as one", async () => {
     const off = ending.holdCloseWhileUnsaved();
     const focus = vi.fn();
-    const corrected = ending.holdInvalidInput("settings", focus);
+    const corrected = ending.holdEndingInput("settings", focus);
     expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 0, false);
     expect(ending.unsavedTotal()).toBe(0);
     await keepOne();
@@ -597,7 +597,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
     try {
       await d.start.promise;
       const focus = vi.fn();
-      const corrected = ending.holdInvalidInput("settings", focus);
+      const corrected = ending.holdEndingInput("settings", focus);
       d.release.resolve();
       await closing;
       expect(focus).toHaveBeenCalledOnce();

@@ -280,9 +280,9 @@ describe("restartKinetic", () => {
     const restart = vi.fn(async () => {});
     Object.assign(window.kinetic, { app: { restart } });
     const r = await import("../../src/ui/settings/restart.js");
-    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const { holdEndingInput } = await import("../../src/ui/shell/unsaved-ending.js");
     const focus = vi.fn();
-    const corrected = holdInvalidInput("settings", focus);
+    const corrected = holdEndingInput("settings", focus);
     await expect(r.restartKinetic()).resolves.toBe("cancelled");
     expect(restart).not.toHaveBeenCalled();
     expect(focus).toHaveBeenCalledOnce();
@@ -296,10 +296,10 @@ describe("restartKinetic", () => {
     Object.assign(window.kinetic, { app: { restart: () => waiting.promise } });
     const { restartKinetic } = await import("../../src/ui/settings/restart.js");
     const { saveForEnding } = await import("../../src/ui/shell/app-ending.js");
-    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const { holdEndingInput } = await import("../../src/ui/shell/unsaved-ending.js");
     const started = restartKinetic();
     const focus = vi.fn();
-    const corrected = holdInvalidInput("settings", focus);
+    const corrected = holdEndingInput("settings", focus);
     expect(await saveForEnding()).toBe(false);
     expect(focus).not.toHaveBeenCalled();
     waiting.reject(new Error("Page did not save"));
@@ -379,9 +379,9 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
 
   it("an invalid field regains focus only after the confirmation stops blocking it", async () => {
     await rt.setValue(RUNS, 30);
-    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const { holdEndingInput } = await import("../../src/ui/shell/unsaved-ending.js");
     const focus = vi.fn();
-    const corrected = holdInvalidInput("settings", focus);
+    const corrected = holdEndingInput("settings", focus);
     const say = await r.restartAfterwards([RUNS])?.run(() => {});
     expect(appRestart).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();

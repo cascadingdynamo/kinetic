@@ -17,9 +17,10 @@
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
+import { notifyAll } from "../listeners.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding, settleEndingInput } from "../shell/app-ending.js";
-import { invalidInput } from "../shell/unsaved-ending.js";
+import { blockingInput } from "../shell/unsaved-ending.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
@@ -91,7 +92,7 @@ export function showRestartPrompt(): Promise<"failed" | undefined> {
     busy: t("settings.restart.saving"),
   }).then(
     // Restart Now may have returned focus to invalid text. Keep its window open.
-    (yes) => (yes && invalidInput() ? ("failed" as const) : undefined),
+    (yes) => (yes && blockingInput() ? ("failed" as const) : undefined),
     () => {
       back(sayRestartFailed);
       return "failed" as const;
@@ -181,7 +182,7 @@ async function restartThenWait(handedOff: HandedOff) {
 onEnding(async () => {
   await settingsWritesHanded();
   // Main can wait on project writes before it hides the windows. Check any typing in that gap.
-  if (restarting > 0 && invalidInput()) throw new Error("Invalid input during restart");
+  if (isRestarting() && blockingInput()) throw new Error("Unsaved input during restart");
 });
 
 /**
@@ -197,30 +198,39 @@ export async function restartKinetic(): Promise<"cancelled" | undefined> {
     restarted();
     return "cancelled";
   }
-  try {
-    return await restarted;
-  } catch (error) {
-    // Main has restored the windows. A field edited during preparation can take focus now.
-    invalidInput()?.();
-    throw error;
-  }
+  return restarted;
 }
 
 /** A question must close before its caller can return focus to the field. */
 function startRestart() {
-  const show = invalidInput();
+  const show = blockingInput();
   if (show) return show;
   // a value still being typed (Settings' field, never left) is sent before main refuses writes;
   // its write is then part of what the restart's ending waits for
   settleEndingInput();
-  restarting++;
+  if (++restarting === 1) notifyAll(restartListeners, "restart");
   return window.kinetic.app.restart().finally(() => {
-    restarting--;
+    if (--restarting > 0) return;
+    // Main has restored the windows. Remember the field before releasing the temporary hold.
+    const field = blockingInput();
+    notifyAll(restartListeners, "restart");
+    field?.();
   });
 }
 
 /** Restarts asked of main and not answered yet. */
 let restarting = 0;
+const isRestarting = () => restarting > 0;
+const restartListeners = new Set<() => void>();
+function watchRestart(listener: () => void): () => void {
+  restartListeners.add(listener);
+  return () => restartListeners.delete(listener);
+}
+
+/** Main refuses new settings writes while it prepares a restart. */
+export function useRestarting(): boolean {
+  return useSyncExternalStore(watchRestart, isRestarting, isRestarting);
+}
 
 /**
  * Whether main's once-a-session "Couldn't save settings" notice is the failure of a restart under
@@ -230,5 +240,5 @@ let restarting = 0;
  * while the restart is still under way. With Settings closed, the toast shows as before.
  */
 export function restartSaysSaveFailure(): boolean {
-  return restarting > 0 && getWindow(SETTINGS_WINDOW) !== undefined;
+  return isRestarting() && getWindow(SETTINGS_WINDOW) !== undefined;
 }
