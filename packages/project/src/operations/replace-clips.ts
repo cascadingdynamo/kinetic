@@ -159,7 +159,9 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
     const put: ReplaceClipsPayload["put"] = [];
     for (const id of idsOf(p)) {
       const at = findClip(before, id);
-      if (at) put.push({ ...clipPlace(at), clip: at.clip });
+      // one still on its track goes back where it is: no neighbours, which it doesn't need
+      const stays = at && findClip(after, id)?.track.id === at.track.id;
+      if (at) put.push({ ...(stays ? { track: at.track.id } : clipPlace(at)), clip: at.clip });
       else remove.push(id);
     }
     return withMutesBack(before, after, { type: "replaceClips", payload: { remove, put } });

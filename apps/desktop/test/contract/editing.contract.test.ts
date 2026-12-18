@@ -222,6 +222,21 @@ describe("api.project.applyOperations", () => {
     expect(asked).toEqual([]);
   });
 
+  it("refuses the undo-only members (after, before, keepList), as for agents", async () => {
+    open();
+    const api = apiWithLabel();
+    for (const [type, payload] of [
+      ["moveClip", { clip: "box", from: 100, after: null }],
+      ["addTrack", { track: { name: "T", kind: "visual" }, before: "nope" }],
+      ["removeModifier", { clip: "box", modifier: "m", keepList: true }],
+    ] as const) {
+      const r = await refusal(api.project.applyOperations([{ type, payload }], label()));
+      expect(r, type).toMatchObject({ code: `${type}.badPayload`, index: 0 });
+    }
+    expect(asked).toEqual([]);
+    expect(historyEntries()).toHaveLength(0);
+  });
+
   it("refuses setProjectPref: project settings go through api.settings.set", async () => {
     open();
     const api = apiWithLabel();

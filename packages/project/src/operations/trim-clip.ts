@@ -9,7 +9,6 @@ import {
   trimLess,
   withClips,
 } from "./clips.js";
-import { clipPlace } from "./neighbours.js";
 import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall } from "./types.js";
 
@@ -133,7 +132,8 @@ export const trimClip: Operation<TrimClipPayload> = {
     }
     return {
       type: "replaceClips",
-      payload: { remove: [], put: [{ ...clipPlace(at), clip: at.clip }] },
+      // its clip stays on the track: put back where it is (no neighbours, which it doesn't need)
+      payload: { remove: [], put: [{ track: at.track.id, clip: at.clip }] },
     };
   },
 };

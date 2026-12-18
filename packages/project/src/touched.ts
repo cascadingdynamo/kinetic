@@ -519,15 +519,12 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         out.push(...besides(["tracks", p.track, "clips"], p));
         break;
       case "reorderTracks":
-        // an order of every item, put back whole; one taken out or put in since leaves it ambiguous
-        out.push({ path: ["tracks", "#order"] }, { path: ["tracks", ANY, "#place"] });
+        // an order put back whole: one reordered since is taken back; an item put in or taken out
+        // since is not (the undo of its removal asks in turn, by its neighbours, `besides`)
+        out.push({ path: ["tracks", "#order"] });
         break;
       case "moveModifier":
-        if (typeof p.clip === "string")
-          out.push(
-            { clip: p.clip, path: ["modifiers", "#order"] },
-            { clip: p.clip, path: ["modifiers", ANY, "#place"] },
-          );
+        if (typeof p.clip === "string") out.push({ clip: p.clip, path: ["modifiers", "#order"] });
         break;
       case "addModifier":
         if (typeof p.clip === "string")
@@ -568,10 +565,10 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
           );
         break;
       case "moveClips":
-        // its places (an undo's always has them) are places in the tracks its clips were on:
-        // one moved to another track since would be put at a place meant for another track
-        // (and moved relative to it), so it asks, as moveClip's track does (#282)
-        if (Array.isArray(p.indexes) && Array.isArray(p.clips))
+        // its places, and without them its clips' places now, are places in the tracks its
+        // clips were on: one moved to another track since would be put at a place meant for
+        // another track (and moved relative to it), so it asks, as moveClip's track does (#282)
+        if (Array.isArray(p.clips))
           for (const id of p.clips)
             if (typeof id === "string") out.push({ clip: id, path: ["#place"] });
         break;

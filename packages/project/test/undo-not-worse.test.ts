@@ -1,29 +1,30 @@
 /**
- * A batch's undo keeps to what the whole batch changed (`netUndo`), yet it may never be worse than
- * every call's own undo, last first, which is what a batch's undo was before (`plainUndo`): for
- * the same batch and the same later change, it may not ask where that one doesn't, be refused where
- * that one isn't, or write over the later change where that one doesn't.
+ * A batch's undo keeps to what the whole batch changed (`netUndo`) and puts items back by their
+ * neighbours, yet it may never be worse than main's undo (`mainProject`: main's own operations,
+ * reach and conflict rule): for the same batch and the same later change, it may not ask where
+ * main's doesn't, be refused where main's isn't, or write over the later change where main's
+ * doesn't.
  *
  * `KINETIC_FUZZ_SEEDS=<n>` runs n times as many seeds.
  */
 import { env } from "node:process";
 import { describe, expect, it } from "vitest";
+import * as branch from "../src/index.js";
 import {
   applyBatch,
-  clashesWith,
   type OperationCall,
   type ProjectDoc,
-  rebaseCalls,
-  shiftsOf,
   type Touched,
   touchedValues,
   touchesOverlap,
-  undoFootprint,
 } from "../src/index.js";
 import { firstDifference } from "../src/operations/self-check.js";
 import { editingDoc } from "./fixtures.js";
+import { mainProject } from "./main-oracle.js";
 import { noNewIds, testContext } from "./operation-kit.js";
-import { plainUndo, randomCall, seeded } from "./random-edits.js";
+import { randomCall, seeded } from "./random-edits.js";
+
+const main = await mainProject();
 
 const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 
@@ -53,11 +54,17 @@ function ridesClip(t: Touched, was: ProjectDoc, now: ProjectDoc): boolean {
   return d(now) - d(was) === from(now) - from(was);
 }
 
-/** What undoing with `inverse` after `later` does, as the history runs it; `later` lost leaves
-    out keyframes it only carried along with their clip. */
-type Outcome = { asks: true } | { asks: false; refused: boolean; lost: Touched[] };
+/** What undoing with `inverse` after `later` does, as the history runs it: whether it asks, and
+    what running it anyway gives (`doc`, none when refused) and writes over `later` (`lost`,
+    keyframes it only carried along with their clip left out). */
+interface Outcome {
+  asks: boolean;
+  doc: ProjectDoc | null;
+  lost: Touched[];
+}
 
 function undoAfter(
+  P: typeof branch,
   before: ProjectDoc,
   was: ProjectDoc,
   now: ProjectDoc,
@@ -65,102 +72,179 @@ function undoAfter(
   inverse: OperationCall[],
   later: Touched[],
 ): Outcome {
-  if (clashesWith(undoFootprint(touched, inverse), later)) return { asks: true };
-  const calls = rebaseCalls(inverse, shiftsOf(later));
-  if (!calls) return { asks: true };
-  const r = applyBatch(now, calls, noNewIds(), { judgedBy: before });
+  const calls = P.rebaseCalls(inverse, P.shiftsOf(later));
+  const asks = !calls || P.clashesWith(P.undoFootprint(touched, inverse), later);
+  const r = calls && P.applyBatch(now, calls, noNewIds(), { judgedBy: before });
+  if (!r || "problem" in r) return { asks, doc: null, lost: [] };
   const own = later.filter((t) => !ridesClip(t, was, now));
-  if ("problem" in r) return { asks: false, refused: true, lost: [] };
-  return {
-    asks: false,
-    refused: false,
-    lost: touchedValues(now, r.doc).filter(
-      (t) => !ridesClip(t, now, r.doc) && touchesOverlap([t], own),
-    ),
-  };
+  // a start put back moved by the later move (the undo follows it, #282) keeps that move
+  const from = (doc: ProjectDoc, clip: string) => Number(valueAt(doc, clip, ["from"]));
+  const keepsMove = (t: Touched) =>
+    !("file" in t) &&
+    t.clip !== undefined &&
+    t.path.length === 1 &&
+    t.path[0] === "from" &&
+    from(r.doc, t.clip) - from(before, t.clip) === from(now, t.clip) - from(was, t.clip);
+  const lost = touchedValues(now, r.doc).filter(
+    (t) => !ridesClip(t, now, r.doc) && !keepsMove(t) && touchesOverlap([t], own),
+  );
+  return { asks, doc: r.doc, lost };
 }
 
-/** Why `mine` is worse than `theirs`, or null. */
+/** Why `mine` is worse than `theirs`, or null. Asking is worse only where `theirs` doesn't and
+    gives back the very project `mine` would: an undo that misplaces nothing and loses nothing. */
 function worse(mine: Outcome, theirs: Outcome): string | null {
-  if (mine.asks) return theirs.asks ? null : "asks";
+  const clean = (o: Outcome) => o.doc !== null && o.lost.length === 0;
+  if (mine.asks) {
+    if (theirs.asks || !clean(theirs) || !mine.doc) return null;
+    return firstDifference(mine.doc, theirs.doc as ProjectDoc) === null ? "asks" : null;
+  }
   // a refusal is better than a silent loss
-  if (mine.refused)
-    return theirs.asks || theirs.refused || theirs.lost.length > 0 ? null : "refused";
+  if (!mine.doc) return theirs.asks || !clean(theirs) ? null : "refused";
   if (mine.lost.length === 0) return null;
-  if (theirs.asks || theirs.refused) return "lost";
+  if (theirs.asks || !theirs.doc) return "lost";
   return mine.lost.every((t) => touchesOverlap([t], theirs.lost)) ? null : "lost";
 }
 
-/** A batch of two to four calls, now and then holding a call's own undo (a change taken back). */
-function randomBatch(doc: ProjectDoc, rnd: () => number): OperationCall[] | null {
+/** The later change: half the time one that adds or takes out an item next to others, which a
+    put-back's place depends on. */
+const NEXT_TO = new Set(["removeClip", "removeModifier", "addModifier", "removeTrack", "addTrack"]);
+function laterCall(doc: ProjectDoc, rnd: () => number): OperationCall | null {
+  const want = rnd() < 0.5;
+  for (let i = 0; i < 10; i++) {
+    const c = randomCall(doc, rnd, 30);
+    if (!want || (c && NEXT_TO.has(c.type))) return c;
+  }
+  return null;
+}
+
+/** A batch of one to four calls, now and then holding a call's own undo (a change taken back):
+    as this branch writes it, and as main does (its own undo for that one). */
+function randomBatch(
+  doc: ProjectDoc,
+  rnd: () => number,
+  M: typeof branch,
+): [OperationCall[], OperationCall[]] | null {
   const calls: OperationCall[] = [];
+  const theirs: OperationCall[] = [];
   let d = doc;
-  const n = 2 + Math.floor(rnd() * 3);
+  const n = 1 + Math.floor(rnd() * 4);
   for (let i = 0; i < n; i++) {
     const c = randomCall(d, rnd, 20 + i);
     const r = c && run(d, [c]);
     if (!c || !r) continue;
+    const m = M.applyBatch(d, [c], testContext());
+    if ("problem" in m) return null;
     calls.push(c);
+    theirs.push(c);
     d = r.doc;
     if (rnd() < 0.25) {
       const back = run(d, r.inverse, noNewIds());
       if (back) {
         calls.push(...r.inverse);
+        theirs.push(...m.inverse);
         d = back.doc;
       }
     }
   }
-  return calls.length >= 2 ? calls : null;
+  return calls.length > 0 ? [calls, theirs] : null;
 }
 
-describe("a batch's undo is never worse than every call's own undo", () => {
-  it(`${SEEDS} seeded batches, each with a later change: no extra question, refusal or loss`, () => {
-    const bad: unknown[] = [];
-    let checked = 0;
-    let differ = 0;
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      const rnd = seeded(seed);
-      let d = editingDoc() as ProjectDoc;
-      for (let i = 0; i < 3; i++) {
-        const c = randomCall(d, rnd, i);
-        const r = c && run(d, [c]);
-        if (r) d = r.doc;
+describe("a batch's undo is never worse than main's", () => {
+  it.skipIf(!main)(
+    `${SEEDS} seeded batches, each with a later change: no extra question, refusal or loss`,
+    () => {
+      if (!main) return;
+      const bad: unknown[] = [];
+      let checked = 0;
+      let differ = 0;
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const rnd = seeded(seed);
+        let d = editingDoc() as ProjectDoc;
+        for (let i = 0; i < 3; i++) {
+          const c = randomCall(d, rnd, i);
+          const r = c && run(d, [c]);
+          if (r) d = r.doc;
+        }
+        const both = randomBatch(d, rnd, main);
+        if (!both) continue;
+        const [batch, mainBatch] = both;
+        const A = run(d, batch);
+        if (!A) continue;
+        const tA = touchedValues(d, A.doc);
+        if (tA.length === 0) continue;
+        const M = main.applyBatch(d, mainBatch, testContext());
+        if ("problem" in M || firstDifference(M.doc, A.doc) !== null) {
+          bad.push({ seed, batch, at: "apply" });
+          continue;
+        }
+        const mainUndo = M.inverse;
+        if (JSON.stringify(mainUndo) !== JSON.stringify(A.inverse)) differ++;
+        // undone at once: back exactly, as the history runs it (with the document it returns to)
+        const now = applyBatch(A.doc, A.inverse, noNewIds(), { returnsTo: d });
+        const then = main.applyBatch(A.doc, mainUndo, noNewIds(), { returnsTo: d });
+        if ("problem" in now && !("problem" in then)) bad.push({ seed, batch, at: "once" });
+        else if (!("problem" in now) && firstDifference(now.doc, d) !== null)
+          bad.push({
+            seed,
+            batch,
+            at: "once",
+            inexact: firstDifference(now.doc, d),
+          });
+        // undone after a later change
+        const cb = laterCall(A.doc, rnd);
+        const B = cb && run(A.doc, [cb]);
+        if (!cb || !B) continue;
+        const tB = touchedValues(A.doc, B.doc);
+        if (tB.length === 0) continue;
+        checked++;
+        const theirs = undoAfter(main, d, A.doc, B.doc, tA, mainUndo, tB);
+        let why = worse(undoAfter(branch, d, A.doc, B.doc, tA, A.inverse, tB), theirs);
+        // asking first is right where main's undo, then the later change's own undo, doesn't
+        // give back the project before both (a put-back place the later change made ambiguous)
+        if (why === "asks" && theirs.doc) {
+          const MB = main.applyBatch(A.doc, [cb], testContext());
+          const tU = touchedValues(B.doc, theirs.doc);
+          const next =
+            "problem" in MB ? null : undoAfter(main, A.doc, B.doc, theirs.doc, tB, MB.inverse, tU);
+          if (!next || next.asks || !next.doc || firstDifference(next.doc, d) !== null) why = null;
+        }
+        if (why) bad.push({ seed, batch, later: cb, why, inv: A.inverse });
       }
-      const batch = randomBatch(d, rnd);
-      const A = batch && run(d, batch);
-      if (!batch || !A) continue;
-      const tA = touchedValues(d, A.doc);
-      if (tA.length === 0) continue;
-      const main = plainUndo(d, batch);
-      if (JSON.stringify(main) !== JSON.stringify(A.inverse)) differ++;
-      // undone at once: back exactly, as the history runs it (with the document it returns to)
-      const now = applyBatch(A.doc, A.inverse, noNewIds(), { returnsTo: d });
-      const then = applyBatch(A.doc, main, noNewIds(), { returnsTo: d });
-      if ("problem" in now && !("problem" in then)) bad.push({ seed, batch, at: "once" });
-      else if (!("problem" in now) && firstDifference(now.doc, d) !== null)
-        bad.push({
-          seed,
-          batch,
-          at: "once",
-          inexact: firstDifference(now.doc, d),
-        });
-      // undone after a later change
-      const cb = randomCall(A.doc, rnd, 30);
-      const B = cb && run(A.doc, [cb]);
-      if (!cb || !B) continue;
+      expect(checked).toBeGreaterThan(1000);
+      expect(differ).toBeGreaterThan(100);
+      expect(bad.map((b) => JSON.stringify(b))).toEqual([]);
+    },
+    300_000,
+  );
+
+  it.each([
+    [
+      "an agent's split, then your removal of the clip before it",
+      { type: "splitClip", payload: { clip: "c2", at: 75 } },
+      { type: "removeClip", payload: { clip: "c1" } },
+    ],
+    [
+      "an agent's modifier moved, then your modifier added",
+      { type: "moveModifier", payload: { clip: "c2", modifier: "m1", index: 1 } },
+      { type: "addModifier", payload: { clip: "c2", modifier: { type: "Shadow" } } },
+    ],
+  ] as [string, OperationCall, OperationCall][])(
+    "%s: Undo Agent Change doesn't ask, and both undos give back the project",
+    (_, agent, yours) => {
+      const d = editingDoc() as ProjectDoc;
+      const A = run(d, [agent]);
+      const B = A && run(A.doc, [yours]);
+      if (!A || !B) throw new Error("refused");
       const tB = touchedValues(A.doc, B.doc);
-      if (tB.length === 0) continue;
-      checked++;
-      const why = worse(
-        undoAfter(d, A.doc, B.doc, tA, A.inverse, tB),
-        undoAfter(d, A.doc, B.doc, tA, main, tB),
-      );
-      if (why) bad.push({ seed, batch, later: cb, why });
-    }
-    expect(checked).toBeGreaterThan(1000);
-    expect(differ).toBeGreaterThan(100);
-    expect(bad.map((b) => JSON.stringify(b).slice(0, 400))).toEqual([]);
-  }, 300_000);
+      const u = undoAfter(branch, d, A.doc, B.doc, touchedValues(d, A.doc), A.inverse, tB);
+      expect(u).toMatchObject({ asks: false, lost: [] });
+      const tU = touchedValues(B.doc, u.doc as ProjectDoc);
+      const back = undoAfter(branch, A.doc, B.doc, u.doc as ProjectDoc, tB, B.inverse, tU);
+      expect(back.asks).toBe(false);
+      expect(firstDifference(back.doc as ProjectDoc, d)).toBeNull();
+    },
+  );
 
   it("an agent's clip put on a track it then removed: undo keeps your later rename", () => {
     const d0 = editingDoc() as ProjectDoc;
@@ -188,8 +272,8 @@ describe("a batch's undo is never worse than every call's own undo", () => {
     const B = run(A.doc, [{ type: "setClipMeta", payload: { clip: "s1", name: "Yours" } }]);
     if (!B) throw new Error("setClipMeta refused");
     const tB = touchedValues(A.doc, B.doc);
-    const o = undoAfter(d, A.doc, B.doc, touchedValues(d, A.doc), A.inverse, tB);
-    expect(o).toEqual({ asks: false, refused: false, lost: [] });
+    const o = undoAfter(branch, d, A.doc, B.doc, touchedValues(d, A.doc), A.inverse, tB);
+    expect(o).toMatchObject({ asks: false, lost: [] });
   });
 
   it("a timing change between trims, then an asset removed: undo gives back the project", () => {

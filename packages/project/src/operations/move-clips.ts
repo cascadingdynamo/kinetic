@@ -14,7 +14,9 @@ import {
   withClips,
 } from "./clips.js";
 import { moved } from "./move-clip.js";
+import { clipPlace } from "./neighbours.js";
 import type { Reason, Refusal } from "./refusal.js";
+import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export interface MoveClipsPayload {
@@ -270,16 +272,24 @@ export const moveClips: Operation<MoveClipsPayload> = {
     });
   },
 
-  invert(before, p): OperationCall {
+  invert(before, p, after): OperationCall {
     const by = p.by ?? 0;
     const step = p.tracks ?? 0;
+    const was = placesOf(before, p);
+    // each kept between the same clips: their places need no undo, and an index could go stale
+    const kept =
+      step === 0 &&
+      was.every((at) => {
+        const now = findClip(after, String(at.clip.id));
+        return now?.ti === at.ti && sameDocument(clipPlace(now), clipPlace(at));
+      });
     return {
       type: "moveClips",
       payload: {
         clips: p.clips,
         by: by === 0 ? 0 : -by,
         ...(step !== 0 ? { tracks: -step } : {}),
-        indexes: placesOf(before, p).map((at) => at.ci),
+        ...(kept ? {} : { indexes: was.map((at) => at.ci) }),
       },
     };
   },

@@ -4,8 +4,7 @@
  * Some values are -0 and some objects have an own "__proto__" key, as a hand-written file may
  * (#264): every operation must keep them and its undo give them back.
  */
-import { applyOperation, type OperationCall, type ProjectDoc } from "../src/index.js";
-import { testContext } from "./operation-kit.js";
+import type { OperationCall, ProjectDoc } from "../src/index.js";
 
 type Obj = Record<string, unknown>;
 
@@ -41,7 +40,7 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
   /** Now and then an extra member holding an own "__proto__" key, as JSON.parse makes it. */
   const odd = (): Obj =>
     rnd() < 0.3 ? { x: JSON.parse(`{"__proto__": {"a": ${rnd() < 0.5 ? "-0" : "1"}}}`) } : {};
-  switch (int(0, 18)) {
+  switch (int(0, 20)) {
     case 0:
       return one ? { type: "moveClip", payload: { clip: one.c.id, from: int(0, 300) } } : null;
     case 1: {
@@ -157,23 +156,19 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
       const a = pick(assets);
       return a ? { type: "removeAsset", payload: { asset: a.id } } : null;
     }
+    case 18:
+      return v
+        ? { type: "setProp", payload: { clip: v.c.id, path: ["props", "size"], value: int(1, 99) } }
+        : null;
+    case 19: {
+      const two = [pick(clips), pick(clips)].flatMap((x) => (x ? [x.c.id] : []));
+      return two.length > 0
+        ? { type: "moveClips", payload: { clips: [...new Set(two)], by: int(-40, 40) } }
+        : null;
+    }
     default: {
       const t = pick(tracks);
       return t ? { type: "setTrackMeta", payload: { track: t.id, name: `Track ${n}` } } : null;
     }
   }
-}
-
-/** A batch's undo as it was before `netUndo`: each call's own undo, the last call's first. */
-export function plainUndo(doc: ProjectDoc, calls: readonly OperationCall[]): OperationCall[] {
-  const ctx = testContext();
-  const out: OperationCall[] = [];
-  let d = doc;
-  for (const c of calls) {
-    const r = applyOperation(d, c, ctx);
-    if ("problem" in r) throw new Error(r.problem);
-    out.unshift(r.inverse);
-    d = r.doc;
-  }
-  return out;
 }
