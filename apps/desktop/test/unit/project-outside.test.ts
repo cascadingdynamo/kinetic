@@ -27,6 +27,8 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AGENT_WRITE,
+  dropAgentNotes,
   KEPT_NOTES,
   readAgentNotes,
   noteAgentWrite as startNote,
@@ -638,6 +640,27 @@ describe("several agent writes before the app looks (#398)", () => {
     expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
   });
 
+  it("an unreadable note file keeps the unseen writes when adding or dropping a note (#428)", async () => {
+    const o = await openCopy();
+    await agent(o.dir, 1, "A");
+    const notes = join(o.dir, ".kinetic", AGENT_WRITE);
+    const beforeFailure = readFileSync(notes);
+    const ids = (await readAgentNotes(o.dir)).map((n) => n.id);
+    before.readFile = (path) => {
+      if (path === notes) throw Object.assign(new Error("too many files"), { code: "EMFILE" });
+    };
+    expect(await readAgentNotes(o.dir, io)).toEqual([]); // observation remains best effort
+    await agent(o.dir, 2, "B");
+    expect(readFileSync(notes)).toEqual(beforeFailure);
+    await expect(
+      ft.run(withWriteLock(o.dir, () => dropAgentNotes(o.dir, ids, io), { io })),
+    ).rejects.toMatchObject({ code: "EMFILE" });
+    expect(readFileSync(notes)).toEqual(beforeFailure);
+    before = {};
+    await look(o);
+    expect(whose(o)).toEqual([[undefined, undefined]]); // B's name is missing
+  });
+
   it("the note of a write that failed is dropped: a person saving the same is not the agent", async () => {
     const o = await openCopy();
     const one = await agent(o.dir, 1, "A");
@@ -671,6 +694,22 @@ describe("several agent writes before the app looks (#398)", () => {
     expect(notes.map((n) => n.before)).toEqual([hashOf(Buffer.from(other))]);
   });
 
+  it("a retry that cannot leave its own note never keeps the failed try's note (#428)", async () => {
+    const o = await openCopy();
+    let tries = 0;
+    before.writeFile = (path) => {
+      if (path.includes("project.json") && !path.includes(".kinetic") && ++tries === 1)
+        writeFileSync(o.file, withSize(o.original.toString("utf8"), 321));
+    };
+    before.rename = (path) => {
+      if (tries > 0 && path.includes(AGENT_WRITE) && JSON.parse(readFileSync(path, "utf8")).length)
+        throw new Error("no room for the retry's note");
+    };
+    await agent(o.dir, 1, "A");
+    expect(tries).toBe(2);
+    expect(await readAgentNotes(o.dir)).toEqual([]);
+  });
+
   /** Another process that holds the write lock and never lets go, its clock run on fast. */
   const heldElsewhere = (dir: string) => {
     const lock = join(dir, ".kinetic", "write.lock");
@@ -679,6 +718,39 @@ describe("several agent writes before the app looks (#398)", () => {
     writeFileSync(join(lock, `${token}.json`), JSON.stringify({ pid: process.ppid, token }));
     return () => rmSync(lock, { recursive: true });
   };
+
+  it("Ctrl+C during a failed write drops its note under the original lock before another writer enters (#428)", async () => {
+    const o = await openCopy();
+    const stop = new AbortController();
+    const lock = join(o.dir, ".kinetic", "write.lock");
+    const owners: string[][] = [];
+    before.rename = (path) => {
+      if (path.includes(AGENT_WRITE)) owners.push(readdirSync(lock));
+      if (path.includes("project.json") && !path.includes(".kinetic")) {
+        stop.abort();
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      }
+    };
+    let release: (() => void) | undefined;
+    io.rmdir = async (path) => {
+      await ft.io.rmdir(path);
+      if (path === lock && !release) release = heldElsewhere(o.dir);
+    };
+    let done = false;
+    const run = startApply(o.dir, [pref(1)], createOperationContext(), io, stop.signal).finally(
+      () => (done = true),
+    );
+    const finished = await ft.advanceUntil(() => done, 1000);
+    release?.();
+    expect(await ft.run(run)).toMatchObject({
+      ok: false,
+      refusal: { code: "project.write.diskFull" },
+    });
+    expect(finished).toBe(true);
+    expect(owners).toHaveLength(2);
+    expect(owners[1]).toEqual(owners[0]);
+    expect(await readAgentNotes(o.dir)).toEqual([]);
+  });
 
   it("a lock another process never lets go: the look goes on with what it read", async () => {
     const o = await openCopy();
@@ -802,6 +874,23 @@ describe("several agent writes before the app looks (#398)", () => {
     saveOutside(o.dir, two);
     await until("the write told", () => o.changes.length === 1);
     expect(o.changes[0]?.by).toBe("agent:B");
+  });
+
+  it("a component reload waits for the pending agent when project.json also changed (#428)", async () => {
+    const o = await openCopy();
+    const other = Buffer.from(withSize(o.original.toString("utf8"), 222));
+    const two = Buffer.from(withSize(other.toString("utf8"), 444));
+    writeFileSync(o.file, other); // the watcher only heard the component
+    await noteAgentWrite(o.dir, { before: other, next: two }, "agent:B", {}, io);
+    const letGo = heldElsewhere(o.dir);
+    fw.emit(o.dir, "components/Own.tsx");
+    await ft.advance(500);
+    expect(reloads(o.got)).toEqual([]);
+    writeFileSync(o.file, two);
+    letGo();
+    await until("component reload", () => reloads(o.got).length === 1);
+    expect(whose(o)).toEqual([[undefined, undefined]]);
+    expect(o.changes[0]?.after).toEqual(two);
   });
 
   it("a look between an agent's note and its rename still names that write after", async () => {
