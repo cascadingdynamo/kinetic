@@ -17,7 +17,7 @@ import type { ComponentInfo } from "../worker/describe-components.js";
 import type { WorkerClipError, WorkerProblem } from "../worker/protocol.js";
 import { componentTable } from "./component-table.js";
 
-const KINDS = [
+export const WORKER_ERROR_KINDS = [
   "unknown-component",
   "draw-threw",
   "missing-asset",
@@ -32,7 +32,7 @@ const leftOut = (why: Sentence) =>
 /** The clip errors in Kinetic's words; `disabled`: what a clip the watchdog stopped earlier is told. */
 export function clipErrorsOf(wire: readonly WorkerClipError[], disabled: Sentence): ClipError[] {
   return wire.map((w) => {
-    const kind = KINDS.find((k) => k === w.kind) ?? "draw-threw";
+    const kind = WORKER_ERROR_KINDS.find((k) => k === w.kind) ?? "draw-threw";
     const said = w.said;
     const out: ClipError = {
       clipId: text(w.clipId),
@@ -112,26 +112,36 @@ function problemOf(w: WorkerProblem): Problem {
  * checked against the components the worker described, then the assets'. The worker checks it as
  * well, to draw, but its words never leave it.
  */
-export function problemsOf(
+export function checkLoad(
   wire: readonly WorkerProblem[],
   project: unknown,
   components: Record<string, ComponentInfo>,
-): Problem[] {
+) {
   const late = (w: WorkerProblem) => w.form === "asset-failed" || w.form === "describe-failed";
   const described = !wire.some((w) => w.form === "describe-failed");
   let checked: Problem[];
+  let projectLoaded = false;
   try {
     const table = new Map([...BUILTIN_COMPONENTS, ...componentTable(components)]);
-    checked = validateProject(project, table, BUILTIN_MODIFIERS).problems.filter(
+    const result = validateProject(project, table, BUILTIN_MODIFIERS);
+    projectLoaded = result.project !== null;
+    checked = result.problems.filter(
       // without a description every project component looks unknown; that one problem says why
       (x) => described || x.code !== "unknown-component",
     );
   } catch (e) {
     checked = [problemOf({ form: "validation-failed", thrown: text((e as Error)?.message ?? e) })];
   }
-  return [
-    ...wire.filter((w) => !late(w)).map(problemOf),
-    ...checked,
-    ...wire.filter(late).map(problemOf),
-  ];
+  return {
+    projectLoaded,
+    problems: [
+      ...wire.filter((w) => !late(w)).map(problemOf),
+      ...checked,
+      ...wire.filter(late).map(problemOf),
+    ],
+  };
+}
+
+export function problemsOf(...args: Parameters<typeof checkLoad>): Problem[] {
+  return checkLoad(...args).problems;
 }

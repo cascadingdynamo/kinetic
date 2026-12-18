@@ -1,0 +1,269 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
+
+const encoder = vi.hoisted(() => ({
+  start: vi.fn(async () => {}),
+  addFrame: vi.fn(async () => {}),
+  finish: vi.fn(async () => {}),
+  cancel: vi.fn(async () => {}),
+}));
+vi.mock("../../src/host/encoder.js", () => ({
+  WebCodecsMp4Encoder: class {
+    constructor() {
+      Object.assign(this, encoder);
+    }
+  },
+}));
+
+class Picture {
+  readonly close = vi.fn();
+  constructor(
+    readonly width = 32,
+    readonly height = 16,
+  ) {}
+}
+class Worker {
+  onmessage?: (e: { data: unknown }) => void;
+  terminate = vi.fn();
+  sent: ToWorker[] = [];
+  constructor() {
+    workers.push(this);
+  }
+  postMessage(m: ToWorker) {
+    this.sent.push(m);
+  }
+  say(data: unknown) {
+    this.onmessage?.({ data });
+  }
+  loaded() {
+    this.say({ type: "loaded", components: {}, problems: [] });
+  }
+  frame(frame: number, bitmap = new Picture()) {
+    this.say({ type: "drew", frame });
+    this.say({ type: "bitmap", frame, bitmap, clipErrors: [], clips: [] });
+    return bitmap;
+  }
+}
+let workers: Worker[] = [];
+let replies: HostReply[] = [];
+let give: (job: HostJob) => void;
+const video = { width: 32, height: 16, fps: 30, total: 2 };
+const limits = {
+  files: ["components/A.ts"],
+  skip: [],
+  frameTimeoutMs: 100,
+  loadTimeoutMs: 500,
+  stallTimeoutMs: 1000,
+};
+const load = {
+  componentCode: "",
+  assets: [],
+  project: {
+    schemaVersion: 3,
+    settings: { ...video, durationFrames: 2, background: "#000000" },
+    tracks: [],
+    assets: [],
+  },
+};
+function start() {
+  give({ type: "export", jobId: 1, load, video, ...limits });
+  return workers.at(-1) as Worker;
+}
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  vi.resetModules();
+  workers = [];
+  replies = [];
+  vi.stubGlobal("ImageBitmap", Picture);
+  vi.stubGlobal("Worker", Worker);
+  vi.stubGlobal("window", {
+    addEventListener: () => {},
+    hostApi: {
+      onJob: (cb: typeof give) => {
+        give = cb;
+      },
+      reply: (m: HostReply) => replies.push(m),
+      diagnostics: vi.fn(),
+    },
+  });
+  await import("../../src/host/host.js");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("asks for exactly one frame at a time and counts only encoded frames", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(w.sent.at(-1)).toMatchObject({ type: "bitmap", frame: 0, measure: false });
+  const a = w.frame(0);
+  expect(w.sent).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(w.sent.at(-1)).toMatchObject({ type: "bitmap", frame: 1 });
+  expect(a.close).toHaveBeenCalledOnce();
+  const b = w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(b.close).toHaveBeenCalledOnce();
+  expect(encoder.addFrame).toHaveBeenCalledTimes(2);
+  expect(encoder.finish).toHaveBeenCalledOnce();
+  expect(replies.slice(-3)).toMatchObject([
+    { type: "progress", done: 1, total: 2 },
+    { type: "progress", done: 2, total: 2 },
+    { type: "done", frames: 2 },
+  ]);
+});
+
+it.each([
+  { type: "progress", done: 1, total: 2 },
+  { type: "done", frames: 2 },
+  { type: "fatal", blocked: true, message: "wrong" },
+  { type: "loading", file: "other.ts" },
+  { type: "drawing", clipId: "absent", component: "A", frame: 0 },
+  { type: "loaded", components: [], problems: [] },
+  { type: "irrelevant" },
+  {
+    type: "loaded",
+    components: { A: { source: "project", props: {}, file: "other.ts" } },
+    problems: [],
+  },
+  { type: "diag", msg: { type: "log", payload: { msg: "x".repeat(65536) } } },
+])("stops a job on invalid $type data", (message) => {
+  const w = start();
+  w.say(message);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("invalid message"),
+  });
+  expect(replies.at(-1)).not.toHaveProperty("blocked");
+  expect(w.terminate).toHaveBeenCalledOnce();
+});
+it("keeps worker error text inside quotes", () => {
+  const w = start();
+  w.say({ type: "fatal", message: "line\ntwo" });
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining('"line two"'),
+  });
+});
+it("refuses a second load and a response for a different frame", async () => {
+  const w = start();
+  w.loaded();
+  w.loaded();
+  expect(replies.at(-1)).toMatchObject({ type: "fatal" });
+  const next = start();
+  next.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  const pic = new Picture();
+  next.say({ type: "drew", frame: 0 });
+  next.say({ type: "bitmap", frame: 1, bitmap: pic, clipErrors: [], clips: [] });
+  expect(pic.close).toHaveBeenCalledOnce();
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+  expect(replies.at(-1)).toMatchObject({ type: "fatal" });
+});
+it("checks clip membership even in the right draw phase", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.say({ type: "drawing", frame: 0, clipId: "other", component: "Other" });
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("invalid message"),
+  });
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+});
+
+it("refuses a duplicate bitmap while the previous frame is being encoded", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  const bitmap = new Picture();
+  w.say({ type: "bitmap", frame: 0, bitmap, clipErrors: [], clips: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(encoder.addFrame).toHaveBeenCalledOnce();
+  expect(replies.at(-1)).toMatchObject({ type: "fatal" });
+});
+
+it("closes a wrong-size frame without encoding", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  const pic = w.frame(0, new Picture(10, 20));
+  expect(pic.close).toHaveBeenCalledOnce();
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("10x20"),
+  });
+});
+it("does not finish if a frame is missing", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(encoder.finish).not.toHaveBeenCalled();
+  expect(encoder.cancel).toHaveBeenCalledOnce();
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("no progress"),
+  });
+});
+it("closes a bitmap on encoder failure", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  encoder.addFrame.mockRejectedValueOnce(new Error("no codec"));
+  const pic = w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(pic.close).toHaveBeenCalledOnce();
+  expect(encoder.cancel).toHaveBeenCalledOnce();
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("encoder failed"),
+  });
+});
+it("cancels while finalizing without publishing a late reply", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  let finish = () => {};
+  encoder.finish.mockImplementationOnce(
+    () =>
+      new Promise<void>((r) => {
+        finish = r;
+      }),
+  );
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  give({ type: "cancel", jobId: 1 });
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(encoder.cancel).toHaveBeenCalledOnce();
+  expect(replies.some((m) => m.type === "done")).toBe(false);
+});
+it.each([
+  new Uint8Array(),
+  new Uint8Array(32 * 1024 * 1024 + 1),
+  new Uint8Array([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 32, 0, 0, 0, 16,
+  ]),
+])("refuses an undecodable PNG", async (png) => {
+  vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("invalid")));
+  give({ type: "render", jobId: 1, load, frame: 0, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  w.say({ type: "drew", frame: 0 });
+  w.say({ type: "frame", frame: 0, png, bounds: {}, clipErrors: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: expect.stringContaining("invalid picture"),
+  });
+});

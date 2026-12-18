@@ -25,6 +25,7 @@ function snapshot(dir: string): Record<string, number> {
 describe("loadProjectFolder", () => {
   it("loads the ok fixture", async () => {
     const r = await loadProjectFolder(fx("ok"));
+    expect(r.componentFiles).toEqual(["components/Badge.ts"]);
     expect(r.problems).toEqual([]);
     expect(r.json).not.toBeNull();
     expect(r.componentCode).not.toBeNull();

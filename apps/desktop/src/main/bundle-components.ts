@@ -365,7 +365,7 @@ export async function bundleComponents(
   projectDir: string,
   dependencyRoot?: string,
   opening?: OpeningSources,
-): Promise<{ code: string | null; problems: Problem[] }> {
+): Promise<{ code: string | null; problems: Problem[]; files?: string[] }> {
   const dir = await realpath(projectDir);
   const also = resolve(projectDir);
   const components = join(dir, "components");
@@ -401,7 +401,8 @@ export async function bundleComponents(
     )
     .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
-  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
+  const entries = files.map((f) => `components/${f}`);
+  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
 
   // esbuild reads ESBUILD_BINARY_PATH once, when it is first loaded, so set it first and load
   // esbuild lazily (a top-level import would run before this and the setting would be ignored).
@@ -422,7 +423,7 @@ export async function bundleComponents(
     });
     const out = result.outputFiles?.[0]?.text;
     const own = Object.keys(result.metafile.inputs).filter((f) => PROJECT_CODE.test(f));
-    return { code: out ?? null, problems: await hints(dir, own.sort()) };
+    return { code: out ?? null, files: entries, problems: await hints(dir, own.sort()) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;

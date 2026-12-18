@@ -5,8 +5,8 @@
  * included, is never touched. Electron-free, so it is unit-testable.
  *
  * The mark is a line naming the export's process, `kinetic export in progress, pid N`. It is the
- * whole file while the export renders, and stays at the end of the file after the video is
- * written (see `writeVideo`) until `finish` cuts it off just before the rename, so until then
+ * whole file until the first chunk, and stays at the end of the file after the video is
+ * written (see `writeVideoChunk`) until `finish` cuts it off just before the rename, so until then
  * a killed or running export can be told apart from a user's file, and a running one
  * from a dead one.
  */
@@ -182,10 +182,15 @@ type Fs = Required<Pick<ClaimOptions, "rename" | "link" | "rm">>;
 /** `<out>.partial` claimed by this export. */
 export interface ClaimedPartial {
   path: string;
-  /** Open on our file; write the video through it (`writeVideo`), never through the name. */
+  /** Open on our file; write the video through it (`writeVideoChunk`), never through the name. */
   handle: FileHandle;
-  /** Closes the file and renames it to `out`, only if the name still holds our file. */
-  finish(out: string): Promise<void>;
+  /** Check the bytes that will be published, excluding the mark, after beforeRename returns.
+      Rename to `out` only if the name still holds our file. */
+  finish(
+    out: string,
+    signal?: AbortSignal,
+    verify?: (length: number) => Promise<void>,
+  ): Promise<void>;
   /** Closes the file and removes it, only if the name still holds our file. Never throws. */
   discard(): Promise<void>;
 }
@@ -285,7 +290,7 @@ async function removeIfIt(
  * (only the very file judged left over, see `removeIfIt`), then creates it afresh with an
  * exclusive create (never through a link, never over a file that appeared meanwhile, so of two
  * exports only one can win) holding this export's mark. The video is later written through the
- * returned handle (`writeVideo`), never by opening the name again, and the file is renamed to
+ * returned handle (`writeVideoChunk`), never by opening the name again, and the file is renamed to
  * `<out>` or removed only through `finish` and `discard`, which check that the name still holds
  * our file. Throws a `cannot write` error, the CLI's wording for an export that can't start,
  * when the file is someone else's or another export to the same file is running.
@@ -457,10 +462,14 @@ function ownFile(
   return {
     path: partial,
     handle,
-    async finish(out) {
+    async finish(out, signal, verify) {
       // before the mark comes off: it can take long, and a kill must leave a file known as ours
       const as = await beforeRename?.();
+      signal?.throwIfAborted();
       const mine = await ours();
+      const tail = Buffer.from(`\n${markOf(process.pid)}`);
+      // Reading the index takes time too. Check the name only once that work has ended.
+      if (mine && verify) await verify(Number(mine.size) - tail.length);
       const there = await stats(partial).catch(() => null);
       if (!mine || !there || !sameId(identityOf(there), mine)) {
         await close();
@@ -472,16 +481,17 @@ function ownFile(
       // (needed on FAT and exFAT, where moving it aside changes its id). The file stays open
       // through the rename (Node opens files so that Windows allows it), so if the rename fails
       // (on Windows, <out> open in a player) the mark goes back and `discard` still knows it.
-      const tail = Buffer.from(`\n${markOf(process.pid)}`);
       const size = Number(mine.size);
       if (size <= tail.length || (await markedPid(handle, size)) !== process.pid) {
         throw new CannotWriteError(
           say`cannot write ${fileNamed(out)}: the video was not written to ${fileNamed(partial)}`,
         );
       }
+      signal?.throwIfAborted();
       try {
         await handle.truncate(size - tail.length);
         await handle.sync();
+        signal?.throwIfAborted();
         if (as === "new") await publishNew(out, mine);
         else await fs.rename(partial, out);
       } catch (e) {
@@ -490,7 +500,7 @@ function ownFile(
         const still = await stats(partial).catch(() => null);
         // nor one that has its name by now and whose second name this is
         if (still?.nlink === 1n && sameIdIgnoringSize(identityOf(still), mine)) {
-          await handle.write(tail, 0, tail.length, size - tail.length).catch(() => {});
+          await writeAll(handle, size - tail.length, tail).catch(() => {});
         }
         throw e;
       }
@@ -518,14 +528,25 @@ function ownFile(
   };
 }
 
-/**
- * Writes the finished video into the claimed file, keeping it marked as ours: the mark goes after
- * where the video will end, then the video over the start (which replaces the first mark). A kill
- * at any step leaves a file that ends with the mark. `finish` cuts the mark off just before the
- * rename to `<out>`. Does not close the handle.
- */
-export async function writeVideo(handle: FileHandle, video: Uint8Array): Promise<void> {
-  await handle.write(`\n${markOf(process.pid)}`, video.length);
-  await handle.write(video, 0, video.length, 0);
-  await handle.sync();
+/** A short write can succeed. Continue at the first missing byte, or fail if the drive stopped. */
+async function writeAll(handle: FileHandle, position: number, bytes: Uint8Array): Promise<void> {
+  for (let i = 0; i < bytes.length; ) {
+    const { bytesWritten } = await handle.write(bytes, i, bytes.length - i, position + i);
+    if (!bytesWritten) throw Object.assign(new Error("short write"), { code: "EIO" });
+    i += bytesWritten;
+  }
+}
+
+/** Extend the file with the recovery mark first, then write over the previous mark. The muxer
+    may return to patch the header. Such writes must never move the mark back into the video. */
+export async function writeVideoChunk(
+  handle: FileHandle,
+  position: number,
+  bytes: Uint8Array,
+  written: number,
+): Promise<number> {
+  const end = position + bytes.length;
+  if (end > written) await writeAll(handle, end, Buffer.from(`\n${markOf(process.pid)}`));
+  await writeAll(handle, position, bytes);
+  return Math.max(end, written);
 }

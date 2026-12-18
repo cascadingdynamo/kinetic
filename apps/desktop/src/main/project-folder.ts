@@ -17,6 +17,8 @@ export interface LoadedProject {
   /** For a newer format, only its schemaVersion. The original bytes stay above. */
   json: unknown | null;
   componentCode: string | null;
+  /** Entry files from this very build, including when the project changed since. */
+  componentFiles?: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
   problems: Problem[];
@@ -102,6 +104,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
 
   const bundle = await (o.bundle ?? bundleComponents)(dir);
   loaded.componentCode = bundle.code;
+  if (bundle.files) loaded.componentFiles = bundle.files;
   loaded.problems.push(...bundle.problems);
 
   const root = resolve(dir);

@@ -15,7 +15,6 @@ import {
   ease,
   type LayerPool,
   p,
-  projectLength,
   type RenderAssets,
   renderFrame,
   resolveFrame,
@@ -24,7 +23,6 @@ import {
 import { type Project, validateProject } from "@kinetic/project";
 import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
-import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
 import type {
   ClipBoundsMap,
@@ -276,10 +274,8 @@ function drawFrame(
   return errors;
 }
 
-class BlockedError extends Error {}
-
 function requireLoaded(): Loaded {
-  if (!loaded) throw new BlockedError("The project has errors and cannot be rendered");
+  if (!loaded) throw new Error("The project has errors and cannot be rendered");
   return loaded;
 }
 
@@ -289,14 +285,14 @@ async function render(frame: number, skip: Skip): Promise<void> {
   const clipErrors = drawFrame(l, frame, skip, bounds);
   const blob = await l.canvas.convertToBlob({ type: "image/png" });
   const png = new Uint8Array(await blob.arrayBuffer());
-  post({ type: "frame", png, clipErrors, bounds }, [png.buffer]);
+  post({ type: "frame", frame, png, clipErrors, bounds }, [png.buffer]);
 }
 
-/** Preview frame: the same drawFrame as render/export, handed over as the canvas's own bitmap. */
-function bitmap(frame: number, skip: Skip): void {
+/** Preview or export frame: the same drawFrame as render/export, handed over as the canvas's own bitmap. */
+function bitmap(frame: number, skip: Skip, measure = true): void {
   const l = requireLoaded();
   const clips: ClipGeometry[] = [];
-  const clipErrors = drawFrame(l, frame, skip, current ? clips : undefined);
+  const clipErrors = drawFrame(l, frame, skip, current && measure ? clips : undefined);
   const bmp = l.canvas.transferToImageBitmap();
   post({ type: "bitmap", frame, bitmap: bmp, clipErrors, clips }, [bmp]);
 }
@@ -330,35 +326,6 @@ async function check(first: number, last: number, skip: Skip): Promise<void> {
   }
 }
 
-async function exportMp4(skip: Skip): Promise<void> {
-  const l = requireLoaded();
-  const { width, height, fps } = l.project.settings;
-  const length = projectLength(l.project);
-  const encoder = new WebCodecsMp4Encoder();
-  const seen = new Set<string>();
-  const clipErrors: WorkerClipError[] = [];
-  try {
-    await encoder.start({ width, height, fps });
-    for (let f = 0; f < length; f++) {
-      for (const e of drawFrame(l, f, skip)) {
-        // one entry per clip and problem, at the first frame it happened
-        const key = `${e.clipId}\u0000${e.kind}\u0000${JSON.stringify(e.said)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          clipErrors.push(e);
-        }
-      }
-      await encoder.addFrame(l.canvas, f);
-      post({ type: "progress", done: f + 1, total: length });
-    }
-    const mp4 = await encoder.finish();
-    post({ type: "done", mp4, clipErrors }, [mp4.buffer as ArrayBuffer]);
-  } catch (e) {
-    await encoder.cancel().catch(() => {});
-    throw e;
-  }
-}
-
 let queue: Promise<void> = Promise.resolve();
 scope.addEventListener("message", (e) => {
   const m = (e as MessageEvent<ToWorker>).data;
@@ -366,14 +333,12 @@ scope.addEventListener("message", (e) => {
     try {
       if (m.type === "load") await load(m);
       else if (m.type === "render") await render(m.frame, { ids: new Set(m.skip) });
-      else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) });
-      else if (m.type === "export") await exportMp4({ ids: new Set(m.skip) });
+      else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) }, m.measure);
       else if (m.type === "check") await check(m.first, m.last, { ids: new Set(m.skip) });
     } catch (err) {
       post({
         type: "fatal",
         message: messageOf(err),
-        ...(err instanceof BlockedError ? { blocked: true } : {}),
       });
     }
   });

@@ -481,7 +481,8 @@ describe("RenderHost.checkFrames", () => {
       last: 3,
     });
     expect(checked.ok).toBe(false);
-    expect(drawn).toContain(checked.error?.message);
+    expect(checked.error?.message).toContain("The render worker stopped");
+    expect(drawn).toContain(JSON.stringify(checked.error?.message));
   });
 
   it("times the drawing, and names the clips of a frame that takes longer than it has", async () => {
@@ -646,6 +647,25 @@ describe("RenderHost.exportMp4", () => {
     const stats = await track?.computePacketStats();
     expect(stats?.packetCount).toBe(30);
     expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
+  });
+
+  it("keeps the frames already encoded when a draw times out", async () => {
+    const dir = makeProject({
+      settings: { durationFrames: 7, fps: 24 },
+      clips: [[clip("slow", "Slow", { duration: 7 })]],
+      components: {
+        Slow: component("Slow", "draw(_ctx,_props,time) { if(time.frame===3)while(true){} }"),
+      },
+    });
+    const out = join(mkdtempSync(join(tmpRoot, "out-")), "out.mp4");
+    const r = await d.call<ExportResult>({ cmd: "export", dir, out });
+    expect(r.error).toBeUndefined();
+    expect(r.clipErrors).toMatchObject([{ clipId: "slow", frame: 3, kind: "timed-out" }]);
+    expect(r.progress).toEqual(Array.from({ length: 7 }, (_, i) => [i + 1, 7]));
+    const input = new Input({ source: new BufferSource(readFileSync(out)), formats: ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack();
+    expect(await track?.computePacketStats()).toMatchObject({ packetCount: 7 });
+    input.dispose();
   });
 
   it("writes one crash report for a rejection repeated on every frame", async () => {
