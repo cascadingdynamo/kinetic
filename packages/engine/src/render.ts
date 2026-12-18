@@ -14,6 +14,7 @@ import { quoted, type Sentence, say } from "./quote.js";
 import { seededRandom } from "./random.js";
 import type { DrawItem, DrawList } from "./resolve.js";
 import {
+  IMPURE_CALLS,
   ImpureCallError,
   impureCallText,
   impureHits,
@@ -34,12 +35,53 @@ export interface ClipError {
   clipId: string;
   component: string;
   frame: number;
-  /** Kinetic's words; what the component's own code threw is quoted in them. */
+  /** Kinetic's words, made from `said`; what the component's own code threw is quoted in them. */
   message: Sentence;
+  /** What the error is about, as data. A worker sends only this: its sentences are component
+      code's to change, so the words are made where they are read (`clipErrorText`). None: Kinetic's
+      own watchdog made it, outside the worker. */
+  said?: ClipSaid;
   /** Project-relative source, one-based. The optional line hash identifies stale diagnostics. */
   location?: { file: string; line: number; column: number; lineHash?: number };
   /** `timed-out`: the render host's watchdog stopped draw(), or it stays disabled after that. */
   kind: "unknown-component" | "draw-threw" | "missing-asset" | "impure-call" | "timed-out";
+}
+
+/** A clip error's facts, plain data: texts from component code or the project, never words. */
+export type ClipSaid =
+  | { form: "threw"; text: string }
+  | { form: "non-printable" }
+  /** draw(), or a modifier's apply when `modifier` is its type, returned a Promise. */
+  | { form: "async"; modifier?: string }
+  | { form: "unknown-component"; name: string }
+  /** `id` "": the clip has none set. */
+  | { form: "missing-asset"; id: string; assetKind: string }
+  | { form: "impure-call"; call: string };
+
+/** The clip error's sentence, from its facts alone: safe to call on what a worker sent. */
+export function clipErrorText(said: ClipSaid): Sentence {
+  const s = said as Partial<Record<string, unknown>>;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  switch (s.form) {
+    case "non-printable":
+      return say`draw() threw a non-printable value`;
+    case "async":
+      return s.modifier === undefined
+        ? say`draw() must be synchronous (it returned a Promise)`
+        : say`Modifier ${quoted(text(s.modifier))} must be synchronous (it returned a Promise)`;
+    case "unknown-component":
+      return say`Unknown component: ${quoted(text(s.name))}`;
+    case "missing-asset":
+      return s.id === ""
+        ? noAssetSet(text(s.assetKind))
+        : say`Missing asset: ${quoted(text(s.id))}`;
+    case "impure-call": {
+      const known = IMPURE_CALLS.find((c) => c === s.call);
+      return impureCallText(known ? say`${known}` : quoted(text(s.call)));
+    }
+    default:
+      return say`${quoted(text(s.text))}`;
+  }
 }
 
 class UnknownComponentError extends Error {
@@ -71,39 +113,43 @@ function classify(e: unknown): ClipError["kind"] {
   return "draw-threw";
 }
 
-/** A failed draw in Kinetic's words, from what its own errors hold: what the component's code threw
-    or wrote in an error's message is quoted, never a sentence of its own. */
-function failureText(e: unknown, kind: ClipError["kind"]): Sentence {
+/** A failed draw's facts, from what its own errors hold: what the component's code threw or wrote
+    in an error's message is a text, never a sentence. */
+function failureSaid(e: unknown, kind: ClipError["kind"]): ClipSaid {
   try {
     if (kind === "missing-asset") {
       const m = e as MissingAssetError;
-      return m.assetId === ""
-        ? noAssetSet(String(m.kind))
-        : say`Missing asset: ${quoted(m.assetId)}`;
+      return { form: "missing-asset", id: String(m.assetId), assetKind: String(m.kind) };
     }
     if (kind === "unknown-component")
-      return say`Unknown component: ${quoted((e as UnknownComponentError).componentName)}`;
-    if (kind === "impure-call") return impureCallText((e as ImpureCallError).callName);
-    if (e instanceof AsyncDrawError) return e.said;
+      return {
+        form: "unknown-component",
+        name: String((e as UnknownComponentError).componentName),
+      };
+    if (kind === "impure-call")
+      return { form: "impure-call", call: (e as ImpureCallError).callName };
+    if (e instanceof AsyncDrawError)
+      return e.modifier === undefined ? { form: "async" } : { form: "async", modifier: e.modifier };
   } catch {
     // hostile thrown value: as any other
   }
   try {
     const m = e instanceof Error ? e.message : String(e);
-    return say`${quoted(typeof m === "string" ? m : String(m))}`;
+    return { form: "threw", text: typeof m === "string" ? m : String(m) };
   } catch {
-    return say`draw() threw a non-printable value`;
+    return { form: "non-printable" };
   }
 }
 
 class AsyncDrawError extends Error {
-  constructor(readonly said: Sentence) {
-    super(said);
+  /** `modifier`: the modifier's type, when its apply returned the Promise. */
+  constructor(readonly modifier?: string) {
+    super(clipErrorText(modifier === undefined ? { form: "async" } : { form: "async", modifier }));
   }
 }
 
 /** Throws AsyncDrawError when a draw or apply returned a thenable (and silences its rejection). */
-function rejectThenable(ret: unknown, what: Sentence): void {
+function rejectThenable(ret: unknown, modifier?: string): void {
   if (ret === null || ret === undefined) return;
   let thenable = false;
   try {
@@ -112,7 +158,7 @@ function rejectThenable(ret: unknown, what: Sentence): void {
   } catch {
     // ignore hostile return values
   }
-  if (thenable) throw new AsyncDrawError(say`${what} must be synchronous (it returned a Promise)`);
+  if (thenable) throw new AsyncDrawError(modifier);
 }
 
 interface Env {
@@ -231,7 +277,7 @@ function drawNamed(
     lerp: (a, b, t) => a + (b - a) * t,
   };
   const ret: unknown = withSandbox(() => def.draw(env.guarded, props, time, h));
-  rejectThenable(ret, say`draw()`);
+  rejectThenable(ret);
 }
 
 /** An Env that draws into `ctx` (a layer), with its own save/restore bookkeeping. */
@@ -277,7 +323,7 @@ function runApply(
   const frozen = deepFreeze(structuredClone(props));
   const size = Object.freeze({ width: target.list.width, height: target.list.height });
   const ret: unknown = withSandbox(() => def.apply(target.guarded, src, frozen, size));
-  rejectThenable(ret, say`Modifier ${quoted(def.type)}`);
+  rejectThenable(ret, def.type);
 }
 
 /**
@@ -383,8 +429,10 @@ export function renderFrame(
         frame: list.frame,
         kind: classify(e),
         message: say``,
+        said: { form: "non-printable" },
       };
-      failure.message = failureText(e, failure.kind);
+      failure.said = failureSaid(e, failure.kind);
+      failure.message = clipErrorText(failure.said);
       try {
         const location = options.locateError?.(e);
         if (location) failure.location = location;

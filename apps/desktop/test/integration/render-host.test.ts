@@ -374,7 +374,7 @@ throw new Error("no such thing");`,
       expect.objectContaining({
         severity: "error",
         file: "components/Broken.ts",
-        message: expect.stringContaining('prop "title" is not a prop definition'),
+        message: expect.stringContaining("prop 'title' is not a prop definition"),
       }),
     ]);
     expect(r.clipErrors.map((e) => [e.clipId, e.kind])).toEqual([["broken", "unknown-component"]]);

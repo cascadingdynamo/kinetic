@@ -16,28 +16,26 @@ import {
   type LayerPool,
   p,
   projectLength,
-  quoted,
   type RenderAssets,
   renderFrame,
   resolveFrame,
-  type Sentence,
-  say,
   withSandbox,
 } from "@kinetic/engine";
-import { type Problem, type Project, validateProject } from "@kinetic/project";
+import { type Project, validateProject } from "@kinetic/project";
 import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
-import {
-  type ClipBoundsMap,
-  type ClipGeometry,
-  type DiagMessage,
-  type DrawCost,
-  disabledMessage,
-  type FromWorker,
-  type LoadAsset,
-  type ToWorker,
+import type {
+  ClipBoundsMap,
+  ClipGeometry,
+  DiagMessage,
+  DrawCost,
+  FromWorker,
+  LoadAsset,
+  ToWorker,
+  WorkerClipError,
+  WorkerProblem,
 } from "./protocol.js";
 import { renderLocator } from "./render-location.js";
 
@@ -106,7 +104,7 @@ let loaded: Loaded | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
-async function loadComponents(code: string, problems: Problem[]) {
+async function loadComponents(code: string, problems: WorkerProblem[]) {
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
@@ -129,7 +127,7 @@ async function loadComponents(code: string, problems: Problem[]) {
 async function loadAssets(
   assets: LoadAsset[],
   json: unknown,
-  problems: Problem[],
+  problems: WorkerProblem[],
 ): Promise<RenderAssets> {
   const images = new Map<string, ImageBitmap>();
   const fonts = new Map<string, string>();
@@ -137,10 +135,11 @@ async function loadAssets(
   const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
   const fail = (a: LoadAsset, what: "a font" | "an image", e: unknown) =>
     problems.push({
-      severity: "error",
-      code: "missing-asset-file",
-      message: say`Asset ${quoted(a.id)} could not be loaded as ${what}: ${quoted(messageOf(e))}`,
-      path: ["assets", indexOf(a.id), "path"],
+      form: "asset-failed",
+      id: a.id,
+      as: what,
+      thrown: messageOf(e),
+      index: indexOf(a.id),
     });
   for (const a of assets) {
     if (a.kind === "font") {
@@ -168,7 +167,7 @@ async function loadAssets(
 
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   current = false;
-  const problems: Problem[] = [];
+  const problems: WorkerProblem[] = [];
   const { components, locateError, sources } = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
   try {
@@ -176,14 +175,8 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   } catch (e) {
     // A component that slipped past the checks above must not crash the job.
     v = { project: null, problems: [] };
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: say`The project could not be validated against its components: ${quoted(messageOf(e))}`,
-      path: [],
-    });
+    problems.push({ form: "validation-failed", thrown: messageOf(e) });
   }
-  problems.push(...v.problems);
   if (v.project) {
     const { width, height } = v.project.settings;
     const canvas = new OffscreenCanvas(width, height);
@@ -205,12 +198,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   try {
     info = describeComponents(components, sources);
   } catch (e) {
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: say`A component's props could not be described: ${quoted(messageOf(e))}`,
-      path: [],
-    });
+    problems.push({ form: "describe-failed", thrown: messageOf(e) });
   }
   post({ type: "loaded", problems, components: info });
 }
@@ -224,9 +212,6 @@ function newLayer(width: number, height: number) {
 
 interface Skip {
   ids: ReadonlySet<string>;
-  frameTimeoutMs: number;
-  /** When a skipped clip runs again (`disabledMessage`); none: the Preview's own rule. */
-  until?: Sentence;
 }
 
 /**
@@ -242,13 +227,20 @@ function drawFrame(
   s: Skip,
   measurements?: ClipGeometry[] | ClipBoundsMap,
   cost?: DrawCost,
-): ClipError[] {
+): WorkerClipError[] {
   const started = performance.now();
   const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
   const opts = { locateError: l.locateError, skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
-  const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
+  const errors: WorkerClipError[] = [];
+  const facts = (e: ClipError): WorkerClipError => {
+    const { message: _words, said, ...rest } = e;
+    return { ...rest, said: said ?? { form: "non-printable" } };
+  };
+  errors.push(
+    ...renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors.map(facts),
+  );
   if (cost) cost.ms = performance.now() - started;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
   const env = measurements ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
@@ -259,7 +251,7 @@ function drawFrame(
         component: item.component,
         frame,
         kind: "timed-out",
-        message: disabledMessage(s.frameTimeoutMs, s.until),
+        said: { form: "disabled" },
       });
     } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
@@ -271,7 +263,7 @@ function drawFrame(
       cost.ms += ms;
       cost.clips.push([item.clipId, ms]);
     }
-    errors.push(...r.errors);
+    errors.push(...r.errors.map(facts));
     const def = l.components.get(item.component);
     if (measurements && env && def && !skip.has(item.clipId) && r.errors.length === 0) {
       const b = clipBounds(def, item.props, env);
@@ -344,13 +336,13 @@ async function exportMp4(skip: Skip): Promise<void> {
   const length = projectLength(l.project);
   const encoder = new WebCodecsMp4Encoder();
   const seen = new Set<string>();
-  const clipErrors: ClipError[] = [];
+  const clipErrors: WorkerClipError[] = [];
   try {
     await encoder.start({ width, height, fps });
     for (let f = 0; f < length; f++) {
       for (const e of drawFrame(l, f, skip)) {
         // one entry per clip and problem, at the first frame it happened
-        const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
+        const key = `${e.clipId}\u0000${e.kind}\u0000${JSON.stringify(e.said)}`;
         if (!seen.has(key)) {
           seen.add(key);
           clipErrors.push(e);
@@ -367,27 +359,16 @@ async function exportMp4(skip: Skip): Promise<void> {
   }
 }
 
-/** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
-const until = say`its code or project.json changes`;
-
 let queue: Promise<void> = Promise.resolve();
 scope.addEventListener("message", (e) => {
   const m = (e as MessageEvent<ToWorker>).data;
   queue = queue.then(async () => {
     try {
       if (m.type === "load") await load(m);
-      else if (m.type === "render")
-        await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
-      else if (m.type === "bitmap")
-        bitmap(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
-      else if (m.type === "export")
-        await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
-      else if (m.type === "check")
-        await check(m.first, m.last, {
-          ids: new Set(m.skip),
-          frameTimeoutMs: m.frameTimeoutMs,
-          until,
-        });
+      else if (m.type === "render") await render(m.frame, { ids: new Set(m.skip) });
+      else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) });
+      else if (m.type === "export") await exportMp4({ ids: new Set(m.skip) });
+      else if (m.type === "check") await check(m.first, m.last, { ids: new Set(m.skip) });
     } catch (err) {
       post({
         type: "fatal",

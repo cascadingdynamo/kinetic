@@ -104,6 +104,8 @@ export {
 export { seededRandom } from "./random.js";
 export {
   type ClipError,
+  type ClipSaid,
+  clipErrorText,
   ERROR_PLACEHOLDER_COLOR,
   type RenderAssets,
   type RenderOptions,

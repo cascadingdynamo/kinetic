@@ -76,6 +76,7 @@ describe("renderFrame", () => {
         frame: 3,
         kind: "draw-threw",
         message: '"kaboom"',
+        said: { form: "threw", text: "kaboom" },
         location,
       },
     ]);
@@ -135,7 +136,14 @@ describe("renderFrame", () => {
       assets,
     );
     expect(errors).toEqual([
-      { clipId: "a", component: "Boom", frame: 3, message: '"kaboom"', kind: "draw-threw" },
+      {
+        clipId: "a",
+        component: "Boom",
+        frame: 3,
+        message: '"kaboom"',
+        said: { form: "threw", text: "kaboom" },
+        kind: "draw-threw",
+      },
     ]);
     const rects = ops(calls, "fillRect");
     expect(rects[1]?.args).toEqual([0, 0, W, H]);

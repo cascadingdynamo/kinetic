@@ -283,7 +283,7 @@ describe("validate", () => {
       expect.objectContaining({
         code: "component-build",
         file: "components/Title.ts",
-        message: expect.stringContaining('prop "title" is not a prop definition'),
+        message: expect.stringContaining("prop 'title' is not a prop definition"),
       }),
     );
     const out = join(tmpRoot, "bad-prop-schema.png");

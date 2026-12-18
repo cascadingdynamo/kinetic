@@ -36,12 +36,14 @@ import { type CallContext, refusalText, runTool } from "../../src/main/mcp/run-t
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
+import { clipErrorsOf, problemsOf } from "../../src/shared/worker-words.js";
 import {
   componentsOf,
   defineComponentInBundle,
   loadFailed,
 } from "../../src/worker/component-load.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
+import type { WorkerProblem } from "../../src/worker/protocol.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const RUNS = Number(process.env.KINETIC_QUOTE_RUNS ?? 2);
@@ -143,13 +145,17 @@ const FILE_MARK =
 const CODE_FILE: Record<string, string> = { fileName: `${FILE_MARK}.ts` };
 
 /** What the render worker makes of `dir`'s components: the real bundle, run here. */
-async function loadedComponents(
-  dir: string,
-): Promise<{ problems: Problem[]; components: Doc; registry: ComponentRegistry }> {
+async function loadedComponents(dir: string): Promise<{
+  problems: Problem[];
+  wire: WorkerProblem[];
+  components: Doc;
+  registry: ComponentRegistry;
+}> {
   const { code, problems } = await bundleComponents(dir);
+  const wire: WorkerProblem[] = [];
   if (code === null) {
     const registry = componentsOf({}, []).components;
-    return { problems, components: describeComponents(registry), registry };
+    return { problems, wire, components: describeComponents(registry), registry };
   }
   const g = globalThis as unknown as { __KINETIC__?: unknown };
   g.__KINETIC__ = { defineComponent: defineComponentInBundle, p, ease, EASING_NAMES, loading() {} };
@@ -157,12 +163,17 @@ async function loadedComponents(
   try {
     mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
   } catch (e) {
-    problems.push(loadFailed(e));
+    wire.push(loadFailed(e));
   } finally {
     delete g.__KINETIC__;
   }
-  const { components, sources } = componentsOf(mod, problems);
-  return { problems, components: describeComponents(components, sources), registry: components };
+  const { components, sources } = componentsOf(mod, wire);
+  return {
+    problems,
+    wire,
+    components: describeComponents(components, sources),
+    registry: components,
+  };
 }
 
 /** What a render that can't start throws: the render host's words (render-host.ts). */
@@ -229,28 +240,26 @@ function drawn(registry: ComponentRegistry): ClipError[] {
     propIssues: [],
   }));
   const list = { frame: 0, width: 64, height: 64, background: "#000000", items };
-  return renderFrame(list, noCanvas(), registry, {
+  // as the worker sends them, facts only, and the page words them
+  const errors = renderFrame(list, noCanvas(), registry, {
     images: new Map(),
     fonts: new Map(),
   } as never).errors;
+  return clipErrorsOf(
+    errors.map(({ message: _, said, ...e }) => ({ ...e, said: said ?? { form: "non-printable" } })),
+    say`stopped`,
+  );
 }
 
 const context = (
   dir: string,
-  { problems, components, registry }: Awaited<ReturnType<typeof loadedComponents>>,
+  { problems, wire, components, registry }: Awaited<ReturnType<typeof loadedComponents>>,
 ): CallContext => {
   const profile = { userDataDir: join(base, "profile"), settings: [] };
   // as the render host has them: the folder's problems, then the worker's: the bundle's, and
   // project.json checked against the components (render-worker.ts `load`), run for real
   const all = (p: LoadedProject) =>
-    markMuted(
-      [
-        ...p.problems,
-        ...problems,
-        ...validateProject(p.json, registry, BUILTIN_MODIFIERS).problems,
-      ],
-      p.json,
-    );
+    markMuted([...p.problems, ...problems, ...problemsOf(wire, p.json, components)], p.json);
   const blocked = (p: LoadedProject) =>
     p.json === null ||
     validateProject(p.json, registry, BUILTIN_MODIFIERS).project === null ||
@@ -372,7 +381,8 @@ async function callsOn(dir: string): Promise<string[]> {
       out.push(`${name} ${JSON.stringify(input).slice(0, 60)}: ${f}`);
   }
   // the command line: `kinetic validate` lists the problems, `kinetic apply` refuses
-  for (const line of formatProblems(loaded.problems).split(LINES))
+  const listed = [...loaded.problems, ...problemsOf(loaded.wire, null, loaded.components)];
+  for (const line of formatProblems(listed).split(LINES))
     if (unquoted(line).length) out.push(`kinetic validate: ${line}`);
   const ctxOf = createOperationContext(new Map(Object.entries(loaded.components)) as never);
   const r = await applyCalls(dir, [{ type: "updateSettings", payload: { fps: 60 } }], ctxOf).catch(

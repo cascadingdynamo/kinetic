@@ -4,7 +4,7 @@
  * (e.g. `const now = Date.now`), Intl/toLocale* date formatting of the current time, and any host API
  * not on the banned list.
  */
-import { type Sentence, say } from "./quote.js";
+import { type Quoted, type Sentence, say } from "./quote.js";
 
 let hits = 0;
 let lastHit: ImpureCallError | undefined;
@@ -18,12 +18,32 @@ export function lastImpureError(): ImpureCallError | undefined {
 }
 
 /** What a clip is told whose draw calls `callName`, which isn't allowed there. */
-export const impureCallText = (callName: Sentence): Sentence =>
+export const impureCallText = (callName: Sentence | Quoted): Sentence =>
   say`${callName} is not allowed in draw(); use time.random(seed) / time.frame`;
 
+/** The calls draw() may not make, as the sandbox names them. */
+export const IMPURE_CALLS = [
+  "Date()",
+  "new Date()",
+  "Date",
+  "Date.now",
+  "Math.random",
+  "performance.now",
+  "setTimeout",
+  "setInterval",
+  "requestAnimationFrame",
+  "fetch",
+  "XMLHttpRequest",
+  "WebSocket",
+  "importScripts",
+  "crypto.getRandomValues",
+  "crypto.randomUUID",
+] as const;
+export type ImpureCall = (typeof IMPURE_CALLS)[number];
+
 export class ImpureCallError extends Error {
-  constructor(readonly callName: Sentence) {
-    super(impureCallText(callName));
+  constructor(readonly callName: ImpureCall) {
+    super(impureCallText(say`${callName}`));
     this.name = "ImpureCallError";
     hits++;
     lastHit = this;
@@ -33,7 +53,7 @@ export class ImpureCallError extends Error {
 type Bag = Record<string, unknown>;
 const G = globalThis as unknown as Bag;
 
-const blocked = (name: Sentence) =>
+const blocked = (name: ImpureCall) =>
   // A plain function so `new` also reaches the throw.
   function blockedCall(): never {
     throw new ImpureCallError(name);
@@ -43,8 +63,8 @@ const OriginalDate = globalThis.Date;
 // Own prototype object so `new Date(0).constructor` is the stand-in, not the real Date.
 const sandboxProto = Object.create(OriginalDate.prototype, {});
 const SandboxDate = function SandboxDate(this: unknown, ...args: unknown[]): unknown {
-  if (!new.target) throw new ImpureCallError(say`Date()`);
-  if (args.length === 0) throw new ImpureCallError(say`new Date()`);
+  if (!new.target) throw new ImpureCallError("Date()");
+  if (args.length === 0) throw new ImpureCallError("new Date()");
   return Reflect.construct(OriginalDate, args, new.target);
 } as unknown as DateConstructor;
 Object.defineProperty(sandboxProto, "constructor", {
@@ -55,7 +75,7 @@ Object.defineProperty(sandboxProto, "constructor", {
 Object.defineProperty(SandboxDate, "prototype", { value: sandboxProto });
 Object.defineProperty(SandboxDate, "UTC", { value: OriginalDate.UTC.bind(OriginalDate) });
 Object.defineProperty(SandboxDate, "parse", { value: OriginalDate.parse.bind(OriginalDate) });
-Object.defineProperty(SandboxDate, "now", { value: blocked(say`Date.now`) });
+Object.defineProperty(SandboxDate, "now", { value: blocked("Date.now") });
 Object.defineProperty(SandboxDate, Symbol.hasInstance, {
   value: (v: unknown) => v instanceof OriginalDate,
 });
@@ -68,19 +88,19 @@ interface Patch {
 }
 
 // Original descriptors are captured once, at module load.
-const specs: Array<[Bag | undefined, string, Sentence, unknown?]> = [
-  [Math as unknown as Bag, "random", say`Math.random`],
-  [G, "Date", say`Date`, SandboxDate],
-  [G.performance as Bag | undefined, "now", say`performance.now`],
-  [G, "setTimeout", say`setTimeout`],
-  [G, "setInterval", say`setInterval`],
-  [G, "requestAnimationFrame", say`requestAnimationFrame`],
-  [G, "fetch", say`fetch`],
-  [G, "XMLHttpRequest", say`XMLHttpRequest`],
-  [G, "WebSocket", say`WebSocket`],
-  [G, "importScripts", say`importScripts`],
-  [G.crypto as Bag | undefined, "getRandomValues", say`crypto.getRandomValues`],
-  [G.crypto as Bag | undefined, "randomUUID", say`crypto.randomUUID`],
+const specs: Array<[Bag | undefined, string, ImpureCall, unknown?]> = [
+  [Math as unknown as Bag, "random", "Math.random"],
+  [G, "Date", "Date", SandboxDate],
+  [G.performance as Bag | undefined, "now", "performance.now"],
+  [G, "setTimeout", "setTimeout"],
+  [G, "setInterval", "setInterval"],
+  [G, "requestAnimationFrame", "requestAnimationFrame"],
+  [G, "fetch", "fetch"],
+  [G, "XMLHttpRequest", "XMLHttpRequest"],
+  [G, "WebSocket", "WebSocket"],
+  [G, "importScripts", "importScripts"],
+  [G.crypto as Bag | undefined, "getRandomValues", "crypto.getRandomValues"],
+  [G.crypto as Bag | undefined, "randomUUID", "crypto.randomUUID"],
 ];
 const patches: Patch[] = [];
 for (const [target, key, name, replacement] of specs) {
