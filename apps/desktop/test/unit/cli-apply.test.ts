@@ -27,7 +27,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readRequest, recordRequest, stageRequestStep } from "../../src/main/agent-requests.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
-import { REAL_IO } from "../../src/main/atomic-file.js";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import {
   KEPT_REVISIONS,
@@ -1266,8 +1266,8 @@ describe("applyCalls with a base (#248)", () => {
     /** One step of the request, as `kinetic apply --request r-1`. */
     const step = (
       calls: Parameters<typeof applyCalls>[1],
-      o: { base?: string; dryRun?: boolean } = {},
-    ) => applyCalls(dir, calls, ctx(), QUICK, undefined, { ...as, ...o });
+      { io = QUICK, ...o }: { base?: string; dryRun?: boolean; io?: Partial<FileIo> } = {},
+    ) => applyCalls(dir, calls, ctx(), io, undefined, { ...as, ...o });
     const moveTo = (from: number) => [{ type: "moveClip", payload: { clip: "title", from } }];
     const fromOf = () => titleOf(JSON.parse(readFileSync(file(), "utf8"))).from;
     /** The user's own edit by operations (a move takes the clip's keys with it). */
@@ -2028,11 +2028,7 @@ describe("applyCalls with a base (#248)", () => {
               if (b.includes(join(".kinetic", "requests")) && ++stamps === 2 && failStamp)
                 throw Object.assign(new Error("full"), { code: "ENOSPC" });
               if (b !== file()) return renameSync(a, b);
-              dry = applyCalls(dir, textTo("Dry"), ctx(), dryIo, undefined, {
-                ...as,
-                base: older,
-                dryRun: true,
-              });
+              dry = step(textTo("Dry"), { base: older, dryRun: true, io: dryIo });
               await Promise.race([waiting.promise, dry]);
               during = newReadId(await inspect(), ++now);
               renameSync(a, b);
@@ -2048,9 +2044,10 @@ describe("applyCalls with a base (#248)", () => {
             },
           };
           try {
-            expect(
-              await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
-            ).toMatchObject({ ok: true, written: true });
+            expect(await step(textTo("One"), { base, io })).toMatchObject({
+              ok: true,
+              written: true,
+            });
             expect(await dry).toMatchObject({
               ok: false,
               refusal: { code: "conflict.baseUnknown" },
@@ -2115,10 +2112,7 @@ describe("applyCalls with a base (#248)", () => {
                 QUICK,
               );
               expect(
-                await applyCalls(dir, textTo("Earlier"), ctx(), missedFolder(code), undefined, {
-                  ...as,
-                  base: older,
-                }),
+                await step(textTo("Earlier"), { base: older, io: missedFolder(code) }),
               ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
               during = newReadId(before, ++now);
               writeFileSync(file(), bytes);
@@ -2162,10 +2156,7 @@ describe("applyCalls with a base (#248)", () => {
             await REAL_IO.mkdir(path, recursive);
           },
         };
-        const result = await applyCalls(dir, textTo("Three"), ctx(), io, undefined, {
-          ...as,
-          base,
-        });
+        const result = await step(textTo("Three"), { base, io });
         expect(observed).toEqual(previous);
         expect(result).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
         expect(textOf()).toBe("Two");
@@ -2208,10 +2199,7 @@ describe("applyCalls with a base (#248)", () => {
               renameSync(a, b);
             },
           };
-          const failed = await applyCalls(dir, textTo("Two"), ctx(), io, undefined, {
-            ...as,
-            ...options,
-          });
+          const failed = await step(textTo("Two"), { ...options, io });
           expect(failed).toMatchObject({
             ok: false,
             refusal: {
@@ -2277,12 +2265,10 @@ describe("applyCalls with a base (#248)", () => {
         const previous = await readRequest(dir, as.agent, as.request);
         const before = readFileSync(file());
         const options = first ? { base } : {};
-        expect(
-          await applyCalls(dir, textTo("Two"), ctx(), fullAtWrite(fault), undefined, {
-            ...as,
-            ...options,
-          }),
-        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(await step(textTo("Two"), { ...options, io: fullAtWrite(fault) })).toMatchObject({
+          ok: false,
+          refusal: { code: "project.write.diskFull" },
+        });
         expect(readFileSync(file())).toEqual(before);
         return { options, previous };
       };
@@ -2312,9 +2298,10 @@ describe("applyCalls with a base (#248)", () => {
       it("an interrupted request cannot claim a project write until a fresh read (#397)", async () => {
         const base = await inspectId();
         await step(textTo("One"), { base });
-        expect(
-          await applyCalls(dir, textTo("Two"), ctx(), fullAtWrite("cleanup"), undefined, as),
-        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(await step(textTo("Two"), { io: fullAtWrite("cleanup") })).toMatchObject({
+          ok: false,
+          refusal: { code: "project.write.diskFull" },
+        });
         userRuns(textTo("Two"));
         for (const options of [{}, { base }, { base: await inspect() }, {}])
           expect(await step(textTo("Three"), options)).toMatchObject({
@@ -2347,9 +2334,10 @@ describe("applyCalls with a base (#248)", () => {
               await REAL_IO.unlink(path);
             },
           };
-          expect(
-            await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
-          ).toMatchObject({ ok: true, written: true });
+          expect(await step(textTo("One"), { base, io })).toMatchObject({
+            ok: true,
+            written: true,
+          });
           expect(textOf()).toBe("One");
           expect(await readRequest(dir, as.agent, as.request)).toMatchObject({ last: null });
           writeFileSync(file(), TEXT);
@@ -2361,9 +2349,10 @@ describe("applyCalls with a base (#248)", () => {
               return REAL_IO.lstat(path);
             },
           };
-          expect(
-            await applyCalls(dir, textTo("Two"), ctx(), unreadable, undefined, { ...as, base }),
-          ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+          expect(await step(textTo("Two"), { base, io: unreadable })).toMatchObject({
+            ok: false,
+            refusal: { code: "conflict.baseUnknown" },
+          });
           expect(await step(textTo("Two"))).toMatchObject({
             ok: false,
             refusal: { code: "conflict.baseUnknown" },
@@ -2398,7 +2387,7 @@ describe("applyCalls with a base (#248)", () => {
               renameSync(a, b);
             },
           };
-          expect(await applyCalls(dir, textTo("Two"), ctx(), io, undefined, as)).toMatchObject({
+          expect(await step(textTo("Two"), { io })).toMatchObject({
             ok: true,
             written: true,
           });
@@ -2408,10 +2397,7 @@ describe("applyCalls with a base (#248)", () => {
           const pending = await readRequest(dir, as.agent, as.request);
           const base = await inspectId();
           recovering = true;
-          const retry = await applyCalls(dir, textTo("Three"), ctx(), io, undefined, {
-            ...as,
-            base,
-          });
+          const retry = await step(textTo("Three"), { base, io });
           // Once the disk recovers, a step without a base must never resume from One.
           expect(await step(textTo("Four"))).toMatchObject(blocked);
           expect(textOf()).toBe(undo ? "One" : "Two");
@@ -2437,9 +2423,10 @@ describe("applyCalls with a base (#248)", () => {
 
       it("a failed rename lets the same step retry with its original read on the first try (#397)", async () => {
         const base = newReadId(await inspect());
-        expect(
-          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, { ...as, base }),
-        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(await step(textTo("One"), { base, io: fullAtRename })).toMatchObject({
+          ok: false,
+          refusal: { code: "project.write.diskFull" },
+        });
         expect(readFileSync(file(), "utf8")).toBe(TEXT);
         expect(await readRequest(dir, as.agent, as.request)).toBeNull();
         expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
@@ -2450,9 +2437,10 @@ describe("applyCalls with a base (#248)", () => {
         const base = newReadId(await inspect());
         expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
         const previous = await readRequest(dir, as.agent, as.request);
-        expect(
-          await applyCalls(dir, textTo("Two"), ctx(), fullAtRename, undefined, as),
-        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(await step(textTo("Two"), { io: fullAtRename })).toMatchObject({
+          ok: false,
+          refusal: { code: "project.write.diskFull" },
+        });
         expect(textOf()).toBe("One");
         expect(await readRequest(dir, as.agent, as.request)).toEqual(previous);
         expect(await step(textTo("Two"))).toMatchObject({ ok: true, written: true });
@@ -2466,9 +2454,7 @@ describe("applyCalls with a base (#248)", () => {
 
       it("a failed rename doesn't make a later edit by the user the request's own (#397)", async () => {
         const base = await inspectId();
-        expect(
-          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, { ...as, base }),
-        ).toMatchObject({ ok: false });
+        expect(await step(textTo("One"), { base, io: fullAtRename })).toMatchObject({ ok: false });
         userEdit((d) => {
           titleOf(d).props.text = "One";
         });
@@ -2480,10 +2466,11 @@ describe("applyCalls with a base (#248)", () => {
       });
 
       it("a write that failed leaves the next read a new one", async () => {
-        const o = { request: "r-1", agent: "Claude", base: await inspectId() };
         expect(
-          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, o),
-        ).toMatchObject({ ok: false });
+          await step(textTo("One"), { base: await inspectId(), io: fullAtRename }),
+        ).toMatchObject({
+          ok: false,
+        });
         expect(await step(textTo("One"), { base: await inspectId() })).toMatchObject({ ok: true });
       });
 

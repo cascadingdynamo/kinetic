@@ -2,8 +2,9 @@
  * Request ledgers (#248, spec 2026-12-15-overlapping-edits §4): `kinetic apply --request <id>`
  * keeps, per agent and request, the revision its last step left (`last`) and what others changed
  * from the request's read up to it (`theirs`), so a later step is checked against everything
- * others changed since that read (`changedSince`) without counting the request's own writes. Read
- * and written under the project's write lock (`cli-apply.ts`).
+ * others changed since that read (`changedSince`) without counting the request's own writes.
+ * Preflight and dry runs may read outside the project's write lock. A write checks the ledger
+ * under the lock. A dry run rechecks both ledger and project there before saving its check.
  *
  * Agent names and request ids allow "..", ":" and spaces, so neither is ever a path part as
  * given: `.kinetic/requests/<hex of the agent>/<hex of the id>.json` holds the raw agent and id
