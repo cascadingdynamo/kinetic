@@ -598,6 +598,69 @@ describe("list", () => {
     expect(r.unreadable.map((x) => x.code)).toEqual(["setting.fileUnusable"]);
   });
 
+  const threads = made("kinetic.video.threads", "machine", "allowed");
+  const pending = (id: string, value: number) =>
+    JSON.stringify({ id: "x", set: { [id]: value }, removed: [] });
+  it.each([
+    ["settings.json", UI_SCALE, 1.5, 2],
+    ["machine.json", threads.id, 4, 6],
+  ] as const)("withholds values while %s has pending changes", async (name, id, old, next) => {
+    o.settings = [...o.settings, threads];
+    const saved = keyed({ [id]: old });
+    const waiting = `${name}.pending`;
+    store(saved, name);
+    store(pending(id, next), waiting);
+
+    const busy = refusal(await getSetting(id, o));
+    expect(busy.code).toBe("setting.busy");
+    expect(busy.message).toContain(name);
+    const { settings, unreadable } = await listSettings(o);
+    expect(unreadable).toEqual([busy]);
+    const row = settings.find((s) => s.id === id);
+    expect(row).toMatchObject({ noValue: "unreadable" });
+    expect(row).not.toHaveProperty("value");
+    expect(settings.find((s) => s.id === RANGE)).toMatchObject({ value: null });
+    expect(settings.find((s) => s.id === EDITOR)).toMatchObject({ noValue: "blocked" });
+    expect(readdirSync(o.userDataDir).sort()).toEqual([name, waiting]);
+    expect(readFileSync(appFile(name), "utf8")).toBe(saved);
+    expect(readFileSync(appFile(waiting), "utf8")).toBe(pending(id, next));
+  });
+
+  it.each(["creates", "applies"])(
+    "withholds the old value if the app %s pending changes during the read",
+    async (action) => {
+      o.settings = [threads];
+      const name = "machine.json";
+      const waiting = `${name}.pending`;
+      store(keyed({ [threads.id]: 4 }), name);
+      if (action === "applies") store(pending(threads.id, 6), waiting);
+      const readFile: FileIo["readFile"] = async (path, limit) => {
+        const bytes = await REAL_IO.readFile(path, limit);
+        if (path !== appFile(name)) return bytes;
+        if (action === "creates") store(pending(threads.id, 6), waiting);
+        else {
+          store(keyed({ [threads.id]: 6 }), name);
+          rmSync(appFile(waiting));
+        }
+        return bytes;
+      };
+      expect(refusal(await getSetting(threads.id, { ...o, io: { readFile } })).code).toBe(
+        "setting.busy",
+      );
+      if (action === "applies")
+        expect(await getSetting(threads.id, o)).toMatchObject({ setting: { value: 6 } });
+    },
+  );
+
+  it("still reports a blocked setting or unusable file before pending changes", async () => {
+    store("{}", "settings.json.pending");
+    store("{ nope");
+    expect(refusal(await getSetting(ACCESS.id, o)).code).toBe("setting.blocked");
+    expect(refusal(await getSetting(UI_SCALE, o)).code).toBe("setting.fileUnusable");
+    store(JSON.stringify({ version: 1, uiScale: 1.5 }));
+    expect(refusal(await getSetting(UI_SCALE, o)).code).toBe("setting.fileNotReady");
+  });
+
   it("a stored value that can't be used: the default, marked bad", async () => {
     store(keyed({ [UI_SCALE]: 99 }));
     expect(await getSetting(UI_SCALE, o)).toMatchObject({
