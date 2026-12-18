@@ -267,7 +267,7 @@ export default defineComponent({
     expect(r.error).toEqual({
       name: "RenderBlockedError",
       message: expect.stringMatching(
-        /components\/Frozen\.ts didn't finish loading in 1\.5 s: a loop that never ends, or slow code outside draw/,
+        /"components\/Frozen\.ts" didn't finish loading in 1\.5 s: a loop that never ends, or slow code outside draw/,
       ),
     });
     expect(r.ms).toBeLessThan(10_000);
@@ -309,7 +309,7 @@ throw new Error("no such thing");`,
     const r = await d.call<OwnHost>(call);
     expect(r, r.error?.message).toMatchObject({ ok: true });
     expect(r.problems?.map((p) => p.message)).toContainEqual(
-      expect.stringMatching(/failed to load: no such thing/),
+      expect.stringMatching(/failed to load: "no such thing"/),
     );
   });
 
