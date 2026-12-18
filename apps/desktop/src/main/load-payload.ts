@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { type Problem, validateProject } from "@kinetic/project";
+import { editorTiming } from "../shared/editor-timing.js";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
 import type { LoadedProject } from "./project-folder.js";
 import { readOnlyOf } from "./project-upgrade.js";
@@ -17,6 +18,15 @@ export function rejectedReload(load: LoadPayload): Problem[] | null {
     "project.json",
   );
   return project ? null : problems.filter((x) => x.code !== "unknown-component");
+}
+
+/** An open resets History and transfers Preview to the new session. Report unusable
+    timing with this read's other problems before the editor can make that switch. */
+export async function buildEditorLoad(p: LoadedProject): Promise<LoadPayload | null> {
+  const load = await buildLoadPayload(p);
+  if (!load || editorTiming(load)) return load;
+  p.problems.push(...(rejectedReload(load) ?? []));
+  return null;
 }
 
 /**

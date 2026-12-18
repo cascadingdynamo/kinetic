@@ -272,6 +272,40 @@ describe("ProjectSession watching", () => {
   }
   const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
 
+  it.each(["opening", "refreshing"])(
+    "does not offer invalid timeline settings while %s a candidate for Open",
+    async (when) => {
+      const dir = temp();
+      cpSync(fx("ok"), dir, { recursive: true });
+      const path = join(dir, "project.json");
+      const doc = JSON.parse(readFileSync(path, "utf8"));
+      doc.settings.fps = 0;
+      if (when === "opening") writeFileSync(path, JSON.stringify(doc));
+      const { got } = await openAt(dir);
+      if (when === "refreshing") {
+        expect(got[0]?.load).not.toBeNull();
+        writeFileSync(path, JSON.stringify(doc));
+        changed(dir, "project.json");
+        await until("invalid settings", () => got.length === 2);
+      }
+      expect(got.at(-1)?.load).toBeNull();
+      expect(got.at(-1)?.problems).toContainEqual(
+        expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+      );
+    },
+  );
+
+  it("still opens a project whose clip needs repair (#259)", async () => {
+    const dir = temp();
+    cpSync(fx("ok"), dir, { recursive: true });
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(path, "utf8"));
+    doc.tracks[0].clips[0].duration = -1;
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).not.toBeNull();
+  });
+
   it("10 writes within 100 ms → exactly one reload", async () => {
     const { dir, got } = await openCopy();
     const file = join(dir, "project.json");

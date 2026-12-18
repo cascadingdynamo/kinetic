@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SnapshotAnswer, SnapshotPreview } from "../shared/bridge.js";
 import type { FileIo } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
-import { buildLoadPayload } from "./load-payload.js";
+import { buildEditorLoad } from "./load-payload.js";
 import { loadProjectFolder } from "./project-folder.js";
 import { LOCAL_DIR } from "./project-local.js";
 import type { ProjectSession } from "./project-session.js";
@@ -51,7 +51,7 @@ export class SnapshotSession {
         io: this.io,
         bundle: () => bundleComponents(root, this.dir),
       });
-      const load = await buildLoadPayload(loaded);
+      const load = await buildEditorLoad(loaded);
       if (!this.live && (!load || load.readOnly))
         return refuse("invalid", "The saved copy cannot be opened for recovery.");
       if (selection !== this.selection) return snapshotExpired();

@@ -279,6 +279,35 @@ describe("renderer recovery belongs to the open project", () => {
     return latest().previewId;
   }
 
+  it("refuses a switch the editor cannot display before replacing the session or preview", async () => {
+    const id = await opened();
+    const other = join(home, "other");
+    mkdirSync(other);
+    writeFileSync(
+      join(other, "project.json"),
+      JSON.stringify({ ...doc, settings: { ...doc.settings, fps: 0 } }),
+    );
+    const { ProjectSession } = await import("../../src/main/project-session.js");
+    const actual = await vi.importActual<typeof import("../../src/main/project-session.js")>(
+      "../../src/main/project-session.js",
+    );
+    const open = vi.spyOn(ProjectSession, "open").mockImplementationOnce((dir, send) =>
+      actual.ProjectSession.open(dir, send, {
+        watch: fakeWatch().watch,
+        bundle: async () => ({ code: "other", files: [], problems: [] }),
+      }),
+    );
+    try {
+      const before = sent.filter((m) => m.channel === "project:payload").length;
+      expect(await call("project:open", other)).toMatchObject({ ok: false, cause: "errors" });
+      expect(sent.filter((m) => m.channel === "project:payload")).toHaveLength(before);
+      expect(latest().previewId).toBe(id);
+      expect(await call("project:retryRender", id, undefined, { timedOut: "box" })).toBe(true);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("requires a loss and the same draw, editor, open and revision to record or retry", async () => {
     const id = await opened();
     const key = recoveryFile(project, "v1");

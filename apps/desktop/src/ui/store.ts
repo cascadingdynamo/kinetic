@@ -3,10 +3,11 @@
  * read) and `showDocument` (the history's optimistic view, `ui/history.ts`: a change shows at
  * once, before main has written it; a refusal shows the document before it again).
  */
-import { type ClipError, FIT_TO_CLIPS, projectLength } from "@kinetic/engine";
+import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { editorTiming } from "../shared/editor-timing.js";
 import {
   crashProblems,
   disabledClips,
@@ -189,25 +190,6 @@ export function clampFrame(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
 
-/** fps and length from a loaded project, or null when its settings are missing or invalid. */
-function readSettings(load: LoadPayload): { fps: number; length: number } | null {
-  // A newer project has no settings we can use. The timeline needs a positive
-  // frame rate for its ruler, but there is nothing to play or edit.
-  if (load.readOnly) return { fps: 30, length: 0 };
-  const project: unknown = load.project;
-  const settings =
-    typeof project === "object" && project !== null && "settings" in project
-      ? project.settings
-      : null;
-  if (typeof settings !== "object" || settings === null) return null;
-  const fps = "fps" in settings ? settings.fps : null;
-  const durationFrames = "durationFrames" in settings ? settings.durationFrames : null;
-  if (typeof fps !== "number" || !(fps > 0)) return null;
-  const set = Number.isInteger(durationFrames) && (durationFrames as number) >= 1;
-  if (!set && durationFrames !== FIT_TO_CLIPS) return null;
-  return { fps, length: projectLength(project) };
-}
-
 const INITIAL_PLAYBACK: PlaybackState = {
   frame: 0,
   playing: false,
@@ -282,7 +264,7 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   applyPayload(p) {
     const load = p.load;
-    const settings = load ? readSettings(load) : null;
+    const settings = load ? editorTiming(load) : null;
     if (load && settings) {
       const { fps, length } = settings;
       set((s) => ({
@@ -365,7 +347,7 @@ export const useStore = create<StoreState>()((set, get) => ({
     const project = get().project;
     if (!project || project.load.readOnly || project.load.project === doc) return;
     const load = { ...project.load, project: doc };
-    const settings = readSettings(load) ?? project;
+    const settings = editorTiming(load) ?? project;
     set((s) => ({
       project: {
         ...project,

@@ -85,6 +85,18 @@ it("will not recover from a copy whose code cannot open", async () => {
   expect(await recovery.preview(name)).toMatchObject({ refusal: { code: "snapshot.invalid" } });
 });
 
+it("refuses recovery before offering a snapshot without usable timeline settings", async () => {
+  const doc = JSON.parse(original.toString());
+  doc.settings.durationFrames = 0;
+  writeFileSync(json, JSON.stringify(doc));
+  const name = await taken();
+  writeFileSync(json, original);
+  const recovery = new SnapshotSession(dir, store, undefined);
+  const preview = await recovery.preview(name);
+  expect("refusal" in preview && preview.refusal.code).toBe("snapshot.invalid");
+  expect(readFileSync(json)).toEqual(original);
+});
+
 it("rejects a preview after switching selections or reopening the folder", async () => {
   const name = await taken();
   const first = await session.preview(name);
