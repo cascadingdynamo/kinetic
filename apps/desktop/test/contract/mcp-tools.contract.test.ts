@@ -12,6 +12,7 @@ import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { CLI_COMMANDS } from "../../src/main/cli-commands.js";
 import { MAX_ANSWER, MAX_OLD_VALUE, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { listTools } from "../../src/main/mcp/registry.js";
@@ -20,6 +21,7 @@ import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
+import { agentWordProblems } from "../agent-words.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Valid, as a play range keeps what it doesn't know, and too long to give back. */
@@ -183,7 +185,9 @@ function lint(tool: Tool, text: string, code: string) {
     hard: [],
     defaults: [],
   });
-  expect(text).toMatch(/^Fix: \S/m);
+  const fix = /^Fix: (\S.*)$/m.exec(text)?.[1];
+  expect(agentWordProblems(refusal.message), code).toEqual([]);
+  expect(agentWordProblems(fix), `${code} fix`).toEqual([]);
   // an agent here has no command line
   expect(text).not.toMatch(/\bkinetic [a-z]|(^|[\s`])--[a-z]/);
   expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
@@ -199,6 +203,8 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     const answer = await runTool(tool, input, context());
     expect(answer.isError, textOf(answer)).toBeUndefined();
     expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    const note = answer.structuredContent?.note;
+    if (typeof note === "string") expect(agentWordProblems(note), `${name} note`).toEqual([]);
   });
 
   it("refuses in a way an agent can act on", async () => {
@@ -255,6 +261,24 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     expect(text).toContain('There is no argument "nonsense"');
     expect(text.length).toBeLessThanOrEqual(MAX_REFUSAL);
   });
+});
+
+it("flags vague refusals and filler but allows examples, timing and editing terms", () => {
+  expect(agentWordProblems("Something went wrong.")).not.toEqual([]);
+  expect(agentWordProblems("Please try again.")).not.toEqual([]);
+  expect(agentWordProblems('Just before the edit, call `find` with {"name":"Oops!"}.')).toEqual([]);
+  expect(agentWordProblems("Track A is locked. Ask the user before unlocking it.")).toEqual([]);
+  expect(agentWordProblems("A seamless loop")).toEqual([]);
+});
+
+it("checks the words in tool descriptions and command help", () => {
+  for (const { name, description } of listTools())
+    expect(agentWordProblems(description), name).toEqual([]);
+  for (const { name, summary, notes, positionals, options } of CLI_COMMANDS) {
+    for (const text of [summary, ...notes]) expect(agentWordProblems(text), name).toEqual([]);
+    for (const arg of [...positionals, ...options])
+      expect(agentWordProblems(arg.description), `${name} ${arg.name}`).toEqual([]);
+  }
 });
 
 it("no description sends an agent to a tool that isn't there", () => {
