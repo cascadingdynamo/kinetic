@@ -79,7 +79,7 @@ Every recommendation here and every item in the list below it is accepted.
    doesn't control what an external agent does with files, and it can't promise that a person answered
    a question an AI app showed. Code, docs and every text a user reads keep to that (section 4).
 4. **Uncertain things are tested, not designed around:** the Windows spike, pictures, approval forms and
-   the evals. Technique folders stay provisional until T3 shows they help. What paid runs cost is
+   the evals. Technique folders remain provisional after T3 (§7). What paid runs cost is
    measured before a recurring budget or a threshold is set.
 
 ## Goals
@@ -620,7 +620,7 @@ built-in zones. Your own sets need a confined reader of your user folder: **open
   release.** Nothing is downloaded.
 - **What it reads:** a folder with a `SKILL.md` file, laid out as
   [Agent Skills](https://agentskills.io/specification) are. The format remains provisional.
-  Any expansion needs evidence that a folder helps. T3 found no clear gain.
+  The decision after T3 (#415) was to keep the existing listing without expanding it.
 - **What it does:** `learn` lists name and summary, then gives one file at a time as text.
 - **Reading never grants running.** Scripts are text. A folder's example changes nothing until the agent
   makes an ordinary `edit`. Its component code runs only once it is in the project, in the same sandbox
@@ -685,7 +685,7 @@ questions asked. A fifth is held out and never used for tuning.
 |---|---|---|
 | T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? **[Not run](#t1-and-t5-not-run-no-need-shown)** | `edit`'s input |
 | T2 | Which picture size and layout can a model read? Is a picture kept beside structured data? | `look`'s output |
-| T3 | Does a technique folder help, and in which format? | [Trial complete](../../research/2026-12-17-technique-guidance.md) (#415). No clear benefit. The listing in `learn` stays as it is |
+| T3 | Does a technique folder help, and in which format? | The [completed trial](../../research/2026-12-17-technique-guidance.md) (#415) found no clear gain in how many known faults agents corrected. It did not compare folder formats. The listing in `learn` stays as it is |
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? **Done:** Windows through a go-between, Linux directly | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets. **[Not run](#t1-and-t5-not-run-no-need-shown)** | Result format |
 
@@ -805,7 +805,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Compare preview with export | **Open**, #418. `look` and export share the renderer, but no tool compares a frame with the finished video |
 | Discover summaries, fetch on demand; works across clients and from the CLI | §7 |
 | Existing operations and permissions; reading never authorizes | §7, §4 |
-| Personal direction kept apart from techniques | [The user controls the AI app's memory](../../guide/ax.md#personal-direction) (#419). `learn` writes nothing |
+| Personal direction kept apart from techniques | [The user decides what the AI app may remember](../../guide/ax.md#personal-direction) (#419). `learn` writes nothing |
 | Compatible version, capabilities and licence in the index | No additions after T3 (#415) |
 | First evaluation, with and without the folder | T3 |
 | Motion strip; frame lists, crops and review prompts | `look`; §7, as text |

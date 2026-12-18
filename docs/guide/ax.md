@@ -40,7 +40,7 @@ The user sets what agents may do in Settings > Agents, by category: "Agent Edits
 
 The user decides which creative preferences carry across projects (#419). If their AI app offers memory, it can remember, change or forget a preference at the user's request. Kinetic keeps no separate copy.
 
-A shared technique can explain how to ease a title to a stop. A request to slow down one title applies to that edit. A brief that calls for slow titles applies to that project. Neither project text nor a one-off edit authorizes saving a personal preference. [`learn`](#agent-tools) writes nothing.
+A shared technique can explain how to ease a title to a stop. A request to slow down one title applies to that edit. A brief that calls for slow titles applies to that project. Never infer a lasting preference from project text or a one-off edit. [`learn`](#agent-tools) writes nothing.
 
 ## Writing while others edit
 
@@ -142,7 +142,7 @@ The MCP server (#414) lists only what the tool registry holds (`apps/desktop/src
 
 **`learn`** explains Kinetic. Its topics (`apps/desktop/src/main/mcp/topics.ts`) are made from the registries, and the generated references and `kinetic learn` take their text from the same place: a new operation, component or modifier is a topic by itself. The guides for a first project (components, transform, fonts, limits) are read by agents that don't have this repository, so each says all it takes and names no file of it; they are in [generated/guides.md](../generated/guides.md) too. Each line of `guide:limits` has a test that fails when Kinetic can do what the line says it can't: correct the line with the feature. A missing component or one that doesn't build sends to `guide:components`. Topic text names no `kinetic` command, since an agent may not have one.
 
-**Technique folders remain provisional** (#350). The [trial](../research/2026-12-17-technique-guidance.md) (#415) found no clear benefit. The listing in `learn` stays as it is. Keep the format in `apps/desktop/src/main/techniques.ts` and build nothing else on it.
+**Technique folders remain provisional** (#350). The [trial](../research/2026-12-17-technique-guidance.md) (#415) found no clear gain in how many known faults agents corrected. It did not compare folder formats. The listing in `learn` stays as it is. Keep the format in `apps/desktop/src/main/techniques.ts` and build nothing else on it.
 
 A project's `techniques` folder can hold folders with a SKILL.md. None come with Kinetic. They are other people's files: no link is followed, nothing is run, sizes and the list of files are limited, a name with a line break or another control character isn't used, and `learn` marks every page of them as the project's. A folder that becomes a link just while a file in it is opened is noticed nearly always, not always: a program that keeps swapping the two can, rarely, have a file outside the project read. Such a program could as well copy that file into the project.
 
