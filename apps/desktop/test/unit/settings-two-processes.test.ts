@@ -230,6 +230,78 @@ describe("settings.json and machine.json", () => {
     expect(app.values()).toEqual({ "a.b.both": 2, "a.b.cli": 2 });
   });
 
+  it("a reset queued during refresh survives the merge with a recreated file", async () => {
+    const app = await load();
+    await app.setMany({ "a.b.reset": 1, "a.b.keep": 1, "a.b.both": 1 });
+    rmSync(join(dir, "settings.json"));
+    await app.refresh();
+    await (await load()).setMany({ "a.b.cli": 2, "a.b.both": 2 });
+    await Promise.all([app.refresh(), app.remove("a.b.reset")]);
+    await app.whenWritten();
+    const expected = { "a.b.keep": 1, "a.b.cli": 2, "a.b.both": 2 };
+    expect(read("settings.json").values).toEqual(expected);
+    expect(app.values()).toEqual(expected);
+  });
+
+  it("a reset by another writer between the refresh and the merge stays reset", async () => {
+    const app = await load();
+    await app.setMany({ "a.b.keep": 1, "a.b.both": 1 });
+    rmSync(join(dir, "settings.json"));
+    await app.refresh();
+    put({ version: 2, values: { "a.b.cli": 2, "a.b.both": 2 } });
+    app.onReloaded = () => {
+      app.onReloaded = undefined;
+      put({ version: 2, values: { "a.b.new": 3 } });
+    };
+    await app.refresh();
+    await app.whenWritten();
+    const expected = { "a.b.keep": 1, "a.b.new": 3 };
+    expect(read("settings.json").values).toEqual(expected);
+    expect(app.values()).toEqual(expected);
+  });
+
+  it("an empty replacement still gets the values held by the app", async () => {
+    const app = await load();
+    await app.set("a.b.keep", 1);
+    const heard = vi.fn();
+    app.onReloaded = heard;
+    for (let i = 0; i < 2; i++) {
+      rmSync(join(dir, "settings.json"));
+      await app.refresh();
+      await app.refresh();
+      expect(existsSync(join(dir, "settings.json"))).toBe(false);
+      put({ version: 2, values: {} });
+      await app.refresh();
+      await app.whenWritten();
+      expect(read("settings.json").values).toEqual({ "a.b.keep": 1 });
+    }
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("a blocked merge keeps only the app's missing values and reset in the pending file", async () => {
+    const { file } = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+    await file.setMany({ "a.b.keep": 1, "a.b.reset": 1 });
+    rmSync(join(dir, "settings.json"));
+    await file.refresh();
+    put({ version: 2, values: { "a.b.cli": 2 } });
+    const free = stuckLock(dir);
+    try {
+      await Promise.all([file.refresh(), file.remove("a.b.reset")]);
+      await file.whenWritten();
+      expect(read("settings.json.pending")).toMatchObject({
+        set: { "a.b.keep": 1 },
+        removed: ["a.b.reset"],
+      });
+    } finally {
+      file.stop();
+      free();
+    }
+    await (await load()).remove("a.b.cli");
+    const next = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+    await whenBackupsWritten();
+    expect(next.file.values()).toEqual({ "a.b.keep": 1 });
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "a lock that can't be made: the save fails with the disk's own error",
     async () => {
