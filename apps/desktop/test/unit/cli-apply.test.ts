@@ -21,7 +21,9 @@ import {
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
   exampleProject,
+  getOperation,
   migrateText,
+  publicOperationTypes,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readRequest, recordRequest } from "../../src/main/agent-requests.js";
@@ -104,6 +106,22 @@ describe("readBatch", () => {
         ),
       },
     });
+  });
+
+  it("refuses the undo-only members (after, before, keepList) on every operation", () => {
+    for (const type of publicOperationTypes()) {
+      const example = getOperation(type)?.about?.example as Record<string, unknown>;
+      for (const [field, value] of [
+        ["after", null],
+        ["before", "c1"],
+        ["keepList", true],
+      ] as const) {
+        const r = readBatch(JSON.stringify([{ type, payload: { ...example, [field]: value } }]));
+        expect(r, `${type}.${field}`).toMatchObject({
+          refusal: { code: `${type}.badPayload`, field },
+        });
+      }
+    }
   });
 
   it("refuses a payload of the wrong shape at its path, with the operation's example", () => {

@@ -4,7 +4,8 @@
  * Some values are -0 and some objects have an own "__proto__" key, as a hand-written file may
  * (#264): every operation must keep them and its undo give them back.
  */
-import type { OperationCall, ProjectDoc } from "../src/index.js";
+import { applyOperation, type OperationCall, type ProjectDoc } from "../src/index.js";
+import { testContext } from "./operation-kit.js";
 
 type Obj = Record<string, unknown>;
 
@@ -161,4 +162,18 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
       return t ? { type: "setTrackMeta", payload: { track: t.id, name: `Track ${n}` } } : null;
     }
   }
+}
+
+/** A batch's undo as it was before `netUndo`: each call's own undo, the last call's first. */
+export function plainUndo(doc: ProjectDoc, calls: readonly OperationCall[]): OperationCall[] {
+  const ctx = testContext();
+  const out: OperationCall[] = [];
+  let d = doc;
+  for (const c of calls) {
+    const r = applyOperation(d, c, ctx);
+    if ("problem" in r) throw new Error(r.problem);
+    out.unshift(r.inverse);
+    d = r.doc;
+  }
+  return out;
 }

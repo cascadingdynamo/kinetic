@@ -22,7 +22,7 @@ import {
 import { firstDifference } from "../src/operations/self-check.js";
 import { editingDoc } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
-import { randomCall, seeded } from "./random-edits.js";
+import { plainUndo, randomCall, seeded } from "./random-edits.js";
 
 const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 
@@ -165,6 +165,7 @@ describe("undo and redo never take back the other track's change unasked", () =>
   it(`${SEEDS} seeded batches that change something and change it back: their undo writes only what the batch changed (#78 P1)`, () => {
     const losses: unknown[] = [];
     let checked = 0;
+    let spared = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
       const rnd = seeded(seed);
       let d = editingDoc() as ProjectDoc;
@@ -200,9 +201,16 @@ describe("undo and redo never take back the other track's change unasked", () =>
       if (tB.length === 0 || touchesOverlap(undoFootprint(tA, A.inverse), tB)) continue;
       checked++;
       const l = lost(B.doc, A.inverse, tB);
-      if (l && l.length > 0) losses.push({ seed, batch, other: cb, lost: l });
+      // every call's own undo (before #78 P1): where it too loses this, the batch's undo is that
+      // one (`netUndo`: no put-back that writes only the net change gives the project back)
+      const main = plainUndo(d, batch);
+      const was = touchesOverlap(undoFootprint(tA, main), tB) ? [] : lost(B.doc, main, tB);
+      if (l && l.length > 0 && !l.every((t) => touchesOverlap([t], was ?? [])))
+        losses.push({ seed, batch, other: cb, lost: l });
+      else if ((was?.length ?? 0) > 0 && l?.length === 0) spared++;
     }
     expect(checked).toBeGreaterThan(500);
+    expect(spared).toBeGreaterThan(10);
     expect(losses).toEqual([]);
   }, 120_000);
 

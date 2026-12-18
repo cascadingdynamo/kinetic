@@ -15,7 +15,6 @@ import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
-import { valueUndoCall } from "./restore-values.js";
 import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
 import { firstDifference, sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
@@ -332,9 +331,9 @@ interface Step {
  * writes back what that call changed, so a call whose change the batch took back again (one that
  * changed nothing, a reorder and its reverse) would leave an undo that takes back a later change
  * of the same values unseen (#78 P1). So: every undo when each call changed only what the batch
- * changed; else without the undos of calls that changed none of it, then with them, the first
- * that gives back `doc` writing only that (`writesWithin`); else one value-by-value put-back
- * (`valueUndoCall`).
+ * changed; else without the undos of calls that changed none of it, when that gives back `doc`
+ * writing only that (`writesWithin`); else every undo, as before: a put-back worked out from the
+ * two documents (`valueUndoCall`) may ask where they don't, or be refused, or reach too little.
  */
 function netUndo(
   doc: ProjectDoc,
@@ -353,8 +352,7 @@ function netUndo(
     .filter((s) => touchesOverlap(net, changedValues(s.before, s.after)))
     .map((s) => s.undo)
     .reverse();
-  for (const calls of [kept, all]) if (writesWithin(result, doc, calls, net, ctx)) return calls;
-  return [valueUndoCall(doc, result)];
+  return writesWithin(result, doc, kept, net, ctx) ? kept : all;
 }
 
 /** What `call` wrote absolutely of `wrote`: a move's keys ride its clip, by the move's frames. */
