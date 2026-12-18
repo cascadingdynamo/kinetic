@@ -463,6 +463,8 @@ const EDITOR_INPUT = `document.querySelector('${EDITOR_FIELD}')`;
 const SUBMIT_EDITOR = `${EDITOR_INPUT}.dispatchEvent(new window.KeyboardEvent("keydown", {
   key: "Enter", bubbles: true, cancelable: true
 }))`;
+// A window going to the background can send focusout without changing its active element.
+const BACKGROUND_EDITOR = `${EDITOR_INPUT}.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }))`;
 // An offscreen document can clear focus without the focusout React listens for.
 const BLUR_EDITOR = `(() => {
   const input = ${EDITOR_INPUT};
@@ -540,6 +542,15 @@ it("a saved or unchanged edit follows outside changes and reset, even on unmount
   await s.waitFor(`!${EDITOR_INPUT}`, { label: "editor unmounted" });
   await app.whenSettled();
   expect(await app.ui(value(EDITOR))).toBe("");
+  // Closing the window still saves a new draft, even if a window switch left the field active.
+  await s.ui(enterText(SEARCH, "", true));
+  await s.waitFor(`!!${EDITOR_INPUT}`, { label: "editor mounted again" });
+  expect(await s.ui(enterText(EDITOR_INPUT, TYPED, true))).toBe(true);
+  await s.ui(BACKGROUND_EDITOR);
+  expect(await app.ui(value(EDITOR))).toBe("");
+  await app.ui(`${W}.close("settings")`);
+  await app.whenSettled();
+  expect(await app.ui(value(EDITOR))).toBe(TYPED);
 });
 
 it("Settings Undo replaces an invalid edit before restart", async () => {
@@ -851,6 +862,14 @@ it.each([
       let navigated: unknown = false;
       try {
         if (!late.length) {
+          if (submit === "blur") {
+            await s.ui(BACKGROUND_EDITOR);
+            expect(await app.ui(value(EDITOR))).toBe("");
+            await s.ui(
+              `${field}.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }))`,
+            );
+            expect(await s.ui(`${field}.value`)).toBe(before);
+          }
           await submitText();
           expect(await app.ui(value(EDITOR))).toBe(submit === "none" ? "" : before);
         }
@@ -858,7 +877,12 @@ it.each([
         await app.ui("window.kinetic.state.get()");
         pending = await app.ui(value(EDITOR));
         for (const text of late) await type(text);
-        if (late.length) await submitText();
+        if (late.length) {
+          await submitText();
+          expect(await s.ui(`!!${field}.closest("[inert]")`)).toBe(true);
+          expect(await s.ui(`${field}.value`)).toBe(late.at(-1));
+          expect(await app.ui(value(EDITOR))).toBe(before);
+        }
         if (late.length && submit === "Enter")
           navigated = await s.ui(enterText(SEARCH, "no such setting", true));
       } finally {
@@ -874,6 +898,12 @@ it.each([
       await s.waitFor(`document.activeElement === ${field}`, { label: "the focused field" });
       expect(await s.ui(`${field}.value`)).toBe(text);
       expect(await app.ui(value(EDITOR))).toBe(before === INVALID ? "" : before);
+      if (late.length && submit === "blur") {
+        // Restoring the windows must not submit the correction.
+        await s.ui(BACKGROUND_EDITOR);
+        expect(await s.ui(`document.activeElement === ${field}`)).toBe(true);
+        expect(await app.ui(value(EDITOR))).toBe(before);
+      }
       if (text === INVALID) {
         expect(await s.ui(`${field}.getAttribute("aria-invalid")`)).toBe("true");
         expect(
