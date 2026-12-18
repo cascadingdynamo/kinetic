@@ -12,12 +12,15 @@ import {
 import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_JSON_DEPTH } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedUserSettings } from "../../src/main/agent-access.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
-import { chooseAgain } from "../../src/shared/agent-access.js";
+import { agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
+import { noticeText } from "../../src/shared/notices.js";
 import { MAX_RECENT } from "../../src/shared/recent-projects.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 
@@ -327,6 +330,79 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 
   it("a missing file has nothing to migrate", async () => {
     expect(await runMigrationIfNeeded(dir)).toBe("none");
+  });
+});
+
+describe("v1 values at the nesting limit (#266)", () => {
+  const nested = (n: number) => JSON.parse("[".repeat(n) + "]".repeat(n)) as unknown;
+
+  it("sets aside only settings that cannot fit under values and names the actual backup once", async () => {
+    const deepest = nested(MAX_JSON_DEPTH - 1);
+    const fits = nested(MAX_JSON_DEPTH - 2);
+    const bytes = JSON.stringify({
+      version: 1,
+      uiScale: 1.25,
+      editorCommand: deepest,
+      future: deepest,
+      allowed: fits,
+      layout: deepest,
+    });
+    writeFileSync(join(dir, "settings.v1.json"), "earlier copy");
+    writeFileSync(join(dir, "settings.json"), bytes);
+
+    const first = await loadSettled(dir);
+    expect(first.notices).toEqual([
+      { key: "settings.notice.skipped", count: 2, kept: "settings.v1.2.json" },
+    ]);
+    expect(first.notices.map(noticeText)).toEqual([
+      "2 settings left in settings.v1.2.json during upgrade",
+    ]);
+    expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe("earlier copy");
+    expect(readFileSync(join(dir, "settings.v1.2.json"), "utf8")).toBe(bytes);
+    expect(readJson("settings.json").version).toBe(2);
+    expect(readJson("state.json").layout).toEqual(deepest);
+    expect(first.user.values()).toEqual({ [UI_SCALE_ID]: 1.25, allowed: fits });
+    expect(first.machine.values()).toEqual({});
+    await first.user.set(UI_SCALE_ID, 1.5);
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+    const second = await loadSettled(dir);
+    expect(second.notices).toEqual([]);
+    expect(second.user.values()).toEqual({ [UI_SCALE_ID]: 1.5, allowed: fits });
+  });
+
+  it("reports a backup only after the migration succeeds", async () => {
+    const bytes = JSON.stringify({ version: 1, future: nested(MAX_JSON_DEPTH - 1), uiScale: 1.25 });
+    writeFileSync(join(dir, "settings.json"), bytes);
+    const failed = await loadSettled(dir, {
+      rename: async () => {
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    });
+    expect(failed.notices.map((n) => n.key)).toEqual(["settings.notice.notUpdated"]);
+    expect(failed.user.values()[UI_SCALE_ID]).toBe(1.25);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(bytes);
+    expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
+    const retry = await loadSettled(dir);
+    expect(retry.notices.map(noticeText)).toEqual([
+      "1 setting left in settings.v1.json during upgrade",
+    ]);
+    expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(bytes);
+  });
+
+  it("preserves earlier settings and keeps an unreadable access choice blocked before and after migration", async () => {
+    const deepest = nested(MAX_JSON_DEPTH - 1);
+    const previous = { [UI_SCALE_ID]: 1.25, "kinetic.agents.editing": "allowed" };
+    writeFileSync(join(dir, "settings.json.bad"), JSON.stringify({ version: 2, values: previous }));
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 1, uiScale: deepest, "kinetic.agents.editing": deepest }),
+    );
+    expect(agentAccess("editing", await storedUserSettings(dir)).access).toBe("blocked");
+    const first = await loadSettled(dir);
+    expect(first.user.values()[UI_SCALE_ID]).toBe(1.25);
+    expect(first.notices).toContainEqual(CHOOSE);
+    expect(agentAccess("editing", await storedUserSettings(dir)).access).toBe("blocked");
+    expect(agentAccess("exporting", await storedUserSettings(dir)).access).toBe("allowed");
   });
 });
 
