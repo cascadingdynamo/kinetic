@@ -2,11 +2,11 @@
  * `export`: makes the project's video. Which file it may write is decided in export-file.ts, behind
  * `context.can.exporting`; a file outside the project needs the user's second yes (`also`).
  */
-import { NO_SOUND_YET } from "@kinetic/engine";
+import { NO_SOUND_YET, say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
-import { MAX_ANSWER } from "../budgets.js";
-import { cut } from "../items.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { cutSentence, quote } from "../quote.js";
 import { defineTool } from "../tool.js";
 
 const input = z.strictObject({
@@ -42,7 +42,7 @@ const output = z.strictObject({
 function short(all: z.output<typeof output>): z.output<typeof output> {
   const out = { ...all };
   for (const key of ["problems", "clip_errors"] as const)
-    for (let n = all[key].length; n > 0 && JSON.stringify(out).length > MAX_ANSWER.concise; ) {
+    for (let n = all[key].length; n > 0 && sizeOf(out) > MAX_ANSWER.concise; ) {
       n = Math.floor(n * 0.9);
       Object.assign(out, { [key]: all[key].slice(0, n) });
       out.left_out = { ...out.left_out, [key]: all[key].length - n };
@@ -93,13 +93,13 @@ export const exportTool = defineTool({
       seconds: Math.round(r.seconds * 100) / 100,
       warnings: r.warnings,
       problems: r.problems.map((p) => {
-        const muted = p.muted ? `, muted by the user: ${cut(p.muted.reason, 100)}` : "";
-        return `${p.severity}${muted}: ${cut(p.message, 300)}`;
+        const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";
+        return say`${p.severity}${muted}: ${cutSentence(p.message, 300)}`;
       }),
       clip_errors: r.clipErrors.map((e) => ({
         clip: e.clipId,
         at_frame: e.frame,
-        message: cut(e.message, 300),
+        message: cutSentence(e.message, 300),
       })),
     });
   },

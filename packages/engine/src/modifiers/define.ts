@@ -1,4 +1,5 @@
 import { type PropDef, propProblem } from "../props.js";
+import { quoted } from "../quote.js";
 
 /** What a modifier may know besides its props: the frame size in pixels. */
 export interface ModifierEnv {
@@ -47,23 +48,25 @@ export function defineModifier<P>(def: {
   margin?: MarginFn<P>;
 }): ModifierDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.type)) {
-    throw new Error(`Modifier type "${def.type}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
+    throw new Error(`Modifier type ${quoted(def.type)} must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
   }
   if (typeof def.summary !== "string" || def.summary.trim() === "") {
-    throw new Error(`Modifier "${def.type}": summary is empty: say in a sentence what it does`);
+    throw new Error(
+      `Modifier ${quoted(def.type)}: summary is empty: say in a sentence what it does`,
+    );
   }
   if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
-    throw new Error(`Modifier "${def.type}": props must be an object of p.*() definitions`);
+    throw new Error(`Modifier ${quoted(def.type)}: props must be an object of p.*() definitions`);
   }
   for (const [key, pd] of Object.entries(def.props)) {
     const why = propProblem(key, pd);
-    if (why) throw new Error(`Modifier "${def.type}": ${why}`);
+    if (why) throw new Error(`Modifier ${quoted(def.type)}: ${why}`);
   }
   if (typeof def.apply !== "function") {
-    throw new Error(`Modifier "${def.type}": apply must be a function`);
+    throw new Error(`Modifier ${quoted(def.type)}: apply must be a function`);
   }
   if (def.margin !== undefined && typeof def.margin !== "function") {
-    throw new Error(`Modifier "${def.type}": margin must be a function`);
+    throw new Error(`Modifier ${quoted(def.type)}: margin must be a function`);
   }
   const out: ModifierDef<P> = {
     type: def.type,

@@ -2,7 +2,14 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { Bounds, ClipError, Transform } from "@kinetic/engine";
+import {
+  type Bounds,
+  type ClipError,
+  type ClipSaid,
+  type Sentence,
+  say,
+  type Transform,
+} from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "./describe-components.js";
 
@@ -71,6 +78,37 @@ export type DiagMessage =
       };
     };
 
+/*
+ * Component code runs in the worker and can change anything there, String.prototype included, so
+ * nothing the worker sends is Kinetic's words: it sends facts (codes, names, what code threw) as
+ * plain data, and the page that gets them makes the sentences (`shared/worker-words.ts`).
+ */
+
+/** A clip error as the worker sends it. `disabled`: a clip the watchdog stopped earlier, drawn as a
+    placeholder. */
+export type WorkerClipError = Omit<ClipError, "message" | "said" | "kind"> & {
+  kind: string;
+  said: ClipSaid | { form: "disabled" };
+};
+
+/** A problem the worker finds as it loads the components and assets; project.json is checked
+    against the components where the answer is read. `file`: the component file it is about. */
+export type WorkerProblem = { file?: string } & (
+  | { form: "load-failed"; thrown: string }
+  | { form: "definition-failed"; thrown: string }
+  /** defineComponent's own check refused it, in the words it gave there. */
+  | { form: "definition-refused"; reason: string }
+  | { form: "not-a-definition" }
+  | { form: "bad-bounds"; name: string }
+  | { form: "bad-prop"; name: string; reason: string }
+  | { form: "replaces-export"; name: string; previous: string }
+  | { form: "replaces-builtin"; name: string }
+  | { form: "validation-failed"; thrown: string }
+  /** `index`: the asset's place in project.json's `assets`. */
+  | { form: "asset-failed"; id: string; as: "a font" | "an image"; thrown: string; index: number }
+  | { form: "describe-failed"; thrown: string }
+);
+
 // ---- host page (or the UI window's preview) -> worker ----
 /** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
 export type ToWorker =
@@ -86,25 +124,25 @@ export type ToWorker =
 export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
       component table for operations). */
-  | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
+  | { type: "loaded"; problems: WorkerProblem[]; components: Record<string, ComponentInfo> }
   /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
-  | { type: "frame"; png: Uint8Array; clipErrors: ClipError[]; bounds: ClipBoundsMap }
+  | { type: "frame"; png: Uint8Array; clipErrors: WorkerClipError[]; bounds: ClipBoundsMap }
   /** Answer to `bitmap`: the worker canvas's own pixels (transferToImageBitmap, transferred). */
   | {
       type: "bitmap";
       frame: number;
       bitmap: ImageBitmap;
-      clipErrors: ClipError[];
+      clipErrors: WorkerClipError[];
       clips: ClipGeometry[];
     }
   | { type: "progress"; done: number; total: number }
   /** One frame of a `check` is done. */
-  | { type: "checked"; frame: number; clipErrors: ClipError[]; cost?: DrawCost }
-  | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
+  | { type: "checked"; frame: number; clipErrors: WorkerClipError[]; cost?: DrawCost }
+  | { type: "done"; mp4: Uint8Array; clipErrors: WorkerClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
   | { type: "fatal"; message: string; blocked?: boolean }
   | { type: "diag"; msg: DiagMessage };
@@ -206,11 +244,11 @@ export type TaggedDiag = DiagMessage & { jobId?: number };
 export const HEARTBEAT_INTERVAL_MS = 1000;
 
 /** Message text for a clip stopped by the watchdog. */
-export function watchdogMessage(ms: number): string {
-  return `draw() took longer than ${ms} ms and was stopped`;
+export function watchdogMessage(ms: number): Sentence {
+  return say`draw() took longer than ${ms} ms and was stopped`;
 }
 
 /** Message text for a clip that stays disabled after an earlier watchdog stop, `until` then. */
-export function disabledMessage(ms: number, until = "its code changes"): string {
-  return `draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
+export function disabledMessage(ms: number, until: Sentence = say`its code changes`): Sentence {
+  return say`draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
 }

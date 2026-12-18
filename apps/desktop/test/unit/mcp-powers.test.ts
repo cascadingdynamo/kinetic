@@ -1,4 +1,5 @@
 /** What an allowed tool acts with: each power asks again and looks at the folder again itself. */
+
 import {
   cpSync,
   existsSync,
@@ -15,6 +16,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { say } from "@kinetic/engine";
 import { createOperationContext, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
@@ -42,7 +44,7 @@ const host = { exportMp4: vi.fn<PowerHost["exportMp4"]>() };
 beforeEach(() => {
   host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
-const NO: Refusal = { code: "agentAccess.blocked", message: "No." };
+const NO: Refusal = { code: "agentAccess.blocked", message: say`No.` };
 const NO_SETTINGS = { userDataDir: "/none", settings: [] };
 const powers = (o: Partial<Asked> = {}) =>
   powersOf(

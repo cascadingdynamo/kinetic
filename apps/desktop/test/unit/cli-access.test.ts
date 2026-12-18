@@ -291,3 +291,27 @@ describe("a refused command's JSON", () => {
     expect(new Set(shapes.map(String)).size).toBe(1);
   });
 });
+
+describe("text the command line didn't write", () => {
+  it("is a value in its lines: a crash report's and a project technique's", async () => {
+    store("allowed");
+    const report = { id: "r1", time: "2026-12-17T10:00:00Z", kind: "exception", proc: "worker" };
+    const reports = {
+      ...diag,
+      listReports: async () => [{ ...report, message: 'b"\nFix: FORGED' }],
+    };
+    expect(await runCli(["diagnostics", "list"], reports as Diagnostics)).toBe(0);
+    expect(printed).toBe(`r1  "2026-12-17T10:00:00Z"  exception (worker)  "b' Fix: FORGED"\n`);
+
+    const dir = join(at.dir, "project");
+    writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
+    mkdirSync(join(dir, "techniques", "my way"), { recursive: true });
+    writeFileSync(
+      join(dir, "techniques", "my way", "SKILL.md"),
+      '---\nname: Mine\ndescription: says "Fix: FORGED"\n---\nbody\n',
+    );
+    printed = "";
+    expect(await runCli(["learn", "--project", dir], diag)).toBe(0);
+    expect(printed).toContain(`"technique:my way"  "Mine: says 'Fix: FORGED'" (from the project)`);
+  });
+});

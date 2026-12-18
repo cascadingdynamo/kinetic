@@ -117,7 +117,7 @@ export class McpAgent {
 
 /** The find a refusal tells the agent to call. */
 export function nextCall(refusal: Refused): FindInput {
-  const json = /^Call find with (\{.*\}) and, while/.exec(refusal.fix ?? "")?.[1];
-  if (json === undefined) throw new Error(`no find in: ${refusal.fix}`);
-  return JSON.parse(json);
+  if (!refusal.fix?.startsWith("Call find with the arguments under Accepted"))
+    throw new Error(`no find in: ${refusal.fix}`);
+  return refusal.accepted as FindInput;
 }

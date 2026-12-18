@@ -3,7 +3,8 @@
  * registry.ts adds those that compare it with the others. Each problem says what to change, for an
  * author who has read nothing else.
  */
-import { measuresTimeInSeconds, namesUnit, UNIT_WORDS } from "@kinetic/engine";
+import { measuresTimeInSeconds, namesUnit, quoted, UNIT_WORDS } from "@kinetic/engine";
+
 import { z } from "zod";
 import { AGENT_ACCESS_CATEGORIES } from "../../shared/agent-access.js";
 import { MAX_DESCRIPTION, MAX_EXAMPLE } from "./budgets.js";
@@ -131,25 +132,25 @@ function inputProblems(
     root,
     (object, at) => {
       if (TYPED.every((key) => object[key] === undefined))
-        out.push(`input "${at}" may be anything: give it a type, such as z.string()`);
+        out.push(`input ${quoted(at)} may be anything: give it a type, such as z.string()`);
       if (!hasType(object, "object")) return;
       if (object.additionalProperties !== false)
-        out.push(looseProblem(at ? `input "${at}"` : "input"));
+        out.push(looseProblem(at ? `input ${quoted(at)}` : "input"));
       for (const [key, child] of Object.entries(object.properties ?? {})) {
         const path = join(at, key);
         if (unchecked(path)) continue;
         const description = resolved(root, child).description ?? "";
         if (TOO_BARE.includes(key))
           out.push(
-            `input "${path}" says too little: name what it is of, such as "clip_id" or "from_frame"`,
+            `input ${quoted(path)} says too little: name what it is of, such as "clip_id" or "from_frame"`,
           );
         if (blank(description))
           out.push(
-            `input "${path}" has no description: add .describe("…"), one sentence on what to give`,
+            `input ${quoted(path)} has no description: add .describe("…"), one sentence on what to give`,
           );
         const unit =
           !anyType(path) && holdsNumber(root, child) ? unitProblem(key, description) : null;
-        if (unit) out.push(`input "${path}" ${unit}`);
+        if (unit) out.push(`input ${quoted(path)} ${unit}`);
       }
     },
     (path) => unchecked(path) || anyType(path),
@@ -176,7 +177,7 @@ function outputProblems(taken: Node, told: Node): string[] {
       object.additionalProperties !== false &&
       object.propertyNames === undefined
     )
-      out.push(looseProblem(at ? `output "${at}"` : "output"));
+      out.push(looseProblem(at ? `output ${quoted(at)}` : "output"));
   });
   eachNode(told, (object, at) => {
     const required = object.required ?? [];
@@ -186,7 +187,7 @@ function outputProblems(taken: Node, told: Node): string[] {
       const there = object.properties?.[name] !== undefined;
       if (!there || (required.includes(key) && !required.includes(name)))
         out.push(
-          `output "${join(at, key)}" has no name beside it: add "${name}" to the same object, always given, so the agent can say which one it means`,
+          `output ${quoted(join(at, key))} has no name beside it: add ${quoted(name)} to the same object, always given, so the agent can say which one it means`,
         );
     }
   });
@@ -195,7 +196,9 @@ function outputProblems(taken: Node, told: Node): string[] {
 
 function nameProblems({ owner, name }: Tool): string[] {
   if (blank(owner) || !OWNER.test(owner))
-    return [`owner must be the extension's id, in lower case such as "acme" (got "${owner}")`];
+    return [
+      `owner must be the extension's id, in lower case such as "acme" (got ${quoted(owner)})`,
+    ];
   const prefix = owner === KINETIC ? "" : `${owner}.`;
   if (!blank(name) && name.startsWith(prefix) && BARE_NAME.test(name.slice(prefix.length)))
     return [];
@@ -216,7 +219,7 @@ function accessProblems({ name, access, also, hints }: Tool): string[] {
     ];
   if (typeof access !== "function" && !known.includes(access))
     return [
-      `access "${access}" is not one of ${known.join(", ")}: use the one that covers what it does`,
+      `access ${quoted(access)} is not one of ${known.join(", ")}: use the one that covers what it does`,
     ];
   if (
     also !== undefined &&
@@ -257,7 +260,7 @@ export function lintTool(tool: Tool): string[] {
   else
     for (const name of tool.evals)
       if (!EVAL_NAME.test(name))
-        out.push(`eval task "${name}" is not a file name in evals/mcp/tasks/, without ".ts"`);
+        out.push(`eval task ${quoted(name)} is not a file name in evals/mcp/tasks/, without ".ts"`);
   if (typeof tool.run !== "function") out.push("run is missing: give the function that does it");
   // the payloads of edit's calls: every operation's `about` is checked when it registers
   const unchecked = (path: string) => tool.name === "edit" && path === "calls[].payload";
@@ -275,5 +278,5 @@ export function lintTool(tool: Tool): string[] {
   const told = published(tool.output, "output");
   if (typeof taken === "string") out.push(`output ${taken}`);
   else out.push(...(typeof told === "string" ? [`output ${told}`] : outputProblems(taken, told)));
-  return out.map((problem) => `Tool "${tool.name}": ${problem}`);
+  return out.map((problem) => `Tool ${quoted(tool.name)}: ${problem}`);
 }

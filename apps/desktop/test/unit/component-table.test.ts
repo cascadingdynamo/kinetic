@@ -2,7 +2,7 @@
  * The component table main runs operations with (spec §4.1): rebuilt from the plain-data prop
  * descriptions the render worker sends, published only after a compile without component errors.
  */
-import { BUILTIN_COMPONENTS, defineComponent, p, propValueSchema } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, defineComponent, p, propValueSchema, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import {
@@ -120,7 +120,7 @@ describe("tableAfterLoad", () => {
   const problem = (code: Problem["code"], severity: Problem["severity"] = "error"): Problem => ({
     severity,
     code,
-    message: "x",
+    message: say`x`,
     path: [],
   });
 

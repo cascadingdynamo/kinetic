@@ -506,11 +506,13 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
         passes: () => {
           if (letGo.has(key)) return true;
           // the quit's own close, unless a question holds it (the quit is then cancelled)
-          if (deps.quitting()) return !closeHeld(win as never);
+          if (deps.quitting()) return !closeHeld(win as unknown as Parameters<typeof closeHeld>[0]);
           // the page never heard the last request: it can't close this window, so the X does
           const asked = unheard.get(key);
           return (
-            asked !== undefined && now() - asked >= CLOSE_ANSWER_MS && !closeHeld(win as never)
+            asked !== undefined &&
+            now() - asked >= CLOSE_ANSWER_MS &&
+            !closeHeld(win as unknown as Parameters<typeof closeHeld>[0])
           );
         },
         requested: () => {

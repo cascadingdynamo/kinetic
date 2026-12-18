@@ -5,7 +5,7 @@
  * an overlap names the nearest free start, and a payload of the wrong shape names every issue
  * once, without repeating the field's name.
  */
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -28,8 +28,8 @@ const run = (call: OperationCall, doc: ProjectDoc = exampleProject()) => {
 
 describe("asRefusal", () => {
   it("wraps a plain reason as <type>.refused and keeps a Refusal as it is", () => {
-    expect(asRefusal("moveClip", "No.")).toEqual({ code: "moveClip.refused", message: "No." });
-    const r = { code: "clip.notFound", message: "x", field: "clip" };
+    expect(asRefusal("moveClip", say`No.`)).toEqual({ code: "moveClip.refused", message: "No." });
+    const r = { code: "clip.notFound", message: say`x`, field: "clip" };
     expect(asRefusal("moveClip", r)).toBe(r);
   });
 });
@@ -62,7 +62,7 @@ describe("a missing clip or track names the candidates", () => {
     const r = run({ type: "removeClip", payload: { clip: "titel" } });
     expect(r.refusal).toMatchObject({ code: "clip.notFound", field: "clip" });
     expect(r.problem).toBe(
-      'There is no clip "titel". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.',
+      'There is no clip "titel". Clips on track "Background": "bg"; on track "Main": "title", "box"; on track "Locked": "mark"; on track "Music": "song".',
     );
     expect(r.refusal.accepted).toEqual(["bg", "title", "box", "mark", "song"]);
   });
@@ -73,7 +73,7 @@ describe("a missing clip or track names the candidates", () => {
     for (let i = 0; i < 30; i++)
       main.clips.push({ id: `extra${i}`, component: "Rect", from: 500 + i * 10, duration: 5 });
     const r = run({ type: "removeClip", payload: { clip: "titel" } }, doc);
-    expect(r.problem).toMatch(/^There is no clip "titel"\. Clips on .*track Main: title/);
+    expect(r.problem).toMatch(/^There is no clip "titel"\. Clips on .*track "Main": "title"/);
     expect((r.refusal.accepted as string[]).length).toBeLessThanOrEqual(8);
     expect(r.problem.length).toBeLessThanOrEqual(200);
   });
@@ -82,7 +82,7 @@ describe("a missing clip or track names the candidates", () => {
     const r = run({ type: "removeTrack", payload: { track: "mian" } });
     expect(r.refusal).toMatchObject({ code: "track.notFound", field: "track" });
     expect(r.problem).toBe(
-      'There is no track "mian". Tracks: background (Background), main (Main), locked (Locked), audio (Music).',
+      'There is no track "mian". Tracks: "background" ("Background"), "main" ("Main"), "locked" ("Locked"), "audio" ("Music").',
     );
   });
 });

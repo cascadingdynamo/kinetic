@@ -6,6 +6,8 @@
  * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
  * `"settings"` or `"project"` (the document itself).
  */
+
+import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   findClip,
@@ -56,8 +58,10 @@ export function findModifier(
     const ids = list.flatMap((m) => (isObj(m) && typeof m.id === "string" ? [m.id] : []));
     return {
       code: "modifier.notFound",
-      message: `Clip "${clipId}" has no modifier "${id}". ${
-        ids.length === 0 ? "It has no modifiers." : `Its modifiers: ${ids.join(", ")}.`
+      message: say`Clip ${quoted(clipId)} has no modifier ${quoted(id)}. ${
+        ids.length === 0
+          ? "It has no modifiers."
+          : say`Its modifiers: ${joined(ids.map(quoted), ", ")}.`
       }`,
       field: "modifier",
       accepted: ids,
@@ -70,10 +74,10 @@ export function findModifier(
 export function targetOf(
   doc: ProjectDoc,
   t: Target,
-): { obj: Obj; write(next: Obj): ProjectDoc } | string | Refusal {
+): { obj: Obj; write(next: Obj): ProjectDoc } | Sentence | Refusal {
   if (t === "project") return { obj: doc, write: (next) => next };
   if (t === "settings") {
-    if (!isObj(doc.settings)) return "settings in project.json is not an object";
+    if (!isObj(doc.settings)) return say`settings in project.json is not an object`;
     return { obj: doc.settings, write: (next) => ({ ...doc, settings: next }) };
   }
   if ("track" in t) {

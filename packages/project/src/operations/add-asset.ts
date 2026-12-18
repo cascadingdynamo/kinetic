@@ -1,3 +1,4 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
@@ -52,18 +53,20 @@ export const addAsset: Operation<AddAssetPayload> = {
   }) as z.ZodType<AddAssetPayload>,
 
   validate(doc, p) {
-    if (!Array.isArray(doc.assets)) return "assets in project.json is not a list";
+    if (!Array.isArray(doc.assets)) return say`assets in project.json is not a list`;
     const a = p.asset;
     if (a.type !== "image" && a.type !== "font" && a.type !== "audio")
-      return "An asset's type must be image, font or audio";
-    if (typeof a.path !== "string" || a.path === "") return "An asset needs a path (text)";
+      return say`An asset's type must be image, font or audio`;
+    if (typeof a.path !== "string" || a.path === "") return say`An asset needs a path (text)`;
     if (a.id !== undefined) {
-      if (typeof a.id !== "string" || a.id === "") return "An asset id must be a non-empty string";
-      if (takenIds(doc).has(a.id)) return `The id "${a.id}" is already used in this project`;
+      if (typeof a.id !== "string" || a.id === "")
+        return say`An asset id must be a non-empty string`;
+      if (takenIds(doc).has(a.id))
+        return say`The id ${quoted(a.id)} is already used in this project`;
     }
     const n = doc.assets.length;
     if (p.index !== undefined && p.index > n)
-      return `index ${p.index} is past the end of the assets (${n} assets)`;
+      return say`index ${p.index} is past the end of the assets (${n} assets)`;
     return null;
   },
 
