@@ -11,6 +11,7 @@ import { RenderHost } from "../../src/main/render-host.js";
 import { startApp } from "../../src/main/start.js";
 import type { DrawCost, HostReply } from "../../src/worker/protocol.js";
 import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
+import { appPids, reportDriverStart } from "../helpers/driver-start.js";
 
 type Cmd =
   | { id: number; cmd: "test-video"; page: string }
@@ -33,6 +34,7 @@ type Cmd =
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
+reportDriverStart(send);
 
 function errInfo(e: unknown) {
   return e instanceof Error
@@ -259,7 +261,7 @@ app.whenReady().then(async () => {
         await diagnostics.flush();
         setTimeout(() => app.exit(0), 50);
         // every process of the app: the harness waits for them all (`tearDown`)
-        return { ok: true, pids: app.getAppMetrics().map((m) => m.pid) };
+        return { ok: true, pids: appPids() };
     }
   };
 
@@ -267,10 +269,9 @@ app.whenReady().then(async () => {
     // each reply carries the app's processes now: the harness waits for them all when it ends
     // the app, however it ends (`tearDown`)
     handle(m).then(
-      (result) => send({ id: m.id, result, pids: app.getAppMetrics().map((m) => m.pid) }),
-      (e: unknown) =>
-        send({ id: m.id, error: errInfo(e), pids: app.getAppMetrics().map((m) => m.pid) }),
+      (result) => send({ id: m.id, result, pids: appPids() }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e), pids: appPids() }),
     );
   });
-  send({ ready: true, pids: app.getAppMetrics().map((m) => m.pid) });
+  send({ ready: true, pids: appPids() });
 });
