@@ -3,7 +3,7 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClipError, joined, named, type Sentence, say } from "@kinetic/engine";
+import { type ClipError, joined, named, quoted, type Sentence, say } from "@kinetic/engine";
 import { componentHints, isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
@@ -415,6 +415,21 @@ describe("asked again in the same session", () => {
 });
 
 describe("with a range", () => {
+  it("closes quotes in both a project problem and a drawing failure", async () => {
+    const message = say`Bad ${quoted("x".repeat(600))}.`;
+    host.inspect.mockResolvedValueOnce({
+      problems: [{ severity: "warning", code: "invalid-prop", message, path: [] }],
+      components: {},
+    });
+    host.draw.mockResolvedValueOnce([failure(0, message)]);
+    const { problems } = await told({ from_frame: 0, to_frame: 0 });
+    expect(problems).toHaveLength(2);
+    for (const p of problems) {
+      expect(p.message).toMatch(/^Bad "x+"…$/);
+      expect(JSON.stringify(p.message).length - 2).toBeLessThanOrEqual(500);
+    }
+  });
+
   it("draws it, and names the clip and the first frame that failed", async () => {
     change((json) => {
       // clips have had names since version 2

@@ -3,7 +3,7 @@
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Sentence, say } from "@kinetic/engine";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
@@ -102,6 +102,24 @@ it("warns of the sound it leaves out, and only then", async () => {
   expect((await call({ out_file: "b.mp4" })).data).toMatchObject({ warnings: [] });
 });
 
+it("closes long quoted values in problems and clip errors within the JSON budget", async () => {
+  const message = say`Failed to draw ${quoted("🎬\\".repeat(200))}.`;
+  exportMp4.mockResolvedValue({
+    problems: [{ severity: "warning", code: "invalid-prop", message, path: [] }],
+    clipErrors: [{ clipId: "c1", component: "Text", frame: 0, kind: "draw-threw", message }],
+  });
+  const { data } = await call({ out_file: "a.mp4" });
+  const { problems, clip_errors } = data as {
+    problems: string[];
+    clip_errors: { message: string }[];
+  };
+  const shown = clip_errors[0]?.message ?? "";
+  expect(shown).toMatch(/^Failed to draw "🎬[^"]*"…$/u);
+  expect(shown.isWellFormed()).toBe(true);
+  expect(JSON.stringify(shown).length - 2).toBeLessThanOrEqual(300);
+  expect(problems).toEqual([`warning: ${shown}`]);
+});
+
 it("names the clips that weren't drawn, within the budget", async () => {
   const errors = (n: number) =>
     Array.from({ length: n }, (_, i) => ({
@@ -115,17 +133,17 @@ it("names the clips that weren't drawn, within the budget", async () => {
     problems: [
       {
         severity: "warning",
-        code: "x" as never,
+        code: "odd-size",
         message: say`Dim.`,
         path: [],
-        muted: { reason: "ok" },
+        muted: { reason: 'ok"\nnext line' },
       },
     ],
     clipErrors: errors(2),
   });
   const few = (await call({ out_file: "a.mp4" })).data;
   expect(few).toMatchObject({
-    problems: ["warning, muted by the user: ok: Dim."],
+    problems: [`warning, muted by the user: "ok' next line": Dim.`],
     clip_errors: [{ clip: "c0", at_frame: 0 }, { clip: "c1" }],
   });
   expect(few).not.toHaveProperty("left_out");

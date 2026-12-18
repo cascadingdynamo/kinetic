@@ -24,6 +24,7 @@ import type { DrawCost } from "../../../worker/protocol.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER } from "../budgets.js";
 import { cut } from "../items.js";
+import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
@@ -320,7 +321,7 @@ export function failuresOf(
       failed.set(key, {
         severity: "error",
         code: e.kind,
-        message: cut(e.message, 500),
+        message: cutSentence(e.message, 500),
         clip: clip(e.clipId),
         at_frame: e.frame,
         failed_frames: 1,
@@ -335,7 +336,7 @@ export function failuresOf(
 const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   severity: p.severity,
   code: p.code,
-  message: cut(p.message, 500),
+  message: cutSentence(p.message, 500),
   ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
   ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
   ...place(p),
