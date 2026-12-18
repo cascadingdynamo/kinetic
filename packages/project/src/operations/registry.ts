@@ -1,3 +1,4 @@
+import { quoted } from "@kinetic/engine";
 import { aboutProblems } from "./about.js";
 import { addAsset } from "./add-asset.js";
 import { addClip } from "./add-clip.js";
@@ -84,10 +85,11 @@ const operations = new Map<string, Operation<unknown>>(
  * (`aboutProblems`: agents learn it from its `about`, issue #210).
  */
 export function registerOperation<P>(op: Operation<P>): void {
-  if (operations.has(op.type)) throw new Error(`An operation "${op.type}" is already registered`);
+  if (operations.has(op.type))
+    throw new Error(`An operation ${quoted(op.type)} is already registered`);
   if (op.putsBackAssets && op.internal !== true)
     throw new Error(
-      `Operation "${op.type}" sets putsBackAssets: only an internal operation (an undo) may put back asset paths the shared rule refuses`,
+      `Operation ${quoted(op.type)} sets putsBackAssets: only an internal operation (an undo) may put back asset paths the shared rule refuses`,
     );
   const gaps = aboutProblems(op as Operation<unknown>);
   if (gaps.length > 0) throw new Error(gaps.join("; "));

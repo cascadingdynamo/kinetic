@@ -28,8 +28,11 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   type ClipError,
+  fileNamed,
   jsonBytes,
+  named,
   projectLength,
+  say,
 } from "@kinetic/engine";
 import { markMuted, type Problem, validateProject } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
@@ -47,7 +50,7 @@ import type {
   StripPicture,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
-import { type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
+import { CannotWriteError, type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -82,10 +85,11 @@ if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostSche
  * none): there is nothing to write, so it is refused before anything starts.
  */
 export class NothingToExportError extends Error {
+  readonly said =
+    say`nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.`;
   constructor() {
-    super(
-      "nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.",
-    );
+    super();
+    this.message = this.said;
     this.name = "NothingToExportError";
   }
 }
@@ -701,13 +705,13 @@ export class RenderHost {
       await access(folder, constants.W_OK);
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-      throw new Error(
-        `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
+      throw new CannotWriteError(
+        say`cannot write ${fileNamed(out)}: the folder ${fileNamed(folder)} is missing or not writable (${named(why)})`,
       );
     }
     const spareProject = async () => {
       const why = await whyNotWrite(out, p);
-      if (why) throw new Error(why);
+      if (why) throw new CannotWriteError(why);
       return "replace" as const;
     };
     await spareProject();
@@ -721,7 +725,9 @@ export class RenderHost {
     } catch (e) {
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-      throw new Error(`cannot write ${out}: ${partial} can't be replaced (${why})`);
+      throw new CannotWriteError(
+        say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} can't be replaced (${named(why)})`,
+      );
     }
     const { handle } = claimed;
     try {

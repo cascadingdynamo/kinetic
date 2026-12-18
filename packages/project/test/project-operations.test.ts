@@ -4,7 +4,7 @@
  * every operation shares: a locked track refuses every change to its clips with the lock as the
  * reason, and only public operations are offered to agents and extensions.
  */
-import { BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addAsset,
@@ -602,11 +602,11 @@ describe("a locked track", () => {
     );
     if (!("refusal" in batch)) throw new Error("not refused");
     expect(lockedTrackOfRefusal(batch.refusal)).toBe("t2");
-    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: "x" })).toBeUndefined();
+    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: say`x` })).toBeUndefined();
     // a hand-made refusal without the track names none
-    expect(lockedTrackOfRefusal({ code: "track.locked", message: "x" })).toBeUndefined();
+    expect(lockedTrackOfRefusal({ code: "track.locked", message: say`x` })).toBeUndefined();
     expect(
-      lockedTrackOfRefusal({ code: "clip.notFound", message: "x", track: "t2" }),
+      lockedTrackOfRefusal({ code: "clip.notFound", message: say`x`, track: "t2" }),
     ).toBeUndefined();
   });
 

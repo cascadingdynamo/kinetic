@@ -129,7 +129,7 @@ export function parseSafeZoneBytes(bytes: Uint8Array): { json: unknown } | { err
   if (text.trim() === "") return { error: EMPTY };
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(text) as unknown;
   } catch (e) {
     return { error: jsonReason(text, e) };
   }

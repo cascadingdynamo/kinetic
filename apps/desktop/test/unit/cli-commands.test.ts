@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import {
@@ -109,11 +110,16 @@ describe("parseArgs", () => {
 describe("formatProblems", () => {
   it("groups by file with file:line:col, severity, code and JSON path", () => {
     const problems: Problem[] = [
-      { severity: "warning", code: "unknown-prop", message: "Unknown prop", path: ["tracks", 0] },
+      {
+        severity: "warning",
+        code: "unknown-prop",
+        message: say`Unknown prop`,
+        path: ["tracks", 0],
+      },
       {
         severity: "error",
         code: "component-build",
-        message: "Unexpected ;",
+        message: say`Unexpected ;`,
         path: [],
         file: "components/Bad.ts",
         line: 1,
@@ -122,7 +128,7 @@ describe("formatProblems", () => {
       {
         severity: "error",
         code: "json-syntax",
-        message: "Unexpected token",
+        message: say`Unexpected token`,
         path: [],
         file: "project.json",
         line: 3,
@@ -145,7 +151,7 @@ describe("formatProblems", () => {
       {
         severity: "warning",
         code: "unknown-prop",
-        message: 'Unknown transform key "wobble"',
+        message: say`Unknown transform key "wobble"`,
         path: ["tracks", 0, "clips", 0, "transform", "wobble"],
         clipId: "c1",
         muted: { reason: "kept for the next version" },
@@ -154,7 +160,7 @@ describe("formatProblems", () => {
     expect(formatProblems(problems)).toBe(
       [
         "project.json",
-        '  warning  project.json  tracks[0].clips[0].transform.wobble  Unknown transform key "wobble" (unknown-prop, muted for clip c1: kept for the next version)',
+        '  warning  project.json  tracks[0].clips[0].transform.wobble  Unknown transform key "wobble" (unknown-prop, muted for clip c1: "kept for the next version")',
       ].join("\n"),
     );
   });
@@ -164,7 +170,7 @@ describe("formatProblems", () => {
       {
         severity: "suggestion",
         code: "literal-in-draw",
-        message: 'Title\'s draw uses the fixed color "#e11"',
+        message: say`Title's draw uses the fixed color "#e11"`,
         path: [],
         file: "components/Title.ts",
         line: 4,
@@ -173,7 +179,7 @@ describe("formatProblems", () => {
       },
     ];
     expect(formatProblems(problems)).toContain(
-      "(literal-in-draw, muted for file components/Title.ts: the brand red)",
+      '(literal-in-draw, muted for file components/Title.ts: "the brand red")',
     );
   });
 
@@ -183,7 +189,7 @@ describe("formatProblems", () => {
         {
           severity: "suggestion",
           code: "literal-in-draw",
-          message: "Card has some",
+          message: say`Card has some`,
           path: [],
           file: "components/Card.ts",
           places: Array.from({ length: count }, (_, i) => ({ what: `number ${i}` })),
@@ -198,7 +204,7 @@ describe("formatProblems", () => {
       {
         severity: "suggestion",
         code: "literal-in-draw",
-        message: "Card's draw uses the fixed number 40.",
+        message: say`Card's draw uses the fixed number 40.`,
         path: [],
         file: "components/Card.ts",
         line: 7,
@@ -207,7 +213,7 @@ describe("formatProblems", () => {
       {
         severity: "error",
         code: "component-build",
-        message: "Unexpected ;",
+        message: say`Unexpected ;`,
         path: [],
         file: "components/Card.ts",
         line: 1,

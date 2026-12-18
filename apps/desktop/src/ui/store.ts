@@ -8,7 +8,7 @@ import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
-import { t } from "../shared/strings/index.js";
+import { ownText } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import { type ChecksFilter, DEFAULT_CHECKS } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
@@ -127,7 +127,7 @@ export interface StoreState {
 const gone = (): Problem => ({
   severity: "error",
   code: "project-folder-gone",
-  message: t("project.problem.gone"),
+  message: ownText("project.problem.gone"),
   path: [],
 });
 
@@ -302,9 +302,9 @@ export const useStore = create<StoreState>()((set, get) => ({
         severity: "error",
         code: "schema",
         // E17: what failed, then what to do, as one line of Live Checks
-        message: t("app.error.toast", {
-          what: t("project.problem.settings.what"),
-          fix: t("project.problem.settings.fix"),
+        message: ownText("app.error.toast", {
+          what: ownText("project.problem.settings.what"),
+          fix: ownText("project.problem.settings.fix"),
         }),
         path: ["settings"],
       });

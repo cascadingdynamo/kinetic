@@ -362,11 +362,11 @@ function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly strin
       el.querySelector<HTMLElement>("[data-checks-filter]");
     to?.focus();
   }, [left, keys, root]);
-  /** Runs `change` for the row `key`; once it applied, the keyboard moves on if the row left. */
-  return (key: string, change: Promise<boolean>) => {
+  /** Use the row's current place, or its place when Mute opened if it already left. */
+  return (key: string, change: Promise<boolean>, openedAt = 0) => {
     const at = keys.indexOf(key);
     void change.then((ok) => {
-      if (ok) setLeft({ key, at });
+      if (ok) setLeft({ key, at: at < 0 ? openedAt : at });
     });
   };
 }
@@ -376,7 +376,7 @@ export function ChecksPanel() {
   useSyncExternalStore(subscribeGrace, graceVersion);
   const filter = useStore((s) => s.checksFilter);
   const selected = useStore((s) => s.selection.clips);
-  const [muting, setMuting] = useState<CheckEntry | null>(null);
+  const [muting, setMuting] = useState<{ entry: CheckEntry; key: string; at: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const counts = checkCounts();
   const { errors, warnings } = counts;
@@ -392,6 +392,12 @@ export function ChecksPanel() {
   // the keys in the order the rows are on screen
   const onScreen = [...ungrouped, ...groups.flatMap(([, g]) => g.rows)].map(keyOf);
   const refocus = useRefocus(root, onScreen);
+  // A source refresh replaces every entry object, even for a row that stays on screen.
+  // Capture its stable key now, while the entry still belongs to this list.
+  const mute = (entry: CheckEntry) => {
+    const key = keyOf(entry);
+    setMuting({ entry, key, at: onScreen.indexOf(key) });
+  };
   const unmute = (p: CheckEntry) =>
     refocus(keyOf(p), applyBatch(unmuteCalls(p.unmute ?? []), { by: "you" }));
   // each filter change says how many rows are listed now (never a count that churns on its own)
@@ -403,7 +409,7 @@ export function ChecksPanel() {
     setSaid((s) => ({ n: s.n + 1, text: t("checks.filter.listed", { count: shown.length }) }));
   }, [filter, shown.length]);
   const row = (p: CheckEntry) => (
-    <Row key={keyOf(p)} p={p} rowKey={keyOf(p)} onMute={setMuting} onUnmute={unmute} />
+    <Row key={keyOf(p)} p={p} rowKey={keyOf(p)} onMute={mute} onUnmute={unmute} />
   );
   return (
     <div className="k-panel k-checks" data-panel-body="checks" ref={root}>
@@ -468,9 +474,9 @@ export function ChecksPanel() {
         </div>
       )}
       <MuteCheckDialog
-        entry={muting}
+        entry={muting?.entry ?? null}
         onClose={() => setMuting(null)}
-        onMuted={(p, change) => refocus(keyOf(p), change)}
+        onMuted={(change) => muting && refocus(muting.key, change, muting.at)}
       />
     </div>
   );

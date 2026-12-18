@@ -4,7 +4,17 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
-import { jsonBytes, MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
+import {
+  dotted,
+  jsonBytes,
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  quoted,
+  type Sentence,
+  say,
+  tooDeepProblem,
+  zodSays,
+} from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
 import { accessUnset, chooseAgain, isAccessSetting } from "../shared/agent-access.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
@@ -173,6 +183,13 @@ export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: tr
  * value that can't be written, or would make its file unreadable, never reaches the file (nor
  * uses up the once-a-session save-failed notice).
  */
+/** A write the checks refuse, with why in Kinetic's words. */
+export class SettingError extends Error {
+  constructor(readonly said: Sentence) {
+    super(said);
+  }
+}
+
 export function checkPlainJson(
   value: unknown,
   cap: number,
@@ -182,13 +199,14 @@ export function checkPlainJson(
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
   // stops at half the cap in members (each writes 2 bytes or more): a sparse list or shared
   // references from IPC can stand for billions of them; jsonBytes then refuses it (#78)
-  const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth, cap / 2);
-  if (deep !== null) throw new Error(deep);
+  const deep = tooDeepProblem(value, say`${dotted(what)}: the value`, rule.maxDepth, cap / 2);
+  if (deep !== null) throw new SettingError(deep);
   if (!(rule.zero ? isWritableJson : isPlainJson)(value))
-    throw new Error(`${what}: the value must be plain JSON`);
+    throw new SettingError(say`${dotted(what)}: the value must be plain JSON`);
   // measured, never written out: a value with shared references (IPC keeps them) can stand for
   // billions of bytes once written (#78)
-  if (jsonBytes(value, cap) > cap) throw new Error(`${what}: the value is over ${cap / 1024} KiB`);
+  if (jsonBytes(value, cap) > cap)
+    throw new SettingError(say`${dotted(what)}: the value is over ${cap / 1024} KiB`);
 }
 
 /**
@@ -221,19 +239,23 @@ export function checkScopedWrite(
   write: { value: unknown } | undefined,
   core: readonly AnySettingDef[] = CORE_SETTINGS,
 ): asserts id is string {
-  if (typeof id !== "string") throw new Error("a setting id must be a string");
-  if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
+  if (typeof id !== "string") throw new SettingError(say`a setting id must be a string`);
+  if (id.length > MAX_ID_LENGTH) throw new SettingError(say`the setting id is too long`);
   const def = core.find((d) => d.id === id);
   if (write) checkPlainJson(write.value, def ? MAX_CORE_VALUE_BYTES : MAX_VALUE_BYTES, id);
   if (def) {
-    if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
+    if (def.scope !== scope) throw new SettingError(say`${dotted(id)} is a ${def.scope} setting`);
     if (!write) return;
     const r = schemaOf(def).safeParse(write.value);
-    if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
+    if (!r.success) {
+      const [issue] = r.error.issues;
+      throw new SettingError(issue ? zodSays(issue) : say`${dotted(id)}: bad value`);
+    }
     return;
   }
-  if (ownerOf(id) === "kinetic") throw new Error(`no Kinetic setting ${id}`);
-  if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
+  if (ownerOf(id) === "kinetic") throw new SettingError(say`no Kinetic setting ${dotted(id)}`);
+  if (!isSettingId(id))
+    throw new SettingError(say`setting id ${quoted(id)} is not <owner>.<section>.<name>`);
 }
 
 /** A write the page asked for: the page shows its own error when it fails (the Settings dialog's
@@ -503,13 +525,15 @@ export function clampBounds(
  * project setting's value must pass its own schema, and an id its shape, as `settings:set` checks.
  * Any other call: null. The app's writes (ipc.ts) and `kinetic apply` both check with it.
  */
-export function projectPrefProblem(call: { type: string; payload: unknown }): string | null {
+export function projectPrefProblem(call: { type: string; payload: unknown }): Sentence | null {
   const p = prefCallOf(call);
   if (p === null) return null;
   try {
     checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return err instanceof SettingError
+      ? err.said
+      : say`${quoted(err instanceof Error ? err.message : String(err))}`;
   }
 }

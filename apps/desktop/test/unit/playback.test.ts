@@ -3,7 +3,7 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
-import { type ClipError, defaultTransform } from "@kinetic/engine";
+import { type ClipError, defaultTransform, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
@@ -217,7 +217,7 @@ describe("preview playback engine", () => {
       component: "Box",
       frame: 0,
       kind: "draw-threw",
-      message: "failed",
+      message: say`failed`,
       location: { file: "components/Box.ts", line: 2, column: 1 },
     };
     for (let save = 0; save < 2; save++) {
