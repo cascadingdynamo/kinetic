@@ -9,8 +9,9 @@ import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
  * menu, app-menu.ts). Wired in ui-window.ts.
  */
 
-/** What the menu is made from: the parts of Electron's `context-menu` params it reads. */
-export type FieldState = Pick<
+/** What the menu is made from: the parts of Electron's `context-menu` params it reads, and
+    whether the field is disabled (the params can't tell it from a read-only one). */
+export type FieldState = { disabled?: boolean } & Pick<
   ContextMenuParams,
   | "isEditable"
   | "formControlType"
@@ -41,7 +42,7 @@ export function textMenuTemplate(
   clipboardEmpty: boolean,
   replace: (word: string) => void,
 ): MenuItemConstructorOptions[] | null {
-  if (!p.isEditable && !TEXT_CONTROLS.has(p.formControlType)) return null;
+  if (p.disabled || (!p.isEditable && !TEXT_CONTROLS.has(p.formControlType))) return null;
   const f = p.editFlags;
   const canPaste = f.canPaste && !clipboardEmpty;
   // a password's text never leaves its field
@@ -70,7 +71,7 @@ export function textMenuTemplate(
   ];
 }
 
-/** Shift+F10 or the context-menu key: the keyboard's way to the menu. */
+/** Shift+F10 or the context-menu key: the keyboard's way to the menu; a held key's repeats not. */
 export function opensMenu(i: {
   type: string;
   key: string;
@@ -78,9 +79,15 @@ export function opensMenu(i: {
   control: boolean;
   alt: boolean;
   meta: boolean;
+  isAutoRepeat: boolean;
 }): boolean {
-  if (i.type !== "keyDown") return false;
+  if (i.type !== "keyDown" || i.isAutoRepeat) return false;
   return i.key === "ContextMenu" || (i.key === "F10" && i.shift && !i.control && !i.alt && !i.meta);
+}
+
+/** Runs in the page, sent as its text: whether the element at (x, y) in page pixels is disabled. */
+export function disabledAt(x: number, y: number): boolean {
+  return document.elementFromPoint(x, y)?.matches(":disabled") ?? false;
 }
 
 /**
@@ -106,6 +113,7 @@ export function focusedField(): (FieldState & { x: number; y: number }) | null {
   const r = el.getBoundingClientRect();
   return {
     isEditable: editable,
+    disabled: !rich && box.disabled,
     formControlType: (area
       ? "text-area"
       : input

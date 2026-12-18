@@ -503,6 +503,8 @@ export interface AppHarness {
   textMenus(): Promise<{ role: string; enabled: boolean }[][]>;
   /** Runs an item of the last text menu as choosing it does; false when it is missing or greyed. */
   textMenuRun(role: "paste" | "copy" | "cut" | "selectAll" | "undo"): Promise<boolean>;
+  /** Dismisses the open text menu (Escape or a click elsewhere); choosing an item closes it too. */
+  textMenuClose(): Promise<void>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
@@ -790,6 +792,9 @@ export async function launchApp(o: {
     textMenus: () => order.readOther(() => driver.call({ cmd: "textMenus" })),
     textMenuRun: (role) =>
       order.readOther(() => driver.call<boolean>({ cmd: "textMenuRun", role })),
+    textMenuClose: async () => {
+      await order.readOther(() => driver.call({ cmd: "textMenuClose" }));
+    },
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },

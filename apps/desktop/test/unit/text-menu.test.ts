@@ -99,6 +99,20 @@ describe("textMenuTemplate", () => {
     ]);
   });
 
+  it("a disabled field has no menu: nothing in it can be selected, copied or typed", () => {
+    expect(
+      textMenuTemplate(
+        field({
+          isEditable: false,
+          disabled: true,
+          editFlags: { ...flags(false), canSelectAll: true },
+        }),
+        false,
+        () => {},
+      ),
+    ).toBeNull();
+  });
+
   it("greys Paste with nothing on the clipboard", () => {
     expect(roles(field(), true)).toContain("paste-");
   });
@@ -141,6 +155,7 @@ describe("opensMenu", () => {
       control: false,
       alt: false,
       meta: false,
+      isAutoRepeat: false,
       ...o,
     });
   it("Shift+F10 and the context-menu key, on key down only", () => {
@@ -149,5 +164,9 @@ describe("opensMenu", () => {
     expect(k("F10")).toBe(false);
     expect(k("F10", { shift: true, meta: true })).toBe(false);
     expect(k("ContextMenu", { type: "keyUp" })).toBe(false);
+  });
+  it("not a held key's repeats: holding Shift+F10 opens one menu", () => {
+    expect(k("F10", { shift: true, isAutoRepeat: true })).toBe(false);
+    expect(k("ContextMenu", { isAutoRepeat: true })).toBe(false);
   });
 });

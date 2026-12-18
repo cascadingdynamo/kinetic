@@ -55,6 +55,7 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "textMenus" }
   | { id: number; cmd: "textMenuRun"; role: TextRole }
+  | { id: number; cmd: "textMenuClose" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
@@ -274,7 +275,10 @@ const readJson = (file: string): unknown => {
  * test until it closes, and synthetic input never reaches it.
  */
 const textMenus: { role: string; enabled: boolean }[][] = [];
-Menu.prototype.popup = function (this: Menu) {
+/** Closes the recorded menu that is "open" (its popup callback), as dismissing it does. */
+let closeTextMenu: (() => void) | undefined;
+Menu.prototype.popup = function (this: Menu, opts?: { callback?: () => void }) {
+  closeTextMenu = opts?.callback;
   textMenus.push(
     this.items
       .filter((i) => i.type !== "separator")
@@ -951,8 +955,14 @@ startWindowApp({
         const item = textMenus.at(-1)?.find((i) => i.role.toLowerCase() === c.role.toLowerCase());
         if (!item?.enabled) return false;
         app.window.webContents[c.role]();
+        closeTextMenu?.();
+        closeTextMenu = undefined;
         return true;
       }
+      case "textMenuClose":
+        closeTextMenu?.();
+        closeTextMenu = undefined;
+        return { ok: true };
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "holdWrites":

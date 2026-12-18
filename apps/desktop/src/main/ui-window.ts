@@ -24,7 +24,13 @@ import { reportedAppVersion } from "./launch-args.js";
 import { machineFacts } from "./machine-facts.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
-import { type FieldState, focusedField, opensMenu, textMenuTemplate } from "./text-menu.js";
+import {
+  disabledAt,
+  type FieldState,
+  focusedField,
+  opensMenu,
+  textMenuTemplate,
+} from "./text-menu.js";
 import { WINDOW_BACKGROUND } from "./window-background.js";
 
 export { UI_CSP, UI_SCHEME };
@@ -75,17 +81,34 @@ function configureSession(ses: Session, diag?: Diagnostics): void {
 
 /** The text field's right-click menu (text-menu.ts), by mouse and by Shift+F10 or the menu key. */
 function attachTextMenu(wc: WebContents): void {
+  let open = false; // one menu at a time
   const show = async (p: FieldState, at?: { x: number; y: number }) => {
+    if (open) return;
+    open = true;
     // a field takes only text: no text on the clipboard is nothing to paste
-    const empty = (await clipboard.readText().catch(() => "")) === "";
+    const empty = !(await clipboard.has("text/plain").catch(() => false));
     const items = textMenuTemplate(p, empty, (w) => wc.replaceMisspelling(w));
-    if (!items || wc.isDestroyed()) return;
+    if (!items || wc.isDestroyed()) {
+      open = false;
+      return;
+    }
     const window = BrowserWindow.fromWebContents(wc) ?? undefined;
-    Menu.buildFromTemplate(items).popup({ ...(window ? { window } : {}), ...at });
+    Menu.buildFromTemplate(items).popup({
+      ...(window ? { window } : {}),
+      ...at,
+      callback: () => (open = false),
+    });
   };
   wc.on("context-menu", (_e, p: ContextMenuParams) => {
     // from the keyboard (Windows, Linux) at the field, from the mouse at the pointer
-    void show(p, p.menuSourceType === "keyboard" ? { x: p.x, y: p.y } : undefined);
+    const at = p.menuSourceType === "keyboard" ? { x: p.x, y: p.y } : undefined;
+    if (p.isEditable) return void show(p, at);
+    // not editable: read-only keeps its menu, disabled gets none (the params can't tell them apart)
+    const zoom = wc.getZoomFactor();
+    void wc
+      .executeJavaScript(`(${disabledAt.toString()})(${p.x / zoom}, ${p.y / zoom})`)
+      .then((disabled: boolean) => show({ ...p, disabled }, at))
+      .catch(() => {});
   });
   // macOS: Chromium opens no menu from the keyboard; the field's state is read from the page
   if (process.platform !== "darwin") return;
