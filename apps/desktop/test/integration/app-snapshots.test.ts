@@ -65,7 +65,13 @@ it.each(editingSizes)(
       await a.settle();
       expect(
         await a.ui(
-          `[...document.querySelector('[data-snapshots] canvas').getContext("2d").getImageData(0,0,1,1).data]`,
+          `(() => {
+            const pixel = document.createElement("canvas");
+            pixel.width = pixel.height = 1;
+            const ctx = pixel.getContext("2d");
+            ctx.drawImage(document.querySelector('[data-snapshots] canvas[data-drawn]'), 0, 0);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+          })()`,
         ),
       ).toEqual([17, 68, 136, 255]);
       expect(
