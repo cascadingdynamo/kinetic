@@ -30,6 +30,7 @@ import {
   HEARTBEAT_MS,
   POLL_MS,
   TURN_MS,
+  WAIT_MS,
   WriteLocked,
   WriteLockFailed,
   withWriteLock,
@@ -735,6 +736,49 @@ describe("withWriteLock", () => {
     await first;
     await expect(queued).rejects.toBeInstanceOf(WriteLocked);
     expect(c.monotonic()).toBe(5_000);
+  });
+
+  it.each([
+    ["abort", "claim"],
+    ["timeout", "claim"],
+    ["abort", "blocked folder"],
+    ["timeout", "blocked folder"],
+  ])("a queued write stops on %s during the final %s check (#410)", async (stop, step) => {
+    const folder = join(dir, ".kinetic");
+    if (step === "blocked folder") writeFileSync(folder, "not a folder");
+    const ctl = new AbortController();
+    const reason = new Error("cancelled");
+    let now = 0;
+    const first = withWriteLock(dir, async () => {
+      now = WAIT_MS - 1;
+    });
+    const interrupt = () => {
+      if (stop === "abort") ctl.abort(reason);
+      else now = WAIT_MS;
+    };
+    const write = vi.fn(async () => {});
+    const queued = withWriteLock(dir, write, {
+      signal: ctl.signal,
+      monotonic: () => now,
+      io: {
+        lstat: async (path) => {
+          const stat = await REAL_IO.lstat(path);
+          if (path === folder && stat.isFile()) interrupt();
+          return stat;
+        },
+        readdir: async (path) => {
+          const names = await REAL_IO.readdir(path);
+          if (path === lock()) interrupt();
+          return names;
+        },
+      },
+    });
+    await first;
+    if (stop === "abort") await expect(queued).rejects.toBe(reason);
+    else await expect(queued).rejects.toBeInstanceOf(WriteLocked);
+    expect(write).not.toHaveBeenCalled();
+    expect(existsSync(lock())).toBe(false);
+    expect(await withWriteLock(dir, async () => "next", { waitMs: 0 })).toBe("next");
   });
 
   it("shares the pause for another process even if the front writer gives up (#410)", async () => {

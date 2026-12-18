@@ -232,9 +232,15 @@ export async function withWriteLock<T>(
   const monotonic = o.monotonic ?? o.now ?? (() => performance.now());
   const waitMs = o.waitMs ?? WAIT_MS;
   const deadline = monotonic() + waitMs;
-  const run = () => takeLock(projectDir, fn, o, monotonic, deadline);
-  if (inWrite.getStore()) return run();
   const { signal } = o;
+  // Both a successful claim and the no-folder fallback await I/O just before the write.
+  const enter = () => {
+    if (signal?.aborted) throw aborted(signal);
+    if (waitMs > 0 && monotonic() >= deadline) throw new WriteLocked(null);
+    return fn();
+  };
+  const run = () => takeLock(projectDir, enter, o, monotonic, deadline);
+  if (inWrite.getStore()) return run();
   if (signal?.aborted) throw aborted(signal);
   const key = resolve(projectDir);
   const queue: WriteQueue = queues.get(key) ?? { writers: new Set(), ended: 0, since: 0 };
