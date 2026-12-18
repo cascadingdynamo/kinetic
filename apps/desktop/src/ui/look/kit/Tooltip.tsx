@@ -236,7 +236,7 @@ export function Tooltip({
       {describe && !repeatsName && (
         // Read only through the control's aria-describedby, never as page text of its own.
         <span id={descId} className="k-visually-hidden" aria-hidden="true">
-          {tooltipText(title, shortcut)}
+          {title}
         </span>
       )}
       {open &&
