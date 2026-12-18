@@ -26,6 +26,7 @@ import {
   placeAtFree,
   REAL_IO,
   RENAME_RETRY_MS,
+  readStoreFile,
   readSync,
   writeJsonAtomic,
   writeJsonSync,
@@ -55,10 +56,12 @@ import { WriteLocked, WriteLockFailed, withWriteLock, withWriteLockSync } from "
 export {
   type FileIo,
   ioOf,
+  MAX_SETTINGS_FILE_BYTES,
   moveToFree,
   numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
+  readStoreFile,
   renameWithRetry,
   type SyncIo,
   syncFolder,
@@ -108,6 +111,8 @@ export function reasonOf(e: unknown): Sentence {
   if (code === "EISDIR") return say`it is a folder`;
   if (code === "ENOTDIR") return say`its folder can't be used`;
   if (code === "EBUSY") return say`another program is using it`;
+  if (code === "EFBIG") return say`it is too large`;
+  if (code === "ENOTFILE") return say`it is not a regular file`;
   if (code === "ENOENT") return say`it or its folder is missing`;
   return code ? say`error ${named(String(code))}` : say`unknown error`;
 }
@@ -295,12 +300,12 @@ export function passes(code: string | undefined): boolean {
   return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
 }
 
-/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
-    (a Windows scanner can, for a moment). */
+/** Reads `file` (`readStoreFile`), trying again for about 2 s (`RENAME_RETRY_MS`) while another
+    program holds it (a Windows scanner can, for a moment). */
 export async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await io.readFile(file);
+      return await readStoreFile(io, file);
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
       if (wait === undefined || !passes((e as NodeJS.ErrnoException).code)) throw e;
@@ -383,7 +388,7 @@ async function readBackup<T>(
   io: FileIo,
 ): Promise<{ value: T; bytes: Buffer } | undefined> {
   try {
-    const bytes = await io.readFile(`${file}.backup`);
+    const bytes = await readStoreFile(io, `${file}.backup`);
     const value = parse(parseJsonText(bytes));
     return value === undefined ? undefined : { value, bytes };
   } catch {
@@ -400,7 +405,7 @@ async function refreshBackup(file: string, bytes: Buffer, io: FileIo): Promise<v
   const path = `${file}.backup`;
   try {
     const own = !(await io.lstat(path)).isSymbolicLink();
-    if (own && (await io.readFile(path)).equals(bytes)) return;
+    if (own && (await readStoreFile(io, path)).equals(bytes)) return;
   } catch {
     // none yet (or unreadable): write it
   }
@@ -850,7 +855,7 @@ export class KeyedFile {
     const lock = this.lock;
     if (!lock) return true;
     let read: KeyedContent | undefined;
-    const bytes = await this.io.readFile(this.path).catch((e: NodeJS.ErrnoException) => {
+    const bytes = await readStoreFile(this.io, this.path).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
     });
     try {

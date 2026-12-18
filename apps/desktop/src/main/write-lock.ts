@@ -61,7 +61,7 @@ import { utimes } from "node:fs/promises";
 import { uptime as osUptime } from "node:os";
 import { join, resolve } from "node:path";
 import { type Sentence, say } from "@kinetic/engine";
-import { type FileIo, ioOf, unlinkWithRetry } from "./atomic-file.js";
+import { type FileIo, ioOf, readStoreFile, unlinkWithRetry } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 
@@ -348,7 +348,7 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
       if (!(await plainDirectory()) || !(await io.lstat(owner)).isFile()) return false;
       // Only a token read begun after the write ended can authorize release.
       const final = stopping;
-      const owned = bodyOf(await io.readFile(owner))?.token === token;
+      const owned = bodyOf(await readStoreFile(io, owner))?.token === token;
       if (final && owned) verifiedAtStop = true;
       return owned;
     };
@@ -394,7 +394,7 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     const st = await io.lstat(path);
     if (st.isSymbolicLink() || !(await io.lstat(folder)).isDirectory()) return false;
     if (st.isFile()) {
-      const bytes = await io.readFile(path);
+      const bytes = await readStoreFile(io, path);
       holder = bodyOf(bytes)?.pid ?? null;
       if (await stale(path, bytes)) throw new WriteLocked(holder, true);
       return false;
@@ -409,13 +409,14 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
       if (!entry || !/^[0-9a-f]{16}\.json$/.test(entry)) return false;
       const file = join(path, entry);
       if (!(await io.lstat(file)).isFile()) return false;
-      const bytes = await io.readFile(file);
+      const bytes = await readStoreFile(io, file);
       const b = bodyOf(bytes);
       if (bytes.length && (!b || entry !== `${b.token}.json`)) return false;
       holder = b?.pid ?? null;
       if (!(await stale(file, bytes))) return false;
       if (!(await plainDirectory())) return false;
-      if (!(await io.readFile(file)).equals(bytes) || !(await stale(file, bytes))) return false;
+      if (!(await readStoreFile(io, file)).equals(bytes) || !(await stale(file, bytes)))
+        return false;
       await remove(entry);
     }
     return true;

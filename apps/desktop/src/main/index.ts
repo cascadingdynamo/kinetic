@@ -6,7 +6,8 @@
  * ready; startApp() sets the app identity and starts diagnostics, also before ready.
  */
 import "./this-launch.js"; // before anything else: see there
-import { app } from "electron";
+import { app, dialog } from "electron";
+import { en } from "../shared/strings/index.js";
 import { runCli, usageFailure } from "./cli.js";
 import { hintGoneScreen } from "./gone-screen.js";
 import { testHooksEnabled } from "./launch-args.js";
@@ -20,7 +21,15 @@ if (launch.mode === "window") {
     ...(launch.folder ? { folder: launch.folder } : {}),
     testHooks: testHooksEnabled(process.env, app.isPackaged),
   }).catch((e: unknown) => {
-    process.stderr.write(`kinetic: could not start: ${e instanceof Error ? e.message : e}\n`);
+    const why = e instanceof Error ? e.message : String(e);
+    process.stderr.write(`kinetic: could not start: ${why}\n`);
+    // a packaged app has no terminal: no window opened, so a native box says it (on Linux before
+    // the app is ready, Electron prints it to stderr instead)
+    try {
+      dialog.showErrorBox(en["app.startFailed"].text, why);
+    } catch {
+      // stderr has it
+    }
     app.exit(1);
   });
 } else {

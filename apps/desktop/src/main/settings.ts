@@ -6,6 +6,7 @@
 
 import {
   dotted,
+  jsonBytes,
   MAX_JSON_DEPTH,
   MAX_PAYLOAD_DEPTH,
   quoted,
@@ -104,8 +105,10 @@ async function loadFiles(
   io: Partial<FileIo>,
   log: MigrationLog,
 ): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
+  // files the migration set aside, told as the loader tells its own
+  const setAside: Notice[] = [];
   try {
-    await runMigrationIfNeeded(dir, io, log);
+    await runMigrationIfNeeded(dir, io, log, setAside);
   } catch (e) {
     // the same merge as on disk, in memory: the files stay as they were for the next start
     // a look only: nothing is set aside or written, and an unreadable file counts as missing
@@ -121,7 +124,7 @@ async function loadFiles(
         machine: KeyedFile.inMemory(dir, "machine.json", plan.machine.values),
         state: StateStore.inMemory(dir, plan.state),
       },
-      notices: [{ key: "settings.notice.notUpdated", reason: reasonOf(e) }],
+      notices: [...setAside, { key: "settings.notice.notUpdated", reason: reasonOf(e) }],
     };
   }
   // each keeps a backup to fall back on (`readJsonFile`)
@@ -132,7 +135,7 @@ async function loadFiles(
   const machine = await KeyedFile.load(dir, "machine.json", io, options);
   const state = await StateStore.load(dir, io, onBackupError, log);
   const notices: Notice[] = [];
-  for (const n of [...user.notices, ...machine.notices, ...state.notices])
+  for (const n of [...setAside, ...user.notices, ...machine.notices, ...state.notices])
     if (!notices.some((m) => sameNotice(m, n))) notices.push(n);
   return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
 }
@@ -175,7 +178,8 @@ export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: tr
 /**
  * Throws unless `value` is plain JSON (it comes back from JSON deep-equal: no undefined, NaN,
  * Infinity, Date, BigInt, Map...; -0 only under a rule that allows it) of at most `cap` bytes,
- * nested no deeper than the rule's `maxDepth`. So what is stored is what a restart reads, and a
+ * nested no deeper than the rule's `maxDepth`. Each check walks the value as received, never its
+ * written-out form, so the time stays linear in what came over IPC. So what is stored is what a restart reads, and a
  * value that can't be written, or would make its file unreadable, never reaches the file (nor
  * uses up the once-a-session save-failed notice).
  */
@@ -193,12 +197,15 @@ export function checkPlainJson(
   rule: JsonRule = SETTING_VALUE,
 ): void {
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
-  const deep = tooDeepProblem(value, say`${dotted(what)}: the value`, rule.maxDepth);
+  // stops at half the cap in members (each writes 2 bytes or more): a sparse list or shared
+  // references from IPC can stand for billions of them; jsonBytes then refuses it (#78)
+  const deep = tooDeepProblem(value, say`${dotted(what)}: the value`, rule.maxDepth, cap / 2);
   if (deep !== null) throw new SettingError(deep);
   if (!(rule.zero ? isWritableJson : isPlainJson)(value))
     throw new SettingError(say`${dotted(what)}: the value must be plain JSON`);
-  const json = JSON.stringify(value);
-  if (Buffer.byteLength(json, "utf8") > cap)
+  // measured, never written out: a value with shared references (IPC keeps them) can stand for
+  // billions of bytes once written (#78)
+  if (jsonBytes(value, cap) > cap)
     throw new SettingError(say`${dotted(what)}: the value is over ${cap / 1024} KiB`);
 }
 

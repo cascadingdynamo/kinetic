@@ -22,8 +22,11 @@ export function pruneSessions(logsDir: string, keep: number): void {
   }
 }
 
-/** Crash reports kept when a program starts. */
+/** Crash reports kept: when a program starts, and again before each report is written. */
 export const KEPT_REPORTS = 100;
+/** The most one report.json takes (bytes). With `KEPT_REPORTS`, the most the crashes folder holds,
+    native dumps aside, however often a worker crashes (#78). */
+export const MAX_REPORT_BYTES = 1024 * 1024;
 
 /**
  * Deletes all but the newest `keep` crash reports. The window app's newest one also stays,

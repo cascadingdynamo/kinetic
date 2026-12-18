@@ -8,6 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import {
+  accessSync,
   constants,
   readFileSync,
   readlinkSync,
@@ -69,6 +70,26 @@ export interface FileIo {
   readlink(path: string): Promise<string>;
   /** Removes an empty folder (rejects when it holds anything, or isn't there). */
   rmdir(path: string): Promise<void>;
+}
+
+/** The largest settings, machine or state file read, or any file beside them (backup, pending,
+    lock). Far above what the app writes; a larger one counts as unreadable. */
+export const MAX_SETTINGS_FILE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Reads one of the settings stores' files: only a regular file of at most
+ * `MAX_SETTINGS_FILE_BYTES`, checked on the open handle, so a FIFO, a device or a huge file in
+ * its place can't hang the start or the agents' access check (#78); it is unreadable instead
+ * (`EISDIR`, `ENOTFILE`, `EFBIG`). A symlink is followed: its target is read the same way.
+ */
+export async function readStoreFile(io: FileIo, file: string): Promise<Buffer> {
+  try {
+    return await io.readFile(file, MAX_SETTINGS_FILE_BYTES);
+  } catch (e) {
+    // the bounded read follows no link (ELOOP): a linked file (a dotfiles setup) is its target's
+    if ((e as NodeJS.ErrnoException).code !== "ELOOP") throw e;
+    return await io.readFile(await io.realpath(file), MAX_SETTINGS_FILE_BYTES);
+  }
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -609,7 +630,8 @@ export async function writeJsonAtomic(
 
 /**
  * Writes `text` to `path` atomically (temp file beside it, flushed, renamed over it, folder
- * synced). A symlinked file is written through to its target and an existing file keeps its mode.
+ * synced). A symlinked file is written through to its target and an existing file keeps its mode;
+ * an existing file that isn't writable (read-only) is refused, writing nothing.
  * On failure the temp file is removed and the old file stays whole.
  */
 export async function writeTextAtomic(
@@ -634,6 +656,10 @@ export async function writeTextAtomic(
   } catch {
     // a new file: the default mode
   }
+  // a read-only file is never written over, as project files are (`replaceIfUnchanged`): the
+  // rename would replace it on macOS and Linux and be refused on Windows, so all three refuse
+  // here, at once (EACCES, or EPERM on Windows)
+  if (mode !== undefined) await io.access(file, constants.W_OK);
   // unique per write: two writes at once never share a temp file
   const tmp = tempBeside(file);
   try {
@@ -693,6 +719,12 @@ export function writeJsonSync(
     file = linkTargetSync(file) ?? file;
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
+  try {
+    // a read-only file is never written over (as `writeTextAtomic`)
+    accessSync(file, constants.W_OK);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
   try {
     writeFileSync(tmp, jsonFileText(data));
     for (let attempt = 0; ; attempt++) {

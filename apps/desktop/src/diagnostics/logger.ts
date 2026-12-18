@@ -18,20 +18,37 @@ export interface LogEvent {
 }
 
 const TAIL_SIZE = 200;
+/** The most the tail's lines take (characters as written), so a report stays small (#78). */
+const TAIL_CHARS = 256 * 1024;
 const OPS_SIZE = 50;
+/** The longest line written (characters); a longer event keeps its message, cut, and loses its
+    data (#78: a worker can post anything). */
+export const MAX_LINE = 128 * 1024;
+/** The most one session's log file takes (characters); later lines stay in memory only. */
+export const MAX_LOG_FILE = 32 * 1024 * 1024;
 
 /** One session log file (JSON lines) plus in-memory rings for crash context. */
 export class SessionLogger {
   private buffer: string[] = [];
   private chain: Promise<void> = Promise.resolve();
-  private tail: LogEvent[] = [];
+  private tail: { e: LogEvent; chars: number }[] = [];
+  private tailChars = 0;
   private ops: unknown[] = [];
+  /** Characters given to the file so far (`MAX_LOG_FILE`). */
+  private written = 0;
+  /** Why the file can't be written (a full disk, a read-only folder): then lines stay in memory
+      only. Undefined while it can. */
+  readonly problem: unknown;
 
   constructor(
     readonly file: string,
     private readonly proc: ProcName,
   ) {
-    writeFileSync(file, "");
+    try {
+      writeFileSync(file, "");
+    } catch (e) {
+      this.problem = e;
+    }
   }
 
   /** Never throws, whatever `data` holds. */
@@ -59,6 +76,10 @@ export class SessionLogger {
         ...(data ? { data } : {}),
       };
       line = `${JSON.stringify(safe)}\n`;
+      if (line.length > MAX_LINE) {
+        safe = { ...safe, msg: safe.msg.slice(0, 2000), data: { value: "[Too large]" } };
+        line = `${JSON.stringify(safe)}\n`;
+      }
     } catch {
       safe = {
         t: new Date().toISOString(),
@@ -68,8 +89,18 @@ export class SessionLogger {
       };
       line = `${JSON.stringify(safe)}\n`;
     }
-    this.tail.push(safe);
-    if (this.tail.length > TAIL_SIZE) this.tail.shift();
+    this.tail.push({ e: safe, chars: line.length });
+    this.tailChars += line.length;
+    // a line is at most MAX_LINE, under TAIL_CHARS: the newest always stays
+    while (this.tail.length > TAIL_SIZE || this.tailChars > TAIL_CHARS)
+      this.tailChars -= (this.tail.shift() as { chars: number }).chars;
+    if (this.problem !== undefined || this.written >= MAX_LOG_FILE) return;
+    this.written += line.length;
+    if (this.written >= MAX_LOG_FILE) {
+      const t = new Date().toISOString();
+      const end = { t, level: "warn", proc: this.proc, msg: "Log file full: later lines dropped" };
+      line += `${JSON.stringify(end)}\n`;
+    }
     const first = this.buffer.length === 0;
     this.buffer.push(line);
     if (first) this.chain = this.chain.then(() => this.drain());
@@ -85,7 +116,7 @@ export class SessionLogger {
   }
 
   logTail(): LogEvent[] {
-    return [...this.tail];
+    return this.tail.map((t) => t.e);
   }
 
   private drain(): Promise<void> {
