@@ -111,13 +111,14 @@ describe("readBatch", () => {
     });
   });
 
-  it("refuses the undo-only members (after, before, keepList) on every operation", () => {
+  it("refuses undo-only members on every operation", () => {
     for (const type of publicOperationTypes()) {
       const example = getOperation(type)?.about?.example as Record<string, unknown>;
       for (const [field, value] of [
         ["after", null],
         ["before", "c1"],
         ["keepList", true],
+        ["places", [{ track: "main" }]],
       ] as const) {
         const r = readBatch(JSON.stringify([{ type, payload: { ...example, [field]: value } }]));
         expect(r, `${type}.${field}`).toMatchObject({

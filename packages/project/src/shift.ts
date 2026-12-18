@@ -109,15 +109,19 @@ const movesClip = (p: Obj, clip: string): boolean =>
 
 /**
  * A moveClips payload when one of its clips moved since (or its start changed under it): the
- * same call without its places. Its `by` and `tracks` are relative to where each clip is, so
- * they need nothing: they commute with a later move. Its `indexes` are places in the tracks'
- * clips for the old starts (an undo's inverse always carries them), and they are one list for
- * all its clips (the schema takes one per clip or none), so they all go: each clip takes the
+ * same call without the old starts' positions. Keep the tracks named by an undo so a track
+ * reorder cannot change which track gets the clip. Each clip takes the
  * place a move there takes (moveClips' own default: where it is on its own track, in start
  * order on another), as `shiftedMove` drops moveClip's index (#282 review I3).
  */
 function placelessMoves(p: Obj, clip: string): Obj {
-  if (!movesClip(p, clip) || p.indexes === undefined) return p;
+  if (!movesClip(p, clip)) return p;
+  if (Array.isArray(p.places))
+    return {
+      ...p,
+      places: p.places.map((place) => (isObj(place) ? { track: place.track } : place)),
+    };
+  if (p.indexes === undefined) return p;
   const { indexes: _, ...rest } = p;
   return rest;
 }

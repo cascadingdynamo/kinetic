@@ -580,6 +580,9 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         if (Array.isArray(p.clips))
           for (const id of p.clips)
             if (typeof id === "string") out.push({ clip: id, path: ["#place"] });
+        if (Array.isArray(p.places))
+          for (const place of p.places)
+            if (isObj(place)) out.push(...besides(["tracks", place.track, "clips"], place));
         break;
       case "restoreTiming":
         for (const v of Array.isArray(p.values) ? p.values : [])

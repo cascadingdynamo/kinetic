@@ -11,7 +11,9 @@ import {
   applyBatchToText,
   createOperationContext,
   type OperationCall,
+  rebaseCalls,
   seededContext,
+  shiftsOf,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
@@ -204,6 +206,153 @@ describe("undo out of order through the history (#78)", () => {
     );
     if ("problem" in redo) throw new Error(redo.problem);
     expect(redo.text).toBe(both);
+    const decline = vi.fn(async () => false);
+    h.setConflictChooser(decline);
+    await undo("others");
+    expect(decline).toHaveBeenCalledOnce();
+    expect(file).toBe(both);
+    expect(writes).toBe(2);
+  });
+
+  const layers = call("reorderTracks", { order: ["t3", "t2", "t1"] });
+  it.each<["you" | "others", OperationCall]>([
+    ["others", layers],
+    ["you", layers],
+    [
+      "others",
+      call("addTrack", { index: 1, track: { id: "extra", kind: "visual", name: "Yours" } }),
+    ],
+    ["others", call("addClip", { track: "t1", clip: clip("extra", 180), index: 0 })],
+  ])("Undo %s first keeps a group in place after %j", async (who, yours) => {
+    const first = file;
+    const alone = applyBatchToText(first, [yours], createOperationContext(BUILTIN_COMPONENTS));
+    if ("problem" in alone) throw new Error(alone.problem);
+    await run("agent:bot", [call("moveClips", { clips: ["c2", "c1"], tracks: 1 })]);
+    const moved = file;
+    await run("you", [yours]);
+    const both = file;
+    expect(writes).toBe(2);
+    const second = who === "others" ? "you" : "others";
+    await undo(who);
+    expect(file).toBe(who === "others" ? alone.text : moved);
+    await undo(second);
+    expect(file).toBe(first);
+    await h.redo(second);
+    await h.changesAnswered();
+    await h.redo(who);
+    await h.changesAnswered();
+    expect(file).toBe(both);
+    expect(asked).toBe(0);
+  });
+
+  it("Undo of a group move asks about its removed neighbour and restores clip order", async () => {
+    const first = file;
+    await run("agent:bot", [call("moveClips", { clips: ["c2"], tracks: 1 })]);
+    await run("you", [call("removeClip", { clip: "c1" })]);
+    expect(writes).toBe(2);
+    await undo("others");
+    expect(asked).toBe(1);
+    expect(file).toBe(first);
+  });
+
+  it("a group from two tracks keeps a later rename when each clip returns a different distance", async () => {
+    await run("you", [call("addClip", { track: "t2", clip: clip("c4", 180) })]);
+    const later = [
+      call("reorderTracks", { order: ["t2", "t1", "t3"] }),
+      call("setClipMeta", { clip: "c4", name: "Yours" }),
+    ];
+    const alone = applyBatchToText(file, later, createOperationContext(BUILTIN_COMPONENTS));
+    if ("problem" in alone) throw new Error(alone.problem);
+    await run("agent:bot", [call("moveClips", { clips: ["c2", "c4"], tracks: 1, by: 10 })]);
+    await run("you", later);
+    expect(writes).toBe(3);
+    const both = file;
+    await undo("others");
+    expect(file).toBe(alone.text);
+    await h.redo("others");
+    await h.changesAnswered();
+    expect(file).toBe(both);
+    expect(asked).toBe(0);
+  });
+
+  it.each(["moveClip", "moveClips"])("%s restores the start of an emptied track", async (type) => {
+    if (type === "moveClip")
+      await run("you", [call("moveClips", { clips: ["c1", "c3"], tracks: 2 })]);
+    const ids = type === "moveClip" ? ["c2"] : ["c1", "c2", "c3"];
+    const move =
+      type === "moveClip" ? { clip: "c2", track: "t2" } : { clips: [...ids].reverse(), tracks: 1 };
+    await run("agent:bot", [call(type, move)]);
+    expect(JSON.parse(file).tracks[0].clips).toHaveLength(0);
+    await run("you", [call("addClip", { track: "t1", clip: clip("new", 180), index: 0 })]);
+    const both = file;
+    await undo("others");
+    // With both ends open (after:null, before:null), placeIn puts the restored clips first.
+    expect(JSON.parse(file).tracks[0].clips.map((c: { id: string }) => c.id)).toEqual([
+      ...ids,
+      "new",
+    ]);
+    await h.redo("others");
+    await h.changesAnswered();
+    expect(file).toBe(both);
+    expect(asked).toBe(0);
+  });
+
+  it.each([
+    [["c2"], "c3"],
+    [["c1", "c2"], "c2"],
+  ] as [string[], string][])(
+    "a group move protects a later explicit clip reorder (%j, %s)",
+    async (clips, id) => {
+      await run("agent:bot", [call("moveClips", { clips, tracks: 1 })]);
+      await run("you", [call("moveClip", { clip: id, from: id === "c2" ? 60 : 120, index: 0 })]);
+      expect(writes).toBe(2);
+      const both = file;
+      const decline = vi.fn(async () => false);
+      h.setConflictChooser(decline);
+      await undo("others");
+      expect(decline).toHaveBeenCalledOnce();
+      expect(file).toBe(both);
+      expect(writes).toBe(2);
+    },
+  );
+
+  it("a group move cannot restore clips onto a substitute for a deleted track", async () => {
+    const ctx = createOperationContext(BUILTIN_COMPONENTS);
+    const start = applyBatchToText(file, [call("moveClip", { clip: "c2", track: "t2" })], ctx);
+    if ("problem" in start) throw new Error(start.problem);
+    const moved = applyBatchToText(
+      start.text,
+      [call("moveClips", { clips: ["c2"], tracks: 1 })],
+      ctx,
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    const gone = applyBatchToText(moved.text, [call("removeTrack", { track: "t2" })], ctx);
+    if ("problem" in gone) throw new Error(gone.problem);
+    expect(applyBatchToText(gone.text, moved.inverse, ctx)).toMatchObject({
+      refusal: { code: "track.notFound" },
+    });
+  });
+
+  it("a rebased group undo keeps the track id and protects the later nudge's own undo", async () => {
+    const ctx = createOperationContext(BUILTIN_COMPONENTS);
+    const batch = [call("moveClips", { clips: ["c2"], tracks: 1 })];
+    const later = [layers, call("moveClip", { clip: "c2", from: 65 })];
+    const alone = applyBatchToText(file, later, ctx);
+    if ("problem" in alone) throw new Error(alone.problem);
+    const moved = applyBatchToText(file, batch, ctx);
+    if ("problem" in moved) throw new Error(moved.problem);
+    const user = applyBatchToText(moved.text, later, ctx);
+    if ("problem" in user) throw new Error(user.problem);
+    const back = rebaseCalls(moved.inverse, shiftsOf(user.touched));
+    if (!back) throw new Error("cannot follow nudge");
+    const rebased = applyBatchToText(user.text, back, ctx);
+    if ("problem" in rebased) throw new Error(rebased.problem);
+    expect(rebased.text).toBe(alone.text);
+    // The nudge's own inverse still names t2, so History asks about both first.
+    await run("agent:bot", batch);
+    await run("you", later);
+    expect(writes).toBe(2);
+    const both = file;
     const decline = vi.fn(async () => false);
     h.setConflictChooser(decline);
     await undo("others");

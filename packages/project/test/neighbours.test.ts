@@ -60,6 +60,14 @@ describe("after and before", () => {
       { type: "moveClip", payload: { clip: "A", from: 0, after: "c3" } },
       "after",
     ],
+    [
+      "a group undo next to a clip on another track",
+      {
+        type: "moveClips",
+        payload: { clips: ["A"], by: 0, places: [{ track: "t1", after: "c3" }] },
+      },
+      "after",
+    ],
     ["a modifier", { type: "moveClip", payload: { clip: "A", from: 0, after: "m1" } }, "after"],
     [
       "after and before the wrong way round",
@@ -169,12 +177,20 @@ describe("after and before", () => {
   });
 
   it("agents don't learn them: they are an undo's", () => {
-    for (const type of ["addTrack", "addClip", "moveClip", "addModifier", "removeModifier"]) {
+    for (const type of [
+      "addTrack",
+      "addClip",
+      "moveClip",
+      "moveClips",
+      "addModifier",
+      "removeModifier",
+    ]) {
       const op = getOperation(type) as Operation<unknown>;
       const keys = Object.keys(payloadFields(op).properties);
       expect(keys).not.toContain("after");
       expect(keys).not.toContain("before");
       expect(keys).not.toContain("keepList");
+      expect(keys).not.toContain("places");
     }
   });
 });
