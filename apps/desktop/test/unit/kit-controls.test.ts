@@ -11,6 +11,7 @@ import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
+import { Kbd } from "../../src/ui/look/kit/Kbd.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
@@ -283,6 +284,15 @@ describe("Menu choosers", () => {
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
   });
 
+  it("keeps the shortcut visible without adding it to the menu item's name", () => {
+    const html = menu(plain);
+    expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Shift\+Z"/);
+    expect(html).toMatch(/<kbd[^>]*aria-hidden="true"[^>]*>Shift\+Z<\/kbd>/);
+    expect(html.match(/aria-keyshortcuts=/g)).toHaveLength(1);
+    // A standalone key in the shortcut list has no control to announce it.
+    expect(renderToStaticMarkup(h(Kbd, { children: "Shift+Z" }))).not.toContain("aria-hidden");
+  });
+
   it("choices are radio or checkbox items with aria-checked; only a chosen one draws its check", () => {
     const html = menu([
       { label: u("None"), checked: false, onSelect: () => {} },
@@ -356,6 +366,7 @@ describe("Menu remove action", () => {
     },
     {
       label: u("Output"),
+      shortcut: "Shift+←",
       remove: { label: u("Close Output"), onSelect: () => {} },
       onSelect: () => {},
     },
@@ -366,6 +377,8 @@ describe("Menu remove action", () => {
     expect(html).toContain("k-menu--removes");
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
     expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Delete Backspace"/);
+    expect(html).toContain('aria-keyshortcuts="Shift+ArrowLeft Delete Backspace"');
+    expect(html).toContain(">Shift+←</kbd>");
     // the row's wrapper adds no role of its own
     expect(html.match(/class="k-menu-row" role="none"/g)).toHaveLength(2);
   });

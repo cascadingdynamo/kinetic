@@ -202,7 +202,7 @@ for (const size of [
       const crop = `[...${MENU}.querySelectorAll('[role=menuitemcheckbox]')][0]`;
       expect(await a.ui(`${crop}.getAttribute('aria-disabled')`)).toBe(null);
       expect(await a.ui(`${crop}.getAttribute('aria-description')`)).toBe(
-        "Mark where taller phones crop the sides.",
+        "Mark where screens crop the video.",
       );
     }, 90000);
 
@@ -324,7 +324,21 @@ describe("safe zones: library and keyboard", () => {
       `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
     );
     await a.waitFor(`!${MENU}`);
-    writeFileSync(join(lib, "later.json"), JSON.stringify(userSet("Later Kit")));
+    const later = userSet("Later Kit", {
+      fit: "cover",
+      screens: ["tablet"],
+      devices: [
+        {
+          id: "tablet",
+          name: "Tablet",
+          w: 1080,
+          h: 1440,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+          src: "estimate",
+        },
+      ],
+    });
+    writeFileSync(join(lib, "later.json"), JSON.stringify(later));
     // The library read done before the menu opens. The chooser waits only 150 ms for its own
     // read, and a read that ends later leaves the open menu as it is (the next test pins that).
     // Under load that read takes longer, so the menu would open on the old list, and no wait
@@ -340,6 +354,16 @@ describe("safe zones: library and keyboard", () => {
     await a.waitFor("!!document.querySelector('[data-safe-zones=\"user.later\"]')", {
       label: "user set drawn",
     });
+    // The 3:4 tablet cuts 240 px off both ends of the 1080×1920 example.
+    expect(
+      await a.ui(
+        `[...document.querySelectorAll('[data-safe-crop] line')].map(l =>
+          ['x1', 'y1', 'x2', 'y2'].map(k => Number(l.getAttribute(k))))`,
+      ),
+    ).toEqual([
+      [0, 240, 1080, 240],
+      [0, 1680, 1080, 1680],
+    ]);
   }, 90000);
 
   it("a library read that ends while the chooser is open moves no row; the next open shows it", async () => {

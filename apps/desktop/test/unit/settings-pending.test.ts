@@ -164,14 +164,17 @@ describe("a settings file locked at the start", () => {
     expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
   });
 
-  it("a pending file that can't be read is kept as .pending.corrupt and never applied", async () => {
-    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
-    writeFileSync(join(dir, "settings.json.pending"), "{ nope");
-    const r = await loadUser();
-    expect(r.file.values()).toEqual({ "a.b.c": 1 });
-    expect(readFileSync(join(dir, "settings.json.pending.corrupt"), "utf8")).toBe("{ nope");
-    expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
-  });
+  it.each(["{ nope", JSON.stringify({ id: "p", set: { "a.b.c": 2 }, removed: [], fill: [] })])(
+    "an unreadable pending file is kept as .pending.corrupt and never applied (%#)",
+    async (bad) => {
+      writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+      writeFileSync(join(dir, "settings.json.pending"), bad);
+      const r = await loadUser();
+      expect(r.file.values()).toEqual({ "a.b.c": 1 });
+      expect(readFileSync(join(dir, "settings.json.pending.corrupt"), "utf8")).toBe(bad);
+      expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+    },
+  );
 
   it.skipIf(noChmod)(
     "a folder nothing can be written in: the backup's values in memory only, as before",

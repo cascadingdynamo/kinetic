@@ -220,8 +220,8 @@ The Preview toolbar's Safe Zones button (between Loop and Zoom) shows rough sugg
   - the hatching (with Show Optional Areas on): covered only sometimes, such as by the Reels header after scrolling back up;
   - the sketches: rough shapes of what covers each area;
   - the solid outline, **Safe**: clear of what always covers the video;
-  - the faint outline, **Safest**: also clear of what sometimes covers it and of the widest crop of any phone; drawn only when it differs from Safe;
-  - the dashed lines (Crop Marks): where taller phones crop the sides of the video.
+  - the faint outline, **Safest**: also clear of what sometimes covers it, drawn only when it differs from Safe;
+  - the dashed lines (Crop Marks): the largest crop on each axis across the selected screens. With Crop Marks on, both outlines stay inside those edges. For example, a 1440×1080 video filling a 16:9 screen loses 135 pixels at the top and bottom.
 - **Sizes:** every drawing constant and the clear shapes' 16 px margin are sized for 1080×1920 and scaled by `video.h / 1920` (`drawScale`), so 4K and 720p look like 1080p.
 
 ## Ending the app

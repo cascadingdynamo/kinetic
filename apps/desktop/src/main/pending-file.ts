@@ -26,8 +26,9 @@ import {
   writeTextAtomic,
 } from "./atomic-file.js";
 
-/** The keys changed while the file was locked: set (with their values) or removed. */
+/** Explicit changes win over the file. Values held across a deletion fill only missing keys. */
 export interface PendingChanges {
+  fill?: Record<string, unknown>;
   set: Record<string, unknown>;
   removed: string[];
 }
@@ -80,13 +81,18 @@ const isStamp = (v: unknown): v is FileStamp =>
 export function parsePending(json: unknown): PendingRecord | undefined {
   if (!isRecord(json) || typeof json.id !== "string") return undefined;
   if (!isRecord(json.set) || !Array.isArray(json.removed)) return undefined;
+  if (json.fill !== undefined && !isRecord(json.fill)) return undefined;
   if (!json.removed.every((k) => typeof k === "string")) return undefined;
   if (json.base !== undefined && !isStamp(json.base)) return undefined;
   return {
     id: json.id,
     ...(json.lost === true ? { lost: true } : {}),
     ...(json.base ? { base: { mtimeMs: json.base.mtimeMs, size: json.base.size } } : {}),
-    changes: { set: { ...json.set }, removed: [...(json.removed as string[])] },
+    changes: {
+      ...(json.fill ? { fill: { ...json.fill } } : {}),
+      set: { ...json.set },
+      removed: [...(json.removed as string[])],
+    },
   };
 }
 
@@ -171,13 +177,12 @@ export function besideStale(
   return next;
 }
 
-/** `record` with the pending changes on top (pending wins per key). */
+/** Apply the held values below the current file and the user's edits above it. */
 export function applyPending(
   record: Readonly<Record<string, unknown>>,
   p: PendingChanges,
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...record };
-  for (const [k, v] of Object.entries(p.set)) next[k] = v;
+  const next: Record<string, unknown> = { ...p.fill, ...record, ...p.set };
   for (const k of p.removed) delete next[k];
   return next;
 }
@@ -188,17 +193,19 @@ export function addToPending(
   patch: Readonly<Record<string, unknown>>,
   removed: readonly string[] = [],
 ): PendingChanges {
-  const set = { ...p.set };
+  const fill = { ...p.fill };
+  const set = { ...p.set, ...patch };
   const gone = new Set(p.removed);
-  for (const [k, v] of Object.entries(patch)) {
-    set[k] = v;
+  for (const k of Object.keys(patch)) {
+    delete fill[k];
     gone.delete(k);
   }
   for (const k of removed) {
+    delete fill[k];
     delete set[k];
     gone.add(k);
   }
-  return { set, removed: [...gone] };
+  return { ...(Object.keys(fill).length ? { fill } : {}), set, removed: [...gone] };
 }
 
 const pendingJson = (r: PendingRecord) => ({
@@ -206,6 +213,7 @@ const pendingJson = (r: PendingRecord) => ({
   id: r.id,
   ...(r.lost ? { lost: true } : {}),
   ...(r.base ? { base: r.base } : {}),
+  ...(r.changes.fill ? { fill: r.changes.fill } : {}),
   set: r.changes.set,
   removed: r.changes.removed,
 });
