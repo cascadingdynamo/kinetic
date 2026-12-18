@@ -24,8 +24,17 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClipError, fileNamed, jsonBytes, named, projectLength, say } from "@kinetic/engine";
-import { markMuted, type Problem } from "@kinetic/project";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  fileNamed,
+  jsonBytes,
+  named,
+  projectLength,
+  say,
+} from "@kinetic/engine";
+import { markMuted, type Problem, validateProject } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
@@ -47,6 +56,7 @@ import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
+import { newerProjectHeader } from "./project-upgrade.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
 
@@ -679,6 +689,12 @@ export class RenderHost {
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    // A newer file has only a version header. Its timeline length is unknown.
+    const header = newerProjectHeader(p.json);
+    if (header) {
+      const { problems } = validateProject(header, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+      throw new RenderBlockedError(problems, header);
+    }
     if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
     const partial = `${out}.partial`;

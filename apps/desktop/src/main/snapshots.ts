@@ -34,10 +34,11 @@
  * `MAX_SNAPSHOT_BYTES`) are such a failure.
  */
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { CORE_SETTINGS, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import { resolveValue } from "../shared/settings/define.js";
 import { type FileIo, ioOf, isTempName, renameWithRetry, TargetChanged } from "./atomic-file.js";
+import type { OpeningSources } from "./bundle-components.js";
 import { pidAlive } from "./export-partial.js";
 import { reasonOf } from "./keyed-file.js";
 import {
@@ -160,6 +161,66 @@ function isText(bytes: Buffer): boolean {
 
 /** A snapshot's files by their path inside it ("project.json", "components/lib/easing.ts"). */
 type Files = Map<string, Buffer>;
+
+const folded = (path: string) => path.normalize("NFC").toLowerCase();
+
+/** The opening build already sees the names in components/ and reads every
+    imported source. Keep those bytes until the copy runs. Never delay opening
+    to read unrelated files, and never turn a snapshot limit into a build error. */
+export class OpeningComponents implements OpeningSources {
+  readonly maxBytes = MAX_TEXT_BYTES;
+  private names?: Set<string>;
+  private readonly sources = new Map<string, Buffer | null>();
+  private readonly spellings = new Map<string, string>();
+  private total = 0;
+  private exceeded = false;
+
+  listed(names: readonly string[]): void {
+    // Empty directories and temporary names don't count. For an unusually large
+    // listing, leave support files to the normal walk instead of keeping a second
+    // unbounded index. The actual inputs are always retained separately.
+    if (names.length <= MAX_SNAPSHOT_FILES * 2) this.names = new Set(names);
+  }
+
+  read(file: string, bytes: Buffer | null): void {
+    if (!file.startsWith("components/") || this.sources.has(file) || this.exceeded) return;
+    if (file.split("/").some((part) => !part || part === "." || part === ".." || isTempName(part)))
+      return;
+    const data = bytes && bytes.length <= this.maxBytes && isText(bytes) ? bytes : null;
+    this.total += data?.length ?? 0;
+    if (this.total > MAX_SNAPSHOT_BYTES || this.sources.size >= MAX_SNAPSHOT_FILES * 2) {
+      this.exceeded = true;
+      this.sources.clear();
+      return;
+    }
+    this.sources.set(file, data);
+    for (let path = file; path; path = path.substring(0, path.lastIndexOf("/")))
+      this.spellings.set(folded(path), path);
+  }
+
+  inputs(): ReadonlyMap<string, Buffer | null> {
+    if (this.exceeded) throw new TooBig("The opening components exceed the snapshot limits");
+    return this.sources;
+  }
+
+  /** An input already accounted for, or a name added since the initial listing. */
+  skip(folder: string, name: string): boolean {
+    return (
+      this.sources.has(`${folder}/${name}`) ||
+      (folder === "components" && !!this.names && !this.names.has(name))
+    );
+  }
+
+  spelling(path: string): string | undefined {
+    return this.spellings.get(folded(path));
+  }
+
+  release(): void {
+    this.names?.clear();
+    this.sources.clear();
+    this.spellings.clear();
+  }
+}
 
 /** An error that means another run got there first (a name taken, a folder already gone). */
 const raced = (e: unknown) => {
@@ -287,10 +348,10 @@ export class ProjectSnapshots {
    * unchanged project thirty times keeps the older, different ones); the answer names it. Never
    * rejects.
    */
-  take(why: SnapshotWhy, bytes?: Buffer): Promise<SnapshotResult> {
+  take(why: SnapshotWhy, bytes?: Buffer, opening?: OpeningComponents): Promise<SnapshotResult> {
     this.lastTry = this.elapsed();
     const atEdit = this.edits;
-    const run = this.queue.then(() => this.takeNow(why, bytes, atEdit));
+    const run = this.queue.then(() => this.takeNow(why, bytes, atEdit, opening));
     this.queue = run.catch(() => {});
     return run;
   }
@@ -325,6 +386,7 @@ export class ProjectSnapshots {
     why: SnapshotWhy,
     bytes: Buffer | undefined,
     atEdit: number,
+    opening?: OpeningComponents,
   ): Promise<SnapshotResult> {
     const at = this.now();
     const partial = join(this.folder, `${PARTIAL}${process.pid}-${randomBytes(4).toString("hex")}`);
@@ -339,6 +401,7 @@ export class ProjectSnapshots {
         why === "restore" ? "restore" : "copy",
         bytes,
         skipped,
+        why === "open" ? opening : undefined,
       );
       const digest = snapshotDigest(files, skipped);
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
@@ -368,6 +431,8 @@ export class ProjectSnapshots {
     } catch (e) {
       if (made) await this.removeTree(partial).catch(() => {});
       return this.failed(e, why);
+    } finally {
+      opening?.release();
     }
     // Retention may be one. Never discard a good recovery point in favour of
     // a damaged file before its replacement has actually reached disk.
@@ -431,6 +496,7 @@ export class ProjectSnapshots {
     mode: "copy" | "restore" | "snapshot",
     bytes?: Buffer,
     skipped: string[] = [],
+    opening?: OpeningComponents,
   ): Promise<Files> {
     const omit = (path: string) => {
       if (skipped.length >= MAX_SNAPSHOT_FILES) throw new TooBig("Too many omitted snapshot files");
@@ -456,16 +522,38 @@ export class ProjectSnapshots {
     files.set("project.json", document);
     total = document.length;
 
+    for (const [path, data] of opening?.inputs() ?? []) {
+      if (!data) omit(path);
+      else {
+        check(data.length);
+        files.set(path, data);
+        total += data.length;
+      }
+    }
+
     const walk = async (dir: string, rel: string): Promise<void> => {
-      for (const name of (await this.io.readdir(dir)).sort()) {
+      const names = (await this.io.readdir(dir)).sort();
+      for (const name of names) {
         if (isTempName(name)) continue;
         const src = join(dir, name);
-        const path = `${rel}/${name}`;
+        let path = `${rel}/${name}`;
+        if (opening?.skip(rel, name)) continue;
         const info = await this.io.lstat(src);
+        const original = opening?.spelling(path);
+        // A case or normalization change can address the same directory entry.
+        // Two listed names remain distinct, even when they are hard links.
+        if (original && original !== path && !names.includes(basename(original))) {
+          const old = await this.io.lstat(join(dir, basename(original))).catch(() => null);
+          if (old?.ino && old.ino === info.ino && old.dev === info.dev) {
+            if (opening?.inputs().has(original)) continue;
+            path = original;
+          }
+        }
         if (info.isDirectory()) {
           await walk(src, path);
           continue;
         }
+        if (original === path) continue; // now a file, would collide with an input
         if (!info.isFile() || info.size > MAX_TEXT_BYTES) {
           if (mode === "copy") {
             omit(path);
@@ -490,10 +578,12 @@ export class ProjectSnapshots {
     const components = join(root, "components");
     const kind = await kindOf(this.io, components);
     if (kind === "dir") await walk(components, "components");
-    else if (kind !== "missing") {
+    else if (kind !== "missing" && !opening?.spelling("components")) {
       if (mode !== "copy") throw new Error("Expected a plain components folder");
       omit("components");
     }
+    // The build may read several modules concurrently.
+    skipped.sort();
     return files;
   }
 

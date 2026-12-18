@@ -13,6 +13,8 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignored `dist` folder in `apps/desktop`).
 
 ## What a render returns
+For a project from a newer version of Kinetic, the folder reader keeps the original bytes and passes on only the schema version. It skips component builds and asset loading. The editor shows the [read-only notice](project-format.md#old-and-newer-files) without drawing a frame. Validation and MP4 export report `newer-version`. Export stops before checking the timeline length or touching the output path.
+
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
 - `checkFrames(project, range, onChecked, signal)` draws a range only to find its clip errors, for the `check` tool: one job and one worker, and a PNG only of the first frame, which fails when the canvas is larger than one can be. After a clip freezes it goes on at that frame. With each frame it gives how long drawing took (`DrawCost`; a worker's first ten are marked, as they are slower): the clips' code and what the canvas does at once. Painting that the canvas puts off isn't in it, as only reading every frame back would show it. As in an export, what a component keeps between frames stays.
