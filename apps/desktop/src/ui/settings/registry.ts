@@ -249,7 +249,7 @@ const writers = new Map<string, SettingWriter>();
 /** The settings main is changing for this page now (an import, its undo), by id. */
 const askedOfMain = new Map<string, SettingWriter>();
 
-// An explicit reset or import replaces any older text edit, including a failed save awaiting
+// A reset, import or history step replaces any older text edit, including a failed save awaiting
 // retry. Each mounted field can put that edit aside and return a way to restore it on failure.
 type PutAside = () => (saved: boolean) => void;
 const drafts = new Map<string, PutAside>();
@@ -261,8 +261,25 @@ export function onSettingReplacement(id: string, putAside: PutAside): Unregister
   };
 }
 
+export function isProjectSetting(id: string): boolean {
+  const scope = settings.get(id)?.scope;
+  return scope === "project" || scope === "project-local";
+}
+
+/** A later row may wait on earlier writes. Don't replace a newer edit or another project's value. */
 export function putAsideDrafts(ids: readonly string[]) {
-  return new Map(ids.map((id) => [id, drafts.get(id)?.()]));
+  const era = projectEra;
+  return new Map(
+    ids.map((id) => {
+      const writer = lastWriterOf(id);
+      const value = storedValue(id);
+      const current = () =>
+        (!isProjectSetting(id) || projectEra === era) &&
+        lastWriterOf(id) === writer &&
+        storedValue(id) === value;
+      return [id, { current, finish: drafts.get(id)?.() }];
+    }),
+  );
 }
 
 /**
@@ -276,7 +293,7 @@ export async function askMainToWrite<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   const writer: SettingWriter = { by, window: runningInWindow() ?? MAIN_WINDOW };
-  const finish = putAsideDrafts(ids);
+  const edits = putAsideDrafts(ids);
   for (const id of ids) askedOfMain.set(id, writer);
   try {
     return await run();
@@ -284,7 +301,7 @@ export async function askMainToWrite<T>(
     await settleSettings();
     for (const id of ids) {
       if (askedOfMain.get(id) === writer) askedOfMain.delete(id);
-      finish.get(id)?.(lastWriterOf(id) === writer);
+      edits.get(id)?.finish?.(lastWriterOf(id) === writer);
     }
   }
 }
@@ -412,6 +429,8 @@ export function setLocalValues(values: Record<string, unknown>): void {
 export function clearProjectValues(): void {
   projectOpen = false;
   projectEra++;
+  // Settings can stay mounted with the same row ids as a different project opens.
+  for (const [id, putAside] of drafts) if (isProjectSetting(id)) putAside()(true);
   for (const [key, p] of pending)
     if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
   stored = { ...stored, project: {}, "project-local": {} };

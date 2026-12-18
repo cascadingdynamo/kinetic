@@ -463,6 +463,17 @@ const EDITOR_INPUT = `document.querySelector('${EDITOR_FIELD}')`;
 const SUBMIT_EDITOR = `${EDITOR_INPUT}.dispatchEvent(new window.KeyboardEvent("keydown", {
   key: "Enter", bubbles: true, cancelable: true
 }))`;
+// An offscreen document can clear focus without the focusout React listens for.
+const BLUR_EDITOR = `(() => {
+  const input = ${EDITOR_INPUT};
+  let sent = false;
+  const note = () => { sent = true; };
+  input.addEventListener("focusout", note);
+  input.blur();
+  input.removeEventListener("focusout", note);
+  if (!sent) input.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  return 0;
+})()`;
 
 // The field's input and focus also work in an offscreen document without a click target.
 async function editorSettings(a: AppHarness) {
@@ -511,6 +522,27 @@ it("a saved or unchanged edit follows outside changes and reset, even on unmount
   await s.waitFor(`!${EDITOR_INPUT}`, { label: "editor unmounted" });
   await app.whenSettled();
   expect(await app.ui(value(EDITOR))).toBe("");
+});
+
+it("Settings Undo replaces an invalid edit before restart", async () => {
+  app = await launchApp({ size: [900, 650] });
+  await app.ui(`window.__kineticTest.settings.setValue("${EDITOR}", "code {file}")`);
+  const s = await editorSettings(app);
+  await s.ui(enterText(EDITOR_INPUT, TYPED));
+  await s.ui(SUBMIT_EDITOR);
+  await app.whenSettled();
+  expect(await app.ui(value(EDITOR))).toBe(TYPED);
+  await s.ui(enterText(EDITOR_INPUT, INVALID));
+  await s.ui(BLUR_EDITOR);
+  await s.waitFor(`${EDITOR_INPUT}.getAttribute("aria-invalid") === "true"`, {
+    label: "invalid edit",
+  });
+  await s.ui(`document.body.dispatchEvent(new window.KeyboardEvent("keydown", {
+    key: "z", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true
+  }))`);
+  await s.waitFor(`${EDITOR_INPUT}.value === "code {file}"`, { label: "Undo replaced the draft" });
+  await app.ui(RESTART);
+  expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
 });
 
 it.each(["invalid", "newer", ...(process.platform === "win32" ? [] : ["failed", "retyped"])])(
@@ -772,18 +804,7 @@ it.each([
     }
     const submitText = async () => {
       if (submit === "Enter") expect(await s.ui(SUBMIT_EDITOR)).toBe(false);
-      if (submit === "blur")
-        // An offscreen document can clear focus without the focusout React listens for.
-        await s.ui(`(() => {
-          const input = ${field};
-          let sent = false;
-          const note = () => { sent = true; };
-          input.addEventListener("focusout", note);
-          input.blur();
-          input.removeEventListener("focusout", note);
-          if (!sent) input.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
-          return 0;
-        })()`);
+      if (submit === "blur") await s.ui(BLUR_EDITOR);
     };
     if (action === "close") {
       expect(await app.closeWindow()).toBe(true);

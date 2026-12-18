@@ -202,21 +202,23 @@ export async function resetSayLater(
   const back = carryWindow();
   const changed = defs.filter((d) => canReset(d.id));
   const ids = changed.map((d) => d.id);
-  const finish = putAsideDrafts(ids);
+  const edits = putAsideDrafts(ids);
   const failed: [AnySettingDef, unknown][] = [];
-  let count = 0;
+  const after = new Map<string, undefined>();
   let entry: SettingsUndoEntry | undefined;
   await recordAction(
     ids,
     async () => {
       for (const d of changed) {
-        const saved = await resetSetting(d, (def, e) => failed.push([def, e]));
-        finish.get(d.id)?.(saved);
-        if (saved) count++;
+        const edit = edits.get(d.id);
+        const saved = edit?.current() && (await resetSetting(d, (def, e) => failed.push([def, e])));
+        edit?.finish?.(!!saved);
+        if (saved) after.set(d.id, undefined);
       }
     },
-    { entry: (e) => (entry = e) },
+    { after, entry: (e) => (entry = e) },
   );
+  const count = after.size;
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
   const say = () =>

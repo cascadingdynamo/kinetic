@@ -3,7 +3,7 @@
  * door and every reader use. The bridge is faked; each test gets a fresh module.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { CORE_SECTIONS, CORE_SETTINGS, coreSetting } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
 
@@ -378,6 +378,62 @@ describe("the project scopes (plan Task 10)", () => {
   }
   const FLAG = { ...ACME, id: "test.prefs.flag", scope: "project" as const };
   const LOCAL = { ...ACME, id: "test.view.zoom", scope: "project-local" as const };
+  const word = defineSetting({
+    id: "test.editing.word",
+    section: "editing",
+    scope: "user",
+    kind: { type: "string", maxLength: 40 },
+    default: "",
+    title: "test.editing.word.title",
+    since: "1.0.0",
+  });
+
+  it("a project switch retires only the departing project's text drafts", () => {
+    const retired: string[] = [];
+    for (const scope of ["project", "project-local", "machine", "user"] as const) {
+      const id = `test.draft.${scope}`;
+      rt.registerSetting({ ...word, id, scope });
+      rt.onSettingReplacement(id, () => (saved) => {
+        if (saved) retired.push(id);
+      });
+    }
+    rt.markProjectOpen();
+    rt.setLocalValues({ "test.draft.project-local": "first" });
+    rt.setProjectValues({ "test.draft.project": "first" });
+    expect(retired).toEqual([]);
+    rt.clearProjectValues();
+    rt.markProjectOpen();
+    rt.setLocalValues({ "test.draft.project-local": "second" });
+    rt.setProjectValues({ "test.draft.project": "second" });
+    expect(retired.sort()).toEqual(["test.draft.project", "test.draft.project-local"]);
+  });
+
+  it("Reset Section leaves a more recent write out of both the reset and its Undo", async () => {
+    const { resetSayLater } = await import("../../src/ui/settings/feedback.js");
+    const { recorded, undoSetting, newestSettingEntry } = await import(
+      "../../src/ui/settings/undo.js"
+    );
+    const editor = coreSetting("kinetic.editing.editorCommand", "string");
+    rt.registerSetting(word);
+    await rt.setValue(editor.id, "code {file}");
+    await rt.setValue(word.id, "first");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const reset = bridge.settings.reset.getMockImplementation();
+    bridge.settings.reset.mockImplementationOnce(async (scope, id) => {
+      await promise;
+      await reset?.(scope, id);
+    });
+    const action = resetSayLater([editor, word]);
+    await recorded(word.id, () => rt.setValue(word.id, "second").then(() => true));
+    resolve();
+    expect((await action).count).toBe(1);
+    expect(rt.getValue(word.id)).toBe("second");
+    await undoSetting();
+    expect(rt.getValue(word.id)).toBe("first");
+    expect(newestSettingEntry()?.changes.map((c) => c.id)).toEqual([editor.id]);
+    await undoSetting();
+    expect(rt.getValue(editor.id)).toBe("code {file}");
+  });
 
   it("reads project values from the payload's prefs, and defaults again once closed", () => {
     rt.registerSetting(FLAG);
