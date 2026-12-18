@@ -26,7 +26,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readRequest, recordRequest, stageRequestStep } from "../../src/main/agent-requests.js";
-import { readAgentNotes } from "../../src/main/agent-write.js";
+import { AGENT_WRITE, readAgentNotes } from "../../src/main/agent-write.js";
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import {
@@ -2169,6 +2169,44 @@ describe("applyCalls with a base (#248)", () => {
           renameSync(a, b);
         },
       };
+
+      it.each(["once", "persistently"])(
+        "failed request cleanup cannot read the notes %s, preserving earlier writes (#428)",
+        async (fault) => {
+          await step(textTo("One"), { base: await inspectId() });
+          const previous = await readRequest(dir, as.agent, as.request);
+          const notes = await readAgentNotes(dir);
+          let failed = false;
+          let reads = 0;
+          const io = {
+            ...fullAtRename,
+            rename: async (a: string, b: string) => {
+              if (b === file()) failed = true;
+              return fullAtRename.rename(a, b);
+            },
+            readFile: async (path: string) => {
+              if (
+                failed &&
+                path.endsWith(AGENT_WRITE) &&
+                (++reads === 1 || fault === "persistently")
+              )
+                throw Object.assign(new Error("too many files"), { code: "EMFILE" });
+              return readFileSync(path);
+            },
+          };
+          expect(await step(textTo("Two"), { io })).toMatchObject({
+            ok: false,
+            refusal: { code: "project.write.diskFull" },
+          });
+          if (fault === "persistently") expect(reads).toBe(2);
+          else expect(reads).toBeGreaterThanOrEqual(2);
+          const kept = await readAgentNotes(dir);
+          expect(kept.slice(0, notes.length)).toEqual(notes);
+          if (fault === "once") expect(kept).toEqual(notes);
+          expect(await readRequest(dir, as.agent, as.request)).toEqual(previous);
+          expect(textOf()).toBe("One");
+        },
+      );
 
       it.each([
         { fault: "write", first: true },
