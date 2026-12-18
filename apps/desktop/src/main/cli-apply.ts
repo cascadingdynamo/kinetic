@@ -528,35 +528,37 @@ export async function applyCalls(
     snapped = read;
   }
   let next: Buffer | undefined;
-  const noted: string[] = []; // a note for each try
+  let note: string | undefined;
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
-    ...(request === undefined ? {} : { trackWrite: (bytes) => recordStep(request, bytes) }),
+    trackWrite: async (bytes) => {
+      const finish = request === undefined ? undefined : await recordStep(request, bytes);
+      // Settle each try under its original lock, before a retry or another writer. Ctrl+C
+      // cannot strand a failed note or make cleanup wait for the lock a second time (#428).
+      note = undefined;
+      return async (written) => {
+        if (!written && note) await dropAgentNotes(dir, [note], io).catch(() => {});
+        await finish?.(written);
+      };
+    },
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
       next = w.next;
       o.seen?.writing(w);
       // The note must be there before the rename. A failure only loses the name.
-      await noteAgentWrite(
+      note = await noteAgentWrite(
         dir,
         { before: w.bytes, next: w.next },
         by,
         { label: o.label, request: o.request },
         io,
-      ).then(
-        (id) => noted.push(id),
-        () => {},
-      );
+      ).catch(() => undefined);
       if (snapped === undefined || !w.bytes.equals(snapped))
         taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },
     ...(signal ? { lock: { signal } } : {}),
   });
-  const landed = !("problem" in r) && r.exact !== undefined;
-  const lost = landed ? noted.slice(0, -1) : noted;
-  if (lost.length > 0)
-    await withWriteLock(dir, () => dropAgentNotes(dir, lost, io), { io }).catch(() => {});
   // a conflict is not one call's fault: the guard's refusal as it gave it
   const conflict = seen?.refusal;
   if ("problem" in r)
