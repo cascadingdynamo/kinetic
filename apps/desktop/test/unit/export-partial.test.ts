@@ -23,7 +23,7 @@ import {
   PARTIAL_TAG,
   partialState,
   pidAlive,
-  writeVideo,
+  writeVideoChunk,
 } from "../../src/main/export-partial.js";
 import { OTHER_PID } from "./helpers/other-pid.js";
 
@@ -47,7 +47,7 @@ const mark = (pid: number) => `${PARTIAL_TAG}${pid}\n`;
 /** The start of an MP4 (also MOV, HEIC, M4A): a box size, then `ftyp`. */
 const mp4Head = Buffer.from([0, 0, 0, 0x20, ...Buffer.from("ftypisom"), 0, 0, 2, 0, 1, 2, 3]);
 const video = Buffer.concat([mp4Head, Buffer.alloc(1 << 20, 7)]);
-/** A video being written by `writeVideo`: the video, then the mark after a newline. */
+/** A video being written by `writeVideoChunk`: the video, then the mark after a newline. */
 const writing = (pid: number) => Buffer.concat([video, Buffer.from(`\n${mark(pid)}`)]);
 
 /** Sets `file`'s modified time well past the grace time, as a file a killed export left. */
@@ -202,7 +202,7 @@ describe("claimPartial, a long output name (#257)", () => {
     partial = `${out}.partial`;
     writeFileSync(partial, mark(999_999)); // a killed export's: moved aside, then removed
     const c = await claim();
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await c.finish(out);
     expect(readFileSync(out)).toEqual(video);
     expect(files()).toEqual([longest(".mp4")]);
@@ -338,7 +338,7 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
         await fatRename(from, to);
       },
     });
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await expect(c.finish(out)).rejects.toMatchObject({ code: "EPERM" });
     await c.discard();
     expect(files()).toEqual([]);
@@ -352,7 +352,7 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
         throw Object.assign(new Error("EIO"), { code: "EIO" });
       },
     });
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
     await c.discard();
     expect(files()).toEqual([]);
@@ -366,7 +366,7 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
         if (to === out) throw Object.assign(new Error("EIO"), { code: "EIO" });
       },
     });
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
     await c.discard();
     expect(readFileSync(out)).toEqual(video);
@@ -375,7 +375,7 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
 
   it("our own file is still removed when the export fails after the video was written", async () => {
     const c = await claimPartial(out, { alive: dead, rename: fatRename });
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await c.discard();
     expect(files()).toEqual([]);
   });
@@ -483,7 +483,7 @@ describe("finishing or discarding the claimed file", () => {
 
   it("finish writes <out> from our file and leaves nothing else", async () => {
     const c = await claim();
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     await c.finish(out);
     expect(readFileSync(out)).toEqual(video);
     expect(files()).toEqual(["video.mp4"]);
@@ -505,7 +505,7 @@ describe("finishing or discarding the claimed file", () => {
 
   it("a finished export never saves another export's file as <out>", async () => {
     const c = await claim();
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     replaceWithOthers();
     await expect(c.finish(out)).rejects.toThrow(
       `cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
@@ -515,9 +515,53 @@ describe("finishing or discarding the claimed file", () => {
     expect(files()).toEqual(["video.mp4.partial"]);
   });
 
+  it("flushes the video with its mark on before asking for final approval", async () => {
+    const events: string[] = [];
+    const c = await claimPartial(out, {
+      beforeRename: async () => {
+        events.push("approve");
+        return "replace";
+      },
+    });
+    claims.push(c);
+    await writeVideoChunk(c.handle, 0, video, 0);
+    const sync = c.handle.sync.bind(c.handle);
+    c.handle.sync = async () => {
+      events.push(await partialState(partial, dead));
+      await sync();
+    };
+    await c.finish(out);
+    expect(events).toEqual(["stale", "approve", "foreign"]);
+  });
+
+  it("checks the name again after flushing the removal of the mark", async () => {
+    const c = await claim();
+    await writeVideoChunk(c.handle, 0, video, 0);
+    const sync = c.handle.sync.bind(c.handle);
+    c.handle.sync = async () => {
+      await sync();
+      if ((await c.handle.stat()).size === video.length) replaceWithOthers();
+    };
+    await expect(c.finish(out)).rejects.toThrow("was removed or replaced");
+    await c.discard();
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("checks the name again after the video check", async () => {
+    const c = await claim();
+    await writeVideoChunk(c.handle, 0, video, 0);
+    await expect(c.finish(out, undefined, async () => replaceWithOthers())).rejects.toThrow(
+      "was removed or replaced",
+    );
+    await c.discard();
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
+    expect(existsSync(out)).toBe(false);
+  });
+
   it("finish says so plainly when our file was removed", async () => {
     const c = await claim();
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     rmSync(partial);
     await expect(c.finish(out)).rejects.toThrow("was removed or replaced by another file");
     await c.discard();
@@ -529,7 +573,7 @@ describe("finish with a look right before the video gets its name", () => {
   const claimWith = async (o: Parameters<typeof claimPartial>[1]) => {
     const c = await claimPartial(out, { alive: dead, ...o });
     claims.push(c);
-    await writeVideo(c.handle, video);
+    await writeVideoChunk(c.handle, 0, video, 0);
     return c;
   };
   const noLinks = () => Promise.reject(Object.assign(new Error("no links"), { code: "ENOTSUP" }));
@@ -647,7 +691,69 @@ describe("finish with a look right before the video gets its name", () => {
   });
 });
 
-describe("writeVideo", () => {
+describe("writeVideoChunk", () => {
+  it("keeps the recovery mark after the furthest byte across header rewrites", async () => {
+    const c = await claim();
+    const first = await writeVideoChunk(c.handle, 128, video.subarray(128), 0);
+    expect(first).toBe(video.length);
+    const end = await writeVideoChunk(c.handle, 0, video.subarray(0, 128), first);
+    expect(end).toBe(first);
+    expect(readFileSync(partial)).toEqual(writing(process.pid));
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
+  });
+
+  it("finishes short writes, but stops if the drive stops accepting bytes", async () => {
+    const c = await claim();
+    const spy = new Proxy(c.handle, {
+      get(t, k) {
+        if (k !== "write") return Reflect.get(t, k);
+        return (b: Uint8Array, start: number, len: number, p: number) =>
+          t.write(b, start, Math.min(13, len), p);
+      },
+    });
+    await writeVideoChunk(spy, 0, mp4Head, 0);
+    expect(readFileSync(partial).subarray(0, mp4Head.length)).toEqual(mp4Head);
+    const stopped = { write: async () => ({ bytesWritten: 0 }) } as unknown as typeof c.handle;
+    await expect(writeVideoChunk(stopped, 0, video, 0)).rejects.toThrow();
+  });
+
+  it("checks the exact length after final approval with the recovery mark still on", async () => {
+    const c = await claimPartial(out, {
+      beforeRename: async () => {
+        await writeVideoChunk(c.handle, video.length, Uint8Array.of(0), video.length);
+        return "replace";
+      },
+    });
+    claims.push(c);
+    await writeVideoChunk(c.handle, 0, video, 0);
+    await expect(
+      c.finish(out, undefined, async (length) => {
+        expect(length).toBe(video.length + 1);
+        expect(await partialState(partial, alive)).toBe("stale");
+        throw new Error("unexpected sample");
+      }),
+    ).rejects.toThrow("unexpected sample");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("allows cancellation during final approval without replacing a file", async () => {
+    writeFileSync(out, "keep");
+    const controller = new AbortController();
+    const c = await claimPartial(out, {
+      beforeRename: async () => {
+        controller.abort();
+        return "replace";
+      },
+    });
+    claims.push(c);
+    await writeVideoChunk(c.handle, 0, video, 0);
+    await expect(c.finish(out, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(readFileSync(out, "utf8")).toBe("keep");
+    await c.discard();
+    expect(existsSync(partial)).toBe(false);
+  });
+
   it("leaves the video followed by our mark, so the file stays recognisably ours until finish", async () => {
     const { handle } = await claim();
     // what another export would see at each step: never a file it may take for a user's
@@ -663,7 +769,7 @@ describe("writeVideo", () => {
         };
       },
     });
-    await writeVideo(spy, video);
+    await writeVideoChunk(spy, 0, video, 0);
     expect(seen).toEqual(["write:stale", "write:stale"]);
     expect(readFileSync(partial)).toEqual(writing(process.pid));
   });
@@ -674,7 +780,7 @@ describe("writeVideo", () => {
     const target = join(dir, "target.bin");
     writeFileSync(target, "keep");
     if (process.platform !== "win32") symlinkSync(target, partial);
-    await writeVideo(handle, video);
+    await writeVideoChunk(handle, 0, video, 0);
     expect(readFileSync(target, "utf8")).toBe("keep");
   });
 });

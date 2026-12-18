@@ -445,8 +445,8 @@ it("says when the components' code changed", async () => {
 /** What each frame was drawn from: its number, and the project given. */
 const drawnFrom = () =>
   host.renderFrame.mock.calls.map(([p, frame]) => {
-    const { json, componentCode } = p as LoadedProject;
-    return { frame, json: json as ProjectJson, componentCode };
+    const { json, componentCode, componentFiles } = p as LoadedProject;
+    return { frame, json: json as ProjectJson, componentCode, componentFiles };
   });
 interface ProjectJson {
   tracks: { clips: { id: string; enabled?: boolean; transform?: object }[] }[];
@@ -483,9 +483,10 @@ describe("before and after", () => {
       [3, { x: 2 }],
       [7, { x: 2 }],
     ]);
-    // the very same code on both sides, today's
+    // Both sides draw with today's bundle and the files the host accepts from that build.
     expect(new Set(drawn.map((d) => d.componentCode)).size).toBe(1);
     expect(drawn[0]?.componentCode).toContain("0.4 + 0.6");
+    for (const d of drawn) expect(d.componentFiles).toEqual(["components/Badge.ts"]);
     expect(labels()).toEqual([
       "Before 3  0:00.1",
       "After 3  0:00.1",

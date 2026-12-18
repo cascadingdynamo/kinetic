@@ -58,6 +58,7 @@
     "bounds.test.ts": 1,
     "cli.test.ts": 89,
     "component-ink.test.ts": 3,
+    "export-stream.test.ts": 18,
     "golden.test.ts": 1,
     "mcp-approval.test.ts": 34,
     "mcp-evals.test.ts": 38,

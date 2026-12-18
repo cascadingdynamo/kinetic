@@ -61,7 +61,23 @@ afterEach(() => {
 });
 
 const start = (o: { first: number; last: number; until?: number; skip?: string[] }) => {
-  const load = { project: {}, componentCode: "", assets: [] };
+  const load = {
+    project: {
+      schemaVersion: 3,
+      settings: { width: 16, height: 16, fps: 30, durationFrames: 10, background: "#000000" },
+      assets: [],
+      tracks: [
+        {
+          id: "t",
+          kind: "visual",
+          name: "T",
+          clips: ["a", "b"].map((id) => ({ id, component: "C", from: 0, duration: 10, props: {} })),
+        },
+      ],
+    },
+    componentCode: "",
+    assets: [],
+  };
   const limits = { frameTimeoutMs: 3000, stallTimeoutMs: 30_000, loadTimeoutMs: 10_000 };
   give({ type: "check", jobId: 7, load, until: 1e9, skip: [], ...limits, ...o });
 };
@@ -162,6 +178,7 @@ it("stops when it is cancelled", () => {
 it("passes on how long a frame took to draw", () => {
   start({ first: 0, last: 9 });
   const cost = { ms: 40, clips: [["a", 40]] as [string, number][] };
+  worker().say({ type: "drew", frame: 0 });
   worker().say({ type: "checked", frame: 0, clipErrors: [], cost });
   worker().checked(1);
   expect(checked()[0]).toMatchObject({ cost });

@@ -25,6 +25,7 @@ function snapshot(dir: string): Record<string, number> {
 describe("loadProjectFolder", () => {
   it("loads the ok fixture", async () => {
     const r = await loadProjectFolder(fx("ok"));
+    expect(r.componentFiles).toEqual(["components/Badge.ts"]);
     expect(r.problems).toEqual([]);
     expect(r.json).not.toBeNull();
     expect(r.componentCode).not.toBeNull();
@@ -39,10 +40,11 @@ describe("loadProjectFolder", () => {
         assets: [{ id: "logo", type: "image", path: "missing.png" }],
       }),
     );
-    const bundle = vi.fn(async () => ({ code: "unused", problems: [] }));
+    const bundle = vi.fn(async () => ({ code: "unused", files: [], problems: [] }));
     const loaded = await loadProjectFolder(fx("ok"), { bytes, bundle });
     expect(bundle).not.toHaveBeenCalled();
     expect(loaded.bytes).toBe(bytes);
+    expect(loaded.componentFiles).toEqual([]);
     expect(loaded.assetFiles.size).toBe(0);
     expect(loaded.problems).toEqual([]);
     // CLI and agent validation still see the actual version, not an empty current project.

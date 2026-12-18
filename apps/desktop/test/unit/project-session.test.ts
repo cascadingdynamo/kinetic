@@ -229,7 +229,8 @@ describe("ProjectSession watching", () => {
   const bundle: BundleComponents = async (dir) => {
     await onBundle.shift()?.();
     const names = await ft.io.readdir(join(dir, "components")).catch(() => [] as string[]);
-    return { code: names.sort().join("\n"), problems: [] };
+    names.sort();
+    return { code: names.join("\n"), files: names.map((f) => `components/${f}`), problems: [] };
   };
 
   beforeEach(() => {
