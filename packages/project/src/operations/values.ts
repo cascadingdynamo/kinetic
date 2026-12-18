@@ -13,11 +13,18 @@ import {
   copyJson,
   defaultTransform,
   easingSchema,
+  joined,
+  named,
   PROP_KIND_TRAITS,
   type PropDef,
   p,
+  type Quoted,
+  quoted,
+  type Sentence,
+  say,
   TRANSFORM_KEYS,
   type TransformKey,
+  zodSays,
 } from "@kinetic/engine";
 import { z } from "zod";
 import { isWritableJson } from "../plain-json.js";
@@ -54,7 +61,7 @@ export const pathField = z
   .superRefine((path, c) => {
     const bad = path.find((s) => RESERVED_NAMES.has(s));
     if (bad !== undefined)
-      c.addIssue({ code: "custom", message: `"${bad}" can't be a name in a value's path` });
+      c.addIssue({ code: "custom", message: `${quoted(bad)} can't be a name in a value's path` });
   });
 
 /** Where a value is: its clip, the object that holds it (absent: a clip without a transform). */
@@ -62,7 +69,7 @@ export interface ValueAt {
   at: ClipAt;
   path: string[];
   /** The value's name in messages: `"size"`, `"transform.x"`, `"Shadow.blur"`. */
-  label: string;
+  label: Quoted;
   container: Obj | undefined;
   name: string;
   /** Whether the container has it (else the default applies). */
@@ -75,7 +82,7 @@ export interface ValueAt {
 /** Where a value lives in its clip: the object that holds it, its name in messages, its modifier. */
 interface ValueHome {
   container: Obj | undefined;
-  label: string;
+  label: Quoted;
   modifier?: Obj;
 }
 
@@ -84,31 +91,31 @@ interface ValueHome {
  * path names no value of it: the one value-path rule, shared by `locateValue` and
  * `valuePathProblem`.
  */
-function valueHome(clip: Obj, trackKind: unknown, path: readonly string[]): ValueHome | string {
+function valueHome(clip: Obj, trackKind: unknown, path: readonly string[]): ValueHome | Sentence {
   const clipId = String(clip.id);
   if (trackKind !== "visual")
-    return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
-  if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
+    return say`Clip ${quoted(clipId)} is an audio clip: it has no props, transform or modifiers`;
+  if (!isValuePath(path)) return say`The ${PATH_SHAPE}`;
   const reserved = path.find((s) => RESERVED_NAMES.has(s));
-  if (reserved !== undefined) return `"${reserved}" can't be a name in a value's path`;
+  if (reserved !== undefined) return say`${quoted(reserved)} can't be a name in a value's path`;
   const name = path[path.length - 1] as string;
   if (path[0] === "props") {
-    if (!isObj(clip.props)) return `Clip "${clipId}" has no props object`;
-    return { container: clip.props, label: `"${name}"` };
+    if (!isObj(clip.props)) return say`Clip ${quoted(clipId)} has no props object`;
+    return { container: clip.props, label: quoted(name) };
   }
   if (path[0] === "transform") {
     if (!(TRANSFORM_KEYS as readonly string[]).includes(name))
-      return `"${name}" is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
+      return say`${quoted(name)} is not a transform value (${joined(TRANSFORM_KEYS.map(named), ", ")})`;
     if (clip.transform !== undefined && !isObj(clip.transform))
-      return `Clip "${clipId}" has a transform that is not an object`;
-    return { container: clip.transform as Obj | undefined, label: `"transform.${name}"` };
+      return say`Clip ${quoted(clipId)} has a transform that is not an object`;
+    return { container: clip.transform as Obj | undefined, label: quoted(`transform.${name}`) };
   }
   const id = path[1];
   const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];
   const modifier = mods.find((m): m is Obj => isObj(m) && m.id === id);
-  if (!modifier) return `Clip "${clipId}" has no modifier "${id}"`;
-  if (!isObj(modifier.props)) return `Modifier "${id}" has no props object`;
-  return { container: modifier.props, label: `"${String(modifier.type)}.${name}"`, modifier };
+  if (!modifier) return say`Clip ${quoted(clipId)} has no modifier ${quoted(id)}`;
+  if (!isObj(modifier.props)) return say`Modifier ${quoted(id)} has no props object`;
+  return { container: modifier.props, label: quoted(`${String(modifier.type)}.${name}`), modifier };
 }
 
 /**
@@ -121,7 +128,7 @@ export function valuePathProblem(
   clip: Readonly<Record<string, unknown>>,
   trackKind: unknown,
   path: readonly string[],
-): string | null {
+): Sentence | null {
   const home = valueHome(clip as Obj, trackKind, path);
   return typeof home === "string" ? home : null;
 }
@@ -131,7 +138,7 @@ export function locateValue(
   doc: ProjectDoc,
   clipId: string,
   path: string[],
-): ValueAt | string | Refusal {
+): ValueAt | Sentence | Refusal {
   const at = findClip(doc, clipId);
   if (!at) return noClip(doc, clipId);
   const home = valueHome(at.clip, at.track.kind, path);
@@ -156,13 +163,15 @@ const TRANSFORM_DEF = p.number();
 type DefLookup =
   | { def: PropDef; fallback: unknown }
   /** Kinetic can't see the definition (no table, an unknown component or modifier type). */
-  | { unknown: string }
+  | { unknown: Sentence }
   /** The definition is known and doesn't declare the name. */
-  | { undeclared: string };
+  | { undeclared: Sentence };
 
 /** The props there are, those closest to `wanted` when there are many. */
-const propsOf = (defs: Record<string, PropDef>, wanted: string): string =>
-  `Props: ${[...closest(Object.keys(defs), wanted)].join(", ") || "none"}.`;
+const propsOf = (defs: Record<string, PropDef>, wanted: string): Sentence => {
+  const names = [...closest(Object.keys(defs), wanted)].map(quoted);
+  return say`Props: ${names.length > 0 ? joined(names, ", ") : "none"}.`;
+};
 
 /** What `lookupDef` reads of a value: where it is, and its clip and modifier. */
 type DefQuery = Pick<ValueAt, "path" | "name" | "modifier"> & { at: { clip: Obj } };
@@ -176,10 +185,10 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
   if (v.modifier) {
     const type = String(v.modifier.type);
     const md = ctx.modifiers.get(type);
-    if (!md) return { unknown: `Kinetic doesn't know the modifier "${type}"` };
+    if (!md) return { unknown: say`Kinetic doesn't know the modifier ${quoted(type)}` };
     if (!Object.hasOwn(md.props, v.name))
       return {
-        undeclared: `Modifier "${type}" has no prop "${v.name}". ${propsOf(md.props, v.name)}`,
+        undeclared: say`Modifier ${quoted(type)} has no prop ${quoted(v.name)}. ${propsOf(md.props, v.name)}`,
       };
     const def = md.props[v.name] as PropDef;
     return { def, fallback: def.default };
@@ -189,13 +198,13 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
   const builtin = BUILTIN_COMPONENTS.get(component);
   if (!builtin && ctx.components === null)
     return {
-      unknown: `Kinetic can't check the props of "${component}" because the project's components didn't compile. Fix the component errors, then try again.`,
+      unknown: say`Kinetic can't check the props of ${quoted(component)} because the project's components didn't compile. Fix the component errors, then try again.`,
     };
   const known = builtin ?? ctx.components?.get(component);
-  if (!known) return { unknown: `Kinetic doesn't know the component "${component}"` };
+  if (!known) return { unknown: say`Kinetic doesn't know the component ${quoted(component)}` };
   if (!Object.hasOwn(known.props, v.name))
     return {
-      undeclared: `Component "${component}" has no prop "${v.name}". ${propsOf(known.props, v.name)} Add the prop to the component first.`,
+      undeclared: say`Component ${quoted(component)} has no prop ${quoted(v.name)}. ${propsOf(known.props, v.name)} Add the prop to the component first.`,
     };
   const def = known.props[v.name] as PropDef;
   return { def, fallback: def.default };
@@ -210,7 +219,7 @@ export function valueDef(
   doc: ProjectDoc,
   v: ValueAt,
   ctx: OperationContext,
-): { def: PropDef; fallback: unknown } | string {
+): { def: PropDef; fallback: unknown } | Sentence {
   const d = lookupDef(doc, v, ctx);
   if ("unknown" in d) return d.unknown;
   if ("undeclared" in d) return d.undeclared;
@@ -218,10 +227,10 @@ export function valueDef(
 }
 
 /** Why `index` is past the end of the values beside `v` (it can go at most after the last), or null. */
-export function indexBesideProblem(v: ValueAt, index: number): string | null {
+export function indexBesideProblem(v: ValueAt, index: number): Sentence | null {
   const others = Object.keys(v.container ?? {}).filter((k) => k !== v.name).length;
   return index > others
-    ? `index ${index} is past the end of the values beside ${v.label} (${others})`
+    ? say`index ${index} is past the end of the values beside ${v.label} (${others})`
     : null;
 }
 
@@ -252,19 +261,19 @@ export function interpOf(def: PropDef): "number" | "int" | "color" | "discrete" 
 }
 
 /** Why `value` can't be a static value of `def` (named `label`), or null. */
-export function staticValueProblem(def: PropDef, label: string, value: unknown): string | null {
-  if (value === undefined) return `A value for ${label} is needed`;
-  if (!isWritableJson(value)) return `The value for ${label} is not plain JSON`;
+export function staticValueProblem(def: PropDef, label: Quoted, value: unknown): Sentence | null {
+  if (value === undefined) return say`A value for ${label} is needed`;
+  if (!isWritableJson(value)) return say`The value for ${label} is not plain JSON`;
   const r = def.schema.safeParse(value);
   if (r.success) return null;
-  return `The value for ${label} is refused: ${r.error.issues[0]?.message ?? "wrong type"}`;
+  return say`The value for ${label} is refused: ${r.error.issues[0] ? zodSays(r.error.issues[0]) : "wrong type"}`;
 }
 
 /** Why `easing` is not a keyframe easing (null removes one), or null. */
-export function easingProblem(easing: unknown): string | null {
+export function easingProblem(easing: unknown): Sentence | null {
   if (easing === undefined || easing === null || easingSchema.safeParse(easing).success)
     return null;
-  return "The easing must be an easing name (linear, hold, easeInQuad, …) or { cubicBezier: [x1, y1, x2, y2] }";
+  return say`The easing must be an easing name (linear, hold, easeInQuad, …) or { cubicBezier: [x1, y1, x2, y2] }`;
 }
 
 /** A copy of a parsed JSON value, the very value the file held: -0 and an own "__proto__" member
@@ -338,13 +347,13 @@ export function restoreCall(doc: ProjectDoc, clipId: string, path: string[]): Op
 }
 
 /** The refusal for a key id the value doesn't have: it names the keys it has. */
-export function noKey(label: string, id: string, keys: readonly Obj[]): Refusal {
+export function noKey(label: Quoted, id: string, keys: readonly Obj[]): Refusal {
   return notFound(
     "key.notFound",
-    "key",
+    say`key`,
     id,
     keys.flatMap((k) => (typeof k.id === "string" ? [k.id] : [])),
-    { field: "key", owner: label, plural: "its keys" },
+    { field: "key", owner: label, plural: say`its keys` },
   );
 }
 

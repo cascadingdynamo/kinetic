@@ -55,6 +55,10 @@
           }
         }
       }
+    },
+    {
+      "includes": ["packages/engine/src/**", "packages/project/src/**", "apps/desktop/src/**"],
+      "linter": { "rules": { "suspicious": { "noExplicitAny": "error" } } }
     }
   ]
 }

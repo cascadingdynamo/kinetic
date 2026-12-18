@@ -3,20 +3,13 @@
    scroll pane whose gutter is always kept. Nothing a setting does (changing, an error, a reset)
    or switching App and Project moves anything. */
 
-/* The window's content: App | Project on top, the search line and the sections, the footer. */
+/* The window's content: one header row (App | Project, the search, ⋯), the sections, the footer. */
 .k-settings-window {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   background: var(--k-panel-2);
-}
-.k-settings-tabs {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: var(--k-space-3) var(--k-space-3) var(--k-space-3) var(--k-space-4);
-  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-settings-foot {
   flex: none;

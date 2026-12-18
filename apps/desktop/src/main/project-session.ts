@@ -15,9 +15,11 @@
  * kept bytes to what it wrote, so a reload that reads them finds nothing new: ours are told from
  * others' by content, never by timing.
  */
+
 import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import type { Problem, Touched } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
@@ -362,7 +364,7 @@ export class ProjectSession {
       this.stopWatching();
       const reason = cause instanceof Error ? cause.message : String(cause);
       this.report(
-        `Kinetic can't watch this folder for changes: ${reason}. Reopen the project to try again.`,
+        say`Kinetic can't watch this folder for changes: ${quoted(reason)}. Reopen the project to try again.`,
         [],
       );
       return;
@@ -384,7 +386,7 @@ export class ProjectSession {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Tells the UI about a problem; no load, so the last good project stays on screen. */
-  private report(message: string, changed: string[]): void {
+  private report(message: Sentence, changed: string[]): void {
     this.send({
       dir: this.dir,
       name: basename(this.dir),
@@ -557,7 +559,7 @@ export class ProjectSession {
       if (this.closed) return;
       if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
-      this.report(`Couldn't reload the project: ${why}`, changedNow);
+      this.report(say`Couldn't reload the project: ${quoted(why)}`, changedNow);
       if (this.ownWrites > this.readWrites && this.retriedFor !== this.ownWrites) {
         this.retriedFor = this.ownWrites;
         this.changed.add("project.json");

@@ -6,15 +6,18 @@
  * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { clipErrorsOf, problemsOf } from "../shared/worker-words.js";
 import {
   type DiagMessage,
+  disabledMessage,
   type FromWorker,
   HEARTBEAT_INTERVAL_MS,
   type HostJob,
   type HostReply,
   type StripPicture,
+  type WorkerClipError,
   watchdogMessage,
 } from "../worker/protocol.js";
 import type { HostApi } from "./host-api.js";
@@ -68,6 +71,9 @@ function log(
 }
 
 type Job = Exclude<HostJob, { type: "cancel" | "strip" }>;
+
+/** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
+const until = say`its code or project.json changes`;
 
 class Run {
   private worker: Worker | undefined;
@@ -152,7 +158,7 @@ class Run {
   private loadGuard(file: string): void {
     const ms = this.job.loadTimeoutMs;
     this.arm(ms, () => {
-      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
+      const message = say`${quoted(file)} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
       this.fatal(message, true, {
         severity: "error",
@@ -177,8 +183,9 @@ class Run {
       case "loaded":
         this.stallGuard(this.job.type === "export" ? "starting the encoder" : "starting the frame");
         if (this.problems === undefined) {
-          this.problems = m.problems;
-          this.reply({ type: "loaded", jobId, problems: m.problems, components: m.components });
+          // made here, not in the worker, whose component code could change the words
+          this.problems = problemsOf(m.problems, this.job.load.project, m.components);
+          this.reply({ type: "loaded", jobId, problems: this.problems, components: m.components });
         }
         if (this.job.type === "inspect") {
           this.reply({ type: "inspected", jobId, components: m.components });
@@ -268,8 +275,12 @@ class Run {
     if (ended) this.end();
   }
 
-  private clipErrors(fromWorker: ClipError[]): ClipError[] {
-    return [...this.watchdogErrors, ...fromWorker.filter((e) => !this.newSkips.has(e.clipId))];
+  private clipErrors(fromWorker: WorkerClipError[]): ClipError[] {
+    const disabled = disabledMessage(this.job.frameTimeoutMs, until);
+    return [
+      ...this.watchdogErrors,
+      ...clipErrorsOf(fromWorker, disabled).filter((e) => !this.newSkips.has(e.clipId)),
+    ];
   }
 
   private restart(clipId: string, component: string, frame: number): void {

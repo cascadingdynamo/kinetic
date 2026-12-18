@@ -1,12 +1,12 @@
-import { type ClipError, defaultTransform } from "@kinetic/engine";
+import { defaultTransform } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
 import {
   type DiagMessage,
-  disabledMessage,
   type FromWorker,
   type LoadPayload,
   type ToWorker,
+  type WorkerClipError,
   watchdogMessage,
 } from "../../src/worker/protocol.js";
 
@@ -37,7 +37,7 @@ class FakeWorker {
     this.reply({ type: "loaded", problems: [], components: {} });
   }
   /** Answers a bitmap request. */
-  bitmap(frame: number, clipErrors: ClipError[] = []): void {
+  bitmap(frame: number, clipErrors: WorkerClipError[] = []): void {
     const bitmap = { frame } as unknown as ImageBitmap;
     this.reply({
       type: "bitmap",
@@ -170,7 +170,7 @@ describe("PreviewWorker", () => {
         component: "Spin",
         frame: 10,
         kind: "timed-out",
-        message: disabledMessage(500),
+        said: { form: "disabled" },
       },
     ]);
     const r = await f;

@@ -101,7 +101,7 @@ export function createSettled(target: SettledTarget) {
   };
 }
 
-const settled = createSettled(globalThis as never);
+const settled = createSettled(globalThis as Parameters<typeof createSettled>[0]);
 export const beginWork = settled.begin;
 export const addBusyProbe = settled.probe;
 /** An extra window's document: its animations count while it is open (windows/mount.ts). */
@@ -114,5 +114,5 @@ exposeForTests(
     whenSettled: (ms?: number) => settled.whenSettled(ms),
     busy: () => settled.busy(),
   },
-  globalThis as never,
+  globalThis as unknown as Parameters<typeof exposeForTests>[2],
 );

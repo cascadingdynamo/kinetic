@@ -1,6 +1,8 @@
 /** The wrapper every agent tool runs in: the input, the access, and refusals an agent can act on. */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -454,8 +456,8 @@ describe("a refusal's text", () => {
     }));
     const text = refusalText(edit, {
       code: "conflict.changedSince",
-      message: "m".repeat(9000),
-      fix: "Call find first.",
+      message: "m".repeat(9000) as Sentence,
+      fix: say`Call find first.`,
       field: "read_id",
       conflicts,
       accepted: Array.from({ length: 300 }, () => "y".repeat(2000)),
@@ -467,13 +469,14 @@ describe("a refusal's text", () => {
 
   it("lists at most 20 values", () => {
     const accepted = Array.from({ length: 300 }, (_, i) => i);
-    const text = refusalText(edit, { code: "clip.notFound", message: "No.", accepted });
+    const text = refusalText(edit, { code: "clip.notFound", message: say`No.`, accepted });
     expect(text).toContain("- 19\n- and 280 more");
     expect(text).not.toContain("- 20\n");
   });
 
   it("keeps a handler's own advice, unless it is for the command line", () => {
-    const text = (fix: string) => refusalText(edit, { code: "a.b", message: "No.", fix });
+    const text = (fix: string) =>
+      refusalText(edit, { code: "a.b", message: say`No.`, fix: fix as Sentence });
     expect(text("Use the next frame.")).toContain("Fix: Use the next frame.");
     expect(text("Run `kinetic validate /p`.")).not.toContain("validate");
     expect(text("Give `--base`.")).not.toContain("--base");
@@ -481,7 +484,9 @@ describe("a refusal's text", () => {
 
   it("drops a stack", () => {
     const stack = "Bad.\n    at run (/x/run.ts:1:2)\n    at go (/x/go.ts:3:4)";
-    expect(refusalText(edit, { code: "a.b", message: stack })).not.toMatch(/run\.ts|go\.ts/);
+    expect(refusalText(edit, { code: "a.b", message: stack as Sentence })).not.toMatch(
+      /run\.ts|go\.ts/,
+    );
   });
 });
 
@@ -515,9 +520,9 @@ describe("refusals shared with the command line", () => {
       expect(fix, "add it to FIXES in run-tool.ts").toBeDefined();
       const text = refusalText(tool, {
         code,
-        message: "No.",
+        message: say`No.`,
         field: "id",
-        fix: "Run `kinetic validate /p`, or give `--project <dir>`.",
+        fix: say`Run \`kinetic validate /p\`, or give \`--project <dir>\`.`,
       } as Refusal);
       expect(text).toContain(fix);
       expect(text).not.toMatch(/\bkinetic [a-z]|--[a-z]/);
@@ -538,7 +543,7 @@ describe("refusals shared with the command line", () => {
   });
 
   it("names the setting as the tool does", () => {
-    const refusal = { code: "setting.unknown", message: "No.", field: "id" };
+    const refusal = { code: "setting.unknown", message: say`No.`, field: "id" };
     expect(refusalText(setSetting, refusal)).toContain("Argument: setting_id");
     expect(refusalText(edit, refusal)).not.toContain("Argument");
   });

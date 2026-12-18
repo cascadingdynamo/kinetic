@@ -7,7 +7,7 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type Sentence } from "@kinetic/engine";
 import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
@@ -175,7 +175,7 @@ function lint(tool: Tool, text: string, code: string) {
   const field = /^Argument: (.*)$/m.exec(text)?.[1];
   const refusal = {
     code,
-    message: said?.[2] as string,
+    message: said?.[2] as Sentence,
     ...(field === undefined ? {} : { field }),
     ...(/^(Accepted|Example):/m.test(text) ? { accepted: [] } : {}),
   };

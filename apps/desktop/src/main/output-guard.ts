@@ -6,6 +6,7 @@
  */
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { fileNamed, type Sentence, say } from "@kinetic/engine";
 import { parseProjectText } from "@kinetic/project";
 import { CODE_FOLDER } from "../shared/code-files.js";
 import { isInside } from "./library.js";
@@ -86,28 +87,29 @@ async function ownFiles(project: Project): Promise<string[]> {
 }
 
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
-export async function whyNotWrite(file: string, project: Project): Promise<string | null> {
-  const no = (why: string) => `cannot write ${file}: ${why}. Choose another name for the output.`;
+export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
+  const no = (why: Sentence) =>
+    say`cannot write ${fileNamed(file)}: ${why}. Choose another name for the output.`;
   const there = await placeOf(file);
   const folder = there ? dirname(there.real) : (await placeOf(dirname(file)))?.real;
   // without its folder it can't be written anyway
   if (folder === undefined) return null;
   if (await within(folder, join(project.dir, LOCAL_DIR)))
-    return no(`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
+    return no(say`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
   if (!there) {
     if ((await lstat(file).catch(() => null))?.isSymbolicLink())
-      return no("it is a link to a file that isn't there");
+      return no(say`it is a link to a file that isn't there`);
     // a missing file has no id, so by path: it would silently become the asset
     const name = folded(join(folder, basename(file)));
     for (const path of await assetPaths(project)) {
       const at = dirname(path);
       const real = leaves(path, project) ? at : (await placeOf(at))?.real;
       if (real && folded(join(real, basename(path))) === name)
-        return no("the project has an asset of that name, whose file is missing");
+        return no(say`the project has an asset of that name, whose file is missing`);
     }
     return null;
   }
-  const own = no("the project needs the file that is there");
+  const own = no(say`the project needs the file that is there`);
   if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
   // by where it is too, as given and in fact: a link may lead out of them, or a folder in them
   // not be readable

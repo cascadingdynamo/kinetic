@@ -4,6 +4,7 @@
  * Project, or opening another project) asks first. "Quit Without Saving" drops them and quits;
  * Cancel keeps everything. With nothing unsaved nothing is asked.
  */
+import { say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const closeRequests: string[] = [];
@@ -288,7 +289,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
         start.resolve();
         await release.promise;
         return refuse
-          ? { refusal: { code: "code.diskFull", message: "full" } }
+          ? { refusal: { code: "code.diskFull", message: say`full` } }
           : {
               undo: { ...change, text: "old" },
               touched: [{ file: change.file }],

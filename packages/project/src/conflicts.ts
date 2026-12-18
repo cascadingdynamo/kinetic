@@ -5,7 +5,15 @@
  * `conflictRefusal`); a whole-clip move since the read is followed instead (`followMoves`). The
  * one place that diffs a base: `kinetic apply` uses it now, the MCP server later.
  */
-import type { PropDef } from "@kinetic/engine";
+import {
+  capitalized,
+  joined,
+  type PropDef,
+  type Quoted,
+  quoted,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import { countsFrames, FRAME_FIELD_PATHS } from "./frame-values.js";
 import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
 import { registryOf } from "./operations/clips.js";
@@ -190,15 +198,17 @@ export function valueAt(doc: ProjectDoc, t: Value): unknown {
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** Where a value is, in words: `"props.opacity" of clip "title"`. */
-function place(c: Value): string {
+function place(c: Value): Sentence | Quoted {
   // a key is named by its prop: its id says nothing to whoever was shown its frame
   const keys = c.path.indexOf("keyframes", 2);
   const key = keys > 0 ? "a key of " : "";
   // cut so the longest message stays under MAX_REFUSAL_LENGTH
   const path = cut((keys > 0 ? c.path.slice(0, keys) : c.path).join("."), 28);
   const clip = c.clip === undefined ? "" : cut(c.clip, 20);
-  if (c.clip === undefined) return path === "" ? "the project" : `"${path}"`;
-  return path === "" ? `clip "${clip}"` : `${key}"${path}" of clip "${clip}"`;
+  if (c.clip === undefined) return path === "" ? say`the project` : quoted(path);
+  return path === ""
+    ? say`clip ${quoted(clip)}`
+    : say`${key}${quoted(path)} of clip ${quoted(clip)}`;
 }
 
 /** No value to show: an order or a place ("#order", "#place"), or the whole project. */
@@ -206,10 +216,18 @@ export const noValue = (t: Value) =>
   (t.clip === undefined && t.path.length === 0) || t.path.some((p) => p.startsWith("#"));
 
 /** What a value is now, in words; nothing where it has none (`noValue`). */
-function nowText(c: Conflict): string {
-  if (noValue(c)) return "";
-  if (c.now === undefined) return " (now gone)";
-  return ` (now ${cut(JSON.stringify(c.now) ?? String(c.now), 20)})`;
+function nowText(c: Conflict): Sentence {
+  if (noValue(c)) return say``;
+  if (c.now === undefined) return say` (now gone)`;
+  const now =
+    typeof c.now === "number"
+      ? c.now
+      : quoted(
+          typeof c.now === "string"
+            ? cut(c.now, 20)
+            : cut(JSON.stringify(c.now) ?? String(c.now), 20),
+        );
+  return say` (now ${now})`;
 }
 
 /**
@@ -219,13 +237,13 @@ function nowText(c: Conflict): string {
  */
 export function unseenWarning(
   changed: readonly Touched[],
-  advice = "Read the project again before you give another base.",
-): string | null {
+  advice: Sentence = say`Read the project again before you give another base.`,
+): Sentence | null {
   const places = changed.filter((t): t is Value => isValue(t) && !isShiftMarker(t)).map(place);
   if (places.length === 0) return null;
   const more = places.length - NAMED;
-  const names = `${places.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-  return `Others changed ${names} since your read. ${advice}`;
+  const names = say`${joined(places.slice(0, NAMED), ", ")}${more > 0 ? say` and ${more} more` : ""}`;
+  return say`Others changed ${names} since your read. ${advice}`;
 }
 
 /**
@@ -233,15 +251,15 @@ export function unseenWarning(
  * null when none did. Each later step follows them too until the agent reads again, so frames it
  * already moved itself would move twice: it says which frames to use.
  */
-export function movedWarning(moved: ReadonlyMap<string, number> = new Map()): string | null {
+export function movedWarning(moved: ReadonlyMap<string, number> = new Map()): Sentence | null {
   if (moved.size === 0) return null;
   const each = [...moved].map(
     ([clip, d]) =>
-      `clip "${cut(clip, 20)}" moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"}`,
+      say`clip ${quoted(cut(clip, 20))} moved ${Math.abs(d)} frames ${d > 0 ? "later" : "earlier"}`,
   );
   const more = each.length - NAMED;
-  const names = `${each.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more moved` : ""}`;
-  return `Since your read ${names}; your changes followed. Keep using the frames you read, or read the project again.`;
+  const names = say`${joined(each.slice(0, NAMED), ", ")}${more > 0 ? say` and ${more} more moved` : ""}`;
+  return say`Since your read ${names}; your changes followed. Keep using the frames you read, or read the project again.`;
 }
 
 /** How many values or clips a warning names. */
@@ -255,14 +273,14 @@ const READ_AGAIN = "Read the project again; use that read as your base.";
 /** What a refusal says of `conflicts`: the first, what it is now, and how many there are. */
 export function changedWords(
   conflicts: readonly Conflict[],
-  what = "changed since your read",
-): string {
+  what: Sentence = say`changed since your read`,
+): Sentence {
   const [first] = conflicts;
-  if (first === undefined) return "";
-  const lead = `${place(first)} ${what}${nowText(first)}`;
+  if (first === undefined) return say``;
+  const lead = say`${place(first)} ${what}${nowText(first)}`;
   return conflicts.length === 1
-    ? `${lead.charAt(0).toUpperCase()}${lead.slice(1)}.`
-    : `${conflicts.length} values you write ${what}; first ${place(first)}${nowText(first)}.`;
+    ? say`${capitalized(lead)}.`
+    : say`${conflicts.length} values you write ${what}; first ${place(first)}${nowText(first)}.`;
 }
 
 /** The values of `changed` that a planned write (`planned`) would replace, or that say what the
@@ -323,7 +341,7 @@ export function conflictRefusal(
   if (conflicts.length === 0) return null;
   return {
     code: "conflict.changedSince",
-    message: `${changedWords(conflicts)} ${READ_AGAIN}`,
+    message: say`${changedWords(conflicts)} ${READ_AGAIN}`,
     conflicts,
   };
 }
@@ -403,11 +421,11 @@ export function followMoves(
 export function baseUnknownRefusal(base: string, request?: string): Refusal {
   const what =
     request === undefined
-      ? `Revision "${cut(base, 20)}" is not one Kinetic kept`
-      : `Kinetic keeps no base for request "${cut(request, 20)}"`;
+      ? say`Revision ${quoted(cut(base, 20))} is not one Kinetic kept`
+      : say`Kinetic keeps no base for request ${quoted(cut(request, 20))}`;
   return {
     code: "conflict.baseUnknown",
-    message: `${what}, so your write can't be checked. ${READ_AGAIN}`,
+    message: say`${what}, so your write can't be checked. ${READ_AGAIN}`,
   };
 }
 
@@ -416,6 +434,6 @@ export function baseUnknownRefusal(base: string, request?: string): Refusal {
 export function baseOlderRefusal(request: string): Refusal {
   return {
     code: "conflict.baseUnknown",
-    message: `This read may be from before the last step of request "${cut(request, 20)}", so your write can't be checked. ${READ_AGAIN}`,
+    message: say`This read may be from before the last step of request ${quoted(cut(request, 20))}, so your write can't be checked. ${READ_AGAIN}`,
   };
 }

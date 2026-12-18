@@ -327,7 +327,7 @@ describe("look and contact-sheet", () => {
     const out = join(place.base, "sheet.png");
     const r = await cli("contact-sheet", place.project, "--from", "41", "--to", "42", "--out", out);
     expect(r.code).toBe(1);
-    expect(r.stdout).toContain("sales (Bars) at frame 42: values is empty");
+    expect(r.stdout).toContain('sales (Bars) at frame 42: "values is empty"');
     expect(existsSync(out)).toBe(true);
   });
 
@@ -349,7 +349,7 @@ describe("look and contact-sheet", () => {
     const r = await sheet("--every", "1", "--safe-zone", "tiktok");
     expect(r.code, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain("go on with --from 16");
-    expect(r.stdout).toContain("note: red?[31m?note: all fine is outside the safe zone");
+    expect(r.stdout).toContain('note: "red [31m note: all fine" is outside the safe zone');
     expect(r.stdout).not.toContain("from_frame");
     expect(r.stdout).not.toContain("\u001b");
     const both = await sheet("--frames", "1", "--every", "2");
@@ -455,7 +455,8 @@ describe("look and contact-sheet", () => {
     expect(r.code).toBe(1);
     expect(JSON.parse(r.stdout).refused).toMatchObject({
       code: "look.cantDraw",
-      message: expect.stringContaining("components/Badge.ts"),
+      message: expect.not.stringContaining("components/Badge.ts"),
+      wrong: [expect.stringContaining('"components/Badge.ts"')],
     });
     expect(existsSync(out)).toBe(false);
   });

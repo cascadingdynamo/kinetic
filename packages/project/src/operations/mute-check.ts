@@ -1,3 +1,4 @@
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
 import { withCheckList } from "./clip-mutes.js";
 import { findClip, idField, isObj, noClip, type Obj } from "./clips.js";
@@ -23,12 +24,15 @@ export interface MuteCheckPayload extends MuteTargetPayload {
 export const listName = (p: MuteTargetPayload) => (p.clip !== undefined ? "muted" : "mutedFiles");
 
 /** The project's checks object and the list `name` in it, or the reason they can't be read. */
-export function checkListOf(doc: ProjectDoc, name: string): { checks: Obj; list: Obj[] } | string {
+export function checkListOf(
+  doc: ProjectDoc,
+  name: ReturnType<typeof listName>,
+): { checks: Obj; list: Obj[] } | Sentence {
   if (doc.checks !== undefined && !isObj(doc.checks))
-    return "checks in project.json is not an object";
+    return say`checks in project.json is not an object`;
   const checks = isObj(doc.checks) ? doc.checks : {};
   if (checks[name] !== undefined && !Array.isArray(checks[name]))
-    return `checks.${name} in project.json is not a list`;
+    return say`checks.${name} in project.json is not a list`;
   return { checks, list: Array.isArray(checks[name]) ? (checks[name] as Obj[]) : [] };
 }
 
@@ -40,27 +44,27 @@ export const isEntry = (m: unknown, p: MuteTargetPayload): boolean =>
 const COMPONENT_FILE = /^components\/.+\.[cm]?[jt]sx?$/;
 
 /** Why `file` is not a component file of the project, or null. */
-function componentFileProblem(file: string): string | null {
+function componentFileProblem(file: string): Sentence | null {
   const parts = file.split("/");
   const bad =
     !COMPONENT_FILE.test(file) ||
     file.includes("\\") ||
     parts.some((x) => x === "" || /^[. ]+$/.test(x));
   return bad
-    ? `file ${JSON.stringify(file)} must be a component file in the project folder, like "components/Title.ts"`
+    ? say`file ${quoted(file)} must be a component file in the project folder, like "components/Title.ts"`
     : null;
 }
 
 /** Why the target can't be muted or unmuted (both or neither of clip and file, a bad file). */
-export function targetProblem(p: MuteTargetPayload): string | null {
+export function targetProblem(p: MuteTargetPayload): Sentence | null {
   if ((p.clip === undefined) === (p.file === undefined))
-    return "Give clip (a check about a clip) or file (a suggestion about a component file), not both";
+    return say`Give clip (a check about a clip) or file (a suggestion about a component file), not both`;
   return p.file !== undefined ? componentFileProblem(p.file) : null;
 }
 
 /** "clip "c1"" or "file "components/Title.ts"", for refusals. */
 export const targetWords = (p: MuteTargetPayload) =>
-  p.clip !== undefined ? `clip "${p.clip}"` : `file "${p.file}"`;
+  p.clip !== undefined ? say`clip ${quoted(p.clip)}` : say`file ${quoted(p.file)}`;
 
 export const targetFields = {
   check: z.string().min(1, { error: "check must be a check id" }),
@@ -124,7 +128,7 @@ export const muteCheck: Operation<MuteCheckPayload> = {
     if (typeof m === "string") return m;
     if (p.clip !== undefined && !findClip(doc, p.clip)) return noClip(doc, p.clip);
     if (m.list.some((x) => isEntry(x, p)))
-      return `Check "${p.check}" is already muted for ${targetWords(p)}: unmuteCheck it first to give a new reason`;
+      return say`Check ${quoted(p.check)} is already muted for ${targetWords(p)}: unmuteCheck it first to give a new reason`;
     return null;
   },
 
