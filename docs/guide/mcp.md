@@ -182,7 +182,9 @@ An agent can't undo through Kinetic. It can only make another change. If it trie
 These settings guide agents. They don't lock them out. Keep a copy of work you can't lose.
 
 ## Give agents your own how-to notes
-A `techniques` folder in your project can hold notes that agents read before they work: one folder per note, with a file named SKILL.md in it. This is a trial. The format can change, or go away.
+Agents can use `learn` to find and read notes in your project's `techniques` folder. Give each note its own folder with a file named SKILL.md. Start the file with a line of three dashes (`---`), put `name:` and `description:` on separate lines with their values, then add another `---` line and write your note below it.
+
+The [trial](../research/2026-12-17-technique-guidance.md) is complete. The listing in `learn` stays as it is. The folder format is provisional and may change or go away.
 
 ## If it doesn't work
 In Claude Code, **/mcp** shows whether Kinetic is connected.
