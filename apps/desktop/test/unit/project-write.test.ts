@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -1069,6 +1070,21 @@ describe("the guard on the bytes a write read (#248)", () => {
     writeFileSync(file(), SAMPLE);
     await batch({ guard: async () => ({ calls: [set("test.prefs.flag", false)], warnings: [] }) });
     expect(JSON.parse(read()).prefs["test.prefs.flag"]).toBe(false);
+  });
+
+  it("a missing folder separates the read-only preflight from the locked check", async () => {
+    writeFileSync(file(), SAMPLE);
+    const passes: [string, boolean][] = [];
+    await batch({
+      guard: async ({ phase }) => {
+        passes.push([phase, existsSync(join(dir, ".kinetic", "write.lock"))]);
+        return null;
+      },
+    });
+    expect(passes).toEqual([
+      ["preflight", false],
+      ["locked", true],
+    ]);
   });
 
   it("failed request tracking refuses the write before publishing any agent note", async () => {

@@ -544,11 +544,13 @@ interface WriteHooks {
 }
 
 /**
- * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
- * apply --base`, #248): `doc` is them as the change runs on them (an older format upgraded). A
- * refusal writes nothing; `calls` replace the batch; null runs it as given.
+ * A check of the bytes a write read, before the change is worked out (`kinetic apply --base`,
+ * #248). A preflight outside the lock is read-only. A write checks again under the lock.
+ * An explicit dry run takes its own lock to keep a request check. A refusal writes nothing
+ * to the project, `calls` replace the batch, and null runs it as given.
  */
 export type WriteGuard = (w: {
+  phase: "preflight" | "locked" | "dryRun";
   bytes: Buffer;
   doc: ProjectDoc;
 }) => Promise<{ refusal: Refusal } | { calls: OperationCall[]; warnings: string[] } | null>;
@@ -870,11 +872,12 @@ async function applyNow(
         );
       return diskRefusal(e, say`Couldn't read project.json`, true);
     }
-    // checked on these very bytes, under the lock: nothing lands between the check and the write.
-    // Bytes with no document are refused by the change itself (`changeOf`)
+    // Only the locked check can lead to a write. Bytes with no document are refused
+    // by the change itself (`changeOf`).
     let batch = calls;
     const doc = guard ? writeDocumentOf(bytes) : null;
-    const g = doc === null ? null : await guard?.({ bytes, doc });
+    const g =
+      doc === null ? null : await guard?.({ bytes, doc, phase: dry ? "preflight" : "locked" });
     if (g && "refusal" in g)
       return { ...refuse({ key: "project.write.refused" }, g.refusal.message), refusal: g.refusal };
     if (g) batch = g.calls;

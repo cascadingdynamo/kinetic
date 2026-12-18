@@ -25,7 +25,7 @@ import {
   migrateText,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readRequest, recordRequest } from "../../src/main/agent-requests.js";
+import { readRequest, recordRequest, stageRequestStep } from "../../src/main/agent-requests.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
 import { REAL_IO } from "../../src/main/atomic-file.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
@@ -38,6 +38,7 @@ import {
   revisionOf,
 } from "../../src/main/revisions.js";
 import { projectPrefProblem } from "../../src/main/settings.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
@@ -1234,6 +1235,34 @@ describe("applyCalls with a base (#248)", () => {
       expect([textOf(), colorOf()]).toEqual(["Two", "#00ff00"]);
     });
 
+    it("concurrent preference steps with the same read both land in one request (#398)", async () => {
+      const read = readFileSync(file());
+      const base = newReadId(await keepRevision(dir, read));
+      const results = await Promise.all(
+        [1, 2].map((value) => {
+          const id = `test.req.step${value}`;
+          const calls = [{ type: "setProjectPref", payload: { id, value } }];
+          return applyCalls(dir, calls, ctx(), {}, undefined, {
+            agent: "Claude",
+            request: "req-1",
+            base,
+            read,
+          });
+        }),
+      );
+      for (const result of results)
+        expect(result).toMatchObject({
+          ok: true,
+          written: true,
+          result: { applied: 1, changed: [], created: [] },
+          revision: expect.any(String),
+        });
+      expect(JSON.parse(readFileSync(file(), "utf8")).prefs).toMatchObject({
+        "test.req.step1": 1,
+        "test.req.step2": 2,
+      });
+    });
+
     /** One step of the request, as `kinetic apply --request r-1`. */
     const step = (
       calls: Parameters<typeof applyCalls>[1],
@@ -2039,6 +2068,108 @@ describe("applyCalls with a base (#248)", () => {
           }
         },
       );
+
+      /** The writer's folder probe misses .kinetic, which is visible again by the check.
+          Both whileNoWrite and applyProjectBatch resolve project.json before that probe. */
+      const missedFolder = (code: string) => {
+        let paths = 0;
+        return {
+          ...QUICK,
+          realpath: async (path: string) => {
+            if (path === file()) ++paths;
+            return REAL_IO.realpath(path);
+          },
+          lstat: async (path: string) => {
+            if (paths === 2 && path === join(dir, ".kinetic")) {
+              ++paths;
+              throw Object.assign(new Error("missed folder"), { code });
+            }
+            return REAL_IO.lstat(path);
+          },
+        };
+      };
+
+      it.each(["EIO", "ENOENT"])(
+        "a preflight after %s cannot date a pending step before its save and undo (#427)",
+        async (code) => {
+          const before = await inspect();
+          let now = 1_765_900_000_000;
+          const next = JSON.parse(TEXT);
+          titleOf(next).props.text = "One";
+          const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+          const older = newReadId(before, now - 1);
+          let during = "";
+          let settlingError: unknown;
+          const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+          try {
+            await withWriteLock(dir, async () => {
+              const settle = await stageRequestStep(
+                dir,
+                as.agent,
+                as.request,
+                {
+                  last: revisionOf(bytes),
+                  known: [],
+                  theirs: [],
+                },
+                QUICK,
+              );
+              expect(
+                await applyCalls(dir, textTo("Earlier"), ctx(), missedFolder(code), undefined, {
+                  ...as,
+                  base: older,
+                }),
+              ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+              during = newReadId(before, ++now);
+              writeFileSync(file(), bytes);
+              ++now;
+              await settle(true).catch((error) => {
+                settlingError = error;
+              });
+            });
+            writeFileSync(file(), TEXT);
+            expect(await step(textTo("Two"), { base: during })).toMatchObject({
+              ok: false,
+              refusal: { code: "conflict.baseUnknown" },
+            });
+            expect(readFileSync(file(), "utf8")).toBe(TEXT);
+            expect(settlingError).toBeUndefined();
+          } finally {
+            clock.mockRestore();
+          }
+        },
+      );
+
+      it("preflight cannot cache the request across a write before the lock (#427)", async () => {
+        await step(textTo("One"), { base: await inspectId() });
+        const previous = await readRequest(dir, as.agent, as.request);
+        const base = await inspectId();
+        let observed: unknown;
+        const io = {
+          ...missedFolder("ENOENT"),
+          mkdir: async (path: string, recursive: boolean) => {
+            if (path === join(dir, ".kinetic", "write.lock")) {
+              observed = await readRequest(dir, as.agent, as.request);
+              // A second writer finishes just as the first attempts to take the lock.
+              userRuns(textTo("Two"));
+              await recordRequest(dir, as.agent, as.request, {
+                last: await inspect(),
+                time: Date.now(),
+                known: [],
+                theirs: [],
+              });
+            }
+            await REAL_IO.mkdir(path, recursive);
+          },
+        };
+        const result = await applyCalls(dir, textTo("Three"), ctx(), io, undefined, {
+          ...as,
+          base,
+        });
+        expect(observed).toEqual(previous);
+        expect(result).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+        expect(textOf()).toBe("Two");
+      });
 
       const fullAtRename = {
         ...QUICK,

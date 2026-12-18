@@ -418,9 +418,16 @@ export async function applyCalls(
       ...(at?.time === undefined ? {} : { time: at.time }),
     };
   };
-  /** A dry run takes the lock only to save its check, and leaves a ledger or file that changed
-      in the meantime alone (#398). */
-  const keepCheck = async (id: string, l: RequestLedger, bytes: Buffer) => {
+  /** The writer's unlocked preflight cannot keep a check or its revisions. An explicit
+      dry run takes the lock to save its check only if nothing changed meanwhile (#398). */
+  const keepCheck = async (
+    id: string,
+    step: Checked,
+    bytes: Buffer,
+    phase: "locked" | "dryRun",
+  ) => {
+    const l = await checkedLedger(step, bytes);
+    if (l === null) return;
     kept = true;
     const write = () => {
       // A refusal repairs a missing or future time (clock reset or interrupted write). Only
@@ -429,7 +436,7 @@ export async function applyCalls(
       const reset = l.refusedAt !== undefined && (l.time ?? Number.POSITIVE_INFINITY) > time;
       return recordRequest(dir, agent, id, reset ? { ...l, time } : l, io);
     };
-    if (!o.dryRun) return write();
+    if (phase === "locked") return write();
     const save = async () => {
       const now = await readRequest(dir, agent, id, io);
       if (JSON.stringify(now) !== JSON.stringify(from)) return;
@@ -488,8 +495,7 @@ export async function applyCalls(
         : await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
       c = step;
       try {
-        const l = await checkedLedger(step, w.bytes);
-        if (l !== null) await keepCheck(request, l, w.bytes);
+        if (w.phase !== "preflight") await keepCheck(request, step, w.bytes, w.phase);
       } catch (error) {
         // A fresh read cannot authorize another attempt until it has replaced the old
         // ledger. Preserve an existing refusal when only recording it failed.
@@ -904,7 +910,7 @@ async function dryRun(
   }
   // the write's own check, on the bytes read
   const doc = writeDocumentOf(bytes);
-  if (doc !== null) await guard({ bytes, doc });
+  if (doc !== null) await guard({ bytes, doc, phase: "dryRun" });
   const g = seen();
   if (g?.refusal) return { ok: false, refusal: { index: null, type: null, at: "", ...g.refusal } };
   const run = g?.calls ?? calls;
