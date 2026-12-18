@@ -16,6 +16,7 @@ import {
   type FileIo,
   ioOf,
   jsonFileText,
+  MAX_SETTINGS_FILE_BYTES,
   numberedName,
   parseJsonText,
   placeAtFree,
@@ -23,6 +24,8 @@ import {
   slowIo,
   TargetChanged,
   unlinkWithRetry,
+  writeJsonAtomic,
+  writeJsonSync,
   writeTextAtomic,
 } from "../../src/main/atomic-file.js";
 
@@ -385,6 +388,26 @@ describe("parseJsonText", () => {
 });
 
 describe("jsonFileText", () => {
+  it("keeps the original file if even compact JSON is too large, on save and on quit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-save-limit-"));
+    const name = "settings.json";
+    const path = join(dir, name);
+    try {
+      writeFileSync(path, "{}\n");
+      // Repeated references give a small in-memory value a large serialized size.
+      const block = { text: "x".repeat(MAX_SETTINGS_FILE_BYTES / 1024) };
+      const data = Array(1024).fill(block);
+      await expect(writeJsonAtomic(dir, name, data, REAL_IO)).rejects.toMatchObject({
+        code: "EFBIG",
+      });
+      expect(writeJsonSync(dir, name, data)).toBe(false);
+      expect(readFileSync(path, "utf8")).toBe("{}\n");
+      expect(readdirSync(dir)).toEqual([name]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses data nested so deep the file wouldn't read again; anything else as written (#263)", () => {
     const nested = (n: number) => JSON.parse(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`) as unknown;
     // the file's root is level 1: 999 arrays under it reach level 1000, the most parseJsonText takes

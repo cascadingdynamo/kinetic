@@ -21,6 +21,7 @@ export type Notice =
   | { key: "settings.notice.pendingStale"; file: string; kept: string }
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
+  | { key: "settings.notice.skipped"; count: number; kept: string }
   | { key: "settings.notice.badValues"; count: number }
   | { key: "settings.notice.agentsChoose" }
   | { key: "settings.notice.saveFailed" }
@@ -62,6 +63,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.unreadable");
     case "settings.notice.notUpdated":
       return t("settings.notice.notUpdated");
+    case "settings.notice.skipped":
+      return t("settings.notice.skipped", { count: n.count, kept: n.kept });
     case "settings.notice.badValues":
       return t("settings.notice.badValues", { count: n.count });
     case "settings.notice.agentsChoose":

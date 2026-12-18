@@ -83,6 +83,10 @@ Defaults (exceptions allowed, each with a written reason):
 
 Every public operation's `about` is checked by `aboutProblems` when it registers: a summary, `whenToUse` (naming the sibling operation where one exists: setProp vs setKeyframe, moveClip vs trimClip), `verify` (kind and a sentence), every payload member described with its unit, an example that is accepted and refusals that are refused. The [operations reference](../generated/operations.md) is generated from it.
 
+`apps/desktop/test/agent-words.ts` reuses the [copy lint](copy.md) rules `BANNED` and `AVOID`. A failure gives the offending words and the rule's advice. The tool contract checks tool descriptions, the cause and fix of each refusal it lists, and top-level notes from its plain calls on 500 clips. It also checks command summaries, notes and argument descriptions in `CLI_COMMANDS`. The friction tests cover the development tool and, on macOS and Linux, the server's opening instructions.
+
+These checks sample Kinetic's own words. They skip project data, whole command output, usage syntax, inline code and double-quoted examples. UI rules for space, labels, spelling and vocabulary would flag technical English and identifiers. A terminal has no error icon, tracks can be unlocked, loops can be seamless and “just before”, “just after” and “just now” give a time.
+
 ## Agent tools
 
 The MCP server (#414) lists only what the tool registry holds (`apps/desktop/src/main/mcp/registry.ts`, ADR 0017). It holds `find`, `learn`, `edit`, `check`, `look`, `export`, `list_settings` and `set_setting` (`apps/desktop/src/main/mcp/tools/`). A tool is declared with `defineTool` (`apps/desktop/src/main/mcp/tool.ts`) in a file of its own and added to `BUILT_IN` in the registry. `registerTool` refuses one that breaks a rule, and says what to change:
