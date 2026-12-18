@@ -184,6 +184,9 @@ export function clampFrame(n: number, duration: number): number {
 
 /** fps and length from a loaded project, or null when its settings are missing or invalid. */
 function readSettings(load: LoadPayload): { fps: number; length: number } | null {
+  // A newer project has no settings we can use. The timeline needs a positive
+  // frame rate for its ruler, but there is nothing to play or edit.
+  if (load.readOnly) return { fps: 30, length: 0 };
   const project: unknown = load.project;
   const settings =
     typeof project === "object" && project !== null && "settings" in project
@@ -278,7 +281,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
-        ...(p.reason === "open" ? { checksSettled: load.readOnly !== undefined } : {}),
+        checksSettled: load.readOnly !== undefined || (p.reason !== "open" && s.checksSettled),
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
@@ -312,7 +315,7 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   showDocument(doc) {
     const project = get().project;
-    if (!project || project.load.project === doc) return;
+    if (!project || project.load.readOnly || project.load.project === doc) return;
     const load = { ...project.load, project: doc };
     const settings = readSettings(load) ?? project;
     set((s) => ({

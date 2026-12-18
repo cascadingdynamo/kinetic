@@ -102,11 +102,30 @@ describe("worker problems", () => {
     expect(s().checksSettled).toBe(false);
   });
 
-  it("a project from a newer Kinetic is never drawn, so its checks are settled at open", () => {
-    const p = payload();
-    s().applyPayload({ ...p, load: p.load ? { ...p.load, readOnly: "newer-version" } : null });
-    expect(s().checksSettled).toBe(true);
-  });
+  it.each(["open", "reload"] as const)(
+    "a newer project needs no readable settings or worker check on %s",
+    (reason) => {
+      if (reason === "reload") {
+        s().applyPayload(payload());
+        s().setFrame(35);
+        s().play();
+      }
+      const load = {
+        project: { schemaVersion: 99 },
+        componentCode: "",
+        assets: [],
+        readOnly: "newer-version" as const,
+      };
+      s().applyPayload(payload({ reason, load }));
+      expect(s().project?.load).toBe(load);
+      expect(s().project?.length).toBe(0);
+      expect(s().playback).toMatchObject({ frame: 0, playing: false });
+      expect(s().problems).toEqual([]);
+      expect(s().checksSettled).toBe(true);
+      s().showDocument({ prefs: { flag: true } });
+      expect(s().project?.load).toBe(load);
+    },
+  );
 
   it("a late answer for an older load settles nothing", () => {
     s().applyPayload(payload());

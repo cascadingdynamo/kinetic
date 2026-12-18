@@ -147,10 +147,17 @@ describe("an old project is upgraded on its first change", () => {
 });
 
 describe("a project from a newer Kinetic", () => {
-  it("a file newer than the app opens read-only with a notice", async () => {
-    const { file, original, a } = await openCopy((v1) =>
-      v1.replace('"schemaVersion": 1', '"schemaVersion": 99'),
-    );
+  it.each(["familiar", "unfamiliar"])("opens %s shapes read-only with a notice", async (shape) => {
+    const { file, original, a } = await openCopy((v1) => {
+      if (shape === "familiar") return v1.replace('"schemaVersion": 1', '"schemaVersion": 99');
+      return JSON.stringify({
+        schemaVersion: 99,
+        settings: { fps: { numerator: 30, denominator: 1 } },
+        tracks: [null, { clips: [null, { name: { text: "Title" } }] }, { clips: {} }],
+        assets: { images: [] },
+        prefs: { [FLAG]: true },
+      });
+    });
     const words = "This project is from a newer version of Kinetic. Update Kinetic to change it.";
     await a.waitFor("!!document.querySelector('[data-preview-readonly]')", {
       label: "the read-only notice shows",
@@ -168,6 +175,12 @@ describe("a project from a newer Kinetic", () => {
     // nothing of it is drawn, and the notice is the one place that says why: no second notice
     // in Live Checks (in other words), no "Couldn't draw" box over the picture
     await a.whenSettled();
+    expect(await a.ui("window.__kineticPreview.store.getState().project.load.project")).toEqual({
+      schemaVersion: 99,
+    });
+    expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
+      false,
+    );
     expect(
       await a.ui("document.querySelector('[data-preview-canvas]').dataset.shown ?? null"),
     ).toBe(null);

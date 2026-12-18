@@ -62,6 +62,40 @@ describe("projectFsError: file-system errors on the user's own folder are projec
 });
 
 describe("ProjectSession", () => {
+  it("sends only the version of a newer project to the page, without preferences or media", async () => {
+    const dir = temp();
+    const file = join(dir, "project.json");
+    const bytes = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 99,
+        settings: { fps: [24, 1] },
+        tracks: [null, { clips: [null, { name: { text: "Title" } }] }],
+        prefs: { changed: { future: true } },
+        assets: [null, { id: "music", type: "audio", path: "music.wav" }],
+      }),
+    );
+    writeFileSync(file, bytes);
+    writeFileSync(join(dir, "music.wav"), "audio");
+    const got: ProjectPayload[] = [];
+    const session = await ProjectSession.open(dir, (p) => got.push(p), {
+      watch: fakeWatch().watch,
+    });
+    try {
+      expect(got[0]?.load).toEqual({
+        project: { schemaVersion: 99 },
+        readOnly: "newer-version",
+        componentCode: "",
+        assets: [],
+      });
+      expect(got[0]?.prefs).toEqual({});
+      expect(got[0]?.waveSources).toEqual({});
+      expect(got[0]?.problems).toEqual([]);
+      expect(readFileSync(file)).toEqual(bytes);
+    } finally {
+      session.close();
+    }
+  });
+
   it.skipIf(!canChmod)(
     "reports inaccessible audio without authorizing the unchecked file",
     async () => {
