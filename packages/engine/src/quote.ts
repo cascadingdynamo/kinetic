@@ -26,19 +26,108 @@ export const plain = (text: string): string =>
     .replace(APOSTROPHES, "'")
     .replace(/^\p{M}+|(?<=\p{M}{2})\p{M}+/gu, "");
 
+declare const SENTENCE: unique symbol;
+declare const QUOTED: unique symbol;
+/** Text of a project or an agent, made safe to stand in a sentence of Kinetic's: only `quoted`,
+    `named` and `pathText` make one. */
+export type Quoted = string & { readonly [QUOTED]: true };
+/** Kinetic's own words, for an agent or the terminal: only `say` and `joined` make one, so the
+    compiler finds any project text put in one unquoted. */
+export type Sentence = string & { readonly [SENTENCE]: true };
+
+/** A literal string type: Kinetic's own constant, never `string` or a pattern such as
+    `${string}.x`, which could hold anything. */
+type Own<T> = T extends string ? ({} extends Record<T, 1> ? never : T) : never;
+type Hole<T> = T extends Sentence | Quoted | number ? T : Own<T>;
+type Holes<H extends readonly unknown[]> = { [K in keyof H]: Hole<H[K]> };
+
+/** A sentence of Kinetic's: each hole is a `Quoted` value, a number, another `Sentence` or a
+    string literal of Kinetic's own. */
+export function say<const H extends readonly unknown[]>(
+  text: TemplateStringsArray,
+  ...holes: H & Holes<H>
+): Sentence {
+  return text.reduce((all, part, i) => all + String(holes[i - 1]) + part) as Sentence;
+}
+
+/** Sentences and values one after the other, with `separator` between them. */
+export const joined = <S extends string>(
+  parts: readonly (Sentence | Quoted)[],
+  separator: Own<S>,
+): Sentence => parts.join(separator) as Sentence;
+
+/** The sentences given, one after the other with a space; those left out ("", null, false) skipped. */
+export const sentences = (parts: readonly (Sentence | "" | null | undefined | false)[]): Sentence =>
+  parts.filter(Boolean).join(" ") as Sentence;
+
+/** Part of a sentence, still Kinetic's words: cut it only where no quoted value is cut in two. */
+export const sliced = (text: Sentence, start: number, end?: number): Sentence =>
+  text.slice(start, end) as Sentence;
+
+/** The sentence cut to at most `max` characters with `…`; a quoted value cut in two is closed, so
+    no word after it reads as quoted or Kinetic's text as the value's. */
+export function shortened(text: Sentence, max: number): Sentence {
+  if (text.length <= max) return text;
+  const start = text.slice(0, max - 2).replace(/[\uD800-\uDBFF]$/, "");
+  return `${start}${(start.split('"').length - 1) % 2 ? '"' : ""}…` as Sentence;
+}
+
+/** The sentence with its first letter a capital. */
+export const capitalized = (text: Sentence): Sentence =>
+  (text.charAt(0).toUpperCase() + text.slice(1)) as Sentence;
+
+/** The sentence with its first letter small, to go on from words before it. */
+export const uncapitalized = (text: Sentence): Sentence =>
+  (text.charAt(0).toLowerCase() + text.slice(1)) as Sentence;
+
+/** A list of Kinetic's own words (a tuple of string literals, `as const`), with `separator`. */
+export const listed = <const T extends readonly string[], S extends string>(
+  items: T & { [K in keyof T]: Own<T[K]> },
+  separator: Own<S>,
+): Sentence => items.join(separator) as Sentence;
+
 /** `text` as a value in a sentence of Kinetic's. An ordinary name comes out as `"name"`. */
-export const quoted = (text: unknown): string => `"${plain(String(text))}"`;
+export const quoted = (text: unknown): Quoted => `"${plain(String(text))}"` as Quoted;
 
 /** Kinetic's own sentence on one line: whatever got into it unquoted can't start a line. */
-export const oneLine = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
+export const oneLine = <T extends string>(text: T): T =>
+  text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ") as T;
+
+/** The sentence with each `` `word` `` that `names` has (Kinetic's own words, `as const`) put in
+    its place. */
+export const renamed = <const N extends Readonly<Record<string, string>>>(
+  text: Sentence,
+  names: N & { [K in keyof N]: Own<N[K]> },
+): Sentence =>
+  text.replace(/`(\w+)`/g, (whole, name: string) =>
+    Object.hasOwn(names, name) ? (names as Record<string, string>)[name]! : whole,
+  ) as Sentence;
 
 /** An id or key as Kinetic's sentence names it: bare when it is a plain word (letters, digits, `_`,
     `-`, `$`), else `quoted`, so it can't write words of its own. */
-export const named = (key: PropertyKey): string =>
-  typeof key === "number" || /^[\w$-]+$/.test(String(key)) ? String(key) : quoted(String(key));
+export const named = (key: PropertyKey): Quoted =>
+  typeof key === "number" || /^[\w$-]+$/.test(String(key))
+    ? (String(key) as Quoted)
+    : quoted(String(key));
+
+/** An id made of words and dots (`kinetic.agents.editing`, `Math.random`) as Kinetic's sentence
+    names it: bare when it is only that, else `quoted`. */
+export const dotted = (id: string): Quoted =>
+  /^[\w$-]+(\.[\w$-]+)*$/.test(id) ? (id as Quoted) : quoted(id);
+
+/** A file's path as Kinetic's sentence names it: bare when it is only letters, digits and
+    `$./@+_-`, else `quoted`. */
+export const fileNamed = (path: string): Quoted =>
+  /^[\w$./@+-]+$/.test(path) ? (path as Quoted) : quoted(path);
 
 /** A path of keys as Kinetic's sentence names it, `tracks.0.clips`, each key `named`. */
-export const pathText = (path: readonly PropertyKey[]): string => path.map(named).join(".");
+export const pathText = (path: readonly PropertyKey[]): Quoted =>
+  path.map(named).join(".") as Quoted;
+
+/** `v` as JSON on one line, a value in a sentence of Kinetic's: each text in it stands between
+    quotes it can't close (JSON escapes them), as data. */
+export const jsonOf = (v: unknown): Quoted =>
+  noHiddenBreaks(JSON.stringify(v) ?? String(v)) as Quoted;
 
 /** `text` with the line breaks JSON leaves as they are (U+0085, U+2028, U+2029) written as JSON
     escapes, so no reader breaks a line there: for JSON, and for any text that leaves for a reader. */
@@ -47,3 +136,18 @@ export const noHiddenBreaks = (text: string): string =>
     /[\u0085\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
+
+/**
+ * What zod says of an issue, as a sentence of Kinetic's. zod's own words hold none of the input but
+ * the keys it didn't expect, which are quoted here; Kinetic's schemas put input in their messages
+ * only through `quoted` (the guard test in mcp-project-text.test.ts plants marks to check both).
+ */
+export function zodSays(issue: {
+  code: string;
+  message: string;
+  keys?: readonly PropertyKey[];
+}): Sentence {
+  if (issue.code === "unrecognized_keys" && issue.keys)
+    return say`Unrecognized ${issue.keys.length === 1 ? "key" : "keys"}: ${joined(issue.keys.map(quoted), ", ")}`;
+  return issue.message as Sentence;
+}

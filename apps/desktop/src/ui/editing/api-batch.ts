@@ -4,12 +4,14 @@
  * answers with. Every message here is a `Refusal`'s English for the extension that called, never
  * shown to the user (docs/guide/ax.md), so the literal-text guard leaves this file alone.
  */
+import { quoted, say } from "@kinetic/engine";
 import {
   getOperation,
   type OperationCall,
   publicOperationTypes,
   type Refusal,
 } from "@kinetic/project";
+import type { ShownRefusal } from "../../shared/bridge.js";
 import { ipcMessage } from "../../shared/project-error.js";
 import type { ApiRefusal } from "../extension-api/index.js";
 import { copyList } from "../extension-host/copy-list.js";
@@ -19,13 +21,13 @@ const obj = (v: unknown): Record<string, unknown> | null =>
 
 export const READ_ONLY: Refusal = {
   code: "project.readOnly",
-  message: "The project was saved by a newer Kinetic, so it is read-only",
+  message: say`The project was saved by a newer Kinetic, so it is read-only`,
 };
 
 /** The label isn't a strings key of the owner's with English text. */
 export const badLabel = (owner: string): Refusal => ({
   code: "batch.badLabel",
-  message: `Name the change with { label: "${owner}.<key>" }, a strings key of the owner's in the menu slot, with English text and no placeholders`,
+  message: say`Name the change with { label: ${quoted(`${owner}.<key>`)} }, a strings key of the owner's in the menu slot, with English text and no placeholders`,
   field: "label",
 });
 
@@ -33,14 +35,14 @@ export const badLabel = (owner: string): Refusal => ({
 export const batchFailed = (e: unknown): Refusal => ({
   code: "batch.failed",
   // main's words, without Electron's wrapper and the thrown class's name
-  message: `The change failed: ${ipcMessage(e)}`,
+  message: say`The change failed: ${quoted(ipcMessage(e))}`,
 });
 
 /** The most calls one `applyOperations` batch may hold. */
 export const MAX_BATCH = 1000;
 
 /** A refusal as `applyOperations` rejects with it: an Error that is also an `ApiRefusal`. */
-export function refusalError(r: Refusal & { index?: number }): Error & ApiRefusal {
+export function refusalError(r: ShownRefusal & { index?: number }): Error & ApiRefusal {
   const e = new Error(r.message) as Error & { -readonly [K in keyof ApiRefusal]: ApiRefusal[K] };
   e.code = r.code;
   if (r.field !== undefined) e.field = r.field;
@@ -60,18 +62,18 @@ export function checkedCalls(calls: unknown): OperationCall[] {
   if ("problem" in copy && copy.problem === "tooLong")
     throw refusalError({
       code: "batch.tooLong",
-      message: `A batch has at most ${MAX_BATCH} calls; this one has ${copy.length}`,
+      message: say`A batch has at most ${MAX_BATCH} calls; this one has ${copy.length}`,
     });
   if ("problem" in copy)
     throw refusalError({
       code: "batch.notList",
-      message: "The calls must be a list, each { type: <operation>, payload: { … } }",
+      message: say`The calls must be a list, each { type: <operation>, payload: { … } }`,
     });
   const list = copy.list;
   if (list.length === 0)
     throw refusalError({
       code: "batch.empty",
-      message: "The batch has no calls: nothing to apply",
+      message: say`The batch has no calls: nothing to apply`,
     });
   const pub = publicOperationTypes();
   return list.map((item, index) => {
@@ -88,14 +90,13 @@ export function checkedCalls(calls: unknown): OperationCall[] {
     if (!o || typeof type !== "string")
       throw refusalError({
         code: "batch.notCall",
-        message: 'Each call is an object with a "type" (the operation) and a "payload"',
+        message: say`Each call is an object with a "type" (the operation) and a "payload"`,
         index,
       });
     if (type === "setProjectPref")
       throw refusalError({
         code: "operation.notForExtensions",
-        message:
-          "An extension stores its project settings with api.settings.set, which checks the setting's owner and kind",
+        message: say`An extension stores its project settings with api.settings.set, which checks the setting's owner and kind`,
         index,
       });
     if (!pub.includes(type)) {
@@ -103,8 +104,8 @@ export function checkedCalls(calls: unknown): OperationCall[] {
       throw refusalError({
         code: internal ? "operation.internal" : "operation.unknown",
         message: internal
-          ? `"${type}" is internal to Kinetic (its own undo steps and outside edits). Use a public operation`
-          : `There is no operation "${type}" (docs/generated/operations.md)`,
+          ? say`${quoted(type)} is internal to Kinetic (its own undo steps and outside edits). Use a public operation`
+          : say`There is no operation ${quoted(type)} (docs/generated/operations.md)`,
         accepted: pub.filter((t) => t !== "setProjectPref"),
         index,
       });
@@ -112,7 +113,7 @@ export function checkedCalls(calls: unknown): OperationCall[] {
     if (!obj(payload))
       throw refusalError({
         code: "batch.noPayload",
-        message: "The call has no payload object: give payload: { … }",
+        message: say`The call has no payload object: give payload: { … }`,
         field: "payload",
         index,
       });
@@ -122,7 +123,7 @@ export function checkedCalls(calls: unknown): OperationCall[] {
     } catch {
       throw refusalError({
         code: "batch.notJson",
-        message: "The payload must be plain JSON (no cycles, functions or big integers)",
+        message: say`The payload must be plain JSON (no cycles, functions or big integers)`,
         field: "payload",
         index,
       });

@@ -4,7 +4,16 @@
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
  * unique, integer frames ≥ 0, keys in order (a locked track is the shared rule in `rules.ts`).
  */
-import { BUILTIN_COMPONENTS, type PropDef, pathText, quoted } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  joined,
+  type PropDef,
+  pathText,
+  quoted,
+  type Sentence,
+  say,
+  sliced,
+} from "@kinetic/engine";
 import { z } from "zod";
 import { eachKeyframeId } from "../keyframe-ids.js";
 import { type ClipSpan, nearestFreeStart, trimRoom } from "../placement.js";
@@ -101,11 +110,16 @@ export function noClip(doc: ProjectDoc, id: string, field = "clip"): Refusal {
     .filter((g) => g.ids.length > 0);
   const list =
     groups.length === 0
-      ? "The project has no clips."
-      : `Clips ${groups.map((g) => `on track ${quoted(trackName(g.t))}: ${g.ids.map(quoted).join(", ")}`).join("; ")}.`;
+      ? say`The project has no clips.`
+      : say`Clips ${joined(
+          groups.map(
+            (g) => say`on track ${quoted(trackName(g.t))}: ${joined(g.ids.map(quoted), ", ")}`,
+          ),
+          "; ",
+        )}.`;
   return {
     code: "clip.notFound",
-    message: `There is no clip ${quoted(id)}. ${list}`,
+    message: say`There is no clip ${quoted(id)}. ${list}`,
     field,
     accepted: groups.flatMap((g) => g.ids),
   };
@@ -120,11 +134,13 @@ export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
   );
   const shown = all.filter((t) => keep.has(t.id));
   const named = (t: Track) =>
-    trackName(t) === t.id ? quoted(t.id) : `${quoted(t.id)} (${quoted(trackName(t))})`;
+    trackName(t) === t.id ? quoted(t.id) : say`${quoted(t.id)} (${quoted(trackName(t))})`;
   return {
     code: "track.notFound",
-    message: `There is no track ${quoted(id)}. ${
-      shown.length === 0 ? "The project has no tracks." : `Tracks: ${shown.map(named).join(", ")}.`
+    message: say`There is no track ${quoted(id)}. ${
+      shown.length === 0
+        ? say`The project has no tracks.`
+        : say`Tracks: ${joined(shown.map(named), ", ")}.`
     }`,
     field,
     accepted: shown.map((t) => t.id),
@@ -142,7 +158,7 @@ export function lockedProblem(t: Track): Refusal | null {
   return t.locked === true
     ? {
         code: "track.locked",
-        message: `Track ${quoted(trackName(t))} is locked, so its clips can't change. Ask the user before unlocking it.`,
+        message: say`Track ${quoted(trackName(t))} is locked, so its clips can't change. Ask the user before unlocking it.`,
         track: t.id,
       }
     : null;
@@ -164,7 +180,7 @@ export function lockedTrackOfRefusal(r: Refusal): string | undefined {
 export type OverlapFix = (
   moved: ClipSpan,
   others: readonly ClipSpan[],
-) => { field?: string; accepted: number; says: string };
+) => { field?: string; accepted: number; says: Sentence };
 
 /** An overlap fixed by starting the clip elsewhere: `field` names its start (moveClip, addClip). */
 export const startElsewhere =
@@ -175,7 +191,7 @@ export const startElsewhere =
     return {
       ...(f !== undefined ? { field: f } : {}),
       accepted: free,
-      says: `The nearest free start is frame ${free}.`,
+      says: say`The nearest free start is frame ${free}.`,
     };
   };
 
@@ -192,12 +208,12 @@ export const trimLess =
       return {
         field: "frame",
         accepted: room.hi,
-        says: `The latest end that fits is frame ${room.hi}.`,
+        says: say`The latest end that fits is frame ${room.hi}.`,
       };
     return {
       field: "frame",
       accepted: room.lo,
-      says: `The earliest start that fits is frame ${room.lo}.`,
+      says: say`The earliest start that fits is frame ${room.lo}.`,
     };
   };
 
@@ -307,8 +323,8 @@ export function takenIds(doc: ProjectDoc): Set<string> {
 }
 
 /** The zod issues in plain words, each with where it is once (`schemaRefusal`'s wording). */
-function issueText(err: z.ZodError): string {
-  return schemaRefusal("clip", err).message.replace(/^Bad clip payload: /, "");
+function issueText(err: z.ZodError): Sentence {
+  return sliced(schemaRefusal("clip", err).message, "Bad clip payload: ".length);
 }
 
 /**
@@ -324,7 +340,7 @@ export function clipRulesProblem(
 ): Reason {
   const ids = new Set<string>();
   const keyIds = new Set<string>();
-  const taken = (id: string) => `The id ${quoted(id)} is already used in this project`;
+  const taken = (id: string) => say`The id ${quoted(id)} is already used in this project`;
   if (Array.isArray(doc.assets))
     for (const a of doc.assets) {
       if (!isObj(a) || typeof a.id !== "string") continue;
@@ -338,7 +354,7 @@ export function clipRulesProblem(
     if (ids.has(t.id)) return taken(t.id);
     ids.add(t.id);
     for (const c of t.clips) {
-      if (!isObj(c)) return `A clip on track ${quoted(t.id)} is not an object`;
+      if (!isObj(c)) return say`A clip on track ${quoted(t.id)} is not an object`;
       if (typeof c.id === "string") {
         if (ids.has(c.id)) return taken(c.id);
         ids.add(c.id);
@@ -374,14 +390,14 @@ export function clipRulesProblem(
         const wrongKind =
           t.kind === "visual" ? "asset" in c && !("component" in c) : "component" in c;
         if (wrongKind)
-          return `Clip ${quoted(String(c.id))} is ${other} clip and track ${quoted(trackName(t))} is ${t.kind === "visual" ? "a visual" : "an audio"} track`;
-        return `Clip ${quoted(String(c.id))}: ${issueText(r.error)}`;
+          return say`Clip ${quoted(String(c.id))} is ${other} clip and track ${quoted(trackName(t))} is ${t.kind === "visual" ? "a visual" : "an audio"} track`;
+        return say`Clip ${quoted(String(c.id))}: ${issueText(r.error)}`;
       }
       if (t.kind === "audio") {
         const a = assets.get(c.asset);
         if (!a)
-          return `Clip ${quoted(String(c.id))} uses asset ${quoted(String(c.asset))}, which is not in the project`;
-        if (a.type !== "audio") return `Asset ${quoted(String(c.asset))} is not audio`;
+          return say`Clip ${quoted(String(c.id))} uses asset ${quoted(String(c.asset))}, which is not in the project`;
+        if (a.type !== "audio") return say`Asset ${quoted(String(c.asset))} is not audio`;
       }
     }
     if (!tracks.has(t.id)) continue;
@@ -405,7 +421,7 @@ export function clipRulesProblem(
         return {
           code: "clip.overlap",
           overlap: { moved: moved.id, other: other.id, track: trackName(t) },
-          message: `Clip ${quoted(moved.id)} would overlap clip ${quoted(other.id)} on track ${quoted(trackName(t))}. ${fix.says}`,
+          message: say`Clip ${quoted(moved.id)} would overlap clip ${quoted(other.id)} on track ${quoted(trackName(t))}. ${fix.says}`,
           ...(fix.field !== undefined ? { field: fix.field } : {}),
           accepted: fix.accepted,
         };
@@ -416,11 +432,11 @@ export function clipRulesProblem(
 }
 
 /** Why a clip's `from` or `duration` is not a whole number of frames (from ≥ 0, duration ≥ 1). */
-export function clipFramesProblem(clip: Obj): string | null {
+export function clipFramesProblem(clip: Obj): Sentence | null {
   const whole = (v: unknown, min: number) =>
     typeof v === "number" && Number.isInteger(v) && v >= min;
-  if (!whole(clip.from, 0)) return "from must be a whole number of frames (0 or more)";
-  if (!whole(clip.duration, 1)) return "duration must be a whole number of frames (1 or more)";
+  if (!whole(clip.from, 0)) return say`from must be a whole number of frames (0 or more)`;
+  if (!whole(clip.duration, 1)) return say`duration must be a whole number of frames (1 or more)`;
   return null;
 }
 
@@ -431,8 +447,8 @@ export function startOrderIndex(clips: readonly Obj[], from: number): number {
 }
 
 /** The index past the end of a track's clips, as a refusal. */
-export const indexProblem = (index: number, t: Track, length: number): string =>
-  `index ${index} is past the end of track ${quoted(trackName(t))} (${length} clips)`;
+export const indexProblem = (index: number, t: Track, length: number): Sentence =>
+  say`index ${index} is past the end of track ${quoted(trackName(t))} (${length} clips)`;
 
 /**
  * The components validation knows: the table when there is one, then the built-ins, which win a
@@ -482,7 +498,7 @@ export function withOnlyClips(doc: ProjectDoc, clips: ReadonlySet<string>): Proj
 /** A validation error about one clip: its code, message, place inside the clip, and the clip. */
 interface ClipError {
   code: string;
-  message: string;
+  message: Sentence;
   /** The path inside the clip (after `tracks, i, clips, j`). */
   inner: (string | number)[];
   clip: string;
@@ -548,5 +564,5 @@ export function clipResultProblem(
   const added = now.find((x) => !had.has(`${x.code}\0${x.message}`));
   if (!added) return null;
   const where = pathText(added.inner);
-  return `Clip ${quoted(added.clip)}: ${added.message}${where ? ` (at ${where})` : ""}`;
+  return say`Clip ${quoted(added.clip)}: ${added.message}${where ? say` (at ${where})` : ""}`;
 }

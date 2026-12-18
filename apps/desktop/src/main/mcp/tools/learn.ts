@@ -3,6 +3,7 @@
  * (topics.ts); the project's techniques (techniques.ts) are other people's text and marked so.
  * `lessonOf` gives a whole lesson, as `kinetic learn` prints it; the tool gives it page by page.
  */
+import { type Sentence, say } from "@kinetic/engine";
 import { closest, isRefusal, type Refusal } from "@kinetic/project";
 import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
@@ -72,7 +73,7 @@ const output = z.strictObject({
 /** Folders that aren't a technique: how many the list shows. */
 const MAX_SKIPPED = 10;
 
-type Refused = Refusal & { fix?: string };
+type Refused = Refusal & { fix?: Sentence };
 
 async function index(query: string | undefined, project: string | null): Promise<Lesson> {
   const { found, skipped, left } = project
@@ -109,35 +110,35 @@ async function index(query: string | undefined, project: string | null): Promise
 
 const unknown = (topic: string, names: readonly string[]): Refused => ({
   code: "learn.unknownTopic",
-  message: `There is no topic ${quote(topic, 100)}. Use one of the names learn lists.`,
+  message: say`There is no topic ${quote(topic, 100)}. Use one of the names learn lists.`,
   field: "topic",
   accepted: [...closest(names, topic)],
   fix: topic.startsWith("component:")
-    ? `Only built-in components are topics. Use find for the project's own. ${WRITE_COMPONENT}`
-    : "Give `topic` as one of these, or call learn without arguments for every topic.",
+    ? say`Only built-in components are topics. Use find for the project's own. ${WRITE_COMPONENT}`
+    : say`Give \`topic\` as one of these, or call learn without arguments for every topic.`,
 });
 
 async function technique(topic: string, project: string | null): Promise<Lesson | Refused> {
   const [, folder = "", file] = /^([^/]*)(?:\/(.*))?$/s.exec(topic.slice(TECHNIQUE.length)) ?? [];
   const { found, skipped } = project ? await techniquesOf(project) : { found: [], skipped: [] };
   const one = found.find((t) => t.folder === folder);
-  const unreadable = (why: string): Refused => ({
+  const unreadable = (why: Sentence): Refused => ({
     code: "learn.unreadable",
-    message: `${quote(topic, 100)} can't be shown: ${why}. Give another topic or file.`,
+    message: say`${quote(topic, 100)} can't be shown: ${why}. Give another topic or file.`,
     field: "topic",
-    fix: "Use what the technique's `files` list has, or go on without it.",
+    fix: say`Use what the technique's \`files\` list has, or go on without it.`,
   });
   if (!one || project === null) {
     const why = skipped.find((s) => s.folder === folder)?.why;
     return why
-      ? unreadable(`the folder ${why}`)
+      ? unreadable(say`the folder ${why}`)
       : unknown(
           topic,
           found.map((t) => TECHNIQUE + t.folder),
         );
   }
   const read = await techniqueFile(project, folder, file);
-  if ("why" in read) return unreadable(`it ${read.why}`);
+  if ("why" in read) return unreadable(say`it ${read.why}`);
   return {
     title: file === undefined ? cut(one.title, 200) : file,
     source: "project",
@@ -184,9 +185,9 @@ function page(all: Lesson, cursor: string | undefined): z.output<typeof output> 
   if (cursor !== undefined && (of !== id || start >= (body ?? topics ?? []).length))
     return {
       code: "learn.cursorGone",
-      message: `${quote(cursor, 60)} doesn't fit this topic as it is now. Use learn without it first.`,
+      message: say`${quote(cursor, 60)} doesn't fit this topic as it is now. Use learn without it first.`,
       field: "cursor",
-      fix: "Call learn again without `cursor`, then go on from the cursor it gives.",
+      fix: say`Call learn again without \`cursor\`, then go on from the cursor it gives.`,
     };
   // what doesn't change from page to page comes once
   const { title, source, note } = head;
@@ -262,10 +263,9 @@ export const learn = defineTool({
     if (given.topic !== undefined && given.query !== undefined)
       return {
         code: "learn.topicOrQuery",
-        message:
-          "`query` narrows the list of topics, and `topic` gives one of them. Give only one.",
+        message: say`\`query\` narrows the list of topics, and \`topic\` gives one of them. Give only one.`,
         field: "query",
-        fix: "Leave out `query`, or leave out `topic` to search.",
+        fix: say`Leave out \`query\`, or leave out \`topic\` to search.`,
       };
     const project = await projectFor(given, context);
     if (isRefusal(project)) return project;

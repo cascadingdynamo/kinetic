@@ -2,7 +2,7 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { Bounds, ClipError, Transform } from "@kinetic/engine";
+import { type Bounds, type ClipError, type Sentence, say, type Transform } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "./describe-components.js";
 
@@ -206,11 +206,11 @@ export type TaggedDiag = DiagMessage & { jobId?: number };
 export const HEARTBEAT_INTERVAL_MS = 1000;
 
 /** Message text for a clip stopped by the watchdog. */
-export function watchdogMessage(ms: number): string {
-  return `draw() took longer than ${ms} ms and was stopped`;
+export function watchdogMessage(ms: number): Sentence {
+  return say`draw() took longer than ${ms} ms and was stopped`;
 }
 
 /** Message text for a clip that stays disabled after an earlier watchdog stop, `until` then. */
-export function disabledMessage(ms: number, until = "its code changes"): string {
-  return `draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
+export function disabledMessage(ms: number, until: Sentence = say`its code changes`): Sentence {
+  return say`draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
 }

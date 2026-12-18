@@ -11,6 +11,8 @@ import {
   defineComponent,
   propProblem,
   quoted,
+  type Sentence,
+  say,
 } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 
@@ -19,7 +21,7 @@ export function messageOf(e: unknown): string {
 }
 
 /** The bundle's rejected definitions: only these are markers, not an export shaped like one. */
-const invalid = new WeakMap<object, string>();
+const invalid = new WeakMap<object, Sentence>();
 
 /**
  * defineComponent for component bundles: a rejected definition (bad name, a prop that is not
@@ -35,8 +37,8 @@ export function defineComponentInBundle(def: Parameters<typeof defineComponent>[
     invalid.set(
       marker,
       e instanceof ComponentDefError
-        ? e.message
-        : `A component's definition failed: ${quoted(messageOf(e))}`,
+        ? e.said
+        : say`A component's definition failed: ${quoted(messageOf(e))}`,
     );
     return marker;
   }
@@ -46,12 +48,12 @@ export function defineComponentInBundle(def: Parameters<typeof defineComponent>[
 export const loadFailed = (e: unknown): Problem => ({
   severity: "error",
   code: "component-build",
-  message: `Component code failed to load: ${quoted(messageOf(e))}`,
+  message: say`Component code failed to load: ${quoted(messageOf(e))}`,
   path: [],
 });
 
 /** Why `v` is not a usable component (re-checked: the export may not come from defineComponent). */
-function componentProblem(v: unknown): string | undefined {
+function componentProblem(v: unknown): Sentence | undefined {
   const o = v as { name?: unknown; draw?: unknown; props?: unknown; bounds?: unknown } | null;
   if (
     typeof o?.name !== "string" ||
@@ -59,14 +61,14 @@ function componentProblem(v: unknown): string | undefined {
     typeof o.props !== "object" ||
     o.props === null
   ) {
-    return "A component file's default export is not a defineComponent(...) result";
+    return say`A component file's default export is not a defineComponent(...) result`;
   }
   if (o.bounds !== undefined && typeof o.bounds !== "function") {
-    return `Component ${quoted(o.name)}: bounds must be a function`;
+    return say`Component ${quoted(o.name)}: bounds must be a function`;
   }
   for (const [key, pd] of Object.entries(o.props)) {
     const why = propProblem(key, pd);
-    if (why) return `Component ${quoted(o.name)}: ${why}`;
+    if (why) return say`Component ${quoted(o.name)}: ${why}`;
   }
   return undefined;
 }
@@ -87,7 +89,7 @@ export function componentsOf(mod: { default?: unknown; files?: unknown }, proble
       problems.push({
         severity: "error",
         code: "component-build",
-        message: `${why}; the component was left out, its clips draw placeholders`,
+        message: say`${why}; the component was left out, its clips draw placeholders`,
         path: [],
         ...file,
       });
@@ -100,8 +102,8 @@ export function componentsOf(mod: { default?: unknown; files?: unknown }, proble
         severity: "warning",
         code: "component-build",
         message: previous
-          ? `Component ${quoted(def.name)} replaces the export from ${quoted(previous)}. Rename one component to use both.`
-          : `Project component ${quoted(def.name)} replaces the built-in component of the same name`,
+          ? say`Component ${quoted(def.name)} replaces the export from ${quoted(previous)}. Rename one component to use both.`
+          : say`Project component ${quoted(def.name)} replaces the built-in component of the same name`,
         ...file,
         path: [],
       });

@@ -9,6 +9,7 @@
  * alone, the same on every OS, so a name that would mean something else on Windows (a drive, a
  * backslash, `CON`, a trailing dot) is refused on Linux too: projects move between machines.
  */
+import { listed, named, type Quoted, quoted, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 
 /** The folder code files live in. `project.json` is never one: it is changed by operations. */
@@ -40,7 +41,7 @@ export function codeLanguage(file: string): "typescript" | "javascript" {
 
 /** The kinds of file Kinetic makes or renames to (by extension, any case): code and text. A file
     of another kind that is already there can still be read, written and deleted when it is text. */
-export const CODE_EXTENSIONS: readonly string[] = [
+export const CODE_EXTENSIONS = [
   ".ts",
   ".tsx",
   ".js",
@@ -51,7 +52,7 @@ export const CODE_EXTENSIONS: readonly string[] = [
   ".css",
   ".txt",
   ".md",
-];
+] as const;
 
 /** A SHA-256 of a file's bytes, as 64 lowercase hex digits. */
 export const CODE_HASH = /^[0-9a-f]{64}$/;
@@ -90,7 +91,7 @@ export type CodeAnswer = CodeApplied | { refusal: Refusal };
 /** No project is open (or the one a change was asked in closed before it ran). */
 export const NO_PROJECT_REFUSAL: Refusal = {
   code: "code.noProject",
-  message: "No project is open, so there are no code files. Open a project first.",
+  message: say`No project is open, so there are no code files. Open a project first.`,
 };
 
 const EXAMPLE = "components/Title.ts";
@@ -104,14 +105,14 @@ const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]
 const SHOWN_NAME = 60;
 /** `file` as a refusal names it: whole when short, else its start, "…" and its end (the file's
     own name), so every message stays within the refusal lint's length. */
-export function shownName(file: string): string {
-  if (file.length <= SHOWN_NAME) return file;
-  return `${file.slice(0, 20)}…${file.slice(file.length - (SHOWN_NAME - 21))}`;
+export function shownName(file: string): Quoted {
+  if (file.length <= SHOWN_NAME) return quoted(file);
+  return quoted(`${file.slice(0, 20)}…${file.slice(file.length - (SHOWN_NAME - 21))}`);
 }
 
-const badPath = (file: string, field: string, why: string): Refusal => ({
+const badPath = (file: Quoted, field: string, why: Sentence): Refusal => ({
   code: "code.badPath",
-  message: `"${file}" ${why}. Use a path like "${EXAMPLE}".`,
+  message: say`${file} ${why}. Use a path like "${EXAMPLE}".`,
   field,
   accepted: EXAMPLE,
 });
@@ -126,41 +127,42 @@ export function codeFileRefusal(file: unknown, field = "file"): Refusal | null {
   if (typeof file !== "string" || file === "")
     return {
       code: "code.badPath",
-      message: `${field} must be a file's path from the project folder, like "${EXAMPLE}".`,
+      message: say`${named(field)} must be a file's path from the project folder, like "${EXAMPLE}".`,
       field,
       accepted: EXAMPLE,
     };
   const shown = shownName(file);
   if (file.length > MAX_CODE_NAME)
-    return badPath(shown, field, `is longer than ${MAX_CODE_NAME} characters`);
+    return badPath(shown, field, say`is longer than ${MAX_CODE_NAME} characters`);
   if (file === "project.json" || file === "./project.json")
     return {
       code: "code.projectJson",
-      message: `"project.json" isn't a code file: change it with operations (kinetic apply). Code files are inside "${CODE_FOLDER}/".`,
+      message: say`"project.json" isn't a code file: change it with operations (kinetic apply). Code files are inside "${CODE_FOLDER}/".`,
       field,
     };
   if (file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.startsWith("\\\\"))
-    return badPath(shown, field, "is not a path from the project folder");
+    return badPath(shown, field, say`is not a path from the project folder`);
   if (BAD_CHAR.test(file))
     return badPath(
       shown,
       field,
-      "has a character names can't have (\\ : * ? \" < > | or a control character)",
+      say`has a character names can't have (\\ : * ? " < > | or a control character)`,
     );
   const parts = file.split("/");
   for (const part of parts) {
     if (part === "" || part === "." || part === "..")
-      return badPath(shown, field, 'has an empty, "." or ".." part');
+      return badPath(shown, field, say`has an empty, "." or ".." part`);
     if (part.length > MAX_PART)
-      return badPath(shown, field, `has a part longer than ${MAX_PART} characters`);
+      return badPath(shown, field, say`has a part longer than ${MAX_PART} characters`);
     if (part.endsWith(".") || part.endsWith(" "))
-      return badPath(shown, field, "has a part ending in a dot or a space");
-    if (DEVICE.test(part)) return badPath(shown, field, `has "${part}", a name Windows keeps`);
+      return badPath(shown, field, say`has a part ending in a dot or a space`);
+    if (DEVICE.test(part))
+      return badPath(shown, field, say`has ${quoted(part)}, a name Windows keeps`);
   }
   if (parts[0] !== CODE_FOLDER || parts.length < 2)
     return {
       code: "code.outsideComponents",
-      message: `"${shown}" is not inside "${CODE_FOLDER}/": only files there are code files. Use a path like "${EXAMPLE}".`,
+      message: say`${shown} is not inside "${CODE_FOLDER}/": only files there are code files. Use a path like "${EXAMPLE}".`,
       field,
       accepted: EXAMPLE,
     };
@@ -174,10 +176,10 @@ export function newCodeFileRefusal(file: unknown, field = "file"): Refusal | nul
   if (r || typeof file !== "string") return r;
   const dot = file.lastIndexOf(".");
   const ext = dot > file.lastIndexOf("/") ? file.slice(dot).toLowerCase() : "";
-  if (CODE_EXTENSIONS.includes(ext)) return null;
+  if ((CODE_EXTENSIONS as readonly string[]).includes(ext)) return null;
   return {
     code: "code.notCodeName",
-    message: `"${shownName(file)}" isn't a code or text file name. Use one of ${CODE_EXTENSIONS.join(" ")}.`,
+    message: say`${shownName(file)} isn't a code or text file name. Use one of ${listed(CODE_EXTENSIONS, " ")}.`,
     field,
     accepted: CODE_EXTENSIONS,
   };

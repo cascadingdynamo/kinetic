@@ -3,16 +3,23 @@ import {
   type DrawHelpers,
   type DrawTime,
   MissingAssetError,
+  noAssetSet,
 } from "./component.js";
 import { ease } from "./easing.js";
 import type { LayerPool, PooledLayer } from "./layers.js";
 import type { ModifierDef, ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { defaultProps } from "./props.js";
-import { quoted } from "./quote.js";
+import { quoted, type Sentence, say } from "./quote.js";
 import { seededRandom } from "./random.js";
 import type { DrawItem, DrawList } from "./resolve.js";
-import { ImpureCallError, impureHits, lastImpureError, withSandbox } from "./sandbox.js";
+import {
+  ImpureCallError,
+  impureCallText,
+  impureHits,
+  lastImpureError,
+  withSandbox,
+} from "./sandbox.js";
 import { applyTransform } from "./transform.js";
 
 export const ERROR_PLACEHOLDER_COLOR = "#ff2d55";
@@ -27,7 +34,8 @@ export interface ClipError {
   clipId: string;
   component: string;
   frame: number;
-  message: string;
+  /** Kinetic's words; what the component's own code threw is quoted in them. */
+  message: Sentence;
   /** Project-relative source, one-based. The optional line hash identifies stale diagnostics. */
   location?: { file: string; line: number; column: number; lineHash?: number };
   /** `timed-out`: the render host's watchdog stopped draw(), or it stays disabled after that. */
@@ -36,7 +44,7 @@ export interface ClipError {
 
 class UnknownComponentError extends Error {
   constructor(readonly componentName: string) {
-    super(`Unknown component: ${componentName}`);
+    super(say`Unknown component: ${quoted(componentName)}`);
   }
 }
 
@@ -63,23 +71,39 @@ function classify(e: unknown): ClipError["kind"] {
   return "draw-threw";
 }
 
-function messageOf(e: unknown): string {
+/** A failed draw in Kinetic's words, from what its own errors hold: what the component's code threw
+    or wrote in an error's message is quoted, never a sentence of its own. */
+function failureText(e: unknown, kind: ClipError["kind"]): Sentence {
+  try {
+    if (kind === "missing-asset") {
+      const m = e as MissingAssetError;
+      return m.assetId === ""
+        ? noAssetSet(String(m.kind))
+        : say`Missing asset: ${quoted(m.assetId)}`;
+    }
+    if (kind === "unknown-component")
+      return say`Unknown component: ${quoted((e as UnknownComponentError).componentName)}`;
+    if (kind === "impure-call") return impureCallText((e as ImpureCallError).callName);
+    if (e instanceof AsyncDrawError) return e.said;
+  } catch {
+    // hostile thrown value: as any other
+  }
   try {
     const m = e instanceof Error ? e.message : String(e);
-    return typeof m === "string" ? m : String(m);
+    return say`${quoted(typeof m === "string" ? m : String(m))}`;
   } catch {
-    return "draw() threw a non-printable value";
+    return say`draw() threw a non-printable value`;
   }
 }
 
 class AsyncDrawError extends Error {
-  constructor(what: string) {
-    super(`${what} must be synchronous (it returned a Promise)`);
+  constructor(readonly said: Sentence) {
+    super(said);
   }
 }
 
 /** Throws AsyncDrawError when a draw or apply returned a thenable (and silences its rejection). */
-function rejectThenable(ret: unknown, what: string): void {
+function rejectThenable(ret: unknown, what: Sentence): void {
   if (ret === null || ret === undefined) return;
   let thenable = false;
   try {
@@ -88,7 +112,7 @@ function rejectThenable(ret: unknown, what: string): void {
   } catch {
     // ignore hostile return values
   }
-  if (thenable) throw new AsyncDrawError(what);
+  if (thenable) throw new AsyncDrawError(say`${what} must be synchronous (it returned a Promise)`);
 }
 
 interface Env {
@@ -207,7 +231,7 @@ function drawNamed(
     lerp: (a, b, t) => a + (b - a) * t,
   };
   const ret: unknown = withSandbox(() => def.draw(env.guarded, props, time, h));
-  rejectThenable(ret, "draw()");
+  rejectThenable(ret, say`draw()`);
 }
 
 /** An Env that draws into `ctx` (a layer), with its own save/restore bookkeeping. */
@@ -253,7 +277,7 @@ function runApply(
   const frozen = deepFreeze(structuredClone(props));
   const size = Object.freeze({ width: target.list.width, height: target.list.height });
   const ret: unknown = withSandbox(() => def.apply(target.guarded, src, frozen, size));
-  rejectThenable(ret, `Modifier ${quoted(def.type)}`);
+  rejectThenable(ret, say`Modifier ${quoted(def.type)}`);
 }
 
 /**
@@ -357,9 +381,10 @@ export function renderFrame(
         clipId: item.clipId,
         component: item.component,
         frame: list.frame,
-        message: messageOf(e),
         kind: classify(e),
+        message: say``,
       };
+      failure.message = failureText(e, failure.kind);
       try {
         const location = options.locateError?.(e);
         if (location) failure.location = location;

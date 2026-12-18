@@ -5,7 +5,14 @@
  * Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
 
-import { projectLength, quoted } from "@kinetic/engine";
+import {
+  joined,
+  named as keyName,
+  projectLength,
+  quoted,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import {
   type AudioClip,
   closest,
@@ -362,20 +369,22 @@ function apart(found: readonly Item[], text: string, field: string, narrow: read
   // only clips have a track and frames
   const differ = (of: (i: Item) => unknown) =>
     new Set(found.map(of).filter((v) => v !== undefined)).size > 1;
-  const ways = [
-    ...(differ((i) => i.kind) ? ["kind"] : []),
-    ...(differ((i) => i.clip?.track) ? ["track"] : []),
-    ...(differ((i) => i.clip?.first) ? ["from_frame", "to_frame"] : []),
-  ]
-    .filter((way) => narrow.includes(way))
-    .map((way) => `\`${way}\``)
-    .join(", ");
+  const ways = joined(
+    [
+      ...(differ((i) => i.kind) ? (["kind"] as const) : []),
+      ...(differ((i) => i.clip?.track) ? (["track"] as const) : []),
+      ...(differ((i) => i.clip?.first) ? (["from_frame", "to_frame"] as const) : []),
+    ]
+      .filter((way) => narrow.includes(way))
+      .map((way) => say`\`${way}\``),
+    ", ",
+  );
   const ids = new Set(found.map((i) => i.id));
   const byId = ids.size === found.length && !ids.has(text);
   if (byId)
-    return `Call again with one of these ids in \`${field}\`${ways ? `, or narrow with ${ways}` : ""}.`;
-  if (ways) return `An id alone doesn't say which: call again with ${ways} too.`;
-  return "In project.json, give each of these its own id: nothing else tells them apart.";
+    return say`Call again with one of these ids in \`${keyName(field)}\`${ways ? say`, or narrow with ${ways}` : ""}.`;
+  if (ways) return say`An id alone doesn't say which: call again with ${ways} too.`;
+  return say`In project.json, give each of these its own id: nothing else tells them apart.`;
 }
 
 /**
@@ -387,14 +396,14 @@ export function resolveItem(
   text: string,
   field: string,
   narrow: readonly string[] = [],
-): Item | (Refusal & { fix: string }) {
+): Item | (Refusal & { fix: Sentence }) {
   const found = matching(items, text);
   const [only] = found;
   if (only !== undefined && found.length === 1) return only;
   if (only !== undefined)
     return {
       code: "item.ambiguous",
-      message: `${quoted(cut(text, 60))} is ${found.length} items: give the one you mean.`,
+      message: say`${quoted(cut(text, 60))} is ${found.length} items: give the one you mean.`,
       field,
       accepted: found.map(named),
       fix: apart(found, text, field, narrow),
@@ -404,9 +413,9 @@ export function resolveItem(
   const close = items.filter((i) => keep.has(near(i.id)) || keep.has(near(i.name))).slice(0, 8);
   return {
     code: "item.notFound",
-    message: `Nothing here has the id or exact name ${quoted(cut(text, 60))}. Use one that find lists.`,
+    message: say`Nothing here has the id or exact name ${quoted(cut(text, 60))}. Use one that find lists.`,
     field,
     ...(close.length > 0 ? { accepted: close.map(named) } : {}),
-    fix: `${close.length > 0 ? "Give one of the ids listed, which are the closest, or search" : "Search"} with find's \`query\`.`,
+    fix: say`${close.length > 0 ? "Give one of the ids listed, which are the closest, or search" : "Search"} with find's \`query\`.`,
   };
 }

@@ -148,7 +148,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     write(join(outside, "index.ts"), "export const a = 1;");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -156,7 +156,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     const spec = join(outside, "lib.ts").replaceAll("\\", "/");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -164,7 +164,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     link(outside, join(dir, "lib"));
     const { there, gone } = await both('import { a } from "../lib/lib"; a;');
-    expect(there).toEqual([["'../lib/lib' is outside the project folder", "components/X.ts", 1]]);
+    expect(there).toEqual([['"../lib/lib" is outside the project folder', "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -177,7 +177,7 @@ describe("an import", () => {
     mkdirSync(join(dir, "components", "lib"), { recursive: true });
     symlinkSync(join(outside, "lib.ts"), join(dir, at));
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -250,7 +250,7 @@ describe("an import", () => {
     write(join(dir, "components", "s.css"), css);
     expect(await messages('import "./s.css";')).toEqual([
       [
-        'components/s.css is a style sheet, which a component can only import as text: with { type: "text" }',
+        '"components/s.css" is a style sheet, which a component can only import as text: with { type: "text" }',
         "components/X.ts",
         1,
       ],
@@ -277,7 +277,7 @@ describe("an import", () => {
     );
     const [said] = await messages('import "../shared/a.TS";');
     expect(said).toEqual([
-      'No loader is configured for ".TS" files: shared/a.TS',
+      'No loader is configured for ".TS" files: "shared/a.TS"',
       "components/X.ts",
       1,
     ]);
@@ -296,7 +296,7 @@ describe("an import", () => {
     link(at === "node_modules" ? outside : join(outside, "x"), join(dir, at));
     const { there, gone } = await both('import { a } from "../shared/lib"; a;');
     expect(there.map(([m]) => m)).toEqual([
-      `${at} is a link that leads outside the project folder`,
+      `"${at}" is a link that leads outside the project folder`,
     ]);
     expect(gone).toEqual(there);
     // a project without components needs none of them
@@ -306,7 +306,7 @@ describe("an import", () => {
 
   describe("with a pattern", () => {
     const refusal = (pattern: string) => [
-      `'${pattern}' is outside the project folder, or a link in there leads outside`,
+      `"${pattern}" is outside the project folder, or a link in there leads outside`,
       "components/X.ts",
       1,
     ];
@@ -360,7 +360,7 @@ describe("an import", () => {
       const { there, gone } = await both(code);
       expect(there).toEqual([
         [
-          "sub/a/tsconfig.json is a link that leads outside the project folder",
+          '"sub/a/tsconfig.json" is a link that leads outside the project folder',
           "components/X.ts",
           1,
         ],
@@ -459,7 +459,7 @@ describe("an import", () => {
       write(file);
       chmodSync(file, 0);
       const [said] = await messages('import { a } from "../shared/lib"; a;');
-      expect(said?.[0]).toMatch(/^Cannot read file ".*lib.ts": permission denied$/);
+      expect(said?.[0]).toMatch(/^"Cannot read file '.*lib.ts': permission denied"$/);
     },
   );
 
@@ -471,7 +471,7 @@ describe("an import", () => {
 
   it("a missing one is still esbuild's to say", async () => {
     const [said] = await messages('import { a } from "./gone"; a;');
-    expect(said?.[0]).toBe('Could not resolve "./gone"');
+    expect(said?.[0]).toBe("\"Could not resolve './gone'\"");
   });
 });
 

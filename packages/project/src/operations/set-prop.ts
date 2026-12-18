@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { idField, isKeyed } from "./clips.js";
@@ -69,9 +70,9 @@ export const setProp: Operation<SetPropPayload> = {
     const d = valueDef(doc, v, ctx);
     if (typeof d === "string") return d;
     if (isKeyed(p.value))
-      return `setProp sets a static value; the keys of ${v.label} go through setKeyframe`;
+      return say`setProp sets a static value; the keys of ${v.label} go through setKeyframe`;
     if (isKeyed(v.value))
-      return `${v.label} is animated: change its keys with setKeyframe, or make it static with setAnimated first`;
+      return say`${v.label} is animated: change its keys with setKeyframe, or make it static with setAnimated first`;
     return staticValueProblem(d.def, v.label, p.value);
   },
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { quoted } from "@kinetic/engine";
+import { quoted, say } from "@kinetic/engine";
 import { type Problem, parseProjectText } from "@kinetic/project";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
@@ -72,8 +72,8 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       code: "schema",
       // another program may hold it: it's there, but can't be read
       message: existsSync(projectFile)
-        ? en["project.write.unreadable.what"].text
-        : "project.json not found",
+        ? say`${en["project.write.unreadable.what"].text}`
+        : say`project.json not found`,
       path: [],
       file: "project.json",
     });
@@ -112,7 +112,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "schema",
-        message: `asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
+        message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
       });
       continue;
@@ -128,7 +128,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         loaded.problems.push({
           severity: "error",
           code: "unreadable-asset-file",
-          message: `Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
+          message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
           path: ["assets", a.index, "path"],
         });
         continue;
@@ -138,7 +138,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "missing-asset-file",
-        message: `Asset ${quoted(a.id)} file not found: ${quoted(a.path)}`,
+        message: say`Asset ${quoted(a.id)} file not found: ${quoted(a.path)}`,
         path: ["assets", a.index, "path"],
       });
       continue;
@@ -147,7 +147,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       loaded.problems.push({
         severity: "error",
         code: "schema",
-        message: `asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
+        message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
       });
       continue;

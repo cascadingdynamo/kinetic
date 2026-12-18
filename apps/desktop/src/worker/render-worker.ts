@@ -20,6 +20,8 @@ import {
   type RenderAssets,
   renderFrame,
   resolveFrame,
+  type Sentence,
+  say,
   withSandbox,
 } from "@kinetic/engine";
 import { type Problem, type Project, validateProject } from "@kinetic/project";
@@ -133,11 +135,11 @@ async function loadAssets(
   const fonts = new Map<string, string>();
   const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
   const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
-  const fail = (a: LoadAsset, what: string, e: unknown) =>
+  const fail = (a: LoadAsset, what: "a font" | "an image", e: unknown) =>
     problems.push({
       severity: "error",
       code: "missing-asset-file",
-      message: `Asset ${quoted(a.id)} could not be loaded as ${what}: ${quoted(messageOf(e))}`,
+      message: say`Asset ${quoted(a.id)} could not be loaded as ${what}: ${quoted(messageOf(e))}`,
       path: ["assets", indexOf(a.id), "path"],
     });
   for (const a of assets) {
@@ -177,7 +179,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     problems.push({
       severity: "error",
       code: "component-build",
-      message: `The project could not be validated against its components: ${quoted(messageOf(e))}`,
+      message: say`The project could not be validated against its components: ${quoted(messageOf(e))}`,
       path: [],
     });
   }
@@ -206,7 +208,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     problems.push({
       severity: "error",
       code: "component-build",
-      message: `A component's props could not be described: ${quoted(messageOf(e))}`,
+      message: say`A component's props could not be described: ${quoted(messageOf(e))}`,
       path: [],
     });
   }
@@ -224,7 +226,7 @@ interface Skip {
   ids: ReadonlySet<string>;
   frameTimeoutMs: number;
   /** When a skipped clip runs again (`disabledMessage`); none: the Preview's own rule. */
-  until?: string;
+  until?: Sentence;
 }
 
 /**
@@ -366,7 +368,7 @@ async function exportMp4(skip: Skip): Promise<void> {
 }
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
-const until = "its code or project.json changes";
+const until = say`its code or project.json changes`;
 
 let queue: Promise<void> = Promise.resolve();
 scope.addEventListener("message", (e) => {

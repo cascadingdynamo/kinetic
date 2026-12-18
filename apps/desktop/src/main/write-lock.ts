@@ -46,6 +46,7 @@
  * A file or link in place of `.kinetic` cannot hold a lock. Other setup failures refuse the
  * write: another process may be able to take the lock even if this one cannot.
  */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import {
@@ -59,6 +60,7 @@ import {
 import { utimes } from "node:fs/promises";
 import { uptime as osUptime } from "node:os";
 import { join, resolve } from "node:path";
+import { type Sentence, say } from "@kinetic/engine";
 import { type FileIo, ioOf, unlinkWithRetry } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
@@ -124,17 +126,19 @@ export interface WriteLockSeam {
 
 /** Another Kinetic held the lock through the whole wait. */
 export class WriteLocked extends Error {
+  /** The message as Kinetic's sentence. */
+  readonly sentence: Sentence;
   constructor(
     readonly holder: number | null,
     readonly legacy = false,
   ) {
-    super(
-      legacy
-        ? "An older Kinetic left a write lock. Stop other writes and move .kinetic/write.lock aside before retrying."
-        : holder === null
-          ? "another Kinetic is writing this project"
-          : `another Kinetic (process ${holder}) is writing this project`,
-    );
+    const sentence = legacy
+      ? say`An older Kinetic left a write lock. Stop other writes and move .kinetic/write.lock aside before retrying.`
+      : holder === null
+        ? say`another Kinetic is writing this project`
+        : say`another Kinetic (process ${holder}) is writing this project`;
+    super(sentence);
+    this.sentence = sentence;
   }
 }
 

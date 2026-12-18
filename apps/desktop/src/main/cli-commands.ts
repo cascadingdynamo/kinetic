@@ -4,7 +4,17 @@
  * docs generator and unit tests can import it. Adding a command: add it here, handle it in cli.ts,
  * run `npm run docs:gen`.
  */
-import { NO_SOUND_YET, named, oneLine, quoted } from "@kinetic/engine";
+import {
+  dotted,
+  fileNamed,
+  joined,
+  NO_SOUND_YET,
+  named,
+  oneLine,
+  quoted,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import { MAX_NAMED_PLACES, type Problem } from "@kinetic/project";
 import type { AgentAccessCategory } from "../shared/agent-access.js";
 
@@ -438,7 +448,7 @@ export type ParseResult =
       /** Everything a repeated positional was given. */
       rest?: string[];
     }
-  | { ok: false; message: string; command?: string; json: boolean };
+  | { ok: false; message: Sentence; command?: string; json: boolean };
 
 export function findCommand(name: string): CliCommand | undefined {
   return CLI_COMMANDS.find((c) => c.name === name);
@@ -449,13 +459,13 @@ export function parseArgs(argv: string[]): ParseResult {
   const json = argv.includes("--json");
   const [name, ...rest] = argv;
   if (name === undefined || name.startsWith("-")) {
-    return { ok: false, message: "no command given", json };
+    return { ok: false, message: say`no command given`, json };
   }
   const cmd = findCommand(name);
-  if (!cmd) return { ok: false, message: `unknown command: ${name}`, json };
-  const fail = (message: string): ParseResult => ({
+  if (!cmd) return { ok: false, message: say`unknown command: ${named(name)}`, json };
+  const fail = (message: Sentence): ParseResult => ({
     ok: false,
-    message: `${cmd.name}: ${message}`,
+    message: say`${named(cmd.name)}: ${message}`,
     command: cmd.name,
     json,
   });
@@ -471,15 +481,16 @@ export function parseArgs(argv: string[]): ParseResult {
     const eq = arg.indexOf("=");
     const key = arg.slice(2, eq < 0 ? undefined : eq);
     const opt = cmd.options.find((o) => o.name === key);
-    if (!opt) return fail(`unknown option --${key}`);
+    if (!opt) return fail(say`unknown option --${named(key)}`);
     if (opt.value === undefined) {
-      if (eq >= 0) return fail(`--${key} takes no value`);
+      if (eq >= 0) return fail(say`--${named(key)} takes no value`);
       options[key] = true;
     } else if (eq >= 0) {
       options[key] = arg.slice(eq + 1);
     } else {
       const next = rest[i + 1];
-      if (next === undefined || next.startsWith("--")) return fail(`--${key} needs a value`);
+      if (next === undefined || next.startsWith("--"))
+        return fail(say`--${named(key)} needs a value`);
       options[key] = next;
       i++;
     }
@@ -489,35 +500,36 @@ export function parseArgs(argv: string[]): ParseResult {
   for (const [i, pos] of cmd.positionals.entries()) {
     const v = values[i];
     if (v === undefined) {
-      if (!pos.optional) return fail(`missing <${pos.name}>`);
+      if (!pos.optional) return fail(say`missing <${named(pos.name)}>`);
       continue;
     }
     if (pos.choices && !pos.choices.includes(v)) {
-      return fail(`<${pos.name}> must be one of ${pos.choices.join(", ")}`);
+      return fail(say`<${named(pos.name)}> must be one of ${joined(pos.choices.map(named), ", ")}`);
     }
     positionals[pos.name] = v;
   }
   const repeated = cmd.positionals.at(-1)?.repeated === true;
   const extra = repeated ? undefined : values[cmd.positionals.length];
-  if (extra !== undefined) return fail(`unexpected argument ${extra}`);
+  if (extra !== undefined) return fail(say`unexpected argument ${dotted(extra)}`);
   for (const o of cmd.options) {
     if (o.required && options[o.name] === undefined)
-      return fail(`missing --${o.name} <${o.value}>`);
+      return fail(say`missing --${named(o.name)} <${named(o.value ?? "")}>`);
   }
   if (cmd.name === "diagnostics") {
     if (positionals.action === "show" && positionals.id === undefined) {
-      return fail("show needs a report <id>");
+      return fail(say`show needs a report <id>`);
     }
     if (positionals.action !== "show" && positionals.id !== undefined) {
-      return fail(`unexpected argument ${positionals.id}`);
+      return fail(say`unexpected argument ${dotted(positionals.id)}`);
     }
   }
   if (cmd.name === "settings") {
     const { action, id, value } = positionals;
-    if (action !== "list" && id === undefined) return fail(`${action} needs a setting <id>`);
-    if (action === "set" && value === undefined) return fail("set needs a <value>");
+    if (action !== "list" && id === undefined)
+      return fail(say`${named(action ?? "")} needs a setting <id>`);
+    if (action === "set" && value === undefined) return fail(say`set needs a <value>`);
     const extra = action === "list" ? id : action === "set" ? undefined : value;
-    if (extra !== undefined) return fail(`unexpected argument ${extra}`);
+    if (extra !== undefined) return fail(say`unexpected argument ${dotted(extra)}`);
   }
   const left = repeated ? { rest: values.slice(cmd.positionals.length - 1) } : {};
   return { ok: true, command: cmd.name, positionals, options, ...left };
@@ -583,16 +595,21 @@ export function cliMarkdown(): string {
   return parts.join("\n");
 }
 
-function jsonPath(path: (string | number)[]): string {
-  return path
-    .map((k, i) =>
-      typeof k === "number" ? `[${k}]` : named(k) !== k ? `[${named(k)}]` : i === 0 ? k : `.${k}`,
-    )
-    .join("");
+function jsonPath(path: (string | number)[]): Sentence {
+  const step = (k: string | number, i: number) =>
+    typeof k === "number" || named(k) !== k
+      ? say`[${named(k)}]`
+      : i === 0
+        ? say`${named(k)}`
+        : say`.${named(k)}`;
+  return joined(path.map(step), "");
 }
 
+/** Each severity as wide as the widest of a line's first column. */
+const SEVERITY = { error: "error  ", warning: "warning", suggestion: "suggestion" } as const;
+
 /** Human-readable problems, grouped by file (project.json when a problem names none). */
-export function formatProblems(problems: Problem[]): string {
+export function formatProblems(problems: Problem[]): Sentence {
   const byFile = new Map<string, Problem[]>();
   for (const p of problems) {
     const file = p.file ?? "project.json";
@@ -600,25 +617,25 @@ export function formatProblems(problems: Problem[]): string {
   }
   const RANK = { error: 0, warning: 1, suggestion: 2 } as const;
   const rank = (p: Problem) => RANK[p.severity];
-  const lines: string[] = [];
+  const lines: Sentence[] = [];
   for (const file of [...byFile.keys()].sort()) {
     // a file of the project's is named as it is, or quoted when it isn't a plain path
-    const name = /^[\w$./@+-]+$/.test(file) ? file : quoted(file);
-    lines.push(name);
+    const name = fileNamed(file);
+    lines.push(say`${name}`);
     for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
-      const loc = p.line !== undefined ? `${name}:${p.line}:${p.column ?? 1}` : name;
-      const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
+      const loc = p.line !== undefined ? say`${name}:${p.line}:${p.column ?? 1}` : say`${name}`;
+      const where = p.path.length > 0 ? say`  ${jsonPath(p.path)}` : "";
       // a muted one is listed too, marked with its reason (#15): agents see it and respect it
-      const target = p.clipId !== undefined ? `clip ${named(p.clipId)}` : `file ${name}`;
-      const muted = p.muted ? `, muted for ${target}: ${p.muted.reason}` : "";
+      const target = p.clipId !== undefined ? say`clip ${named(p.clipId)}` : say`file ${name}`;
+      const muted = p.muted ? say`, muted for ${target}: ${quoted(p.muted.reason)}` : "";
       const all = (p.places?.length ?? 0) > MAX_NAMED_PLACES ? ". All of them: --json" : "";
       // one line each: a problem's message may hold the project's text
       lines.push(
         oneLine(
-          `  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message}${all} (${p.code}${muted})`,
+          say`  ${SEVERITY[p.severity]}  ${loc}${where}  ${p.message}${all} (${dotted(p.code)}${muted})`,
         ),
       );
     }
   }
-  return lines.join("\n");
+  return joined(lines, "\n");
 }

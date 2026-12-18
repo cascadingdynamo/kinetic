@@ -13,7 +13,7 @@
  * - `warnings`: validation warnings the change added (not those that were there).
  */
 
-import { quoted } from "@kinetic/engine";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { type FrameRange, touchedScope } from "./frame-ranges.js";
 import { registryOf } from "./operations/clips.js";
 import type { OperationContext } from "./operations/context.js";
@@ -45,7 +45,7 @@ export interface ChangeResult {
   changed: Named[];
   created: Named[];
   verify: Verify;
-  warnings: string[];
+  warnings: Sentence[];
 }
 
 type Obj = Record<string, unknown>;
@@ -91,13 +91,13 @@ function touches(thing: Thing, t: Value): boolean {
 
 /** The validation warnings of `doc`, each as one line naming its clip; an unknown component too, an
     error no change is refused for, once the project's own are known. */
-function warningsOf(doc: ProjectDoc, ctx: OperationContext): string[] {
+function warningsOf(doc: ProjectDoc, ctx: OperationContext): Sentence[] {
   return validateProject(doc, registryOf(ctx), ctx.modifiers)
     .problems.filter(
       (p) =>
         p.severity === "warning" || (p.code === "unknown-component" && ctx.components !== null),
     )
-    .map((p) => (p.clipId !== undefined ? `Clip ${quoted(p.clipId)}: ${p.message}` : p.message));
+    .map((p) => (p.clipId !== undefined ? say`Clip ${quoted(p.clipId)}: ${p.message}` : p.message));
 }
 
 /**

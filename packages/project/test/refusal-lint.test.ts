@@ -7,6 +7,7 @@
  *   (`exceptions: { <rule>: "<why>" }`), counted here so the list can only shrink: at most ~200
  *   characters, names the thing or field it is about, and says what would work.
  */
+import { type Sentence, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   baseOlderRefusal,
@@ -31,9 +32,10 @@ const ops = () => publicOperationTypes().map((t) => getOperation(t) as Operation
 describe("refusalLint", () => {
   it("flags a stack, a missing code, a long message, no name and no fix", () => {
     expect(
-      refusalLint({ code: "", message: `x failed: boom\n    at f (a.js:1:2)${"y".repeat(200)}` }, [
-        "clip",
-      ]),
+      refusalLint(
+        { code: "", message: `x failed: boom\n    at f (a.js:1:2)${"y".repeat(200)}` as Sentence },
+        ["clip"],
+      ),
     ).toEqual({
       hard: ["it has no code", "it shows a stack trace"],
       defaults: ["length", "names", "fix"],
@@ -45,7 +47,7 @@ describe("refusalLint", () => {
       refusalLint(
         {
           code: "clip.notFound",
-          message: 'There is no clip "titel". Clips on track Main: title, box.',
+          message: say`There is no clip "titel". Clips on track Main: title, box.`,
           field: "clip",
           accepted: ["title", "box"],
         },
@@ -57,7 +59,7 @@ describe("refusalLint", () => {
 
 describe("refusalLint: a field", () => {
   it("must be a member of the payload (its first part)", () => {
-    const r = { code: "clip.overlap", message: 'Clip "a" would overlap. Use frame 9.' };
+    const r = { code: "clip.overlap", message: say`Clip "a" would overlap. Use frame 9.` };
     expect(refusalLint({ ...r, field: "put.0.clip.from" }, ["remove", "put"]).hard).toEqual([]);
     expect(refusalLint({ ...r, field: "from" }, ["clip", "edge", "frame"]).hard).toEqual([
       'its field "from" is not a member of the payload',

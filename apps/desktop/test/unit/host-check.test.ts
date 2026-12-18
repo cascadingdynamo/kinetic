@@ -3,7 +3,7 @@
  * watchdog, the last frame or the time. With a stand-in for the worker; what a real one sends:
  * integration/render-host.test.ts.
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, type Sentence, say } from "@kinetic/engine";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FromWorker, HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
 
@@ -66,7 +66,7 @@ const error = (clipId: string, frame: number, kind: ClipError["kind"] = "draw-th
   component: "C",
   frame,
   kind,
-  message: `${clipId} at ${frame}`,
+  message: `${clipId} at ${frame}` as Sentence,
 });
 
 it("draws the whole range in one worker, and tells each frame's errors", () => {
@@ -106,7 +106,10 @@ it("goes on at the frame that froze, not from the start, with that clip left out
   expect(checked().map((r) => r.clipErrors)).toEqual([
     [error("b", 0)],
     [
-      { ...error("a", 1, "timed-out"), message: "draw() took longer than 3000 ms and was stopped" },
+      {
+        ...error("a", 1, "timed-out"),
+        message: say`draw() took longer than 3000 ms and was stopped`,
+      },
       error("b", 1),
     ],
     [error("a", 2, "timed-out")],

@@ -1,7 +1,9 @@
 /** `export` as an agent calls it: the second yes, its progress and its answer (the file it may
     write: mcp-powers.test.ts). */
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type Sentence, say } from "@kinetic/engine";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
@@ -106,7 +108,7 @@ it("names the clips that weren't drawn, within the budget", async () => {
       clipId: `c${i}`,
       component: "Text",
       frame: i,
-      message: "no ink ".repeat(100),
+      message: "no ink ".repeat(100) as Sentence,
       kind: "draw-threw" as const,
     }));
   exportMp4.mockResolvedValue({
@@ -114,7 +116,7 @@ it("names the clips that weren't drawn, within the budget", async () => {
       {
         severity: "warning",
         code: "x" as never,
-        message: "Dim.",
+        message: say`Dim.`,
         path: [],
         muted: { reason: "ok" },
       },

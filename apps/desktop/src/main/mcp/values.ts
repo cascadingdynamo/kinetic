@@ -2,7 +2,7 @@
  * A clip's values at frames: every prop and transform value after keyframes and easing, for `find`
  * and `kinetic inspect --clip`. `resolveFrame`, which draws the video, works them out; nothing here does.
  */
-import { BUILTIN_MODIFIERS, resolveFrame } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, resolveFrame, type Sentence, say } from "@kinetic/engine";
 import { lastFrame, type Project, type Refusal } from "@kinetic/project";
 import { componentTable } from "../../shared/component-table.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
@@ -23,14 +23,14 @@ export interface FrameValues {
   not_valid?: string[];
 }
 
-type Refused = Refusal & { fix: string };
+type Refused = Refusal & { fix: Sentence };
 
 /** The frames on which `clip` has values: its own, as far as the video goes. */
 export function framesWithValues(
   project: Project,
   { name, clip }: Item,
 ): { first: number; last: number } | Refused {
-  const none = (message: string, fix: string): Refused => ({
+  const none = (message: Sentence, fix: Sentence): Refused => ({
     code: "values.none",
     message,
     field: "item",
@@ -39,14 +39,14 @@ export function framesWithValues(
   const track = project.tracks.find((t) => t.id === clip?.track);
   if (!clip || track?.kind !== "visual")
     return none(
-      `${quote(name, 60)} is only sound, with no values to work out: use a clip that is drawn.`,
-      "Give a clip that has a `component`.",
+      say`${quote(name, 60)} is only sound, with no values to work out: use a clip that is drawn.`,
+      say`Give a clip that has a \`component\`.`,
     );
   const end = lastFrame(project);
   if (clip.first > end)
     return none(
-      `${quote(name, 60)} starts after the video's last frame (${end}): use a clip that starts before it.`,
-      "Make the video longer or move the clip, or give another clip.",
+      say`${quote(name, 60)} starts after the video's last frame (${end}): use a clip that starts before it.`,
+      say`Make the video longer or move the clip, or give another clip.`,
     );
   return { first: clip.first, last: Math.min(clip.last, end) };
 }
@@ -65,9 +65,9 @@ export function valuesAt(
   if (beyond !== undefined)
     return {
       code: "values.badFrame",
-      message: `Frame ${beyond} isn't one ${quote(item.name, 60)} is drawn at: use frames ${range.first} to ${range.last}.`,
+      message: say`Frame ${beyond} isn't one ${quote(item.name, 60)} is drawn at: use frames ${range.first} to ${range.last}.`,
       field: "values_at_frames",
-      fix: `Give \`values_at_frames\` only frames from ${range.first} to ${range.last}.`,
+      fix: say`Give \`values_at_frames\` only frames from ${range.first} to ${range.last}.`,
     };
   const track = project.tracks.find((t) => t.id === item.clip?.track);
   const clip =
@@ -78,16 +78,16 @@ export function valuesAt(
   if (Object.keys(components).length === 0)
     return {
       code: "values.none",
-      message: `Kinetic can't load this project's components, so it can't work out the values of ${quote(item.name, 60)}: correct the components first.`,
-      fix: "Call `check`: it says what is wrong.",
+      message: say`Kinetic can't load this project's components, so it can't work out the values of ${quote(item.name, 60)}: correct the components first.`,
+      fix: say`Call \`check\`: it says what is wrong.`,
     };
   const table = componentTable(components);
   if (track?.kind !== "visual" || !clip || !table.has(clip.component))
     return {
       code: "values.none",
-      message: `The component ${quote(clip?.component ?? "", 60)} can't be read, so its props aren't known: use a clip whose component builds.`,
+      message: say`The component ${quote(clip?.component ?? "", 60)} can't be read, so its props aren't known: use a clip whose component builds.`,
       field: "item",
-      fix: "Call `check`: it says what is wrong with the component.",
+      fix: say`Call \`check\`: it says what is wrong with the component.`,
     };
   // the clip alone and shown: its values are the same, whatever is around it
   const alone = {

@@ -3,7 +3,17 @@
  * answer. Nothing here throws: whatever goes wrong is a refusal whose whole text says the code, the
  * cause, the argument and what to do, in words that fit this server and not the command line.
  */
-import { noHiddenBreaks, oneLine, pathText } from "@kinetic/engine";
+import {
+  joined,
+  named,
+  noHiddenBreaks,
+  oneLine,
+  pathText,
+  type Sentence,
+  say,
+  shortened,
+  zodSays,
+} from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import type { z } from "zod";
 import {
@@ -141,7 +151,7 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
 
 /** A tool's refusal. `wrong`: what is wrong in the project, which may hold its own words, so it is
     given as data under Kinetic's sentence, never in it. */
-type ToolRefusal = Refusal & { fix?: string; wrong?: readonly string[] };
+type ToolRefusal = Refusal & { fix?: Sentence; wrong?: readonly Sentence[] };
 
 /** `v` as JSON on one line. */
 const jsonLine = (v: unknown): string => noHiddenBreaks(JSON.stringify(v) ?? "");
@@ -191,42 +201,44 @@ const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
     raw,
   );
 
-const TYPES: Readonly<Record<string, string>> = {
-  string: "text",
-  int: "a whole number",
-  number: "a number",
-  boolean: "true or false",
-  array: "a list",
-  object: "an object",
-  record: "an object",
+const TYPES: Readonly<Record<string, Sentence>> = {
+  string: say`text`,
+  int: say`a whole number`,
+  number: say`a number`,
+  boolean: say`true or false`,
+  array: say`a list`,
+  object: say`an object`,
+  record: say`an object`,
 };
 const typeOf = (value: unknown) =>
   value === null
-    ? "null"
+    ? say`null`
     : typeof value === "number" && !Number.isInteger(value)
-      ? String(value)
-      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? typeof value);
+      ? say`${value}`
+      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? say`${typeof value}`);
 
 /** What the value should have been, in words: "a whole number", "\"start\"". */
-function wanted(issue: z.core.$ZodIssue): string {
-  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? issue.expected;
+function wanted(issue: z.core.$ZodIssue): Sentence {
+  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? say`${quoted(issue.expected)}`;
   if (issue.code === "invalid_value")
-    return issue.values
-      .slice(0, MAX_LISTED)
-      .map((v) => JSON.stringify(v))
-      .join(", ");
-  return issue.message;
+    return joined(
+      issue.values
+        .slice(0, MAX_LISTED)
+        .map((v) => (typeof v === "string" ? quoted(v) : named(String(v)))),
+      ", ",
+    );
+  return zodSays(issue);
 }
 
 /** The same for each way a union could have been met. */
-function ways(errors: readonly z.core.$ZodIssue[][]): string {
+function ways(errors: readonly z.core.$ZodIssue[][]): Sentence {
   const all = errors.flatMap(([issue]) => {
     if (!issue) return [];
     const at = pathText(issue.path);
-    return [at ? `an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
+    return [at ? say`an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
   });
-  const last = all.pop() ?? "";
-  return all.length > 0 ? `${all.join(", ")}, or ${last}` : last;
+  const last = all.pop() ?? say``;
+  return all.length > 0 ? say`${joined(all, ", ")}, or ${last}` : last;
 }
 
 /** Why the input isn't one the tool takes: every fault in the message, the first one's code. */
@@ -237,7 +249,7 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
       const key = issue.keys[0] as string;
       return {
         code: "arguments.unknown",
-        message: `There is no argument ${issue.keys.slice(0, MAX_LISTED).map(quoted).join(", ")}${at && ` in ${quoted(at)}`}.`,
+        message: say`There is no argument ${joined(issue.keys.slice(0, MAX_LISTED).map(quoted), ", ")}${at ? say` in ${quoted(at)}` : ""}.`,
         field: at ? `${at}.${key}` : key,
         ...(at ? {} : { accepted: Object.keys(tool.input.shape) }),
       };
@@ -245,37 +257,40 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
     const value = valueAt(raw, issue.path);
     const field = at === "" ? {} : { field: at };
     if (value === undefined)
-      return { code: "arguments.missing", message: `${quoted(at)} is missing.`, ...field };
+      return { code: "arguments.missing", message: say`${quoted(at)} is missing.`, ...field };
     if (issue.code === "invalid_type") {
-      const message = `${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
+      const message = say`${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
       return { code: "arguments.wrongType", message, ...field };
     }
     const union = issue.code === "invalid_union" && issue.errors.length > 0;
     return {
       code: "arguments.badValue",
       message: union
-        ? `${quoted(at)} must be one of these: ${ways(issue.errors)}.`
-        : `${quoted(at)}: ${issue.message}.`,
+        ? say`${quoted(at)} must be one of these: ${ways(issue.errors)}.`
+        : say`${quoted(at)}: ${zodSays(issue)}.`,
       ...field,
       ...(issue.code === "invalid_value" ? { accepted: issue.values } : {}),
     };
   });
   const [first] = faults as [Refusal, ...Refusal[]];
-  const shown = faults.slice(0, MAX_LISTED).map((f) => cut(f.message, 300));
+  const shown = faults.slice(0, MAX_LISTED).map((f) => shortened(f.message, 300));
   const more = faults.length - shown.length;
-  return { ...first, message: `${shown.join(" ")}${more > 0 ? ` And ${more} more.` : ""}` };
+  return {
+    ...first,
+    message: say`${joined(shown, " ")}${more > 0 ? say` And ${more} more.` : ""}`,
+  };
 }
 
-const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
+const STOPPED: Refusal = { code: "call.stopped", message: say`The call was stopped.` };
 /** What a power gets while a question waits. The agent never does: the form goes out instead. */
-const WAITING: Refusal = { code: "approval.waiting", message: "Kinetic has to ask first." };
+const WAITING: Refusal = { code: "approval.waiting", message: say`Kinetic has to ask first.` };
 /** An action that is never asked about, for a client that could show the question. */
 const DRY_RUN: AccessRefusal = {
   code: "approval.dryRun",
-  message: "Under Ask First there is no dry run. Nothing was changed.",
-  fix: "Leave out `dry_run`: Kinetic then asks the user.",
+  message: say`Under Ask First there is no dry run. Nothing was changed.`,
+  fix: say`Leave out \`dry_run\`: Kinetic then asks the user.`,
 };
-const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
+const ARGUMENT_FIX = say`Correct the arguments and call again. The example shows a call that works.`;
 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
     that none covers its input. Throws for anything else, so it is never taken for "no gate
@@ -312,8 +327,8 @@ export async function runTool(
   let started = false;
   const changed = () =>
     started && !tool.hints.readOnly
-      ? "Something may have been changed: read the project again before you go on."
-      : "Nothing was changed.";
+      ? say`Something may have been changed: read the project again before you go on.`
+      : say`Nothing was changed.`;
   const stopped = () => refused({ ...STOPPED, fix: changed() });
   // its powers end with the call, whoever still holds them
   const end = new AbortController();
@@ -378,7 +393,7 @@ export async function runTool(
         const no = await decide(action);
         if (!no || !acted || acted === action) return no;
         const before = "Kinetic had already let an earlier action of this call through";
-        return { ...no, message: `${no.message} ${before}: check what it did.` };
+        return { ...no, message: say`${no.message} ${before}: check what it did.` };
       };
       const first = await setting();
       if (first.access === "blocked" || (first.access === "ask" && !form))
@@ -424,8 +439,8 @@ export async function runTool(
     report(error);
     return refused({
       code: "tool.failed",
-      message: `An error inside Kinetic stopped ${quoted(tool.name)}; its details are in Kinetic's diagnostics.`,
-      fix: `${changed()} If the same call fails again, tell the user.`,
+      message: say`An error inside Kinetic stopped ${quoted(tool.name)}; its details are in Kinetic's diagnostics.`,
+      fix: say`${changed()} If the same call fails again, tell the user.`,
     } satisfies AccessRefusal);
   } finally {
     end.abort();

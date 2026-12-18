@@ -3,7 +3,13 @@
  * those frames and gives the clips that fail. It says whether Kinetic can draw the project, never
  * how smoothly it plays or whether it looks right.
  */
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import {
   hasErrors,
   lastFrame,
@@ -144,7 +150,7 @@ interface Range {
 export function rangeOf(
   { from_frame, to_frame }: { from_frame?: number | undefined; to_frame?: number | undefined },
   json: unknown,
-): Range | null | (Refusal & { fix: string }) {
+): Range | null | (Refusal & { fix: Sentence }) {
   if (from_frame === undefined && to_frame === undefined) return null;
   const end = lastFrame(json);
   const [first, last] = [from_frame ?? 0, to_frame ?? end];
@@ -152,9 +158,9 @@ export function rangeOf(
   const field = first > end || (first > last && to_frame !== undefined) ? "from_frame" : "to_frame";
   return {
     code: "check.badRange",
-    message: `Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
+    message: say`Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
     field,
-    fix: `Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
+    fix: say`Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
   };
 }
 
@@ -180,8 +186,8 @@ async function inspected(
         unfinished: {
           severity: "error",
           code: "load-unfinished",
-          message: `The project didn't finish loading in the ${SECONDS} s a call has, so this doesn't say whether it can be drawn.`,
-          fix: "Check again. If it stops here again, look for slow code outside draw in the components, or large assets.",
+          message: say`The project didn't finish loading in the ${SECONDS} s a call has, so this doesn't say whether it can be drawn.`,
+          fix: say`Check again. If it stops here again, look for slow code outside draw in the components, or large assets.`,
         },
       };
     // by name: this file may not import the render window's
@@ -227,15 +233,15 @@ async function draw(
       component: "",
       frame: next,
       kind: "timed-out" as const,
-      message: "draw() took too long and was stopped",
+      message: say`draw() took too long and was stopped`,
     }));
     failed = failuresOf(stopped, clip, faults);
     const unfinished: Found = {
       severity: "error",
       code: "frame-unfinished",
-      message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
+      message: say`Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
       at_frame: next,
-      fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
+      fix: say`Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
     };
     return { failed, next, costs, unfinished };
   }
@@ -335,7 +341,7 @@ const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   ...place(p),
   ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
   ...(p.code === "component-build"
-    ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
+    ? { fix: say`Correct the component's file. ${WRITE_COMPONENT}` }
     : {}),
   ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
 });

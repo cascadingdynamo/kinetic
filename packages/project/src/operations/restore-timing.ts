@@ -1,4 +1,4 @@
-import { pathText, quoted } from "@kinetic/engine";
+import { pathText, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { changedValues, type Touched } from "../touched.js";
 import { isObj, type Obj } from "./clips.js";
@@ -72,8 +72,9 @@ export function withValue(
 }
 
 export const valueLabel = (v: TimingValue) => {
-  const clip = v.clip ? `clip ${quoted(v.clip)}` : "";
-  return clip && v.path.length ? `${clip}.${pathText(v.path)}` : clip || pathText(v.path);
+  const clip = v.clip ? say`clip ${quoted(v.clip)}` : undefined;
+  if (clip === undefined) return pathText(v.path);
+  return v.path.length ? say`${clip}.${pathText(v.path)}` : clip;
 };
 
 /**
@@ -100,7 +101,7 @@ export const restoreTiming: Operation<RestoreTimingPayload> = {
 
   validate(doc, p) {
     for (const v of p.values)
-      if (locateAt(doc, v) === null) return `${valueLabel(v)} is no longer in project.json`;
+      if (locateAt(doc, v) === null) return say`${valueLabel(v)} is no longer in project.json`;
     return null;
   },
 

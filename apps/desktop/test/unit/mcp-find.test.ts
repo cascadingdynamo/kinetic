@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS, resolveFrame } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, resolveFrame, type Sentence, say } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
@@ -46,7 +46,7 @@ async function page(input: object = {}): Promise<FoundPage> {
   if (isRefusal(r)) throw new Error(`${r.code}: ${r.message}`);
   return r;
 }
-async function refused(input: object): Promise<Refusal & { fix?: string }> {
+async function refused(input: object): Promise<Refusal & { fix?: Sentence }> {
   const r = await ask(input);
   if (!isRefusal(r)) throw new Error("it answered");
   return r;
@@ -178,7 +178,12 @@ describe("the overview", () => {
     write(doc([visual("t1", "Words", [clip("a", 0)])]));
     const inspect = async () => ({
       problems: [
-        { severity: "error" as const, code: "component-build" as const, message: "no", path: [] },
+        {
+          severity: "error" as const,
+          code: "component-build" as const,
+          message: say`no`,
+          path: [],
+        },
       ],
       components: COMPONENTS,
     });
@@ -338,7 +343,7 @@ describe("pages", () => {
     });
     // repeating the arguments is fine
     expect(names(await page({ cursor, kind: "clip" }))).toEqual(names(await page({ cursor })));
-    const gone = { code: "project.gone", message: "It is gone." };
+    const gone = { code: "project.gone", message: say`It is gone.` };
     expect(
       await findPage(
         { cursor },

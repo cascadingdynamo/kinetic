@@ -1,8 +1,9 @@
 /** `check`: what is wrong with the project, and with a range, which clips fail to draw. */
+
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, joined, named, type Sentence, say } from "@kinetic/engine";
 import { componentHints, isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
@@ -24,7 +25,7 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-const failure = (frame: number, message = "values is empty") => ({
+const failure = (frame: number, message: Sentence = say`values is empty`) => ({
   clipId: "c1",
   component: "Badge",
   frame,
@@ -112,14 +113,21 @@ describe("without a range", () => {
   });
 
   it("gives each problem with its clip's name and where it is, errors first", async () => {
-    const at = { severity: "warning", message: "Odd.", path: [], file: "a.ts", line: 3, column: 2 };
+    const at = {
+      severity: "warning",
+      message: say`Odd.`,
+      path: [],
+      file: "a.ts",
+      line: 3,
+      column: 2,
+    };
     host.inspect.mockResolvedValueOnce({
       problems: [
         { ...at, code: "literal-in-draw" } as Problem,
         {
           severity: "error",
           code: "invalid-prop",
-          message: "Bad.",
+          message: say`Bad.`,
           path: ["tracks", 0, "clips", 0, "props", "size"],
           clipId: "c1",
         },
@@ -133,14 +141,14 @@ describe("without a range", () => {
       {
         severity: "error",
         code: "invalid-prop",
-        message: "Bad.",
+        message: say`Bad.`,
         clip: { id: "c1", name: "c1" },
         path: "tracks.0.clips.0.props.size",
       },
       {
         severity: "warning",
         code: "literal-in-draw",
-        message: "Odd.",
+        message: say`Odd.`,
         file: "a.ts",
         line: 3,
         column: 2,
@@ -153,7 +161,7 @@ describe("without a range", () => {
     const of = (code: "unknown-component" | "component-build" | "schema") => ({
       severity: "error" as const,
       code,
-      message: "No.",
+      message: say`No.`,
       path: [],
     });
     host.inspect.mockResolvedValueOnce({
@@ -179,7 +187,7 @@ describe("without a range", () => {
   });
 
   it("gives what blocks the drawing, not an error inside Kinetic", async () => {
-    const problems = [{ severity: "error", code: "schema", message: "No.", path: [] }];
+    const problems = [{ severity: "error", code: "schema", message: say`No.`, path: [] }];
     host.inspect.mockRejectedValueOnce(
       Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
     );
@@ -197,14 +205,14 @@ describe("asked again in the same session", () => {
   const values = (...what: string[]): Problem => ({
     severity: "suggestion",
     code: "literal-in-draw",
-    message: `Card has ${what.length} fixed values.`,
+    message: say`Card has ${what.length} fixed values.`,
     path: [],
     file: "components/Card.ts",
     line: 4,
     places: what.map((w, i) => ({ what: w, line: 4 + i })),
   });
-  const warning: Problem = { severity: "warning", code: "odd-size", message: "Odd.", path: [] };
-  const broken: Problem = { severity: "error", code: "schema", message: "No.", path: [] };
+  const warning: Problem = { severity: "warning", code: "odd-size", message: say`Odd.`, path: [] };
+  const broken: Problem = { severity: "error", code: "schema", message: say`No.`, path: [] };
   const find = (...problems: Problem[]) =>
     host.inspect.mockResolvedValueOnce({ problems, components: {} });
   const codes = (a: Answer) => a.problems.map((p) => p.code);
@@ -264,7 +272,7 @@ describe("asked again in the same session", () => {
     const unknown = (path: Problem["path"], clipId = "c1"): Problem => ({
       severity: "warning",
       code: "unknown-prop",
-      message: '"Blur" has no prop "zap"',
+      message: say`"Blur" has no prop "zap"`,
       path: [...path, "props", "zap"],
       clipId,
     });
@@ -311,7 +319,7 @@ describe("asked again in the same session", () => {
       const cuts = (...frames: number[]): Problem => ({
         severity: "suggestion",
         code: "hidden-cuts",
-        message: `Cuts at frame ${frames.join()}`,
+        message: say`Cuts at frame ${joined(frames.map(named), ",")}`,
         path: at(0, 0),
         clipId: "c1",
         places: frames.map((f) => ({ what: `frame ${f}` })),
@@ -328,7 +336,7 @@ describe("asked again in the same session", () => {
   it("doesn't take for given what didn't fit", async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
       ...warning,
-      message: `${i} ${"x".repeat(300)}`,
+      message: `${i} ${"x".repeat(300)}` as Sentence,
     }));
     find(...many);
     const first = await told();
@@ -387,7 +395,7 @@ describe("asked again in the same session", () => {
     it("reaches what comes after many errors, and then looks at the project again", async () => {
       const many = Array.from({ length: 40 }, (_, i) => ({
         ...broken,
-        message: `${i} ${"x".repeat(400)}`,
+        message: `${i} ${"x".repeat(400)}` as Sentence,
       }));
       find(...many, warning);
       const seen = [...(await told()).problems];
@@ -426,7 +434,7 @@ describe("with a range", () => {
       {
         severity: "error",
         code: "draw-threw",
-        message: "values is empty",
+        message: say`values is empty`,
         clip: { id: "c1", name: "Badge A" },
         at_frame: 10,
         failed_frames: 3,
@@ -457,11 +465,11 @@ describe("with a range", () => {
   it("gives one problem for a clip that fails in one place, whatever its message says", async () => {
     const at = (line: number) => ({ location: { file: "components/Badge.ts", line, column: 3 } });
     const fails: object[] = [
-      { ...failure(0, "no value at 0"), ...at(5) },
-      { ...failure(1, "no value at 1"), ...at(5) },
-      { ...failure(2, "other"), ...at(9) },
-      { ...failure(3, "draw() took longer than 3000 ms"), kind: "timed-out" },
-      { ...failure(4, "draw() was disabled"), kind: "timed-out" },
+      { ...failure(0, say`no value at 0`), ...at(5) },
+      { ...failure(1, say`no value at 1`), ...at(5) },
+      { ...failure(2, say`other`), ...at(9) },
+      { ...failure(3, say`draw() took longer than 3000 ms`), kind: "timed-out" },
+      { ...failure(4, say`draw() was disabled`), kind: "timed-out" },
     ];
     host.draw.mockImplementation(async (frame) => [fails[frame]] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 4 });
@@ -514,7 +522,7 @@ describe("with a range", () => {
     for (const range of [{ from_frame: 9, to_frame: 3 }, { from_frame: 30 }, { to_frame: 30 }])
       expect(await call(range), JSON.stringify(range)).toMatchObject({
         code: "check.badRange",
-        fix: "Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.",
+        fix: say`Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.`,
       });
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
@@ -575,9 +583,11 @@ describe("with a range", () => {
   });
 
   it("says whose message a fault has when it differs on each frame", async () => {
-    host.draw.mockImplementation(async (frame) => [failure(frame, `no value at ${frame}`)]);
+    host.draw.mockImplementation(async (frame) => [failure(frame, say`no value at ${frame}`)]);
     const { problems } = await told({ from_frame: 4, to_frame: 6 });
-    expect(problems).toMatchObject([{ message: "no value at 4", at_frame: 4, failed_frames: 3 }]);
+    expect(problems).toMatchObject([
+      { message: say`no value at 4`, at_frame: 4, failed_frames: 3 },
+    ]);
     expect(check.description).toMatch(/`message` is from the first of them/);
   });
 
@@ -765,7 +775,7 @@ it("fits the budget with many long problems, and says how many it left out", asy
   const problem = {
     severity: "warning",
     code: "invalid-prop",
-    message: "m".repeat(3000),
+    message: say`m`.repeat(3000),
     path: [],
   };
   host.inspect.mockResolvedValueOnce({

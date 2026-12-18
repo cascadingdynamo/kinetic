@@ -10,9 +10,11 @@
  * write holds the write lock (`write-lock.ts`) from a fresh read of the file through its rename,
  * and puts only its own changes on what it read: neither process ever writes back an old copy.
  */
+
 import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { named, type Sentence, say } from "@kinetic/engine";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -25,7 +27,6 @@ import {
   REAL_IO,
   RENAME_RETRY_MS,
   readSync,
-  renameWithRetry,
   writeJsonAtomic,
   writeJsonSync,
   writeNewFile,
@@ -99,16 +100,16 @@ export function unreadableNotice(e: unknown): Notice {
 }
 
 /** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
-export function reasonOf(e: unknown): string {
+export function reasonOf(e: unknown): Sentence {
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (code === "EACCES" || code === "EPERM") return "permission denied";
-  if (code === "ENOSPC") return "the disk is full";
-  if (code === "EROFS") return "the disk is read-only";
-  if (code === "EISDIR") return "it is a folder";
-  if (code === "ENOTDIR") return "its folder can't be used";
-  if (code === "EBUSY") return "another program is using it";
-  if (code === "ENOENT") return "it or its folder is missing";
-  return code ? `error ${code}` : "unknown error";
+  if (code === "EACCES" || code === "EPERM") return say`permission denied`;
+  if (code === "ENOSPC") return say`the disk is full`;
+  if (code === "EROFS") return say`the disk is read-only`;
+  if (code === "EISDIR") return say`it is a folder`;
+  if (code === "ENOTDIR") return say`its folder can't be used`;
+  if (code === "EBUSY") return say`another program is using it`;
+  if (code === "ENOENT") return say`it or its folder is missing`;
+  return code ? say`error ${named(String(code))}` : say`unknown error`;
 }
 
 /** What reading one JSON file gave: its parsed content, or why there is none. "restored" also

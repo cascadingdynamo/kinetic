@@ -22,8 +22,14 @@
  * is left as it is: Kinetic can't know it counts frames. Only a clip's top-level props and its
  * modifiers' are read; a component whose props aren't known (they failed to compile) is left.
  */
-import type { ModifierRegistry, PropDef } from "@kinetic/engine";
-import { quoted } from "@kinetic/engine";
+import {
+  type ModifierRegistry,
+  named,
+  type PropDef,
+  quoted,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import type { z } from "zod";
 import { FRAME_MARKS } from "./frame-marks.js";
 import type { Refusal } from "./operations/refusal.js";
@@ -117,9 +123,9 @@ function optionFor(d: Def, value: unknown): z.ZodType | undefined {
 interface Findings {
   /** The shortest clip length and key gap before (frames at the old rate). */
   shortest: number;
-  collapsed?: { clip: string };
-  collided?: { clip: string };
-  outside?: FrameLimit & { clip: string };
+  collapsed?: { clip: Sentence };
+  collided?: { clip: Sentence };
+  outside?: FrameLimit & { clip: Sentence };
 }
 
 interface FrameLimit {
@@ -137,10 +143,10 @@ const roundHalfUp = (x: number) => Math.floor(x + 0.5);
 
 /** A clip as a refusal people read names it: by its name, else by what it is and where it
     starts (never by its id). */
-function clipWords(c: Obj): string {
-  if (typeof c.name === "string" && c.name !== "") return `the clip ${quoted(c.name)}`;
-  const what = typeof c.component === "string" ? c.component : "sound";
-  return `the ${what} clip at frame ${String(c.from)}`;
+function clipWords(c: Obj): Sentence {
+  if (typeof c.name === "string" && c.name !== "") return say`the clip ${quoted(c.name)}`;
+  const what = typeof c.component === "string" ? named(c.component) : "sound";
+  return say`the ${what} clip at frame ${typeof c.from === "number" ? c.from : quoted(c.from)}`;
 }
 
 /** The prop definitions a frame rate change reads to find props that count frames (#269). */
@@ -203,7 +209,7 @@ function rescaleProps(
   doc: ProjectDoc,
   at: (f: number) => number,
   tables: PropTables,
-  past: (clip: string) => ReportLimit,
+  past: (clip: Sentence) => ReportLimit,
 ): ProjectDoc {
   if (!Array.isArray(doc.tracks)) return doc;
   const clip = (c: unknown): unknown => {
@@ -247,7 +253,7 @@ export function rescaleFrames(
   const at = atRate(toFps);
   const found: Findings = { shortest: Number.POSITIVE_INFINITY };
   // the clip the walk is in: refusals name it
-  let clip = "";
+  let clip = say``;
 
   const keyed = (v: unknown): unknown => {
     if (!isObj(v) || !Array.isArray(v.keyframes)) return v;
@@ -311,7 +317,7 @@ export function rescaleFrames(
   // A negative offset crosses those thresholds in the opposite direction.
   let fits = toFps;
   const past =
-    (where: string): ReportLimit =>
+    (where: Sentence): ReportLimit =>
     (limit) => {
       found.outside ??= { clip: where, ...limit };
       const { was, below, bound } = limit;
@@ -355,7 +361,7 @@ export function rescaleFrames(
     return {
       problem: {
         code: "updateSettings.clipTooShort",
-        message: `At ${toFps} fps ${found.collapsed.clip} would be 0 frames long. Use ${works} fps or more, or lengthen the clip first.`,
+        message: say`At ${toFps} fps ${found.collapsed.clip} would be 0 frames long. Use ${works} fps or more, or lengthen the clip first.`,
         field: "fps",
         accepted,
       },
@@ -364,24 +370,24 @@ export function rescaleFrames(
     return {
       problem: {
         code: "updateSettings.keysCollide",
-        message: `At ${toFps} fps two keys of ${found.collided.clip} would be on the same frame. Use ${works} fps or more, or move the keys apart first.`,
+        message: say`At ${toFps} fps two keys of ${found.collided.clip} would be on the same frame. Use ${works} fps or more, or move the keys apart first.`,
         field: "fps",
         accepted,
       },
     };
   if (found.outside) {
     const { clip: where, prop, need, bound, below, fromDefault } = found.outside;
-    const subject = fromDefault ? `the default value of ${prop}` : prop;
+    const subject = fromDefault ? say`the default value of ${named(prop)}` : named(prop);
     const limit = below ? "below its minimum" : "past its maximum";
     const advice =
       works === fromFps
-        ? `Keep ${fromFps} fps`
-        : `Use ${works} fps or ${toFps < fromFps ? "more" : "less"}`;
-    const edit = fromDefault ? "" : `, or ${below ? "raise" : "lower"} ${prop} first`;
+        ? say`Keep ${fromFps} fps`
+        : say`Use ${works} fps or ${toFps < fromFps ? "more" : "less"}`;
+    const edit = fromDefault ? "" : say`, or ${below ? "raise" : "lower"} ${named(prop)} first`;
     return {
       problem: {
         code: below ? "updateSettings.propBelowMin" : "updateSettings.propPastMax",
-        message: `At ${toFps} fps ${subject} of ${where} would need ${need} ${need === 1 ? "frame" : "frames"}, ${limit} of ${bound}. ${advice}${edit}.`,
+        message: say`At ${toFps} fps ${subject} of ${where} would need ${need} ${need === 1 ? "frame" : "frames"}, ${limit} of ${bound}. ${advice}${edit}.`,
         field: "fps",
         accepted,
       },

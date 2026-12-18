@@ -12,10 +12,10 @@
  * depth at 100. `applyOperationToText` compares documents without recursion too.)
  */
 
-import { quoted } from "@kinetic/engine";
+import { joined, named, quoted, type Sentence, say } from "@kinetic/engine";
 import { isWritableJson } from "./plain-json.js";
 
-export type EditResult = { text: string } | { problem: string };
+export type EditResult = { text: string } | { problem: Sentence };
 
 export interface Member {
   /** The key, decoded (`"prefs"` is `prefs`). */
@@ -375,15 +375,15 @@ function noteEmptied(b: Batch, key: string, emptied: NonNullable<Look["emptied"]
 
 const pathKey = (path: JsonPath): string => JSON.stringify(path);
 
-const where = (path: JsonPath): string =>
-  path.map((s) => JSON.stringify(s)).join(" > ") || "the top";
+const where = (path: JsonPath): Sentence =>
+  path.length > 0 ? joined(path.map(quoted), " > ") : say`the top`;
 
 /**
  * The span of the value at `path`; every object on the way must hold no key twice (the top-level
  * object is checked once per batch of edits, by `applyAll`). Scans only as far as it must: from
  * the deepest span the batch kept, up to the key it looks for.
  */
-function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string } {
+function walk(text: string, b: Batch, path: JsonPath): Span | { problem: Sentence } {
   // the top object's end is never read (it is not kept, so no splice moves it)
   let span: Span = { start: b.rootOpen, end: Number.POSITIVE_INFINITY };
   let from = 0;
@@ -399,7 +399,8 @@ function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string 
   for (let n = from; n < path.length; n++) {
     const step = path[n] as string | number;
     if (typeof step === "number") {
-      if (text[span.start] !== "[") return { problem: `No item ${step} at ${where(path)}` };
+      if (text[span.start] !== "[")
+        return { problem: say`No item ${named(step)} at ${where(path)}` };
       const { items } = scanArraySpan(text, span.start);
       if (b.spans) {
         const at = path.slice(0, n);
@@ -408,20 +409,20 @@ function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string 
         });
       }
       const item = items[step];
-      if (!item) return { problem: `No item ${step} at ${where(path)}` };
+      if (!item) return { problem: say`No item ${named(step)} at ${where(path)}` };
       span = { start: item.start, end: item.end };
       continue;
     }
-    if (text[span.start] !== "{") return { problem: `No object at ${quoted(step)}` };
+    if (text[span.start] !== "{") return { problem: say`No object at ${quoted(step)}` };
     let obj: ObjectSpan;
     if (span.start === b.rootOpen) obj = scanObject(text, b.rootOpen, step);
     else {
       obj = scanObject(text, span.start);
       const dup = duplicateKey(obj);
-      if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
+      if (dup !== undefined) return { problem: say`The key ${quoted(dup)} is in the file twice` };
     }
     const m = obj.members.find((x) => x.key === step);
-    if (!m) return { problem: `No object at ${quoted(step)}` };
+    if (!m) return { problem: say`No object at ${quoted(step)}` };
     span = { start: m.valueStart, end: m.valueEnd };
     b.spans?.set(pathKey(path.slice(0, n + 1)), span);
   }
@@ -429,22 +430,22 @@ function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string 
 }
 
 /** The array at `path`, or why there is none. */
-function arrayAt(text: string, b: Batch, path: JsonPath): ArraySpan | { problem: string } {
+function arrayAt(text: string, b: Batch, path: JsonPath): ArraySpan | { problem: Sentence } {
   const at = walk(text, b, path);
   if ("problem" in at) return at;
-  if (text[at.start] !== "[") return { problem: `No list at ${where(path)}` };
+  if (text[at.start] !== "[") return { problem: say`No list at ${where(path)}` };
   return scanArraySpan(text, at.start);
 }
 
 /** The object at `path` (its keys checked for duplicates), or why there is none. */
-function objectAt(text: string, b: Batch, path: JsonPath): ObjectSpan | { problem: string } {
+function objectAt(text: string, b: Batch, path: JsonPath): ObjectSpan | { problem: Sentence } {
   const at = walk(text, b, path);
   if ("problem" in at) return at;
   if (text[at.start] !== "{")
-    return { problem: `No object at ${quoted(String(path.at(-1) ?? "the top"))}` };
+    return { problem: say`No object at ${quoted(String(path.at(-1) ?? "the top"))}` };
   const obj = scanObject(text, at.start);
   const dup = duplicateKey(obj);
-  if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
+  if (dup !== undefined) return { problem: say`The key ${quoted(dup)} is in the file twice` };
   return obj;
 }
 
@@ -482,11 +483,11 @@ function setMember(
   path: JsonPath,
   value: unknown,
   index?: number,
-): Edited | { problem: string } {
+): Edited | { problem: Sentence } {
   const key = path.at(-1);
-  if (key === undefined) return { problem: "No key to edit" };
+  if (key === undefined) return { problem: say`No key to edit` };
   if (typeof key === "number") {
-    if (value === undefined) return { problem: "An item is taken out with a remove edit" };
+    if (value === undefined) return { problem: say`An item is taken out with a remove edit` };
     return replaceElement(text, b, path.slice(0, -1), key, value);
   }
   const obj = objectAt(text, b, path.slice(0, -1));
@@ -626,10 +627,10 @@ function addMember(
   obj: ObjectSpan,
   index: number,
   entry: (layout: MemberLayout) => string,
-): Edited | { problem: string } {
+): Edited | { problem: Sentence } {
   const { members } = obj;
   const n = members.length;
-  if (index > n) return { problem: `No place ${index} among ${n} members` };
+  if (index > n) return { problem: say`No place ${index} among ${n} members` };
   const layout = memberLayout(text, b, path, obj, members[Math.min(index, n - 1)]);
   const printed = entry(layout);
   const sep = layout.multiLine ? layout.eol + layout.indent : layout.sep;
@@ -677,11 +678,11 @@ function replaceElement(
   path: JsonPath,
   index: number,
   value: unknown,
-): Edited | { problem: string } {
+): Edited | { problem: Sentence } {
   const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const item = arr.items[index];
-  if (!item) return { problem: `No item ${index} at ${where(path)}` };
+  if (!item) return { problem: say`No item ${index} at ${where(path)}` };
   const indent = itemIndent(text, item);
   const printed = print(value, indent, itemStyle(text, item, indent, b.style));
   return spliced(text, item.start, item.end, printed);
@@ -699,13 +700,13 @@ function insertElement(
   path: JsonPath,
   index: number,
   render: (indent: string, p: Print) => string,
-): Edited | { problem: string } {
+): Edited | { problem: Sentence } {
   const { style } = b;
   const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const { items } = arr;
   const n = items.length;
-  if (index > n) return { problem: `No place ${index} in a list of ${n} at ${where(path)}` };
+  if (index > n) return { problem: say`No place ${index} in a list of ${n} at ${where(path)}` };
   const emptied = n === 0 ? b.looks.get(pathKey(path))?.emptied : undefined;
   if (emptied) {
     // emptied in this batch: the item stands where its last item stood
@@ -763,13 +764,13 @@ function reorderElements(
   b: Batch,
   path: JsonPath,
   order: readonly number[],
-): Edited | { problem: string } {
+): Edited | { problem: Sentence } {
   const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const { items } = arr;
   const n = items.length;
   if (order.length !== n || new Set(order).size !== n || order.some((i) => !items[i]))
-    return { problem: `The new order of ${where(path)} doesn't name each item once` };
+    return { problem: say`The new order of ${where(path)} doesn't name each item once` };
   if (n === 0) return { text, at: null };
   let s = "";
   for (let j = 0; j < n; j++) {
@@ -786,12 +787,12 @@ function removeElement(
   b: Batch,
   path: JsonPath,
   index: number,
-): (Edited & { item: string }) | { problem: string } {
+): (Edited & { item: string }) | { problem: Sentence } {
   const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const { items } = arr;
   const item = items[index];
-  if (!item) return { problem: `No item ${index} at ${where(path)}` };
+  if (!item) return { problem: say`No item ${index} at ${where(path)}` };
   const key = pathKey(path);
   if (items.length >= 2 && !b.looks.has(key))
     b.looks.set(key, { gap: (items[1] as Item).gap, tail: (items[0] as Item).tail });
@@ -822,7 +823,9 @@ export function applyJsonEdits(
     return applyAll(text, edits, opts.parsedAsObject === true, opts.reuseSpans !== false);
   } catch (e) {
     // a value too deep for the printer, or a scanner bug: refuse rather than write
-    return { problem: `Couldn't edit the JSON (${e instanceof Error ? e.message : String(e)})` };
+    return {
+      problem: say`Couldn't edit the JSON (${quoted(e instanceof Error ? e.message : String(e))})`,
+    };
   }
 }
 
@@ -838,16 +841,16 @@ function applyAll(
     try {
       parsed = JSON.parse(text.slice(start));
     } catch {
-      return { problem: "The file is not valid JSON" };
+      return { problem: say`The file is not valid JSON` };
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
-      return { problem: "The file is not a JSON object" };
+      return { problem: say`The file is not a JSON object` };
   }
   const rootOpen = skipWs(text, start);
   // once per batch: the file's style, and no key twice at the top (edits never add one)
   const root = scanObject(text, rootOpen);
   const dup = duplicateKey(root);
-  if (dup !== undefined) return { problem: `The key ${quoted(dup)} is in the file twice` };
+  if (dup !== undefined) return { problem: say`The key ${quoted(dup)} is in the file twice` };
   const b: Batch = {
     rootOpen,
     style: fileStyle(text, root),
@@ -859,8 +862,8 @@ function applyAll(
   let out = text;
   for (const e of edits) {
     if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isWritableJson(e.value))
-      return { problem: "The value is not plain JSON" };
-    let r: Edited | { problem: string };
+      return { problem: say`The value is not plain JSON` };
+    let r: Edited | { problem: Sentence };
     // the array whose items' indexes the edit changes
     let array: JsonPath | null = null;
     switch (e.op) {
@@ -868,7 +871,7 @@ function applyAll(
         r = setMember(out, b, e.path, e.value, e.index);
         break;
       case "insert": {
-        if (e.value === undefined) return { problem: "No value to insert" };
+        if (e.value === undefined) return { problem: say`No value to insert` };
         const v = e.value;
         r = insertElement(out, b, e.path, e.index, (indent, p) => print(v, indent, p));
         array = e.path;
@@ -880,7 +883,7 @@ function applyAll(
         break;
       case "paste": {
         const raw = items.get(e.slot);
-        if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
+        if (raw === undefined) return { problem: say`Nothing was cut for slot ${named(e.slot)}` };
         r = insertElement(out, b, e.path, e.index, () => raw);
         array = e.path;
         break;
@@ -898,18 +901,18 @@ function applyAll(
         const obj = objectAt(out, b, e.path.slice(0, -1));
         if ("problem" in obj) return obj;
         const m = obj.members.find((x) => x.key === e.path.at(-1));
-        if (!m) return { problem: `No member at ${where(e.path)}` };
+        if (!m) return { problem: say`No member at ${where(e.path)}` };
         members.set(e.slot, out.slice(m.keyStart, m.valueEnd));
         r = takeMember(out, b, e.path.slice(0, -1), obj, m);
         break;
       }
       case "pasteMember": {
         const raw = members.get(e.slot);
-        if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
+        if (raw === undefined) return { problem: say`Nothing was cut for slot ${named(e.slot)}` };
         const obj = objectAt(out, b, e.path.slice(0, -1));
         if ("problem" in obj) return obj;
         if (obj.members.some((x) => x.key === e.path.at(-1)))
-          return { problem: `The key ${where(e.path)} is there already` };
+          return { problem: say`The key ${where(e.path)} is there already` };
         r = addMember(out, b, e.path.slice(0, -1), obj, e.index, () => raw);
         break;
       }
@@ -938,7 +941,7 @@ export function insertElementAt(
   index: number,
   value: unknown,
 ): EditResult {
-  if (value === undefined) return { problem: "No value to insert" };
+  if (value === undefined) return { problem: say`No value to insert` };
   return applyJsonEdits(text, [{ op: "insert", path, index, value }]);
 }
 
@@ -954,7 +957,7 @@ export function replaceElementAt(
   index: number,
   value: unknown,
 ): EditResult {
-  if (value === undefined) return { problem: "No value to put in place" };
+  if (value === undefined) return { problem: say`No value to put in place` };
   return applyJsonEdits(text, [{ op: "set", path: [...path, index], value }]);
 }
 

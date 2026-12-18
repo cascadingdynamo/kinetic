@@ -3,8 +3,10 @@
  * followed. Every path an agent gives goes through `resolveProject` or `confine`. Also the name a
  * client gets in History, and the block that sets a client up (`kinetic mcp --config`).
  */
+
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { named, type Sentence, say } from "@kinetic/engine";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
 import { isInside } from "../library.js";
@@ -50,10 +52,10 @@ export async function resolveProject(
     if (project === undefined)
       return {
         code: "project.needed",
-        message: `This server reaches ${allowed.length} projects: say which one.`,
+        message: say`This server reaches ${allowed.length} projects: say which one.`,
         field: "project",
         accepted: [...allowed],
-        fix: "Give `project`: one of the folders listed.",
+        fix: say`Give \`project\`: one of the folders listed.`,
       };
   } else {
     project = allowed.find((a) => a === given);
@@ -69,25 +71,25 @@ export async function resolveProject(
     if (project === undefined)
       return {
         code: "project.notReachable",
-        message: "That is not a project this server reaches: only the user adds one.",
+        message: say`That is not a project this server reaches: only the user adds one.`,
         field: "project",
         accepted: [...allowed],
-        fix: "Give `project` as one of the folders listed, in full. For another one, ask the user.",
+        fix: say`Give \`project\` as one of the folders listed, in full. For another one, ask the user.`,
       };
   }
   if ((await leadsTo(project, o)) !== project)
     return {
       code: "project.gone",
-      message: `The project folder ${quotePath(project)} is gone, or leads to another place since the server started.`,
-      fix: "Ask the user to put the folder back, or to start the server again with the right one.",
+      message: say`The project folder ${quotePath(project)} is gone, or leads to another place since the server started.`,
+      fix: say`Ask the user to put the folder back, or to start the server again with the right one.`,
     };
   // the command line follows these links; what an agent does stays in the folder the user named
-  for (const name of ["project.json", ".kinetic"])
+  for (const name of ["project.json", ".kinetic"] as const)
     if (typeof (await confine(project, name, "project", o)) !== "string")
       return {
         code: "project.linksOut",
-        message: `${name} in ${quotePath(project)} is a link that doesn't lead to a place inside the project folder.`,
-        fix: "Tell the user: these tools work only on a project whose own files are in its folder.",
+        message: say`${name} in ${quotePath(project)} is a link that doesn't lead to a place inside the project folder.`,
+        fix: say`Tell the user: these tools work only on a project whose own files are in its folder.`,
       };
   return project;
 }
@@ -101,11 +103,11 @@ export async function isOutside(dir: string, file: string): Promise<boolean> {
   return typeof inside !== "string" && inside.code === "path.outside";
 }
 
-export const outsideRefusal = (given: string, field: string): AccessRefusal & { fix: string } => ({
+export const outsideRefusal = (given: string, field: string): AccessRefusal => ({
   code: "path.outside",
-  message: `${quote(given, 200)} is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
+  message: say`${quote(given, 200)} is not inside the project folder, or a link on the way doesn't lead to a place inside it.`,
   field,
-  fix: `Give \`${field}\` as a path inside the project folder, such as "exports/draft.mp4".`,
+  fix: say`Give \`${named(field)}\` as a path inside the project folder, such as "exports/draft.mp4".`,
 });
 
 /**
@@ -120,13 +122,13 @@ export async function confine(
   o: Paths = REAL,
 ): Promise<string | AccessRefusal> {
   const refusal = outsideRefusal(given, field);
-  const unusable = (why: string): AccessRefusal => ({
+  const unusable = (why: Sentence): AccessRefusal => ({
     code: "path.unusable",
-    message: `${quote(given, 200)} can't be used: ${why}.`,
+    message: say`${quote(given, 200)} can't be used: ${why}.`,
     field,
-    fix: `Give \`${field}\` as another path inside the project folder, such as "exports/draft.mp4".`,
+    fix: say`Give \`${named(field)}\` as another path inside the project folder, such as "exports/draft.mp4".`,
   });
-  let why = "";
+  let why: Sentence | undefined;
   const full = o.path.resolve(root, given);
   if (given.includes("\0") || !sameDrive(root, full, o)) return refusal;
   if ((await leadsTo(root, o)) !== root) return refusal;
@@ -149,8 +151,9 @@ export async function confine(
         const { code } = e as NodeJS.ErrnoException;
         // Windows gives ENOENT for such a name; 255 is the most on every system
         if (code === "ENAMETOOLONG" || o.path.basename(there).length > 255)
-          why = "a name in it is too long";
-        else if (code !== "ENOENT" && code !== "ENOTDIR") why = `the system says ${code}`;
+          why = say`a name in it is too long`;
+        else if (code !== "ENOENT" && code !== "ENOTDIR")
+          why = say`the system says ${named(code ?? "")}`;
         there = up;
         continue;
       }
@@ -159,7 +162,7 @@ export async function confine(
     // first of all: nothing is told about what is outside
     if (!isInside(root, whole, o.path)) return refusal;
     if (there !== full && (await stat(real).catch(() => null))?.isDirectory() === false)
-      return unusable(`${o.path.relative(root, real)} is a file, not a folder`);
+      return unusable(say`${quotePath(o.path.relative(root, real))} is a file, not a folder`);
     return why ? unusable(why) : whole;
   }
 }

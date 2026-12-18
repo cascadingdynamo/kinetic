@@ -5,6 +5,7 @@
  * inside the open project (symlinks resolved first), and the line must be a positive whole number.
  * Electron-free, so it is unit-testable.
  */
+
 import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
@@ -118,7 +119,7 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
 }
 
 /** Files Kinetic will hand to an editor: code and text only (never launchers or scripts). */
-const OPENABLE = new Set(CODE_EXTENSIONS);
+const OPENABLE = new Set<string>(CODE_EXTENSIONS);
 export const NOT_OPENABLE = "Kinetic only opens code and text files from a project.";
 /** Output's words (English) when a file should open in an editor but none is set and none was found. */
 export const NO_EDITOR = "Choose an editor in Settings to open files.";

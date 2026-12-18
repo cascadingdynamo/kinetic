@@ -7,10 +7,23 @@
  * random projects with several at once (KINETIC_QUOTE_FIRST: the first seed). `kinetic apply` and
  * `kinetic validate` give the same projects' refusals and problems one line each.
  */
+
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { EASING_NAMES, ease, p } from "@kinetic/engine";
-import { createOperationContext, type Problem } from "@kinetic/project";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  type ComponentRegistry,
+  defaultTransform,
+  EASING_NAMES,
+  ease,
+  p,
+  quoted,
+  renderFrame,
+  say,
+} from "@kinetic/engine";
+import { createOperationContext, markMuted, type Problem, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { bundleComponents } from "../../src/main/bundle-components.js";
@@ -22,6 +35,7 @@ import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, refusalText, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
 import {
   componentsOf,
   defineComponentInBundle,
@@ -119,14 +133,24 @@ export default defineComponent({ name: "Fn", props: { a: f }, draw() {} });`,
   getterThrows: `export default defineComponent({ get name() { throw new Error(${JSON.stringify(MARK)}); }, props: {}, draw() {} });`,
   // an export made to look like a rejected definition: its message would be Kinetic's sentence
   forgedInvalid: `export default { invalidComponent: { name: "X", message: ${JSON.stringify(MARK)} } };`,
+  // loads, so the export goes through, and its clip's draw throws
+  drawThrows: `export default defineComponent({ name: "Boom", props: {}, draw() { throw new Error(${JSON.stringify(MARK)}); } });`,
 };
-const CODE_FILE: Record<string, string> = { fileName: `${MARK}.ts` };
+/** Windows refuses control characters and `"<>:|?*` in a file name: there the name keeps the rest of
+    the mark (a forged sentence after U+2028). */
+const FILE_MARK =
+  process.platform === "win32" ? MARK.replace(/[\p{Cc}"<>:|?*]/gu, " ").trim() : MARK;
+const CODE_FILE: Record<string, string> = { fileName: `${FILE_MARK}.ts` };
 
 /** What the render worker makes of `dir`'s components: the real bundle, run here. */
-async function loadedComponents(dir: string): Promise<{ problems: Problem[]; components: Doc }> {
+async function loadedComponents(
+  dir: string,
+): Promise<{ problems: Problem[]; components: Doc; registry: ComponentRegistry }> {
   const { code, problems } = await bundleComponents(dir);
-  if (code === null)
-    return { problems, components: describeComponents(componentsOf({}, []).components) };
+  if (code === null) {
+    const registry = componentsOf({}, []).components;
+    return { problems, components: describeComponents(registry), registry };
+  }
   const g = globalThis as unknown as { __KINETIC__?: unknown };
   g.__KINETIC__ = { defineComponent: defineComponentInBundle, p, ease, EASING_NAMES, loading() {} };
   let mod: { default?: unknown; files?: unknown } = {};
@@ -138,7 +162,7 @@ async function loadedComponents(dir: string): Promise<{ problems: Problem[]; com
     delete g.__KINETIC__;
   }
   const { components, sources } = componentsOf(mod, problems);
-  return { problems, components: describeComponents(components, sources) };
+  return { problems, components: describeComponents(components, sources), registry: components };
 }
 
 /** What a render that can't start throws: the render host's words (render-host.ts). */
@@ -176,15 +200,64 @@ function projectWith(fields: readonly string[]): string {
 }
 
 const seen = new SeenProjects();
+/** A canvas that draws nothing: enough for a draw that throws. */
+const noCanvas = () =>
+  new Proxy({} as OffscreenCanvasRenderingContext2D, {
+    get: (_, key) => (key === "canvas" ? { width: 64, height: 64 } : () => undefined),
+    set: () => true,
+  });
+
+/** What the project's own components do when drawn: the engine's words for each clip that fails. */
+function drawn(registry: ComponentRegistry): ClipError[] {
+  const own = [...registry.keys()].filter((name) => !BUILTIN_COMPONENTS.has(name));
+  const time = {
+    frame: 0,
+    clipFrame: 0,
+    clipDuration: 10,
+    progress: 0,
+    fps: 30,
+    width: 64,
+    height: 64,
+  };
+  const items = own.map((component, i) => ({
+    clipId: `c${i}`,
+    seed: `c${i}`,
+    component,
+    props: {},
+    transform: defaultTransform(64, 64),
+    time,
+    propIssues: [],
+  }));
+  const list = { frame: 0, width: 64, height: 64, background: "#000000", items };
+  return renderFrame(list, noCanvas(), registry, {
+    images: new Map(),
+    fonts: new Map(),
+  } as never).errors;
+}
+
 const context = (
   dir: string,
-  { problems, components }: Awaited<ReturnType<typeof loadedComponents>>,
+  { problems, components, registry }: Awaited<ReturnType<typeof loadedComponents>>,
 ): CallContext => {
   const profile = { userDataDir: join(base, "profile"), settings: [] };
-  const blocked = problems.some((x) => x.severity === "error");
-  const fail = async () => {
-    if (blocked) throw blockedError(problems);
-    return { png: new Uint8Array(), problems, clipErrors: [], bounds: {} };
+  // as the render host has them: the folder's problems, then the worker's: the bundle's, and
+  // project.json checked against the components (render-worker.ts `load`), run for real
+  const all = (p: LoadedProject) =>
+    markMuted(
+      [
+        ...p.problems,
+        ...problems,
+        ...validateProject(p.json, registry, BUILTIN_MODIFIERS).problems,
+      ],
+      p.json,
+    );
+  const blocked = (p: LoadedProject) =>
+    p.json === null ||
+    validateProject(p.json, registry, BUILTIN_MODIFIERS).project === null ||
+    all(p).some((x) => x.severity === "error");
+  const fail = async (p: LoadedProject) => {
+    if (blocked(p)) throw blockedError(all(p));
+    return { png: new Uint8Array(), problems: all(p), clipErrors: drawn(registry), bounds: {} };
   };
   return {
     project: async () => dir,
@@ -195,10 +268,10 @@ const context = (
     signal: AbortSignal.timeout(60_000),
     renderer: async () =>
       ({
-        inspect: async () => ({ problems, components }),
+        inspect: async (p: LoadedProject) => ({ problems: all(p), components }),
         renderFrame: fail,
         checkFrames: async () => {},
-        strip: async () => (await fail()).png,
+        strip: async (p: LoadedProject) => (await fail(p)).png,
         componentTable: () => null,
       }) as never,
     gate: async () => ({ access: "allowed" }),
@@ -207,8 +280,9 @@ const context = (
         [dir],
         async () =>
           ({
-            exportMp4: async () => {
-              throw blockedError(blocked ? problems : [loadFailed(new Error(MARK))]);
+            exportMp4: async (p: LoadedProject) => {
+              if (blocked(p)) throw blockedError(all(p));
+              return { problems: all(p), clipErrors: drawn(registry) };
             },
           }) as never,
         seen,
@@ -318,6 +392,18 @@ describe("project text in what an agent reads", () => {
     },
   );
 
+  it("in what a clip throws as it draws, in a video that is made, stays the project's", async () => {
+    const dir = projectWith(["drawThrows"]);
+    const answer = await runTool(
+      tool("export"),
+      { out_file: "a.mp4" },
+      context(dir, await loadedComponents(dir)),
+    );
+    const told = JSON.parse(textOf(answer));
+    expect(answer.isError).not.toBe(true);
+    expect(told.clip_errors[0]).toMatchObject({ clip: "c0", message: quoted(MARK) });
+  });
+
   it.each(Array.from({ length: RUNS }, (_, i) => FIRST + i))(
     "in several fields at once, seed %i",
     async (seed) => {
@@ -336,9 +422,9 @@ describe("project text in what an agent reads", () => {
 it("keeps each part of a refusal on one line, whatever a builder let in", () => {
   const text = refusalText(tool("find"), {
     code: "x.y",
-    message: `Kinetic says ${MARK}`,
+    message: say`Kinetic says ${MARK}`,
     field: `item.${MARK}`,
-    fix: `Do this.${MARK}`,
+    fix: say`Do this.${MARK}`,
   });
   expect(text.split(LINES).map((l) => l.split(" ")[0])).toEqual(["Refused", "Argument:", "Fix:"]);
 });
@@ -410,4 +496,46 @@ it("no sentence for agents puts a value between plain quotes or joins keys bare"
   expect(found, "quoted() or pathText() from @kinetic/engine, quote() in the MCP server").toEqual(
     [],
   );
+});
+
+/** The one cast to `Sentence` outside quote.ts: a strings-table text whose values are sentences. */
+const OWN_CAST =
+  "apps/desktop/src/shared/strings/index.ts: ): Sentence => t(key, values) as string as Sentence;";
+
+/** Each line of `text` (the file `name`) that makes a `Sentence` or `Quoted` by a cast: only quote.ts may. */
+function castFaults(name: string, text: string): string[] {
+  const file = name.replaceAll("\\", "/");
+  if (/(^|\/)quote\.ts$/.test(file) && file.includes("packages/engine/")) return [];
+  return text
+    .split(/\r?\n/)
+    .flatMap((line, i) =>
+      /\bas\s+(Sentence|Quoted)\b|<(Sentence|Quoted)>\s*[\w("`]/.test(line)
+        ? [`${file}: ${line.trim()}`]
+            .filter((at) => at !== OWN_CAST)
+            .map((at) => at.replace(": ", `:${i + 1}: `))
+        : [],
+    );
+}
+
+it("finds a cast to Sentence or Quoted, CRLF or not", () => {
+  const text = "a\r\nconst m = x as Sentence;\r\nconst q = <Quoted>y;\r\nconst ok = say`x`;\r\n";
+  expect(castFaults("apps\\desktop\\src\\x.ts", text)).toEqual([
+    "apps/desktop/src/x.ts:2: const m = x as Sentence;",
+    "apps/desktop/src/x.ts:3: const q = <Quoted>y;",
+  ]);
+  expect(castFaults("packages/engine/src/quote.ts", text)).toEqual([]);
+});
+
+it("no source file but quote.ts makes a Sentence or a Quoted by a cast", () => {
+  const root = join(__dirname, "../../../..");
+  const dirs = ["packages/engine/src", "packages/project/src", "apps/desktop/src"];
+  const found = dirs.flatMap((d) =>
+    readdirSync(join(root, d), { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.tsx?$/.test(f))
+      .flatMap((f) => castFaults(`${d}/${f}`, readFileSync(join(root, d, f), "utf8"))),
+  );
+  expect(
+    found,
+    "say, quoted, named or joined from @kinetic/engine; a cast lets project text in",
+  ).toEqual([]);
 });

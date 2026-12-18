@@ -1,4 +1,4 @@
-import { quoted } from "@kinetic/engine";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
 import { isPlainJson } from "../plain-json.js";
 import { sameDocument } from "./self-check.js";
@@ -68,16 +68,16 @@ function shapeProblem(v: unknown): "cycle" | "deep" | "big" | null {
 }
 
 /** Why setProjectPref won't write `value` for pref `id`, or null (none: a removal). */
-function valueProblem(id: string, value: unknown): string | null {
+function valueProblem(id: string, value: unknown): Sentence | null {
   if (value === undefined) return null;
   const shape = shapeProblem(value);
-  if (shape === "cycle") return `The value of ${id} refers to itself`;
+  if (shape === "cycle") return say`The value of ${quoted(id)} refers to itself`;
   if (shape === "deep")
-    return `The value of ${id} is nested too deep (over ${MAX_PREF_DEPTH} levels)`;
-  if (shape === "big") return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
-  if (!isPlainJson(value)) return `The value of ${id} is not plain JSON`;
+    return say`The value of ${quoted(id)} is nested too deep (over ${MAX_PREF_DEPTH} levels)`;
+  if (shape === "big") return say`The value of ${quoted(id)} is over ${MAX_PREF_BYTES / 1024} KiB`;
+  if (!isPlainJson(value)) return say`The value of ${quoted(id)} is not plain JSON`;
   if (utf8Bytes(JSON.stringify(value)) > MAX_PREF_BYTES)
-    return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
+    return say`The value of ${quoted(id)} is over ${MAX_PREF_BYTES / 1024} KiB`;
   return null;
 }
 
@@ -175,9 +175,9 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
 
   validate(doc, { id, value }) {
     if (!isSettingId(id))
-      return `The pref id ${quoted(id)} is not <owner>.<section>.<name>, like "myext.view.zoom"`;
+      return say`The pref id ${quoted(id)} is not <owner>.<section>.<name>, like "myext.view.zoom"`;
     if (doc.prefs !== undefined && !isObject(doc.prefs))
-      return "prefs in project.json is not an object";
+      return say`prefs in project.json is not an object`;
     return valueProblem(id, value);
   },
 

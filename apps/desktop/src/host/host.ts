@@ -6,7 +6,7 @@
  * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import {
   type DiagMessage,
@@ -152,7 +152,7 @@ class Run {
   private loadGuard(file: string): void {
     const ms = this.job.loadTimeoutMs;
     this.arm(ms, () => {
-      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
+      const message = say`${quoted(file)} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
       this.fatal(message, true, {
         severity: "error",

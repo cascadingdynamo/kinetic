@@ -3,6 +3,7 @@
  * runs on (agent-settings.ts), which hold every rule. Here are only the short form, the search and
  * the pages.
  */
+import { say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
@@ -121,10 +122,9 @@ export const listSettings = defineTool({
     if (given.setting_id !== undefined && (query !== undefined || cursor !== undefined))
       return {
         code: "setting.idAlone",
-        message:
-          "`setting_id` gives one setting, not the list. Give it without `query` and `cursor`.",
+        message: say`\`setting_id\` gives one setting, not the list. Give it without \`query\` and \`cursor\`.`,
         field: query === undefined ? "cursor" : "query",
-        fix: "Give `setting_id` without them, or leave it out to go through the list.",
+        fix: say`Give \`setting_id\` without them, or leave it out to go through the list.`,
       };
     const found = await project(given.project);
     if (isRefusal(found) && given.project !== undefined) return found;
@@ -152,9 +152,9 @@ export const listSettings = defineTool({
     if (cursor !== undefined && (of !== id || start >= list.length))
       return {
         code: "setting.cursorGone",
-        message: `${quote(cursor, 60)} doesn't fit this list. Use list_settings without it first.`,
+        message: say`${quote(cursor, 60)} doesn't fit this list. Use list_settings without it first.`,
         field: "cursor",
-        fix: "Call list_settings again without `cursor`, then go on from the cursor it gives.",
+        fix: say`Call list_settings again without \`cursor\`, then go on from the cursor it gives.`,
       };
     const problems = [...unreadable, ...(wrong ? [wrong] : [])].map((r) =>
       cut(
@@ -251,9 +251,9 @@ export const setSetting = defineTool({
     if ((value === undefined) === (reset === undefined))
       return {
         code: "setting.valueOrReset",
-        message: "Give a new `value`, or `reset: true` for the default: one of the two.",
+        message: say`Give a new \`value\`, or \`reset: true\` for the default: one of the two.`,
         field: "value",
-        fix: "Give exactly one of `value` and `reset`.",
+        fix: say`Give exactly one of \`value\` and \`reset\`.`,
       };
     const r = await can.setting(setting_id, reset ? null : { value }, {
       project,

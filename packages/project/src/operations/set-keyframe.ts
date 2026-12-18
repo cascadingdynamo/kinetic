@@ -1,4 +1,4 @@
-import { EASING_NAMES, type Easing, quoted } from "@kinetic/engine";
+import { EASING_NAMES, type Easing, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, type Obj, takenIds } from "./clips.js";
@@ -89,12 +89,12 @@ export const setKeyframe: Operation<SetKeyframePayload> = {
     const d = valueDef(doc, v, ctx);
     if (typeof d === "string") return d;
     const keys = keysOf(v);
-    if (keys.length === 0) return `${v.label} is not animated. Animate it first (setAnimated).`;
+    if (keys.length === 0) return say`${v.label} is not animated. Animate it first (setAnimated).`;
     if (p.key !== undefined && !keys.some((k) => k.id === p.key))
       return noKey(v.label, p.key, keys);
     const other = keys.find((k) => k.frame === p.frame && k.id !== p.key);
     if (other)
-      return `${v.label} already has a key at frame ${p.frame} (${quoted(String(other.id))}): change that key instead`;
+      return say`${v.label} already has a key at frame ${p.frame} (${quoted(String(other.id))}): change that key instead`;
     return easingProblem(p.easing) ?? staticValueProblem(d.def, v.label, p.value);
   },
 

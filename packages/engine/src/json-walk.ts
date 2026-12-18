@@ -4,7 +4,7 @@
  * overflow the stack (#263).
  */
 
-import { pathText } from "./quote.js";
+import { pathText, type Sentence, say } from "./quote.js";
 
 type Obj = Record<string, unknown>;
 
@@ -102,13 +102,13 @@ export function tooDeepAt(v: unknown, max: number = MAX_JSON_DEPTH): (string | n
  */
 export function tooDeepProblem(
   v: unknown,
-  what: string,
+  what: Sentence,
   max: number = MAX_JSON_DEPTH,
-): string | null {
+): Sentence | null {
   const at = tooDeepAt(v, max);
   if (at === null) return null;
   // the first few steps say where it starts; the rest would only repeat
   const where =
-    at.length > 0 ? ` (at ${pathText(at.slice(0, 6))}${at.length > 6 ? ".…" : ""})` : "";
-  return `${what} is nested too deep (over ${max} levels)${where}`;
+    at.length > 0 ? say` (at ${pathText(at.slice(0, 6))}${at.length > 6 ? ".…" : ""})` : "";
+  return say`${what} is nested too deep (over ${max} levels)${where}`;
 }

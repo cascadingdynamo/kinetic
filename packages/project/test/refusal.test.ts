@@ -5,7 +5,7 @@
  * an overlap names the nearest free start, and a payload of the wrong shape names every issue
  * once, without repeating the field's name.
  */
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -28,8 +28,8 @@ const run = (call: OperationCall, doc: ProjectDoc = exampleProject()) => {
 
 describe("asRefusal", () => {
   it("wraps a plain reason as <type>.refused and keeps a Refusal as it is", () => {
-    expect(asRefusal("moveClip", "No.")).toEqual({ code: "moveClip.refused", message: "No." });
-    const r = { code: "clip.notFound", message: "x", field: "clip" };
+    expect(asRefusal("moveClip", say`No.`)).toEqual({ code: "moveClip.refused", message: "No." });
+    const r = { code: "clip.notFound", message: say`x`, field: "clip" };
     expect(asRefusal("moveClip", r)).toBe(r);
   });
 });

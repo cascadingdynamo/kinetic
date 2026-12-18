@@ -20,12 +20,24 @@
  * them inherits it.
  */
 
-import { pathText, quoted } from "@kinetic/engine";
+import {
+  capitalized,
+  joined,
+  named,
+  pathText,
+  type Quoted,
+  quoted,
+  type Sentence,
+  say,
+  sliced,
+  zodSays,
+} from "@kinetic/engine";
 import type { z } from "zod";
 
 export interface Refusal {
   code: string;
-  message: string;
+  /** Kinetic's words: project and agent text in it only `quoted` (`say`). */
+  message: Sentence;
   field?: string;
   accepted?: unknown;
   track?: string;
@@ -44,7 +56,7 @@ export interface Conflict {
 }
 
 /** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */
-export type Reason = string | Refusal | null;
+export type Reason = Sentence | Refusal | null;
 
 export const isRefusal = (r: unknown): r is Refusal =>
   typeof r === "object" &&
@@ -58,12 +70,13 @@ export const isReason = (r: unknown): r is string | Refusal =>
   typeof r === "string" || isRefusal(r);
 
 /** A reason as a refusal: a plain string becomes `<type>.refused`. */
-export function asRefusal(type: string, r: string | Refusal): Refusal {
+export function asRefusal(type: string, r: Sentence | Refusal): Refusal {
   return typeof r === "string" ? { code: `${type}.refused`, message: r } : r;
 }
 
 /** The text of a reason (a refusal's message). */
-export const reasonText = (r: string | Refusal): string => (typeof r === "string" ? r : r.message);
+export const reasonText = (r: Sentence | Refusal): Sentence =>
+  typeof r === "string" ? r : r.message;
 
 /**
  * A payload of the wrong shape: every issue, each named by where it is once (a message that
@@ -75,15 +88,17 @@ export function schemaRefusal(type: string, err: z.ZodError): Refusal {
     const path = i.path.map(String);
     const where = pathText(path);
     const last = path.at(-1);
-    if (where === "") return i.message;
-    if (last !== undefined && i.message.startsWith(`${last} `))
-      return `${where}${i.message.slice(last.length)}`;
-    return `${where}: ${i.message}`;
+    const said = zodSays(i);
+    if (where === "") return said;
+    // the message's own words after the member's name, which it starts with
+    if (last !== undefined && said.startsWith(`${last} `))
+      return say`${where}${sliced(said, last.length)}`;
+    return say`${where}: ${said}`;
   });
   const first = err.issues[0] && pathText(err.issues[0].path);
   return {
     code: `${type}.badPayload`,
-    message: `Bad ${type} payload: ${parts.length > 0 ? parts.join("; ") : "wrong shape"}`,
+    message: say`Bad ${named(type)} payload: ${parts.length > 0 ? joined(parts, "; ") : "wrong shape"}`,
     ...(first ? { field: first } : {}),
   };
 }
@@ -112,22 +127,24 @@ export function editDistance(a: string, b: string): number {
  */
 export function notFound(
   code: string,
-  what: string,
+  what: Sentence,
   id: string,
   names: readonly string[],
-  o: { field: string; owner?: string; plural?: string; subject?: string },
+  o: { field: string; owner?: Sentence | Quoted; plural?: Sentence; subject?: Sentence },
 ): Refusal {
   const keep = closest(names, id);
   const shown = names.filter((n) => keep.has(n));
-  const plural = o.plural ?? `${what}s`;
+  const plural = o.plural ?? say`${what}s`;
   const subject =
     o.subject ??
-    (o.owner ? `${o.owner} has no ${what} ${quoted(id)}.` : `There is no ${what} ${quoted(id)}.`);
+    (o.owner
+      ? say`${o.owner} has no ${what} ${quoted(id)}.`
+      : say`There is no ${what} ${quoted(id)}.`);
   const list =
     shown.length === 0
-      ? `There are no ${plural}.`
-      : `${plural.charAt(0).toUpperCase()}${plural.slice(1)}: ${shown.map(quoted).join(", ")}.`;
-  return { code, message: `${subject} ${list}`, field: o.field, accepted: shown };
+      ? say`There are no ${plural}.`
+      : say`${capitalized(plural)}: ${joined(shown.map(quoted), ", ")}.`;
+  return { code, message: say`${subject} ${list}`, field: o.field, accepted: shown };
 }
 
 /** The default rules of the refusal lint (owner: exceptions allowed, each with a written and

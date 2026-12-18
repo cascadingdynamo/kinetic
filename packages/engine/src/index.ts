@@ -78,7 +78,29 @@ export {
   propProblem,
   propValueSchema,
 } from "./props.js";
-export { named, noHiddenBreaks, oneLine, pathText, plain, quoted } from "./quote.js";
+export {
+  capitalized,
+  dotted,
+  fileNamed,
+  joined,
+  jsonOf,
+  listed,
+  named,
+  noHiddenBreaks,
+  oneLine,
+  pathText,
+  plain,
+  type Quoted,
+  quoted,
+  renamed,
+  type Sentence,
+  say,
+  sentences,
+  shortened,
+  sliced,
+  uncapitalized,
+  zodSays,
+} from "./quote.js";
 export { seededRandom } from "./random.js";
 export {
   type ClipError,

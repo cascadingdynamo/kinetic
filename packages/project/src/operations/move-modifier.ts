@@ -1,4 +1,4 @@
-import { quoted } from "@kinetic/engine";
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier } from "./members.js";
@@ -45,7 +45,7 @@ export const moveModifier: Operation<MoveModifierPayload> = {
     if (isReason(m)) return m;
     const last = m.list.length - 1;
     if (p.index > last)
-      return `index ${p.index} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${m.list.length - 1}`;
+      return say`index ${p.index} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${m.list.length - 1}`;
     return null;
   },
 

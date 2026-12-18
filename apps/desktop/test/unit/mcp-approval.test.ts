@@ -889,7 +889,7 @@ describe("while a form is open", () => {
       const answer = await call(edit, toX(7), reply);
       expect(answer.asks).toBeUndefined();
       expect(text(answer)).toContain("conflict.changedSince");
-      expect(text(answer)).toContain(`Call find with {"kind":"clip","item":"c1"`);
+      expect(text(answer)).toContain(`Accepted:\n- {"kind":"clip","item":"c1"`);
     }
     expect(readFileSync(join(project, "project.json"))).toEqual(before);
     await look();

@@ -3,6 +3,7 @@
  * agent must have seen in seen.ts, the order in edit-queue.ts, the calls' own in the operations,
  * all reached through `context.can.editing`.
  */
+import { say } from "@kinetic/engine";
 import {
   createOperationContext,
   type FrameRange,
@@ -220,12 +221,17 @@ export const edit = defineTool({
       const { warnings } = r.result;
       const missing = warnings.some((w) => w.includes("Unknown component "));
       return answerOf(
-        missing ? { ...r, result: { ...r.result, warnings: [WRITE_COMPONENT, ...warnings] } } : r,
+        missing
+          ? { ...r, result: { ...r.result, warnings: [say`${WRITE_COMPONENT}`, ...warnings] } }
+          : r,
       );
     }
     const { index, at, field, ...said } = r.refusal;
     const refusal = /doesn't know the component|components didn't compile/.test(said.message)
-      ? { ...said, fix: `Call check to see what is wrong with the component. ${WRITE_COMPONENT}` }
+      ? {
+          ...said,
+          fix: say`Call check to see what is wrong with the component. ${WRITE_COMPONENT}`,
+        }
       : said;
     if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
     // where in this tool's own input

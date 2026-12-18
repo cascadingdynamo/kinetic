@@ -1,4 +1,4 @@
-import { quoted } from "@kinetic/engine";
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { withCheckList } from "./clip-mutes.js";
 import type { Obj } from "./clips.js";
@@ -51,7 +51,7 @@ export const unmuteCheck: Operation<UnmuteCheckPayload> = {
     const m = checkListOf(doc, listName(p));
     if (typeof m === "string") return m;
     if (!m.list.some((x) => isEntry(x, p)))
-      return `Check ${quoted(p.check)} isn't muted for ${targetWords(p)}`;
+      return say`Check ${quoted(p.check)} isn't muted for ${targetWords(p)}`;
     return null;
   },
 

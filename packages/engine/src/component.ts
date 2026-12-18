@@ -1,17 +1,17 @@
 import type { ease } from "./easing.js";
 import { type PropDef, propProblem } from "./props.js";
-import { quoted } from "./quote.js";
+import { named, quoted, type Sentence, say } from "./quote.js";
 
 /** What a clip without its font or image is told, where it is checked and where it is drawn. */
-export const noAssetSet = (kind: string, prop?: string): string =>
-  `No ${kind} is set${prop === undefined ? "" : ` in ${quoted(prop)}`}: set one of the project's ${kind} assets, or add the ${kind} file to them first`;
+export const noAssetSet = (kind: string, prop?: string): Sentence =>
+  say`No ${named(kind)} is set${prop === undefined ? "" : say` in ${quoted(prop)}`}: set one of the project's ${named(kind)} assets, or add the ${named(kind)} file to them first`;
 
 export class MissingAssetError extends Error {
   constructor(
     readonly assetId: string,
-    kind = "asset",
+    readonly kind = "asset",
   ) {
-    super(assetId === "" ? noAssetSet(kind) : `Missing asset: ${assetId}`);
+    super(assetId === "" ? noAssetSet(kind) : say`Missing asset: ${quoted(assetId)}`);
     this.name = "MissingAssetError";
   }
 }
@@ -142,6 +142,10 @@ export type ComponentRegistry = ReadonlyMap<string, ComponentDef<any>>;
     unlike an error the definition's own code throws. */
 export class ComponentDefError extends Error {
   override name = "ComponentDefError";
+  /** The message, in Kinetic's words. */
+  constructor(readonly said: Sentence) {
+    super(said);
+  }
 }
 
 export function defineComponent<P>(def: {
@@ -152,23 +156,23 @@ export function defineComponent<P>(def: {
 }): ComponentDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
     throw new ComponentDefError(
-      `Component name ${quoted(def.name)} must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`,
+      say`Component name ${quoted(def.name)} must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`,
     );
   }
   if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
     throw new ComponentDefError(
-      `Component ${quoted(def.name)}: props must be an object of p.*() definitions`,
+      say`Component ${quoted(def.name)}: props must be an object of p.*() definitions`,
     );
   }
   for (const [key, pd] of Object.entries(def.props)) {
     const why = propProblem(key, pd);
-    if (why) throw new ComponentDefError(`Component ${quoted(def.name)}: ${why}`);
+    if (why) throw new ComponentDefError(say`Component ${quoted(def.name)}: ${why}`);
   }
   if (typeof def.draw !== "function") {
-    throw new ComponentDefError(`Component ${quoted(def.name)}: draw must be a function`);
+    throw new ComponentDefError(say`Component ${quoted(def.name)}: draw must be a function`);
   }
   if (def.bounds !== undefined && typeof def.bounds !== "function") {
-    throw new ComponentDefError(`Component ${quoted(def.name)}: bounds must be a function`);
+    throw new ComponentDefError(say`Component ${quoted(def.name)}: bounds must be a function`);
   }
   return def.bounds
     ? { name: def.name, props: def.props, draw: def.draw, bounds: def.bounds }

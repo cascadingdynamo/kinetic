@@ -7,6 +7,7 @@ import {
   copyJson,
   MAX_JSON_DEPTH,
   MAX_PAYLOAD_DEPTH,
+  say,
   tooDeepAt,
   tooDeepProblem,
 } from "@kinetic/engine";
@@ -43,7 +44,7 @@ describe("the shared walks never overflow (#263)", () => {
     it(`${kind} ${N} deep: measure, copy, compare, check`, () => {
       const v = make(N);
       expect(tooDeepAt(v)?.length).toBe(MAX_JSON_DEPTH);
-      expect(tooDeepProblem(v, "The value")).toMatch(
+      expect(tooDeepProblem(v, say`The value`)).toMatch(
         new RegExp(`^The value is nested too deep \\(over ${MAX_JSON_DEPTH} levels\\) \\(at `),
       );
       expect(sameDocument(copyJson(v), v)).toBe(true);

@@ -1,4 +1,4 @@
-import { NO_SOUND_YET, quoted } from "@kinetic/engine";
+import { joined, NO_SOUND_YET, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { clipResultProblem, findClip, idField, isObj, noClip } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
@@ -64,16 +64,16 @@ export const setAudioClip: Operation<SetAudioClipPayload> = {
   }) as z.ZodType<SetAudioClipPayload>,
 
   validate(doc, p) {
-    if (changes(p).length === 0) return "Give the clip a volume or asset to change";
+    if (changes(p).length === 0) return say`Give the clip a volume or asset to change`;
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     if (at.track.kind !== "audio")
-      return `Clip ${quoted(p.clip)} is not an audio clip: give the id of a clip on an audio track`;
+      return say`Clip ${quoted(p.clip)} is not an audio clip: give the id of a clip on an audio track`;
     const all = audioAssets(doc);
     if (p.asset !== undefined && !all.includes(p.asset))
       return all.length > 0
-        ? `${quoted(p.asset)} is not an audio asset of the project. Use one of: ${all.map(quoted).join(", ")}`
-        : `${quoted(p.asset)} is not an audio asset of the project. Add the sound with addAsset first`;
+        ? say`${quoted(p.asset)} is not an audio asset of the project. Use one of: ${joined(all.map(quoted), ", ")}`
+        : say`${quoted(p.asset)} is not an audio asset of the project. Add the sound with addAsset first`;
     return null;
   },
 

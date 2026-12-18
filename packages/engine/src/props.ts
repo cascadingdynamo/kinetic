@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseColor } from "./color.js";
 import { EASING_NAMES } from "./easing.js";
-import { pathText, quoted } from "./quote.js";
+import { joined, named, pathText, quoted, type Sentence, say } from "./quote.js";
 import { isUnitWord, UNIT_WORDS, type UnitWord } from "./units.js";
 
 export type PropKind =
@@ -276,9 +276,9 @@ const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
  * component is defined, so a slip like `p.text` (not called) fails clearly instead of at render.
  * A problem inside a list item or object field is prefixed with its path (`item.w: ...`).
  */
-export function propDefProblem(v: unknown): string | undefined {
+export function propDefProblem(v: unknown): Sentence | undefined {
   const r = checkPropDef(v, []) ?? checkWords(v as PropDef, []);
-  return r && (r.path.length > 0 ? `${pathText(r.path)}: ${r.why}` : r.why);
+  return r && (r.path.length > 0 ? say`${pathText(r.path)}: ${r.why}` : r.why);
 }
 
 /**
@@ -286,17 +286,17 @@ export function propDefProblem(v: unknown): string | undefined {
  * `key`, or undefined: `prop "w" is not a prop definition (…)` when `v` isn't one, `prop "w": …`
  * when it is one with a wrong word (a unit outside the list, an empty title).
  */
-export function propProblem(key: string, v: unknown): string | undefined {
-  const at = (r: { path: string[]; why: string }) =>
-    r.path.length > 0 ? `${pathText(r.path)}: ${r.why}` : r.why;
+export function propProblem(key: string, v: unknown): Sentence | undefined {
+  const at = (r: { path: string[]; why: Sentence }) =>
+    r.path.length > 0 ? say`${pathText(r.path)}: ${r.why}` : r.why;
   const bad = checkPropDef(v, []);
-  if (bad) return `prop ${quoted(key)} is not a prop definition (${at(bad)})`;
+  if (bad) return say`prop ${quoted(key)} is not a prop definition (${at(bad)})`;
   const word = checkWords(v as PropDef, []);
-  return word && `prop ${quoted(key)}: ${at(word)}`;
+  return word && say`prop ${quoted(key)}: ${at(word)}`;
 }
 
 /** The first wrong word in a well-formed `def`, nested lists and objects included. */
-function checkWords(def: PropDef, path: string[]): { path: string[]; why: string } | undefined {
+function checkWords(def: PropDef, path: string[]): { path: string[]; why: Sentence } | undefined {
   const why = metaProblem(def.kind, def.meta);
   if (why) return { path, why };
   if (def.kind === "list" && def.item) return checkWords(def.item, [...path, "item"]);
@@ -308,18 +308,18 @@ function checkWords(def: PropDef, path: string[]): { path: string[]; why: string
   return undefined;
 }
 
-function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string } | undefined {
-  const fail = (why: string) => ({ path, why });
+function checkPropDef(v: unknown, path: string[]): { path: string[]; why: Sentence } | undefined {
+  const fail = (why: Sentence) => ({ path, why });
   if (typeof v === "function") {
     const name = (v as { name?: unknown }).name;
     return fail(
       typeof name === "string" && /^\w+$/.test(name)
-        ? `did you write p.${name} instead of p.${name}()?`
-        : "got a function; call it, like p.text()",
+        ? say`did you write p.${named(name)} instead of p.${named(name)}()?`
+        : say`got a function; call it, like p.text()`,
     );
   }
   if (typeof v !== "object" || v === null) {
-    return fail(`expected p.text(), p.number(), ...; got ${v === null ? "null" : typeof v}`);
+    return fail(say`expected p.text(), p.number(), ...; got ${v === null ? "null" : typeof v}`);
   }
   const d = v as Partial<PropDef>;
   if (
@@ -330,11 +330,12 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
     typeof d.meta !== "object" ||
     d.meta === null
   ) {
-    return fail("expected p.text(), p.number(), ...; got an object that is not one");
+    return fail(say`expected p.text(), p.number(), ...; got an object that is not one`);
   }
   if (d.kind === "list") return checkPropDef(d.item, [...path, "item"]);
   if (d.kind === "object") {
-    if (typeof d.shape !== "object" || d.shape === null) return fail("p.object() without a shape");
+    if (typeof d.shape !== "object" || d.shape === null)
+      return fail(say`p.object() without a shape`);
     for (const [k, sub] of Object.entries(d.shape)) {
       const r = checkPropDef(sub, [...path, k]);
       if (r) return r;
@@ -348,18 +349,18 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
  * only their form is checked here: what they say (seconds for time) is held to the built-ins by
  * the metadata guard, since a project component's words may well be about a clock's seconds hand.
  */
-function metaProblem(kind: PropKind, meta: PropMeta): string | undefined {
+function metaProblem(kind: PropKind, meta: PropMeta): Sentence | undefined {
   for (const k of ["title", "description"] as const) {
     const v: unknown = meta[k];
     if (v === undefined) continue;
-    if (typeof v !== "string") return `its ${k} must be text`;
-    if (v.trim() === "") return `its ${k} is empty`;
+    if (typeof v !== "string") return say`its ${k} must be text`;
+    if (v.trim() === "") return say`its ${k} is empty`;
   }
   if (meta.unit !== undefined) {
     if (kind !== "number" && kind !== "int")
-      return `only a number prop has a unit (this one is ${kind})`;
+      return say`only a number prop has a unit (this one is ${kind})`;
     if (!isUnitWord(meta.unit))
-      return `unit ${quoted(String(meta.unit))} is not one of: ${UNIT_WORDS.join(", ")}`;
+      return say`unit ${quoted(String(meta.unit))} is not one of: ${joined(UNIT_WORDS.map(named), ", ")}`;
   }
   return undefined;
 }

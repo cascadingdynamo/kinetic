@@ -102,9 +102,15 @@ export interface SnapshotInfo {
   edits: number | null;
 }
 
-export type SnapshotPreview = { token: string; load: LoadPayload | null } | { refusal: Refusal };
+/** A refusal the user reads in the window: its words may be the window's own (`t`), with the user's
+    data in them. It never goes to an agent, which gets `Refusal`, in Kinetic's sentences. */
+export type ShownRefusal = Omit<Refusal, "message"> & { message: string };
+
+export type SnapshotPreview =
+  | { token: string; load: LoadPayload | null }
+  | { refusal: ShownRefusal };
 export type SnapshotAnswer =
-  | { refusal: Refusal }
+  | { refusal: ShownRefusal }
   | {
       ok: true;
       undo?: string;

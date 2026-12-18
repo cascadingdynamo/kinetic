@@ -143,7 +143,7 @@ const entries = (a: Answer) => a.data.settings as Record<string, unknown>[];
 const code = (a: Answer) => /^Refused \((\S+)\)/.exec(a.text)?.[1];
 /** The read id once the find that a refusal names was made. */
 const lookAgain = (a: Answer) =>
-  server.look(JSON.parse(/Call find with (\{.*?\})/.exec(a.text)?.[1] ?? "{}"));
+  server.look(JSON.parse(/Accepted:\n- (\{.*\})/.exec(a.text)?.[1] ?? "{}"));
 const question = (a: Answer) => a.asks?.question.text;
 
 describe("list_settings", () => {

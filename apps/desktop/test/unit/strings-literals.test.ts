@@ -89,7 +89,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
-  'history.ts: message: "No project is open, so nothing was changed",':
+  "history.ts: message: say`No project is open, so nothing was changed`,":
     "a Refusal's message: English for the extension or agent that asked (ax.md), never shown to the user",
   "history.ts: message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,":
     "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",

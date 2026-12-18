@@ -1,4 +1,4 @@
-import { quoted } from "@kinetic/engine";
+import { joined, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { idField, isObj } from "./clips.js";
 import type { Operation, ProjectDoc } from "./types.js";
@@ -31,7 +31,7 @@ export const reorderTracks: Operation<ReorderTracksPayload> = {
 
   validate(doc, p) {
     const ids = idsOf(doc);
-    if (ids.some((id) => typeof id !== "string")) return "A track in project.json has no id";
+    if (ids.some((id) => typeof id !== "string")) return say`A track in project.json has no id`;
     const want = new Set(ids);
     const given = new Set(p.order);
     if (
@@ -40,7 +40,7 @@ export const reorderTracks: Operation<ReorderTracksPayload> = {
       p.order.length !== ids.length ||
       p.order.some((id) => !want.has(id))
     )
-      return `order must name every track once (${ids.map(quoted).join(", ")})`;
+      return say`order must name every track once (${joined(ids.map(quoted), ", ")})`;
     return null;
   },
 
