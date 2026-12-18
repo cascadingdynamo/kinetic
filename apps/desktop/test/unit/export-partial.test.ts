@@ -61,7 +61,7 @@ function makeOld(file: string) {
 const onlyLeftoverDead = (pid: number) => pid !== 999_999;
 const files = () => readdirSync(dir).sort();
 const runningMsg = () =>
-  `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`;
+  `cannot write ${fileNamed(out)}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${fileNamed(partial)}.`;
 
 /**
  * A rename as on FAT and exFAT drives under Windows: the file id comes from the directory entry,
