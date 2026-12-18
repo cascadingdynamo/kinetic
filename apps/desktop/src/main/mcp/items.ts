@@ -22,6 +22,7 @@ import {
   type VisualClip,
 } from "@kinetic/project";
 import type { ComponentInfo } from "../../worker/describe-components.js";
+import { sizeOf } from "./budgets.js";
 
 export type Obj = Record<string, unknown>;
 export const isObj = (v: unknown): v is Obj =>
@@ -58,7 +59,7 @@ const MAX_NAME = 200;
 
 /** `text` as it is, or its start and "…" when its JSON would be longer than `max`. */
 export function cut(text: string, max = MAX_NAME): string {
-  const long = (s: string) => JSON.stringify(s).length - 2 > max;
+  const long = (s: string) => sizeOf(s) - 2 > max;
   if (!long(text)) return text;
   let start = text.slice(0, max - 1);
   while (long(`${start}…`)) start = start.slice(0, Math.floor(start.length * 0.8));

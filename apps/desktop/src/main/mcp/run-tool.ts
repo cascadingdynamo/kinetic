@@ -6,7 +6,6 @@
 import {
   joined,
   named,
-  noHiddenBreaks,
   oneLine,
   pathText,
   type Sentence,
@@ -23,7 +22,7 @@ import {
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
 import { type Approvals, type Question, type Reply, refusedAnswer } from "./approval.js";
-import { MAX_REFUSAL } from "./budgets.js";
+import { jsonLine, MAX_REFUSAL } from "./budgets.js";
 import { quote } from "./quote.js";
 import {
   type Action,
@@ -152,9 +151,6 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
 /** A tool's refusal. `wrong`: what is wrong in the project, which may hold its own words, so it is
     given as data under Kinetic's sentence, never in it. */
 type ToolRefusal = Refusal & { fix?: Sentence; wrong?: readonly Sentence[] };
-
-/** `v` as JSON on one line. */
-const jsonLine = (v: unknown): string => noHiddenBreaks(JSON.stringify(v) ?? "");
 
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
 export function refusalText(tool: Tool, refusal: ToolRefusal): string {

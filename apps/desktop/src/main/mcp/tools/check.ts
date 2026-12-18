@@ -22,7 +22,7 @@ import {
 import { z } from "zod";
 import type { DrawCost } from "../../../worker/protocol.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cut } from "../items.js";
 import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
@@ -385,7 +385,7 @@ interface Last {
 }
 const lastOf = new Map<string, Last>();
 
-const size = (v: unknown) => JSON.stringify(v).length + 1;
+const size = (v: unknown) => sizeOf(v) + 1;
 const MORE = ' Not everything fitted: {"more":true} gives the rest.';
 
 /** The next answer of `last`: as many of the problems left as fit, the places of one in part if

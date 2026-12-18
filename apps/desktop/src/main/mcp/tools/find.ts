@@ -29,7 +29,7 @@ import { tableAfterLoad } from "../../../shared/component-table.js";
 import type { ComponentInfo } from "../../../worker/describe-components.js";
 import type { Unseen } from "../../cli-apply.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import {
   cut,
   ITEM_KINDS,
@@ -627,10 +627,10 @@ function answersOf(
   const detailed = isDetailed(given);
   const none: Page = { items: [], rest: [], left: items.length };
   // with the longest `more` a page can have
-  const around = JSON.stringify({
+  const around = sizeOf({
     ...answer({ ...none, goesOn: true }, { cursor: newCursor(mark), pages: 1_000_000 }),
     rest: [],
-  }).length;
+  });
   const pages = pagesOf(
     items,
     MAX_ANSWER[detailed ? "detailed" : "concise"] - around,

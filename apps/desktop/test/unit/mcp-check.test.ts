@@ -7,6 +7,7 @@ import { type ClipError, joined, named, quoted, type Sentence, say } from "@kine
 import { componentHints, isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { runTool } from "../../src/main/mcp/run-tool.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
 import type { RenderHost } from "../../src/main/render-host.js";
@@ -348,6 +349,41 @@ describe("asked again in the same session", () => {
   });
 
   describe("when not everything fits", () => {
+    it("counts escaped line breaks in the text sent to the agent", async () => {
+      const many = Array.from({ length: 6 }, (_, i) => ({
+        ...warning,
+        path: [i],
+        clipId: `c${i}`,
+        muted: { reason: `line one${"\u2028".repeat(290)}` },
+      }));
+      find(...many);
+      const answer = await runTool(
+        check,
+        {},
+        {
+          project: async () => project,
+          renderer: async () => ({ ...host, renderFrame: vi.fn() }),
+          signal: new AbortController().signal,
+          agent: "agent:test",
+          gate: async () => ({ access: "allowed" }),
+          powers: vi.fn(),
+          reads: vi.fn(),
+          settings: { list: vi.fn(), get: vi.fn() },
+          isOutside: vi.fn(),
+          report: (e) => {
+            throw e;
+          },
+        },
+      );
+      const text = answer.content.map((c) => ("text" in c ? c.text : "")).join("");
+      expect(text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      expect(text).not.toContain("\u2028");
+      const data = JSON.parse(text) as Answer;
+      expect(data).toEqual(answer.structuredContent);
+      expect(data.muted.map((p) => p.clip)).toMatchObject(many.map((p) => ({ id: p.clipId })));
+      for (const p of data.muted) expect(p.reason).toMatch(/^line one\u2028+…$/);
+    });
+
     it("tells that `more` needs the project when several are open", () => {
       expect(check.input.shape.more.description).toMatch(/`project` when several are open/);
     });

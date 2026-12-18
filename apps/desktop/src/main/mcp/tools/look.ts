@@ -38,7 +38,7 @@ import {
 } from "../../frame-strip.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { revisionOf } from "../../revision-of.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { clock } from "../items.js";
 import { quote } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
@@ -752,11 +752,11 @@ export async function lookAt(
     ...(was ? { before: none() } : {}),
   };
   // what is wrong first: that is what must not be left out
-  let room = MAX_ANSWER.concise - JSON.stringify({ ...told, left_out: 100_000 }).length;
+  let room = MAX_ANSWER.concise - sizeOf({ ...told, left_out: 100_000 });
   let leftOut = 0;
   const fill = <T>(list: T[] | undefined, items: readonly T[] | undefined) => {
     for (const item of items ?? []) {
-      room -= JSON.stringify(item).length + 1;
+      room -= sizeOf(item) + 1;
       if (room < 0) leftOut++;
       else list?.push(item);
     }

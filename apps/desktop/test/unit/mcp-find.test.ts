@@ -2,7 +2,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS, resolveFrame, type Sentence, say } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  noHiddenBreaks,
+  resolveFrame,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
@@ -60,7 +66,7 @@ async function pages(input: object = {}): Promise<FoundPage[]> {
 }
 const items = (all: FoundPage[]) => all.flatMap((p) => p.answer.items);
 const names = (p: FoundPage) => p.answer.items.map((i) => i.id);
-const sizeOf = (p: FoundPage) => JSON.stringify(p.answer).length;
+const sizeOf = (p: FoundPage) => noHiddenBreaks(JSON.stringify(p.answer)).length;
 const shows = (shown: readonly Touched[], t: Touched) =>
   shown.some((s) => JSON.stringify(s) === JSON.stringify(t));
 
@@ -699,6 +705,7 @@ describe("detailed", () => {
 
   it.each([
     ["words", "word ".repeat(20_000)],
+    ["line breaks escaped when sent", "\u0085\u2028\u2029".repeat(3000)],
     ["signs that take two units", "😀é".repeat(20_000)],
     ["signs JSON writes long", "\u0001".repeat(20_000)],
   ])("pages a text too long for one answer: %s", async (_, text) => {

@@ -42,7 +42,7 @@ import type { RenderHost } from "../render-host.js";
 import { hashOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
 import { wayOut } from "../way-out.js";
-import { MAX_OLD_VALUE } from "./budgets.js";
+import { MAX_OLD_VALUE, sizeOf } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import {
   badName,
@@ -71,7 +71,7 @@ export const settingsReader = (profile: Profile): SettingsReader => {
   return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
 };
 
-const isLong = (value: unknown) => JSON.stringify(value).length > MAX_OLD_VALUE;
+const isLong = (value: unknown) => sizeOf(value) > MAX_OLD_VALUE;
 const VALUE_TOO_LONG = {
   code: "setting.valueTooLong",
   message: say`The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,

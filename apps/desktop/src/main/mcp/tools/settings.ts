@@ -7,7 +7,7 @@ import { say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
-import { MAX_ANSWER, MAX_OLD_VALUE } from "../budgets.js";
+import { MAX_ANSWER, MAX_OLD_VALUE, sizeOf } from "../budgets.js";
 import { cut } from "../items.js";
 import { quote } from "../quote.js";
 import { fixFor } from "../run-tool.js";
@@ -68,7 +68,6 @@ const NO_VALUE = {
   needsProject: "needs_project",
   unreadable: "unreadable",
 } as const;
-const sizeOf = (v: unknown) => JSON.stringify(v).length;
 
 function shown(s: Entry, room: number): z.output<typeof entry> {
   const named = { id: s.id, name: s.title, access: s.access };

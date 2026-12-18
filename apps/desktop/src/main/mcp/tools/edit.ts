@@ -13,7 +13,7 @@ import {
 } from "@kinetic/project";
 import { z } from "zod";
 import { loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { defineTool, type Powers, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
@@ -136,8 +136,8 @@ function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeo
   for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
     const tooLong = () =>
-      JSON.stringify(out).length > MAX_ANSWER.concise &&
-      (key !== "warnings" || JSON.stringify(out.warnings).length > KEPT_WARNINGS);
+      sizeOf(out) > MAX_ANSWER.concise &&
+      (key !== "warnings" || sizeOf(out.warnings) > KEPT_WARNINGS);
     for (let n = all.length; n > 0 && tooLong(); ) {
       n = Math.floor(n * 0.9);
       Object.assign(out, { [key]: all.slice(0, n) });

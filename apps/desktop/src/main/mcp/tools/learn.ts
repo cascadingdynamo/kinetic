@@ -8,7 +8,7 @@ import { closest, isRefusal, type Refusal } from "@kinetic/project";
 import { z } from "zod";
 import { revisionOf } from "../../revision-of.js";
 import { techniqueFile, techniquesOf } from "../../techniques.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cut } from "../items.js";
 import { piece } from "../pages.js";
 import { quote } from "../quote.js";
@@ -171,7 +171,6 @@ export async function lessonOf(
   };
 }
 
-const sizeOf = (v: unknown) => JSON.stringify(v).length;
 /** What `more` takes, at most. */
 const MORE = 300;
 
