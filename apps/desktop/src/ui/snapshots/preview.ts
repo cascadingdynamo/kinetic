@@ -29,11 +29,13 @@ export async function previewFrame(
     );
     try {
       if (signal.aborted) return null;
-      const context = canvas.getContext("2d");
+      // Give the canvas ownership, as in Preview. A deferred 2D draw can lose
+      // its pixels when this one-frame worker and bitmap are released below.
+      const context = canvas.getContext("bitmaprenderer");
       if (!context || clipErrors.length) return missing;
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
-      context.drawImage(bitmap, 0, 0);
+      context.transferFromImageBitmap(bitmap);
       return { token, drawn: true };
     } finally {
       bitmap.close();
