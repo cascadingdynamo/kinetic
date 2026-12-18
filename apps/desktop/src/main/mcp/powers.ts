@@ -443,7 +443,11 @@ export function powersOf(
           done = r;
           return r.change as ApplyResult;
         });
-      return r.ok ? (done as SettingWritten) : r.refusal;
+      if (!r.ok) return r.refusal;
+      const written = done as SettingWritten;
+      const note =
+        "This setting uses project.json only. Kinetic didn't check component code or asset files.";
+      return { ...written, note: written.note ? `${written.note} ${note}` : note };
     },
   });
 }

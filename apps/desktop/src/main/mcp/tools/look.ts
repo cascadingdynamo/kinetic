@@ -39,6 +39,7 @@ import {
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { inputNote, inputsOf } from "../input-evidence.js";
 import { clock } from "../items.js";
 import { quote } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
@@ -478,10 +479,10 @@ function choiceText({ only_clips, hide_clips }: Input, now: Side, before?: Side)
 function beforeText(before: Side, now: Side): Sentence {
   const [then, today] = [projectLength(before.whole), projectLength(now.whole)];
   return sentences([
-    say`Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides, so where those changed, Before isn't what the video showed then.`,
+    say`Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides, so Before may look different from the original.`,
     !!before.loaded.bytes &&
       !!now.loaded.bytes?.equals(before.loaded.bytes) &&
-      say`project.json is the same on both sides: nothing in it changed since.`,
+      say`project.json is the same on both sides.`,
     then !== today &&
       say`The video had ${then} frames then and has ${today} now: only frames that both have can be shown.`,
   ]);
@@ -548,11 +549,11 @@ export async function lookAt(
   loaded: LoadedProject,
   given: Input,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
-  earlier?: LoadedProject,
+  earlier?: { loaded: LoadedProject; note: Sentence },
 ): Promise<Seen | Refused> {
   const now = sideOf(loaded, given);
   if (Array.isArray(now)) return cantDraw(now);
-  const before = earlier && sideOf(earlier, given);
+  const before = earlier && sideOf(earlier.loaded, given);
   if (Array.isArray(before))
     return {
       ...cantDraw(before),
@@ -724,6 +725,7 @@ export async function lookAt(
     note: sentences([
       say`${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
       before && beforeText(before, now),
+      earlier?.note,
       choiceText(given, now, before),
       follow_clip !== undefined &&
         followText(named(follow_clip).name, drawn, places, {
@@ -778,12 +780,14 @@ async function earlierOf(
   before: string,
   now: LoadedProject,
   context: Pick<ToolContext, "reads">,
-): Promise<LoadedProject | Refused> {
-  const bytes = await context.reads(dir).seenBy(before);
+): Promise<{ loaded: LoadedProject; note: Sentence } | Refused> {
+  const reads = context.reads(dir);
+  const bytes = await reads.seenBy(before);
   if (isRefusal(bytes)) return bytes as Refused;
   const problems = now.problems.filter((p) => p.code === "component-build");
   const bundle = async () => ({ code: now.componentCode, files: now.componentFiles, problems });
-  return loadProjectFolder(dir, { bytes, bundle });
+  const loaded = await loadProjectFolder(dir, { bytes, bundle, trackAssets: true });
+  return { loaded, note: inputNote(reads.inputsAt(before), inputsOf(loaded)) };
 }
 
 export const look = defineTool({

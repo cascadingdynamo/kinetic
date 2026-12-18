@@ -17,6 +17,7 @@ import type { LoadedProject } from "../../src/main/project-folder.js";
 import { revisionOf } from "../../src/main/revision-of.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { McpAgent } from "./helpers/mcp-agent.js";
 
 let project: string;
 const PNG = new Uint8Array([1, 2, 3]);
@@ -741,6 +742,35 @@ describe("before and after", () => {
     one();
     stopping("c1");
     expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" ("c1")');
+  });
+
+  it("flags changed files even with identical project.json and never advances the read (#417)", async () => {
+    write(30, [at(1)]);
+    const agent = new McpAgent(project);
+    seen = agent.seen;
+    const asset = join(project, "private.png");
+    writeFileSync(asset, "first");
+    agent.save((d) => {
+      d.assets = [{ id: "art", type: "image", path: "private.png" }];
+    });
+    const before = await agent.find();
+    const badge = join(project, "components", "Badge.ts");
+    writeFileSync(badge, readFileSync(badge, "utf8").replace("0.5 + 0.5", "0.4 + 0.6"));
+    writeFileSync(asset, "other size");
+    for (const frame of [1, 2]) {
+      const { note } = await answered({ before, frames: [frame] });
+      expect(note).toContain("project.json is the same");
+      expect(note).toMatch(/Component code changed.*[Aa]sset.*changed/);
+      expect(note).not.toMatch(/private\.png|[0-9a-f]{64}/);
+    }
+    const fresh = await agent.find({ read_id: before });
+    expect((await answered({ before: fresh, frames: [1] })).note).not.toContain(
+      "Component code changed",
+    );
+    rmSync(asset);
+    expect((await answered({ before: fresh, frames: [1] })).note).toContain(
+      "compare all asset files",
+    );
   });
 
   it("says so when nothing changed: two equal pictures are no proof of an edit", async () => {
