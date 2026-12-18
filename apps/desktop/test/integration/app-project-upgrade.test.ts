@@ -94,6 +94,12 @@ describe("an old project is upgraded on its first change", () => {
     });
     expect(await a.ui(`!!${READ_ONLY_BADGE}`)).toBe(false);
     expect(await a.ui("!!document.querySelector('[data-status=\"read-only\"]')")).toBe(true);
+    expect(
+      await a.ui("document.querySelector('[data-status=size]').getAttribute('aria-label')"),
+    ).toBe("Frame Size: 1080 × 1920 px, 9:16 Vertical");
+    expect(await a.ui("document.querySelector('[data-status=frame]').textContent")).toContain(
+      "Frame 0",
+    );
     expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
     const seen = (await a.ui(KEYFRAME_IDS)) as string[];
     expect(seen.length).toBeGreaterThan(0);
@@ -172,6 +178,10 @@ describe("a project from a newer Kinetic", () => {
     expect(await a.ui("document.querySelector('[data-status=\"read-only\"]').textContent")).toBe(
       READ_ONLY_WORDS,
     );
+    // The editor has no video settings. Its fallback canvas size and clock are not project facts.
+    expect(
+      await a.ui("document.querySelectorAll('[data-status=size], [data-status=frame]').length"),
+    ).toBe(0);
     // nothing of it is drawn, and the notice is the one place that says why: no second notice
     // in Live Checks (in other words), no "Couldn't draw" box over the picture
     await a.whenSettled();
