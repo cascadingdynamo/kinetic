@@ -249,6 +249,22 @@ const writers = new Map<string, SettingWriter>();
 /** The settings main is changing for this page now (an import, its undo), by id. */
 const askedOfMain = new Map<string, SettingWriter>();
 
+// An explicit reset or import replaces any older text edit, including a failed save awaiting
+// retry. Each mounted field can put that edit aside and return a way to restore it on failure.
+type PutAside = () => (saved: boolean) => void;
+const drafts = new Map<string, PutAside>();
+
+export function onSettingReplacement(id: string, putAside: PutAside): Unregister {
+  drafts.set(id, putAside);
+  return () => {
+    if (drafts.get(id) === putAside) drafts.delete(id);
+  };
+}
+
+export function putAsideDrafts(ids: readonly string[]) {
+  return new Map(ids.map((id) => [id, drafts.get(id)?.()]));
+}
+
 /**
  * Runs `run`, which asks main to change the settings `ids` for this page (an import, its undo):
  * the changes main announces for them meanwhile, read once it has ended, are this page's, by
@@ -260,12 +276,16 @@ export async function askMainToWrite<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   const writer: SettingWriter = { by, window: runningInWindow() ?? MAIN_WINDOW };
+  const finish = putAsideDrafts(ids);
   for (const id of ids) askedOfMain.set(id, writer);
   try {
     return await run();
   } finally {
     await settleSettings();
-    for (const id of ids) if (askedOfMain.get(id) === writer) askedOfMain.delete(id);
+    for (const id of ids) {
+      if (askedOfMain.get(id) === writer) askedOfMain.delete(id);
+      finish.get(id)?.(lastWriterOf(id) === writer);
+    }
   }
 }
 

@@ -513,6 +513,120 @@ it("a saved or unchanged edit follows outside changes and reset, even on unmount
   expect(await app.ui(value(EDITOR))).toBe("");
 });
 
+it.each(["invalid", "newer", ...(process.platform === "win32" ? [] : ["failed", "retyped"])])(
+  "restart respects Reset and any later typing (%s text, #286)",
+  async (which) => {
+    app = await launchApp({ size: [900, 650] });
+    await app.ui(`window.__kineticTest.settings.setValue("${EDITOR}", "code {file}")`);
+    const s = await editorSettings(app);
+    const reset = () =>
+      s.ui(`document.querySelector('[data-setting="${EDITOR}"] [data-reset]').click()`);
+    await s.ui(enterText(EDITOR_INPUT, INVALID));
+    await s.ui(SUBMIT_EDITOR);
+    expect(await s.ui(`${EDITOR_INPUT}.getAttribute("aria-invalid")`)).toBe("true");
+    await app.whenSettled();
+    const file = join(app.userDataDir, "machine.json");
+    if (which === "failed" || which === "retyped") {
+      const saved = readFileSync(file);
+      try {
+        await app.holdWrites(true, "machine.json");
+        try {
+          await reset();
+          if (which === "retyped") {
+            await s.ui(enterText(EDITOR_INPUT, TYPED));
+            await s.ui(enterText(EDITOR_INPUT, ""));
+            await s.ui(SUBMIT_EDITOR);
+          }
+          rmSync(file);
+          mkdirSync(file);
+        } finally {
+          await app.holdWrites(false);
+        }
+        await s.waitFor("!!document.querySelector('[data-settings-said=failed]')", {
+          label: "Reset failed",
+        });
+        expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(which === "retyped" ? "" : INVALID);
+        await s.ui(enterText(EDITOR_INPUT, TYPED));
+        await s.ui(SUBMIT_EDITOR);
+        await app.whenSettled();
+        expect(await app.ui(value(EDITOR))).toBe("code {file}");
+        expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(TYPED);
+      } finally {
+        removeTestDir(file);
+        writeFileSync(file, saved);
+      }
+    }
+    await app.holdWrites(true, "machine.json");
+    try {
+      await reset();
+      if (which === "newer") await s.ui(enterText(EDITOR_INPUT, TYPED));
+    } finally {
+      await app.holdWrites(false);
+    }
+    await s.waitFor("!!document.querySelector('[data-settings-said=reset]')", {
+      label: "Reset succeeded",
+    });
+    if (which === "invalid") {
+      expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe("");
+      await s.ui(enterText(EDITOR_INPUT, INVALID));
+      expect(await s.ui(`${EDITOR_INPUT}.hasAttribute("aria-invalid")`)).toBe(false);
+      await s.ui(enterText(EDITOR_INPUT, ""));
+    }
+    await app.ui(RESTART);
+    expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+    await app.whenSettled();
+    expect(JSON.parse(readFileSync(file, "utf8")).values[EDITOR]).toBe(
+      which === "newer" ? TYPED : undefined,
+    );
+  },
+);
+
+it.each([false, true])(
+  "Import replaces an extension's text edit (later typing: %s)",
+  async (late) => {
+    const id = "test.grid.word";
+    const dir = newProfileDir();
+    temps.push(dir);
+    const file = join(dir, "import.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        kind: "kinetic-settings",
+        version: 1,
+        app: "0.0.0-test",
+        values: { [id]: "imported" },
+      }),
+    );
+    app = await launchApp({ size: [900, 650], settingsFile: file });
+    await app.ui(`(() => { const api = window.__kineticTest.api;
+    api.registerStrings("en", {
+      "${id}.title": { text: "Word", slot: "label", note: "A settings row." },
+    });
+    api.registerSetting({ id: "${id}", section: "editing", scope: "user",
+      kind: { type: "string", maxLength: 32 }, default: "", title: "${id}.title" });
+    return 0; })()`);
+    const s = await editorSettings(app);
+    const input = `document.querySelector('[data-setting="${id}"] input[type=text]')`;
+    await s.ui(enterText(input, "before"));
+    await app.whenSettled();
+    await app.holdWrites(true, "settings.json");
+    try {
+      await app.ui("(window.__kineticTest.api.runCommand('app.settings.import'), 0)");
+      if (late) {
+        await s.waitFor(`${input}.value === ""`, { label: "Import put the old edit aside" });
+        await s.ui(enterText(input, "after"));
+      }
+    } finally {
+      await app.holdWrites(false);
+    }
+    await app.waitFor(`${value(id)} === "imported"`, { label: "the imported word" });
+    await app.ui(RESTART);
+    expect((await app.restarts())[0]?.files).toMatchObject({
+      settings: { values: { [id]: late ? "after" : "imported" } },
+    });
+  },
+);
+
 // A folder in the place of machine.json fails just the editor write (as in app-settings).
 const failureTimes = [
   "before hiding",
