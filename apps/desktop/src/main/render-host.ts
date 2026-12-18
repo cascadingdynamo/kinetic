@@ -209,6 +209,8 @@ export class RenderHost {
     this.liveness = setInterval(() => this.checkHeartbeat(), 500);
   }
 
+  private lastReply: { type: string; at: number } | undefined;
+
   /** It can't draw any more: its page kept failing. */
   get gaveUp(): boolean {
     return this.broken !== undefined;
@@ -267,6 +269,7 @@ export class RenderHost {
     wc.on("will-navigate", (e) => e.preventDefault());
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
       if (!current()) return;
+      if (msg.type !== "heartbeat") this.lastReply = { type: String(msg.type), at: Date.now() };
       // from component code, keeping its shared references: measured before anything walks it
       // (#78); a frame's PNG counts its bytes, an export's MP4 none (a long video is larger than
       // the limit, and bytes are never walked), anything else what JSON would write of it
@@ -356,7 +359,16 @@ export class RenderHost {
     const wasReady = this.windowReady;
     const wc = this.win.webContents;
     const pid = wc.isDestroyed() ? 0 : wc.getOSProcessId();
-    this.diag.log("error", "render host stopped responding", { silentMs });
+    // shortcut: diagnostic for #570 (Windows stalls): what the page did last; drop once understood
+    const last = this.lastReply && {
+      type: this.lastReply.type,
+      ago: Date.now() - this.lastReply.at,
+    };
+    this.diag.log("error", "render host stopped responding", {
+      silentMs,
+      pending: this.pending.size,
+      ...(last ? { last } : {}),
+    });
     this.diag
       .reportCrash({
         kind: "renderer-gone",
