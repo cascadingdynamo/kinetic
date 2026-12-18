@@ -44,6 +44,7 @@ import {
   ErrorIcon,
   FilterIcon,
   InfoIcon,
+  RestartIcon,
 } from "../look/icons.js";
 import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
@@ -56,6 +57,8 @@ import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { type ProjectState, type StoreState, useStore } from "../store.js";
 import { MuteCheckDialog } from "./checks-mute.js";
+import { retryDisabled } from "./preview/commands.js";
+import { canRetryPreview, usePreviewUi } from "./preview/playback.js";
 
 type Severity = CheckEntry["severity"];
 
@@ -119,17 +122,26 @@ const IDLE = {
 export const unmuteCalls = (targets: readonly MuteTarget[]) =>
   targets.map((payload) => ({ type: "unmuteCheck", payload }));
 
+/** An extension can place its own check in the same group. */
+const timeoutClip = (p: CheckEntry) =>
+  p.sourceId === "checks.clips" && p.code === "timed-out" ? p.clip : undefined;
+
 function Row({
   p,
   rowKey,
   onMute,
   onUnmute,
+  retrying,
+  onRetry,
 }: {
   p: CheckEntry;
   rowKey: string;
   onMute: (p: CheckEntry) => void;
   onUnmute: (p: CheckEntry) => void;
+  retrying: boolean;
+  onRetry: (clip: string) => void;
 }) {
+  const clip = timeoutClip(p);
   const sev = p.idle ? IDLE : SEVERITY[p.severity];
   const label = sev.word();
   const where = p.where ?? "";
@@ -177,6 +189,18 @@ function Row({
         </Tooltip>
       ) : (
         <div className="k-check-row">{body}</div>
+      )}
+      {clip !== undefined && (retrying || canRetryPreview(clip)) && (
+        <span className="k-check-act">
+          <IconButton
+            size="row"
+            icon={<RestartIcon />}
+            label={t("checks.row.retry", { clip: userText(clip) })}
+            {...(retrying ? { disabledReason: t("checks.row.retrying") } : {})}
+            data-retry
+            onClick={() => onRetry(clip)}
+          />
+        </span>
       )}
       {(p.unmute !== undefined || p.mute !== undefined) && (
         <span className="k-check-act">
@@ -333,7 +357,14 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
   const seen = new Map<string, number>();
   const out = new Map<CheckEntry, string>();
   for (const p of list) {
-    const id = JSON.stringify([p.sourceId, p.code, p.clip, p.file, p.message]);
+    // A timeout's words change on the next frame. Its retry button must keep focus.
+    const id = JSON.stringify([
+      p.sourceId,
+      p.code,
+      p.clip,
+      p.file,
+      timeoutClip(p) === undefined ? p.message : null,
+    ]);
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
     out.set(p, n === 0 ? id : JSON.stringify([id, n]));
@@ -342,14 +373,21 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
 }
 
 /**
- * After a row's Mute or Unmute takes it out of the list, the keyboard goes to the row now at its
+ * After Mute, Unmute or Retry takes a row out of the list, the keyboard goes to the row now at its
  * place (its button, else the row), the one above when it was last, else the filter button; only
  * while the focus is still the panel's or the page's (`focusStillHere`).
  */
-function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly string[]) {
-  const [left, setLeft] = useState<{ key: string; at: number; load: ProjectState["load"] } | null>(
-    null,
-  );
+function useRefocus(
+  root: RefObject<HTMLDivElement | null>,
+  keys: readonly string[],
+  retrying: ReadonlySet<string> | null,
+) {
+  const [left, setLeft] = useState<{
+    key: string;
+    at: number;
+    load: ProjectState["load"];
+    retry?: string;
+  } | null>(null);
   // Saving reloads project.json. Its payload clears worker warnings, briefly unmounting
   // the very button we just focused. Check ownership before React removes that button.
   const returning = useRef<
@@ -389,8 +427,15 @@ function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly strin
       returning.current = null;
       // A source may remove the row after the operation resolves. Wait only for this edit.
       const current = left.load === useStore.getState().project?.load;
-      if (current && keys.includes(left.key)) return;
+      if (
+        current &&
+        keys.includes(left.key) &&
+        (left.retry === undefined || retrying?.has(left.retry))
+      )
+        return;
       setLeft(null);
+      // A second timeout leaves the button in place. Also respect focus moved during the draw.
+      if (left.retry !== undefined && el.contains(active)) return;
       if (!current || !focusStillHere(el, active)) return;
       at = left.at;
     } else {
@@ -404,22 +449,27 @@ function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly strin
     const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
     const row = rows[Math.min(at, rows.length - 1)];
     const to =
-      row?.querySelector<HTMLElement>("[data-mute], [data-unmute]") ??
+      row?.querySelector<HTMLElement>("[data-mute], [data-unmute], [data-retry]") ??
       row?.querySelector<HTMLElement>("button") ??
       el.querySelector<HTMLElement>("[data-checks-filter]");
     to?.focus();
     if (left && row?.dataset.rowKey && to && row.contains(to)) {
       returning.current = { key: row.dataset.rowKey, button: to };
     }
-  }, [left, keys, root, workers]);
+  }, [left, keys, root, workers, retrying]);
   /** Use the row's current place, or its place when Mute opened if it already left. */
-  return (key: string, change: Promise<boolean>, openedAt = 0) => {
+  const refocus = (key: string, change: Promise<boolean>, openedAt = 0) => {
     const at = keys.indexOf(key);
     void change.then((ok) => {
       const load = useStore.getState().project?.load;
       if (ok && load) setLeft({ key, at: at < 0 ? openedAt : at, load });
     });
   };
+  const afterRetry = (key: string, clip: string) => {
+    const load = useStore.getState().project?.load;
+    if (load) setLeft({ key, at: keys.indexOf(key), load, retry: clip });
+  };
+  return { refocus, afterRetry };
 }
 
 export function ChecksPanel() {
@@ -442,7 +492,8 @@ export function ChecksPanel() {
   const keyOf = (p: CheckEntry) => keys.get(p) ?? "";
   // the keys in the order the rows are on screen
   const onScreen = [...ungrouped, ...groups.flatMap(([, g]) => g.rows)].map(keyOf);
-  const refocus = useRefocus(root, onScreen);
+  const { retrying } = usePreviewUi();
+  const { refocus, afterRetry } = useRefocus(root, onScreen, retrying);
   // A source refresh replaces every entry object, even for a row that stays on screen.
   // Capture its stable key now, while the entry still belongs to this list.
   const mute = (entry: CheckEntry) => {
@@ -460,7 +511,17 @@ export function ChecksPanel() {
     setSaid((s) => ({ n: s.n + 1, text: t("checks.filter.listed", { count: shown.length }) }));
   }, [filter, shown.length]);
   const row = (p: CheckEntry) => (
-    <Row key={keyOf(p)} p={p} rowKey={keyOf(p)} onMute={mute} onUnmute={unmute} />
+    <Row
+      key={keyOf(p)}
+      p={p}
+      rowKey={keyOf(p)}
+      onMute={mute}
+      onUnmute={unmute}
+      retrying={p.clip !== undefined && retrying?.has(p.clip) === true}
+      onRetry={(clip) => {
+        if (retryDisabled(clip)) afterRetry(keyOf(p), clip);
+      }}
+    />
   );
   return (
     <div className="k-panel k-checks" data-panel-body="checks" ref={root}>
