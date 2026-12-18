@@ -24,6 +24,19 @@
 
 import { join } from "node:path";
 import {
+  fileNamed,
+  joined,
+  jsonOf,
+  named,
+  oneLine,
+  pathText,
+  type Quoted,
+  quoted,
+  type Sentence,
+  say,
+  sliced,
+} from "@kinetic/engine";
+import {
   baseOlderRefusal,
   baseUnknownRefusal,
   type ChangeResult,
@@ -90,44 +103,44 @@ export interface ApplyRefusal extends Refusal {
   index: number | null;
   type: string | null;
   /** Where in the batch file: `[1]`, `[1].payload.from`; empty when it is not one call's fault. */
-  at: string;
+  at: Sentence | "";
   /** The system's error code when the disk refused the write (ENOSPC, EACCES, …). */
   errno?: string;
   /** What to do, for a refusal that is not one call's fault (the file, the disk, a lock). */
-  fix?: string;
+  fix?: Sentence;
 }
 
 /** What to do about a write refused for the file or the disk, by its problem. */
-function fixFor(key: string, dir: string): string | undefined {
+function fixFor(key: string, dir: string): Sentence | undefined {
   switch (key) {
     case "project.write.hasErrors":
     case "project.write.unreadable":
     case "project.write.prefsNotObject":
     case "project.write.upgradeFailed":
-      return `Run \`kinetic validate ${dir}\` to see what is wrong with project.json, fix it, then apply again.`;
+      return say`Run \`kinetic validate ${quoted(dir)}\` to see what is wrong with project.json, fix it, then apply again.`;
     case "project.readOnly.newer":
-      return "The project is from a newer Kinetic: update Kinetic to change it.";
+      return say`The project is from a newer Kinetic: update Kinetic to change it.`;
     case "project.write.legacyLock":
-      return "Stop all other Kinetic writes, move .kinetic/write.lock aside, then apply again.";
+      return say`Stop all other Kinetic writes, move .kinetic/write.lock aside, then apply again.`;
     case "project.write.locked":
-      return "Apply again once the other Kinetic has finished writing.";
+      return say`Apply again once the other Kinetic has finished writing.`;
     case "project.write.changedOutside":
-      return "Another program kept changing project.json: apply again once it has stopped.";
+      return say`Another program kept changing project.json: apply again once it has stopped.`;
     case "project.write.diskFull":
-      return "Free some disk space, then apply again.";
+      return say`Free some disk space, then apply again.`;
     case "project.write.readOnly":
     case "project.write.readOnlyDisk":
     case "project.write.backupFailed":
-      return "Make the project folder and project.json writable, then apply again.";
+      return say`Make the project folder and project.json writable, then apply again.`;
     case "project.write.undoImpossible":
-      return "Fix the value the message names in project.json by hand, then apply again.";
+      return say`Fix the value the message names in project.json by hand, then apply again.`;
     case "project.write.busy":
-      return "Close the program that holds project.json, then apply again.";
+      return say`Close the program that holds project.json, then apply again.`;
     case "project.write.gone":
-      return "Check that the project folder is there, then apply again.";
+      return say`Check that the project folder is there, then apply again.`;
     case "project.write.ioFailed":
     case "project.write.failed":
-      return "Fix what the system reported, then apply again.";
+      return say`Fix what the system reported, then apply again.`;
     default:
       return undefined;
   }
@@ -186,13 +199,16 @@ function exampleOf(type: string): OperationCall | undefined {
 /** A batch that would be accepted, for a batch file of the wrong shape. */
 const BATCH_EXAMPLE = (): OperationCall[] => [exampleOf("moveClip") as OperationCall];
 
-const pathText = (path: readonly PropertyKey[]) =>
-  path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
+const batchPlace = (path: readonly PropertyKey[]): Sentence =>
+  joined(
+    path.map((k) => (typeof k === "number" ? say`[${k}]` : say`.${named(k)}`)),
+    "",
+  );
 
 const whole = (
   code: string,
-  message: string,
-  at = "",
+  message: Sentence,
+  at: Sentence | "" = "",
 ): { refusal: ApplyRefusal; total: number } => ({
   refusal: { index: null, type: null, at, code, message, accepted: BATCH_EXAMPLE() },
   total: 0,
@@ -211,33 +227,36 @@ export function readBatch(
 ): { calls: OperationCall[]; label?: string } | { refusal: ApplyRefusal; total: number } {
   let data: unknown;
   try {
-    data = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
+    data = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text) as unknown;
   } catch (e) {
-    return whole("batch.notJson", `The batch file is not valid JSON: ${(e as Error).message}`);
+    return whole(
+      "batch.notJson",
+      say`The batch file is not valid JSON: ${quoted((e as Error).message)}`,
+    );
   }
   let label: string | undefined;
-  let base = "";
+  let base: Sentence | "" = "";
   if (isObject(data)) {
     if (data.label !== undefined && typeof data.label !== "string")
-      return whole("batch.badLabel", "The batch's label must be text", ".label");
+      return whole("batch.badLabel", say`The batch's label must be text`, say`.label`);
     if (typeof data.label === "string" && data.label.trim() !== "")
       label = data.label.trim().slice(0, MAX_LABEL);
     if (!Array.isArray(data.calls))
       return whole(
         "batch.notList",
-        'The batch file\'s "calls" must be a JSON list of calls, each { "type": <operation>, "payload": { … } }',
-        ".calls",
+        say`The batch file's "calls" must be a JSON list of calls, each { "type": <operation>, "payload": { … } }`,
+        say`.calls`,
       );
     data = data.calls;
-    base = ".calls";
+    base = say`.calls`;
   }
   if (!Array.isArray(data))
     return whole(
       "batch.notList",
-      'The batch file must be a JSON list of calls, each { "type": <operation>, "payload": { … } }, or { "label": <text>, "calls": [ … ] }',
+      say`The batch file must be a JSON list of calls, each { "type": <operation>, "payload": { … } }, or { "label": <text>, "calls": [ … ] }`,
     );
   if (data.length === 0)
-    return whole("batch.empty", "The batch file has no calls: nothing to apply");
+    return whole("batch.empty", say`The batch file has no calls: nothing to apply`);
   const read = readCalls(data, base);
   return label && "calls" in read ? { label, ...read } : read;
 }
@@ -246,21 +265,21 @@ export function readBatch(
     in what holds the list. */
 export function readCalls(
   list: readonly unknown[],
-  base = "",
+  base: Sentence | "" = "",
 ): { calls: OperationCall[] } | { refusal: ApplyRefusal; total: number } {
   const pub = publicOperationTypes();
   const calls: OperationCall[] = [];
   for (const [index, item] of list.entries()) {
     const type = isObject(item) && typeof item.type === "string" ? item.type : null;
     const refuse = (
-      at: string,
+      at: Sentence,
       r: Refusal,
       accepted: unknown = type ? exampleOf(type) : undefined,
     ) => ({
       refusal: {
         index,
         type,
-        at: `${base}[${index}]${at}`,
+        at: say`${base}[${index}]${at}`,
         ...r,
         ...(r.accepted === undefined && accepted !== undefined ? { accepted } : {}),
       },
@@ -268,54 +287,62 @@ export function readCalls(
     });
     if (!isObject(item) || type === null)
       return refuse(
-        ".type",
+        say`.type`,
         {
           code: "batch.notCall",
-          message: 'Each call is an object with a "type" (the operation) and a "payload"',
+          message: say`Each call is an object with a "type" (the operation) and a "payload"`,
         },
         BATCH_EXAMPLE()[0],
       );
     const op = getOperation(type);
     if (!op)
       return refuse(
-        ".type",
+        say`.type`,
         {
           code: "operation.unknown",
-          message: `There is no operation "${type}". Use one of: ${pub.join(", ")}`,
+          message: say`There is no operation ${quoted(type)}. Use one of: ${joined(pub.map(named), ", ")}`,
         },
         BATCH_EXAMPLE()[0],
       );
     if (op.internal === true)
-      return refuse(".type", {
+      return refuse(say`.type`, {
         code: "operation.internal",
-        message: `"${type}" is internal to Kinetic (its own undo steps and outside edits): an agent can't run it. Use the public operations: ${pub.join(", ")}`,
+        message: say`${quoted(type)} is internal to Kinetic (its own undo steps and outside edits): an agent can't run it. Use the public operations: ${joined(pub.map(named), ", ")}`,
       });
     if (!isObject(item.payload))
-      return refuse(".payload", {
+      return refuse(say`.payload`, {
         code: "batch.noPayload",
-        message: 'The call has no payload object: give "payload": { … }',
+        message: say`The call has no payload object: give "payload": { … }`,
         field: "payload",
       });
     const parsed = op.schema.safeParse(item.payload);
     if (!parsed.success) {
       const r = schemaRefusal(type, parsed.error);
       // the place is said by `at`: the message lists the issues only
-      const message = r.message.replace(`Bad ${type} payload: `, "");
-      return refuse(`.payload${pathText(parsed.error.issues[0]?.path ?? [])}`, { ...r, message });
+      const lead = say`Bad ${named(type)} payload: `;
+      const message = r.message.startsWith(lead) ? sliced(r.message, lead.length) : r.message;
+      return refuse(say`.payload${batchPlace(parsed.error.issues[0]?.path ?? [])}`, {
+        ...r,
+        message,
+      });
     }
     const call = { type, payload: item.payload };
     const unknown = unknownMember(call);
-    if (unknown) return refuse(`.payload.${unknown.field}`, unknown);
+    if (unknown)
+      return refuse(
+        unknown.field === undefined ? say`.payload` : say`.payload.${named(unknown.field)}`,
+        unknown,
+      );
     const pref = prefCallOf(call);
     const no = pref && prefRefusal(pref.id);
     // no example: none would be taken
     if (no)
       return {
-        refusal: { index, type, at: `${base}[${index}].payload`, ...no },
+        refusal: { index, type, at: say`${base}[${index}].payload`, ...no },
         total: list.length,
       };
     const bad = projectPrefProblem(call);
-    if (bad !== null) return refuse(".payload", { code: `${type}.refused`, message: bad });
+    if (bad !== null) return refuse(say`.payload`, { code: `${type}.refused`, message: bad });
     calls.push(call);
   }
   return { calls };
@@ -574,7 +601,7 @@ interface Checked {
   refusal?: Refusal;
   /** The calls to run (a followed move), when not as given. */
   calls?: OperationCall[];
-  warnings?: string[];
+  warnings?: Sentence[];
   /** The calls change nothing. */
   nothing?: boolean;
   /** The `--base` may be a repeat or a read again (`checkStep`). */
@@ -683,7 +710,7 @@ async function revisionKept(
   return readIdOf(await keepRevision(dir, bytes, io).catch(() => revisionOf(bytes)), known, at);
 }
 
-const withWarnings = (r: ChangeResult, warnings: readonly string[] = []): ChangeResult =>
+const withWarnings = (r: ChangeResult, warnings: readonly Sentence[] = []): ChangeResult =>
   warnings.length === 0 ? r : { ...r, warnings: [...warnings, ...r.warnings] };
 
 /**
@@ -785,7 +812,7 @@ function checkSeen(
   if (plan.conflicts.length > 0) return { refusal: seen.refusal(plan.conflicts, plan.refresh) };
   const warnings = [
     movedWarning(plan.moved),
-    unseenWarning(unseen.changed, "find with `changed_by_others` shows it."),
+    unseenWarning(unseen.changed, say`find with \`changed_by_others\` shows it.`),
   ].filter((w) => w !== null);
   return { calls: plan.calls, warnings };
 }
@@ -869,7 +896,7 @@ async function dryRun(
       refusal: refusalOf(
         {
           problem: { key: code === "ENOENT" ? "project.write.gone" : "project.write.ioFailed" },
-          reason: `Couldn't read project.json: ${(e as Error).message}`,
+          reason: say`Couldn't read project.json: ${quoted((e as Error).message)}`,
           ...(typeof code === "string" ? { code } : {}),
         },
         calls,
@@ -909,10 +936,10 @@ function refusalOf(
   // which call: the batch names it; a batch of one is that call, unless the file is at fault
   const callFault = r.at !== undefined || (calls.length === 1 && refusesChange(r.problem));
   const index = r.at?.index ?? (callFault ? 0 : null);
-  const where = {
+  const where: Pick<ApplyRefusal, "index" | "type" | "at"> = {
     index,
     type: index === null ? null : (calls[index]?.type ?? null),
-    at: index === null ? "" : `[${index}]`,
+    at: index === null ? "" : say`[${index}]`,
   };
   const fix = fixFor(r.problem.key, dir);
   if (index !== null && r.refusal) return { ...where, ...r.refusal, ...(fix ? { fix } : {}) };
@@ -926,27 +953,40 @@ function refusalOf(
 }
 
 /** A refusal as text (stderr): the call and where, why, what would be accepted, nothing written. */
-export function formatRefusal(r: ApplyRefusal, total: number): string {
-  const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
-  const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
-  const lines = [`${where}${r.message}${r.errno ? ` (${r.errno})` : ""}`];
+export function formatRefusal(r: ApplyRefusal, total: number): Sentence {
+  const n = r.index === null ? null : say`Change ${r.index + 1} of ${total}`;
+  const call = n === null ? "" : r.type === null ? n : say`${n} (${named(r.type)})`;
+  const where = call === "" ? "" : say`${call}${r.at.includes(".") ? say` at ${r.at}` : ""}: `;
+  const lines = [say`${where}${oneLine(r.message)}${r.errno ? say` (${named(r.errno)})` : ""}`];
   // each value changed since the agent's read
-  for (const c of r.conflicts ?? []) lines.push(`  ${conflictText(c)}`);
+  for (const c of r.conflicts ?? []) lines.push(say`  ${oneLine(conflictText(c))}`);
   // an example call or batch; candidates are already named in the message
   if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
-    lines.push(`Accepted, for example: ${JSON.stringify(r.accepted)}`);
-  if (r.fix) lines.push(r.fix);
-  lines.push("Nothing was written.");
-  return lines.join("\n");
+    lines.push(say`Accepted, for example: ${quotedJson(r.accepted)}`);
+  if (r.fix) lines.push(oneLine(r.fix));
+  lines.push(say`Nothing was written.`);
+  return joined(lines, "\n");
 }
 
 /** A value changed since the agent's read, as a line: `clip "title" props.text, now "User"`. */
-function conflictText(c: NonNullable<Refusal["conflicts"]>[number]): string {
-  const path = c.path.join(".");
-  const what = c.clip === undefined ? path || "the whole project" : `clip "${c.clip}" ${path}`;
-  if (!("now" in c)) return what.trimEnd();
-  const now = c.now === undefined ? "gone" : (JSON.stringify(c.now) ?? String(c.now));
-  return `${what.trimEnd()}, now ${now.length > 80 ? `${now.slice(0, 79)}…` : now}`;
+function conflictText(c: NonNullable<Refusal["conflicts"]>[number]): Sentence {
+  const path = pathText(c.path);
+  const what =
+    c.clip === undefined
+      ? path || say`the whole project`
+      : path
+        ? say`clip ${quoted(c.clip)} ${path}`
+        : say`clip ${quoted(c.clip)}`;
+  if (!("now" in c)) return say`${what}`;
+  const now = c.now === undefined ? say`gone` : quotedJson(c.now, 80);
+  return say`${what}, now ${now}`;
+}
+
+/** A value as JSON in a sentence: quoted when it is text (its quotes stay its own), else as it is,
+    at most `max` characters. */
+function quotedJson(v: unknown, max = Infinity): Quoted {
+  const json = jsonOf(v);
+  return json.length > max ? quoted(`${json.slice(0, max - 1)}…`) : json;
 }
 
 /** A batch applied, as text (stdout); `revision` is optional for a result made by hand. */
@@ -954,46 +994,50 @@ export function formatApplied(
   file: string,
   total: number,
   r: Omit<Extract<ApplyResult, { ok: true }>, "revision"> & { revision?: string | null },
-): string {
-  const changes = `${total} change${total === 1 ? "" : "s"}`;
+): Sentence {
+  const name = fileNamed(file);
+  const changes = say`${total} ${total === 1 ? "change" : "changes"}`;
+  const revision = r.revision ? say`Revision: ${named(r.revision)}` : "";
   if (!r.written && !r.dryRun) {
-    const nothing = `Nothing to change: ${file} already is as the batch asks.`;
-    return r.revision ? `${nothing}\nRevision: ${r.revision}` : nothing;
+    const nothing = say`Nothing to change: ${name} already is as the batch asks.`;
+    return revision ? say`${nothing}\n${revision}` : nothing;
   }
   const lines = [
     r.dryRun
       ? !r.wouldWrite
-        ? `Dry run: nothing to change: ${file} already is as the batch asks.`
-        : `Dry run: ${changes} would apply to ${file}; nothing was written.`
-      : `Applied ${changes} to ${file}.`,
+        ? say`Dry run: nothing to change: ${name} already is as the batch asks.`
+        : say`Dry run: ${changes} would apply to ${name}; nothing was written.`
+      : say`Applied ${changes} to ${name}.`,
   ];
   if (r.snapshot)
     lines.push(
       "path" in r.snapshot
-        ? `The project as it was is in ${r.snapshot.path}.`
-        : `Snapshot not taken: ${r.snapshot.notTaken}`,
+        ? say`The project as it was is in ${fileNamed(r.snapshot.path)}.`
+        : say`Snapshot not taken: ${quoted(r.snapshot.notTaken)}`,
     );
   // after a dry run the frames are as they were
   const check = r.dryRun ? null : checkText(r.result.verify);
   if (check) lines.push(check);
-  for (const w of r.result.warnings) lines.push(`Warning: ${w}`);
-  if (r.revision) lines.push(`Revision: ${r.revision}`);
-  return lines.join("\n");
+  for (const w of r.result.warnings) lines.push(say`Warning: ${w}`);
+  if (revision) lines.push(revision);
+  return joined(lines, "\n");
 }
 
 /** How to check a change, as a line of the text output (none when nothing needs checking). */
-function checkText(v: Verify): string | null {
+function checkText(v: Verify): Sentence | null {
   const list = (ranges: readonly FrameRange[]) => {
-    const each = ranges.map((x) => (x.from === x.to ? `${x.from}` : `${x.from}-${x.to}`));
-    return each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
+    const each = ranges.map((x) => (x.from === x.to ? say`${x.from}` : say`${x.from}-${x.to}`));
+    return each.length > 1
+      ? say`${joined(each.slice(0, -1), ", ")} and ${each.at(-1) ?? ""}`
+      : (each[0] ?? "");
   };
   switch (v.kind) {
     case "frames":
-      return `To check it, render frames ${list(v.ranges)} (kinetic render-frame).`;
+      return say`To check it, render frames ${list(v.ranges)} (kinetic render-frame).`;
     case "project":
-      return `To check it, render frames across the project${v.ranges ? `, ${list(v.ranges)} among them` : ""} (kinetic render-frame).`;
+      return say`To check it, render frames across the project${v.ranges ? say`, ${list(v.ranges)} among them` : ""} (kinetic render-frame).`;
     case "read":
-      return "To check it, read the project back (kinetic inspect).";
+      return say`To check it, read the project back (kinetic inspect).`;
     default:
       return null;
   }

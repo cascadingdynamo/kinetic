@@ -14,6 +14,7 @@ import {
 import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type ClaimedPartial,
@@ -60,7 +61,7 @@ function makeOld(file: string) {
 const onlyLeftoverDead = (pid: number) => pid !== 999_999;
 const files = () => readdirSync(dir).sort();
 const runningMsg = () =>
-  `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`;
+  `cannot write ${fileNamed(out)}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${fileNamed(partial)}.`;
 
 /**
  * A rename as on FAT and exFAT drives under Windows: the file id comes from the directory entry,
@@ -103,9 +104,7 @@ describe("claimPartial", () => {
     // two exports to the same file started at the same instant (issue #90)
     writeFileSync(partial, "");
     expect(await partialState(partial, dead)).toBe("running");
-    await expect(claimPartial(out, { alive: dead })).rejects.toThrow(
-      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
-    );
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow(runningMsg());
     expect(readFileSync(partial, "utf8")).toBe("");
   });
 
@@ -138,9 +137,7 @@ describe("claimPartial", () => {
   it("never removes the file of an export still running, rendering or writing its video", async () => {
     for (const running of [mark(999_999), writing(999_999)]) {
       writeFileSync(partial, running);
-      await expect(claimPartial(out, { alive })).rejects.toThrow(
-        `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
-      );
+      await expect(claimPartial(out, { alive })).rejects.toThrow(runningMsg());
       expect(readFileSync(partial)).toEqual(Buffer.from(running));
     }
   });
@@ -157,7 +154,7 @@ describe("claimPartial", () => {
     for (const content of userFiles) {
       writeFileSync(partial, content);
       await expect(claimPartial(out, { alive: dead })).rejects.toThrow(
-        `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
+        `cannot write ${fileNamed(out)}: ${fileNamed(partial)} already exists and isn't from an export. Move or rename it, then export again.`,
       );
       expect(readFileSync(partial)).toEqual(Buffer.from(content));
     }
@@ -194,7 +191,7 @@ describe("claimPartial, a long output name (#257)", () => {
     for (const name of [`${"a".repeat(214)}.mp4`, `${"汉".repeat(80)}.mp4`]) {
       const o = join(dir, name);
       await expect(claimPartial(o, { alive: dead })).rejects.toThrow(
-        `cannot write ${o}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most 217 bytes. Choose a shorter name.`,
+        `cannot write ${fileNamed(o)}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most 217 bytes. Choose a shorter name.`,
       );
       expect(files()).toEqual([]);
     }
@@ -511,7 +508,7 @@ describe("finishing or discarding the claimed file", () => {
     await writeVideo(c.handle, video);
     replaceWithOthers();
     await expect(c.finish(out)).rejects.toThrow(
-      `cannot write ${out}: ${partial} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
+      `cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
     );
     await c.discard();
     expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));

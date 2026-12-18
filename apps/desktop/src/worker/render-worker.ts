@@ -5,39 +5,37 @@
  * own instance for the preview (ui/preview/worker-client.ts), drawing with the same drawFrame.
  */
 import {
-  BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   boundsEnv,
   type ClipError,
-  type ComponentDef,
   type ComponentRegistry,
   clipBounds,
   createLayerPool,
-  defineComponent,
   EASING_NAMES,
   ease,
   type LayerPool,
   p,
   projectLength,
-  propProblem,
   type RenderAssets,
   renderFrame,
   resolveFrame,
   withSandbox,
 } from "@kinetic/engine";
-import { type Problem, type Project, validateProject } from "@kinetic/project";
+import { type Project, validateProject } from "@kinetic/project";
+import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
-import {
-  type ClipBoundsMap,
-  type ClipGeometry,
-  type DiagMessage,
-  type DrawCost,
-  disabledMessage,
-  type FromWorker,
-  type LoadAsset,
-  type ToWorker,
+import type {
+  ClipBoundsMap,
+  ClipGeometry,
+  DiagMessage,
+  DrawCost,
+  FromWorker,
+  LoadAsset,
+  ToWorker,
+  WorkerClipError,
+  WorkerProblem,
 } from "./protocol.js";
 import { renderLocator } from "./render-location.js";
 
@@ -79,29 +77,6 @@ scope.addEventListener("unhandledrejection", (e) => {
   });
 });
 
-/** What the bundle's defineComponent returns for a definition it rejects (see loadComponents). */
-interface InvalidComponent {
-  invalidComponent: { name: string; message: string };
-}
-
-function isInvalidComponent(v: unknown): v is InvalidComponent {
-  return typeof (v as Partial<InvalidComponent> | null)?.invalidComponent?.message === "string";
-}
-
-/**
- * defineComponent for component bundles: a rejected definition (bad name, a prop that is not
- * p.*()) must not stop the whole bundle from loading, so it becomes a marker that loadComponents
- * reports as a problem, and only that component is left out.
- */
-function defineComponentInBundle(def: Parameters<typeof defineComponent>[0]): unknown {
-  try {
-    return defineComponent(def);
-  } catch (e) {
-    const name = typeof def?.name === "string" ? def.name : "?";
-    return { invalidComponent: { name, message: messageOf(e) } } satisfies InvalidComponent;
-  }
-}
-
 /** The `kinetic` module that component bundles import. */
 Object.defineProperty(globalThis, "__KINETIC__", {
   value: Object.freeze({
@@ -129,35 +104,7 @@ let loaded: Loaded | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-/** Why `v` is not a usable component (re-checked: the export may not come from defineComponent). */
-function componentProblem(v: unknown): string | undefined {
-  const o = v as { name?: unknown; draw?: unknown; props?: unknown; bounds?: unknown } | null;
-  if (
-    typeof o?.name !== "string" ||
-    typeof o.draw !== "function" ||
-    typeof o.props !== "object" ||
-    o.props === null
-  ) {
-    return "A component file's default export is not a defineComponent(...) result";
-  }
-  if (o.bounds !== undefined && typeof o.bounds !== "function") {
-    return `Component "${o.name}": bounds must be a function`;
-  }
-  for (const [key, pd] of Object.entries(o.props)) {
-    const why = propProblem(key, pd);
-    if (why) return `Component "${o.name}": ${why}`;
-  }
-  return undefined;
-}
-
-async function loadComponents(code: string, problems: Problem[]) {
-  // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
-  const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
-  const sources = new Map<string, string>();
+async function loadComponents(code: string, problems: WorkerProblem[]) {
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
@@ -168,69 +115,31 @@ async function loadComponents(code: string, problems: Problem[]) {
       () => import(/* @vite-ignore */ url) as Promise<{ default?: unknown; files?: unknown }>,
     );
   } catch (e) {
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: `Component code failed to load: ${messageOf(e)}`,
-      path: [],
-    });
-    return { components: registry, locateError, sources };
+    problems.push(loadFailed(e));
+    mod = {};
   } finally {
     URL.revokeObjectURL(url);
     post({ type: "loading" });
   }
-  const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
-  const files = Array.isArray(mod.files) ? (mod.files as unknown[]) : [];
-  for (const [i, exported] of defs.entries()) {
-    const file = typeof files[i] === "string" ? { file: files[i] as string } : {};
-    const why = isInvalidComponent(exported)
-      ? exported.invalidComponent.message
-      : componentProblem(exported);
-    if (why !== undefined) {
-      problems.push({
-        severity: "error",
-        code: "component-build",
-        message: `${why}; the component was left out, its clips draw placeholders`,
-        path: [],
-        ...file,
-      });
-      continue;
-    }
-    const def = exported as ComponentDef<unknown>;
-    const previous = sources.get(def.name);
-    if (previous || BUILTIN_COMPONENTS.has(def.name)) {
-      problems.push({
-        severity: "warning",
-        code: "component-build",
-        message: previous
-          ? `Component "${def.name}" replaces the export from ${previous}. Rename one component to use both.`
-          : `Project component "${def.name}" replaces the built-in component of the same name`,
-        ...file,
-        path: [],
-      });
-    }
-    registry.set(def.name, def);
-    if (file.file) sources.set(def.name, file.file);
-    else sources.delete(def.name);
-  }
-  return { components: registry, locateError, sources };
+  return { ...componentsOf(mod, problems), locateError };
 }
 
 async function loadAssets(
   assets: LoadAsset[],
   json: unknown,
-  problems: Problem[],
+  problems: WorkerProblem[],
 ): Promise<RenderAssets> {
   const images = new Map<string, ImageBitmap>();
   const fonts = new Map<string, string>();
   const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
   const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
-  const fail = (a: LoadAsset, what: string, e: unknown) =>
+  const fail = (a: LoadAsset, what: "a font" | "an image", e: unknown) =>
     problems.push({
-      severity: "error",
-      code: "missing-asset-file",
-      message: `Asset "${a.id}" could not be loaded as ${what}: ${messageOf(e)}`,
-      path: ["assets", indexOf(a.id), "path"],
+      form: "asset-failed",
+      id: a.id,
+      as: what,
+      thrown: messageOf(e),
+      index: indexOf(a.id),
     });
   for (const a of assets) {
     if (a.kind === "font") {
@@ -258,7 +167,7 @@ async function loadAssets(
 
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   current = false;
-  const problems: Problem[] = [];
+  const problems: WorkerProblem[] = [];
   const { components, locateError, sources } = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
   try {
@@ -266,14 +175,8 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   } catch (e) {
     // A component that slipped past the checks above must not crash the job.
     v = { project: null, problems: [] };
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: `The project could not be validated against its components: ${messageOf(e)}`,
-      path: [],
-    });
+    problems.push({ form: "validation-failed", thrown: messageOf(e) });
   }
-  problems.push(...v.problems);
   if (v.project) {
     const { width, height } = v.project.settings;
     const canvas = new OffscreenCanvas(width, height);
@@ -295,12 +198,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   try {
     info = describeComponents(components, sources);
   } catch (e) {
-    problems.push({
-      severity: "error",
-      code: "component-build",
-      message: `A component's props could not be described: ${messageOf(e)}`,
-      path: [],
-    });
+    problems.push({ form: "describe-failed", thrown: messageOf(e) });
   }
   post({ type: "loaded", problems, components: info });
 }
@@ -314,9 +212,6 @@ function newLayer(width: number, height: number) {
 
 interface Skip {
   ids: ReadonlySet<string>;
-  frameTimeoutMs: number;
-  /** When a skipped clip runs again (`disabledMessage`); none: the Preview's own rule. */
-  until?: string;
 }
 
 /**
@@ -332,13 +227,20 @@ function drawFrame(
   s: Skip,
   measurements?: ClipGeometry[] | ClipBoundsMap,
   cost?: DrawCost,
-): ClipError[] {
+): WorkerClipError[] {
   const started = performance.now();
   const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
   const opts = { locateError: l.locateError, skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
-  const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
+  const errors: WorkerClipError[] = [];
+  const facts = (e: ClipError): WorkerClipError => {
+    const { message: _words, said, ...rest } = e;
+    return { ...rest, said: said ?? { form: "non-printable" } };
+  };
+  errors.push(
+    ...renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors.map(facts),
+  );
   if (cost) cost.ms = performance.now() - started;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
   const env = measurements ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
@@ -349,7 +251,7 @@ function drawFrame(
         component: item.component,
         frame,
         kind: "timed-out",
-        message: disabledMessage(s.frameTimeoutMs, s.until),
+        said: { form: "disabled" },
       });
     } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
@@ -361,7 +263,7 @@ function drawFrame(
       cost.ms += ms;
       cost.clips.push([item.clipId, ms]);
     }
-    errors.push(...r.errors);
+    errors.push(...r.errors.map(facts));
     const def = l.components.get(item.component);
     if (measurements && env && def && !skip.has(item.clipId) && r.errors.length === 0) {
       const b = clipBounds(def, item.props, env);
@@ -434,13 +336,13 @@ async function exportMp4(skip: Skip): Promise<void> {
   const length = projectLength(l.project);
   const encoder = new WebCodecsMp4Encoder();
   const seen = new Set<string>();
-  const clipErrors: ClipError[] = [];
+  const clipErrors: WorkerClipError[] = [];
   try {
     await encoder.start({ width, height, fps });
     for (let f = 0; f < length; f++) {
       for (const e of drawFrame(l, f, skip)) {
         // one entry per clip and problem, at the first frame it happened
-        const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
+        const key = `${e.clipId}\u0000${e.kind}\u0000${JSON.stringify(e.said)}`;
         if (!seen.has(key)) {
           seen.add(key);
           clipErrors.push(e);
@@ -457,27 +359,16 @@ async function exportMp4(skip: Skip): Promise<void> {
   }
 }
 
-/** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
-const until = "its code or project.json changes";
-
 let queue: Promise<void> = Promise.resolve();
 scope.addEventListener("message", (e) => {
   const m = (e as MessageEvent<ToWorker>).data;
   queue = queue.then(async () => {
     try {
       if (m.type === "load") await load(m);
-      else if (m.type === "render")
-        await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
-      else if (m.type === "bitmap")
-        bitmap(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
-      else if (m.type === "export")
-        await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs, until });
-      else if (m.type === "check")
-        await check(m.first, m.last, {
-          ids: new Set(m.skip),
-          frameTimeoutMs: m.frameTimeoutMs,
-          until,
-        });
+      else if (m.type === "render") await render(m.frame, { ids: new Set(m.skip) });
+      else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) });
+      else if (m.type === "export") await exportMp4({ ids: new Set(m.skip) });
+      else if (m.type === "check") await check(m.first, m.last, { ids: new Set(m.skip) });
     } catch (err) {
       post({
         type: "fatal",

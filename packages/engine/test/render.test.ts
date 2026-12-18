@@ -75,7 +75,8 @@ describe("renderFrame", () => {
         component: "Boom",
         frame: 3,
         kind: "draw-threw",
-        message: "kaboom",
+        message: '"kaboom"',
+        said: { form: "threw", text: "kaboom" },
         location,
       },
     ]);
@@ -88,7 +89,7 @@ describe("renderFrame", () => {
         throw new Error("unreadable stack");
       },
     });
-    expect(errors[0]?.message).toBe("kaboom");
+    expect(errors[0]?.message).toBe('"kaboom"');
     expect(errors[0]).not.toHaveProperty("location");
   });
 
@@ -135,7 +136,14 @@ describe("renderFrame", () => {
       assets,
     );
     expect(errors).toEqual([
-      { clipId: "a", component: "Boom", frame: 3, message: "kaboom", kind: "draw-threw" },
+      {
+        clipId: "a",
+        component: "Boom",
+        frame: 3,
+        message: '"kaboom"',
+        said: { form: "threw", text: "kaboom" },
+        kind: "draw-threw",
+      },
     ]);
     const rects = ops(calls, "fillRect");
     expect(rects[1]?.args).toEqual([0, 0, W, H]);
@@ -167,7 +175,7 @@ describe("renderFrame", () => {
     });
     const { ctx, calls } = fakeCtx();
     const { errors } = renderFrame(list(item("a", "Img")), ctx, registry(Img), assets);
-    expect(errors[0]).toMatchObject({ kind: "missing-asset", message: "Missing asset: missing" });
+    expect(errors[0]).toMatchObject({ kind: "missing-asset", message: 'Missing asset: "missing"' });
     expect(ops(calls, "fillRect")[1]?.fillStyle).toBe("#ff2d55");
   });
 

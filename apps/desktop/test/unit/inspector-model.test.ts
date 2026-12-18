@@ -4,7 +4,7 @@
  * the playhead, how a unit word is shown, the Live Checks findings at a field, the edit calls for
  * every selected clip, and the fold memory (per section kind, Alt for all).
  */
-import { TRANSFORM_KEYS } from "@kinetic/engine";
+import { say, TRANSFORM_KEYS } from "@kinetic/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiPropDef } from "../../src/ui/extension-api/index.js";
 import {
@@ -145,7 +145,7 @@ describe("fieldFindings", () => {
   const problem = (clipId: string, path: (string | number)[]) => ({
     severity: "warning" as const,
     code: "invalid-prop" as never,
-    message: "m",
+    message: say`m`,
     path,
     clipId,
   });

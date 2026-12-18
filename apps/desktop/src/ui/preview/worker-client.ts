@@ -15,10 +15,12 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { clipErrorsOf, problemsOf } from "../../shared/worker-words.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import {
   type ClipGeometry,
   type DiagMessage,
+  disabledMessage,
   type FromWorker,
   type LoadPayload,
   type ToWorker,
@@ -98,7 +100,10 @@ export interface Loaded {
 }
 
 /** What the worker will answer next, in order (it handles its messages one after another). */
-type Expect = { kind: "load"; waiters: Waiter<Loaded>[] } | { kind: "frame"; req: FrameRequest };
+/** `project`: the project.json that load sent, checked here against the components it describes. */
+type Expect =
+  | { kind: "load"; waiters: Waiter<Loaded>[]; project: unknown }
+  | { kind: "frame"; req: FrameRequest };
 
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
@@ -150,7 +155,7 @@ export class PreviewWorker {
         return;
       }
       this.post({ type: "load", ...p });
-      this.expecting.push({ kind: "load", waiters: [waiter] });
+      this.expecting.push({ kind: "load", waiters: [waiter], project: p.project });
       this.guard();
     });
   }
@@ -206,7 +211,7 @@ export class PreviewWorker {
     if (!this.worker && this.payload) {
       // The last worker was stopped (a stall or a crash): load the project into a new one first.
       this.post({ type: "load", ...this.payload });
-      this.expecting.push({ kind: "load", waiters: [] });
+      this.expecting.push({ kind: "load", waiters: [], project: this.payload.project });
     }
     const req: FrameRequest = {
       frame,
@@ -287,8 +292,11 @@ export class PreviewWorker {
         return;
       case "loaded": {
         const e = this.expecting.shift();
-        if (e?.kind === "load")
-          for (const w of e.waiters) w.resolve({ problems: m.problems, components: m.components });
+        if (e?.kind === "load") {
+          // made here, not in the worker, whose component code could change the words
+          const problems = problemsOf(m.problems, e.project, m.components);
+          for (const w of e.waiters) w.resolve({ problems, components: m.components });
+        }
         this.guard();
         return;
       }
@@ -306,7 +314,9 @@ export class PreviewWorker {
           clips: m.clips,
           clipErrors: [
             ...req.watchdogErrors,
-            ...m.clipErrors.filter((c) => !req.stopped.has(c.clipId)),
+            ...clipErrorsOf(m.clipErrors, disabledMessage(this.frameTimeoutMs)).filter(
+              (c) => !req.stopped.has(c.clipId),
+            ),
           ],
         });
         this.next();
@@ -374,7 +384,7 @@ export class PreviewWorker {
     this.expecting = [];
     if (!this.payload) return;
     this.post({ type: "load", ...this.payload });
-    this.expecting.push({ kind: "load", waiters });
+    this.expecting.push({ kind: "load", waiters, project: this.payload.project });
     const req = this.inFlight;
     if (req) {
       req.code = this.payload.componentCode;

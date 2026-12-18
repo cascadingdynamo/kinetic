@@ -3,6 +3,7 @@
  * empty state when nothing is selected, a pin that keeps the file across selection changes and is
  * gone after a restart or another project, and a pinned file that is deleted shows "not found".
  */
+import { say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import type { CodeFile } from "../../src/shared/code-files.js";
@@ -34,7 +35,7 @@ function disk(files: Record<string, string>) {
     Title: "components/Title.ts",
     Logo: "components/Logo.ts",
   };
-  const missing: Refusal = { code: "code.missing", message: "gone" };
+  const missing: Refusal = { code: "code.missing", message: say`gone` };
   const deps = {
     files,
     locate: async (c: FollowedClip) =>
@@ -272,7 +273,7 @@ describe("the Code viewer, while an answer is on its way", () => {
         ...d,
         read: async () => {
           if (code === null) throw new Error("ipc");
-          return { refusal: { code, message: "x" } };
+          return { refusal: { code, message: say`x` } };
         },
       });
       v.follow({ clipId: "c1", component: "Title" });

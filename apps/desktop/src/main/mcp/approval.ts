@@ -4,7 +4,9 @@
  * sent Allow Once, so nothing here or elsewhere says that a person did. The form itself is the
  * server's (server.ts): a card in Kinetic can show the same `Question` (#23).
  */
+
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 
 export const ALLOW_ONCE = "Allow Once";
@@ -98,19 +100,19 @@ export class Approvals {
 }
 
 /** Why `answer` isn't an Allow Once; null when it is one. Anything else is a no. */
-export function refusedAnswer(answer: unknown): (Refusal & { fix: string }) | null {
+export function refusedAnswer(answer: unknown): (Refusal & { fix: Sentence }) | null {
   const { action, content } = (answer ?? {}) as { action?: unknown; content?: unknown };
   if (action === undefined)
     return {
       code: "approval.unanswered",
-      message: "Kinetic's question went unanswered. Nothing was changed.",
-      fix: "Tell the user that Kinetic asks before this. Call again when they can answer.",
+      message: say`Kinetic's question went unanswered. Nothing was changed.`,
+      fix: say`Tell the user that Kinetic asks before this. Call again when they can answer.`,
     };
   const { choice, ...more } = (content ?? {}) as { choice?: unknown };
   if (action === "accept" && choice === ALLOW_ONCE && Object.keys(more).length === 0) return null;
   return {
     code: "approval.declined",
-    message: `The answer to Kinetic's question wasn't ${ALLOW_ONCE}. Nothing was changed.`,
-    fix: "Leave it. Ask the user what they want instead, and don't work around it.",
+    message: say`The answer to Kinetic's question wasn't ${ALLOW_ONCE}. Nothing was changed.`,
+    fix: say`Leave it. Ask the user what they want instead, and don't work around it.`,
   };
 }

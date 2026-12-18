@@ -3,16 +3,18 @@
  * else is ever written over, whatever the agent asks. The exporting power checks it before it
  * renders and once more right before the video is put there (powers.ts).
  */
+
 import type { BigIntStats } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import { isRefusal, type Refusal } from "@kinetic/project";
+import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
+import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
 import { whyNotWrite } from "../output-guard.js";
-import { cut } from "./items.js";
 import { confine } from "./projects.js";
+import { quote } from "./quote.js";
 
-type Refused = Refusal & { fix: string };
+type Refused = Refusal & { fix: Sentence };
 
 /** The videos this server made: each file as it left it. */
 export type Made = Map<string, BigIntStats>;
@@ -72,27 +74,27 @@ export function badName(given: string, platform: NodeJS.Platform): Refused | nul
   if (given.includes("\0"))
     return {
       code: "export.badName",
-      message: `"${given.replaceAll("\0", "\\0").slice(0, 200)}" holds a NUL character, which no file name can.`,
+      message: say`${quote(given.replaceAll("\0", "\\0"), 200)} holds a NUL character, which no file name can.`,
       field,
       accepted: ["draft.mp4"],
-      fix: `Give \`${field}\` without that character.`,
+      fix: say`Give \`${field}\` without that character.`,
     };
   if (platform === "win32" && oddOnWindows(given))
     return {
       code: "export.badName",
-      message: `"${given.slice(0, 200)}" has a name that Windows takes for something else.`,
+      message: say`${quote(given, 200)} has a name that Windows takes for something else.`,
       field,
       accepted: ["draft.mp4"],
-      fix: `Give \`${field}\` without a colon, a device's name such as NUL or COM1, or a part that ends in a dot or a space.`,
+      fix: say`Give \`${field}\` without a colon, a device's name such as NUL or COM1, or a part that ends in a dot or a space.`,
     };
   if (!/[^\\/]\.mp4$/i.test(given)) {
     const stem = basename(given, extname(given)).replace(/^\.*$/, "video");
     return {
       code: "export.notMp4",
-      message: `"${given.slice(0, 200)}" doesn't end in ".mp4": an export is always an MP4 video.`,
+      message: say`${quote(given, 200)} doesn't end in ".mp4": an export is always an MP4 video.`,
       field,
       accepted: [join(dirname(given), `${stem}.mp4`)],
-      fix: `Give \`${field}\` as a name that ends in .mp4.`,
+      fix: say`Give \`${field}\` as a name that ends in .mp4.`,
     };
   }
   return null;
@@ -120,10 +122,10 @@ export async function exportFile(
   if (!(await stat(dirname(file)).catch(() => null))?.isDirectory())
     return {
       code: "export.noFolder",
-      message: `There is no folder for "${given.slice(0, 200)}".`,
+      message: say`There is no folder for ${quote(given, 200)}.`,
       field,
       accepted: [basename(given)],
-      fix: `Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
+      fix: say`Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
   // a link to nothing is refused below, as a file that isn't this server's
   if (
@@ -132,11 +134,11 @@ export async function exportFile(
   )
     return {
       code: "export.inUse",
-      message: `The project or Kinetic needs "${given.slice(0, 200)}" itself: a video is never saved there.`,
+      message: say`The project or Kinetic needs ${quote(given, 200)} itself: a video is never saved there.`,
       field,
       // not beside it: that may be a folder of Kinetic's own
       accepted: [await freeName(basename(given), join(project, basename(given)))],
-      fix: `Give \`${field}\` another name.`,
+      fix: say`Give \`${field}\` another name.`,
     };
   // only now: the check above takes a while, and a change made during it is the user's
   const there = await statsOf(file);
@@ -148,39 +150,41 @@ export async function exportFile(
   if (!own && o.overwrite)
     return {
       code: "export.notYours",
-      message: `"${given.slice(0, 200)}" is no video this server made, or was changed since: it is never replaced.`,
+      message: say`${quote(given, 200)} is no video this server made, or was changed since: it is never replaced.`,
       field,
       accepted,
-      fix: `Give \`${field}\` another name, such as the one listed. Only the user replaces this file.`,
+      fix: say`Give \`${field}\` another name, such as the one listed. Only the user replaces this file.`,
     };
   return {
     code: "export.exists",
-    message: `"${given.slice(0, 200)}" is there already.`,
+    message: say`${quote(given, 200)} is there already.`,
     field,
     accepted,
-    fix: `Give \`${field}\` another name, such as the one listed${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
+    fix: say`Give \`${field}\` another name, such as the one listed${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
   };
 }
 
 /** For a yes to a path outside the project that turned out to be `file`, or to replace a video. */
 export const notAsAsked = (given: string, file: string): Refused => ({
   code: "approval.notAsAsked",
-  message: `"${given.slice(0, 200)}" isn't what Kinetic's question said: it leads to another place, or a video is there now. Nothing was exported.`,
+  message: say`${quote(given, 200)} isn't what Kinetic's question said: it leads to another place, or a video is there now. Nothing was exported.`,
   field,
   accepted: [file],
-  fix: `Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
+  fix: say`Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
 });
 
 export const NOTHING_TO_EXPORT: Refused = {
   code: "export.nothing",
-  message: "There is nothing to export: the project is 0 frames long, so add a clip first.",
-  fix: "Add a clip, or set a length, with edit. Then export again.",
+  message: say`There is nothing to export: the project is 0 frames long, so add a clip first.`,
+  fix: say`Add a clip, or set a length, with edit. Then export again.`,
 };
-/** For a project that can't be drawn at all, because of `why`. */
-export const blocked = (why: string): Refused => ({
+/** For a project that can't be drawn at all, because of `why`: the project's words, so given as
+    data under the sentence. */
+export const blocked = (why: Sentence): Refused & { wrong: Sentence[] } => ({
   code: "export.blocked",
-  message: `${cut(why, 300)} Fix that first.`,
-  fix: "Call check: it says what is wrong. Correct that, or tell the user. Then export again.",
+  message: say`The project cannot be rendered. Fix what is wrong first.`,
+  wrong: [shortened(why, 300)],
+  fix: say`Call check: it says what is wrong. Correct that, or tell the user. Then export again.`,
 });
 
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
@@ -188,14 +192,19 @@ export function failureOf(error: unknown): Refused | null {
   if (!(error instanceof Error)) return null;
   const { name, message } = error;
   if (name === "NothingToExportError") return NOTHING_TO_EXPORT;
-  if (name === "RenderBlockedError") return blocked(message);
+  if (name === "RenderBlockedError") {
+    const { problems } = error as Error & { problems?: readonly Problem[] };
+    return blocked(
+      problems?.find((p) => p.severity === "error")?.message ?? say`${quoted(message)}`,
+    );
+  }
   if (message.startsWith("cannot write") || "syscall" in error) {
     // not the message itself: it is for a person at a command line, with paths and what to delete
     const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];
     return {
       code: "export.cannotWrite",
-      message: `The video couldn't be saved as \`out_file\`${why ? ` (${why})` : ""}. Its folder must be writable and the disk have room, its name not too long, and no other export or file in the way.`,
-      fix: "Wait for another export to the same file, or give `out_file` another, shorter name. If that is refused too, tell the user.",
+      message: say`The video couldn't be saved as \`out_file\`${why ? say` (${named(why)})` : ""}. Its folder must be writable and the disk have room, its name not too long, and no other export or file in the way.`,
+      fix: say`Wait for another export to the same file, or give \`out_file\` another, shorter name. If that is refused too, tell the user.`,
     };
   }
   return null;

@@ -1,4 +1,4 @@
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, quoted } from "@kinetic/engine";
 import { createOperationContext, type OperationContext } from "./context.js";
 import { exampleProject } from "./example-project.js";
 import { applyOperation } from "./index.js";
@@ -29,7 +29,7 @@ export interface AboutRun {
  */
 export function runAbout(op: Operation<unknown>): AboutRun {
   const a = op.about;
-  if (!a) throw new Error(`Operation "${op.type}" has no about`);
+  if (!a) throw new Error(`Operation ${quoted(op.type)} has no about`);
   // ids made up in order (c_new1, …), so a reason that names a new clip reads the same each run
   const ctx = (): OperationContext => {
     let n = 0;

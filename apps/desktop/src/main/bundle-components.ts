@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { componentHints, type Problem } from "@kinetic/project";
 import type { Loader, Message, Plugin, PluginBuild } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
@@ -28,6 +29,17 @@ const VIRTUAL_SOURCE =
 /** Before each component's import: says which file loads next, so one whose own code never ends can
     be named (`host/host.ts`). */
 const LOADING = "kinetic:loading/";
+
+/** The sentences of Kinetic's own build errors, by the detail each rides along with (esbuild hands
+    a plugin's detail back as it was given). */
+const ownSentences = new WeakMap<object, Sentence>();
+const ownError = (why: Sentence) => {
+  const detail = {};
+  ownSentences.set(detail, why);
+  return { text: why, detail };
+};
+/** A build error of Kinetic's own. */
+const refused = (why: Sentence) => ({ errors: [ownError(why)] });
 
 /** What esbuild may add to an import's name. */
 const ENDING = /^(\.[\w-]+)*\.([cm]?[jt]s|[jt]sx|css|json)$/;
@@ -70,13 +82,13 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
   };
 
   /** Refuses a link outside among the settings esbuild reads from `folder` up to the project. */
-  const settings = once(async (folder): Promise<string | null> => {
+  const settings = once(async (folder): Promise<Sentence | null> => {
     const root = isInside(dependencyRoot, folder) ? dependencyRoot : projectDir;
     for (let at = folder; at === root || isInside(root, at); at = dirname(at)) {
       const name = await linkOut(root, at, (n) => SETTINGS.test(n));
       if (name !== null) {
         const file = relative(root, join(at, name)).split(sep).join("/");
-        return `${file} is a link that leads outside the project folder`;
+        return say`${quoted(file)} is a link that leads outside the project folder`;
       }
       if (at === root) break;
     }
@@ -84,7 +96,11 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
   });
 
   /** `refusal` when `target`, or a file esbuild could take for it, leads outside. */
-  const check = async (root: string, target: string, refusal: string): Promise<string | null> => {
+  const check = async (
+    root: string,
+    target: string,
+    refusal: Sentence,
+  ): Promise<Sentence | null> => {
     if (target !== root && (await leaves(root, target))) return refusal;
     const name = folded(basename(target));
     const stems = [name, name.replace(/\.[cm]?jsx?$/, "")];
@@ -115,7 +131,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     settings,
     file: check,
     /** A package, in every folder from the importing file's up in which esbuild may look. */
-    package: async (spec: string, from: string, refusal: string) => {
+    package: async (spec: string, from: string, refusal: Sentence) => {
       const name = spec
         .split("/")
         .slice(0, spec.startsWith("@") ? 2 : 1)
@@ -135,7 +151,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
       const seen = new Set<string>();
       for (const at of folders) {
         if (at !== root && (await leaves(root, at)))
-          return `'${pattern}' is outside the project folder, or a link in there leads outside`;
+          return say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
         const folder = await real(at);
         if (folder === null || seen.has(folder)) continue;
         seen.add(folder);
@@ -225,22 +241,21 @@ function componentsPlugin(
         const spec = args.path;
         if (spec === KINETIC) return { path: KINETIC, namespace: VIRTUAL_NS };
         if (spec.startsWith(LOADING)) return { path: spec, namespace: VIRTUAL_NS };
-        if (isBlocked(spec))
-          return { errors: [{ text: `'${spec}' is not available to components` }] };
+        if (isBlocked(spec)) return refused(say`${quoted(spec)} is not available to components`);
         const bare =
           !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
         const refusal = bare
-          ? `Could not resolve "${spec}" from the project folder`
-          : `'${spec}' is outside the project folder`;
+          ? say`Could not resolve ${quoted(spec)} from the project folder`
+          : say`${quoted(spec)} is outside the project folder`;
         const byPackage = isInside(dependencies, args.importer);
         const root = byPackage ? dependencyRoot : projectDir;
-        let why: string | null = null;
+        let why: Sentence | null = null;
         // a whole name may hold a "?" or a "#", but esbuild also leaves out what follows one
         for (const path of new Set([spec, spec.replace(/[?#].*$/s, "")]))
           why ??= bare
             ? await outside.package(path, args.resolveDir, refusal)
             : await outside.file(root, resolve(args.resolveDir, path), refusal);
-        if (why) return { errors: [{ text: why }] };
+        if (why) return refused(why);
         const r = await b.resolve(spec, {
           kind: args.kind,
           importer: args.importer,
@@ -253,15 +268,13 @@ function componentsPlugin(
         const own = bare
           ? isInside(dependencies, real)
           : isInside(projectDir, real) || (byPackage && isInside(dependencies, real));
-        return own ? { path: r.path } : { errors: [{ text: refusal }] };
+        return own ? { path: r.path } : refused(refusal);
       });
       b.onLoad({ filter: /.*/, namespace: "file" }, async (args) => {
         // no code: esbuild follows nothing in it
         const { type } = args.with;
         if (type !== undefined && type !== "text" && type !== "bytes" && type !== "json")
-          return {
-            errors: [{ text: `Importing with a type attribute of "${type}" is not supported` }],
-          };
+          return refused(say`Importing with a type attribute of ${quoted(type)} is not supported`);
         const ending = /\.[^.]*$/.exec(basename(args.path))?.[0] ?? "";
         const file = relative(projectDir, args.path).split(sep).join("/");
         // Data imports normally go straight to esbuild. During an open the copier
@@ -276,11 +289,11 @@ function componentsPlugin(
         }
         const loader = Object.hasOwn(CODE, ending) ? CODE[ending] : undefined;
         if (loader === undefined) {
-          const text =
+          return refused(
             ending === ".css"
-              ? `${file} is a style sheet, which a component can only import as text: with { type: "text" }`
-              : `No loader is configured for "${ending}" files: ${file}`;
-          return { errors: [{ text }] };
+              ? say`${quoted(file)} is a style sheet, which a component can only import as text: with { type: "text" }`
+              : say`No loader is configured for ${quoted(ending)} files: ${quoted(file)}`,
+          );
         }
         const bytes = await readFile(args.path).catch(() => null);
         if (bytes === null) return undefined; // esbuild says why
@@ -291,7 +304,7 @@ function componentsPlugin(
           const pattern = /"((?:\\.|[^"\\])*)"/.exec(m.text)?.[1]?.replaceAll("\\\\", "\\") ?? "..";
           const root = isInside(dependencies, args.path) ? dependencyRoot : projectDir;
           const why = await outside.pattern(root, dirname(args.path), pattern);
-          if (why) errors.push({ text: why, location: { ...m.location, file } });
+          if (why) errors.push({ ...ownError(why), location: { ...m.location, file } });
         }
         const contents = text.includes("sourceMappingURL")
           ? Buffer.concat([bytes, Buffer.from(withoutMap(text))])
@@ -308,12 +321,18 @@ function componentsPlugin(
   };
 }
 
+/** A build message in Kinetic's words: the plugin's own sentence, else esbuild's text, which holds
+    the project's names and code, quoted. */
+const sentenceOf = (m: Message): Sentence =>
+  (m.pluginName === "kinetic-components" && ownSentences.get(Object(m.detail))) ||
+  say`${quoted(m.text)}`;
+
 function toProblem(m: Message, fallbackFile: string | undefined): Problem {
   const loc = m.location;
   const problem: Problem = {
     severity: "error",
     code: "component-build",
-    message: m.text,
+    message: sentenceOf(m),
     path: [],
   };
   const file = loc && loc.file !== "<stdin>" ? loc.file : fallbackFile;
@@ -350,13 +369,15 @@ export async function bundleComponents(
   const dir = await realpath(projectDir);
   const also = resolve(projectDir);
   const components = join(dir, "components");
-  const refused = (message: string): { code: null; problems: Problem[] } => ({
+  const refusedBundle = (message: Sentence): { code: null; problems: Problem[] } => ({
     code: null,
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
   const out = await wayOut(dir, components, { also });
   if (out !== null && out !== components)
-    return refused("The components folder is a link that leads outside the project folder");
+    return refusedBundle(
+      say`The components folder is a link that leads outside the project folder`,
+    );
   let files: string[];
   try {
     const entries = await readdir(components, { withFileTypes: true });
@@ -372,7 +393,7 @@ export async function bundleComponents(
   const dependencies = dependencyRoot ? await realpath(dependencyRoot) : dir;
   const outside = outsideCheck(dir, dependencies, also);
   const why = files.length > 0 ? await outside.settings(await realpath(components)) : null;
-  if (why) return refused(why);
+  if (why) return refusedBundle(why);
   const imports = files
     .map(
       (f, i) =>
@@ -413,7 +434,7 @@ export async function bundleComponents(
         return {
           severity: "error",
           code: "component-build",
-          message: `${file} has no default export (expected export default defineComponent(...))`,
+          message: say`${quoted(file)} has no default export (expected export default defineComponent(...))`,
           path: [],
           file: file.split(sep).join("/"),
         } satisfies Problem;

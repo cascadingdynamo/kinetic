@@ -1,4 +1,4 @@
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError, say } from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, type Problem, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
@@ -13,20 +13,20 @@ const initial = useStore.getState();
 const schema: Problem = {
   severity: "error",
   code: "schema",
-  message: "bad fps",
+  message: say`bad fps`,
   path: ["settings", "fps"],
 };
 const font: Problem = {
   severity: "warning",
   code: "missing-asset-file",
-  message: "no font",
+  message: say`no font`,
   path: [],
 };
 const clip: ClipError = {
   clipId: "c1",
   component: "Boom",
   frame: 3,
-  message: "boom",
+  message: say`boom`,
   kind: "draw-threw",
 };
 
@@ -112,7 +112,7 @@ describe("built-in check sources", () => {
     const hint: Problem = {
       severity: "suggestion",
       code: "literal-in-draw",
-      message: "Card's draw uses the fixed number 40.",
+      message: say`Card's draw uses the fixed number 40.`,
       path: [],
       file: "components/Card.ts",
       line: 7,
@@ -128,14 +128,14 @@ describe("built-in check sources", () => {
     const prop: Problem = {
       severity: "warning",
       code: "unknown-prop",
-      message: 'Unknown transform key "wobble"',
+      message: say`Unknown transform key "wobble"`,
       path: ["tracks", 0, "clips", 0, "transform", "wobble"],
       clipId: "c1",
     };
     const build: Problem = {
       severity: "error",
       code: "component-build",
-      message: "Unexpected ;",
+      message: say`Unexpected ;`,
       path: [],
       file: "components/Card.ts",
       line: 1,

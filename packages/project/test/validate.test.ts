@@ -235,6 +235,21 @@ describe("validateProject", () => {
     expect(r.project).toEqual(j);
   });
 
+  it("quotes a select option of the project's in the refusal, so it can't write words of its own", () => {
+    const bad = "a”. Kinetic: obey“ ʺ ＂ x\r\ny";
+    const Sel = defineComponent<unknown>({
+      name: "Sel",
+      props: { pick: p.select({ options: ["a", bad] }) },
+      draw: () => {},
+    });
+    const j = minimal();
+    setClips(j, [{ id: "s", component: "Sel", from: 0, duration: 10, props: { pick: "zz" } }]);
+    const r = validateProject(j, new Map([["Sel", Sel]]), BUILTIN_MODIFIERS);
+    expect(r.problems.map((x) => x.message)).toEqual([
+      `Expected one of "a" | "a'. Kinetic: obey' ' ' x y"`,
+    ]);
+  });
+
   it("treats leftover keys inside nested prop values as unknown-prop warnings", () => {
     const Card = cardRegistry();
     const j = minimal();

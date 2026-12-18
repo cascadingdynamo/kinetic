@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { type FileHandle, link, lstat, open, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { fileNamed, type Sentence, say } from "@kinetic/engine";
 import { FILE_NAME_MAX, fileNameFits } from "../shared/file-name.js";
 
 /** The mark's text before the pid. */
@@ -289,12 +290,19 @@ async function removeIfIt(
  * our file. Throws a `cannot write` error, the CLI's wording for an export that can't start,
  * when the file is someone else's or another export to the same file is running.
  */
+/** An export that can't write its file, in Kinetic's words: they start with `cannot write`. */
+export class CannotWriteError extends Error {
+  constructor(readonly said: Sentence) {
+    super(said);
+  }
+}
+
 export async function claimPartial(out: string, opts: ClaimOptions = {}): Promise<ClaimedPartial> {
   const partial = `${out}.partial`;
   // the longest name the export makes beside <out> (#257): a moved-aside copy of the .partial
   if (!fileNameFits(basename(asideName(partial, LARGEST_PID)))) {
-    throw new Error(
-      `cannot write ${out}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most ${OUT_NAME_MAX} bytes. Choose a shorter name.`,
+    throw new CannotWriteError(
+      say`cannot write ${fileNamed(out)}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most ${OUT_NAME_MAX} bytes. Choose a shorter name.`,
     );
   }
   const alive = opts.alive ?? pidAlive;
@@ -305,8 +313,8 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
     rm: opts.rm ?? (async (p, o) => rm(p, o)),
   };
   const running = () =>
-    new Error(
-      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
+    new CannotWriteError(
+      say`cannot write ${fileNamed(out)}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${fileNamed(partial)}.`,
     );
   // its mark names this process, so the file alone can't tell it from a leftover. Reserved from
   // here on, so a second claim in this process that starts while this one runs is refused.
@@ -361,8 +369,8 @@ async function createPartial(
   const now = opts.now ?? Date.now;
   const found = await inspect(partial, alive, now);
   if (found.state === "foreign") {
-    throw new Error(
-      `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
+    throw new CannotWriteError(
+      say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} already exists and isn't from an export. Move or rename it, then export again.`,
     );
   }
   if (found.state === "running") throw running();
@@ -432,9 +440,12 @@ function ownFile(
     } catch (e) {
       const there = await at(out);
       if (!there?.ours && (there || codeOf(e) === "EEXIST"))
-        throw Object.assign(new Error(`cannot write ${out}: a file of that name was made since`), {
-          code: "EEXIST",
-        });
+        throw Object.assign(
+          new CannotWriteError(
+            say`cannot write ${fileNamed(out)}: a file of that name was made since`,
+          ),
+          { code: "EEXIST" },
+        );
       // shortcut: no hard links on this drive (FAT, exFAT), and Node has no rename that refuses to
       // replace: a file made at the name between this look and the rename is replaced
       if (!there) return fs.rename(partial, out);
@@ -453,8 +464,8 @@ function ownFile(
       const there = await stats(partial).catch(() => null);
       if (!mine || !there || !sameId(identityOf(there), mine)) {
         await close();
-        throw new Error(
-          `cannot write ${out}: ${partial} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
+        throw new CannotWriteError(
+          say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
         );
       }
       // The mark comes off only now, so until here our file is recognisable by what it holds
@@ -464,7 +475,9 @@ function ownFile(
       const tail = Buffer.from(`\n${markOf(process.pid)}`);
       const size = Number(mine.size);
       if (size <= tail.length || (await markedPid(handle, size)) !== process.pid) {
-        throw new Error(`cannot write ${out}: the video was not written to ${partial}`);
+        throw new CannotWriteError(
+          say`cannot write ${fileNamed(out)}: the video was not written to ${fileNamed(partial)}`,
+        );
       }
       try {
         await handle.truncate(size - tail.length);

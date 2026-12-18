@@ -3,6 +3,7 @@
  * app reading a newer file, so tests can prove that an old reader refuses v2 instead of opening
  * it and silently dropping what it does not know (a disabled clip, a hidden track).
  */
+import type { Sentence } from "@kinetic/engine";
 import type { Problem } from "../../src/problems.js";
 
 const CURRENT_SCHEMA_VERSION = 1;
@@ -31,5 +32,6 @@ export function migrate(
 }
 
 function bad(code: Problem["code"], message: string, path: Problem["path"]): Problem {
-  return { severity: "error", code, message, path };
+  // a frozen copy of an old migration: its words were plain text then
+  return { severity: "error", code, message: message as Sentence, path };
 }

@@ -67,7 +67,7 @@ describe("bundleComponents", () => {
     expect(pr?.severity).toBe("error");
     expect(pr?.file).toBe("components/Bad.ts");
     expect(pr?.line).toBe(1);
-    expect(pr?.message).toBe("'fs' is not available to components");
+    expect(pr?.message).toBe('"fs" is not available to components');
   });
 
   it("reports syntax errors with line and column", async () => {
