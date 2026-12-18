@@ -462,6 +462,80 @@ export default defineComponent({
     });
   });
 
+  it("retries only on request, keeps focus after another timeout and recovers without a code edit", async () => {
+    const dir = copyFixture("hang");
+    writeFileSync(
+      join(dir, "components", "Spin.ts"),
+      `import { defineComponent } from "kinetic";
+      export default defineComponent({
+        name: "Spin", props: {},
+        draw(_ctx, _props, time) { if (time.frame === 20) for (;;) {} },
+      });`,
+    );
+    const a = await launchApp({ size: [1280, 800], folder: dir });
+    app = a;
+    await a.waitFor(`!!${STORE}.project`, { label: "project open" });
+    await a.ui(`${STORE}.setFrame(20)`);
+    const row = "[data-check-group=spin] [data-check=timed-out]";
+    const retry = `document.querySelector('${row} [data-retry]')`;
+    await a.waitFor(`!!document.querySelector('${row}')`, {
+      label: "watchdog stopped Spin",
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    expect(await a.ui(`${retry}?.getAttribute('aria-label') ?? null`)).toBe(
+      "Try spin Again in Preview",
+    );
+    // An extension naming the same clip and check in the same group has no retry action.
+    await a.ui(`window.__off = window.__kineticTest.api.registerCheckSource({
+      id: 'test.timeout', subscribe: () => () => {},
+      get: () => [{severity: 'error', message: 'another check', code: 'timed-out', clip: 'spin', group: { id: 'spin', title: 'Spin' }}]
+    }), 0`);
+    await a.waitFor(`document.querySelectorAll('${row}').length === 2`, { label: "both sources" });
+    expect(await a.ui(`document.querySelectorAll('${row} [data-retry]').length`)).toBe(1);
+    await a.ui("window.__off()");
+    await a.waitFor(`document.querySelectorAll('${row}').length === 1`, { label: "only Preview" });
+    await a.ui(`window.__kineticPreview.watchdogHold.fired = 0,
+      window.__kineticPreview.watchdogHold.until = new Promise((r) => { window.__releaseWatchdog = r; }),
+      window.__timeout = ${STORE}.clipErrors,
+      document.querySelector('${row} .k-check-row').focus(), 0`);
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${retry}`, {
+      label: "Tab reaches the retry button",
+    });
+    press(a, "Space");
+    await a.waitFor(`${retry}?.getAttribute('aria-disabled')==='true'`, {
+      label: "the button is disabled while drawing",
+    });
+    await a.waitFor("window.__kineticPreview.watchdogHold.fired > 0", {
+      label: "the single retry timed out",
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    expect(await a.ui(`${retry}.getAttribute('aria-disabled')`)).toBe("true");
+    await a.ui("window.__kineticPreview.watchdogHold.until = null, window.__releaseWatchdog(), 0");
+    await a.waitFor(
+      `${retry} && !${retry}.hasAttribute('aria-disabled') && document.activeElement === ${retry}`,
+      {
+        label: "the retry button keeps focus after a second timeout",
+      },
+    );
+    await a.ui(`${STORE}.setFrame(21)`);
+    await a.waitFor(`${STORE}.clipErrors[0]?.frame === 21`, {
+      label: "the clip is still disabled on the next frame",
+    });
+    expect(await a.ui(`document.activeElement === ${retry}`)).toBe(true);
+    await a.ui(`${retry}.click()`);
+    await a.waitFor(
+      `${STORE}.clipErrors.length === 0 && document.activeElement?.hasAttribute('data-checks-filter')`,
+      {
+        label: "redrawn without the placeholder, focus on the filter",
+      },
+    );
+    // A reported timeout alone cannot re-enable the action.
+    await a.ui(`${STORE}.setClipErrors(window.__timeout)`);
+    await a.waitFor(`!!document.querySelector('${row}')`, { label: "reported timeout" });
+    expect(await a.ui(`!!${retry}`)).toBe(false);
+  });
+
   it("hanging draw() in playback: clip shows placeholder, playback continues, the UI thread keeps running", async () => {
     const { a } = await open("hang");
     await vi.waitFor(

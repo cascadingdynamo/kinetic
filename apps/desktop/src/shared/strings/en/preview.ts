@@ -2,6 +2,16 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: Panels, the Preview panel, Playback and View commands. Merged with the other areas in ./index.ts. */
 export const preview = {
+  "command.render.retryDisabled": {
+    text: "Try Disabled Clips Again",
+    slot: "menu",
+    note: "Palette command for clips that took too long to draw in Preview.",
+  },
+  "command.render.retryDisabled.does": {
+    text: "Lets Preview draw stopped clips again when they come into view",
+    slot: "description",
+    note: "Includes clips outside the current frame. Other renders keep their own state.",
+  },
   "command.preview.nudgeDown": {
     text: "Nudge Down in Preview",
     slot: "menu",

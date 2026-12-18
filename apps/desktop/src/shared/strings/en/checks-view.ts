@@ -3,6 +3,16 @@ import type { StringEntry } from "../types.js";
 /** English strings, area: Live Checks' filters and muted checks (#15; ui/panels/Checks.tsx,
     ui/checks/). Merged with the other areas in ./index.ts. */
 export const checksView = {
+  "checks.row.retry": {
+    text: "Try {clip} Again in Preview",
+    slot: "aria",
+    note: "Button beside a clip that took too long to draw. clip is its id.",
+  },
+  "checks.row.retrying": {
+    text: "Trying again in Preview",
+    slot: "description",
+    note: "Why the button is unavailable while Preview draws the clip again.",
+  },
   "checks.filter.button": {
     text: "Filter Checks",
     slot: "menu",
