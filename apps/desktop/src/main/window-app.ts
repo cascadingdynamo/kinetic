@@ -686,19 +686,21 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;
+  // A restart's mark is for this start only, also when a folder came instead (a launch that took
+  // the lock first): left behind, a later plain start would reopen the last project
+  const { lastProject, reopenAtStart } = settings.state.get();
+  if (reopenAtStart) void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
   if (o.folder) {
     o.onFolder?.(o.folder);
     handlers.openFolder(o.folder);
   } else {
     // No folder asked for: the start screen, or the last project (the setting, or a restart)
-    const { lastProject, reopenAtStart } = settings.state.get();
     const last = projectAtStart({
       startWith: settings.value(START_WITH),
       ...(lastProject ? { lastProject } : {}),
       crashed: prior.crashed,
       restarting: reopenAtStart === true,
     });
-    if (reopenAtStart) void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
     if (last) handlers.openFolder(last.folder, { restore: last.restore });
   }
   app.on("window-all-closed", () => app.quit());

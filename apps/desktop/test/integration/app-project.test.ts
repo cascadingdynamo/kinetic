@@ -123,6 +123,30 @@ describe("opening a project", () => {
     expect(await app.ui(START)).toBe(true);
   });
 
+  it("a restart's mark left by a launch with a folder is cleared: the next plain start shows the start screen", async () => {
+    const userDataDir = temp();
+    // a restart marked the next start, but a launch with a folder came first
+    writeFileSync(
+      join(userDataDir, "state.json"),
+      JSON.stringify({ recent: [example], lastProject: example, reopenAtStart: true }),
+    );
+    const dir = join(temp(), "given");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("given – Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    await app.whenSettled();
+    expect(
+      ((await app.ui("window.kinetic.state.get()")) as { reopenAtStart?: boolean }).reopenAtStart,
+    ).toBeUndefined();
+    await app.quit();
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+    expect(await app.title()).toBe("Kinetic");
+  });
+
   it("Close project returns to the start screen and the next launch starts there", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
