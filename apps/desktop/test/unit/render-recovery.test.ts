@@ -163,6 +163,41 @@ it("checks for a later hold before starting a snapshot, then tracks it across a 
   expect(memory.read(recoveryFile(profile, "other"))).toBeUndefined();
 });
 
+it("keeps a verified live draw when a different snapshot starts before process loss", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const live = editor.attach(payload());
+  editor.slow(live.load?.previewId, first);
+  const load = payload(30, 4, "snapshot").load;
+  if (!load) throw new Error("missing load");
+  const copy = editor.prepareSnapshot(profile, load);
+  expect(editor.beginSnapshot(copy.previewId, 2)).toBe(true);
+  editor.lost();
+  expect(editor.attach(payload()).load?.recovery?.crashes).toEqual([first]);
+  expect(memory.read(recoveryFile(profile, "snapshot"))).toBeUndefined();
+});
+
+it.each(["both", "retracted", "wrong frame"] as const)(
+  "checks each pending draw separately when Preview and a snapshot overlap (%s)",
+  (which) => {
+    const editor = new PreviewRecovery(memory, vi.fn());
+    const live = editor.attach(payload()).load;
+    const load = payload(30, 4, "snapshot").load;
+    if (!load || !live) throw new Error("missing load");
+    const copy = editor.prepareSnapshot(profile, load);
+    expect(editor.beginSnapshot(copy.previewId, 1)).toBe(true);
+    const older = { ...first, frame: 1 };
+    editor.slow(copy.previewId, older);
+    editor.slow(live.previewId, first);
+    if (which === "retracted") editor.slow(live.previewId, null);
+    if (which === "wrong frame") editor.slow(copy.previewId, first);
+    editor.lost();
+    expect(memory.read(file)?.crashes).toEqual(which === "retracted" ? undefined : [first]);
+    expect(memory.read(recoveryFile(profile, "snapshot"))?.crashes).toEqual(
+      which === "wrong frame" ? undefined : [older],
+    );
+  },
+);
+
 it("a closed session's final read cannot replace the next snapshot's active draw", async () => {
   const editor = new PreviewRecovery(memory, vi.fn());
   const dir = copyExample(join(profile, "project"));

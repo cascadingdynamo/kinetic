@@ -108,6 +108,37 @@ it.each([
   },
 );
 
+it("will not put an unusable live timeline into a snapshot's Undo", async () => {
+  const name = await taken();
+  const doc = JSON.parse(original.toString());
+  doc.settings.durationFrames = "fit";
+  const clip = {
+    id: "c",
+    component: "Rect",
+    from: 1,
+    duration: Number.MAX_SAFE_INTEGER,
+    props: {},
+  };
+  doc.tracks = [{ ...doc.tracks[0], clips: [clip] }];
+  const broken = JSON.stringify(doc);
+  writeFileSync(json, broken);
+  const preview = await session.preview(name);
+  if ("refusal" in preview) throw new Error(preview.refusal.message);
+  expect(await session.restore({ token: preview.token }, current)).toMatchObject({
+    refusal: { code: "snapshot.invalid" },
+  });
+  expect(readFileSync(json, "utf8")).toBe(broken);
+  // Explicit recovery keeps a backup instead of offering an unsafe Undo.
+  const recovery = new SnapshotSession(dir, store, undefined);
+  const saved = await recovery.preview(name);
+  if ("refusal" in saved) throw new Error(saved.refusal.message);
+  expect(await recovery.restore({ token: saved.token }, current)).toEqual({
+    ok: true,
+    touched: [],
+  });
+  expect(readFileSync(json)).toEqual(original);
+});
+
 it("still offers a live restore to repair broken code when empty fit is valid", async () => {
   const doc = JSON.parse(original.toString());
   doc.settings.durationFrames = "fit";

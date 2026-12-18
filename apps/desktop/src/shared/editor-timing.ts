@@ -1,5 +1,4 @@
-import { projectLength } from "@kinetic/engine";
-import { projectSchema } from "@kinetic/project";
+import { checkedProjectLength, projectSchema } from "@kinetic/project";
 import type { LoadPayload } from "../worker/protocol.js";
 
 const timing = projectSchema.shape.settings.pick({ fps: true, durationFrames: true });
@@ -18,9 +17,6 @@ export function editorTiming(
       : null;
   const parsed = timing.safeParse(settings);
   if (!parsed.success) return null;
-  // In fit mode even two safe integers can add up to an unsafe last frame.
-  // Zero is valid for an empty project.
-  const length = projectLength(project);
-  if (!Number.isSafeInteger(length) || length < 0) return null;
-  return { fps: parsed.data.fps, length };
+  const length = checkedProjectLength(project);
+  return typeof length === "number" ? { fps: parsed.data.fps, length } : null;
 }

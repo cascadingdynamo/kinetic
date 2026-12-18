@@ -347,7 +347,8 @@ export const useStore = create<StoreState>()((set, get) => ({
     const project = get().project;
     if (!project || project.load.readOnly || project.load.project === doc) return;
     const load = { ...project.load, project: doc };
-    const settings = editorTiming(load) ?? project;
+    const settings = editorTiming(load);
+    if (!settings) return;
     set((s) => ({
       project: {
         ...project,

@@ -312,6 +312,25 @@ describe("ProjectSession watching", () => {
     );
   });
 
+  it("keeps a rejected fit reload out of History and counts the next valid change once", async () => {
+    const dir = temp();
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    const clip = doc.tracks[0].clips[0];
+    Object.assign(clip, { from: 1, duration: 2, component: "Rect", props: {} });
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    for (const duration of [Number.MAX_SAFE_INTEGER, 3]) {
+      clip.duration = duration;
+      writeFileSync(path, JSON.stringify(doc));
+      changed(dir, "project.json");
+      await until("timeline reload", () => got.length === (duration === 3 ? 3 : 2));
+    }
+    expect(got[1]).toMatchObject({ load: null, writes: 0 });
+    expect(got[2]).toMatchObject({ load: expect.any(Object), writes: 1 });
+  });
+
   it("still opens a project whose clip needs repair (#259)", async () => {
     const dir = temp();
     cpSync(fx("ok"), dir, { recursive: true });

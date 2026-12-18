@@ -268,6 +268,19 @@ function open() {
 describe("the optimistic store", () => {
   beforeEach(open);
 
+  it("keeps a move beyond a fitted timeline out of the gesture, file and History", async () => {
+    file = JSON.stringify({ ...DOC, settings: { ...DOC.settings, durationFrames: "fit" } });
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    const calls = [move("c2", Number.MAX_SAFE_INTEGER)];
+    const gesture = h.beginGesture();
+    h.previewGesture(gesture, calls);
+    expect(clip(shown(), "c2").from).toBe(20);
+    h.cancelGesture(gesture);
+    expect(await h.applyBatch(calls, { by: "you" })).toBe(false);
+    expect(writes).toBe(0);
+    expect(h.canUndo()).toBe(false);
+  });
+
   it("a change shows at once, before main has answered", async () => {
     let answer: () => void = () => {};
     const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };

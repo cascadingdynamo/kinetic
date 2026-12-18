@@ -306,8 +306,18 @@ export class PreviewRecovery {
   }
 
   lost(): void {
-    const active = this.snapshot?.frame !== undefined ? this.snapshot : this.current;
-    if (active) this.storage.lost(active.file, verifiedDraw(active.project, active.draw), true);
+    // A snapshot can start while Preview is still drawing in the same renderer.
+    const copy = this.snapshot?.frame !== undefined ? this.snapshot : undefined;
+    let known = false;
+    for (const load of [this.current, copy]) {
+      if (!load?.draw) continue;
+      const draw = verifiedDraw(load.project, load.draw);
+      if (!draw) continue;
+      this.storage.lost(load.file, draw, true);
+      known = true;
+    }
+    const active = copy ?? this.current;
+    if (!known && active) this.storage.lost(active.file, undefined, true);
     this.clear();
   }
 

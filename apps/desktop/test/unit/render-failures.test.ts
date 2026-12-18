@@ -134,6 +134,7 @@ async function reported(...messages: string[]) {
 
 it("names only the draw reported for that job when the shared process dies", async () => {
   let jobs = 0;
+  const unrelated = { ...project, dir: join(page.profile, "other") };
   page.run = (jobId) => {
     page.says({ type: "loaded", jobId, components: {}, problems: [] });
     if (++jobs === 1) page.says({ type: "slow-draw", jobId, draw });
@@ -141,7 +142,7 @@ it("names only the draw reported for that job when the shared process dies", asy
   };
   const [drawing, other] = await Promise.allSettled([
     host.renderFrame(scene, 1),
-    host.renderFrame(project, 0),
+    host.renderFrame(unrelated, 0),
   ]);
   expect(drawing).toMatchObject({
     status: "rejected",
@@ -152,6 +153,7 @@ it("names only the draw reported for that job when the shared process dies", asy
     reason: { message: "render host process gone (killed); the job was not completed" },
   });
   expect(jobs).toBe(2);
+  expect(new RenderRecovery(page.profile).read(recoveryFile(unrelated.dir, ""))).toBeUndefined();
 });
 
 it.each([
