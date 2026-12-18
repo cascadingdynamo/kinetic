@@ -304,6 +304,79 @@ describe("an import", () => {
     expect((await bundleComponents(dir)).problems).toEqual([]);
   });
 
+  describe("with project configuration (#514)", () => {
+    it.each(["main", "module", "browser"])(
+      "checks a package's %s before resolution",
+      async (key) => {
+        write(
+          join(dir, "node_modules", "pkg", "package.json"),
+          JSON.stringify({ [key]: "../../../outside/entry.js" }),
+        );
+        write(join(outside, "entry.js"), "export default 1;");
+        const { there, gone } = await both('import "pkg";');
+        expect(there).toEqual([
+          [
+            '"node_modules/pkg/package.json" points outside the project folder',
+            "components/X.ts",
+            1,
+          ],
+        ]);
+        expect(gone).toEqual(there);
+      },
+    );
+
+    it("checks the target of a package entry, including an implied index", async () => {
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"./dist"}');
+      link(outside, join(dir, "node_modules/pkg/dist"));
+      write(join(outside, "index.js"), "export default 1;");
+      const { there, gone } = await both('import "pkg";');
+      expect(there[0]?.[0]).toBe(
+        '"node_modules/pkg/package.json" points outside the project folder',
+      );
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["tsconfig.json", '{"extends":"../outside/options.json"}'],
+      ["components/jsconfig.json", '{"compilerOptions":{"baseUrl":"../../outside"}}'],
+      ["components/tsconfig.json", '{"compilerOptions":{"paths":{"lib":["../../outside/lib"]}}}'],
+      ["tsconfig.json", '{"exte\\u006eds" /* local config */ : "../outside/options.json"}'],
+      [".pnp.data.json", "{}"],
+    ])("checks redirects in %s before loading code", async (name, settings) => {
+      write(join(dir, name), settings);
+      write(join(outside, "options.json"), "{}");
+      const { there, gone } = await both("");
+      expect(there).toHaveLength(1);
+      expect(there[0]?.[0]).toContain(`"${name}"`);
+      expect(gone).toEqual(there);
+    });
+
+    it("accepts compiler options, package entries and conditional exports", async () => {
+      write(join(dir, "tsconfig.json"), '{\n// "paths": {}\n"compilerOptions":{"strict":true,},}');
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"lib/main.js"}');
+      write(join(dir, "node_modules/pkg/tsconfig.json"), '{"extends":"./build.json"}');
+      write(join(dir, "node_modules/pkg/lib/main.js"), 'export { color } from "@local/palette";');
+      write(
+        join(dir, "node_modules/@local/palette/package.json"),
+        '{"exports":{".":{"browser":"./dist/browser.js","default":"./dist/index.js"}}}',
+      );
+      write(
+        join(dir, "node_modules/@local/palette/dist/browser.js"),
+        'export const color = "sky";',
+      );
+      write(join(dir, "components/X.ts"), 'import { color } from "pkg"; export default color;');
+      const { code, problems } = await bundleComponents(dir);
+      expect(problems).toEqual([]);
+      expect(code).toContain('"sky"');
+    });
+
+    it("refuses configuration it cannot check and names the file", async () => {
+      write(join(dir, "package.json"), "{}".padEnd(1024 * 1024 + 1));
+      const [problem] = await messages("");
+      expect(problem?.[0]).toContain('Could not check "package.json"');
+    });
+  });
+
   describe("with a pattern", () => {
     const refusal = (pattern: string) => [
       `"${pattern}" is outside the project folder, or a link in there leads outside`,
