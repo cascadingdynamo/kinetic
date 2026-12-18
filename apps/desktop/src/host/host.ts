@@ -8,7 +8,13 @@
  */
 import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
-import { clipErrorsOf, problemsOf } from "../shared/worker-words.js";
+import {
+  type Expected,
+  pictureOf,
+  workerMessage,
+  workerStopped,
+} from "../shared/worker-messages.js";
+import { checkLoad, clipErrorsOf } from "../shared/worker-words.js";
 import {
   type DiagMessage,
   disabledMessage,
@@ -20,6 +26,7 @@ import {
   type WorkerClipError,
   watchdogMessage,
 } from "../worker/protocol.js";
+import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -83,7 +90,13 @@ class Run {
   private readonly newSkips = new Set<string>();
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
-  private reported = 0;
+  private encoder: VideoEncoderBackend | undefined;
+  private readonly errors = new Map<string, ClipError>();
+  private readonly picture: ReturnType<typeof pictureOf>;
+  private readonly files: Set<string>;
+  private readonly drawing = new Set<string>();
+  private readonly loading = new Set<string | undefined>();
+  private phase: Expected = "load";
   /** A `check`: the first frame not checked yet. */
   private next = 0;
   private ended = false;
@@ -93,19 +106,29 @@ class Run {
     private readonly onEnd: () => void,
   ) {
     this.skip = new Set(job.skip);
+    this.picture = pictureOf(job.load.project);
+    this.files = new Set(job.files);
+    if (job.type === "render") this.next = job.frame;
     if (job.type === "check") this.next = job.first;
   }
 
   start(): void {
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.phase = "load";
+    this.loading.clear();
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (this.worker === worker) this.handle(e.data);
+      if (this.worker !== worker) return;
+      try {
+        this.handle(workerMessage(e.data, this.phase, this.next, this.picture, this.files));
+      } catch (err) {
+        this.fatal((err as Error).message);
+      }
     };
     worker.onerror = (e) => {
       if (this.worker !== worker) return;
       e.preventDefault();
-      this.fatal(`render worker failed to start: ${e.message || "unknown error"}`);
+      this.fatal(workerStopped(e.message || "unknown error"));
     };
     this.stallGuard("loading the project");
     worker.postMessage({ type: "load", ...this.job.load });
@@ -136,6 +159,8 @@ class Run {
   }
 
   private end(): void {
+    if (this.ended) return;
+    void this.encoder?.cancel().catch(() => {});
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;
@@ -174,30 +199,66 @@ class Run {
     const { jobId } = this.job;
     switch (m.type) {
       case "diag":
-        api.diagnostics({ ...m.msg, jobId });
+        api.diagnostics({
+          ...m.msg,
+          payload: { ...m.msg.payload, proc: "worker" },
+          jobId,
+        } as DiagMessage & { jobId: number });
         return;
       case "loading":
+        if (this.loading.has(m.file) || this.loading.has(undefined)) {
+          this.fatal("The render worker sent an invalid message");
+          return;
+        }
+        this.loading.add(m.file);
         if (m.file === undefined) this.stallGuard("loading the project");
         else this.loadGuard(m.file);
         return;
-      case "loaded":
-        this.stallGuard(this.job.type === "export" ? "starting the encoder" : "starting the frame");
-        if (this.problems === undefined) {
-          // made here, not in the worker, whose component code could change the words
-          this.problems = problemsOf(m.problems, this.job.load.project, m.components);
-          this.reply({ type: "loaded", jobId, problems: this.problems, components: m.components });
+      case "loaded": {
+        this.phase = "busy";
+        const { projectLoaded, problems } = checkLoad(
+          m.problems,
+          this.job.load.project,
+          m.components,
+        );
+        if (!this.problems || problems.some((p) => p.severity === "error")) {
+          this.problems = problems;
+          this.reply({ type: "loaded", jobId, problems, components: m.components });
         }
         if (this.job.type === "inspect") {
           this.reply({ type: "inspected", jobId, components: m.components });
           this.end();
           return;
         }
+        if (!projectLoaded) {
+          this.fatal("The project cannot be rendered", true);
+          return;
+        }
+        if (this.job.type === "export") {
+          // Main decides whether the reported problems block output. Do not start encoding them.
+          if (problems.some((p) => p.severity === "error")) {
+            this.end();
+            return;
+          }
+          if (!this.encoder) {
+            void this.startEncoder(this.job);
+            return;
+          }
+        }
         this.draw(this.job);
         return;
+      }
       case "drawing":
+        if (this.drawing.has(m.clipId) || this.skip.has(m.clipId)) {
+          this.fatal("The render worker sent an invalid message");
+          return;
+        }
+        this.drawing.add(m.clipId);
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
         return;
       case "drew":
+        this.phase =
+          this.job.type === "render" ? "frame" : this.job.type === "check" ? "checked" : "bitmap";
         this.stallGuard(
           this.job.type === "render"
             ? "encoding the PNG"
@@ -209,48 +270,110 @@ class Run {
       case "checked":
         this.checked(m);
         return;
-      case "progress":
-        this.stallGuard("rendering the next frame or finishing the file");
-        // after a watchdog restart the export starts over; report only new progress
-        if (m.done > this.reported) {
-          this.reported = m.done;
-          this.reply({ type: "progress", jobId, done: m.done, total: m.total });
-        }
-        return;
       case "frame":
-        this.reply({
-          type: "frame",
-          jobId,
-          png: m.png,
-          clipErrors: this.clipErrors(m.clipErrors),
-          bounds: m.bounds,
-        });
-        this.end();
+        this.phase = "busy";
+        void this.pictureReply(m);
         return;
-      case "done":
-        this.reply({
-          type: "done",
-          jobId,
-          mp4: m.mp4,
-          clipErrors: this.clipErrors(m.clipErrors),
-        });
-        this.end();
+      case "bitmap":
+        this.phase = "busy";
+        void this.encode(m);
         return;
       case "fatal":
-        this.fatal(m.message, m.blocked === true);
+        this.fatal(workerStopped(m.message));
         return;
+    }
+  }
+
+  private async pictureReply(m: Extract<FromWorker, { type: "frame" }>): Promise<void> {
+    try {
+      const image = await createImageBitmap(new Blob([m.png.slice()], { type: "image/png" }));
+      const matches = image.width === this.picture.width && image.height === this.picture.height;
+      image.close();
+      if (!matches) throw new Error();
+    } catch {
+      this.fatal(`Frame ${m.frame} came back as an invalid picture`);
+      return;
+    }
+    this.reply({
+      type: "frame",
+      jobId: this.job.jobId,
+      png: m.png,
+      clipErrors: this.clipErrors(m.clipErrors),
+      bounds: m.bounds,
+    });
+    this.end();
+  }
+
+  private encoderFailed(error: unknown) {
+    this.fatal(
+      say`The video encoder failed (${quoted(describe(error).message)}). Try the export again.`,
+    );
+  }
+
+  private async startEncoder(job: Extract<Job, { type: "export" }>): Promise<void> {
+    this.stallGuard("starting the encoder");
+    this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
+      if (this.ended || !(await api.chunk(job.jobId, position, data)))
+        throw new Error("The export was stopped");
+    });
+    try {
+      await this.encoder.start(job.video);
+      if (!this.ended) this.draw(job);
+    } catch (error) {
+      this.encoderFailed(error);
+    }
+  }
+
+  private async encode(m: Extract<FromWorker, { type: "bitmap" }>): Promise<void> {
+    const { job, encoder } = this;
+    try {
+      if (job.type !== "export" || !encoder) throw new Error("The export was stopped");
+      for (const e of this.clipErrors(m.clipErrors)) {
+        const key = `${e.clipId}\0${e.kind}`;
+        if (!this.errors.has(key)) this.errors.set(key, e);
+      }
+      await encoder.addFrame(m.bitmap, this.next);
+    } catch (error) {
+      this.encoderFailed(error);
+      return;
+    } finally {
+      m.bitmap.close();
+    }
+    if (this.ended) return;
+    const total = job.video.total;
+    this.reply({ type: "progress", jobId: job.jobId, done: ++this.next, total });
+    if (this.next < total) {
+      this.draw(job);
+      return;
+    }
+    this.stallGuard("finishing the file");
+    try {
+      await encoder.finish();
+      this.encoder = undefined;
+      this.reply({
+        type: "done",
+        jobId: job.jobId,
+        frames: this.next,
+        clipErrors: [...this.errors.values()],
+      });
+      this.end();
+    } catch (error) {
+      this.encoderFailed(error);
     }
   }
 
   /** Tells the worker what to draw, once it has the project. */
   private draw(job: Exclude<Job, { type: "inspect" }>): void {
+    this.phase = "draw";
+    this.drawing.clear();
+    this.stallGuard("starting the frame");
     const how = { skip: [...this.skip], frameTimeoutMs: job.frameTimeoutMs };
     this.worker?.postMessage(
       job.type === "render"
         ? { type: "render", frame: job.frame, ...how }
         : job.type === "check"
           ? { type: "check", first: this.next, last: job.last, ...how }
-          : { type: "export", ...how },
+          : { type: "bitmap", frame: this.next, measure: false, ...how },
     );
   }
 
@@ -259,6 +382,8 @@ class Run {
     if (job.type !== "check") return;
     this.stallGuard("drawing the next frame");
     this.next = frame + 1;
+    this.phase = "draw";
+    this.drawing.clear();
     // asked here, where no component code runs
     const ended = frame >= job.last || Date.now() >= job.until;
     this.reply({
