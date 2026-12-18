@@ -14,6 +14,7 @@ import {
 import { z } from "zod";
 import { loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { inputNote, inputsOf } from "../input-evidence.js";
 import { defineTool, type Powers, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
@@ -158,14 +159,15 @@ function componentTable(dir: string, context: ToolContext) {
 }
 
 async function loadTable(dir: string, context: ToolContext) {
-  const loaded = await loadProjectFolder(dir);
+  const loaded = await loadProjectFolder(dir, { trackAssets: true });
+  const inputs = inputsOf(loaded);
   try {
     const renderer = await context.renderer();
     await renderer.inspect(loaded);
-    return renderer.componentTable(dir);
+    return { table: renderer.componentTable(dir), inputs };
   } catch {
     // the render window logged why, and an operation that needs them says so
-    return null;
+    return { table: null, inputs };
   }
 }
 
@@ -206,25 +208,20 @@ export const edit = defineTool({
     if (!editing) throw new Error("edit was given no power to edit");
     const dir = await context.project(project);
     if (isRefusal(dir)) return dir;
-    const r = await editing(
-      dir,
-      calls,
-      createOperationContext(await componentTable(dir, context)),
-      {
-        readId,
-        request,
-        ...(label === undefined ? {} : { label }),
-        ...(dry_run === undefined ? {} : { dryRun: dry_run }),
-      },
-    );
+    const { table, inputs } = await componentTable(dir, context);
+    const files = readId && inputNote(context.reads(dir).inputsAt(readId), inputs);
+    const r = await editing(dir, calls, createOperationContext(table), {
+      readId,
+      request,
+      ...(label === undefined ? {} : { label }),
+      ...(dry_run === undefined ? {} : { dryRun: dry_run }),
+    });
     if (r.ok) {
-      const { warnings } = r.result;
-      const missing = warnings.some((w) => w.includes("Unknown component "));
-      return answerOf(
-        missing
-          ? { ...r, result: { ...r.result, warnings: [say`${WRITE_COMPONENT}`, ...warnings] } }
-          : r,
-      );
+      const warnings = [...r.result.warnings];
+      if (warnings.some((w) => w.includes("Unknown component ")))
+        warnings.unshift(say`${WRITE_COMPONENT}`);
+      if (files) warnings.unshift(say`${files} Use look to see the current frames.`);
+      return answerOf({ ...r, result: { ...r.result, warnings } });
     }
     const { index, at, field, ...said } = r.refusal;
     const refusal = /doesn't know the component|components didn't compile/.test(said.message)

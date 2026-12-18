@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +63,38 @@ describe("loadProjectFolder", () => {
     ]);
   });
 
+  it("only records file details when asked and notices a same-size replacement (#417)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-stamp-"));
+    try {
+      const file = join(dir, "cover.png");
+      const other = join(dir, "next.png");
+      for (const [path, text] of [
+        [file, "old"],
+        [other, "new"],
+      ] as const) {
+        writeFileSync(path, text);
+        utimesSync(path, 10, 10);
+      }
+      const bytes = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 3,
+          assets: [{ id: "a", type: "image", path: "cover.png" }],
+        }),
+      );
+      const bundle = async () => ({ code: "", files: [], problems: [] });
+      const read = async () =>
+        (await loadProjectFolder(dir, { bytes, bundle, trackAssets: true })).assetStamp;
+      expect((await loadProjectFolder(dir, { bytes, bundle })).assetStamp).toBeUndefined();
+      const first = await read();
+      expect(first).toEqual({ hash: expect.stringMatching(/^[a-f0-9]{64}$/), incomplete: false });
+      expect(await read()).toEqual(first);
+      renameSync(other, file);
+      expect(await read()).not.toEqual(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reports a missing asset file with the asset id", async () => {
     const r = await loadProjectFolder(fx("missing-asset"));
     const pr = r.problems.find((x) => x.code === "missing-asset-file");
@@ -64,7 +104,8 @@ describe("loadProjectFolder", () => {
   });
 
   it("rejects asset paths that escape the project folder", async () => {
-    const r = await loadProjectFolder(fx("escape-asset"));
+    const r = await loadProjectFolder(fx("escape-asset"), { trackAssets: true });
+    expect(r.assetStamp?.incomplete).toBe(true);
     const escapes = r.problems.filter((x) => x.code === "schema");
     expect(escapes).toHaveLength(2);
     for (const e of escapes) {

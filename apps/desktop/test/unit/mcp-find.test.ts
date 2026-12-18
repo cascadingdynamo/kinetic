@@ -308,6 +308,33 @@ describe("pages", () => {
     expect(names(await page({ kind: "clip" }))).toEqual(["only"]);
   });
 
+  it("keeps the first page's file evidence for every cursor (#417)", async () => {
+    const file = join(dir, "a.png");
+    writeFileSync(file, "picture");
+    const clips = Array.from({ length: 100 }, (_, i) => clip(`c${i}`, i));
+    write(
+      doc([visual("v", "Main", clips)], { assets: [{ id: "a", type: "image", path: "a.png" }] }),
+    );
+    const first = await page();
+    expect(first.answer.more).toBeDefined();
+    writeFileSync(file, "replacement");
+    const interleaved = await page();
+    const next = await page({ cursor: first.answer.more?.cursor });
+    expect(seen.of(dir).inputsAt(first.answer.read_id)).toBe(
+      seen.of(dir).inputsAt(next.answer.read_id),
+    );
+    for (const { answer } of [first, next]) {
+      const changed = await page({ read_id: answer.read_id, changed_by_others: true });
+      expect(changed.answer.items).toEqual([]);
+      expect(changed.answer.note).toMatch(/[Aa]sset.*changed/);
+      expect(changed.answer.note).toMatch(/project.json.*haven't seen/);
+      expect(changed.answer.note).not.toContain("a.png");
+      const fresh = await page({ read_id: changed.answer.read_id });
+      expect(fresh.answer.note).toBeUndefined();
+    }
+    expect((await page({ read_id: interleaved.answer.read_id })).answer.note).toBeUndefined();
+  });
+
   it("are looked up in the project their find named", async () => {
     writeManyClips(dir);
     const asked: (string | undefined)[] = [];

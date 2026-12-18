@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { type BigIntStats, existsSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quoted, say } from "@kinetic/engine";
@@ -21,6 +22,8 @@ export interface LoadedProject {
   componentFiles: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
+  /** Metadata of the assets accepted by this load, if requested and the load reached that step. */
+  assetStamp?: { hash: string; incomplete: boolean };
   problems: Problem[];
 }
 
@@ -46,6 +49,8 @@ export interface LoadOptions {
   io?: Partial<FileIo>;
   bundle?: BundleComponents;
   bytes?: Buffer | null;
+  /** Compare assets across reads without opening the media. */
+  trackAssets?: boolean;
 }
 
 /** Reads a project folder. Read-only: never writes anything under `dir` (an older project.json
@@ -112,6 +117,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   const assets = assetEntries(parsed.json);
   const realRoot = assets.length > 0 ? await realpath(root).catch(() => root) : root;
   const links = { readlink: readlinkOnce(), also: root };
+  const stamp = o.trackAssets ? createHash("sha256") : undefined;
   for (const a of assets) {
     const abs = resolve(root, a.path);
     const rel = relative(root, abs);
@@ -129,8 +135,10 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       continue;
     }
     let realRel: string | undefined;
+    let file: BigIntStats | undefined;
     try {
-      if (!endless && (await stat(abs)).isFile()) realRel = relative(realRoot, await realpath(abs));
+      if (!endless) file = await stat(abs, { bigint: true });
+      if (file?.isFile()) realRel = relative(realRoot, await realpath(abs));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
@@ -145,7 +153,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         continue;
       }
     }
-    if (realRel === undefined) {
+    if (realRel === undefined || !file) {
       loaded.problems.push({
         severity: "error",
         code: "missing-asset-file",
@@ -164,6 +172,24 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       continue;
     }
     loaded.assetFiles.set(a.id, abs);
+    // Use the stat already needed for this file. No second path lookup or media read.
+    stamp?.update(
+      JSON.stringify([
+        a.id,
+        a.path,
+        realRel,
+        String(file.dev),
+        String(file.ino),
+        String(file.size),
+        String(file.mtimeNs),
+        String(file.ctimeNs),
+      ]),
+    );
   }
+  if (stamp)
+    loaded.assetStamp = {
+      hash: stamp.digest("hex"),
+      incomplete: loaded.assetFiles.size !== assets.length,
+    };
   return loaded;
 }
