@@ -470,11 +470,10 @@ export async function applyCalls(
     if (c.refusal) return { refusal: c.refusal };
     return c.calls ? { calls: c.calls, warnings: c.warnings ?? [] } : null;
   };
-  const recordStep = async (next: Buffer) => {
-    wrote = undefined; // a retry that fails to record has recorded nothing
-    if (request === undefined || seen?.changed === undefined) return;
+  const recordStep = async (id: string, next: Buffer) => {
+    if (seen?.changed === undefined) throw new Error("The request check is missing.");
     const l = await leaving(next, seen.changed);
-    const finish = await stageRequestStep(dir, agent, request, l, io);
+    const finish = await stageRequestStep(dir, agent, id, l, io);
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
     return finish;
   };
@@ -496,12 +495,13 @@ export async function applyCalls(
   const noted: string[] = []; // a note for each try
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
+    ...(request === undefined ? {} : { trackWrite: (bytes) => recordStep(request, bytes) }),
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
       next = w.next;
       o.seen?.writing(w);
-      // the note first: it must be there before the rename, and a failure only loses the name
+      // The note must be there before the rename. A failure only loses the name.
       await noteAgentWrite(
         dir,
         { before: w.bytes, next: w.next },
@@ -514,7 +514,6 @@ export async function applyCalls(
       );
       if (snapped === undefined || !w.bytes.equals(snapped))
         taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
-      return recordStep(w.next);
     },
     ...(signal ? { lock: { signal } } : {}),
   });

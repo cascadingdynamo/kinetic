@@ -2047,6 +2047,68 @@ describe("applyCalls with a base (#248)", () => {
         },
       };
 
+      it.each([
+        { fault: "write", first: true },
+        { fault: "rename", first: true },
+        { fault: "write", first: false },
+        { fault: "rename", first: false },
+      ])(
+        "failed marker $fault stops a tracked edit before saving (first step $first, #397)",
+        async ({ fault, first }) => {
+          const base = await inspectId();
+          if (!first)
+            expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
+          const previous = await readRequest(dir, as.agent, as.request);
+          const notes = await readAgentNotes(dir);
+          const before = readFileSync(file());
+          const options = first ? { base } : {};
+          let projectAttempts = 0;
+          const markerError = () =>
+            Object.assign(new Error("tracking unavailable"), { code: "EIO" });
+          const io = {
+            writeFile: async (path: string, data: string | Uint8Array) => {
+              if (path.startsWith(`${file()}.`)) ++projectAttempts;
+              if (fault === "write" && path.includes(".json.pending.")) throw markerError();
+              writeFileSync(path, data);
+            },
+            rename: async (a: string, b: string) => {
+              if (fault === "rename" && b.endsWith(".json.pending")) throw markerError();
+              renameSync(a, b);
+            },
+          };
+          const failed = await applyCalls(dir, textTo("Two"), ctx(), io, undefined, {
+            ...as,
+            ...options,
+          });
+          expect(failed).toMatchObject({
+            ok: false,
+            refusal: {
+              index: null,
+              code: "project.write.ioFailed",
+              errno: "EIO",
+              message: expect.stringContaining("request"),
+              fix: expect.stringContaining("apply again"),
+            },
+          });
+          expect(projectAttempts).toBe(0);
+          expect(readFileSync(file())).toEqual(before);
+          expect(await readRequest(dir, as.agent, as.request)).toEqual(previous);
+          expect(await readAgentNotes(dir)).toEqual(notes);
+          expect(await step(textTo("Two"), options)).toMatchObject({ ok: true, written: true });
+          writeFileSync(file(), before); // the user undoes the successful retry
+          expect(await step(textTo("Three"), options)).toMatchObject({
+            ok: false,
+            refusal: { code: "conflict.changedSince" },
+          });
+          expect(readFileSync(file())).toEqual(before);
+          // A command outside the request can still save on a drive that refuses its marker.
+          expect(await applyCalls(dir, textTo("Other"), ctx(), io)).toMatchObject({
+            ok: true,
+            written: true,
+          });
+        },
+      );
+
       /** The project temp file fills the disk. Restoring the request may itself fail. */
       const fullAtWrite = (fault: "write" | "read" | "cleanup") => {
         let full = false;
@@ -2134,35 +2196,53 @@ describe("applyCalls with a base (#248)", () => {
         });
       });
 
-      it("an unreadable marker cannot make an undo safe to overwrite (#397, #427)", async () => {
-        const base = await inspectId();
-        let saved = false;
-        const io = {
-          ...QUICK,
-          rename: async (a: string, b: string) => {
-            if (saved && b.includes(join(".kinetic", "requests")))
-              throw Object.assign(new Error("full"), { code: "ENOSPC" });
-            renameSync(a, b);
-            if (b === file()) saved = true;
-          },
-        };
-        expect(
-          await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
-        ).toMatchObject({ ok: true, written: true });
-        writeFileSync(file(), TEXT);
-        const unreadable = {
-          ...QUICK,
-          lstat: async (path: string) => {
-            if (path.endsWith(".pending"))
-              throw Object.assign(new Error("unreadable"), { code: "EIO" });
-            return REAL_IO.lstat(path);
-          },
-        };
-        expect(
-          await applyCalls(dir, textTo("Two"), ctx(), unreadable, undefined, { ...as, base }),
-        ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
-        expect(readFileSync(file(), "utf8")).toBe(TEXT);
-      });
+      it.each(["stamp", "cleanup"])(
+        "an unreadable marker after failed %s cannot make an undo safe to overwrite (#397, #427)",
+        async (fault) => {
+          const base = await inspectId();
+          let saved = false;
+          const io = {
+            ...QUICK,
+            rename: async (a: string, b: string) => {
+              if (fault === "stamp" && saved && b.includes(join(".kinetic", "requests")))
+                throw Object.assign(new Error("full"), { code: "ENOSPC" });
+              renameSync(a, b);
+              if (b === file()) saved = true;
+            },
+            unlink: async (path: string) => {
+              if (fault === "cleanup" && saved && path.endsWith(".json.pending"))
+                throw Object.assign(new Error("unavailable"), { code: "EIO" });
+              await REAL_IO.unlink(path);
+            },
+          };
+          expect(
+            await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
+          ).toMatchObject({ ok: true, written: true });
+          expect(textOf()).toBe("One");
+          expect(await readRequest(dir, as.agent, as.request)).toMatchObject({ last: null });
+          writeFileSync(file(), TEXT);
+          const unreadable = {
+            ...QUICK,
+            lstat: async (path: string) => {
+              if (path.endsWith(".pending"))
+                throw Object.assign(new Error("unreadable"), { code: "EIO" });
+              return REAL_IO.lstat(path);
+            },
+          };
+          expect(
+            await applyCalls(dir, textTo("Two"), ctx(), unreadable, undefined, { ...as, base }),
+          ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+          expect(await step(textTo("Two"))).toMatchObject({
+            ok: false,
+            refusal: { code: "conflict.baseUnknown" },
+          });
+          expect(readFileSync(file(), "utf8")).toBe(TEXT);
+          expect(await step(textTo("Two"), { base: await inspectId() })).toMatchObject({
+            ok: true,
+            written: true,
+          });
+        },
+      );
 
       it("a failed rename lets the same step retry with its original read on the first try (#397)", async () => {
         const base = newReadId(await inspect());

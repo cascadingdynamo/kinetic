@@ -1071,6 +1071,22 @@ describe("the guard on the bytes a write read (#248)", () => {
     await batch({ guard: async () => ({ calls: [set("test.prefs.flag", false)], warnings: [] }) });
     expect(JSON.parse(read()).prefs["test.prefs.flag"]).toBe(false);
   });
+
+  it("failed request tracking refuses the write before publishing any agent note", async () => {
+    writeFileSync(file(), SAMPLE);
+    let noted = false;
+    const r = await batch({
+      trackWrite: async () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      },
+      beforeWrite: async () => {
+        noted = true;
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    expect(noted).toBe(false);
+    expect(read()).toBe(SAMPLE);
+  });
 });
 
 describe("the snapshot before a write (plan Task 21)", () => {
@@ -1201,7 +1217,7 @@ describe("the snapshot before a write (plan Task 21)", () => {
       undefined,
       undefined,
       {
-        beforeWrite: async () => {
+        trackWrite: async () => {
           const token = readdirSync(lock)[0];
           if (attempts.length === 0) writeFileSync(file(), `${SAMPLE}\n`);
           return async (written: boolean) => {

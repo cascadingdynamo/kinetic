@@ -520,14 +520,16 @@ export type InverseCheck = (inverse: OperationCall) => string | null;
 type AfterAttempt = (written: boolean) => Promise<void>;
 
 /** Called just before each attempt, with the bytes of project.json it was made on, the bytes
-    about to be written and whether the write upgrades an older file. A returned callback runs
-    once for that attempt, still under the write lock, before any retry. Neither hook can turn
-    a successful project write into a refusal or a refusal into success. */
-export type BeforeWrite = (w: {
-  bytes: Buffer;
-  next: Buffer;
-  upgrade: boolean;
-}) => Promise<void> | Promise<AfterAttempt | undefined>;
+    about to be written and whether the write upgrades an older file. */
+export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
+
+interface WriteHooks {
+  /** A tracked request must prepare successfully before the write. Settle each attempt
+      under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
+  trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
+  /** After the upgrade backup and tracking, for best-effort snapshots and agent notes. */
+  beforeWrite?: BeforeWrite;
+}
 
 /**
  * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
@@ -749,7 +751,7 @@ export async function applyProjectBatch(
   exact?: ExactBytes,
   ctx: OperationContext = createOperationContext(),
   watch?: WriteWatch,
-  o: {
+  o: WriteHooks & {
     /** An undo or redo: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
@@ -758,8 +760,6 @@ export async function applyProjectBatch(
         (`changedOutside`), also when this write's own read found nothing new (the session's
         reload read the save first). */
     unheard?: readonly Touched[];
-    /** After the upgrade backup, for snapshots and the request ledger (`BeforeWrite`). */
-    beforeWrite?: BeforeWrite;
     /** The write lock's seam (`write-lock.ts`), for tests. */
     lock?: WriteLockSeam;
     /** Checks the bytes read before each try of the change (`WriteGuard`). */
@@ -788,7 +788,7 @@ export async function applyProjectBatch(
         runCtx,
         dry ? undefined : watch,
         o.flip === true,
-        o.beforeWrite,
+        o,
         o.unheard ?? [],
         dry,
         o.guard,
@@ -832,7 +832,7 @@ async function applyNow(
   ctx: OperationContext,
   watch: WriteWatch | undefined,
   flip: boolean,
-  beforeWrite: BeforeWrite | undefined,
+  hooks: WriteHooks,
   unheard: readonly Touched[],
   /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
   dry = false,
@@ -909,8 +909,14 @@ async function applyNow(
           return refuse({ key: "project.write.backupFailed" }, `${doing}: ${reasonOf(e)}`);
         }
       }
-      const finish = await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
-      if (finish) after = finish;
+      if (hooks.trackWrite) {
+        try {
+          after = await hooks.trackWrite(next);
+        } catch (e) {
+          return diskRefusal(e, "Couldn't save the request history in .kinetic");
+        }
+      }
+      await hooks.beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
       return null;
     };
     const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first);
