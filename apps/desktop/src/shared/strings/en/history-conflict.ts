@@ -47,22 +47,22 @@ export const historyConflict = {
   "history.value.ofClip": {
     text: "{value} of “{clip}”",
     slot: "label",
-    note: "A clip's value in the conflict question's list ('Opacity of “Title”'). {value} is the value's name. {clip} is the Timeline name or the clip id if the name is missing or ambiguous.",
+    note: "A clip's value in the conflict question's list ('Opacity of “Title”'). {value} is the value's name. {clip} is the Timeline name or the clip id if the name is missing or two clips would have the same value label.",
   },
   "history.value.timing": {
     text: "Timing of “{clip}”",
     slot: "label",
-    note: "A clip's start frame or length in the conflict question's list. {clip} is the Timeline name or the clip id if the name is missing or ambiguous.",
+    note: "A clip's start frame or length in the conflict question's list. {clip} is the Timeline name or the clip id if the name is missing or two clips would have the same value label.",
   },
   "history.value.place": {
     text: "Track of “{clip}”",
     slot: "label",
-    note: "Which track a clip sits on in the conflict question's list. {clip} is the Timeline name or the clip id if the name is missing or ambiguous.",
+    note: "Which track a clip sits on in the conflict question's list. {clip} is the Timeline name or the clip id if the name is missing or two clips would have the same value label.",
   },
   "history.value.clip": {
     text: "Clip “{clip}”",
     slot: "label",
-    note: "A whole clip in the conflict question's list when it was added, removed, renamed or turned on or off. {clip} is the Timeline name or the clip id if the name is missing or ambiguous.",
+    note: "A whole clip in the conflict question's list when it was added, removed, renamed or turned on or off. {clip} is the Timeline name or the clip id if the name is missing or two clips would have the same value label.",
   },
   "history.value.settings": {
     text: "Video Settings",

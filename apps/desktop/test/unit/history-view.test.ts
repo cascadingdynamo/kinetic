@@ -212,6 +212,21 @@ describe("History names clips as the Timeline does (#552)", () => {
     expect(valuesText([{ clip: "one", path: ["from"] }], src)).toBe("Timing of “Rect”");
     expect(touchedName({ clip: "missing", path: [] }, src)).toBe("Clip “missing”");
   });
+
+  it("keeps timing changes distinct when a fallback id matches another clip's name", () => {
+    const clips = [
+      { id: "Badge", component: "Rect" },
+      { id: "two", component: "Rect" },
+      { id: "third", component: "Badge" },
+    ];
+    const src = { doc: { tracks: [{ clips }] } };
+    const touched = clips.map(({ id }) => ({ clip: id, path: ["from"] }));
+    touched.push({ clip: "Badge", path: ["duration"] });
+    expect(entryName(entry({ by: "outside", seq: 1, calls: [], touched }), src)).toBe("3 Changes");
+    expect(valuesText(touched, src)).toBe(
+      "Timing of “Badge”, Timing of “two” and Timing of “third”",
+    );
+  });
 });
 
 describe("an agent's change from kinetic apply (no calls) is named by what it touched (fix 1: C1)", () => {

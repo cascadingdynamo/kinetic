@@ -444,20 +444,22 @@ export function touchedName(touched: Touched, src: NameSource = {}, useClipId = 
 /** The most values a sentence names; the rest are counted. */
 export const VALUES_NAMED = 3;
 
-/** Start and length are one timing change per clip. When two clips have the same shown
-    name and value, keep both changes and tell them apart by id in the conflict question. */
+/** Start and length are one timing change per clip. If two clips share a value label,
+    use ids throughout the list so one clip's id can't collide with another's name. */
 function valueNames(
   values: readonly Touched[],
   src: NameSource,
   named?: (v: Touched) => string | undefined,
 ): string[] {
-  const names: string[] = [];
-  for (const [name, group] of Map.groupBy(values, (v) => named?.(v) ?? touchedName(v, src))) {
-    const clips = new Map(group.map((v) => ["clip" in v ? v.clip : undefined, v]));
-    if (clips.size === 1) names.push(name);
-    else for (const v of clips.values()) names.push(touchedName(v, src, true));
+  const clips = new Map<string, string | undefined>();
+  for (const value of values) {
+    const name = named?.(value) ?? touchedName(value, src);
+    const clip = "clip" in value ? value.clip : undefined;
+    if (clips.has(name) && clips.get(name) !== clip)
+      return [...new Set(values.map((v) => named?.(v) ?? touchedName(v, src, true)))];
+    clips.set(name, clip);
   }
-  return names;
+  return [...clips.keys()];
 }
 
 /** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more.
