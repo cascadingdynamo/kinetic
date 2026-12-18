@@ -9,6 +9,7 @@ import {
   createWindowHost,
   type HostWindowLike,
   lockDownNewContents,
+  MAX_PREPARED,
   OPEN_WITHIN_MS,
   WINDOW_URL,
   type WindowHostDeps,
@@ -165,6 +166,28 @@ function setup(over: Partial<WindowHostDeps> = {}) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+describe("prepare: keys never opened are forgotten (#78)", () => {
+  it("remembers at most MAX_PREPARED keys, the oldest forgotten first", () => {
+    const { host, open } = setup();
+    const n = process.env.KINETIC_FUZZ === "large" ? 200_000 : 5_000;
+    for (let i = 0; i < n; i++) host.prepare({ ...SPEC, key: `k${i.toString(36)}` });
+    const last = `k${(n - 1).toString(36)}`;
+    const forgotten = `k${(n - 1 - MAX_PREPARED).toString(36)}`;
+    expect(host.handleOpen(urlOf(forgotten), forgotten)).toEqual({ action: "deny" });
+    expect(open(last)).toBeDefined();
+  });
+
+  it("a key past its time is dropped at the next prepare", () => {
+    let t = 0;
+    const { host } = setup({ now: () => t });
+    host.prepare({ ...SPEC, key: "old" });
+    t = OPEN_WITHIN_MS;
+    host.prepare({ ...SPEC, key: "new" });
+    t = 0; // even were the clock to go back, the old key is gone
+    expect(host.handleOpen(urlOf("old"), "old")).toEqual({ action: "deny" });
+  });
+});
 
 describe("handleOpen: only prepared windows, from the main window's page", () => {
   it("denies a key the page never prepared", () => {
