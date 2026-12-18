@@ -109,6 +109,10 @@ export class ProjectReads implements Reads {
     return this.chains.has(id);
   }
 
+  inputsAt(readId: string) {
+    return this.chains.get(readId)?.inputs;
+  }
+
   async snapshot<T extends { bytes: Buffer | null }>(
     readId: string | undefined,
     load: () => Promise<T>,

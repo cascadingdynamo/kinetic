@@ -20,8 +20,10 @@ import { rangeOf } from "../../src/main/mcp/tools/check.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
 import { input as lookInput } from "../../src/main/mcp/tools/look.js";
+import { setSetting } from "../../src/main/mcp/tools/settings.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -86,8 +88,6 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-const NO_SETTINGS = { userDataDir: "/none", settings: [] };
-
 /** A server of its own, as far as a call goes through it (server.ts). */
 function serve(
   gate: CallContext["gate"] = async () => ({ access: "allowed" }),
@@ -96,19 +96,15 @@ function serve(
 ) {
   const seen = new SeenProjects();
   const queue = new EditQueue();
-  const powers = powersOf(
-    [dir],
-    () => Promise.reject(new Error("no export here")),
-    seen,
-    NO_SETTINGS,
-  );
+  const profile = { userDataDir: base, settings: CORE_SETTINGS };
+  const powers = powersOf([dir], () => Promise.reject(new Error("no export here")), seen, profile);
   return async (tool: Tool, input: object, signal = new AbortController().signal) => {
     const turn = tool.access === "editing" ? queue.enter() : undefined;
     const answer = await runTool(tool, input, {
       project: async () => dir,
       isOutside: async () => false,
       reads: seen.hear(input, [dir]),
-      settings: settingsReader(NO_SETTINGS),
+      settings: settingsReader(profile),
       agent: "agent:Test",
       signal,
       renderer: async () => ({
@@ -154,6 +150,62 @@ const ask = (read_id: string | undefined, calls: OperationCall[], more: object =
 });
 
 describe("an edit", () => {
+  it("warns on every use of a read after the component or an asset changed (#417)", async () => {
+    const badge = join(dir, "components", "Badge.ts");
+    const asset = join(dir, "private.png");
+    writeFileSync(asset, "first");
+    save((d) => {
+      d.assets = [{ id: "logo", type: "image", path: "private.png" }];
+    });
+    const id = await look();
+    const before = project();
+    writeFileSync(badge, readFileSync(badge, "utf8").replace("0.5 + 0.5", "0.4 + 0.6"));
+    writeFileSync(asset, "a different size");
+    for (const dry_run of [true, false, false]) {
+      const r = await server(edit, ask(id, [width(640)], { dry_run }));
+      expect(r.ok, r.text).toBe(true);
+      expect(r.data).toMatchObject({
+        warnings: [expect.stringMatching(/Component code changed.*[Aa]sset.*changed/)],
+      });
+      expect(r.text).not.toMatch(/private\.png|[0-9a-f]{64}/);
+      if (dry_run) expect(project()).toEqual(before);
+    }
+    expect(project().settings.width).toBe(640);
+    expect((await server(edit, ask(await look(), [width(660)]))).data).toMatchObject({
+      warnings: [],
+    });
+  });
+
+  it("reports incomplete input checks and still refuses a conflicting edit", async () => {
+    save((d) => {
+      d.assets = [{ id: "logo", type: "image", path: "missing.png" }];
+    });
+    const id = await look();
+    writeFileSync(join(dir, "components", "Badge.ts"), "export default {");
+    const r = await server(edit, ask(id, [width(640)]));
+    expect(r.ok, r.text).toBe(true);
+    expect(r.text).toMatch(/compare component code.*compare all asset files/);
+    save((d) => {
+      d.settings.width = 321;
+    });
+    expect((await server(edit, ask(id, [width(600)]))).text).toContain("conflict.changedSince");
+    expect(project().settings.width).toBe(321);
+  });
+
+  it("a project setting checks project.json only", async () => {
+    const r = await server(setSetting, {
+      setting_id: "kinetic.test.allowed",
+      value: 4,
+      read_id: await look(),
+      request_id: "one",
+    });
+    expect(r.ok, r.text).toBe(true);
+    expect(r.data).toMatchObject({
+      written: true,
+      note: expect.stringMatching(/didn't check component code or asset files/),
+    });
+  });
+
   it("gives what `kinetic apply` gives", async () => {
     const copy = join(base, "copy");
     cpSync(dir, copy, { recursive: true });

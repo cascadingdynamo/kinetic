@@ -184,9 +184,12 @@ interface Store {
   refuses?(id: string, value: unknown): Promise<SettingsRefusal | null>;
 }
 
+type Intent = "read" | "write";
+
 async function openAppFile(
   name: "settings.json" | "machine.json",
   o: AgentSettingsOptions,
+  intent: Intent,
 ): Promise<Store | Refused> {
   const { userDataDir: dir } = o;
   const io = ioOf(o.io);
@@ -201,16 +204,26 @@ async function openAppFile(
       : null;
   const early = await waits();
   if (early) return refuse(early);
-  /** The app's changes from while the file was held go on top of it at its next start: a write now
-      would be lost under them, or set them aside. */
-  const pends = async (): Promise<SettingsRefusal | null> =>
-    (await io.lstat(join(dir, name + PENDING_SUFFIX)).catch(() => null))
-      ? {
-          code: "setting.busy",
-          message: say`Kinetic has changes waiting to be saved to ${name}.`,
-          fix: say`Try again in a minute. If they still wait, quit Kinetic and start it again.`,
-        }
-      : null;
+  /** Until the app handles pending changes, a read could be stale and a write could be lost. */
+  const pends = async (): Promise<SettingsRefusal | null> => {
+    try {
+      await io.lstat(join(dir, name + PENDING_SUFFIX));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      return {
+        code: "setting.busy",
+        message: say`Kinetic can't check whether ${name} has changes waiting to be saved.`,
+        fix: say`Try again in a minute. If this continues, ask the user to check access to the settings folder.`,
+      };
+    }
+    return {
+      code: "setting.busy",
+      message: say`Kinetic has changes waiting to be saved to ${name}.`,
+      fix: say`Try again in a minute. If they still wait, quit Kinetic and start it again.`,
+    };
+  };
+  // The app may apply and remove a pending file during the read, or create one.
+  const pending = intent === "read" ? await pends() : null;
   // only reads: a broken file stays where it is for the app, which has its backup
   const { file, read } = await KeyedFile.load(dir, name, io, {
     createDir: false,
@@ -226,6 +239,10 @@ async function openAppFile(
       message: say`${name} can't be read.`,
       fix: say`Start Kinetic: it repairs the file from its backup. Then try again.`,
     });
+  if (intent === "read") {
+    const busy = pending ?? (await pends());
+    if (busy) return refuse(busy);
+  }
   return {
     values: file.values(),
     refuses: pends,
@@ -339,9 +356,13 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
 }
 
 /** Where `def`'s value is kept, opened. */
-async function open(def: AnySettingDef, o: AgentSettingsOptions): Promise<Store | Refused> {
-  if (def.scope === "user") return openAppFile("settings.json", o);
-  if (def.scope === "machine") return openAppFile("machine.json", o);
+async function open(
+  def: AnySettingDef,
+  o: AgentSettingsOptions,
+  intent: Intent,
+): Promise<Store | Refused> {
+  if (def.scope === "user") return openAppFile("settings.json", o, intent);
+  if (def.scope === "machine") return openAppFile("machine.json", o, intent);
   if (o.projectDir === undefined)
     return refuse({
       code: "setting.needsProject",
@@ -387,7 +408,7 @@ function valueIn(def: AnySettingDef, values: Values): ValueBefore & { bad?: true
   return { value, stored, ...(bad ? { bad } : {}) };
 }
 
-/** Every setting with its value. One whose value can't be given says why (`noValue`); `problems`
+/** Every setting with its value. One whose value can't be given says why (`noValue`); `unreadable`
     has the refusal of each file that can't be read. */
 export async function listSettings(
   o: AgentSettingsOptions,
@@ -399,7 +420,7 @@ export async function listSettings(
       settings.push(entryOf(def, { noValue: "blocked" }));
       continue;
     }
-    const store = stores.get(def.scope) ?? (await open(def, o));
+    const store = stores.get(def.scope) ?? (await open(def, o, "read"));
     stores.set(def.scope, store);
     if ("values" in store) settings.push(entryOf(def, store));
     else
@@ -424,7 +445,7 @@ export async function getSetting(
   const found = find(id, o);
   if ("refusal" in found) return found;
   if (isBlocked(found.def)) return refuse(blocked(found.def));
-  const store = await open(found.def, o);
+  const store = await open(found.def, o, "read");
   return "refusal" in store ? store : { ok: true, setting: entryOf(found.def, store) };
 }
 
@@ -523,7 +544,7 @@ async function ready(
   if (refusal) return refuse(refusal);
   const bad = change && badValue(def, change.value, o);
   if (bad) return bad;
-  const store = await open(def, o);
+  const store = await open(def, o, "write");
   if ("refusal" in store) return store;
   const was = valueIn(def, store.values);
   if (was.bad) return refuse(storedUnusable(def));
