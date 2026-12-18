@@ -196,6 +196,98 @@ describe("unsaved changes at the end", () => {
   });
 });
 
+describe("invalid input at the end (#286)", () => {
+  it("holds a user's quit before any ending step, then allows a retry after correction", async () => {
+    const { holdQuitForWrites } = await import("../../src/main/end-run.js");
+    const { closeHeld, holdWindowClose, setCloseHeld } = await import(
+      "../../src/main/close-hold.js"
+    );
+    const focus = vi.fn();
+    let blocked: Promise<void> | undefined;
+    const wc = {
+      on: vi.fn(),
+      isDestroyed: () => false,
+      send: (_channel: string, key: string, question: boolean) => {
+        blocked = ending.closeBlocked(key, question);
+      },
+    };
+    vi.mocked(window.kinetic.window.setCloseHeld).mockImplementation(async (on, n, question) =>
+      setCloseHeld(wc as never, on, n, question),
+    );
+    type Listener = (event: { preventDefault(): void }) => void;
+    let close: Listener | undefined;
+    const win = {
+      webContents: wc,
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      on: (event: string, listener: Listener) => {
+        if (event === "close") close = listener;
+      },
+    };
+    holdWindowClose(win as never);
+    let before: Listener | undefined;
+    const exited = vi.fn();
+    const app = {
+      on: (_event: "before-quit", listener: Listener) => {
+        before = listener;
+      },
+      quit() {
+        const event = { preventDefault: vi.fn() };
+        before?.(event);
+        if (!event.preventDefault.mock.calls.length) close?.(event);
+        if (!event.preventDefault.mock.calls.length) exited();
+      },
+    };
+    const finish = vi.fn(async () => {});
+    holdQuitForWrites(app, finish, { closeHeld: () => closeHeld(win as never) });
+    const off = ending.holdCloseWhileUnsaved();
+    const corrected = ending.holdEndingInput("settings", focus);
+    app.quit();
+    await blocked;
+    expect(focus).toHaveBeenCalledOnce();
+    expect(finish).not.toHaveBeenCalled();
+    expect(exited).not.toHaveBeenCalled();
+    corrected();
+    app.quit();
+    await vi.waitFor(() => expect(exited).toHaveBeenCalledOnce());
+    expect(finish).toHaveBeenCalledOnce();
+    off();
+  });
+
+  it("keeps Settings open if the quit also asks it to close, leaving unrelated windows alone", async () => {
+    closeRequests.length = 0;
+    const focus = vi.fn();
+    const corrected = ending.holdEndingInput("settings", focus);
+    await ending.closeBlocked("settings");
+    await ending.closeBlocked("preview");
+    expect(closeRequests).toEqual(["preview"]);
+    expect(focus).toHaveBeenCalledOnce();
+    corrected();
+  });
+
+  it("shows the field before offering to discard project edits and never counts it as one", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const focus = vi.fn();
+    const corrected = ending.holdEndingInput("settings", focus);
+    expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 0, false);
+    expect(ending.unsavedTotal()).toBe(0);
+    await keepOne();
+    await ending.closeBlocked();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(asked).toEqual([]);
+    expect(closed).toBe(0);
+    corrected();
+    expect(held.at(-1)).toBe(true);
+    await ending.closeBlocked();
+    expect(asked[0]?.title).toBe("Quit without saving changes?");
+    expect(h.unsavedCount()).toBe(1);
+    expect(closed).toBe(0);
+    off();
+  });
+});
+
 describe("the Code Editor's typing a save refused joins the one question (review 48B C2)", () => {
   /** A source like the Code Editor's: files a refused save holds. */
   function source(files: string[]) {
@@ -499,6 +591,27 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       d.cleanup();
     }
   });
+  it("stops when Settings input becomes invalid while a Code Editor save is in flight", async () => {
+    const d = await setup(false);
+    const closing = ending.closeBlocked();
+    try {
+      await d.start.promise;
+      const focus = vi.fn();
+      const corrected = ending.holdEndingInput("settings", focus);
+      d.release.resolve();
+      await closing;
+      expect(focus).toHaveBeenCalledOnce();
+      expect(closed).toBe(0);
+      expect(held.at(-1)).toBe(true);
+      corrected();
+      expect(held.at(-1)).toBe(false);
+    } finally {
+      d.release.resolve();
+      await closing;
+      d.cleanup();
+    }
+  });
+
   it("saves all pending typing before a clean quit without asking", async () => {
     const d = await setup(false);
     try {

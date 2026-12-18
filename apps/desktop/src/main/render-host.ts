@@ -32,6 +32,8 @@ import {
   jsonBytes,
   named,
   projectLength,
+  quoted,
+  resolveFrame,
   say,
 } from "@kinetic/engine";
 import { markMuted, type Problem, validateProject } from "@kinetic/project";
@@ -44,6 +46,7 @@ import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
   ClipBoundsMap,
   DrawCost,
+  DrawNotice,
   HostJob,
   HostReply,
   JobLimits,
@@ -151,6 +154,8 @@ interface ExportStream {
 
 interface Pending {
   stream?: ExportStream;
+  /** Only jobs that draw have a range. Its notice stays undefined until the load reply. */
+  draw: { frame: number; last: number; notice?: DrawNotice | null } | undefined;
   /** Task 8 load problems of the project, reported along with the worker's. */
   loadProblems: Problem[];
   /** The project's document, for marking muted problems. */
@@ -167,6 +172,37 @@ interface Pending {
   onChecked?: OnChecked;
 }
 type OnChecked = (frame: number, clipErrors: ClipError[], cost?: DrawCost) => void;
+type JobFailure = Error | ((pending: Pending) => Error);
+
+function drawRange(job: HostJob): Pending["draw"] {
+  if (job.type === "render") return { frame: job.frame, last: job.frame };
+  if (job.type === "check") return { frame: job.first, last: job.last };
+  if (job.type === "export") return { frame: 0, last: job.video.total - 1 };
+  return undefined;
+}
+
+/** Check the worker's claim only when needed, against this job's own document. */
+function processGone(reason: string, p: Pending): Error {
+  const notice = p.draw?.notice;
+  const generic = new Error(`render host process gone (${reason}); the job was not completed`);
+  if (!notice) return generic;
+  try {
+    const { frame, clipId, component } = notice;
+    const { project } = validateProject(p.doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    if (project && Number.isInteger(frame) && frame >= 0 && frame < projectLength(project)) {
+      const matches = resolveFrame(project, new Map(), frame).items.filter(
+        (c) => c.clipId === clipId,
+      );
+      if (matches.length === 1 && matches[0]?.component === component)
+        return new Error(
+          say`render host process gone (${named(reason)}) while drawing clip ${quoted(clipId)} (${quoted(component)}) at frame ${frame}`,
+        );
+    }
+  } catch {
+    // A failure to reconstruct the frame must never prevent the window from reopening.
+  }
+  return generic;
+}
 
 /** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
     reason (#15), never left out. */
@@ -324,10 +360,7 @@ export class RenderHost {
         this.markBroken("crashed before becoming ready, repeatedly");
         return;
       }
-      this.replaceWindow(
-        new Error(`render host process gone (${details.reason}); the job was not completed`),
-        decision.delayMs,
-      );
+      this.replaceWindow((p) => processGone(details.reason, p), decision.delayMs);
     });
 
     this.windowReady = false;
@@ -342,16 +375,16 @@ export class RenderHost {
     releaseOld();
   }
 
-  private failPending(err: Error): void {
+  private failPending(err: JobFailure): void {
     for (const [id, p] of [...this.pending]) {
       this.finish(id);
-      p.reject(err);
+      p.reject(typeof err === "function" ? err(p) : err);
     }
     this.relay.endAll();
   }
 
   /** Fails every pending job with `err` and swaps in a fresh window (after `delayMs`). */
-  private replaceWindow(err: Error, delayMs = 0): void {
+  private replaceWindow(err: JobFailure, delayMs = 0): void {
     this.failPending(err);
     const old = this.win;
     if (this.closed) return;
@@ -505,8 +538,17 @@ export class RenderHost {
     }
     const p = this.pending.get(msg.jobId);
     if (!p) return;
+    // Any further reply for this job supersedes its previous draw, including a watchdog skip.
+    if (p.draw?.notice) p.draw.notice = null;
     switch (msg.type) {
+      case "slow-draw":
+        if (p.draw?.notice !== undefined) {
+          p.draw.notice =
+            msg.draw?.frame === p.draw.frame && p.draw.frame <= p.draw.last ? msg.draw : null;
+        }
+        return;
       case "loaded": {
+        if (p.draw) p.draw.notice = null;
         for (const problem of msg.problems) p.problems.push(problem);
         const table = tableAfterLoad([...p.loadProblems, ...msg.problems], msg.components);
         if (p.stream) {
@@ -545,11 +587,13 @@ export class RenderHost {
           return;
         }
         p.stream.frames = msg.done;
+        if (p.draw) p.draw.frame = msg.done;
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
         return;
       case "checked":
         this.heartbeat.warm();
+        if (p.draw) p.draw.frame++;
         p.stopped.length = 0; // they are in its clip errors
         p.onChecked?.(msg.frame, msg.clipErrors, msg.cost);
         if (!msg.ended) return;
@@ -658,12 +702,20 @@ export class RenderHost {
       .update(JSON.stringify([load.componentCode, load.project]))
       .digest("hex");
     const jobId = this.nextJob++;
+    const limits: JobLimits = {
+      ...this.limits,
+      files: p.componentFiles,
+      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
+      skip: this.skipsFor(project, hash),
+    };
+    const request = job(jobId, limits);
     const problems: Problem[] = [];
     const stopped: string[] = [];
     let stop = () => {};
     const result = new Promise<Result>((res, rej) => {
       stop = () => this.stop(jobId, abortError(stopped));
       this.pending.set(jobId, {
+        draw: drawRange(request),
         loadProblems: p.problems,
         doc: p.json,
         problems,
@@ -677,13 +729,7 @@ export class RenderHost {
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
       });
     });
-    const limits: JobLimits = {
-      ...this.limits,
-      files: p.componentFiles,
-      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
-      skip: this.skipsFor(project, hash),
-    };
-    this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
+    this.win.webContents.send(JOB_CHANNEL, request);
     signal?.addEventListener("abort", stop, { once: true });
     result.catch(() => {}).finally(() => signal?.removeEventListener("abort", stop));
     return { result, problems };

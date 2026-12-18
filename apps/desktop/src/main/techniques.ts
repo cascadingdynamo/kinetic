@@ -1,6 +1,6 @@
 /**
- * Technique folders (#350), PROVISIONAL: their format may change or go once a trial has shown whether
- * they help (plan, Task 20), so all of it is in this file and nothing else may be built on it. A
+ * The technique folder format (#350) remains provisional after the trial (#415). It may change
+ * or go away, so all of it is in this file and nothing else may be built on it. A
  * technique is a folder in the project's `techniques` folder with a SKILL.md, laid out as Agent
  * Skills are (agentskills.io): a head with `name` and `description`, then text.
  *
