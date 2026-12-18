@@ -229,16 +229,18 @@ interface TextControlProps extends ControlProps {
 
 function TextControl({ def, labelId, describedBy, end, placeholder, onError }: TextControlProps) {
   const value = useSetting<string>(def.id);
-  const [text, setText] = useState(value);
+  // The registry shows writes before they land. A rollback must not erase the edit that
+  // failed or newer typing. With no edit the field follows resets and outside changes.
+  const [draft, showDraft] = useState<{ text: string }>();
+  const latest = useRef<typeof draft>(undefined);
+  const pending = useRef<typeof draft>(undefined);
+  const setDraft = (next: typeof draft) => {
+    latest.current = next;
+    showDraft(next);
+  };
+  const text = draft?.text ?? value;
   // The error shows once a save was tried (Enter, or leaving the field) and stays until fixed.
   const [tried, setTried] = useState(false);
-  const latest = useRef(value);
-  useEffect(() => {
-    // a change from elsewhere (a reset, an import) shows here
-    latest.current = value;
-    setText(value);
-    setTried(false);
-  }, [value]);
   const error = textError(def, text);
   const invalid = error !== undefined;
   const restarting = useRestarting();
@@ -258,24 +260,38 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
   const told = useRef(onError);
   told.current = onError;
   useEffect(() => told.current?.(showsError), [showsError]);
-  const save = (next = latest.current) => {
-    if (textError(def, next) !== undefined) {
+  const change = (next: string) => {
+    // Retyping our pending value still depends on its write succeeding.
+    if (pending.current?.text === next) setDraft(pending.current);
+    else setDraft(next === value ? undefined : { text: next });
+    if (textError(def, next) === undefined) setTried(false);
+  };
+  const save = () => {
+    const edit = latest.current;
+    if (!edit || edit === pending.current) return;
+    if (textError(def, edit.text) !== undefined) {
       setTried(true);
       return;
     }
-    if (!restarting && next !== value && next !== getValue(def.id)) void commitValue(def, next);
+    if (edit.text === getValue(def.id)) {
+      setDraft(undefined);
+      return;
+    }
+    if (restarting) return;
+    pending.current = edit;
+    void commitValue(def, edit.text).then((saved) => {
+      if (pending.current === edit) pending.current = undefined;
+      if (saved && latest.current === edit) setDraft(undefined);
+    });
   };
   const saveRef = useRef(save);
   saveRef.current = save;
   // An unfocused document can clear its active field without dispatching blur. Settle it too.
-  // If blur already saved, the registry has the new value even while the disk is busy.
   useLayoutEffect(() => onEndingInput(() => saveRef.current()), []);
   useEffect(() => () => saveRef.current(), []);
   const fill = (next: string) => {
-    latest.current = next;
-    setText(next);
-    setTried(false);
-    save(next);
+    change(next);
+    save();
   };
   return (
     <TextField
@@ -288,13 +304,9 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
       {...(placeholder !== undefined ? { placeholder } : {})}
       error={showsError && error !== undefined ? keyText(error) : undefined}
       reserveError
-      onChange={(v) => {
-        latest.current = v;
-        setText(v);
-        if (textError(def, v) === undefined) setTried(false);
-      }}
-      onEnter={() => save()}
-      onBlur={() => save()}
+      onChange={change}
+      onEnter={save}
+      onBlur={save}
       {...(end ? { end: end(fill) } : {})}
     />
   );
