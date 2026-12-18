@@ -20,7 +20,7 @@
  */
 import "./panel.css";
 import "./checks.css";
-import { MUTED_CLIP_GONE, type MuteTarget } from "@kinetic/project";
+import { MUTED_CLIP_GONE, type MuteTarget, sameDocument } from "@kinetic/project";
 import {
   type ReactElement,
   type RefObject,
@@ -54,7 +54,7 @@ import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
-import { useStore } from "../store.js";
+import { type ProjectState, type StoreState, useStore } from "../store.js";
 import { MuteCheckDialog } from "./checks-mute.js";
 
 type Severity = CheckEntry["severity"];
@@ -347,26 +347,77 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
  * while the focus is still the panel's or the page's (`focusStillHere`).
  */
 function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly string[]) {
-  const [left, setLeft] = useState<{ key: string; at: number } | null>(null);
+  const [left, setLeft] = useState<{ key: string; at: number; load: ProjectState["load"] } | null>(
+    null,
+  );
+  // Saving reloads project.json. Its payload clears worker warnings, briefly unmounting
+  // the very button we just focused. Check ownership before React removes that button.
+  const returning = useRef<
+    | { key: string; button: HTMLElement }
+    | { key: string; cleared: StoreState["workerProblems"] }
+    | null
+  >(null);
+  const workers = useStore((s) => s.workerProblems);
+  useLayoutEffect(
+    () =>
+      useStore.subscribe(({ project, opens, workerProblems }, before) => {
+        const pending = returning.current;
+        if (!pending || project?.load === before.project?.load) return;
+        returning.current = null; // one reload only, never carry the request into another edit
+        if (
+          "button" in pending &&
+          hostDocument(pending.button).activeElement === pending.button &&
+          before.project &&
+          project &&
+          before.opens === opens &&
+          before.project.load.assets !== project.load.assets &&
+          project.reloadedFiles?.length === 1 &&
+          project.reloadedFiles[0] === "project.json" &&
+          sameDocument(before.project.load.project, project.load.project)
+        )
+          returning.current = { key: pending.key, cleared: workerProblems };
+      }),
+    [],
+  );
   useLayoutEffect(() => {
     const el = root.current;
-    if (!left || !el || keys.includes(left.key)) return;
-    setLeft(null);
-    // the user went elsewhere while the change was applied: the focus stays there
-    if (!focusStillHere(el, hostDocument(el).activeElement)) return;
+    const pending = returning.current;
+    if (!el || (!left && !pending)) return;
+    const active = hostDocument(el).activeElement;
+    let at: number;
+    if (left) {
+      returning.current = null;
+      // A source may remove the row after the operation resolves. Wait only for this edit.
+      const current = left.load === useStore.getState().project?.load;
+      if (current && keys.includes(left.key)) return;
+      setLeft(null);
+      if (!current || !focusStillHere(el, active)) return;
+      at = left.at;
+    } else {
+      if (!pending || !("cleared" in pending) || workers === pending.cleared) return;
+      returning.current = null;
+      // Even a move to the panel's own filter during the gap was deliberate.
+      if (!focusStillHere(el, active) || el.contains(active)) return;
+      at = keys.indexOf(pending.key);
+      if (at < 0) return;
+    }
     const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
-    const row = rows[Math.min(left.at, rows.length - 1)];
+    const row = rows[Math.min(at, rows.length - 1)];
     const to =
       row?.querySelector<HTMLElement>("[data-mute], [data-unmute]") ??
       row?.querySelector<HTMLElement>("button") ??
       el.querySelector<HTMLElement>("[data-checks-filter]");
     to?.focus();
-  }, [left, keys, root]);
+    if (left && row?.dataset.rowKey && to && row.contains(to)) {
+      returning.current = { key: row.dataset.rowKey, button: to };
+    }
+  }, [left, keys, root, workers]);
   /** Use the row's current place, or its place when Mute opened if it already left. */
   return (key: string, change: Promise<boolean>, openedAt = 0) => {
     const at = keys.indexOf(key);
     void change.then((ok) => {
-      if (ok) setLeft({ key, at: at < 0 ? openedAt : at });
+      const load = useStore.getState().project?.load;
+      if (ok && load) setLeft({ key, at: at < 0 ? openedAt : at, load });
     });
   };
 }
