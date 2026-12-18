@@ -26,6 +26,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readRequest, recordRequest } from "../../src/main/agent-requests.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
+import { REAL_IO } from "../../src/main/atomic-file.js";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import {
   KEPT_REVISIONS,
@@ -1966,18 +1967,135 @@ describe("applyCalls with a base (#248)", () => {
         expect(colorOf()).toBe("#101010");
       });
 
-      it("a write that failed leaves the next read a new one", async () => {
-        const io = {
-          ...QUICK,
-          rename: async (a: string, b: string) => {
-            if (b === file()) throw Object.assign(new Error("full"), { code: "ENOSPC" });
-            renameSync(a, b);
-          },
-        };
-        const o = { request: "r-1", agent: "Claude", base: await inspectId() };
-        expect(await applyCalls(dir, textTo("One"), ctx(), io, undefined, o)).toMatchObject({
+      it.each([false, true])(
+        "a refused dry run cannot make a pre-rename read new after undo (timestamp fails %s, #427)",
+        async (failStamp) => {
+          const before = await inspect();
+          let now = 1_765_900_000_000; // advance the simulated clock only at read and rename
+          const base = newReadId(before, now - 1);
+          const older = newReadId(before, now - 2);
+          const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+          const waiting = Promise.withResolvers<void>();
+          const released = Promise.withResolvers<void>();
+          const lock = join(dir, ".kinetic", "write.lock");
+          const dryIo = {
+            ...QUICK,
+            mkdir: async (path: string, recursive: boolean) => {
+              if (path === lock) {
+                // The dry run has checked the step and wants to save its refusal.
+                waiting.resolve();
+                await released.promise;
+              }
+              await REAL_IO.mkdir(path, recursive);
+            },
+          };
+          let during = "";
+          let dry: ReturnType<typeof applyCalls> | undefined;
+          let stamps = 0;
+          const io = {
+            ...QUICK,
+            rename: async (a: string, b: string) => {
+              if (b.includes(join(".kinetic", "requests")) && ++stamps === 2 && failStamp)
+                throw Object.assign(new Error("full"), { code: "ENOSPC" });
+              if (b !== file()) return renameSync(a, b);
+              dry = applyCalls(dir, textTo("Dry"), ctx(), dryIo, undefined, {
+                ...as,
+                base: older,
+                dryRun: true,
+              });
+              await Promise.race([waiting.promise, dry]);
+              during = newReadId(await inspect(), ++now);
+              renameSync(a, b);
+              ++now;
+              writeFileSync(b, TEXT); // the user takes the change back immediately
+            },
+            rmdir: async (path: string) => {
+              await REAL_IO.rmdir(path);
+              if (path === lock && dry) {
+                released.resolve();
+                await dry; // the waiting dry run gets the next turn
+              }
+            },
+          };
+          try {
+            expect(
+              await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
+            ).toMatchObject({ ok: true, written: true });
+            expect(await dry).toMatchObject({
+              ok: false,
+              refusal: { code: "conflict.baseUnknown" },
+            });
+            expect(during).not.toBe("");
+            expect(await step(textTo("Two"), { base: during })).toMatchObject({
+              ok: false,
+              refusal: { code: "conflict.baseUnknown" },
+            });
+            expect(readFileSync(file(), "utf8")).toBe(TEXT);
+            expect(stamps).toBe(2);
+          } finally {
+            released.resolve();
+            clock.mockRestore();
+          }
+        },
+      );
+
+      const fullAtRename = {
+        ...QUICK,
+        rename: async (a: string, b: string) => {
+          if (b === file()) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+          renameSync(a, b);
+        },
+      };
+
+      it("a failed rename lets the same step retry with its original read on the first try (#397)", async () => {
+        const base = newReadId(await inspect());
+        expect(
+          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, { ...as, base }),
+        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(readFileSync(file(), "utf8")).toBe(TEXT);
+        expect(await readRequest(dir, as.agent, as.request)).toBeNull();
+        expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
+        expect(textOf()).toBe("One");
+      });
+
+      it("a failed later step keeps previous steps and still respects the user's undo (#397)", async () => {
+        const base = newReadId(await inspect());
+        expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
+        const previous = await readRequest(dir, as.agent, as.request);
+        expect(
+          await applyCalls(dir, textTo("Two"), ctx(), fullAtRename, undefined, as),
+        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(textOf()).toBe("One");
+        expect(await readRequest(dir, as.agent, as.request)).toEqual(previous);
+        expect(await step(textTo("Two"))).toMatchObject({ ok: true, written: true });
+        writeFileSync(file(), TEXT);
+        expect(await step(textTo("Three"), { base })).toMatchObject({
           ok: false,
+          refusal: { code: "conflict.changedSince" },
         });
+        expect(readFileSync(file(), "utf8")).toBe(TEXT);
+      });
+
+      it("a failed rename doesn't make a later edit by the user the request's own (#397)", async () => {
+        const base = await inspectId();
+        expect(
+          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, { ...as, base }),
+        ).toMatchObject({ ok: false });
+        userEdit((d) => {
+          titleOf(d).props.text = "One";
+        });
+        expect(await step(textTo("Two"), { base })).toMatchObject({
+          ok: false,
+          refusal: { code: "conflict.changedSince" },
+        });
+        expect(textOf()).toBe("One");
+      });
+
+      it("a write that failed leaves the next read a new one", async () => {
+        const o = { request: "r-1", agent: "Claude", base: await inspectId() };
+        expect(
+          await applyCalls(dir, textTo("One"), ctx(), fullAtRename, undefined, o),
+        ).toMatchObject({ ok: false });
         expect(await step(textTo("One"), { base: await inspectId() })).toMatchObject({ ok: true });
       });
 

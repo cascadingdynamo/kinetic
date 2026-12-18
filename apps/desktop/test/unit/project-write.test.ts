@@ -1188,6 +1188,37 @@ describe("the snapshot before a write (plan Task 21)", () => {
     expect(read()).toBe(V1);
   });
 
+  it("settles each attempt under the same lock, even when another program saved first", async () => {
+    writeFileSync(file(), SAMPLE);
+    const lock = join(dir, ".kinetic", "write.lock");
+    const attempts: { written: boolean; sameLock: boolean }[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        beforeWrite: async () => {
+          const token = readdirSync(lock)[0];
+          if (attempts.length === 0) writeFileSync(file(), `${SAMPLE}\n`);
+          return async (written: boolean) => {
+            attempts.push({ written, sameLock: readdirSync(lock)[0] === token });
+            throw new Error("failed to update the ledger");
+          };
+        },
+      },
+    );
+    expect(attempts).toEqual([
+      { written: false, sameLock: true },
+      { written: true, sameLock: true },
+    ]);
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
   it("a snapshot that fails never stops the change", async () => {
     writeFileSync(file(), SAMPLE);
     const seen: Seen[] = [];

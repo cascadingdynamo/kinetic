@@ -107,6 +107,32 @@ export async function recordRequest(
   await prune(p.requests, io).catch(() => {}); // a prune that fails only keeps stale ledgers
 }
 
+/**
+ * Stage a step under the project's write lock. Until the replace finishes, no read can count as
+ * newer than it. A crash leaves that conservative time in place. On a known failure, put back
+ * the ledger after the check, or remove the provisional first step (#397). Finish before giving
+ * up the lock, so another command can't save an earlier time in the gap (#427).
+ */
+export async function stageRequestStep(
+  dir: string,
+  agent: string,
+  id: string,
+  next: RequestLedger,
+  previous: RequestLedger | null,
+  io: Partial<FileIo>,
+): Promise<(written: boolean) => Promise<void>> {
+  const pending = { ...next, time: Number.MAX_SAFE_INTEGER };
+  await recordRequest(dir, agent, id, pending, io);
+  return async (written) => {
+    // Only replace our own provisional entry. A missing or unreadable one proves nothing.
+    const current = await readRequest(dir, agent, id, io);
+    if (JSON.stringify(current) !== JSON.stringify(pending)) return;
+    const settled = written ? { ...next, time: Date.now() } : previous;
+    if (settled === null) await ioOf(io).unlink(placeOf(dir, agent, id).file);
+    else await recordRequest(dir, agent, id, settled, io);
+  };
+}
+
 /** Deletes ledgers not written for `REQUEST_KEPT_MS`, in plain agent folders only. */
 async function prune(requests: string, io: FileIo): Promise<void> {
   const before = Date.now() - REQUEST_KEPT_MS;

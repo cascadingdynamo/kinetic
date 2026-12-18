@@ -515,10 +515,19 @@ export async function whileNoWrite<T>(
  * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
  * run on every call, so an undo that would fail them must stop the change first.
  */
-/** Called just before a change is written, with the bytes of project.json it was made on, the
-    bytes about to be written (`next`) and whether the write upgrades a file in an older format.
-    Rejecting changes nothing. */
-export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
+export type InverseCheck = (inverse: OperationCall) => string | null;
+
+type AfterAttempt = (written: boolean) => Promise<void>;
+
+/** Called just before each attempt, with the bytes of project.json it was made on, the bytes
+    about to be written and whether the write upgrades an older file. A returned callback runs
+    once for that attempt, still under the write lock, before any retry. Neither hook can turn
+    a successful project write into a refusal or a refusal into success. */
+export type BeforeWrite = (w: {
+  bytes: Buffer;
+  next: Buffer;
+  upgrade: boolean;
+}) => Promise<void> | Promise<AfterAttempt | undefined>;
 
 /**
  * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
@@ -544,8 +553,6 @@ export function writeDocumentOf(bytes: Buffer): ProjectDoc | null {
   const parsed = parseProjectText(base.text, "project.json");
   return "problem" in parsed || !isObject(parsed.json) ? null : parsed.json;
 }
-
-export type InverseCheck = (inverse: OperationCall) => string | null;
 
 /**
  * Runs `call` on `<dir>/project.json` and writes the result. Never throws: every failure is a
@@ -751,9 +758,7 @@ export async function applyProjectBatch(
         (`changedOutside`), also when this write's own read found nothing new (the session's
         reload read the save first). */
     unheard?: readonly Touched[];
-    /** Runs once the change is known to be written, just before the write (after the upgrade's
-        backup), with the bytes read: the snapshot (`snapshots.ts`). A failure in it never stops
-        the change. */
+    /** After the upgrade backup, for snapshots and the request ledger (`BeforeWrite`). */
     beforeWrite?: BeforeWrite;
     /** The write lock's seam (`write-lock.ts`), for tests. */
     lock?: WriteLockSeam;
@@ -890,6 +895,7 @@ async function applyNow(
     if (dry) return WOULD_WRITE;
     // the backup is made after every check, just before the write (one copy per bytes); then
     // the snapshot, which never stops the change
+    let after: AfterAttempt | undefined;
     const first = async (): Promise<ProjectWriteRefusal | null> => {
       if (base.upgrade) {
         try {
@@ -903,10 +909,12 @@ async function applyNow(
           return refuse({ key: "project.write.backupFailed" }, `${doing}: ${reasonOf(e)}`);
         }
       }
-      await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
+      const finish = await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
+      if (finish) after = finish;
       return null;
     };
     const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first);
+    await after?.(written === "written").catch(() => {});
     if (written === "written")
       return {
         inverse: r.inverse,
