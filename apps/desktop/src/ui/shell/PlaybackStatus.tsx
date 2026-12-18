@@ -10,8 +10,13 @@ import { sizeText } from "../size-text.js";
 import { useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
 
+/** A newer file supplies only its version. The canvas and clock defaults describe the editor. */
+function useVideoProject() {
+  return useStore((s) => (s.project?.load.readOnly ? null : s.project));
+}
+
 export function PlaybackStatus() {
-  const project = useStore((s) => s.project);
+  const project = useVideoProject();
   const frame = useStore((s) => s.playback.frame);
   const playing = useStore((s) => s.playback.playing);
   const speed = useStore((s) => s.playback.speed);
@@ -60,7 +65,7 @@ export function DroppingStatus({ dropping }: { dropping: boolean }) {
 
 /** The video's size and aspect ratio, next to the project name. */
 export function VideoSizeStatus() {
-  const project = useStore((s) => s.project);
+  const project = useVideoProject();
   if (!project) return null;
   const { width, height } = videoSizeOf(project.load.project);
   const text = sizeText(width, height);

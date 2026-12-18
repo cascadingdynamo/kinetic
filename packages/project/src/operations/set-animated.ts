@@ -1,4 +1,4 @@
-import { type Animatable, resolveAnimatable } from "@kinetic/engine";
+import { type Animatable, resolveAnimatable, say } from "@kinetic/engine";
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, isKeyed, takenIds } from "./clips.js";
@@ -75,9 +75,9 @@ export const setAnimated: Operation<SetAnimatedPayload> = {
     if (typeof d === "string") return d;
     if (p.animated) {
       if (isKeyed(v.value))
-        return `${v.label} is already animated: change its keys with setKeyframe`;
-      if (!d.def.animatable) return `${v.label} can't be animated: set its value with setProp`;
-    } else if (!isKeyed(v.value)) return `${v.label} is not animated`;
+        return say`${v.label} is already animated: change its keys with setKeyframe`;
+      if (!d.def.animatable) return say`${v.label} can't be animated: set its value with setProp`;
+    } else if (!isKeyed(v.value)) return say`${v.label} is not animated`;
     return null;
   },
 

@@ -15,14 +15,17 @@
  * kept bytes to what it wrote, so a reload that reads them finds nothing new: ours are told from
  * others' by content, never by timing.
  */
+
 import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import type { Problem, Touched } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
+import { bundleComponents, type OpeningSources } from "./bundle-components.js";
 import { readWithRetry } from "./keyed-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -149,6 +152,8 @@ export interface SessionSeam {
 /** The seam, and where the session tells of another program's save of project.json. */
 export interface SessionOptions extends SessionSeam {
   onOutside?: (c: OutsideChange) => void;
+  /** Only the initial read contributes component sources to the opening copy. */
+  opening?: OpeningSources;
 }
 
 /** Events within this long of each other become one reload. */
@@ -248,10 +253,11 @@ export class ProjectSession {
   }
 
   /** Reads the folder through the seam (`bytes`: project.json as already read). */
-  private load(bytes?: Buffer | null): Promise<LoadedProject> {
+  private load(bytes?: Buffer | null, opening?: OpeningSources): Promise<LoadedProject> {
+    const bundle = this.bundle ?? bundleComponents;
     return loadProjectFolder(this.dir, {
       io: this.io,
-      ...(this.bundle ? { bundle: this.bundle } : {}),
+      bundle: opening ? (dir) => bundle(dir, undefined, opening) : bundle,
       ...(bytes !== undefined ? { bytes } : {}),
     });
   }
@@ -362,7 +368,7 @@ export class ProjectSession {
       this.stopWatching();
       const reason = cause instanceof Error ? cause.message : String(cause);
       this.report(
-        `Kinetic can't watch this folder for changes: ${reason}. Reopen the project to try again.`,
+        say`Kinetic can't watch this folder for changes: ${quoted(reason)}. Reopen the project to try again.`,
         [],
       );
       return;
@@ -384,7 +390,7 @@ export class ProjectSession {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Tells the UI about a problem; no load, so the last good project stays on screen. */
-  private report(message: string, changed: string[]): void {
+  private report(message: Sentence, changed: string[]): void {
     this.send({
       dir: this.dir,
       name: basename(this.dir),
@@ -557,7 +563,7 @@ export class ProjectSession {
       if (this.closed) return;
       if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
-      this.report(`Couldn't reload the project: ${why}`, changedNow);
+      this.report(say`Couldn't reload the project: ${quoted(why)}`, changedNow);
       if (this.ownWrites > this.readWrites && this.retriedFor !== this.ownWrites) {
         this.retriedFor = this.ownWrites;
         this.changed.add("project.json");
@@ -585,7 +591,7 @@ export class ProjectSession {
     let loaded: LoadedProject;
     let load: Awaited<ReturnType<typeof buildLoadPayload>>;
     try {
-      loaded = await session.load();
+      loaded = await session.load(undefined, seam.opening);
       load = await buildLoadPayload(loaded);
     } catch (e) {
       throw projectFsError(e, abs) ?? e;

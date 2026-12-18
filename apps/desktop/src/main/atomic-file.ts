@@ -5,6 +5,7 @@
  * the moment the session ends, and copies that never overwrite an earlier one. No knowledge of
  * what the files hold.
  */
+
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -18,7 +19,7 @@ import {
 } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { MAX_JSON_DEPTH, say, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { fitFileName } from "../shared/file-name.js";
 import { readPlainFile } from "./bounded-file.js";
 import { jsonTextWithin } from "./store-json.js";
@@ -253,7 +254,7 @@ export function parseJsonText(text: string | Uint8Array): unknown {
   const json: unknown = JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
   // a file nested too deep is unreadable like one that isn't JSON (#263): the walks after this
   // (checks, migrations, structured cloning to the page) would overflow on it
-  const deep = tooDeepProblem(json, "The file", MAX_JSON_DEPTH);
+  const deep = tooDeepProblem(json, say`The file`, MAX_JSON_DEPTH);
   if (deep !== null) throw new SyntaxError(deep);
   return json;
 }

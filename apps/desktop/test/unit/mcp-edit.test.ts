@@ -420,7 +420,8 @@ describe("a component that was swapped", () => {
       const { text } = await server(edit, ask(id, [call]));
       expect(text).toContain("Refused (conflict.changedSince)");
       expect(text).toContain("component");
-      expect(text).toContain('Fix: Call find with {"kind":"clip","item":"c1"');
+      expect(text).toContain("Fix: Call find with the arguments under Accepted");
+      expect(text).toContain('Accepted:\n- {"kind":"clip","item":"c1"');
     }
     const others: OperationCall[] = [
       { type: "moveClip", payload: { clip: "c1", from: 3 } },
@@ -660,9 +661,9 @@ describe("what others changed", () => {
     const id = await look();
     userSets(5);
     const { text } = await server(edit, ask(id, [size(77)]));
-    expect(text).toContain('Fix: Call find with {"kind":"clip","item":"c1"');
+    expect(text).toContain('Accepted:\n- {"kind":"clip","item":"c1"');
     expect(text).not.toMatch(/revision|\bbase\b/i);
-    const again = /Call find with (\{.*?\}) and/.exec(text)?.[1] ?? "";
+    const again = /Accepted:\n- (\{.*\})/.exec(text)?.[1] ?? "";
     const next = idOf(await server(find, JSON.parse(again)));
     expect((await server(edit, ask(next, [size(77)]))).ok).toBe(true);
   });

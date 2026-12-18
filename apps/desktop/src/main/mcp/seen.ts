@@ -12,10 +12,11 @@
  * forgotten here, for room or by a restart, only makes more of the project unseen, with one gap: an
  * older session that gives no id can't be told from a new one.
  */
+
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   addChanged,
   type Conflict,
@@ -40,11 +41,11 @@ import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-
 import { writeDocumentOf } from "../project-write.js";
 import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
 import { MAX_UNSEEN } from "./budgets.js";
-import { cut } from "./items.js";
+import { quote } from "./quote.js";
 import type { Chain, Reads } from "./tool.js";
 import { type FindInput, shownBy } from "./tools/find.js";
 
-type Refused = Refusal & { fix: string };
+type Refused = Refusal & { fix: Sentence };
 
 /** In place of a revision, in the id of a chain that names no state. */
 const NO_STATE = "0".repeat(16);
@@ -152,9 +153,9 @@ export class ProjectReads implements Reads {
     if (bytes && revisionOf(bytes) === at) return bytes;
     return {
       code: "look.beforeGone",
-      message: `Kinetic doesn't have the project any more as "${cut(readId, 40)}" saw it: use the read_id of a newer find.`,
+      message: say`Kinetic doesn't have the project any more as ${quote(readId, 40)} saw it: use the read_id of a newer find.`,
       field: "before",
-      fix: "Look without `before`. To compare after your next edit, call find first and give the read_id you get from it.",
+      fix: say`Look without \`before\`. To compare after your next edit, call find first and give the read_id you get from it.`,
     };
   }
 
@@ -280,8 +281,8 @@ export class ProjectReads implements Reads {
     if (!most || most[1] === 0) return refusal;
     const [name, n] = most;
     const all = conflicts.length === 1 ? "it" : "them";
-    const which = n === conflicts.length ? all : `${n} of them`;
-    const said = `${message} "${cut(name, 40)}" wrote ${which} last.`;
+    const which = n === conflicts.length ? all : say`${n} of them`;
+    const said = say`${message} ${quote(name, 40)} wrote ${which} last.`;
     return said.length > MAX_REFUSAL_LENGTH ? refusal : { ...refusal, message: said };
   }
 
@@ -302,9 +303,9 @@ export class ProjectReads implements Reads {
     if (other !== undefined)
       return {
         code: "read.otherProject",
-        message: `"${readId}" is from this server's project "${cut(basename(other), 60)}": use one from this project.`,
+        message: say`${quoted(readId)} is from this server's project ${quote(basename(other), 60)}: use one from this project.`,
         field: "read_id",
-        fix: "Give the read_id of your last find in this project. If there is none, call find without it.",
+        fix: say`Give the read_id of your last find in this project. If there is none, call find without it.`,
       };
     const [, revision = "", mark] = READ_ID.exec(readId) ?? [];
     if (mark === this.mark) return "forgotten";
@@ -453,9 +454,11 @@ export class ProjectReads implements Reads {
       // a longer one isn't Kinetic's, and starts the same chain as none
       ...(readId && READ_ID.test(readId) ? { read_id: readId } : {}),
     };
+    // the call holds the project's ids, so it is data under the sentence
     return {
       ...refusal,
-      fix: `Call find with ${JSON.stringify(call)} and, while it has more, with each cursor. Decide again, then edit with the newest read_id.`,
+      accepted: call,
+      fix: say`Call find with the arguments under Accepted and, while it has more, with each cursor. Decide again, then edit with the newest read_id.`,
     };
   }
 }
@@ -509,16 +512,15 @@ const refused = (refusal: Refusal): ApplyResult => ({
 });
 
 /** No find clears the way: `find` cuts very long ids and names short, so they are never shown whole. */
-const TOO_LONG =
-  "No find can show all of it, because an id or a name in it is too long. Leave it as it is, and tell the user.";
+const TOO_LONG = say`No find can show all of it, because an id or a name in it is too long. Leave it as it is, and tell the user.`;
 const MISSING: Refusal = {
   code: "arguments.missing",
-  message: `"read_id" is missing: it says what you have seen of the project.`,
+  message: say`"read_id" is missing: it says what you have seen of the project.`,
   field: "read_id",
 };
 const expired = (readId: string): Refusal => ({
   code: "read.expired",
-  message: `Kinetic no longer knows what "${cut(readId, 40)}" has seen, as after a restart of its server, so this edit can't be checked.`,
+  message: say`Kinetic no longer knows what ${quote(readId, 40)} has seen, as after a restart of its server, so this edit can't be checked.`,
   field: "read_id",
 });
 const changedSince = (conflicts: Conflict[]): Refusal => ({
@@ -529,7 +531,7 @@ const changedSince = (conflicts: Conflict[]): Refusal => ({
 const neverShown = (conflicts: readonly Conflict[]) =>
   changedWords(
     conflicts,
-    `${conflicts.length === 1 ? "was" : "were"} never shown to you, as far as this server knows`,
+    say`${conflicts.length === 1 ? "was" : "were"} never shown to you, as far as this server knows`,
   );
 /** `never`: how many of them nobody is known to have changed. */
 const notShown = (conflicts: Conflict[], never: number): Refusal => ({
@@ -537,7 +539,10 @@ const notShown = (conflicts: Conflict[], never: number): Refusal => ({
   message:
     never === conflicts.length
       ? neverShown(conflicts)
-      : changedWords(conflicts, "changed or, as far as this server knows, were never shown to you"),
+      : changedWords(
+          conflicts,
+          say`changed or, as far as this server knows, were never shown to you`,
+        ),
   conflicts,
 });
 

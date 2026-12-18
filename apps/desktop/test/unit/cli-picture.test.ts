@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Diagnostics } from "../../src/diagnostics/index.js";
 
@@ -62,7 +63,7 @@ it.each([["render-frame", "--frame", "0"], ["contact-sheet"]])(
     const run = () => runCli([name, at.dir, ...more, "--out", out], diag);
     at.whileDrawing = () => save([{ id: "a", type: "image", path: "out.png" }]);
     expect(await run(), printed).toBe(1);
-    expect(printed).toContain(`cannot write ${out}: `);
+    expect(printed).toContain(`cannot write ${fileNamed(out)}: `);
     expect(readFileSync(out, "utf8")).toBe("mine");
     // and writes it when nothing changed
     save([]);

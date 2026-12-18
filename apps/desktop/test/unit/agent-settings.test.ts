@@ -2,9 +2,11 @@
  * Settings for agents (#104): what `kinetic settings` and the MCP tools may read and write, by each
  * setting's scope and access level, over real files in a temp profile and project.
  */
+
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { say } from "@kinetic/engine";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -178,7 +180,7 @@ describe("each access level", () => {
 
   it("ask: the fix names the row by its title and section; nothing is written", async () => {
     const r = refusal(await setSetting(KEPT, 5, o));
-    expect(r.fix).toContain('"Snapshots Kept" in Settings (Project tab, Snapshots)');
+    expect(r.fix).toContain('"Snapshots Kept" in Settings (Project tab, "Snapshots")');
     expect(existsSync(join(o.projectDir, ".kinetic"))).toBe(false);
     expect(refusal(await setSetting("kinetic.layout.presets", [], o)).fix).toContain("no row");
   });
@@ -390,7 +392,7 @@ describe("one approval (an Allow Once over MCP)", () => {
   });
 
   it("a no of the caller's own, also one that comes while the write waits, writes nothing", async () => {
-    const no = { code: "test.no", message: "No.", fix: "None." };
+    const no = { code: "test.no", message: say`No.`, fix: say`None.` };
     for (const id of [RANGE, PROJECT.id])
       for (const answers of [[no], ...(id === RANGE ? [] : [[null, no]])]) {
         const left = [...answers];

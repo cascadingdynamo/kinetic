@@ -3,6 +3,16 @@
  * answer. Nothing here throws: whatever goes wrong is a refusal whose whole text says the code, the
  * cause, the argument and what to do, in words that fit this server and not the command line.
  */
+import {
+  joined,
+  named,
+  oneLine,
+  pathText,
+  type Sentence,
+  say,
+  shortened,
+  zodSays,
+} from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import type { z } from "zod";
 import {
@@ -12,7 +22,7 @@ import {
   type AgentAccessCategory,
 } from "../../shared/agent-access.js";
 import { type Approvals, type Question, type Reply, refusedAnswer } from "./approval.js";
-import { MAX_REFUSAL } from "./budgets.js";
+import { jsonLine, MAX_REFUSAL } from "./budgets.js";
 import { quote } from "./quote.js";
 import {
   type Action,
@@ -138,9 +148,9 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
     : undefined;
 };
 
-/** A tool's refusal. `wrong`: what is wrong in a file, which may hold the file's own words, so it
-    is given as data beside Kinetic's sentence. */
-type ToolRefusal = Refusal & { fix?: string; wrong?: readonly string[] };
+/** A tool's refusal. `wrong`: what is wrong in the project, which may hold its own words, so it is
+    given as data under Kinetic's sentence, never in it. */
+type ToolRefusal = Refusal & { fix?: Sentence; wrong?: readonly Sentence[] };
 
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
 export function refusalText(tool: Tool, refusal: ToolRefusal): string {
@@ -149,17 +159,16 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   const message = refusal.message.replace(/\n\s+at [\s\S]*/, "");
   const own = refusal.fix !== undefined && !COMMAND_LINE.test(refusal.fix) ? refusal.fix : ANY_FIX;
   const field = fieldIn(tool, refusal);
+  // each on one line: text a builder let in unquoted can't start a line of Kinetic's
   let text = [
-    `Refused (${cut(code, 100)}): ${cut(message, 2000)}`,
-    ...(field === undefined ? [] : [`Argument: ${cut(field, 200)}`]),
-    `Fix: ${cut(fixFor(code, tool) ?? own, 700)}`,
-    ...(code.startsWith("arguments.") ? [`Example: ${JSON.stringify(tool.example)}`] : []),
+    `Refused (${oneLine(cut(code, 100))}): ${oneLine(cut(message, 2000))}`,
+    ...(field === undefined ? [] : [`Argument: ${oneLine(cut(field, 200))}`]),
+    `Fix: ${oneLine(cut(fixFor(code, tool) ?? own, 700))}`,
+    ...(code.startsWith("arguments.") ? [`Example: ${jsonLine(tool.example)}`] : []),
   ].join("\n");
   const list = (title: string, values: readonly unknown[]) => {
     const more = (n: number) => `\n- and ${n} more`;
-    const lines = values
-      .slice(0, MAX_LISTED)
-      .map((v) => `\n- ${cut(JSON.stringify(v) ?? "", 500)}`);
+    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(jsonLine(v), 500)}`);
     let added = `\n${title}:`;
     let n = 0;
     const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
@@ -179,7 +188,7 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
   return text;
 }
 
-const quoted = (name: string) => `"${cut(name, 100)}"`;
+const quoted = (name: string) => quote(name, 100);
 
 /** The value at `path` in what the agent sent. */
 const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
@@ -188,53 +197,55 @@ const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
     raw,
   );
 
-const TYPES: Readonly<Record<string, string>> = {
-  string: "text",
-  int: "a whole number",
-  number: "a number",
-  boolean: "true or false",
-  array: "a list",
-  object: "an object",
-  record: "an object",
+const TYPES: Readonly<Record<string, Sentence>> = {
+  string: say`text`,
+  int: say`a whole number`,
+  number: say`a number`,
+  boolean: say`true or false`,
+  array: say`a list`,
+  object: say`an object`,
+  record: say`an object`,
 };
 const typeOf = (value: unknown) =>
   value === null
-    ? "null"
+    ? say`null`
     : typeof value === "number" && !Number.isInteger(value)
-      ? String(value)
-      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? typeof value);
+      ? say`${value}`
+      : (TYPES[Array.isArray(value) ? "array" : typeof value] ?? say`${typeof value}`);
 
 /** What the value should have been, in words: "a whole number", "\"start\"". */
-function wanted(issue: z.core.$ZodIssue): string {
-  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? issue.expected;
+function wanted(issue: z.core.$ZodIssue): Sentence {
+  if (issue.code === "invalid_type") return TYPES[issue.expected] ?? say`${quoted(issue.expected)}`;
   if (issue.code === "invalid_value")
-    return issue.values
-      .slice(0, MAX_LISTED)
-      .map((v) => JSON.stringify(v))
-      .join(", ");
-  return issue.message;
+    return joined(
+      issue.values
+        .slice(0, MAX_LISTED)
+        .map((v) => (typeof v === "string" ? quoted(v) : named(String(v)))),
+      ", ",
+    );
+  return zodSays(issue);
 }
 
 /** The same for each way a union could have been met. */
-function ways(errors: readonly z.core.$ZodIssue[][]): string {
+function ways(errors: readonly z.core.$ZodIssue[][]): Sentence {
   const all = errors.flatMap(([issue]) => {
     if (!issue) return [];
-    const at = issue.path.map(String).join(".");
-    return [at ? `an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
+    const at = pathText(issue.path);
+    return [at ? say`an object in which ${quoted(at)} is ${wanted(issue)}` : wanted(issue)];
   });
-  const last = all.pop() ?? "";
-  return all.length > 0 ? `${all.join(", ")}, or ${last}` : last;
+  const last = all.pop() ?? say``;
+  return all.length > 0 ? say`${joined(all, ", ")}, or ${last}` : last;
 }
 
 /** Why the input isn't one the tool takes: every fault in the message, the first one's code. */
 function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
   const faults = error.issues.map((issue): Refusal => {
-    const at = issue.path.map(String).join(".");
+    const at = pathText(issue.path);
     if (issue.code === "unrecognized_keys") {
       const key = issue.keys[0] as string;
       return {
         code: "arguments.unknown",
-        message: `There is no argument ${issue.keys.slice(0, MAX_LISTED).map(quoted).join(", ")}${at && ` in ${quoted(at)}`}.`,
+        message: say`There is no argument ${joined(issue.keys.slice(0, MAX_LISTED).map(quoted), ", ")}${at ? say` in ${quoted(at)}` : ""}.`,
         field: at ? `${at}.${key}` : key,
         ...(at ? {} : { accepted: Object.keys(tool.input.shape) }),
       };
@@ -242,37 +253,40 @@ function argumentRefusal(tool: Tool, raw: unknown, error: z.ZodError): Refusal {
     const value = valueAt(raw, issue.path);
     const field = at === "" ? {} : { field: at };
     if (value === undefined)
-      return { code: "arguments.missing", message: `${quoted(at)} is missing.`, ...field };
+      return { code: "arguments.missing", message: say`${quoted(at)} is missing.`, ...field };
     if (issue.code === "invalid_type") {
-      const message = `${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
+      const message = say`${at ? quoted(at) : "The input"} must be ${wanted(issue)}, not ${typeOf(value)}.`;
       return { code: "arguments.wrongType", message, ...field };
     }
     const union = issue.code === "invalid_union" && issue.errors.length > 0;
     return {
       code: "arguments.badValue",
       message: union
-        ? `${quoted(at)} must be one of these: ${ways(issue.errors)}.`
-        : `${quoted(at)}: ${issue.message}.`,
+        ? say`${quoted(at)} must be one of these: ${ways(issue.errors)}.`
+        : say`${quoted(at)}: ${zodSays(issue)}.`,
       ...field,
       ...(issue.code === "invalid_value" ? { accepted: issue.values } : {}),
     };
   });
   const [first] = faults as [Refusal, ...Refusal[]];
-  const shown = faults.slice(0, MAX_LISTED).map((f) => cut(f.message, 300));
+  const shown = faults.slice(0, MAX_LISTED).map((f) => shortened(f.message, 300));
   const more = faults.length - shown.length;
-  return { ...first, message: `${shown.join(" ")}${more > 0 ? ` And ${more} more.` : ""}` };
+  return {
+    ...first,
+    message: say`${joined(shown, " ")}${more > 0 ? say` And ${more} more.` : ""}`,
+  };
 }
 
-const STOPPED: Refusal = { code: "call.stopped", message: "The call was stopped." };
+const STOPPED: Refusal = { code: "call.stopped", message: say`The call was stopped.` };
 /** What a power gets while a question waits. The agent never does: the form goes out instead. */
-const WAITING: Refusal = { code: "approval.waiting", message: "Kinetic has to ask first." };
+const WAITING: Refusal = { code: "approval.waiting", message: say`Kinetic has to ask first.` };
 /** An action that is never asked about, for a client that could show the question. */
 const DRY_RUN: AccessRefusal = {
   code: "approval.dryRun",
-  message: "Under Ask First there is no dry run. Nothing was changed.",
-  fix: "Leave out `dry_run`: Kinetic then asks the user.",
+  message: say`Under Ask First there is no dry run. Nothing was changed.`,
+  fix: say`Leave out \`dry_run\`: Kinetic then asks the user.`,
 };
-const ARGUMENT_FIX = "Correct the arguments and call again. The example shows a call that works.";
+const ARGUMENT_FIX = say`Correct the arguments and call again. The example shows a call that works.`;
 
 /** The category the gate must allow; null for a tool that only reads, and where `set_setting` says
     that none covers its input. Throws for anything else, so it is never taken for "no gate
@@ -309,8 +323,8 @@ export async function runTool(
   let started = false;
   const changed = () =>
     started && !tool.hints.readOnly
-      ? "Something may have been changed: read the project again before you go on."
-      : "Nothing was changed.";
+      ? say`Something may have been changed: read the project again before you go on.`
+      : say`Nothing was changed.`;
   const stopped = () => refused({ ...STOPPED, fix: changed() });
   // its powers end with the call, whoever still holds them
   const end = new AbortController();
@@ -321,9 +335,9 @@ export async function runTool(
     if (!input.success)
       return refused(
         { ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX },
-        input.error.issues.map((issue) => issue.path.map(String).join(".")),
+        input.error.issues.map((issue) => pathText(issue.path)),
       );
-    const category = categoryOf(tool, input.data as never);
+    const category = categoryOf(tool, input.data as Parameters<typeof categoryOf>[1]);
     let can = {};
     let asks: ToolAnswer["asks"];
     const call = [tool.name, rest.agent, input.data];
@@ -337,7 +351,9 @@ export async function runTool(
     };
     if (category !== null) {
       const { also } = tool;
-      const second = also ? await also.when(input.data as never, rest) : false;
+      const second = also
+        ? await also.when(input.data as Parameters<typeof also.when>[0], rest)
+        : false;
       // a guess could leave out what the user must allow
       if (typeof second !== "boolean") throw new Error(`${tool.name}: also.when gave no yes or no`);
       const categories = also && second ? [category, also.category] : [category];
@@ -375,7 +391,7 @@ export async function runTool(
         const no = await decide(action);
         if (!no || !acted || acted === action) return no;
         const before = "Kinetic had already let an earlier action of this call through";
-        return { ...no, message: `${no.message} ${before}: check what it did.` };
+        return { ...no, message: say`${no.message} ${before}: check what it did.` };
       };
       const first = await setting();
       if (first.access === "blocked" || (first.access === "ask" && !form))
@@ -398,7 +414,7 @@ export async function runTool(
     signal.throwIfAborted();
     started = true;
     const pictures: ToolAnswer["content"] = [];
-    const result = await tool.run(input.data as never, {
+    const result = await tool.run(input.data as Parameters<typeof tool.run>[0], {
       ...rest,
       signal,
       can: Object.freeze(can),
@@ -413,7 +429,7 @@ export async function runTool(
     const output = tool.output.safeParse(result);
     if (!output.success) throw output.error;
     return {
-      content: [...pictures, { type: "text", text: JSON.stringify(output.data) }],
+      content: [...pictures, { type: "text", text: jsonLine(output.data) }],
       ...(tool.picture ? {} : { structuredContent: output.data }),
     };
   } catch (error) {
@@ -421,8 +437,8 @@ export async function runTool(
     report(error);
     return refused({
       code: "tool.failed",
-      message: `An error inside Kinetic stopped "${tool.name}"; its details are in Kinetic's diagnostics.`,
-      fix: `${changed()} If the same call fails again, tell the user.`,
+      message: say`An error inside Kinetic stopped ${quoted(tool.name)}; its details are in Kinetic's diagnostics.`,
+      fix: say`${changed()} If the same call fails again, tell the user.`,
     } satisfies AccessRefusal);
   } finally {
     end.abort();

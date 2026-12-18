@@ -1,5 +1,10 @@
 /** How much text an agent is given at once, in characters (about four to a token). Every limit of
     the server is here; the trials (spec, T5) settle the numbers. */
+import { noHiddenBreaks } from "@kinetic/engine";
+
+/** Measure and send exactly the same JSON. Some line breaks take six characters once escaped. */
+export const jsonLine = (value: unknown): string => noHiddenBreaks(JSON.stringify(value) ?? "");
+export const sizeOf = (value: unknown): number => jsonLine(value).length;
 
 /** An answer, as its JSON. `detailed` is for an agent that asked for every value. */
 export const MAX_ANSWER = { concise: 8000, detailed: 32_000 } as const;

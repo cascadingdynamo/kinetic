@@ -7,6 +7,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { quoted } from "@kinetic/engine";
 import { operationTypes } from "@kinetic/project";
 import { z } from "zod";
 import { readPlainFile } from "../bounded-file.js";
@@ -311,7 +312,7 @@ export async function frictionReport(dir: string): Promise<FrictionReport[]> {
 
 function parsed(row: string): unknown {
   try {
-    return JSON.parse(row);
+    return JSON.parse(row) as unknown;
   } catch {
     return undefined;
   }
@@ -369,7 +370,7 @@ export function frictionText(report: readonly FrictionReport[]): string {
         lines.push(
           `    ${r.count} x ${r.code}${r.fields.length > 0 ? ` (${r.fields.join(", ")})` : ""}`,
         );
-      for (const n of t.notes) lines.push(`    ${n.kind}: "${n.note}"`);
+      for (const n of t.notes) lines.push(`    ${n.kind}: ${quoted(n.note)}`);
     }
   }
   return lines.join("\n");

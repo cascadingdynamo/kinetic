@@ -8,7 +8,7 @@ import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
-import { t } from "../shared/strings/index.js";
+import { ownText } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import { type ChecksFilter, DEFAULT_CHECKS } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
@@ -127,7 +127,7 @@ export interface StoreState {
 const gone = (): Problem => ({
   severity: "error",
   code: "project-folder-gone",
-  message: t("project.problem.gone"),
+  message: ownText("project.problem.gone"),
   path: [],
 });
 
@@ -184,6 +184,9 @@ export function clampFrame(n: number, duration: number): number {
 
 /** fps and length from a loaded project, or null when its settings are missing or invalid. */
 function readSettings(load: LoadPayload): { fps: number; length: number } | null {
+  // A newer project has no settings we can use. The timeline needs a positive
+  // frame rate for its ruler, but there is nothing to play or edit.
+  if (load.readOnly) return { fps: 30, length: 0 };
   const project: unknown = load.project;
   const settings =
     typeof project === "object" && project !== null && "settings" in project
@@ -278,7 +281,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
-        ...(p.reason === "open" ? { checksSettled: load.readOnly !== undefined } : {}),
+        checksSettled: load.readOnly !== undefined || (p.reason !== "open" && s.checksSettled),
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
@@ -299,9 +302,9 @@ export const useStore = create<StoreState>()((set, get) => ({
         severity: "error",
         code: "schema",
         // E17: what failed, then what to do, as one line of Live Checks
-        message: t("app.error.toast", {
-          what: t("project.problem.settings.what"),
-          fix: t("project.problem.settings.fix"),
+        message: ownText("app.error.toast", {
+          what: ownText("project.problem.settings.what"),
+          fix: ownText("project.problem.settings.fix"),
         }),
         path: ["settings"],
       });
@@ -312,7 +315,7 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   showDocument(doc) {
     const project = get().project;
-    if (!project || project.load.project === doc) return;
+    if (!project || project.load.readOnly || project.load.project === doc) return;
     const load = { ...project.load, project: doc };
     const settings = readSettings(load) ?? project;
     set((s) => ({

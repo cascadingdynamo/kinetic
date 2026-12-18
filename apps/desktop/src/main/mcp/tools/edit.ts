@@ -3,6 +3,7 @@
  * agent must have seen in seen.ts, the order in edit-queue.ts, the calls' own in the operations,
  * all reached through `context.can.editing`.
  */
+import { say } from "@kinetic/engine";
 import {
   createOperationContext,
   type FrameRange,
@@ -12,7 +13,7 @@ import {
 } from "@kinetic/project";
 import { z } from "zod";
 import { loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { defineTool, type Powers, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
@@ -135,8 +136,8 @@ function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeo
   for (const key of ["warnings", "changed", "created"] as const) {
     const all = r[key];
     const tooLong = () =>
-      JSON.stringify(out).length > MAX_ANSWER.concise &&
-      (key !== "warnings" || JSON.stringify(out.warnings).length > KEPT_WARNINGS);
+      sizeOf(out) > MAX_ANSWER.concise &&
+      (key !== "warnings" || sizeOf(out.warnings) > KEPT_WARNINGS);
     for (let n = all.length; n > 0 && tooLong(); ) {
       n = Math.floor(n * 0.9);
       Object.assign(out, { [key]: all.slice(0, n) });
@@ -220,12 +221,17 @@ export const edit = defineTool({
       const { warnings } = r.result;
       const missing = warnings.some((w) => w.includes("Unknown component "));
       return answerOf(
-        missing ? { ...r, result: { ...r.result, warnings: [WRITE_COMPONENT, ...warnings] } } : r,
+        missing
+          ? { ...r, result: { ...r.result, warnings: [say`${WRITE_COMPONENT}`, ...warnings] } }
+          : r,
       );
     }
     const { index, at, field, ...said } = r.refusal;
     const refusal = /doesn't know the component|components didn't compile/.test(said.message)
-      ? { ...said, fix: `Call check to see what is wrong with the component. ${WRITE_COMPONENT}` }
+      ? {
+          ...said,
+          fix: say`Call check to see what is wrong with the component. ${WRITE_COMPONENT}`,
+        }
       : said;
     if (index === null) return { ...refusal, ...(field === undefined ? {} : { field }) };
     // where in this tool's own input

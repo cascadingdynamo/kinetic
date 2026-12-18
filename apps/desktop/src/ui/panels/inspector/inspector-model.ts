@@ -87,9 +87,9 @@ export function valueAtFrame(
   frame: number,
   kind: ValueInterp,
 ): { animated: boolean; value: unknown } {
-  if (!isKeyframed(raw as never)) return { animated: false, value: raw };
+  if (!isKeyframed(raw)) return { animated: false, value: raw };
   if (!isAnimated(raw, kind)) return { animated: false, value: undefined };
-  return { animated: true, value: resolveAnimatable(raw as never, frame, kind) };
+  return { animated: true, value: resolveAnimatable(raw, frame, kind) };
 }
 
 /** How a unit word (`PropMeta.unit`, `UNIT_WORDS`) shows in a field's unit slot: a short mark,
