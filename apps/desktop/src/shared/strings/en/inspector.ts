@@ -48,10 +48,10 @@ export const inspector = {
     slot: "aria",
     note: "Accessible name of the menu that opens on a right-click (or the menu key) on a value's keyframe diamond in the Inspector; {name} is the value's name (Opacity).",
   },
-  "inspector.key.stopAnimating": {
+  "command.keyframe.stopAnimating": {
     text: "Stop Animating",
     slot: "menu",
-    note: "Item of the keyframe diamond's menu in the Inspector: removes every keyframe of the value and keeps the value it shows at the playhead (Undo puts the keyframes back).",
+    note: "Command, Edit menu item and item of the keyframe diamond's menu in the Inspector: removes every keyframe of the value being edited and keeps the value it shows at the playhead (Undo puts the keyframes back).",
   },
   "inspector.item.more": {
     text: "More for {list} {index}",

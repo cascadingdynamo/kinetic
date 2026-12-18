@@ -31,6 +31,9 @@ import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
+/** The text menu's items a test runs (text-menu.ts): what their roles run in the field. */
+type TextRole = "paste" | "copy" | "cut" | "selectAll" | "undo";
+
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
 type Cmd =
@@ -50,6 +53,8 @@ type Cmd =
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
+  | { id: number; cmd: "textMenus" }
+  | { id: number; cmd: "textMenuRun"; role: TextRole }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
@@ -261,6 +266,20 @@ const readJson = (file: string): unknown => {
   } catch (e) {
     return { unreadable: String(e) };
   }
+};
+
+/**
+ * Every native popup menu the app opened (the text field's, text-menu.ts), in order: each item's
+ * role (or label) and whether it is enabled. Recorded, never shown: a native menu would hold the
+ * test until it closes, and synthetic input never reaches it.
+ */
+const textMenus: { role: string; enabled: boolean }[][] = [];
+Menu.prototype.popup = function (this: Menu) {
+  textMenus.push(
+    this.items
+      .filter((i) => i.type !== "separator")
+      .map((i) => ({ role: i.role ?? i.label, enabled: i.enabled })),
+  );
 };
 
 /**
@@ -925,6 +944,15 @@ startWindowApp({
         return { open: !app.window.isDestroyed() };
       case "zoom":
         return app.window.webContents.getZoomFactor();
+      case "textMenus":
+        return textMenus;
+      case "textMenuRun": {
+        // what the last menu's item runs (its role's own webContents method), when it is enabled
+        const item = textMenus.at(-1)?.find((i) => i.role.toLowerCase() === c.role.toLowerCase());
+        if (!item?.enabled) return false;
+        app.window.webContents[c.role]();
+        return true;
+      }
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "holdWrites":

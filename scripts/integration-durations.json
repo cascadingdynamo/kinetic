@@ -46,6 +46,7 @@
     "app-snapshots.test.ts": 412,
     "app-space-rule.test.ts": 209,
     "app-tab-overflow.test.ts": 420,
+    "app-text-menu.test.ts": 40,
     "app-timeline-clip-states.test.ts": 185,
     "app-timeline-edits.test.ts": 936,
     "app-timeline-frames.alone.test.ts": 31,

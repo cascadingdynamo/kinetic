@@ -498,6 +498,11 @@ export interface AppHarness {
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
+  /** Every native text field menu opened so far (text-menu.ts), recorded instead of shown: each
+      item's role and whether it is enabled. */
+  textMenus(): Promise<{ role: string; enabled: boolean }[][]>;
+  /** Runs an item of the last text menu as choosing it does; false when it is missing or greyed. */
+  textMenuRun(role: "paste" | "copy" | "cut" | "selectAll" | "undo"): Promise<boolean>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
@@ -782,6 +787,9 @@ export async function launchApp(o: {
     },
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
+    textMenus: () => order.readOther(() => driver.call({ cmd: "textMenus" })),
+    textMenuRun: (role) =>
+      order.readOther(() => driver.call<boolean>({ cmd: "textMenuRun", role })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
