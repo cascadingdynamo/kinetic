@@ -20,6 +20,17 @@ const CODE = /\.([cm]?[jt]sx?|json)$/i;
 
 type Project = Pick<LoadedProject, "dir" | "json">;
 
+/** Only a confirmed absence can leave a name free. A failed check stops this output. */
+class Unverified extends Error {}
+function unavailable(): never {
+  throw new Unverified();
+}
+function absent(error: unknown): null {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (code === "ENOENT" || code === "ENOTDIR") return null;
+  return unavailable();
+}
+
 interface Place {
   dev: bigint;
   ino: bigint;
@@ -27,9 +38,9 @@ interface Place {
 }
 /** What is at `path`, links followed; null when nothing is. */
 async function placeOf(path: string): Promise<Place | null> {
-  const found = await stat(path, { bigint: true }).catch(() => null);
+  const found = await stat(path, { bigint: true }).catch(absent);
   if (!found) return null;
-  const real = await realpath(path).catch(() => resolve(path));
+  const real = await realpath(path).catch(unavailable);
   return { dev: found.dev, ino: found.ino, real };
 }
 /** By id, which also knows a hard link. Some drives on Windows give no id (0) or change it, so by
@@ -53,11 +64,10 @@ const folded = (name: string) => name.normalize("NFC").toLowerCase();
 /** Where the project's assets are, or belong when they are missing. */
 async function assetPaths({ dir, json }: Project): Promise<string[]> {
   // as it is now too: an asset may have been added since `json` was read
-  const text = await readFile(join(dir, "project.json"), "utf8").catch(() => "");
-  const now = parseProjectText(text);
-  return [...assetEntries(json), ...assetEntries("json" in now ? now.json : null)].map((a) =>
-    resolve(dir, a.path),
-  );
+  const text = await readFile(join(dir, "project.json"), "utf8").catch(absent);
+  const now = text === null ? { json: null } : parseProjectText(text);
+  if ("problem" in now) return unavailable();
+  return [...assetEntries(json), ...assetEntries(now.json)].map((a) => resolve(dir, a.path));
 }
 
 /** The files in a folder and its folders; a link isn't gone into, it may lead round in a circle. */
@@ -65,7 +75,7 @@ async function filesIn(folder: string): Promise<string[]> {
   const files: string[] = [];
   const folders = [folder];
   for (const at of folders)
-    for (const f of await readdir(at, { withFileTypes: true }).catch(() => []))
+    for (const f of (await readdir(at, { withFileTypes: true }).catch(absent)) ?? [])
       (f.isDirectory() ? folders : files).push(join(at, f.name));
   return files;
 }
@@ -73,12 +83,15 @@ async function filesIn(folder: string): Promise<string[]> {
 /** The files of the project that are there under a fixed name, and its assets. */
 async function ownFiles(project: Project): Promise<string[]> {
   const { dir } = project;
-  const top = await readdir(dir).catch(() => []);
-  const folders = [CODE_FOLDER, "techniques", LOCAL_DIR].map((f) => filesIn(join(dir, f)));
+  const top = await readdir(dir).catch(unavailable);
+  const [assets, ...folders] = await Promise.all([
+    assetPaths(project),
+    ...[CODE_FOLDER, "techniques", LOCAL_DIR].map((f) => filesIn(join(dir, f))),
+  ]);
   return [
     ...["project.json", ...top.filter((name) => PROJECT_FILE.test(name))].map((f) => join(dir, f)),
-    ...(await assetPaths(project)),
-    ...(await Promise.all(folders)).flat(),
+    ...assets,
+    ...folders.flat(),
   ];
 }
 
@@ -88,8 +101,11 @@ export async function whyNotWrite(file: string, project: Project): Promise<Sente
   try {
     why = await outputConflict(file, project);
   } catch (error) {
-    if (!(error instanceof LinkReadError)) throw error;
-    why = say`Kinetic cannot check a project link`;
+    if (error instanceof LinkReadError) why = say`Kinetic cannot check a project link`;
+    else if (error instanceof Unverified)
+      why = say`Kinetic cannot check whether the project needs this file`;
+    else throw error;
+    return say`cannot write ${fileNamed(file)}: ${why}. Check the project and output folders, then try again.`;
   }
   return why === null
     ? null
@@ -121,7 +137,7 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
   )
     return say`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`;
   if (!there) {
-    if ((await lstat(file).catch(() => null))?.isSymbolicLink())
+    if ((await lstat(file).catch(absent))?.isSymbolicLink())
       return say`it is a link to a file that isn't there`;
     // a missing file has no id, so by path: it would silently become the asset
     for (const path of await assetPaths(project)) {

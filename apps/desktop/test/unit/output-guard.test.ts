@@ -10,16 +10,35 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { readlink, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 
+type Step = "stat" | "lstat" | "readlink" | "readFile" | "readdir" | "realpath";
+let fault: { step: Step; path: string } | undefined;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
-  return { ...real, readlink: vi.fn(real.readlink), stat: vi.fn(real.stat) };
+  const read =
+    (step: Step) =>
+    async (...args: unknown[]) => {
+      if (fault?.step === step && fault.path === args[0]) {
+        fault = undefined;
+        throw Object.assign(new Error("unavailable"), { code: "EIO" });
+      }
+      return (real[step] as (...args: unknown[]) => Promise<unknown>)(...args);
+    };
+  return {
+    ...real,
+    stat: vi.fn(read("stat")),
+    lstat: read("lstat"),
+    readlink: read("readlink"),
+    readFile: read("readFile"),
+    readdir: read("readdir"),
+    realpath: read("realpath"),
+  };
 });
 
 let base: string;
@@ -30,6 +49,17 @@ const write = (file: string, text = "x") => {
   writeFileSync(file, text);
 };
 const why = (file: string, given: unknown = json) => whyNotWrite(file, { dir, json: given });
+
+/** An unreadable path must stop this output check. The next check uses the disk again. */
+async function interrupted(step: Step, path: string, file: string, given: unknown = json) {
+  const before = await why(file, given);
+  fault = { step, path };
+  const stopped = await why(file, given);
+  expect(fault).toBeUndefined();
+  expect(stopped).toContain(`cannot write ${fileNamed(file)}: `);
+  expect(stopped).toContain("try again");
+  expect(await why(file, given)).toEqual(before);
+}
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "kinetic-guard-"));
@@ -49,7 +79,7 @@ beforeEach(() => {
     write(join(dir, file));
 });
 afterEach(() => {
-  vi.mocked(readlink).mockRestore();
+  fault = undefined;
   vi.mocked(stat).mockRestore();
   rmSync(base, { recursive: true, force: true });
 });
@@ -99,6 +129,53 @@ it("refuses a hard link to a file of the project", async () => {
     linkSync(join(dir, own), link);
     expect(await why(link), own).not.toBeNull();
   }
+});
+
+it.each([
+  ["stat", "renders/alias.png", "media/logo.png"],
+  ["readdir", ".", "project.json.backup"],
+  ["readdir", "components", "components/Ok.ts"],
+  ["readdir", "components/lib", "components/lib/noise.png"],
+] as const)("protects a hard link when %s of %s fails", async (step, path, own) => {
+  const file = join(dir, "renders/alias.png");
+  linkSync(join(dir, own), file);
+  expect(await why(file)).not.toBeNull();
+  await interrupted(step, join(dir, path), file);
+});
+
+it("distinguishes an absent optional folder from one it cannot read", async () => {
+  const file = join(dir, "renders/old.png");
+  expect(await why(file)).toBeNull();
+  await interrupted("readdir", join(dir, "techniques"), file);
+  rmSync(join(dir, "techniques"), { recursive: true });
+  expect(await why(file)).toBeNull();
+});
+
+it("requires a verified location for an existing output", async () => {
+  const file = join(dir, "renders/old.png");
+  expect(await why(file)).toBeNull();
+  await interrupted("realpath", file, file);
+});
+
+it("still protects the local folder when the output parent cannot be checked", async () => {
+  await interrupted("stat", join(dir, ".kinetic"), join(dir, ".kinetic/new.png"));
+});
+
+it("requires a readable current asset list before writing a new output", async () => {
+  const file = join(dir, "media/new.png");
+  const project = join(dir, "project.json");
+  write(project, JSON.stringify({ assets: [{ id: "a", type: "image", path: "media/new.png" }] }));
+  expect(await why(file, {})).not.toBeNull();
+  await interrupted("readFile", project, file, {});
+});
+
+it("waits for a parseable asset list when project.json is being saved", async () => {
+  const file = join(dir, "media/new.png");
+  const project = join(dir, "project.json");
+  write(project, "{");
+  expect(await why(file, {})).toContain("try again");
+  write(project, "{}");
+  expect(await why(file, {})).toBeNull();
 });
 
 // Windows lets only some users make links
@@ -159,24 +236,37 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
 
 // Windows lets only some users make links
 describe.skipIf(process.platform === "win32")("with links", () => {
-  it("reserves a missing asset's name while its link cannot be read", async () => {
+  it.each([
+    ["loaded", "stat"],
+    ["saved", "stat"],
+    ["saved", "readFile"],
+  ] as const)("protects a link in the %s asset list when %s fails", async (source, step) => {
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const reference = join(dir, "media/ref.png");
+    const file = join(dir, "media/old.png");
+    write(file);
+    symlinkSync("old.png", reference);
+    const given = source === "loaded" ? asset : {};
+    const project = join(dir, "project.json");
+    if (source === "saved") write(project, JSON.stringify(asset));
+    expect(await why(file, given)).not.toBeNull();
+    await interrupted(step, step === "stat" ? reference : project, file, given);
+  });
+
+  it("refuses a dangling output when its entry cannot be checked", async () => {
+    const file = join(dir, "renders/alias.png");
+    symlinkSync("new.png", file);
+    await interrupted("lstat", file, file);
+  });
+
+  it("reserves a missing asset's name while its link or parent cannot be read", async () => {
     const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
     const reference = join(realpathSync(dir), "media/ref.png");
     symlinkSync("new.png", reference);
     const output = join(dir, "media/new.png");
     expect(await why(output, asset)).not.toBeNull();
-    const real = vi.mocked(readlink).getMockImplementation() as typeof readlink;
-    let fault = true;
-    vi.mocked(readlink).mockImplementation((async (...args: Parameters<typeof readlink>) => {
-      if (fault && args[0] === reference) {
-        fault = false;
-        throw Object.assign(new Error("unavailable"), { code: "EIO" });
-      }
-      return real(...args);
-    }) as typeof readlink);
-    expect(await why(output, asset)).toContain("Choose another name");
-    expect(fault).toBe(false);
-    expect(await why(output, asset)).not.toBeNull();
+    await interrupted("readlink", reference, output, asset);
+    await interrupted("stat", dirname(output), output, asset);
     expect(await why(join(dir, "media/other.png"), asset)).toBeNull();
   });
 
