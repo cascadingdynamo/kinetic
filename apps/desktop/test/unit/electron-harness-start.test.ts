@@ -1,6 +1,6 @@
 /** Exercise the real startup guard and temp folders with a child that never runs Electron. */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { app } from "electron";
@@ -10,29 +10,44 @@ import { DRIVER_START_MS } from "../helpers/hang-guards.js";
 import { startDriver } from "../integration/electron-harness.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
-const spawn = vi.hoisted(() => vi.fn());
+const { spawn, ownDisplay } = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  ownDisplay: vi.fn(async () => ({})),
+}));
 vi.mock("node:child_process", () => ({ spawn }));
+vi.mock("node:fs", async (orig) => {
+  const fs = await orig<typeof import("node:fs")>();
+  return { ...fs, mkdtempSync: vi.fn(fs.mkdtempSync), rmSync: vi.fn(fs.rmSync) };
+});
 vi.mock("../integration/display-guard.js", () => ({ assertTestDisplay: vi.fn() }));
-vi.mock("../integration/own-display.js", () => ({ ownDisplay: async () => ({}) }));
+vi.mock("../integration/own-display.js", () => ({ ownDisplay }));
 vi.mock("electron", () => ({
   app: Object.assign(new EventEmitter(), { getAppMetrics: () => [{ pid: 12 }] }),
 }));
 
+const platform = process.platform;
 beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), "kinetic-launch-"));
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, root);
   vi.stubEnv("KINETIC_TEST_BUILT", "1");
   vi.stubEnv("KINETIC_TEST_GPU_DELAY_S", undefined);
   vi.stubEnv("KEEP_TEST_DIAGNOSTICS", undefined);
   vi.stubEnv("KINETIC_USER_DATA", "inherited");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  return () => rmSync(root, { recursive: true, force: true });
 });
 afterEach(() => {
+  Object.defineProperty(process, "platform", { value: platform });
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
-async function launch(env: Record<string, string> = {}) {
+async function launch(env: Record<string, string> = {}, didSpawn = true) {
   const child = Object.assign(new EventEmitter(), {
     stderr: new EventEmitter(),
+    pid: didSpawn ? 99 : undefined,
     kill: vi.fn(),
     exitCode: null,
     signalCode: null,
@@ -43,23 +58,106 @@ async function launch(env: Record<string, string> = {}) {
     return child;
   });
   const ready = startDriver({ env });
-  const profile = (await spawned.promise).KINETIC_USER_DATA ?? "";
-  child.emit("spawn");
-  return { child, ready, profile };
+  const paths = await spawned.promise;
+  if (didSpawn) child.emit("spawn");
+  return {
+    child,
+    ready,
+    profile: paths.KINETIC_USER_DATA ?? "",
+    diag: paths.KINETIC_DIAGNOSTICS_DIR ?? "",
+  };
 }
+
+it.each(["display", "GPU", "spawn", "second folder"])(
+  "discards all owned folders on a failure before launch: %s",
+  async (at) => {
+    const owned = mkdtempSync(join(tmpdir(), "owned-"));
+    const fail = () => {
+      throw new Error(at);
+    };
+    if (at === "display") ownDisplay.mockRejectedValueOnce(new Error(at));
+    if (at === "GPU") {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      vi.stubEnv("KINETIC_TEST_GPU_DELAY_S", "bad");
+    }
+    if (at === "spawn") spawn.mockImplementationOnce(fail);
+    if (at === "second folder") {
+      const first = mkdtempSync(join(tmpdir(), "first-"));
+      vi.mocked(mkdtempSync).mockReturnValueOnce(first).mockImplementationOnce(fail);
+    }
+    await expect(startDriver({ ownedDirs: [owned] })).rejects.toThrow(at);
+    expect(readdirSync(tmpdir())).toEqual([]);
+  },
+);
+
+it("keeps caller paths and appends cleanup notes to the original launch error", async () => {
+  const profile = mkdtempSync(join(tmpdir(), "caller-"));
+  const diag = mkdtempSync(join(tmpdir(), "diag-"));
+  const owned = mkdtempSync(join(tmpdir(), "owned-"));
+  const failure = new Error("no display");
+  ownDisplay.mockRejectedValueOnce(failure);
+  vi.mocked(rmSync).mockImplementationOnce(() => {
+    throw new Error("busy");
+  });
+  const env = { KINETIC_USER_DATA: profile, KINETIC_DIAGNOSTICS_DIR: diag };
+  await expect(startDriver({ env, ownedDirs: [owned] })).rejects.toBe(failure);
+  expect(failure.message).toContain(`no display\n(cleanup afterwards: removing ${owned}: busy)`);
+  expect(existsSync(profile) && existsSync(diag)).toBe(true);
+});
+
+it("spawn failure without a PID or exit cancels startup without arming a GPU hold", async () => {
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.stubEnv("KINETIC_TEST_GPU_DELAY_S", "4");
+  const { child, ready } = await launch({}, false);
+  expect(vi.getTimerCount()).toBe(1);
+  const error = Object.assign(new Error("spawn failed"), { code: "ENOENT" });
+  child.emit("error", error);
+  child.emit("close", -2);
+  child.emit("message", { ready: true });
+  await expect(ready).rejects.toBe(error);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(readdirSync(tmpdir())).toEqual([]);
+});
+
+it("an exit before ready cancels the startup deadline and the active GPU hold", async () => {
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.stubEnv("KINETIC_TEST_GPU_DELAY_S", "4");
+  const { child, ready } = await launch();
+  expect(vi.getTimerCount()).toBe(2);
+  child.emit("exit", 1);
+  await expect(ready).rejects.toThrow("electron exited (1)");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("an exit stays terminal while a reported process holds the folders", async () => {
+  const probe = vi
+    .spyOn(process, "kill")
+    .mockReturnValueOnce(true)
+    .mockImplementation(() => {
+      throw new Error("gone");
+    });
+  const { child, ready } = await launch();
+  child.emit("message", { startStage: "window created", pids: [42] });
+  child.emit("exit", 1);
+  child.emit("message", { ready: true, pids: [] });
+  await expect(fakeTimeIo().run(ready)).rejects.toThrow("electron exited (1)");
+  expect(probe).toHaveBeenCalledWith(42, 0);
+  expect(readdirSync(tmpdir())).toEqual([]);
+});
 
 it.each(["unset", "inherited", "empty override"])(
   "the render driver gets a disposable profile with %s user data",
   async (source) => {
     if (source === "unset") vi.stubEnv("KINETIC_USER_DATA", undefined);
-    const { child, ready, profile } = await launch(
-      source === "empty override" ? { KINETIC_USER_DATA: "" } : {},
+    const { child, ready, profile, diag } = await launch(
+      source === "empty override" ? { KINETIC_USER_DATA: "", KINETIC_DIAGNOSTICS_DIR: "" } : {},
     );
-    const temporary = dirname(profile) === tmpdir() && existsSync(profile);
+    const temporary = [profile, diag].every((dir) => dirname(dir) === tmpdir() && existsSync(dir));
     child.emit("exit", 1);
     await expect(ready).rejects.toThrow("electron exited (1)");
     expect(temporary).toBe(true);
     expect(existsSync(profile)).toBe(false);
+    expect(existsSync(diag)).toBe(false);
   },
 );
 
