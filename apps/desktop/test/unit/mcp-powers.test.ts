@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { say } from "@kinetic/engine";
 import { createOperationContext, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
+import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { exportFile } from "../../src/main/mcp/export-file.js";
 import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
@@ -251,7 +251,7 @@ describe("the file an export may write", () => {
       try {
         await meanwhile();
         signal?.throwIfAborted();
-        await writeVideo(claimed.handle, VIDEO);
+        await writeVideoChunk(claimed.handle, 0, VIDEO, 0);
         await claimed.finish(out);
       } catch (e) {
         await claimed.discard();

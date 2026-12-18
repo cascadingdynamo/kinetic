@@ -782,7 +782,7 @@ async function earlierOf(
   const bytes = await context.reads(dir).seenBy(before);
   if (isRefusal(bytes)) return bytes as Refused;
   const problems = now.problems.filter((p) => p.code === "component-build");
-  const bundle = async () => ({ code: now.componentCode, problems });
+  const bundle = async () => ({ code: now.componentCode, files: now.componentFiles, problems });
   return loadProjectFolder(dir, { bytes, bundle });
 }
 

@@ -15,7 +15,8 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
-import { clipErrorsOf, problemsOf } from "../../shared/worker-words.js";
+import { pictureOf, workerMessage, workerStopped } from "../../shared/worker-messages.js";
+import { checkLoad, clipErrorsOf } from "../../shared/worker-words.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import {
   type ClipGeometry,
@@ -117,6 +118,8 @@ export class PreviewWorker {
   /** One timer, as in the host's Run: the per-clip watchdog or the stall guard. */
   private timer: ReturnType<typeof setTimeout> | undefined;
   private drawing = false;
+  private drew = false;
+  private picture = pictureOf(null);
   private disposed = false;
 
   private readonly onDiag: (m: DiagMessage) => void;
@@ -192,13 +195,30 @@ export class PreviewWorker {
     // Relative to the page: kinetic-ui://app/render-worker.js, the module the render host uses.
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.picture = pictureOf(null);
+    this.drew = false;
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (this.worker === worker) this.handle(e.data);
+      if (this.worker !== worker) return;
+      const head = this.expecting[0];
+      const phase =
+        head?.kind === "load"
+          ? "load"
+          : head?.kind === "frame"
+            ? this.drew
+              ? "bitmap"
+              : "draw"
+            : "busy";
+      const frame = head?.kind === "frame" ? head.req.frame : -1;
+      try {
+        this.handle(workerMessage(e.data, phase, frame, this.picture));
+      } catch (err) {
+        this.failAll(new PreviewRenderError((err as Error).message));
+      }
     };
     worker.onerror = (e) => {
       if (this.worker !== worker) return;
       e.preventDefault();
-      this.failAll(new PreviewRenderError(`render worker failed: ${e.message || "unknown error"}`));
+      this.failAll(new PreviewRenderError(workerStopped(e.message || "unknown error")));
     };
     return worker;
   }
@@ -287,6 +307,7 @@ export class PreviewWorker {
         }, this.frameTimeoutMs);
         return;
       case "drew":
+        this.drew = true;
         this.drawing = false;
         this.guard();
         return;
@@ -294,13 +315,16 @@ export class PreviewWorker {
         const e = this.expecting.shift();
         if (e?.kind === "load") {
           // made here, not in the worker, whose component code could change the words
-          const problems = problemsOf(m.problems, e.project, m.components);
+          const { problems, projectLoaded } = checkLoad(m.problems, e.project, m.components);
+          // A failed reload keeps drawing the previous valid project, without editable handles.
+          if (projectLoaded) this.picture = pictureOf(e.project);
           for (const w of e.waiters) w.resolve({ problems, components: m.components });
         }
         this.guard();
         return;
       }
       case "bitmap": {
+        this.drew = false;
         this.drawing = false;
         const e = this.expecting.shift();
         if (e?.kind !== "frame") {
@@ -324,9 +348,10 @@ export class PreviewWorker {
         return;
       }
       case "fatal": {
+        this.drew = false;
         this.drawing = false;
         const e = this.expecting.shift();
-        const err = new PreviewRenderError(m.message, m.blocked === true);
+        const err = new PreviewRenderError(workerStopped(m.message));
         if (e?.kind === "load") for (const w of e.waiters) w.reject(err);
         else if (e?.kind === "frame") {
           e.req.reject(err);

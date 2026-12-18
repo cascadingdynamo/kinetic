@@ -84,6 +84,9 @@ export type DiagMessage =
  * plain data, and the page that gets them makes the sentences (`shared/worker-words.ts`).
  */
 
+/** Includes the form, JSON escapes and quotes around the clip error's facts. */
+export const MAX_ERROR_BYTES = 2048;
+
 /** A clip error as the worker sends it. `disabled`: a clip the watchdog stopped earlier, drawn as a
     placeholder. */
 export type WorkerClipError = Omit<ClipError, "message" | "said" | "kind"> & {
@@ -114,11 +117,16 @@ export type WorkerProblem = { file?: string } & (
 export type ToWorker =
   | ({ type: "load" } & LoadPayload)
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
-  /** Preview: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
-  | { type: "bitmap"; frame: number; skip: string[]; frameTimeoutMs: number }
-  | { type: "export"; skip: string[]; frameTimeoutMs: number }
+  /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
+  | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }
   /** Draw these frames only to find their clip errors: no picture is made. */
   | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
+
+export interface DrawNotice {
+  clipId: string;
+  component: string;
+  frame: number;
+}
 
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
@@ -127,10 +135,16 @@ export type FromWorker =
   | { type: "loaded"; problems: WorkerProblem[]; components: Record<string, ComponentInfo> }
   /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
-  | { type: "drawing"; clipId: string; component: string; frame: number }
+  | ({ type: "drawing" } & DrawNotice)
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
-  | { type: "frame"; png: Uint8Array; clipErrors: WorkerClipError[]; bounds: ClipBoundsMap }
+  | {
+      type: "frame";
+      frame: number;
+      png: Uint8Array;
+      clipErrors: WorkerClipError[];
+      bounds: ClipBoundsMap;
+    }
   /** Answer to `bitmap`: the worker canvas's own pixels (transferToImageBitmap, transferred). */
   | {
       type: "bitmap";
@@ -139,16 +153,21 @@ export type FromWorker =
       clipErrors: WorkerClipError[];
       clips: ClipGeometry[];
     }
-  | { type: "progress"; done: number; total: number }
   /** One frame of a `check` is done. */
   | { type: "checked"; frame: number; clipErrors: WorkerClipError[]; cost?: DrawCost }
-  | { type: "done"; mp4: Uint8Array; clipErrors: WorkerClipError[] }
-  /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
-  | { type: "fatal"; message: string; blocked?: boolean }
+  | { type: "fatal"; message: string }
   | { type: "diag"; msg: DiagMessage };
 
 // ---- main -> host page ----
+export interface VideoSpec {
+  width: number;
+  height: number;
+  fps: number;
+  total: number;
+}
 export interface JobLimits {
+  /** The bundle's entry files, for the load watchdog. */
+  files?: string[];
   /** Per-clip draw() budget (watchdog). */
   frameTimeoutMs: number;
   /** Longest time any other phase (loading, encoding, finishing the file) may go without progress. */
@@ -179,7 +198,7 @@ export interface StripPicture {
 }
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
-  | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
+  | ({ type: "export"; jobId: number; load: LoadPayload; video: VideoSpec } & JobLimits)
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -201,6 +220,8 @@ export type HostReply =
   | { type: "ready" }
   /** Sent about every second by the host page's own main thread (main's liveness check). */
   | { type: "heartbeat" }
+  /** A clip still drawing after 250 ms. Cleared as soon as that draw ends. */
+  | { type: "slow-draw"; jobId: number; draw: DrawNotice | null }
   /** The watchdog disabled this clip; main remembers it until the component code or
       project.json changes. */
   | { type: "skipped"; jobId: number; clipId: string }
@@ -230,12 +251,13 @@ export type HostReply =
       ended: boolean;
       cost?: DrawCost;
     }
-  | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
+  | { type: "done"; jobId: number; frames: number; clipErrors: ClipError[] }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";
+export const CHUNK_CHANNEL = "render-host:chunk";
 export const REPLY_CHANNEL = "render-host:reply";
 
 /** Diagnostics event as forwarded by the host page to main: tagged with the job it belongs to. */

@@ -6,6 +6,7 @@ import { componentHints, type Problem } from "@kinetic/project";
 import type { Loader, Message, Plugin, PluginBuild } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
+import { parseJsonText } from "./atomic-file.js";
 import { readPlainFile } from "./bounded-file.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 import { isInside } from "./library.js";
@@ -47,13 +48,57 @@ const ENDING = /^(\.[\w-]+)*\.([cm]?[jt]s|[jt]sx|css|json)$/;
 const SETTINGS = /^((package|tsconfig|jsconfig)\.json|node_modules|\.pnp\.(c?js|data\.json))$/;
 /** One spelling for names a disk may hold to be one: without case, accents in one form. */
 const folded = (name: string) => name.normalize("NFC").toLowerCase();
+const CONFIG_MIB = 1;
+
+/** Read keys only. A TS config can have comments, escaped keys and trailing commas. */
+function compilerRedirect(text: string): string | undefined {
+  const tokens = /"(?:[^"\\]|\\.)*"|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)|:/g;
+  let previous = "";
+  for (const [part] of text.matchAll(tokens)) {
+    if (part.startsWith("/")) continue;
+    if (part === ":" && previous.startsWith('"')) {
+      const key: string = JSON.parse(previous);
+      if (key === "extends" || key === "paths" || key === "baseUrl") return key;
+    }
+    previous = part;
+  }
+  return undefined;
+}
+
+/** Only read configuration whose location has already passed the link check. */
+async function configTargets(path: string, file: string): Promise<string[] | Sentence> {
+  const name = folded(basename(file));
+  if (name.startsWith(".pnp."))
+    return say`Use a project node_modules folder instead of ${quoted(file)}`;
+  try {
+    // esbuild ignores compiler settings inside dependencies.
+    if (name !== "package.json" && file.split("/").includes("node_modules")) return [];
+    const bytes = await readPlainFile(path, CONFIG_MIB * 1024 * 1024);
+    if (name !== "package.json") {
+      const key = compilerRedirect(bytes.toString("utf8"));
+      if (key) return say`Remove ${quoted(key)} from ${quoted(file)} and use relative imports`;
+      return [];
+    }
+    const pkg = parseJsonText(bytes);
+    if (!pkg || typeof pkg !== "object") return [];
+    const targets: string[] = [];
+    for (const [key, value] of Object.entries(pkg)) {
+      if (key !== "main" && key !== "module" && key !== "browser") continue;
+      if (typeof value === "string") targets.push(value);
+      else if (key === "browser" && value && typeof value === "object")
+        for (const target of Object.values(value))
+          if (typeof target === "string") targets.push(target);
+    }
+    return targets;
+  } catch {
+    return say`Could not check ${quoted(file)}. Use a readable JSON file of at most ${CONFIG_MIB} MiB`;
+  }
+}
 
 /**
  * Says why an import may not be looked for, before esbuild does: it follows every link. Which file
  * esbuild would take isn't worked out: a link outside under any name it could try is refused.
  * `also` is the project's folder as it was given.
- * shortcut: what a package.json ("main") or a tsconfig.json ("extends", "paths") names is esbuild's
- * to follow, and is refused only afterwards; knowing it first would take a resolver of our own.
  */
 function outsideCheck(projectDir: string, dependencyRoot: string, also: string) {
   const readlink = readlinkOnce();
@@ -66,7 +111,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     };
   };
   const real = once((path) => realpath(path).catch(() => null));
-  const entries = (folder: string) => readdir(folder, { withFileTypes: true }).catch(() => []);
+  const entries = once((folder) => readdir(folder, { withFileTypes: true }).catch(() => []));
   const linksIn = once(async (folder) =>
     (await entries(folder)).filter((e) => e.isSymbolicLink()).map((e) => e.name),
   );
@@ -75,31 +120,50 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     // links that never end lead nowhere, for esbuild too
     return out !== null && !(out === path && isInside(root, path));
   };
-  const linkOut = async (root: string, folder: string, wanted: (name: string) => boolean) => {
-    for (const name of await linksIn(folder))
-      if (wanted(folded(name)) && (await leaves(root, join(folder, name)))) return name;
-    return null;
-  };
+  const targets = once(async (path) => {
+    const root = isInside(dependencyRoot, path) ? dependencyRoot : projectDir;
+    const file = relative(root, path).split(sep).join("/");
+    return configTargets((await real(path)) ?? path, file);
+  });
 
-  /** Refuses a link outside among the settings esbuild reads from `folder` up to the project. */
-  const settings = once(async (folder): Promise<Sentence | null> => {
+  /** Follow the configuration esbuild reads from `folder` up to the project. An entry can
+      point back to its own package, so share one set of visited folders per check. */
+  const settings = async (folder: string, seen = new Set<string>()): Promise<Sentence | null> => {
     const root = isInside(dependencyRoot, folder) ? dependencyRoot : projectDir;
     for (let at = folder; at === root || isInside(root, at); at = dirname(at)) {
-      const name = await linkOut(root, at, (n) => SETTINGS.test(n));
-      if (name !== null) {
-        const file = relative(root, join(at, name)).split(sep).join("/");
-        return say`${quoted(file)} is a link that leads outside the project folder`;
+      if (seen.has(at)) break;
+      seen.add(at);
+      for (const entry of await entries(at)) {
+        const name = folded(entry.name);
+        if (!SETTINGS.test(name)) continue;
+        const path = join(at, entry.name);
+        const file = relative(root, path).split(sep).join("/");
+        if (entry.isSymbolicLink() && (await leaves(root, path)))
+          return say`${quoted(file)} is a link that leads outside the project folder`;
+        if (name === "node_modules") continue;
+        const paths = await targets(path);
+        if (typeof paths === "string") return paths;
+        for (const target of paths) {
+          const why = await check(
+            root,
+            resolve(at, target),
+            say`${quoted(file)} points outside the project folder`,
+            seen,
+          );
+          if (why) return why;
+        }
       }
       if (at === root) break;
     }
     return null;
-  });
+  };
 
   /** `refusal` when `target`, or a file esbuild could take for it, leads outside. */
   const check = async (
     root: string,
     target: string,
     refusal: Sentence,
+    seen = new Set<string>(),
   ): Promise<Sentence | null> => {
     if (target !== root && (await leaves(root, target))) return refusal;
     const name = folded(basename(target));
@@ -120,8 +184,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     }
     // also above the places that links inside lead to
     for (const path of paths) {
-      const at = await real(path);
-      const why = at && (await settings(at));
+      const why = await settings((await real(path)) ?? path, seen);
       if (why) return why;
     }
     return null;
@@ -361,16 +424,23 @@ async function hints(dir: string, files: string[]): Promise<Problem[]> {
   return out;
 }
 
+interface ComponentBundle {
+  code: string | null;
+  files: string[];
+  problems: Problem[];
+}
+
 export async function bundleComponents(
   projectDir: string,
   dependencyRoot?: string,
   opening?: OpeningSources,
-): Promise<{ code: string | null; problems: Problem[] }> {
+): Promise<ComponentBundle> {
   const dir = await realpath(projectDir);
   const also = resolve(projectDir);
   const components = join(dir, "components");
-  const refusedBundle = (message: Sentence): { code: null; problems: Problem[] } => ({
+  const refusedBundle = (message: Sentence): ComponentBundle => ({
     code: null,
+    files: [],
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
   const out = await wayOut(dir, components, { also });
@@ -401,7 +471,8 @@ export async function bundleComponents(
     )
     .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
-  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
+  const entries = files.map((f) => `components/${f}`);
+  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
 
   // esbuild reads ESBUILD_BINARY_PATH once, when it is first loaded, so set it first and load
   // esbuild lazily (a top-level import would run before this and the setting would be ignored).
@@ -420,9 +491,9 @@ export async function bundleComponents(
       logLevel: "silent",
       plugins: [componentsPlugin(dir, dependencies, outside, opening)],
     });
-    const out = result.outputFiles?.[0]?.text;
+    const code = result.outputFiles?.[0]?.text ?? null;
     const own = Object.keys(result.metafile.inputs).filter((f) => PROJECT_CODE.test(f));
-    return { code: out ?? null, problems: await hints(dir, own.sort()) };
+    return { code, files: code === null ? [] : entries, problems: await hints(dir, own.sort()) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;
@@ -441,6 +512,6 @@ export async function bundleComponents(
       }
       return toProblem(m, undefined);
     });
-    return { code: null, problems };
+    return { code: null, files: [], problems };
   }
 }

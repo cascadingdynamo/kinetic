@@ -10,6 +10,13 @@ import {
   watchdogMessage,
 } from "../../src/worker/protocol.js";
 
+class Picture {
+  readonly width = 1080;
+  readonly height = 1920;
+  readonly close = vi.fn();
+  constructor(readonly frame: number) {}
+}
+
 /** Stands in for the render worker: records what it is sent, lets the test answer. */
 class FakeWorker {
   static all: FakeWorker[] = [];
@@ -37,8 +44,9 @@ class FakeWorker {
     this.reply({ type: "loaded", problems: [], components: {} });
   }
   /** Answers a bitmap request. */
-  bitmap(frame: number, clipErrors: WorkerClipError[] = []): void {
-    const bitmap = { frame } as unknown as ImageBitmap;
+  bitmap(frame: number, clipErrors: WorkerClipError[] = [], drew = false): void {
+    if (!drew) this.reply({ type: "drew", frame });
+    const bitmap = new Picture(frame) as unknown as ImageBitmap;
     this.reply({
       type: "bitmap",
       frame,
@@ -59,7 +67,25 @@ class FakeWorker {
 }
 
 const payload = (code = "code-1"): LoadPayload => ({
-  project: { settings: {} },
+  project: {
+    schemaVersion: 3,
+    assets: [],
+    settings: { width: 1080, height: 1920, fps: 30, durationFrames: 30, background: "#000000" },
+    tracks: [
+      {
+        id: "t",
+        name: "T",
+        kind: "visual",
+        clips: ["fast", "slow", "a"].map((id) => ({
+          id,
+          from: 0,
+          duration: 30,
+          props: {},
+          component: "Text",
+        })),
+      },
+    ],
+  },
   componentCode: code,
   assets: [],
 });
@@ -80,6 +106,7 @@ beforeEach(() => {
   FakeWorker.all = [];
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal("Worker", FakeWorker);
+  vi.stubGlobal("ImageBitmap", Picture);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -110,7 +137,7 @@ describe("PreviewWorker", () => {
     expect(w.requests()).toEqual([{ type: "bitmap", frame: 7, skip: [], frameTimeoutMs: 3000 }]);
     w.bitmap(7);
     const r = await f;
-    expect(r.bitmap).toEqual({ frame: 7 });
+    expect(r.bitmap).toMatchObject({ frame: 7 });
     expect(r.clips).toEqual([
       {
         clipId: "fast",
@@ -119,6 +146,41 @@ describe("PreviewWorker", () => {
       },
     ]);
     expect(r.clipErrors).toEqual([]);
+  });
+
+  it("rejects and closes a bitmap for another frame", async () => {
+    const pw = new PreviewWorker();
+    const w = await loadedWorker(pw);
+    const frame = pw.frame(1);
+    const pic = new Picture(2);
+    w.reply({
+      type: "bitmap",
+      frame: 2,
+      bitmap: pic as unknown as ImageBitmap,
+      clipErrors: [],
+      clips: [],
+    });
+    await expect(frame).rejects.toThrow("invalid message");
+    expect(pic.close).toHaveBeenCalledOnce();
+    expect(w.terminated).toBe(true);
+  });
+
+  it("closes a bitmap with the wrong dimensions and rejects the frame", async () => {
+    const pw = new PreviewWorker();
+    const w = await loadedWorker(pw);
+    const frame = pw.frame(2);
+    const pic = new Picture(2);
+    Object.assign(pic, { width: 512 });
+    w.reply({ type: "drew", frame: 2 });
+    w.reply({
+      type: "bitmap",
+      frame: 2,
+      bitmap: pic as unknown as ImageBitmap,
+      clipErrors: [],
+      clips: [],
+    });
+    await expect(frame).rejects.toThrow("512x1920");
+    expect(pic.close).toHaveBeenCalledOnce();
   });
 
   it("newer frame request supersedes a queued one", async () => {
@@ -134,12 +196,12 @@ describe("PreviewWorker", () => {
       (e: unknown) => (isSuperseded(e) ? "superseded" : "other"),
     );
     w.bitmap(1);
-    expect((await first).bitmap).toEqual({ frame: 1 });
+    expect((await first).bitmap).toMatchObject({ frame: 1 });
     expect(await secondResult).toBe("superseded");
     // frame 2 was never drawn; frame 3 is sent next
     expect(w.requests().map((m) => m.frame)).toEqual([1, 3]);
     w.bitmap(3);
-    expect((await third).bitmap).toEqual({ frame: 3 });
+    expect((await third).bitmap).toMatchObject({ frame: 3 });
   });
 
   it("timeout → worker restarted, clip skipped, request re-sent", async () => {
@@ -163,7 +225,6 @@ describe("PreviewWorker", () => {
       { type: "bitmap", frame: 10, skip: ["slow"], frameTimeoutMs: 500 },
     ]);
     w2.reply({ type: "drawing", clipId: "fast", component: "Text", frame: 10 });
-    w2.reply({ type: "drew", frame: 10 });
     w2.bitmap(10, [
       {
         clipId: "slow",
@@ -174,7 +235,7 @@ describe("PreviewWorker", () => {
       },
     ]);
     const r = await f;
-    expect(r.bitmap).toEqual({ frame: 10 });
+    expect(r.bitmap).toMatchObject({ frame: 10 });
     // this request reports the stop itself, not "disabled"
     expect(r.clipErrors).toEqual([
       {
@@ -203,7 +264,7 @@ describe("PreviewWorker", () => {
     w.reply({ type: "drew", frame: 1 });
     vi.advanceTimersByTime(5000);
     expect(w.terminated).toBe(false);
-    w.bitmap(1);
+    w.bitmap(1, [], true);
     await f;
     expect(FakeWorker.all).toHaveLength(1);
   });
@@ -242,11 +303,11 @@ describe("PreviewWorker", () => {
     const w = await loadedWorker(pw);
     const f = pw.frame(1);
     const g = pw.frame(2);
-    w.reply({ type: "fatal", message: "The project has errors", blocked: true });
+    w.reply({ type: "fatal", message: "The project has errors" });
     await expect(f).rejects.toThrow("The project has errors");
     expect(w.requests().map((m) => m.frame)).toEqual([1, 2]);
     w.bitmap(2);
-    expect((await g).bitmap).toEqual({ frame: 2 });
+    expect((await g).bitmap).toMatchObject({ frame: 2 });
   });
 
   it("a load that's never answered times out, and a newer load recovers", async () => {
@@ -269,7 +330,7 @@ describe("PreviewWorker", () => {
     await fixed;
     const g = pw.frame(2);
     w2.bitmap(2);
-    expect((await g).bitmap).toEqual({ frame: 2 });
+    expect((await g).bitmap).toMatchObject({ frame: 2 });
   });
 
   it("a frame answered with no progress times out", async () => {
@@ -298,7 +359,7 @@ describe("PreviewWorker", () => {
     w2.loaded();
     await changed;
     w2.bitmap(4);
-    expect((await f).bitmap).toEqual({ frame: 4 });
+    expect((await f).bitmap).toMatchObject({ frame: 4 });
   });
 
   it("a load with the same code reuses the busy worker", async () => {
@@ -324,7 +385,7 @@ describe("PreviewWorker", () => {
     ]);
     w2.loaded();
     w2.bitmap(2);
-    expect((await g).bitmap).toEqual({ frame: 2 });
+    expect((await g).bitmap).toMatchObject({ frame: 2 });
   });
 
   it("dispose terminates the worker and rejects what is waiting", async () => {

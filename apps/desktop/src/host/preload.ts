@@ -1,12 +1,15 @@
 /** Sandboxed preload: exposes only `hostApi` (see host-api.ts). Bundled to dist/preload.cjs. */
 import { contextBridge, ipcRenderer } from "electron";
 import { DIAGNOSTICS_CHANNEL } from "../diagnostics/channel.js";
-import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { CHUNK_CHANNEL, JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import type { HostApi } from "./host-api.js";
 
 const api: HostApi = {
   onJob(cb) {
     ipcRenderer.on(JOB_CHANNEL, (_e, job) => cb(job));
+  },
+  chunk(jobId, position, bytes) {
+    return ipcRenderer.invoke(CHUNK_CHANNEL, jobId, position, bytes);
   },
   reply(msg) {
     ipcRenderer.send(REPLY_CHANNEL, msg);

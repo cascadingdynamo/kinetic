@@ -235,6 +235,7 @@ export {
   viewersTiers,
   worstCase,
   worstOverViewers,
+  writeZoneSetFile,
   type ZoneRect,
 } from "./safe-zones/core.js";
 export {
