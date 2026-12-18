@@ -83,6 +83,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "project.retrySave": needs, // writes the open project's unsaved changes
   // Playback and the Preview's view (panels/preview/commands.ts): all act on the project's video
   "playback.toggle": needs,
+  "render.retryDisabled": needs,
   "playback.stepBack": needs,
   "playback.stepForward": needs,
   "playback.stepBackSecond": needs,
