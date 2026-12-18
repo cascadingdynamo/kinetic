@@ -7,13 +7,22 @@ import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { bundleComponents } from "../../src/main/bundle-components.js";
+import {
+  applyCodeChange,
+  codeVacancy,
+  listCodeFiles,
+  readCodeFile,
+} from "../../src/main/code-files.js";
 import { resolveInProject } from "../../src/main/editor.js";
+import { whyNotWrite } from "../../src/main/output-guard.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Every path the disk was asked about, by whatever way. */
 const touched = vi.hoisted(() => [] as string[]);
+const followed = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<Record<string, unknown>>();
   const recorded = Object.fromEntries(
@@ -22,6 +31,7 @@ vi.mock("node:fs/promises", async (original) => {
       typeof value === "function"
         ? (...given: unknown[]) => {
             touched.push(String(given[0]));
+            if (name !== "readlink" && name !== "lstat") followed.push(String(given[0]));
             return value(...given);
           }
         : value,
@@ -42,6 +52,8 @@ beforeEach(() => {
   outside = join(base, "outside");
   mkdirSync(dir);
   mkdirSync(outside);
+  followed.length = 0;
+  touched.length = 0;
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
@@ -55,6 +67,138 @@ const link = (to: string, at: string) => {
   symlinkSync(to, at, "junction");
 };
 const FILE_LINKS = process.platform !== "win32";
+
+function untouched(path: string) {
+  expect(followed.filter((p) => p === path)).toEqual([]);
+  expect(touched.filter((p) => p.startsWith(join(path, "/")) || p.startsWith(outside))).toEqual([]);
+}
+
+it.each(["components", "components/lib"])(
+  "code operations check the link at %s before looking through it",
+  async (part) => {
+    const path = join(dir, part);
+    link(outside, path);
+    write(join(outside, "X.ts"));
+    const file = `${part}/X.ts`;
+    expect(await listCodeFiles(dir)).toEqual([]);
+    expect(await readCodeFile(dir, file)).toMatchObject({
+      refusal: { code: "code.outsideComponents" },
+    });
+    expect(await codeVacancy(dir, file, REAL_IO)).toMatchObject({
+      refusal: { code: "code.outsideComponents" },
+    });
+    expect(
+      await applyCodeChange(dir, { kind: "create", file: `${part}/Y.ts`, text: "x" }),
+    ).toMatchObject({ refusal: { code: "code.outsideComponents" } });
+    untouched(path);
+  },
+);
+
+it.skipIf(!FILE_LINKS)("checks a code file link before reading or listing it", async () => {
+  write(join(outside, "X.ts"));
+  const path = join(dir, "components/X.ts");
+  mkdirSync(dirname(path));
+  symlinkSync(join(outside, "X.ts"), path);
+  expect(await listCodeFiles(dir)).toEqual([]);
+  expect(await readCodeFile(dir, "components/X.ts")).toMatchObject({
+    refusal: { code: "code.outsideComponents" },
+  });
+  untouched(path);
+});
+
+it("stops when the disk cannot read a code folder link", async () => {
+  const path = join(dir, "components");
+  link(outside, path);
+  const io = ioOf({
+    readlink: async () => {
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    },
+  });
+  expect(await listCodeFiles(dir, io)).toEqual([]);
+  untouched(path);
+});
+
+it("checks a newly made code folder again before resolving it", async () => {
+  const path = join(dir, "components/lib");
+  const io = ioOf({
+    mkdir: async () => {
+      link(outside, path);
+      touched.length = followed.length = 0;
+    },
+  });
+  const change = { kind: "create", file: "components/lib/X.ts", text: "x" };
+  expect(await applyCodeChange(dir, change, io)).toMatchObject({
+    refusal: { code: "code.outsideComponents" },
+  });
+  untouched(path);
+});
+
+it("rechecks the parent before a busy delete retries", async () => {
+  const file = "components/lib/X.ts";
+  const path = dirname(join(dir, file));
+  write(join(dir, file));
+  const saved = await readCodeFile(dir, file);
+  if ("refusal" in saved) throw new Error(saved.refusal.code);
+  const io = ioOf({
+    unlink: async () => {
+      await REAL_IO.rename(path, join(dir, "original"));
+      link(outside, path);
+      touched.length = followed.length = 0;
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    },
+  });
+  const change = { kind: "delete", file, expect: saved.hash };
+  expect(await applyCodeChange(dir, change, io)).toMatchObject({
+    refusal: { code: "code.changed" },
+  });
+  untouched(path);
+});
+
+it("accepts code folder links through the project's opening name", async () => {
+  const alias = join(base, "opened");
+  link(dir, alias);
+  write(join(dir, "components/real/X.ts"));
+  link(join(alias, "components/real"), join(dir, "components/alt"));
+  expect(await readCodeFile(alias, "components/alt/X.ts")).toMatchObject({ text: "x" });
+  const change = { kind: "create", file: "components/alt/Y.ts", text: "y" };
+  expect(await applyCodeChange(alias, change)).toHaveProperty("undo");
+  expect(await readCodeFile(dir, "components/real/Y.ts")).toMatchObject({ text: "y" });
+});
+
+it.each(["components", "techniques", ".kinetic", "media"])(
+  "the output check leaves a linked %s folder alone and still protects existing files",
+  async (part) => {
+    const path = join(dir, part);
+    link(outside, path);
+    write(join(outside, "image.png"));
+    const project = {
+      dir,
+      json: { assets: [{ id: "a", type: "image", path: "media/image.png" }] },
+    };
+    write(join(dir, "old.png"));
+    expect(await whyNotWrite(join(dir, "old.png"), project)).not.toBeNull();
+    expect(await whyNotWrite(join(dir, "new.png"), project)).toBeNull();
+    untouched(path);
+  },
+);
+
+it.skipIf(!FILE_LINKS)(
+  "the output check never reads project data through an outside link",
+  async () => {
+    write(join(outside, "data.json"), "{}");
+    const path = join(dir, "project.json");
+    symlinkSync(join(outside, "data.json"), path);
+    expect(await whyNotWrite(join(dir, "new.png"), { dir, json: {} })).not.toBeNull();
+    untouched(path);
+  },
+);
+
+it("refuses an output path that leads out through its project folder", async () => {
+  const path = join(dir, "renders");
+  link(outside, path);
+  expect(await whyNotWrite(join(path, "new.png"), { dir, json: {} })).not.toBeNull();
+  untouched(path);
+});
 
 describe("an asset", () => {
   const load = async (paths: string[], at = dir) => {

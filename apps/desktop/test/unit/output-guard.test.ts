@@ -158,6 +158,34 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
 
 // Windows lets only some users make links
 describe.skipIf(process.platform === "win32")("with links", () => {
+  it("reserves a missing asset's name through links, also when the project changes", async () => {
+    const reference = join(dir, "media/ref.png");
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const output = join(dir, "media/new.png");
+    expect(await why(output)).toBeNull();
+    symlinkSync("alias.png", reference);
+    symlinkSync("new.png", join(dir, "media/alias.png"));
+    write(join(dir, "project.json"), JSON.stringify(asset));
+    expect(await why(output)).not.toBeNull();
+    expect(await why(join(dir, "media/other.png"))).toBeNull();
+    rmSync(reference);
+    const external = join(base, "renders/new.png");
+    mkdirSync(dirname(external));
+    symlinkSync(external, reference);
+    expect(await why(external)).not.toBeNull();
+    expect(await why(join(base, "renders/other.png"))).toBeNull();
+  });
+
+  it("checks link identity again for a replacement after a project folder changes", async () => {
+    const file = join(dir, "renders/old.png");
+    expect(await why(file)).toBeNull();
+    const alias = join(base, "alias");
+    linkSync(file, alias);
+    symlinkSync(alias, join(dir, "components/ref.png"));
+    expect(await why(file)).not.toBeNull();
+    expect(await why(join(dir, "renders/other.png"))).toBeNull();
+  });
+
   it("refuses the project's own files when a link names its folder in another way", async () => {
     const other = join(base, "other");
     symlinkSync(dir, other);

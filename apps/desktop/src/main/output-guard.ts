@@ -12,6 +12,7 @@ import { CODE_FOLDER } from "../shared/code-files.js";
 import { isInside } from "./library.js";
 import { LOCAL_DIR } from "./local-folder.js";
 import { assetEntries, type LoadedProject } from "./project-folder.js";
+import { readlinkOnce, traceLinks, wayOut } from "./way-out.js";
 
 const PROJECT_FILE = /^project\.json(\.backup(\.\d+)?)?$/i;
 /** Never a picture or a video: a component may import one from anywhere in the project. */
@@ -59,11 +60,6 @@ async function assetPaths({ dir, json }: Project): Promise<string[]> {
   );
 }
 
-/** Whether `path`, an asset's, leaves the project by its text. The project can't use such a file
-    (`loadProjectFolder`), so it is known only by name and never looked at: on Windows a look at a
-    network path sends the user's login to the computer it names. */
-const leaves = (path: string, { dir }: Project) => !isInside(resolve(dir), resolve(path));
-
 /** The files in a folder and its folders; a link isn't gone into, it may lead round in a circle. */
 async function filesIn(folder: string): Promise<string[]> {
   const files: string[] = [];
@@ -90,35 +86,59 @@ async function ownFiles(project: Project): Promise<string[]> {
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
   const no = (why: Sentence) =>
     say`cannot write ${fileNamed(file)}: ${why}. Choose another name for the output.`;
+  const also = resolve(project.dir);
+  const root = await realpath(also).catch(() => null);
+  if (!root) return no(say`Kinetic cannot check the project folder`);
+  const links = { also, readlink: readlinkOnce(), rejectUnreadable: true };
+  const outside = (path: string) => wayOut(root, resolve(path), links);
+  const target = resolve(file);
+  if ((isInside(also, target) || isInside(root, target)) && (await outside(target)) !== null)
+    return no(say`a link leads outside the project folder`);
+  if ((await outside(join(also, "project.json"))) !== null)
+    return no(say`Kinetic cannot check the project's assets through a link outside the folder`);
   const there = await placeOf(file);
   const folder = there ? dirname(there.real) : (await placeOf(dirname(file)))?.real;
   // without its folder it can't be written anyway
   if (folder === undefined) return null;
-  if (await within(folder, join(project.dir, LOCAL_DIR)))
+  const local = join(also, LOCAL_DIR);
+  const beyond = await outside(local);
+  const names = [target, there?.real ?? join(folder, basename(file))].map(folded);
+  if (
+    beyond === null
+      ? await within(folder, local)
+      : names.some((name) => isInside(folded(beyond), name))
+  )
     return no(say`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
   if (!there) {
     if ((await lstat(file).catch(() => null))?.isSymbolicLink())
       return no(say`it is a link to a file that isn't there`);
     // a missing file has no id, so by path: it would silently become the asset
-    const name = folded(join(folder, basename(file)));
     for (const path of await assetPaths(project)) {
-      const at = dirname(path);
-      const real = leaves(path, project) ? at : (await placeOf(at))?.real;
-      if (real && folded(join(real, basename(path))) === name)
+      const asset = await traceLinks(root, path, links);
+      const at = asset.outside ? undefined : (await placeOf(dirname(asset.path)))?.real;
+      if (names.includes(folded(at ? join(at, basename(asset.path)) : asset.path)))
         return no(say`the project has an asset of that name, whose file is missing`);
     }
     return null;
   }
   const own = no(say`the project needs the file that is there`);
+  // A link that leads out could name the same file another way. Never overwrite on a guess.
+  const uncertain = no(say`a project link prevents checking whether this file is safe to replace`);
+  if (beyond !== null) return uncertain;
   if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
   // by where it is too, as given and in fact: a link may lead out of them, or a folder in them
   // not be readable
-  for (const name of [CODE_FOLDER, "techniques"])
-    for (const at of [dirname(resolve(file)), folder])
-      if (await within(at, join(project.dir, name))) return own;
-  const names = [resolve(file), there.real].map(folded);
-  for (const path of await ownFiles(project))
-    if (leaves(path, project) ? names.includes(folded(path)) : same(there, await placeOf(path)))
-      return own;
+  for (const name of [CODE_FOLDER, "techniques"]) {
+    const source = join(also, name);
+    if ((await outside(source)) !== null) return uncertain;
+    for (const at of [dirname(target), folder]) if (await within(at, source)) return own;
+  }
+  for (const path of await ownFiles(project)) {
+    if (!isInside(also, path)) {
+      // Already outside by name, so the project cannot use it. Keep protecting the name.
+      if (names.includes(folded(path))) return own;
+    } else if ((await outside(path)) !== null) return uncertain;
+    else if (same(there, await placeOf(path))) return own;
+  }
   return null;
 }
