@@ -94,12 +94,11 @@ export function mentions(payload: unknown, clip: string): boolean {
   return false;
 }
 
-/** A moveClip payload `d` frames later. Its place (index, neighbours) goes: it was for the old start,
-    so the call takes the place a move to the new start takes (moveClip's own default; #282 review
-    I3). */
+/** Only the numeric index depends on the old start (#282). A nudge leaves the clip's
+    neighbours in place, so an explicit reorder still needs those ids for Undo and Redo. */
 function shiftedMove(p: Obj, d: number): Obj {
   if (typeof p.from !== "number" || d === 0) return p;
-  const { index: _, after: _a, before: _b, ...rest } = p;
+  const { index: _, ...rest } = p;
   return { ...rest, from: p.from + d };
 }
 
@@ -107,21 +106,9 @@ function shiftedMove(p: Obj, d: number): Obj {
 const movesClip = (p: Obj, clip: string): boolean =>
   Array.isArray(p.clips) && p.clips.includes(clip);
 
-/**
- * A moveClips payload when one of its clips moved since (or its start changed under it): the
- * same call without the old starts' positions. Keep the tracks named by an undo so a track
- * reorder cannot change which track gets the clip. Each clip takes the
- * place a move there takes (moveClips' own default: where it is on its own track, in start
- * order on another), as `shiftedMove` drops moveClip's index (#282 review I3).
- */
-function placelessMoves(p: Obj, clip: string): Obj {
-  if (!movesClip(p, clip)) return p;
-  if (Array.isArray(p.places))
-    return {
-      ...p,
-      places: p.places.map((place) => (isObj(place) ? { track: place.track } : place)),
-    };
-  if (p.indexes === undefined) return p;
+/** As for shiftedMove, drop the old indexes, keeping each track and neighbour id. */
+function withoutMoveIndexes(p: Obj, clip: string): Obj {
+  if (!movesClip(p, clip) || p.indexes === undefined) return p;
   const { indexes: _, ...rest } = p;
   return rest;
 }
@@ -148,10 +135,9 @@ export const REBASE: Readonly<Record<string, Rule>> = {
     ),
   })),
   moveClip: onClip((p, d) => shiftedMove(p, d)),
-  // the Timeline's multi-move: relative by and tracks, so a moved clip's undo keeps them and
-  // only drops the places (`placelessMoves`). Not "frameless" (its places are for the old
-  // starts) nor "mention" (every undo of a Timeline move would ask).
-  moveClips: (p, clip) => placelessMoves(p, clip),
+  // A Timeline move keeps its relative offsets and any named neighbours. Numeric indexes
+  // belong to the old starts (#282).
+  moveClips: (p, clip) => withoutMoveIndexes(p, clip),
   trimClip: onClip((p, d) => (typeof p.frame === "number" ? { ...p, frame: p.frame + d } : p)),
   restoreMembers: (p, clip, d) => {
     if (!Array.isArray(p.restore)) return p;
@@ -326,7 +312,7 @@ export const TAKES_CLIPS_OUT: ReadonlySet<string> = new Set([
  * all they do to the clip is relative to where it is (its keys move with its start), so a change
  * of its start made under them (another track's undo) is followed by moving their start by the
  * same frames (`moveStartsBy`), whatever else changed. A moveClips is relative already (`by`),
- * so it is carried with no start to move, only its places dropped.
+ * so it is carried with no start to move, only its old indexes dropped.
  */
 export function movesOnly(calls: readonly OperationCall[], clip: string): boolean {
   return calls.every(
@@ -338,7 +324,7 @@ export function movesOnly(calls: readonly OperationCall[], clip: string): boolea
 }
 
 /** `calls` with each moveClip of a clip in `starts` moved by its frames, and each moveClips
-    moving one without its places (`movesOnly`). */
+    moving one without its old indexes (`movesOnly`). */
 export function moveStartsBy(
   calls: readonly OperationCall[],
   starts: ReadonlyMap<string, number>,
@@ -347,7 +333,7 @@ export function moveStartsBy(
     if (!isObj(c.payload)) return c;
     if (c.type === "moveClips") {
       let p = c.payload;
-      for (const [clip, d] of starts) if (d !== 0) p = placelessMoves(p, clip);
+      for (const [clip, d] of starts) if (d !== 0) p = withoutMoveIndexes(p, clip);
       return p === c.payload ? c : { ...c, payload: p };
     }
     if (c.type !== "moveClip") return c;

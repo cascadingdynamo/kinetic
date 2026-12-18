@@ -563,6 +563,14 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
                 : { path: v.path.map(String) },
             );
         break;
+      case "trimClip":
+        // Either edge sets the duration even if another trim in the batch cancelled its
+        // change. The start edge also sets the first frame.
+        if (typeof p.clip === "string") {
+          out.push({ clip: p.clip, path: ["duration"] });
+          if (p.edge === "start") out.push({ clip: p.clip, path: ["from"] });
+        }
+        break;
       case "moveClip":
         // it always names the clip's track: one moved to another track since goes back (#282);
         // and it puts the start back whole (a later move it follows, `clashesWith`)
@@ -623,6 +631,8 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
 function besides(list: readonly unknown[], p: Obj): Touched[] {
   if (list.some((k) => typeof k !== "string")) return [];
   const at = list as string[];
+  // Unusable ids force a repair to depend on the original list's positions (#259).
+  if (p.repairIndex !== undefined) return [{ path: at }];
   const ids = [p.after, p.before].filter((id): id is string => typeof id === "string");
   // the list reordered since: which side of a neighbour each item belongs is lost too
   return ids.length === 0

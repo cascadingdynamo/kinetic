@@ -119,6 +119,7 @@ describe("readBatch", () => {
         ["before", "c1"],
         ["keepList", true],
         ["places", [{ track: "main" }]],
+        ["repairIndex", 0],
       ] as const) {
         const r = readBatch(JSON.stringify([{ type, payload: { ...example, [field]: value } }]));
         expect(r, `${type}.${field}`).toMatchObject({

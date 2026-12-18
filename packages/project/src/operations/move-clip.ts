@@ -131,10 +131,9 @@ export const moveClip: Operation<MoveClipPayload> = {
     const place = clipPlace(at);
     // kept between the same clips: its place needs no undo, and one named could go stale
     const kept = now?.ti === at.ti && sameDocument(clipPlace(now), place);
-    const { after: _a, before: _b, ...track } = place;
     return {
       type: "moveClip",
-      payload: { clip: p.clip, from: at.clip.from, ...(kept ? track : place) },
+      payload: { clip: p.clip, from: at.clip.from, ...(kept ? { track: place.track } : place) },
     };
   },
 };

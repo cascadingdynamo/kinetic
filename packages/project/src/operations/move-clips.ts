@@ -18,15 +18,8 @@ import {
   withClips,
 } from "./clips.js";
 import { moved } from "./move-clip.js";
-import {
-  clipPlace,
-  type Neighbours,
-  neighbourFields,
-  neighbourProblem,
-  placeIn,
-  UNDO_ONLY,
-} from "./neighbours.js";
-import type { Reason, Refusal } from "./refusal.js";
+import { clipPlace, neighbourFields, neighbourProblem, placeIn, UNDO_ONLY } from "./neighbours.js";
+import { asRefusal, type Reason, type Refusal } from "./refusal.js";
 import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
@@ -43,7 +36,7 @@ export interface MoveClipsPayload {
    */
   indexes?: number[];
   /** Undo only. The track and neighbours each clip returns to, in insertion order. */
-  places?: ({ track: string } & Neighbours)[];
+  places?: ReturnType<typeof clipPlace>[];
 }
 
 /** The track at `ti` in the document's tracks, if it is one a clip can be on. */
@@ -139,9 +132,9 @@ function returnPlaces(was: ClipAt[]) {
   const ordered = was.toSorted((a, b) => b.ci - a.ci);
   const places = ordered.map((at) => {
     const place = clipPlace(at);
-    if (place.before !== null && next.has(place.before))
+    if (typeof place.before === "string" && next.has(place.before))
       place.before = next.get(place.before) ?? null;
-    next.set(String(at.clip.id), place.before);
+    next.set(String(at.clip.id), place.before ?? null);
     return place;
   });
   return { clips: ordered.map((at) => String(at.clip.id)).reverse(), places: places.reverse() };
@@ -165,7 +158,12 @@ function moveInto(
       ) as Obj[],
     );
   // A group's undo uses the current clips (including later edits) in the saved insertion order.
-  if (p.places?.some((place) => place.after !== undefined || place.before !== undefined)) {
+  if (
+    p.places?.some(
+      (place) =>
+        place.repairIndex !== undefined || place.after !== undefined || place.before !== undefined,
+    )
+  ) {
     const taken = takenIds(doc);
     for (const l of all) {
       const place = l.place as NonNullable<typeof l.place>;
@@ -184,6 +182,10 @@ function moveInto(
       if (index === undefined)
         return {
           problem: { code: "moveClips.refused", message: say`Give each clip its neighbours` },
+        };
+      if (index > list.length)
+        return {
+          problem: asRefusal("moveClips", indexProblem(index, ts[l.to] as Track, list.length)),
         };
       list.splice(index, 0, l.clip);
     }

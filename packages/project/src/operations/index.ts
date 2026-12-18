@@ -213,16 +213,23 @@ export function applyBatch(
   o: ApplyBatchOptions = {},
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
   return withCheckCache(() => {
-    const r = batchOnce(doc, calls, ctx);
-    if (!("problem" in r)) return r;
-    if (o.returnsTo !== undefined) return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
-    if (o.judgedBy !== undefined) return bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
-    return r;
+    let r = batchOnce(doc, calls, ctx);
+    if ("problem" in r) {
+      if (o.returnsTo !== undefined) r = givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+      else if (o.judgedBy !== undefined) r = bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
+    }
+    if ("problem" in r) return r;
+    if (o.inverseOrigins)
+      for (const [index, step] of r.steps.entries()) o.inverseOrigins.set(step.undo, index);
+    return { doc: r.doc, inverse: netUndo(doc, r.doc, r.steps, ctx) };
   });
 }
 
 /** What a batch may know besides its calls. */
 export interface ApplyBatchOptions {
+  /** A writer checking individual inverses can look up the forward call that made each one.
+      A direct inverse of the batch as a whole has no single originating call. */
+  inverseOrigins?: Map<OperationCall, number>;
   /**
    * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
    * kept of the change being undone (never from the page), and only with the very undo calls it
@@ -252,7 +259,7 @@ function givesBack(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   returnsTo: ProjectDoc,
-): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+): { doc: ProjectDoc; steps: Step[] } | null {
   let current = doc;
   const steps: Step[] = [];
   try {
@@ -269,9 +276,7 @@ function givesBack(
   } catch {
     return null;
   }
-  return firstDifference(current, returnsTo) === null
-    ? { doc: current, inverse: netUndo(doc, current, steps, ctx) }
-    : null;
+  return firstDifference(current, returnsTo) === null ? { doc: current, steps } : null;
 }
 
 /**
@@ -284,7 +289,7 @@ function bringsBack(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   judgedBy: ProjectDoc,
-): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+): { doc: ProjectDoc; steps: Step[] } | null {
   let current = doc;
   const steps: Step[] = [];
   try {
@@ -307,7 +312,7 @@ function bringsBack(
   );
   const result = current;
   return errorsOf(result, ctx).every((p) => had.has(problemKey(result, p)))
-    ? { doc: result, inverse: netUndo(doc, result, steps, ctx) }
+    ? { doc: result, steps }
     : null;
 }
 
@@ -315,7 +320,7 @@ function batchOnce(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,
-): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
+): { doc: ProjectDoc; steps: Step[] } | OperationProblem {
   let current = doc;
   const steps: Step[] = [];
   for (let i = 0; i < calls.length; i++) {
@@ -332,7 +337,7 @@ function batchOnce(
     steps.push({ before: current, after: r.doc, undo: r.inverse });
     current = r.doc;
   }
-  return { doc: current, inverse: netUndo(doc, current, steps, ctx) };
+  return { doc: current, steps };
 }
 
 /** One call of a batch: the document before and after it, and its undo. */

@@ -15,7 +15,7 @@ import {
   touchedValues,
   undoFootprint,
 } from "../src/index.js";
-import { clip, editingDoc } from "./fixtures.js";
+import { clip, editingDoc, minimal } from "./fixtures.js";
 import { noNewIds, testContext } from "./operation-kit.js";
 
 /** editingDoc with clips A, B, C on track t1. */
@@ -42,7 +42,73 @@ const box = (extra: object = {}) => ({
 });
 
 describe("after and before", () => {
+  describe.each([
+    ["missing", {}],
+    ["empty", { id: "" }],
+    ["duplicate", { id: "a" }],
+  ] as const)("a %s neighbour id in a hand-written file (#259)", (_, bad) => {
+    const entries = [{ id: "a" }, bad, { id: "remove" }];
+    const clips = entries.map((member, i) => ({
+      ...member,
+      component: "Box",
+      from: i * 20,
+      duration: 10,
+      props: {},
+    }));
+    const track = { id: "t1", name: "Main", kind: "visual", clips };
+    const target = { id: "t2", name: "Other", kind: "visual", clips: [] };
+    const mods = entries.map((member) => ({ ...member, type: "Blur", props: {} }));
+    const assets = entries.map((member, i) => ({
+      ...member,
+      type: "image",
+      path: `image-${i}.png`,
+    }));
+    const tracks = entries.map((member) => ({
+      ...member,
+      name: "Layer",
+      kind: "visual",
+      clips: [],
+    }));
+    it.each<[string, unknown, ProjectDoc]>([
+      ["removeClip", { clip: "remove" }, { tracks: [track] }],
+      ["removeTrack", { track: "remove" }, { tracks }],
+      ["removeAsset", { asset: "remove" }, { assets }],
+      [
+        "removeModifier",
+        { clip: "box", modifier: "remove" },
+        { tracks: [{ ...track, clips: [clip("box", 0, 20, { modifiers: mods })] }] },
+      ],
+      ["moveClip", { clip: "remove", track: "t2" }, { tracks: [track, target] }],
+      ["moveClips", { clips: ["remove"], tracks: 1 }, { tracks: [track, target] }],
+    ])("%s keeps its repair behavior", (type, payload, items) => {
+      const d = { ...minimal(), ...items };
+      const r = run(d, [{ type, payload }]);
+      if ("id" in bad && bad.id === "a" && type.startsWith("move")) {
+        // As before #78, moving a clip on a track with duplicate ids is itself refused.
+        expect(r).toMatchObject({ refusal: { code: `${type}.refused` } });
+        return;
+      }
+      if ("problem" in r) throw new Error(r.problem);
+      const back = applyBatch(r.doc, r.inverse, noNewIds(), { returnsTo: d });
+      if ("problem" in back) throw new Error(back.problem);
+      expect(JSON.stringify(back.doc)).toBe(JSON.stringify(d));
+      const list =
+        type === "removeModifier"
+          ? { clip: "box", path: ["modifiers"] }
+          : type === "removeTrack"
+            ? { path: ["tracks"] }
+            : type === "removeAsset"
+              ? { path: ["assets"] }
+              : { path: ["tracks", "t1", "clips"] };
+      expect(undoFootprint([], r.inverse)).toContainEqual(list);
+    });
+  });
   it.each<[string, OperationCall, string]>([
+    [
+      "a repair position mixed with neighbours",
+      { type: "moveClip", payload: { clip: "A", from: 0, after: "C", repairIndex: 0 } },
+      "repairIndex",
+    ],
     [
       "a missing clip",
       { type: "moveClip", payload: { clip: "A", from: 0, after: "nope" } },
@@ -191,6 +257,7 @@ describe("after and before", () => {
       expect(keys).not.toContain("before");
       expect(keys).not.toContain("keepList");
       expect(keys).not.toContain("places");
+      expect(keys).not.toContain("repairIndex");
     }
   });
 });

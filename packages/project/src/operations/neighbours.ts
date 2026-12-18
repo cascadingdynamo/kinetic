@@ -1,6 +1,6 @@
 /**
  * Where an item goes back into a list with ids (tracks, a track's clips, a clip's modifiers,
- * assets): next to the items it sat between, named by id, not at an index. An undo runs on a list
+ * assets): next to the items it sat between, named by id. An undo runs on a list
  * that may have changed since, another track's change taken out or put back an item before it; an
  * index then puts it in the wrong place, the neighbours don't (#78 P2). The history asks before
  * such an undo once a neighbour was taken out or moved away since, or the list reordered
@@ -11,6 +11,7 @@
  * like any other (`neighbourProblem`), so an invalid one is refused, never ignored.
  */
 import { joined, quoted, type Sentence, say } from "@kinetic/engine";
+import { z } from "zod";
 import { idField, isObj } from "./clips.js";
 import type { Refusal } from "./refusal.js";
 
@@ -18,6 +19,8 @@ import type { Refusal } from "./refusal.js";
 export interface Neighbours {
   after?: string | null;
   before?: string | null;
+  /** Original position when the hand-written list has unusable ids (#259). */
+  repairIndex?: number;
 }
 
 /** Marks a payload member only undo calls use: `payloadFields` leaves it out of what agents learn. */
@@ -27,19 +30,19 @@ export const UNDO_ONLY = { undoOnly: true } as const;
 export const neighbourFields = {
   after: idField.nullable().optional().meta(UNDO_ONLY),
   before: idField.nullable().optional().meta(UNDO_ONLY),
-};
-
-const idAt = (items: readonly unknown[], i: number): string | null => {
-  const x = items[i];
-  return isObj(x) && typeof x.id === "string" ? x.id : null;
+  repairIndex: z.number().int().min(0).optional().meta(UNDO_ONLY),
 };
 
 const idsIn = (items: readonly unknown[]): string[] =>
   items.flatMap((x) => (isObj(x) && typeof x.id === "string" ? [x.id] : []));
 
-/** The neighbours of `items[i]`, as its undo names them. */
-export function neighboursAt(items: readonly unknown[], i: number): Required<Neighbours> {
-  return { after: idAt(items, i - 1), before: idAt(items, i + 1) };
+/** A hand-written list with missing, empty or duplicate ids can still be repaired (#259).
+    Its index is exact on the original list, so History protects the whole list (`besides`). */
+export function neighboursAt(items: readonly unknown[], i: number): Neighbours {
+  const ids = idsIn(items);
+  if (ids.length !== items.length || ids.includes("") || new Set(ids).size !== ids.length)
+    return { repairIndex: i };
+  return { after: ids[i - 1] ?? null, before: ids[i + 1] ?? null };
 }
 
 /** A clip's place as an undo names it: its track and its neighbours there. */
@@ -48,7 +51,7 @@ export function clipPlace(at: { track: { id: string; clips: readonly unknown[] }
 }
 
 /**
- * The index in `items` the item goes to. Without `after` and `before`: `n.index`, else `here`.
+ * Without named neighbours the item goes at the given index, a repair's saved position or `here`.
  * With them: right after `after`, else right before `before`, when that one is there; else first
  * or last when `after` or `before` is null (a named neighbour wins over an end: the item that was
  * first may have had one put back before it since). Undefined: the operation's default place, or
@@ -59,7 +62,7 @@ export function placeIn(
   n: Neighbours & { index?: number },
   here?: number,
 ): number | undefined {
-  if (n.after === undefined && n.before === undefined) return n.index ?? here;
+  if (n.after === undefined && n.before === undefined) return n.index ?? n.repairIndex ?? here;
   const at = (id: string) => items.findIndex((x) => isObj(x) && x.id === id);
   if (typeof n.after === "string" && at(n.after) >= 0) return at(n.after) + 1;
   if (typeof n.before === "string" && at(n.before) >= 0) return at(n.before);
@@ -84,6 +87,16 @@ export function neighbourProblem(
   what: "clip" | "track" | "modifier",
   where: Sentence,
 ): Refusal | null {
+  if (
+    n.repairIndex !== undefined &&
+    (n.index !== undefined || n.after !== undefined || n.before !== undefined)
+  )
+    return {
+      code: `${type}.refused`,
+      message: say`Give a repair position on its own`,
+      field: "repairIndex",
+      accepted: [],
+    };
   if (n.after === undefined && n.before === undefined) return null;
   const ids = idsIn(items);
   const there = (f: "after" | "before") => {

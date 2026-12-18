@@ -55,7 +55,8 @@ function putsByTrack(
     out.set(ti, [...(out.get(ti) ?? []), x]);
   }
   // the ones without an index last, in the order given
-  const at = (x: { index?: number }) => x.index ?? Number.POSITIVE_INFINITY;
+  const at = (x: ReplaceClipsPayload["put"][0]) =>
+    x.index ?? x.repairIndex ?? Number.POSITIVE_INFINITY;
   for (const list of out.values()) list.sort((a, b) => at(a) - at(b));
   return out;
 }

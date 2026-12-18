@@ -9,11 +9,13 @@
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
   applyBatchToText,
+  clashesWith,
   createOperationContext,
   type OperationCall,
   rebaseCalls,
   seededContext,
   shiftsOf,
+  undoFootprint,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
@@ -112,6 +114,95 @@ async function undo(track: "you" | "others") {
 }
 
 describe("undo out of order through the history (#78)", () => {
+  it.each(["start", "end"])("a %s trim protects duration without claiming a later name", (edge) => {
+    const reach = undoFootprint([], [call("trimClip", { clip: "c2", edge, frame: 75 })]);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["duration"] }])).toBe(true);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["name"] }])).toBe(false);
+  });
+  const reorderCases = [
+    call("moveClip", { clip: "c2", from: 63, index: 0 }),
+    call("moveClips", { clips: ["c2"], by: 3, indexes: [0] }),
+    call("moveClips", { clips: ["c1", "c2"], by: 3, indexes: [1, 0] }),
+  ];
+  it.each(reorderCases)(
+    "a nudge keeps the undo of an earlier explicit reorder %j",
+    async (reorder) => {
+      const start = file;
+      const nudge = call("moveClips", { clips: ["c2"], by: 6 });
+      const only = applyBatchToText(file, [nudge], createOperationContext(BUILTIN_COMPONENTS));
+      if ("problem" in only) throw new Error(only.problem);
+      await run("agent:bot", [reorder]);
+      const moved = file;
+      await run("you", [nudge]);
+      const both = file;
+      expect(writes).toBe(2);
+      await undo("others");
+      expect(file).toBe(only.text);
+      await undo("you");
+      expect(file).toBe(start);
+      await h.redo("you");
+      await h.changesAnswered();
+      await h.redo("others");
+      await h.changesAnswered();
+      expect(file).toBe(both);
+      await undo("you");
+      expect(file).toBe(moved);
+      await undo("others");
+      expect(file).toBe(start);
+      expect(asked).toBe(0);
+    },
+  );
+
+  it.each(reorderCases)(
+    "undoing an earlier nudge keeps your explicit reorder %j",
+    async (reorder) => {
+      const first = file;
+      await run("agent:bot", [call("moveClips", { clips: ["c2"], by: 6 })]);
+      await run("you", [reorder]);
+      const both = file;
+      expect(writes).toBe(2);
+      await undo("others");
+      expect(JSON.parse(file).tracks[0].clips.map((c: { id: string }) => c.id)).toEqual([
+        "c2",
+        "c1",
+        "c3",
+      ]);
+      await undo("you");
+      expect(file).toBe(first);
+      await h.redo("you");
+      await h.changesAnswered();
+      await h.redo("others");
+      await h.changesAnswered();
+      expect(file).toBe(both);
+      expect(asked).toBe(0);
+    },
+  );
+
+  it.each([
+    ["end", 105, "start", 70],
+    ["start", 70, "end", 105],
+  ] as const)(
+    "protects a previous duration after trimming the %s to %i and %s to %i",
+    async (edge, frame, other, end) => {
+      const first = file;
+      await run("you", [call("trimClip", { clip: "c2", edge: "end", frame: 95 })]);
+      await run("agent:bot", [
+        call("trimClip", { clip: "c2", edge, frame }),
+        call("trimClip", { clip: "c2", edge: other, frame: end }),
+      ]);
+      const both = file;
+      expect(writes).toBe(2);
+      expect(JSON.parse(file).tracks[0].clips[1]).toMatchObject({ from: 70, duration: 35 });
+      const decline = vi.fn(async () => false);
+      h.setConflictChooser(decline);
+      await undo("you");
+      expect(decline).toHaveBeenCalledOnce();
+      expect(file).toBe(both);
+      await undo("others");
+      await undo("you");
+      expect(file).toBe(first);
+    },
+  );
   it.each([
     ["a trim's end", call("trimClip", { clip: "c2", edge: "end", frame: 73 })],
     ["a trim's start", call("trimClip", { clip: "c2", edge: "start", frame: 69 })],

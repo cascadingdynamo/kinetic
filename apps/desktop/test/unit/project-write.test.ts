@@ -1,6 +1,6 @@
 /**
  * Writing project.json (plan Task 10): `applyProjectOperation` reads the file fresh, refuses a
- * file with errors, writes only what the operation changed, never overwrites an edit made on disk
+ * change that adds errors, writes only what the operation changed, never overwrites an edit made on disk
  * meanwhile, and replaces the file atomically (temp file, flush, rename) through a symlink with its
  * mode kept. Every test works in its own temp folder.
  */
@@ -40,7 +40,7 @@ import {
   projectBytesKept,
   rememberBytes,
 } from "../../src/main/project-write.js";
-import { checkScopedWrite } from "../../src/main/settings.js";
+import { checkScopedWrite, projectPrefProblem } from "../../src/main/settings.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -97,6 +97,45 @@ function errorsOn(text: string): string[] {
 }
 
 describe("applyProjectOperation", () => {
+  it("a single unchanged write still returns an executable, harmless inverse", async () => {
+    writeFileSync(file(), SAMPLE);
+    const same = await applyProjectOperation(dir, set("test.prefs.flag"));
+    if (!("inverse" in same)) throw new Error(same.reason);
+    expect(same.inverse).toBeDefined();
+    expect(same.exact).toBeUndefined();
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    const latest = read();
+    const back = await applyProjectOperation(dir, same.inverse);
+    expect(back).toHaveProperty("inverse");
+    expect(read()).toBe(latest);
+  });
+
+  it.each([false, true])(
+    "attributes a refused inverse before a no-op to its original call (leading change %s)",
+    async (leading) => {
+      const doc = JSON.parse(SAMPLE);
+      doc.prefs = { "test.prefs.big": "x".repeat(65_537) };
+      const text = JSON.stringify(doc);
+      writeFileSync(file(), text);
+      const { id, name } = doc.tracks[0];
+      const result = await applyProjectBatch(
+        dir,
+        [
+          ...(leading ? [set("test.prefs.other", 1)] : []),
+          set("test.prefs.big", 5),
+          { type: "setTrackMeta", payload: { track: id, name } },
+        ],
+        {},
+        projectPrefProblem,
+      );
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: "test.prefs.big" },
+        at: { index: leading ? 1 : 0 },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(read()).toBe(text);
+    },
+  );
   it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
     writeFileSync(file(), tabs);

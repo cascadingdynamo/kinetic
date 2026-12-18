@@ -593,7 +593,9 @@ export async function applyProjectOperation(
 ): Promise<ProjectWriteResult> {
   const r = await applyProjectBatch(dir, [call], ioPart, checkInverse, exact, ctx);
   if ("problem" in r) return r;
-  const inverse = r.inverse[0] as OperationCall;
+  // A no-op batch has no calls to undo. The single-call API still promises a runnable
+  // inverse, one that cannot reapply the old value over a subsequent edit.
+  const inverse = r.inverse[0] ?? { type: "restoreValues", payload: { values: [] } };
   return r.exact ? { inverse, exact: r.exact } : { inverse };
 }
 
@@ -694,12 +696,11 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(
-    base.text,
-    calls,
-    ctx,
-    returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {},
-  );
+  const inverseOrigins = new Map<OperationCall, number>();
+  const r = applyBatchToText(base.text, calls, ctx, {
+    ...(returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {}),
+    inverseOrigins,
+  });
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const locked = lockedTrackOfRefusal(r.refusal);
@@ -731,13 +732,15 @@ function changeOf(
     };
   }
   let undo: Sentence | null = null;
-  // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j
-  let undoOf = 0;
+  // No-ops and changes cancelled inside the batch may have no inverse.
+  let undoOf: number | undefined;
   try {
-    for (const [j, inv] of r.inverse.entries()) {
+    for (const inv of r.inverse) {
       undo = checkInverse?.(inv) ?? null;
-      undoOf = Math.max(0, calls.length - 1 - j);
-      if (undo !== null) break;
+      if (undo !== null) {
+        undoOf = inverseOrigins.get(inv);
+        break;
+      }
     }
   } catch (e) {
     // a broken check is not the user's problem with this change, and this never throws
@@ -748,11 +751,15 @@ function changeOf(
   }
   if (undo !== null) {
     const reason = say`This change couldn't be undone: ${undo}`;
-    const type = calls[undoOf]?.type ?? "change";
+    const origin = undoOf === undefined ? undefined : calls[undoOf];
+    const type = origin?.type ?? "change";
     // named as the operations name their own (`<type>.undoImpossible`), with its call
     return {
-      ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, reason),
-      ...(calls.length > 1 ? { at: { index: undoOf, reason } } : {}),
+      ...refuse(
+        { key: "project.write.undoImpossible", id: origin ? prefIdOf([origin]) : "" },
+        reason,
+      ),
+      ...(calls.length > 1 && undoOf !== undefined ? { at: { index: undoOf, reason } } : {}),
       refusal: { code: `${type}.undoImpossible`, message: reason },
     };
   }
