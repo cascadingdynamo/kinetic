@@ -18,7 +18,7 @@ export interface LoadedProject {
   json: unknown | null;
   componentCode: string | null;
   /** Entry files from this very build, including when the project changed since. */
-  componentFiles?: string[];
+  componentFiles: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
   problems: Problem[];
@@ -59,6 +59,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     bytes: null,
     json: null,
     componentCode: null,
+    componentFiles: [],
     assetFiles: new Map(),
     problems: [],
   };
@@ -104,7 +105,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
 
   const bundle = await (o.bundle ?? bundleComponents)(dir);
   loaded.componentCode = bundle.code;
-  if (bundle.files) loaded.componentFiles = bundle.files;
+  loaded.componentFiles = bundle.files;
   loaded.problems.push(...bundle.problems);
 
   const root = resolve(dir);

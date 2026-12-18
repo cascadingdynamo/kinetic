@@ -679,7 +679,7 @@ export class RenderHost {
     });
     const limits: JobLimits = {
       ...this.limits,
-      files: p.componentFiles ?? [],
+      files: p.componentFiles,
       loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
       skip: this.skipsFor(project, hash),
     };

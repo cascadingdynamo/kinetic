@@ -361,16 +361,23 @@ async function hints(dir: string, files: string[]): Promise<Problem[]> {
   return out;
 }
 
+interface ComponentBundle {
+  code: string | null;
+  files: string[];
+  problems: Problem[];
+}
+
 export async function bundleComponents(
   projectDir: string,
   dependencyRoot?: string,
   opening?: OpeningSources,
-): Promise<{ code: string | null; problems: Problem[]; files?: string[] }> {
+): Promise<ComponentBundle> {
   const dir = await realpath(projectDir);
   const also = resolve(projectDir);
   const components = join(dir, "components");
-  const refusedBundle = (message: Sentence): { code: null; problems: Problem[] } => ({
+  const refusedBundle = (message: Sentence): ComponentBundle => ({
     code: null,
+    files: [],
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
   const out = await wayOut(dir, components, { also });
@@ -421,9 +428,9 @@ export async function bundleComponents(
       logLevel: "silent",
       plugins: [componentsPlugin(dir, dependencies, outside, opening)],
     });
-    const out = result.outputFiles?.[0]?.text;
+    const code = result.outputFiles?.[0]?.text ?? null;
     const own = Object.keys(result.metafile.inputs).filter((f) => PROJECT_CODE.test(f));
-    return { code: out ?? null, files: entries, problems: await hints(dir, own.sort()) };
+    return { code, files: code === null ? [] : entries, problems: await hints(dir, own.sort()) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;
@@ -442,6 +449,6 @@ export async function bundleComponents(
       }
       return toProblem(m, undefined);
     });
-    return { code: null, problems };
+    return { code: null, files: [], problems };
   }
 }

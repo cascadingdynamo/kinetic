@@ -69,7 +69,7 @@ const applyCalls = timed(startApply);
 const noteAgentWrite = timed(startNote);
 const keepRevision = timed(startKeep);
 
-const bundle = vi.fn<BundleComponents>(async () => ({ code: "", problems: [] }));
+const bundle = vi.fn<BundleComponents>(async () => ({ code: "", files: [], problems: [] }));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -774,7 +774,7 @@ describe("several agent writes before the app looks (#398)", () => {
     bundle.mockImplementationOnce(async () => {
       building.resolve();
       await held.promise;
-      return { code: "", problems: [] };
+      return { code: "", files: [], problems: [] };
     });
     saveOutside(o.dir, withSize(o.original.toString("utf8"), 444));
     await ft.advance(500);

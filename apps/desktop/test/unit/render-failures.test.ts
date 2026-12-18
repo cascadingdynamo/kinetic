@@ -74,6 +74,7 @@ const project = {
     tracks: [],
   },
   componentCode: "",
+  componentFiles: [],
   problems: [],
   assetFiles: new Map(),
 } as unknown as LoadedProject;
