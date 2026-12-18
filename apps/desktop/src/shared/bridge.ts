@@ -463,8 +463,13 @@ export interface KineticBridge {
       complete: boolean,
     ): void;
     slowDraw(previewId: number, draw: DrawNotice | null): void;
-    /** A clip id retries its component, null resumes after an unknown crash, omitted retries all. */
-    retryRender(previewId: number, revision: string, clip?: string | null): Promise<boolean>;
+    /** A clip id retries its component, null resumes Preview. The palette omits the clip
+        for recorded crashes or names a Preview timeout if there was no crash. */
+    retryRender(
+      previewId: number,
+      revision: string | undefined,
+      clip?: string | null | { timedOut: string },
+    ): Promise<boolean>;
     onRenderState(cb: (previewId: number, state: RenderState | undefined) => void): () => void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;

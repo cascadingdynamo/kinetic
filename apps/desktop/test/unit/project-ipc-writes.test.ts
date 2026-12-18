@@ -51,6 +51,9 @@ let reload: Promise<void> | undefined;
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     private writes = 0;
+    get latestWrite() {
+      return this.writes;
+    }
     constructor(readonly dir: string) {}
     static async open(
       dir: string,
@@ -301,6 +304,54 @@ describe("renderer recovery belongs to the open project", () => {
     expect(await retry(previewId)).toBe(true);
     expect(await retry(previewId)).toBe(false);
     expect(disk.read(key)?.crashes).toEqual([]);
+  });
+
+  it.each(["invalid", "older than a write"])(
+    "reopens the drawable project after a reload that was %s",
+    async (reason) => {
+      const id = await opened();
+      listener("project:slowDraw")(ui, id, draw);
+      if (reason === "older than a write") tellOutside({ inverse: [], touched: [] });
+      const json = reason === "invalid" ? { ...doc, settings: { ...doc.settings, fps: 0 } } : doc;
+      watcher({
+        dir: project,
+        name: "p",
+        reason: "reload",
+        writes: 0,
+        changed: ["components/Box.ts"],
+        problems: [],
+        load: { project: json, componentCode: "v2", assets: [] },
+      });
+      // File observers still see a reload, even if the history filter drops the payload.
+      expect(sent.at(-1)?.data).toMatchObject({ reason: "reload", changed: ["components/Box.ts"] });
+      await rendererGone(false);
+      listener("project:listening")(ui);
+      expect(latest()).toMatchObject({ componentCode: "v1", recovery: { crashes: [draw] } });
+    },
+  );
+
+  it("a watchdog-only palette action needs a current editor, a real clip and the exact record", async () => {
+    const old = await opened();
+    const id = await opened();
+    const handler = handlers.get("project:retryRender");
+    if (!handler) throw new Error("no retry handler");
+    const timeout = { timedOut: "box" };
+    expect(() => handler({ sender: wc, senderFrame: {} }, id, undefined, timeout)).toThrow(
+      /window/,
+    );
+    expect(await call("project:retryRender", old, undefined, timeout)).toBe(false);
+    expect(await call("project:retryRender", id, undefined, { timedOut: "other" })).toBe(false);
+    expect(await call("project:retryRender", id, undefined, undefined)).toBe(false);
+    const disk = new RenderRecovery(home);
+    const key = recoveryFile(project, "v1");
+    expect(disk.read(key)).toBeUndefined();
+    expect(await call("project:retryRender", id, undefined, timeout)).toBe(true);
+    const record = disk.read(key);
+    expect(await call("project:retryRender", id, undefined, timeout)).toBe(false);
+    disk.lost(key, draw);
+    expect(await call("project:retryRender", id, record?.revision, timeout)).toBe(false);
+    expect(await call("project:retryRender", id, disk.read(key)?.revision, timeout)).toBe(false);
+    expect(disk.read(key)?.crashes).toEqual([draw]);
   });
 
   it("a stale draw or a subframe cannot name a clip after a switch", async () => {

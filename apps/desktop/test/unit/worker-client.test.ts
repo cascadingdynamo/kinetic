@@ -178,6 +178,36 @@ describe("PreviewWorker", () => {
     expect(FakeWorker.all).toHaveLength(1);
     paused.dispose();
   });
+  it.each(["same", "changed"])(
+    "keeps the drawable project's crash holds through a rejected load with %s code, even before the reply",
+    async (code) => {
+      const pw = new PreviewWorker();
+      const recovery = {
+        revision: "one",
+        unknown: 0 as const,
+        crashes: [{ clipId: "slow", component: "Text", frame: 4 }],
+      };
+      const w = await loadedWorker(pw, { ...payload(), recovery });
+      const bad = payload();
+      (bad.project as { tracks: [{ clips: [{ duration: number }] }] }).tracks[0].clips[0].duration =
+        -1;
+      const loading = pw.load(
+        code === "same" ? { ...bad, recovery } : { ...bad, componentCode: "v2" },
+      );
+      const frame = pw.frame(2);
+      w.loaded();
+      await loading;
+      expect(w.requests().at(-1)?.skip).toEqual(["fast", "slow", "a"]);
+      w.bitmap(2);
+      await frame;
+      const next = pw.frame(4);
+      expect(w.requests().at(-1)?.skip).toEqual(["fast", "slow", "a"]);
+      w.bitmap(4);
+      await next;
+      pw.dispose();
+    },
+  );
+
   it("starts the render worker module and loads the project into it", async () => {
     const pw = new PreviewWorker({});
     const w = await loadedWorker(pw);

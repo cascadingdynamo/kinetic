@@ -34,6 +34,8 @@ export class SlowDraw {
 export interface RenderState {
   revision: string;
   crashes: DrawNotice[];
+  /** Latest human retry per component. A palette retry (null) replaces all earlier ones. */
+  retries?: { component: string | null; revision: string }[] | undefined;
   /** One unexplained host loss allows a later job. Two, or a UI loss, pause rendering. */
   unknown: 0 | 1 | 2;
 }
@@ -47,13 +49,23 @@ export interface DisabledClip {
 /** Match the component, including new instances after a project edit. */
 export function disabledClips(doc: unknown, state?: RenderState): DisabledClip[] {
   if (!state?.crashes.length) return [];
-  const { project } = validateProject(doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  return clipRecovery(doc, state).disabled;
+}
+
+/** Resolve holds and completed retries against the actual component of each clip. */
+export function clipRecovery(doc: unknown, state?: RenderState) {
   const disabled: DisabledClip[] = [];
+  const retries = new Map<string, string>();
+  if (!state || (!state.crashes.length && !state.retries?.length)) return { disabled, retries };
+  const { project } = validateProject(doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
   const byComponent = new Map(state.crashes.map((c) => [c.component, c]));
+  const releases = new Map(state.retries?.map((r) => [r.component, r.revision]));
   for (const track of project?.tracks ?? []) {
     if (track.kind !== "visual") continue;
     for (const clip of track.clips) {
       const { component, id: clipId, from } = clip;
+      const retry = releases.get(component) ?? releases.get(null);
+      if (retry) retries.set(clipId, retry);
       const crash = byComponent.get(component);
       if (!crash) continue;
       const end = track.hidden || clip.enabled === false ? from : from + clip.duration;
@@ -73,7 +85,7 @@ export function disabledClips(doc: unknown, state?: RenderState): DisabledClip[]
       });
     }
   }
-  return disabled;
+  return { disabled, retries };
 }
 
 /** Checks keeps the recovery action available even when the affected clip is out of view.

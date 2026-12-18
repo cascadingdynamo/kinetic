@@ -41,9 +41,9 @@ import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagn
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
 import {
+  clipRecovery,
   crashProblems,
   type DisabledClip,
-  disabledClips,
   withCrashes,
 } from "../shared/render-recovery.js";
 import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
@@ -162,6 +162,7 @@ interface ExportStream {
 interface Pending {
   recovery: string;
   disabled: DisabledClip[];
+  retries: Map<string, string>;
   files: string[];
   loading?: string | null;
   stream?: ExportStream;
@@ -239,8 +240,11 @@ export class RenderHost {
   private readonly pending = new Map<number, Pending>();
   private readonly relay: HostDiagnosticsRelay;
   private readonly recovery: RenderRecovery;
-  /** `${project dir}\0${clipId}` -> the hash of the code and project.json the watchdog stopped it with */
-  private readonly skips = new Map<string, string>();
+  /** Watchdog stops by project and clip, for a particular build, document and user retry. */
+  private readonly skips = new Map<
+    string,
+    { hash: string; retry: string | undefined; jobId: number }
+  >();
   /** The component table of each project, from its last load (`componentTable`). */
   private readonly tables = new Map<string, ComponentTable | null>();
   private readonly tableListeners = new Set<(dir: string, table: ComponentTable | null) => void>();
@@ -630,7 +634,14 @@ export class RenderHost {
         return;
       case "skipped":
         if (typeof msg.clipId === "string") {
-          this.skips.set(`${p.project}\0${msg.clipId}`, p.hash);
+          const key = `${p.project}\0${msg.clipId}`;
+          // A job from before a retry can finish after the new one stopped the same clip.
+          if ((this.skips.get(key)?.jobId ?? 0) < msg.jobId)
+            this.skips.set(key, {
+              hash: p.hash,
+              retry: p.retries.get(msg.clipId),
+              jobId: msg.jobId,
+            });
           p.stopped.push(msg.clipId);
         }
         return;
@@ -686,23 +697,25 @@ export class RenderHost {
 
   /** Watchdog skips still valid for this code and project.json (a clip can freeze on its props);
       drops the project's older entries. */
-  private skipsFor(project: string, current: string): string[] {
+  private skipsFor(project: string, current: string, retries: Map<string, string>): string[] {
     const out: string[] = [];
     const prefix = `${project}\0`;
-    for (const [key, hash] of [...this.skips]) {
+    for (const [key, stop] of this.skips) {
       if (!key.startsWith(prefix)) continue;
-      if (hash === current) out.push(key.slice(prefix.length));
+      const clip = key.slice(prefix.length);
+      const retry = retries.get(clip);
+      if (stop.hash === current && (!retry || retry === stop.retry)) out.push(clip);
       else this.skips.delete(key);
     }
     return out;
   }
 
-  private checkRecovery(file: string, doc: unknown, exporting: boolean): DisabledClip[] {
-    const state = this.recovery.read(file);
-    const disabled = disabledClips(doc, state);
+  private checkRecovery(file: string, doc: unknown, exporting: boolean) {
+    const state = file ? this.recovery.read(file) : undefined;
+    const { disabled, retries } = clipRecovery(doc, state);
     if (state?.unknown === 2 || (exporting && disabled.length))
       throw new RenderBlockedError(crashProblems(state, disabled), doc);
-    return disabled;
+    return { disabled, retries };
   }
 
   /** `signal` stops the job, also while it waits for the page: the result is an `abortError`. */
@@ -742,15 +755,19 @@ export class RenderHost {
       ...this.limits,
       files: p.componentFiles,
       loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
-      skip: this.skipsFor(project, hash),
+      skip: [],
     };
     const request = job(jobId, limits);
     const recovery =
       request.type === "strip"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
-    const disabled = recovery ? this.checkRecovery(recovery, p.json, !!o.stream) : [];
-    if ("skip" in request) for (const { error } of disabled) request.skip.push(error.clipId);
+    const { disabled, retries } = this.checkRecovery(recovery, p.json, !!o.stream);
+    if ("skip" in request) {
+      const skip = new Set(this.skipsFor(project, hash, retries));
+      for (const { error } of disabled) skip.add(error.clipId);
+      request.skip.push(...skip);
+    }
     const problems: Problem[] = [];
     const stopped: string[] = [];
     let stop = () => {};
@@ -759,6 +776,7 @@ export class RenderHost {
       this.pending.set(jobId, {
         recovery,
         disabled,
+        retries,
         files: p.componentFiles,
         draw: drawRange(request),
         loadProblems: p.problems,

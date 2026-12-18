@@ -1,8 +1,23 @@
 /** Turns a loaded project folder into what the render worker needs, reading its asset files. */
 import { readFile } from "node:fs/promises";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { type Problem, validateProject } from "@kinetic/project";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
 import type { LoadedProject } from "./project-folder.js";
 import { readOnlyOf } from "./project-upgrade.js";
+
+/** A rejected reload keeps the previous picture. Only the worker knows all the project's
+    components, so main cannot claim a component is missing. */
+export function rejectedReload(load: LoadPayload): Problem[] | null {
+  if (load.readOnly) return null;
+  const { project, problems } = validateProject(
+    load.project,
+    BUILTIN_COMPONENTS,
+    BUILTIN_MODIFIERS,
+    "project.json",
+  );
+  return project ? null : problems.filter((x) => x.code !== "unknown-component");
+}
 
 /**
  * The worker's load message for a project, or null when the project cannot be rendered at all

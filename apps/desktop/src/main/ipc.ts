@@ -694,9 +694,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
           // Later payloads are the watcher's (reload, gone): straight to the page.
           if (session !== next || wc.isDestroyed()) return;
-          // A page reload gets the last good project again, as an open.
-          if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
-          wc.send("project:payload", preview?.attach(p) ?? p);
+          const message = preview?.attach(p, next.latestWrite) ?? p;
+          // A page reload gets the last drawable project again, as an open.
+          if (message.load) lastPayload = { ...p, changed: [], reason: "open" };
+          wc.send("project:payload", message);
         },
         {
           ...(services.io ? { io: services.io } : {}),

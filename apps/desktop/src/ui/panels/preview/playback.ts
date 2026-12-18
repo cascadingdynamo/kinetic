@@ -211,10 +211,21 @@ function sync(s: StoreState, prev: StoreState): void {
       if (
         retryAll !== undefined &&
         retryAll === load?.previewId &&
-        load.recovery?.unknown === 0 &&
-        !load.recovery.crashes.length
+        load.recovery &&
+        !load.recovery.crashes.length &&
+        (load.recovery.retries?.some(
+          (r) => r.component === null && r.revision === load.recovery?.revision,
+        ) ??
+          load.recovery.unknown === 0)
       )
         worker?.retry();
+      else if (worker?.disabled.size && load?.recovery && load.previewId === loaded?.previewId) {
+        // Checks retries the component, including its other instances. Wait for main's
+        // published release and leave unrelated watchdog stops alone.
+        const held = new Set(load.recovery.crashes.map((c) => c.component));
+        for (const e of prev.clipErrors)
+          if (e.kind === "crashed" && !held.has(e.component)) worker.retry(e.clipId);
+      }
       retryAll = undefined;
       setUi({ retrying: null });
     }
@@ -365,18 +376,26 @@ export function canRetryPreview(clip?: string | null): boolean {
 /** Repaint even a paused or failed frame. The old bitmap still has the placeholder. */
 export function retryPreview(clip?: string | null): boolean {
   if (!canRetryPreview(clip)) return false;
-  if (heldByMain(clip)) {
-    const id = loaded?.previewId;
+  const id = loaded?.previewId;
+  const held = heldByMain(clip);
+  const timedOut =
+    !held && clip === undefined && id !== undefined
+      ? worker?.disabled.values().next().value
+      : undefined;
+  if (held || timedOut !== undefined) {
     const state = loaded?.recovery;
-    if (id === undefined || !state) return false;
+    if (id === undefined || (!state && timedOut === undefined)) return false;
     const ids = store()
       .clipErrors.filter((e) => e.kind === "crashed")
       .map((e) => e.clipId);
-    if (clip === undefined) retryAll = id;
+    if (clip === undefined) {
+      retryAll = id;
+      if (worker) ids.push(...worker.disabled);
+    }
     setUi({ retrying: new Set(ids) });
     // The main process publishes a new state before we redraw. Never optimistically release a skip.
     void window.kinetic.project
-      .retryRender(id, state.revision, clip)
+      .retryRender(id, state?.revision, timedOut === undefined ? clip : { timedOut })
       .catch(() => false)
       .then((ok) => {
         if (ok || id !== loaded?.previewId || state !== loaded.recovery) return;

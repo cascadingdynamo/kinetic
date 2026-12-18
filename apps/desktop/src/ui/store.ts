@@ -335,7 +335,10 @@ export const useStore = create<StoreState>()((set, get) => ({
       });
     }
     if (p.reason === "gone") extra.push(gone());
-    set({ problems: [...p.problems, ...extra], workerProblems: [] });
+    set({
+      problems: [...p.problems, ...extra],
+      workerProblems: crashProblems(get().project?.load.recovery, []),
+    });
   },
 
   setRenderState(previewId, recovery) {

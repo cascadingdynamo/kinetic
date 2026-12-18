@@ -16,6 +16,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { disabledClips, type RenderState } from "../shared/render-recovery.js";
 import type { DrawNotice, LoadPayload } from "../worker/protocol.js";
 import { parseJsonText, writeJsonSync } from "./atomic-file.js";
+import { rejectedReload } from "./load-payload.js";
 import { withWriteLockSync } from "./write-lock.js";
 
 const Draw = z.strictObject({
@@ -23,9 +24,13 @@ const Draw = z.strictObject({
   component: z.string(),
   frame: z.int().nonnegative(),
 });
+const Timeout = z.strictObject({ timedOut: z.string() });
 const State = z.strictObject({
   revision: z.uuid(),
   crashes: z.array(Draw),
+  retries: z
+    .array(z.strictObject({ component: z.string().nullable(), revision: z.uuid() }))
+    .optional(),
   unknown: z.literal([0, 1, 2]),
 });
 
@@ -46,6 +51,24 @@ export class WindowRestarts {
   }
 }
 
+/** A snapshot reaches the same dependencies from deeper in the tree. Only the digest ignores
+    esbuild's relative module labels. The actual source text and the displayed map stay intact. */
+function buildIdentity(code: string): string {
+  const marker = "//# sourceMappingURL=data:application/json;base64,";
+  const at = code.lastIndexOf(marker);
+  if (at < 0 || !code.includes("node_modules/")) return code;
+  try {
+    const map = parseJsonText(Buffer.from(code.slice(at + marker.length), "base64"));
+    if (typeof map !== "object" || !map || !("sources" in map) || !Array.isArray(map.sources))
+      return code;
+    const label = /^(\/\/ | {2}")?(?:\.\.\/)+(?=node_modules\/)/gm;
+    map.sources = map.sources.map((s: string) => s.replace(label, "$1"));
+    return JSON.stringify([code.slice(0, at).replace(label, "$1"), map]);
+  } catch {
+    return code;
+  }
+}
+
 /** Neither a different spelling of the same folder nor a project.json edit authorizes a retry. */
 export function recoveryFile(dir: string, code: string): string {
   let folder = resolve(dir);
@@ -54,7 +77,11 @@ export function recoveryFile(dir: string, code: string): string {
   } catch {
     // A moved or unavailable project still has its original absolute path.
   }
-  const hash = createHash("sha256").update(folder).update("\0").update(code).digest("hex");
+  const hash = createHash("sha256")
+    .update(folder)
+    .update("\0")
+    .update(buildIdentity(code))
+    .digest("hex");
   return `render-${hash}.json`;
 }
 
@@ -95,6 +122,7 @@ export class RenderRecovery {
       for (const c of disk?.crashes ?? []) crashes.set(c.component, c);
       local.base = disk?.revision;
       local.state = {
+        retries: disk?.retries ?? local.state.retries,
         revision: randomUUID(),
         crashes: [...crashes.values()],
         unknown: Math.min(2, local.state.unknown + (disk?.unknown ?? 0)) as RenderState["unknown"],
@@ -125,11 +153,12 @@ export class RenderRecovery {
       const unknown = old?.unknown ?? 0;
       if (draw)
         return {
+          ...old,
           revision: randomUUID(),
           unknown,
           crashes: [...crashes.filter((c) => c.component !== draw.component), draw],
         };
-      return { revision: randomUUID(), crashes, unknown: preview || unknown ? 2 : 1 };
+      return { ...old, revision: randomUUID(), crashes, unknown: preview || unknown ? 2 : 1 };
     };
     // Commit before replacing the renderer. A concurrent CLI and window must keep both losses.
     const stored = withWriteLockSync(this.userData, () => this.save(file, update()));
@@ -141,24 +170,47 @@ export class RenderRecovery {
   }
 
   /** Only a request from the live editor for the same failure can clear it. */
-  retry(file: string, revision: string, component?: string | null): RenderState | undefined {
+  retry(
+    file: string,
+    revision: string | undefined,
+    component?: string | null,
+    watchdogOnly = false,
+  ): RenderState | undefined {
     const release = (persist: boolean) => {
-      const state = this.read(file);
-      if (!state || state.revision !== revision) return;
+      const old = this.read(file);
+      if (old?.revision !== revision || (!old && !watchdogOnly)) return;
+      const state = old ?? { crashes: [], unknown: 0 as const };
+      const held = state.crashes.length > 0 || state.unknown === 2;
+      if (watchdogOnly ? held || component !== undefined : !held) return;
       const crashes =
         component === undefined ? [] : state.crashes.filter((c) => c.component !== component);
       if (typeof component === "string" && crashes.length === state.crashes.length) return;
       if (component === null && state.unknown !== 2) return;
       const next: RenderState = {
+        ...state,
         revision: randomUUID(),
         crashes,
-        unknown: typeof component === "string" ? state.unknown : 0,
+        unknown: watchdogOnly || typeof component === "string" ? state.unknown : 0,
       };
+      // An idle host may miss both the crash and the retry between jobs. A later crash
+      // never grants another attempt, so remember only the latest explicit release.
+      if (component !== null) {
+        const keep =
+          component === undefined
+            ? []
+            : (old?.retries ?? []).filter((r) => r.component !== component);
+        next.retries = [...keep, { component: component ?? null, revision: next.revision }];
+      }
       if (persist && this.save(file, next)) return next;
       // Only an exclusively local hold may be released locally. A durable record stays
       // authoritative until a successful write under its lock.
-      if (this.unsaved.has(file) && !this.disk(file)) {
-        this.unsaved.set(file, { base: undefined, state: next });
+      const base = this.unsaved.has(file) ? this.unsaved.get(file)?.base : revision;
+      if (
+        watchdogOnly
+          ? this.disk(file)?.revision === base
+          : this.unsaved.has(file) && !this.disk(file)
+      ) {
+        this.unsaved.set(file, { base, state: next });
         return next;
       }
     };
@@ -180,7 +232,13 @@ export class RenderRecovery {
 export class PreviewRecovery {
   private next = 0;
   private current:
-    | { id: number; file: string; load: LoadPayload; recovery: RenderState | undefined }
+    | {
+        id: number;
+        file: string;
+        load: LoadPayload;
+        recovery: RenderState | undefined;
+        writes: number;
+      }
     | undefined;
   private draw: DrawNotice | undefined;
 
@@ -189,14 +247,22 @@ export class PreviewRecovery {
     private readonly publish: (id: number, state: RenderState | undefined) => void,
   ) {}
 
-  attach(p: ProjectPayload): ProjectPayload {
+  attach(p: ProjectPayload, latestWrite = 0): ProjectPayload {
     if (!p.load) return p;
+    // The history gate drops old reads and a rejected load leaves the previous picture on
+    // screen. Neither can transfer authority over its crash notices or its retry button.
+    if (p.reason === "reload") {
+      if (p.writes !== undefined && p.writes < Math.max(this.current?.writes ?? 0, latestWrite))
+        return { ...p, load: null };
+      const rejected = rejectedReload(p.load);
+      if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
+    }
     this.clear();
     if (p.load.readOnly || typeof p.load.componentCode !== "string") return p;
     const id = ++this.next;
     const file = recoveryFile(p.dir, p.load.componentCode);
     const recovery = this.storage.read(file);
-    this.current = { id, file, load: p.load, recovery };
+    this.current = { id, file, load: p.load, recovery, writes: p.writes ?? latestWrite };
     return { ...p, load: { ...p.load, previewId: id, recovery } };
   }
 
@@ -218,7 +284,7 @@ export class PreviewRecovery {
     this.draw = undefined;
   }
 
-  refresh(name: string | null): void {
+  refresh(name: string | null, requested = false): void {
     const c = this.current;
     if (!c || (name !== null && name !== c.file)) return;
     const state = this.storage.read(c.file);
@@ -226,17 +292,28 @@ export class PreviewRecovery {
     // don't restart the editor's worker to draw the same frame again.
     if (!state || state.revision === c.recovery?.revision) return;
     const held = (s?: RenderState) => s?.unknown === 2 || !!s?.crashes.length;
-    if (!held(state) && !held(c.recovery)) return;
+    if (!requested && !held(state) && !held(c.recovery)) return;
     c.recovery = state;
     this.publish(c.id, state);
   }
 
   retry(id: unknown, revision: unknown, clip: unknown): boolean {
     const c = this.current;
-    if (!c || c.id !== id || typeof revision !== "string" || c.recovery?.revision !== revision)
-      return false;
+    if (!c || c.id !== id || c.recovery?.revision !== revision) return false;
     let component: string | null | undefined;
-    if (clip === null) component = null;
+    const watchdogOnly = typeof clip === "object" && clip !== null;
+    if (watchdogOnly) {
+      const { data } = Timeout.safeParse(clip);
+      if (!data) return false;
+      const { project } = validateProject(c.load.project, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+      if (
+        !project?.tracks.some(
+          (t) => t.kind === "visual" && t.clips.some((x) => x.id === data.timedOut),
+        )
+      )
+        return false;
+    } else if (typeof revision !== "string") return false;
+    else if (clip === null) component = null;
     else if (clip !== undefined) {
       if (typeof clip !== "string") return false;
       const match = disabledClips(c.load.project, this.storage.read(c.file)).find(
@@ -245,8 +322,8 @@ export class PreviewRecovery {
       if (!match) return false;
       component = match.error.component;
     }
-    const next = this.storage.retry(c.file, revision, component);
-    this.refresh(c.file);
+    const next = this.storage.retry(c.file, c.recovery?.revision, component, watchdogOnly);
+    this.refresh(c.file, watchdogOnly);
     return next !== undefined;
   }
 }

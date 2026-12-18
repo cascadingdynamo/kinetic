@@ -156,12 +156,20 @@ export class PreviewWorker {
     if (this.disposed) return Promise.reject(new Error("the preview worker is disposed"));
     if (p.recovery?.unknown === 2)
       return Promise.reject(new PreviewRenderError("Rendering paused after a crash", true));
+    // A frame can already be queued behind this load before the worker replies. On a schema
+    // failure it keeps drawing the prior project, so keep that project's holds and restart data.
+    const retained =
+      this.payload &&
+      (this.crashed.length || this.skip.size) &&
+      !checkLoad([], p.project, {}).projectLoaded;
     const codeChanged =
-      this.payload !== undefined && this.payload.componentCode !== p.componentCode;
-    const recoveryChanged = this.payload?.recovery?.revision !== p.recovery?.revision;
-    if (codeChanged) this.skip.clear();
-    this.crashed = disabledClips(p.project, p.recovery).map(({ error }) => error.clipId);
-    this.payload = p;
+      !retained && this.payload !== undefined && this.payload.componentCode !== p.componentCode;
+    const recoveryChanged = !retained && this.payload?.recovery?.revision !== p.recovery?.revision;
+    if (!retained) {
+      if (codeChanged) this.skip.clear();
+      this.crashed = disabledClips(p.project, p.recovery).map(({ error }) => error.clipId);
+      this.payload = p;
+    }
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject };
       if (recoveryChanged && this.worker)

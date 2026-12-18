@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { loadProjectFolder } from "../../src/main/project-folder.js";
 import {
   PreviewRecovery,
   RenderRecovery,
@@ -9,6 +10,11 @@ import {
   verifiedDraw,
   WindowRestarts,
 } from "../../src/main/render-recovery.js";
+import { SnapshotSession } from "../../src/main/snapshot-session.js";
+import { ProjectSnapshots } from "../../src/main/snapshots.js";
+import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { useStore } from "../../src/ui/store.js";
+import { copyExample } from "../helpers/example.js";
 
 let profile: string;
 let file: string;
@@ -21,6 +27,107 @@ beforeEach(() => {
   memory = new RenderRecovery(profile);
 });
 afterEach(() => rmSync(profile, { force: true, recursive: true }));
+
+function payload(fps = 30, duration = 4, code = "code", writes = 2): ProjectPayload {
+  return {
+    dir: profile,
+    name: "test",
+    reason: "reload",
+    changed: [],
+    problems: [],
+    writes,
+    load: {
+      componentCode: code,
+      assets: [],
+      project: {
+        schemaVersion: 3,
+        settings: { width: 16, height: 16, fps, durationFrames: 4, background: "#000000" },
+        assets: [],
+        tracks: [
+          {
+            id: "t",
+            name: "T",
+            kind: "visual",
+            clips: [{ id: first.clipId, component: first.component, from: 0, duration, props: {} }],
+          },
+        ],
+      },
+    },
+  };
+}
+
+it.each([
+  ["invalid settings", 0, 4, 2],
+  ["invalid clip", 30, -1, 2],
+  ["stale read", 30, 4, 1],
+] as const)(
+  "keeps the drawable project's authority and retry after a reload with %s",
+  (_, fps, duration, writes) => {
+    const store = useStore.getState;
+    const preview = new PreviewRecovery(memory, (id, state) => store().setRenderState(id, state));
+    try {
+      store().applyPayload(preview.attach({ ...payload(), reason: "open" }));
+      const id = store().project?.load.previewId;
+      expect(id).toBeDefined();
+      const next = preview.attach(payload(fps, duration, "replacement", writes));
+      // The page's write gate discards an old read.
+      if (writes >= 2) store().applyPayload(next);
+      expect(store().project?.load.previewId).toBe(id);
+      new RenderRecovery(profile).lost(file, first);
+      preview.refresh(file);
+      expect(store().clipErrors).toMatchObject([{ kind: "crashed", clipId: first.clipId }]);
+      expect(preview.retry(id, store().project?.load.recovery?.revision, first.clipId)).toBe(true);
+      expect(store().clipErrors).toEqual([]);
+      store().applyPayload(preview.attach(payload(30, 4, "replacement", 3)));
+      expect(store().project?.load.previewId).not.toBe(id);
+      new RenderRecovery(profile).lost(file, first);
+      preview.refresh(file);
+      expect(store().clipErrors).toEqual([]);
+    } finally {
+      store().closeProject();
+    }
+  },
+);
+
+it("keeps both the crash pause and the invalid reload diagnostic", () => {
+  const store = useStore.getState;
+  const preview = new PreviewRecovery(memory, (id, state) => store().setRenderState(id, state));
+  try {
+    memory.lost(file, undefined, true);
+    store().applyPayload(preview.attach({ ...payload(), reason: "open" }));
+    store().applyPayload(preview.attach(payload(0)));
+    expect(store().problems).toContainEqual(
+      expect.objectContaining({ code: "schema", file: "project.json" }),
+    );
+    expect(store().workerProblems).toMatchObject([{ code: "crashed" }]);
+  } finally {
+    store().closeProject();
+  }
+});
+
+it("holds the same build in a real snapshot and the live folder, including after edits and a revert", async () => {
+  const dir = copyExample(join(profile, "project"));
+  const store = new ProjectSnapshots(dir, { kept: () => 4 });
+  const session = new SnapshotSession(dir, store, undefined, {}, memory);
+  const key = async () => {
+    const loaded = await loadProjectFolder(dir);
+    if (!loaded.componentCode) throw new Error("missing bundle");
+    return recoveryFile(dir, loaded.componentCode);
+  };
+  const original = await key();
+  const saved = await store.take("open");
+  if (!saved.ok) throw new Error(saved.reason);
+  memory.lost(original, first);
+  const changed = join(dir, "components", "TitleSlam.ts");
+  const bytes = readFileSync(changed);
+  writeFileSync(changed, `${bytes.toString()}\n// edited component\n`);
+  expect(await key()).not.toBe(original);
+  const preview = await session.preview(saved.name);
+  if ("refusal" in preview) throw new Error(preview.refusal.message);
+  expect(preview.load?.recovery?.crashes).toEqual([first]);
+  writeFileSync(changed, bytes);
+  expect(memory.read(await key())?.crashes).toEqual([first]);
+});
 
 it("tries a clean start screen after three reloads, then stops if even that fails", () => {
   const restarts = new WindowRestarts();
@@ -81,6 +188,43 @@ it("combines losses from two processes and refuses a stale retry", () => {
   expect(memory.retry(file, paused.revision)).toBeUndefined();
 });
 
+it("a failed save, a stale request or an empty record cannot grant a watchdog retry", () => {
+  const other = new RenderRecovery(profile);
+  memory.lost(file, first);
+  const held = memory.read(file);
+  if (!held) throw new Error("missing loss");
+  const lock = join(profile, ".kinetic");
+  // The existing lock folder is in use by another writer.
+  rmSync(lock, { recursive: true, force: true });
+  writeFileSync(lock, "locked");
+  expect(memory.retry(file, held.revision, first.component)).toBeUndefined();
+  expect(other.read(file)).toEqual(held);
+  rmSync(lock);
+  const released = other.retry(file, held.revision, first.component);
+  if (!released) throw new Error("did not retry");
+  expect(memory.retry(file, held.revision, first.component)).toBeUndefined();
+  expect(memory.retry(file, released.revision)).toBeUndefined();
+  expect(memory.read(file)).toEqual(released);
+});
+
+it("remembers only the most recent retry per component since the last palette retry", () => {
+  for (const draw of [first, second, first]) {
+    memory.lost(file, draw);
+    const state = memory.read(file);
+    if (!state || !memory.retry(file, state.revision, draw.component))
+      throw new Error("did not retry");
+  }
+  const stored = memory.read(file);
+  expect(stored?.retries).toEqual(
+    [second, first].map(({ component }) => ({ component, revision: expect.any(String) })),
+  );
+  memory.lost(file, first);
+  const last = memory.read(file);
+  if (!last) throw new Error("missing hold");
+  const released = memory.retry(file, last.revision);
+  expect(released?.retries).toEqual([{ component: null, revision: released?.revision }]);
+});
+
 it("does not redraw Preview for a host's first unknown loss or a missing record", () => {
   const publish = vi.fn();
   const preview = new PreviewRecovery(memory, publish);
@@ -102,6 +246,35 @@ it("does not redraw Preview for a host's first unknown loss or a missing record"
   rmSync(join(profile, file));
   preview.refresh(file);
   expect(publish).toHaveBeenCalledOnce();
+});
+
+it("a timeout retry cannot clear an unseen crash or reset the host's loss count", () => {
+  const other = new RenderRecovery(profile);
+  const preview = new PreviewRecovery(memory, vi.fn());
+  const id = preview.attach({ ...payload(), reason: "open" }).load?.previewId;
+  const timeout = { timedOut: first.clipId };
+  other.lost(file, undefined);
+  expect(preview.retry(id, undefined, timeout)).toBe(false);
+  expect(preview.retry(id, other.read(file)?.revision, timeout)).toBe(true);
+  const previous = other.read(file);
+  expect(previous?.unknown).toBe(1);
+  other.lost(file, undefined);
+  expect(preview.retry(id, previous?.revision, timeout)).toBe(false);
+  expect(preview.retry(id, other.read(file)?.revision, timeout)).toBe(false);
+  expect(other.read(file)?.unknown).toBe(2);
+});
+
+it("allows a local Preview timeout retry when the profile is unwritable", () => {
+  writeFileSync(join(profile, ".kinetic"), "locked");
+  const publish = vi.fn();
+  const preview = new PreviewRecovery(memory, publish);
+  const id = preview.attach({ ...payload(), reason: "open" }).load?.previewId;
+  expect(preview.retry(id, undefined, { timedOut: first.clipId })).toBe(true);
+  expect(publish).toHaveBeenCalledExactlyOnceWith(
+    id,
+    expect.objectContaining({ crashes: [], unknown: 0 }),
+  );
+  expect(new RenderRecovery(profile).read(file)).toBeUndefined();
 });
 
 it("keeps a loss in memory when the profile lock is unavailable, and lets its user retry", () => {

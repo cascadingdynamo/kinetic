@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
+import { recoveryFile } from "../../src/main/render-recovery.js";
 import { codeLineHash } from "../../src/shared/code-line-hash.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
@@ -18,6 +19,38 @@ describe("bundleComponents", () => {
     expect(r.code).not.toContain("packages/engine");
     expect(r.code).toMatch(/export\s*\{[^}]*as default/);
   });
+
+  it.each(["export const name = 'square';", "exports.name = 'square';"])(
+    "a snapshot shares a crash record with the same build using %s",
+    async (module) => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-bundle-"));
+      try {
+        const snapshot = join(dir, ".kinetic", "snapshots", "saved");
+        const dep = join(dir, "node_modules", "shape");
+        mkdirSync(dep, { recursive: true });
+        writeFileSync(join(dep, "index.js"), module);
+        const box = (label: string) =>
+          `import { name } from "shape"; export default { name, label: "${label}" };`;
+        for (const root of [dir, snapshot]) {
+          mkdirSync(join(root, "components"), { recursive: true });
+          writeFileSync(join(root, "components", "Box.ts"), box("../../../node_modules/shape"));
+        }
+        const key = async (root: string) => {
+          const { code } = await bundleComponents(root, dir);
+          if (!code) throw new Error("did not build");
+          return recoveryFile(dir, code);
+        };
+        const original = await key(dir);
+        expect(await key(snapshot)).toBe(original);
+        writeFileSync(join(dir, "components", "Box.ts"), box("node_modules/shape"));
+        expect(await key(dir)).not.toBe(original);
+        writeFileSync(join(dep, "index.js"), module.replace("square", "circle"));
+        expect(await key(snapshot)).not.toBe(original);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("default export is the array of component defs (lib excluded)", async () => {
     const r = await bundleComponents(fx("ok"));

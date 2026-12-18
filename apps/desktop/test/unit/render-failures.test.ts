@@ -10,7 +10,7 @@ import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
-import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
+import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { type HostJob, type HostReply, REPLY_CHANNEL } from "../../src/worker/protocol.js";
 import { countedShared, SHARED_LEVELS } from "../helpers/shared-refs.js";
 
@@ -228,6 +228,102 @@ it("keeps a crashed component out of later jobs and exports, even in a new host"
   await check({ ...input, dir: join(page.profile, "other") });
   await check({ ...input, componentCode: "changed" });
   expect(jobs.slice(-2)).toEqual([[], []]);
+});
+
+it("a long-lived host releases old timeouts for the component a person retried in another process", async () => {
+  const input = { ...structuredClone(scene), dir: page.profile };
+  input.json.tracks[0]?.clips.push({
+    id: "else",
+    component: "Text",
+    from: 1,
+    duration: 2,
+    props: { w: 1, h: 1 },
+  });
+  const jobs: string[][] = [];
+  page.run = (jobId, job) => {
+    if (job.type !== "check") throw new Error("unexpected job");
+    jobs.push(job.skip);
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    if (jobs.length === 1) {
+      page.says({ type: "skipped", jobId, clipId: draw.clipId });
+      page.says({ type: "skipped", jobId, clipId: "else" });
+    }
+    if (jobs.length === 3) page.says({ type: "skipped", jobId, clipId: draw.clipId });
+    page.says({ type: "checked", jobId, frame: 1, clipErrors: [], ended: true });
+  };
+  const check = () => host.checkFrames(input, { first: 1, last: 1, until: 1e9 }, () => {});
+  await check();
+  await check();
+  expect(jobs[1]).toEqual([draw.clipId, "else"]);
+  const other = new RenderRecovery(page.profile);
+  const key = recoveryFile(input.dir, input.componentCode ?? "");
+  other.lost(key, draw);
+  const held = other.read(key);
+  if (!held) throw new Error("missing hold");
+  expect(other.retry(key, held.revision, draw.component)?.crashes).toEqual([]);
+  await check();
+  expect(jobs[2]).toEqual(["else"]);
+  // A later timeout is a fresh failure. An unrelated write cannot release it.
+  other.lost(key, undefined);
+  expect(other.retry(key, held.revision)).toBeUndefined();
+  await check();
+  expect(jobs[3]).toEqual(["else", draw.clipId]);
+  // A new crash still blocks export and requires a new human action.
+  other.lost(key, draw);
+  await expect(host.exportMp4(input, join(page.profile, "result.mp4"))).rejects.toMatchObject({
+    name: "RenderBlockedError",
+    problems: [expect.objectContaining({ code: "crashed" })],
+  });
+  const again = other.read(key);
+  if (!again) throw new Error("missing hold");
+  expect(other.retry(key, again.revision)?.crashes).toEqual([]);
+  await check();
+  expect(jobs[4]).toEqual([]);
+});
+
+it("the palette retries a Preview timeout and an older host timeout without a crash", async () => {
+  const input = { ...scene, dir: page.profile };
+  const jobs: string[][] = [];
+  const delayed = Promise.withResolvers<() => void>();
+  page.run = (jobId, job) => {
+    if (job.type !== "check") throw new Error("unexpected job");
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    const finish = () => {
+      if (!job.skip.length) page.says({ type: "skipped", jobId, clipId: draw.clipId });
+      page.says({ type: "checked", jobId, frame: 1, clipErrors: [], ended: true });
+    };
+    if (jobId === 1) return delayed.resolve(finish);
+    jobs.push(job.skip);
+    finish();
+  };
+  const check = () => host.checkFrames(input, { first: 1, last: 1, until: 1e9 }, () => {});
+  const storage = new RenderRecovery(page.profile);
+  const preview = new PreviewRecovery(storage, vi.fn());
+  const load = preview.attach({
+    reason: "open",
+    dir: input.dir,
+    name: "test",
+    problems: [],
+    changed: [],
+    load: { project: input.json, componentCode: "", assets: [] },
+  }).load;
+  const older = check();
+  const finishOlder = await delayed.promise;
+  await check();
+  await check();
+  const file = recoveryFile(input.dir, "");
+  expect(storage.read(file)).toBeUndefined();
+  expect(jobs).toEqual([[], [draw.clipId]]);
+  const retry = () => preview.retry(load?.previewId, undefined, { timedOut: draw.clipId });
+  expect(retry()).toBe(true);
+  expect(storage.read(file)).toMatchObject({ crashes: [], unknown: 0 });
+  await check();
+  // A job from before the retry finishes last. Its timeout cannot replace a fresh one.
+  finishOlder();
+  await older;
+  expect(retry()).toBe(false);
+  await check();
+  expect(jobs.slice(2)).toEqual([[], [draw.clipId]]);
 });
 
 it("gives the requested frame and last verified loading file for a loss before drawing", async () => {

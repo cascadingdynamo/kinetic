@@ -615,6 +615,11 @@ export class ProjectSession {
     return session;
   }
 
+  /** A reload that started before this write can finish after it, while bundling components. */
+  get latestWrite(): number {
+    return this.writes;
+  }
+
   /**
    * The app has just written project.json (an operation, its undo or redo): numbers the write
    * and asks for a reload, which reads the file after it. So a payload read before the write
