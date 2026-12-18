@@ -163,6 +163,18 @@ it("checks for a later hold before starting a snapshot, then tracks it across a 
   expect(memory.read(recoveryFile(profile, "other"))).toBeUndefined();
 });
 
+it("ignores a late completion after the reloaded document starts drawing", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const old = editor.attach(payload()).load;
+  editor.slow(old?.previewId, first);
+  const current = editor.attach(payload(30, 1)).load;
+  const newDraw = { ...first, frame: 0 };
+  editor.slow(current?.previewId, newDraw);
+  editor.slow(old?.previewId, null);
+  editor.lost();
+  expect(memory.read(file)?.crashes).toEqual([newDraw]);
+});
+
 it("keeps a verified live draw when a different snapshot starts before process loss", () => {
   const editor = new PreviewRecovery(memory, vi.fn());
   const live = editor.attach(payload());
@@ -171,6 +183,8 @@ it("keeps a verified live draw when a different snapshot starts before process l
   if (!load) throw new Error("missing load");
   const copy = editor.prepareSnapshot(profile, load);
   expect(editor.beginSnapshot(copy.previewId, 2)).toBe(true);
+  // The newer document no longer draws this clip at frame 2.
+  editor.attach(payload(30, 1));
   editor.lost();
   expect(editor.attach(payload()).load?.recovery?.crashes).toEqual([first]);
   expect(memory.read(recoveryFile(profile, "snapshot"))).toBeUndefined();

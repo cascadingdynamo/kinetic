@@ -116,6 +116,7 @@ export class PreviewWorker {
   private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
   private payload: LoadPayload | undefined;
+  private framePreviewId: number | undefined;
   private readonly skip = new Set<string>();
   private crashed: string[] = [];
   private readonly notice = new SlowDraw();
@@ -168,6 +169,7 @@ export class PreviewWorker {
     if (!retained) {
       if (codeChanged) this.skip.clear();
       this.crashed = disabledClips(p.project, p.recovery).map(({ error }) => error.clipId);
+      if (!this.payload) this.framePreviewId = p.previewId;
       this.payload = p;
     }
     return new Promise((resolve, reject) => {
@@ -287,6 +289,11 @@ export class PreviewWorker {
 
   private postFrame(req: FrameRequest): void {
     this.seen.clear();
+    // A reload joins the worker queue. Only the first frame for its new id retires the old one.
+    if (req.previewId !== undefined && req.previewId !== this.framePreviewId) {
+      this.framePreviewId = req.previewId;
+      window.kinetic.project.slowDraw(req.previewId, null);
+    }
     this.post({
       type: "bitmap",
       frame: req.frame,

@@ -46,7 +46,7 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
-  /** Main to editor only. A new id invalidates notices and retries from the previous load. */
+  /** Main to editor only. Retries use the newest id. Draw notices use the frame's load id. */
   previewId?: number;
   recovery?: RenderState | undefined;
   /** project.json content (parsed JSON; an older file as upgraded in memory, see

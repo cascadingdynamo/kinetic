@@ -1,5 +1,6 @@
 import { defaultTransform } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
 import {
   type DiagMessage,
@@ -66,11 +67,11 @@ class FakeWorker {
   }
 }
 
-const payload = (code = "code-1"): LoadPayload => ({
+const payload = (code = "code-1", background = "#000000"): LoadPayload => ({
   project: {
     schemaVersion: 3,
     assets: [],
-    settings: { width: 1080, height: 1920, fps: 30, durationFrames: 30, background: "#000000" },
+    settings: { width: 1080, height: 1920, fps: 30, durationFrames: 30, background },
     tracks: [
       {
         id: "t",
@@ -122,6 +123,53 @@ async function loadedWorker(pw: PreviewWorker, p = payload()): Promise<FakeWorke
 }
 
 describe("PreviewWorker", () => {
+  it.each(["reported", "delayed", "finished"] as const)(
+    "tracks a %s draw while project reloads queue behind the frame",
+    async (when) => {
+      const dir = "preview-test";
+      const storage = new RenderRecovery(dir);
+      vi.spyOn(storage, "read").mockReturnValue(undefined);
+      const lost = vi.spyOn(storage, "lost").mockImplementation(() => {});
+      const preview = new PreviewRecovery(storage, vi.fn());
+      const slowDraw = preview.slow.bind(preview);
+      vi.stubGlobal("window", { kinetic: { project: { slowDraw } } });
+      const attach = (background?: string) => {
+        const { load } = preview.attach({
+          dir,
+          name: "test",
+          reason: background ? "reload" : "open",
+          changed: [],
+          problems: [],
+          load: payload("code", background),
+        });
+        if (!load) throw new Error("missing load");
+        return load;
+      };
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw, attach());
+      if (when === "delayed") await loadedWorker(pw, attach("#8899aa"));
+      const draw = { clipId: "a", component: "Text", frame: 3 };
+      const frame = pw.frame(draw.frame);
+      w.reply({ type: "drawing", ...draw });
+      if (when !== "delayed") vi.advanceTimersByTime(250);
+      const reloads = [pw.load(attach("#112233")), pw.load(attach("#445566"))];
+      if (when === "delayed") vi.advanceTimersByTime(250);
+      expect(w.terminated).toBe(false);
+      if (when === "finished") w.reply({ type: "drew", frame: draw.frame });
+      preview.lost();
+      w.bitmap(draw.frame, [], when === "finished");
+      w.loaded();
+      w.loaded();
+      await Promise.all([frame, ...reloads]);
+      pw.dispose();
+      expect(lost).toHaveBeenCalledExactlyOnceWith(
+        recoveryFile(dir, "code"),
+        when === "finished" ? undefined : draw,
+        true,
+      );
+    },
+  );
+
   it("reports only the active slow draw to main and clears it on completion or disposal", async () => {
     const slowDraw = vi.fn();
     vi.stubGlobal("window", { kinetic: { project: { slowDraw } } });

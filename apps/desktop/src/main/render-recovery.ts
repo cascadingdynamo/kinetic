@@ -240,6 +240,8 @@ export class PreviewRecovery {
   private current:
     | (PreviewLoad & { recovery: RenderState | undefined; writes: number })
     | undefined;
+  /** The worker can still be drawing an earlier document while reloads queue behind it. */
+  private drawing: PreviewLoad | undefined;
   private snapshot: (PreviewLoad & { revision: string | undefined; frame?: number }) | undefined;
 
   constructor(
@@ -258,13 +260,19 @@ export class PreviewRecovery {
       if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
     }
     // Reloading the live document doesn't replace a snapshot still being drawn.
-    this.current = undefined;
-    if (p.reason === "open") this.snapshot = undefined;
-    if (p.load.readOnly || typeof p.load.componentCode !== "string") return p;
+    if (p.reason === "open") this.clear();
+    if (p.load.readOnly || typeof p.load.componentCode !== "string") {
+      this.current = undefined;
+      this.drawing = undefined;
+      return p;
+    }
     const id = ++this.next;
     const file = recoveryFile(p.dir, p.load.componentCode);
     const recovery = this.storage.read(file);
+    const previous = this.current;
     this.current = { id, file, project: p.load.project, recovery, writes: p.writes ?? latestWrite };
+    if (previous?.file !== file || previous.recovery?.revision !== recovery?.revision)
+      this.drawing = this.current;
     return { ...p, load: { ...p.load, previewId: id, recovery } };
   }
 
@@ -299,7 +307,8 @@ export class PreviewRecovery {
 
   slow(id: unknown, value: unknown): void {
     const copy = this.snapshot;
-    const target = copy?.frame !== undefined && copy.id === id ? copy : this.current;
+    if (this.current?.id === id) this.drawing = this.current;
+    const target = copy?.frame !== undefined && copy.id === id ? copy : this.drawing;
     if (!target || target.id !== id) return;
     const draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
     target.draw = target === copy && draw?.frame !== copy.frame ? undefined : draw;
@@ -309,7 +318,7 @@ export class PreviewRecovery {
     // A snapshot can start while Preview is still drawing in the same renderer.
     const copy = this.snapshot?.frame !== undefined ? this.snapshot : undefined;
     let known = false;
-    for (const load of [this.current, copy]) {
+    for (const load of [this.drawing, copy]) {
       if (!load?.draw) continue;
       const draw = verifiedDraw(load.project, load.draw);
       if (!draw) continue;
@@ -323,6 +332,7 @@ export class PreviewRecovery {
 
   clear(): void {
     this.current = undefined;
+    this.drawing = undefined;
     this.snapshot = undefined;
   }
 
@@ -335,6 +345,8 @@ export class PreviewRecovery {
     if (!state || state.revision === c.recovery?.revision) return;
     const held = (s?: RenderState) => s?.unknown === 2 || !!s?.crashes.length;
     if (!requested && !held(state) && !held(c.recovery)) return;
+    this.drawing = c;
+    c.draw = undefined;
     c.recovery = state;
     this.publish(c.id, state);
   }
