@@ -320,6 +320,11 @@ describe("the restart prompt and badge", () => {
         },
       );
       await set(app, RUNS, 20);
+      // Clicking the badge switches back to main. The off-screen driver needs that focus step.
+      await app.focusMain();
+      await app.waitFor('window.__kineticWindows.current() === "main"', {
+        label: "main is current",
+      });
       await restartFromBadge(app);
       await app.waitFor(`!${PROMPT}`, { label: "the restart question closed" });
       await s.waitFor(`document.activeElement === ${field} && ${field}.value === "kate"`, {
