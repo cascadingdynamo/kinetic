@@ -9,8 +9,9 @@ export const SANITIZE_BUDGET = 64 * 1024;
 
 /**
  * Makes any value JSON-safe: BigInt/functions/symbols become strings, cycles become "[Circular]",
- * binary data (a typed array, DataView or ArrayBuffer) its kind and size, counted as its bytes,
- * and whatever is past the budget (`SANITIZE_BUDGET`, shared by the whole walk) "[Too large]".
+ * binary data (a typed array, DataView or ArrayBuffer) its kind and size, an Error its name and
+ * message (cut to the budget left), and whatever is past the budget (`SANITIZE_BUDGET`, shared by
+ * the whole walk) "[Too large]".
  * Never throws.
  */
 export function sanitize(value: unknown): unknown {
@@ -40,13 +41,20 @@ function clean(value: unknown, ancestors: object[], depth: number, budget: Budge
         if (value === null) return null;
         if (ancestors.includes(value)) return "[Circular]";
         if (depth >= MAX_DEPTH) return "[Too deep]";
-        if (value instanceof Error) return { name: value.name, message: value.message };
+        if (value instanceof Error) {
+          // its text counts as a string's would, cut to what is left: one Error shared many times
+          // over IPC stands for its message as many times (#78)
+          const keep = (t: unknown): string => {
+            const kept = String(t).slice(0, Math.max(0, budget.left));
+            budget.left -= kept.length + 1;
+            return kept;
+          };
+          return { name: keep(value.name), message: keep(value.message) };
+        }
         if (value instanceof Date)
           return Number.isNaN(value.getTime()) ? null : value.toISOString();
         if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-          // its bytes, never its items: a typed array's keys don't exist until enumerated (#78)
-          budget.left -= value.byteLength;
-          if (budget.left < 0) return "[Too large]";
+          // its kind and size, never its items: a typed array's keys don't exist until enumerated (#78)
           return `[${Object.prototype.toString.call(value).slice(8, -1)}: ${value.byteLength} bytes]`;
         }
         const next = [...ancestors, value];

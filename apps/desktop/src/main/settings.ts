@@ -180,7 +180,9 @@ export function checkPlainJson(
   rule: JsonRule = SETTING_VALUE,
 ): void {
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
-  const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth);
+  // stops at half the cap in members (each writes 2 bytes or more): a sparse list or shared
+  // references from IPC can stand for billions of them; jsonBytes then refuses it (#78)
+  const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth, cap / 2);
   if (deep !== null) throw new Error(deep);
   if (!(rule.zero ? isWritableJson : isPlainJson)(value))
     throw new Error(`${what}: the value must be plain JSON`);

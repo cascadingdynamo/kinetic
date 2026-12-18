@@ -137,6 +137,34 @@ describe("a value built from shared references is refused before it is written o
     });
   }
 
+  // a few bytes over IPC (structured clone keeps the holes); every check stops at its cap
+  const sparse = () => {
+    let reads = 0;
+    const value = new Proxy(new Array(1e7), {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { value, reads: () => reads };
+  };
+  for (const [channel, args] of [
+    ["settings:set", (v: unknown) => ["user", "acme.view.zoom", v]],
+    ["state:update", (v: unknown) => [{ layout: v }]],
+  ] as const) {
+    it(`${channel}: a long sparse list is refused without walking its length`, async () => {
+      const list = sparse();
+      expect(await call(channel, args(list.value))).toBeInstanceOf(Error);
+      expect(list.reads()).toBeLessThan(MAX_READS);
+    });
+  }
+  it("project:components: a long sparse list is refused without walking its length", async () => {
+    await open();
+    const list = sparse();
+    (listeners.get("project:components") as Handler)(ui, project, { Badge: list.value }, true);
+    expect(list.reads()).toBeLessThan(MAX_READS);
+  });
+
   it("project:applyBatch: calls sharing one payload count it once per call", async () => {
     await open();
     // each call within the cap, the batch over it
@@ -187,7 +215,7 @@ describe("diagnostics events from the page and its worker are cut to a size", ()
 describe("binary data in a worker's log line counts its bytes, never its items", () => {
   const keys = vi.spyOn(Object, "keys");
   afterEach(() => keys.mockClear());
-  it("a 50 MB typed array is too large, a small one says its size; neither is enumerated", async () => {
+  it("a typed array says its kind and size, however large; none is enumerated", async () => {
     const { DIAGNOSTICS_WORKER_CHANNEL } = await import("../../src/diagnostics/index.js");
     const data = { big: new Uint8Array(50 * 1024 * 1024), small: new Float32Array(4) };
     for (const d of [{ small: data.small }, { big: data.big, after: "x" }])
@@ -200,7 +228,7 @@ describe("binary data in a worker's log line counts its bytes, never its items",
     );
     const [small, big] = (await logLines()).map((l) => JSON.parse(l).data);
     expect(small).toEqual({ small: "[Float32Array: 16 bytes]" });
-    expect(big).toEqual({ big: "[Too large]" });
+    expect(big).toEqual({ big: "[Uint8Array: 52428800 bytes]", after: "x" });
   });
 });
 

@@ -61,9 +61,15 @@ export const MAX_PAYLOAD_DEPTH = MAX_JSON_DEPTH + 16;
  * items each count one level; `v` itself is level 0), or null. Iterative, so it never overflows
  * however deep `v` goes, and it stops at the first place too deep. An object reached twice (a
  * shared one, in a value built in memory) is walked again only from a deeper level; one that
- * contains itself counts as too deep.
+ * contains itself counts as too deep. Past `members` members it stops and says null: each writes
+ * at least two bytes, so a caller passing half its byte cap leaves the refusal to its size check.
+ * An array counts its length, holes included, so a sparse one from IPC is never walked (#78).
  */
-export function tooDeepAt(v: unknown, max: number = MAX_JSON_DEPTH): (string | number)[] | null {
+export function tooDeepAt(
+  v: unknown,
+  max: number = MAX_JSON_DEPTH,
+  members: number = Number.POSITIVE_INFINITY,
+): (string | number)[] | null {
   interface Frame {
     v: unknown;
     depth: number;
@@ -83,12 +89,16 @@ export function tooDeepAt(v: unknown, max: number = MAX_JSON_DEPTH): (string | n
     const was = seen.get(f.v);
     if (was !== undefined && was <= f.depth) continue;
     seen.set(f.v, f.depth);
+    members -= Array.isArray(f.v) ? f.v.length : 0;
+    if (members < 0) return null;
     if (Array.isArray(f.v)) {
       for (let i = f.v.length - 1; i >= 0; i--)
         stack.push({ v: f.v[i], depth: f.depth + 1, key: i, up: f });
     } else {
-      for (const [k, x] of Object.entries(f.v))
-        stack.push({ v: x, depth: f.depth + 1, key: k, up: f });
+      const entries = Object.entries(f.v);
+      members -= entries.length;
+      if (members < 0) return null;
+      for (const [k, x] of entries) stack.push({ v: x, depth: f.depth + 1, key: k, up: f });
     }
   }
   return null;
@@ -96,14 +106,15 @@ export function tooDeepAt(v: unknown, max: number = MAX_JSON_DEPTH): (string | n
 
 /**
  * The plain reason `v` is refused for nesting too deep (`what` names it: "project.json", "The
- * value of acme.view.zoom"), with where, or null.
+ * value of acme.view.zoom"), with where, or null (`members`: as `tooDeepAt`).
  */
 export function tooDeepProblem(
   v: unknown,
   what: string,
   max: number = MAX_JSON_DEPTH,
+  members?: number,
 ): string | null {
-  const at = tooDeepAt(v, max);
+  const at = tooDeepAt(v, max, members);
   if (at === null) return null;
   // the first few steps say where it starts; the rest would only repeat
   const shown = at.length > 6 ? [...at.slice(0, 6), "…"] : at;

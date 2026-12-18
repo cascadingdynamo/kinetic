@@ -486,4 +486,13 @@ describe("the session log is bounded (#78)", () => {
     expect(text.trimEnd().split("\n").at(-1)).toContain("Log file full");
     expect(logger.logTail().at(-1)).toMatchObject({ msg: "huge", data: { a: "[Too large]" } });
   });
+
+  it("an Error's message counts against the budget; a long one is cut", async () => {
+    const { sanitize, SANITIZE_BUDGET } = await import("../../../src/diagnostics/sanitize.js");
+    // 2 MB over IPC: one Error shared 30000 times, each standing for 1 MiB once written
+    const list = Array(30000).fill(new Error("x".repeat(2 ** 20)));
+    const text = JSON.stringify(sanitize({ list }));
+    expect(text.length).toBeLessThan(SANITIZE_BUDGET + 1024);
+    expect(text).toContain('"message":"xxx');
+  });
 });

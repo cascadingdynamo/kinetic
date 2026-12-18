@@ -367,6 +367,7 @@ export class RenderHost {
     this.diag.log("error", "render host stopped responding", {
       silentMs,
       pending: this.pending.size,
+      mainLagMs: Math.round(this.heartbeat.lagMs),
       ...(last ? { last } : {}),
     });
     this.diag
