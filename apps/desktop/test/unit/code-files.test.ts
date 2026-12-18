@@ -615,6 +615,54 @@ describe("the file seam (FileIo)", () => {
     throw Object.assign(new Error(`${code} for the test`), { code });
   };
 
+  it.each([
+    [1, "EACCES", "code.unreadable"], // components/
+    [3, "EIO", "code.ioFailed"], // the file
+    [4, "EBUSY", "code.busy"], // the check just before unlink
+  ] as const)(
+    "keeps Undo retryable when link check %i fails with %s",
+    async (atCheck, error, code) => {
+      const file = "components/A.ts";
+      const { undo } = applied(await applyCodeChange(dir, { kind: "create", file, text: "saved" }));
+      let checks = 0;
+      const io = ioOf({
+        readlink: async (path) => {
+          if (++checks === atCheck) return fail(error)();
+          return REAL_IO.readlink(path);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, undo, io)).code).toBe(code);
+      expect(text(file)).toBe("saved");
+      applied(await applyCodeChange(dir, undo, io));
+      expect(existsSync(at(file))).toBe(false);
+    },
+  );
+
+  it.each([true, false])(
+    "cleans up only verifiable new folders after a link read fails (recovers: %s)",
+    async (recovers) => {
+      const empty = realTempDir("kinetic-code-empty-");
+      let fault = false;
+      const io = ioOf({
+        mkdir: async (...args) => {
+          await REAL_IO.mkdir(...args);
+          fault = true;
+        },
+        readlink: async (path) => {
+          if (fault) {
+            fault = !recovers;
+            return fail("EIO")();
+          }
+          return REAL_IO.readlink(path);
+        },
+      });
+      const change = { kind: "create", file: "components/lib/A.ts", text: "x" };
+      expect(refusalOf(await applyCodeChange(empty, change, io)).code).toBe("code.ioFailed");
+      expect(readdirSync(empty)).toEqual(recovers ? [] : ["components"]);
+      if (!recovers) expect(readdirSync(join(empty, "components/lib"))).toEqual([]);
+    },
+  );
+
   it("a disk error at any step leaves the file whole and no temp file behind", async () => {
     const cases: [Partial<typeof REAL_IO>, string][] = [
       [{ writeFile: fail("ENOSPC") }, "code.diskFull"],

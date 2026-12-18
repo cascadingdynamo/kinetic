@@ -12,7 +12,7 @@ import { CODE_FOLDER } from "../shared/code-files.js";
 import { isInside } from "./library.js";
 import { LOCAL_DIR } from "./local-folder.js";
 import { assetEntries, type LoadedProject } from "./project-folder.js";
-import { readlinkOnce, traceLinks, wayOut } from "./way-out.js";
+import { LinkReadError, readlinkOnce, traceLinks, wayOut } from "./way-out.js";
 
 const PROJECT_FILE = /^project\.json(\.backup(\.\d+)?)?$/i;
 /** Never a picture or a video: a component may import one from anywhere in the project. */
@@ -84,18 +84,29 @@ async function ownFiles(project: Project): Promise<string[]> {
 
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
-  const no = (why: Sentence) =>
-    say`cannot write ${fileNamed(file)}: ${why}. Choose another name for the output.`;
+  let why: Sentence | null;
+  try {
+    why = await outputConflict(file, project);
+  } catch (error) {
+    if (!(error instanceof LinkReadError)) throw error;
+    why = say`Kinetic cannot check a project link`;
+  }
+  return why === null
+    ? null
+    : say`cannot write ${fileNamed(file)}: ${why}. Choose another name for the output.`;
+}
+
+async function outputConflict(file: string, project: Project): Promise<Sentence | null> {
   const also = resolve(project.dir);
   const root = await realpath(also).catch(() => null);
-  if (!root) return no(say`Kinetic cannot check the project folder`);
+  if (!root) return say`Kinetic cannot check the project folder`;
   const links = { also, readlink: readlinkOnce(), rejectUnreadable: true };
   const outside = (path: string) => wayOut(root, resolve(path), links);
   const target = resolve(file);
   if ((isInside(also, target) || isInside(root, target)) && (await outside(target)) !== null)
-    return no(say`a link leads outside the project folder`);
+    return say`a link leads outside the project folder`;
   if ((await outside(join(also, "project.json"))) !== null)
-    return no(say`Kinetic cannot check the project's assets through a link outside the folder`);
+    return say`Kinetic cannot check the project's assets through a link outside the folder`;
   const there = await placeOf(file);
   const folder = there ? dirname(there.real) : (await placeOf(dirname(file)))?.real;
   // without its folder it can't be written anyway
@@ -108,22 +119,22 @@ export async function whyNotWrite(file: string, project: Project): Promise<Sente
       ? await within(folder, local)
       : names.some((name) => isInside(folded(beyond), name))
   )
-    return no(say`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`);
+    return say`Kinetic keeps its own files in the project's ${LOCAL_DIR} folder`;
   if (!there) {
     if ((await lstat(file).catch(() => null))?.isSymbolicLink())
-      return no(say`it is a link to a file that isn't there`);
+      return say`it is a link to a file that isn't there`;
     // a missing file has no id, so by path: it would silently become the asset
     for (const path of await assetPaths(project)) {
       const asset = await traceLinks(root, path, links);
       const at = asset.outside ? undefined : (await placeOf(dirname(asset.path)))?.real;
       if (names.includes(folded(at ? join(at, basename(asset.path)) : asset.path)))
-        return no(say`the project has an asset of that name, whose file is missing`);
+        return say`the project has an asset of that name, whose file is missing`;
     }
     return null;
   }
-  const own = no(say`the project needs the file that is there`);
+  const own = say`the project needs the file that is there`;
   // A link that leads out could name the same file another way. Never overwrite on a guess.
-  const uncertain = no(say`a project link prevents checking whether this file is safe to replace`);
+  const uncertain = say`a project link prevents checking whether this file is safe to replace`;
   if (beyond !== null) return uncertain;
   if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
   // by where it is too, as given and in fact: a link may lead out of them, or a folder in them

@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readlink, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileNamed } from "@kinetic/engine";
@@ -19,7 +19,7 @@ import { whyNotWrite } from "../../src/main/output-guard.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
-  return { ...real, stat: vi.fn(real.stat) };
+  return { ...real, readlink: vi.fn(real.readlink), stat: vi.fn(real.stat) };
 });
 
 let base: string;
@@ -49,6 +49,7 @@ beforeEach(() => {
     write(join(dir, file));
 });
 afterEach(() => {
+  vi.mocked(readlink).mockRestore();
   vi.mocked(stat).mockRestore();
   rmSync(base, { recursive: true, force: true });
 });
@@ -158,6 +159,27 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
 
 // Windows lets only some users make links
 describe.skipIf(process.platform === "win32")("with links", () => {
+  it("reserves a missing asset's name while its link cannot be read", async () => {
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const reference = join(realpathSync(dir), "media/ref.png");
+    symlinkSync("new.png", reference);
+    const output = join(dir, "media/new.png");
+    expect(await why(output, asset)).not.toBeNull();
+    const real = vi.mocked(readlink).getMockImplementation() as typeof readlink;
+    let fault = true;
+    vi.mocked(readlink).mockImplementation((async (...args: Parameters<typeof readlink>) => {
+      if (fault && args[0] === reference) {
+        fault = false;
+        throw Object.assign(new Error("unavailable"), { code: "EIO" });
+      }
+      return real(...args);
+    }) as typeof readlink);
+    expect(await why(output, asset)).toContain("Choose another name");
+    expect(fault).toBe(false);
+    expect(await why(output, asset)).not.toBeNull();
+    expect(await why(join(dir, "media/other.png"), asset)).toBeNull();
+  });
+
   it("reserves a missing asset's name through links, also when the project changes", async () => {
     const reference = join(dir, "media/ref.png");
     const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };

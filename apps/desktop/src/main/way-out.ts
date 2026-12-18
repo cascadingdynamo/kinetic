@@ -13,6 +13,10 @@ interface LinkOptions {
   rejectUnreadable?: boolean;
 }
 
+/** A strict check failed before the file operation. Keep its errno on the cause so a busy
+    check isn't mistaken for a busy unlink and retried as one. */
+export class LinkReadError extends Error {}
+
 /** `readlink` that asks the disk once for each path: for many files in the same folders. */
 export function readlinkOnce(): Readlink {
   const asked = new Map<string, Promise<string>>();
@@ -25,7 +29,8 @@ export function readlinkOnce(): Readlink {
 
 /**
  * Where `given` (from `root`, or in full) leaves the project folder `root`, a real path; null when it
- * stays inside. Endless links and rejected disk checks give `given` itself, in full. Only
+ * stays inside. Endless links give `given` itself, in full. With `rejectUnreadable`, an uncertain
+ * disk check throws `LinkReadError`. Only
  * a link's own text is read, and the rest of the path is added to it. `also` is another name of the
  * folder: the path it was opened by.
  * shortcut: a full path by a third name of the folder (through a link above it) counts as outside; to
@@ -62,7 +67,7 @@ export async function traceLinks(
       // A plain file or missing path is fine. A disk failure cannot establish that it's safe.
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (o.rejectUnreadable && code !== "EINVAL" && code !== "ENOENT" && code !== "ENOTDIR")
-        return { path: full, outside: true };
+        throw new LinkReadError("could not check a project link", { cause: error });
       at = next;
       continue;
     }

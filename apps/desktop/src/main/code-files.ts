@@ -61,7 +61,7 @@ import {
   unlinkWithRetry,
 } from "./atomic-file.js";
 import { isInside } from "./library.js";
-import { wayOut } from "./way-out.js";
+import { LinkReadError, wayOut } from "./way-out.js";
 
 /** Whether file names on this machine ignore case (Windows and macOS by default). */
 export const NAMES_IGNORE_CASE = process.platform === "win32" || process.platform === "darwin";
@@ -78,7 +78,12 @@ const isRefused = (v: unknown): v is Refused =>
   typeof v === "object" && v !== null && "refusal" in v;
 
 /** The refusal for a file step that failed with a system error (`doing`: "write", "read", ...). */
-function diskRefusal(e: unknown, file: string, doing: "read" | "write" | "delete" | "rename") {
+function diskRefusal(
+  e: unknown,
+  file: string,
+  doing: "read" | "write" | "delete" | "rename",
+): Refused {
+  if (e instanceof LinkReadError) return diskRefusal(e.cause, file, "read");
   const code = named(errno(e) ?? "no-code");
   const said = say`Couldn't ${doing} ${shownName(file)}`;
   if (code === "ENOSPC" || code === "EDQUOT")
@@ -172,8 +177,8 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
   // Read each link before anything follows it. The real path still decides membership in components/.
   const outside = (path: string) =>
     wayOut(root, path, { also: resolve(dir), readlink: io.readlink, rejectUnreadable: true });
-  if ((await outside(CODE_FOLDER)) !== null) return outsideRefusal(CODE_FOLDER);
   try {
+    if ((await outside(CODE_FOLDER)) !== null) return outsideRefusal(CODE_FOLDER);
     const components = await io.realpath(join(root, CODE_FOLDER));
     if (!isInside(root, components)) return outsideRefusal(CODE_FOLDER);
     return { root, components, outside };
@@ -235,9 +240,9 @@ async function existing(
   if (isRefused(roots)) return roots;
   if (!roots.components) return missingRefusal(dir, name, io, field);
   const named = pathIn(roots.root, name);
-  if ((await roots.outside(named)) !== null) return outsideRefusal(name, field);
   let real: string;
   try {
+    if ((await roots.outside(named)) !== null) return outsideRefusal(name, field);
     real = await io.realpath(named);
   } catch (e) {
     if (errno(e) === "ENOENT" || errno(e) === "ENOTDIR")
@@ -319,11 +324,19 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
 interface Spot {
   path: string;
   made: string[];
+  outside: Roots["outside"];
 }
 
-/** Removes the folders a failed change made (each only while empty). */
+/** Removes the folders a failed change made, only while still verifiable and empty. */
 async function unmake(io: FileIo, spot: Spot): Promise<void> {
-  for (const d of spot.made) await io.rmdir(d).catch(() => {});
+  for (const d of spot.made) {
+    try {
+      if ((await spot.outside(d)) !== null) return;
+      await io.rmdir(d);
+    } catch (e) {
+      if (errno(e) !== "ENOENT") return;
+    }
+  }
 }
 
 /** Check a validated name without creating anything. A restore checks all
@@ -337,8 +350,8 @@ export async function codeVacancy(
   const roots = typeof dir === "string" ? await rootsOf(dir, io) : dir;
   if (isRefused(roots)) return roots;
   const path = pathIn(roots.root, file);
-  if ((await roots.outside(dirname(path))) !== null) return outsideRefusal(file, field);
   try {
+    if ((await roots.outside(dirname(path))) !== null) return outsideRefusal(file, field);
     await io.lstat(path);
     return existsRefusal(file, field);
   } catch (e) {
@@ -365,7 +378,7 @@ async function freeSpot(
   // components/ is made): a folder link leading outside is never written through
   const within = (real: string, comps: string | undefined) =>
     comps !== undefined ? real === comps || isInside(comps, real) : real === roots.root;
-  const spot: Spot = { path, made: [] };
+  const spot: Spot = { path, made: [], outside: roots.outside };
   let up = dirname(path);
   for (;;) {
     try {
