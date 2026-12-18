@@ -364,18 +364,24 @@ export async function startDriver(
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
+  // Only a profile the test supplied may be reused, never Electron's default or an inherited one.
+  const profile = o.env?.KINETIC_USER_DATA;
+  const userDataDir = profile || mkdtempSync(join(tmpdir(), "kinetic-driver-profile-"));
   // this test file's own display (own-display.ts): no other file's app takes the focus from it
   const env = envWith(process.env, {
     ...(await ownDisplay()),
     ...o.env,
+    KINETIC_USER_DATA: userDataDir,
     KINETIC_DIAGNOSTICS_DIR: diagDir,
   });
-  // A diagnostics folder the driver made goes with the app (`tearDown`), however it ended.
+  // Folders the driver made go with the app (`tearDown`), however it ended.
   const owned = [
     ...(o.ownedDirs ?? []),
+    ...(profile ? [] : [userDataDir]),
     ...(!given && !process.env.KEEP_TEST_DIAGNOSTICS ? [diagDir] : []),
   ];
   const hold = gpuHoldMs(process.env, o.gpuHoldMs);
+  const began = performance.now();
   const child: ChildProcess = spawn(
     electron,
     [
@@ -448,14 +454,20 @@ export async function startDriver(
     // folder is gone: rejected at once, the test file could end (and its worker with it) before
     // the exit, leaving the folder behind.
     let failed: string | undefined;
+    let last = "no spawn event";
+    const observed = (stage: string) => {
+      last = `${stage} at ${Math.round(performance.now() - began)} ms`;
+    };
+    child.once("spawn", () => observed("Electron spawned"));
     const t = setTimeout(() => {
-      failed = `driver did not start:\n${err}`;
+      failed = `driver did not start: no ready signal in ${DRIVER_START_MS} ms. Last observed ${last}.`;
       child.kill("SIGKILL");
     }, DRIVER_START_MS);
     child.on(
       "message",
       (m: {
         ready?: boolean;
+        startStage?: string;
         startError?: string;
         pids?: number[];
         id?: number;
@@ -464,9 +476,11 @@ export async function startDriver(
       }) => {
         // every message from the driver carries the app's processes as they are then
         if (m.pids) knownPids = m.pids;
+        if (failed !== undefined) return; // A ready message can race the kill.
+        if (m.startStage) observed(m.startStage);
         if (m.startError !== undefined && !started) {
           clearTimeout(t);
-          failed = `driver did not start: ${m.startError}\n${err}`;
+          failed = `driver did not start: ${m.startError}`;
           child.kill("SIGKILL");
           return;
         }
@@ -488,7 +502,7 @@ export async function startDriver(
       // the dist note at exit: a rebuild mid-launch is the likeliest cause of either failure
       const e =
         failed !== undefined
-          ? new Error(`${failed}${distChangedNote(desktopDir)}`)
+          ? new Error(`${failed}\n${err}${distChangedNote(desktopDir)}`)
           : new Error(
               `electron exited (${code}):\n${err}${displayHint(err, env)}${distChangedNote(desktopDir)}`,
             );

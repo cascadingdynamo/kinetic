@@ -26,6 +26,7 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { appPids, reportDriverStart } from "../helpers/driver-start.js";
 import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
@@ -101,6 +102,7 @@ type WinOp =
   | { op: "edit"; what: EditCommand };
 
 const send = (m: unknown) => process.send?.(m);
+reportDriverStart(send);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
 const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "eval",
@@ -406,18 +408,6 @@ trackMainWork(mainWork, ipcMain, StateStore);
 const snapshotWork = workTracker();
 trackSnapshots(snapshotWork, ProjectSnapshots);
 const letGoOfSnapshots = snapshotWaits(ProjectSnapshots);
-
-/**
- * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
- * crash handler, which keeps its database in the profile open and isn't in getAppMetrics. Its
- * pipe, named in the environment the browser hands its children, carries its pid.
- */
-function appPids(): number[] {
-  const pids = electronApp.getAppMetrics().map((m) => m.pid);
-  const handler = /crashpad_(\d+)_/.exec(process.env.CHROME_CRASHPAD_PIPE_NAME ?? "");
-  if (handler) pids.push(Number(handler[1]));
-  return pids;
-}
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
