@@ -52,14 +52,14 @@ export class SnapshotSession {
         bundle: () => bundleComponents(root, this.dir),
       });
       const load = await buildLoadPayload(loaded);
-      if (load && this.recovery)
-        load.recovery = this.recovery.read(recoveryFile(this.dir, load.componentCode));
       if (!this.live && (!load || load.readOnly))
         return refuse("invalid", "The saved copy cannot be opened for recovery.");
       if (selection !== this.selection) return snapshotExpired();
       const verified = await this.store.read(name);
       if (selection !== this.selection || snapshotDigest(verified) !== snapshotDigest(target))
         return snapshotExpired();
+      if (load && this.recovery)
+        load.recovery = this.recovery.read(recoveryFile(this.dir, load.componentCode));
       const token = randomUUID();
       this.previewed = { token, target, expected };
       return { token, load };

@@ -13,7 +13,7 @@ import { validateProject } from "@kinetic/project";
 import { z } from "zod";
 import type { Diagnostics } from "../diagnostics/index.js";
 import type { ProjectPayload } from "../shared/bridge.js";
-import { disabledClips, type RenderState } from "../shared/render-recovery.js";
+import { disabledClips, type RenderState, retryTarget } from "../shared/render-recovery.js";
 import type { DrawNotice, LoadPayload } from "../worker/protocol.js";
 import { parseJsonText, writeJsonSync } from "./atomic-file.js";
 import { rejectedReload } from "./load-payload.js";
@@ -103,8 +103,8 @@ export function verifiedDraw(doc: unknown, notice: unknown): DrawNotice | undefi
 }
 
 export class RenderRecovery {
-  /** A read-only profile still has to stop a crash loop in this process. */
-  private readonly unsaved = new Map<string, { base: string | undefined; state: RenderState }>();
+  /** Keep only this process's unsaved losses. Another process can retry a durable hold. */
+  private readonly unsaved = new Map<string, { base: string | undefined; delta: RenderState }>();
 
   constructor(
     readonly userData: string,
@@ -118,17 +118,19 @@ export class RenderRecovery {
     // A lock failure in this process must not hide a later loss in another one or let a
     // button referring to the old state clear it.
     if (disk?.revision !== local.base) {
-      const crashes = new Map(local.state.crashes.map((c) => [c.component, c]));
-      for (const c of disk?.crashes ?? []) crashes.set(c.component, c);
       local.base = disk?.revision;
-      local.state = {
-        retries: disk?.retries ?? local.state.retries,
-        revision: randomUUID(),
-        crashes: [...crashes.values()],
-        unknown: Math.min(2, local.state.unknown + (disk?.unknown ?? 0)) as RenderState["unknown"],
-      };
+      local.delta = { ...local.delta, revision: randomUUID() };
+      delete local.delta.retries;
     }
-    return local.state;
+    if (!disk) return local.delta;
+    const crashes = new Map(disk.crashes.map((c) => [c.component, c]));
+    for (const c of local.delta.crashes) crashes.set(c.component, c);
+    return {
+      ...disk,
+      ...local.delta,
+      crashes: [...crashes.values()],
+      unknown: Math.min(2, local.delta.unknown + disk.unknown) as RenderState["unknown"],
+    };
   }
 
   private disk(file: string): RenderState | undefined {
@@ -147,8 +149,7 @@ export class RenderRecovery {
   }
 
   lost(file: string, draw: DrawNotice | undefined, preview = false): void {
-    const update = (): RenderState => {
-      const old = this.read(file);
+    const update = (old: RenderState | undefined): RenderState => {
       const crashes = old?.crashes ?? [];
       const unknown = old?.unknown ?? 0;
       if (draw)
@@ -161,10 +162,10 @@ export class RenderRecovery {
       return { ...old, revision: randomUUID(), crashes, unknown: preview || unknown ? 2 : 1 };
     };
     // Commit before replacing the renderer. A concurrent CLI and window must keep both losses.
-    const stored = withWriteLockSync(this.userData, () => this.save(file, update()));
+    const stored = withWriteLockSync(this.userData, () => this.save(file, update(this.read(file))));
     if (!stored?.value) {
       const base = this.disk(file)?.revision;
-      this.unsaved.set(file, { base, state: update() });
+      this.unsaved.set(file, { base, delta: update(this.unsaved.get(file)?.delta) });
       this.diagnostics?.log("warn", "Could not save renderer recovery. Kept for this session.");
     }
   }
@@ -204,13 +205,11 @@ export class RenderRecovery {
       if (persist && this.save(file, next)) return next;
       // Only an exclusively local hold may be released locally. A durable record stays
       // authoritative until a successful write under its lock.
-      const base = this.unsaved.has(file) ? this.unsaved.get(file)?.base : revision;
-      if (
-        watchdogOnly
-          ? this.disk(file)?.revision === base
-          : this.unsaved.has(file) && !this.disk(file)
-      ) {
-        this.unsaved.set(file, { base, state: next });
+      const local = this.unsaved.get(file);
+      const base = local ? local.base : revision;
+      if (watchdogOnly ? this.disk(file)?.revision === base : local && !this.disk(file)) {
+        const delta = watchdogOnly ? { ...next, unknown: local?.delta.unknown ?? 0 } : next;
+        this.unsaved.set(file, { base, delta });
         return next;
       }
     };
@@ -304,14 +303,7 @@ export class PreviewRecovery {
     const watchdogOnly = typeof clip === "object" && clip !== null;
     if (watchdogOnly) {
       const { data } = Timeout.safeParse(clip);
-      if (!data) return false;
-      const { project } = validateProject(c.load.project, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-      if (
-        !project?.tracks.some(
-          (t) => t.kind === "visual" && t.clips.some((x) => x.id === data.timedOut),
-        )
-      )
-        return false;
+      if (!data || !retryTarget(c.load.project, new Set([data.timedOut]))) return false;
     } else if (typeof revision !== "string") return false;
     else if (clip === null) component = null;
     else if (clip !== undefined) {

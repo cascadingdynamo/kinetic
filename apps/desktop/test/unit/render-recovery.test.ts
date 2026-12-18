@@ -125,8 +125,20 @@ it("holds the same build in a real snapshot and the live folder, including after
   const preview = await session.preview(saved.name);
   if ("refusal" in preview) throw new Error(preview.refusal.message);
   expect(preview.load?.recovery?.crashes).toEqual([first]);
+  // Another process can lose the renderer during the final read that verifies the snapshot.
+  const read = store.read.bind(store);
+  vi.spyOn(store, "read")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (name) => {
+      const files = await read(name);
+      new RenderRecovery(profile).lost(original, second);
+      return files;
+    });
+  const again = await session.preview(saved.name);
+  if ("refusal" in again) throw new Error(again.refusal.message);
+  expect(again.load?.recovery?.crashes).toEqual([first, second]);
   writeFileSync(changed, bytes);
-  expect(memory.read(await key())?.crashes).toEqual([first]);
+  expect(memory.read(await key())?.crashes).toEqual([first, second]);
 });
 
 it("tries a clean start screen after three reloads, then stops if even that fails", () => {
@@ -300,6 +312,57 @@ it("keeps another process's later loss after the profile becomes writable again"
   expect(memory.retry(file, old.revision)).toBeUndefined();
   expect(memory.read(file)?.crashes).toEqual(expect.arrayContaining([first, second]));
   expect(other.read(file)?.crashes).toEqual([second]);
+});
+
+it("adds only unsaved losses when another process changes the durable record", () => {
+  const other = new RenderRecovery(profile);
+  other.lost(file, undefined);
+  other.lost(file, first);
+  const durable = other.read(file);
+  if (!durable) throw new Error("missing durable loss");
+  const lock = join(profile, ".kinetic");
+  rmSync(lock, { recursive: true });
+  writeFileSync(lock, "locked");
+  memory.lost(file, second);
+  const held = memory.read(file);
+  expect(held).toMatchObject({ unknown: 1, crashes: [first, second] });
+  rmSync(lock);
+  const released = other.retry(file, durable.revision, first.component);
+  expect(released).toMatchObject({ unknown: 1, crashes: [] });
+  const next = memory.read(file);
+  expect(next).toMatchObject({ unknown: 1, crashes: [second], retries: released?.retries });
+  expect(next?.revision).not.toBe(held?.revision);
+  expect(memory.read(file)).toEqual(next);
+  memory.lost(file, undefined);
+  expect(other.read(file)).toMatchObject({ unknown: 2, crashes: [second] });
+});
+
+it("counts an unsaved unknown loss once on each newer disk revision", () => {
+  const other = new RenderRecovery(profile);
+  const lock = join(profile, ".kinetic");
+  writeFileSync(lock, "locked");
+  memory.lost(file, undefined);
+  rmSync(lock);
+  for (const draw of [first, second]) {
+    other.lost(file, draw);
+    expect(memory.read(file)?.unknown).toBe(1);
+  }
+  other.lost(file, undefined);
+  expect(memory.read(file)?.unknown).toBe(2);
+});
+
+it("a local timeout retry does not copy the disk's unknown count into this session", () => {
+  const other = new RenderRecovery(profile);
+  other.lost(file, undefined);
+  const lock = join(profile, ".kinetic");
+  rmSync(lock, { recursive: true });
+  writeFileSync(lock, "locked");
+  const retry = memory.retry(file, other.read(file)?.revision, undefined, true);
+  expect(retry).toMatchObject({ unknown: 1 });
+  expect(memory.read(file)).toEqual(retry);
+  rmSync(lock);
+  other.lost(file, first);
+  expect(memory.read(file)).toMatchObject({ unknown: 1, crashes: [first] });
 });
 
 it("an unreadable record stops rendering without following a link", () => {

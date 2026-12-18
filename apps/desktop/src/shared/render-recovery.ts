@@ -46,6 +46,16 @@ export interface DisabledClip {
   end: number;
 }
 
+/** A watchdog skip can survive deleting its clip. Only current visual clips can name a retry. */
+export function retryTarget(doc: unknown, disabled: ReadonlySet<string>): string | undefined {
+  const { project } = validateProject(doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  for (const track of project?.tracks ?? []) {
+    if (track.kind !== "visual") continue;
+    const clip = track.clips.find((c) => disabled.has(c.id));
+    if (clip) return clip.id;
+  }
+}
+
 /** Match the component, including new instances after a project edit. */
 export function disabledClips(doc: unknown, state?: RenderState): DisabledClip[] {
   if (!state?.crashes.length) return [];

@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineComponent, p } from "@kinetic/engine";
+import { defineComponent, p, say } from "@kinetic/engine";
 import {
   applyBatchToText,
   createOperationContext,
@@ -19,6 +19,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outsideChangeOf } from "../../src/main/project-write.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import type { RenderState } from "../../src/shared/render-recovery.js";
 
 type History = typeof import("../../src/ui/history.js");
 type Store = typeof import("../../src/ui/store.js");
@@ -962,6 +963,71 @@ describe("two tracks", () => {
 
 describe("the payload filter (any project data)", () => {
   beforeEach(open);
+
+  it.each([false, true])(
+    "delivers the held preview with its crash state before the first draw (later rejected read %s)",
+    async (rejected) => {
+      let notify: (id: number, state: RenderState) => void = () => {};
+      const written = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<void>();
+      const listen = () => () => {};
+      Object.assign(window.kinetic.project, {
+        onError: listen,
+        onOutside: listen,
+        onPayload: listen,
+        onRenderState: (cb: typeof notify) => {
+          notify = cb;
+          return () => {};
+        },
+        applyBatch: async (batch: OperationCall[], meta: ProjectBatchMeta) => {
+          const result = await main(batch, meta);
+          written.resolve();
+          await answer.promise;
+          return result;
+        },
+      });
+      Object.assign(window.kinetic, { window: { setTitle: async () => {} } });
+      const { connectProject } = await import("../../src/ui/project.js");
+      const off = connectProject();
+      const reload = (previewId: number) =>
+        h.gatePayload(
+          payload({ load: { project: disk(), previewId, componentCode: "", assets: [] } }),
+          deliver,
+        );
+      const first: (RenderState | undefined)[] = [];
+      const unsubscribe = store.useStore.subscribe(({ project }) => {
+        if (project?.load.previewId === 2) first.push(project.load.recovery);
+      });
+      try {
+        reload(1);
+        const done = h.applyBatch([move("c1", 50)], { by: "you" });
+        await written.promise;
+        reload(2);
+        const recovery: RenderState = { revision: "loss", unknown: 2, crashes: [] };
+        notify(2, recovery);
+        if (rejected)
+          h.gatePayload(
+            payload({
+              load: null,
+              problems: [{ severity: "error", code: "schema", path: [], message: say`invalid` }],
+            }),
+            deliver,
+          );
+        expect(store.useStore.getState().project?.load).toMatchObject({ previewId: 1 });
+        answer.resolve();
+        await done;
+        expect(first[0]).toEqual(recovery);
+        expect(store.useStore.getState().project?.load.previewId).toBe(2);
+        if (rejected)
+          expect(store.useStore.getState().problems).toMatchObject([{ code: "schema" }]);
+        expect(clip(shown(), "c1").from).toBe(50);
+      } finally {
+        answer.resolve();
+        off();
+        unsubscribe();
+      }
+    },
+  );
 
   it("drops a payload read before the newest answered write", async () => {
     const stale = payload();

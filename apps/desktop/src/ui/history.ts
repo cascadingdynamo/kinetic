@@ -104,6 +104,7 @@ import {
   projectWriteText,
   refusesChange,
 } from "../shared/project-write.js";
+import type { RenderState } from "../shared/render-recovery.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import {
   docBeforeSave,
@@ -396,8 +397,9 @@ interface Pending {
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
 let pending: Pending[] = [];
-/** A payload read after a write whose answer hasn't come: delivered once it has. */
-let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
+/** Keep the latest drawable read and any later failure until its write is answered. */
+type DeferredPayload = { p: ProjectPayload; deliver: (p: ProjectPayload) => void };
+let held: (DeferredPayload & { failure?: DeferredPayload }) | undefined;
 /** The gesture in progress: its calls so far, and the ids its first preview made (each preview
     and its commit make the same ones), and its owner's word for an end it didn't ask for. */
 type Gesture = {
@@ -3708,6 +3710,16 @@ function deliverHeld(): void {
   if (!h || (h.p.writes ?? 0) > latestWrite) return;
   held = undefined;
   gatePayload(h.p, h.deliver);
+  if (h.failure) gatePayload(h.failure.p, h.failure.deliver);
+}
+
+/** Main can report a crash for the next preview before we can start its worker. */
+export function gateRenderState(id: number, recovery: RenderState | undefined): void {
+  if (held && held.p.load?.previewId === id) {
+    held.p = { ...held.p, load: { ...held.p.load, recovery } };
+    return;
+  }
+  useStore.getState().setRenderState(id, recovery);
 }
 
 /**
@@ -3731,7 +3743,8 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
   }
   if (readBeforeLatestWrite(p.writes)) return;
   if (p.writes > latestWrite) {
-    held = { p, deliver };
+    if (!p.load && held?.p.load) held.failure = { p, deliver };
+    else held = { p, deliver };
     return;
   }
   if (p.load && isDoc(p.load.project)) {

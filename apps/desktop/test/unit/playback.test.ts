@@ -248,7 +248,7 @@ describe("preview playback engine", () => {
     expect(canRetryPreview("box")).toBe(true);
   });
 
-  it("only a human palette retry notifies main about a Preview timeout with no crash", async () => {
+  it("a human palette retry names a current timed-out clip even after a previous one was deleted", async () => {
     const retryRender = vi.fn(async () => true);
     vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
     const { registerPlaybackCommands } = await import("../../src/ui/panels/preview/commands.js");
@@ -263,11 +263,30 @@ describe("preview playback engine", () => {
         reason: "open",
         changed: [],
         problems: [],
-        load: { ...load, previewId: 2 },
+        load: {
+          ...load,
+          previewId: 2,
+          project: {
+            schemaVersion: 3,
+            settings: { width: 16, height: 16, fps: 30, durationFrames: 30, background: "#000000" },
+            assets: [],
+            tracks: [
+              {
+                id: "t",
+                name: "T",
+                kind: "visual",
+                clips: [{ id: "box", component: "Box", from: 0, duration: 30, props: {} }],
+              },
+            ],
+          },
+        },
       });
       await answer();
       const timedOut = skips.at(-1);
       if (!timedOut) throw new Error("missing worker");
+      timedOut.add("deleted");
+      expect(canRetryPreview()).toBe(false);
+      expect(retryPreview()).toBe(false);
       timedOut.add("box");
       const id = "render.retryDisabled";
       await runCommand(id, { by: "agent:test" });
@@ -286,6 +305,7 @@ describe("preview playback engine", () => {
       expect(pending.map((p) => p.frame)).toEqual([0]);
       await answer();
       expect(timedOut.has("box")).toBe(false);
+      expect(timedOut.has("deleted")).toBe(false);
     } finally {
       off();
     }

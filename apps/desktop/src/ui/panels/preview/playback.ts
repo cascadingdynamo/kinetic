@@ -16,6 +16,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { componentFiles, publishedTable } from "../../../shared/component-table.js";
+import { retryTarget } from "../../../shared/render-recovery.js";
 import { soloView } from "../../../shared/solo.js";
 import { t } from "../../../shared/strings/index.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
@@ -363,25 +364,30 @@ function heldByMain(clip?: string | null): boolean {
   return store().clipErrors.some((e) => e.clipId === clip && e.kind === "crashed");
 }
 
-export function canRetryPreview(clip?: string | null): boolean {
-  if (heldByMain(clip)) return !ui.retrying;
-  if (clip === null) return false;
+function previewRetry(clip?: string | null) {
+  if (heldByMain(clip)) return ui.retrying ? undefined : { held: true };
+  if (clip === null) return;
   const disabled = worker?.disabled;
-  if (!disabled?.size) return false;
-  if (clip !== undefined) return disabled.has(clip) && !ui.retrying?.has(clip);
+  if (!disabled?.size) return;
+  if (clip !== undefined)
+    return disabled.has(clip) && !ui.retrying?.has(clip) ? { held: false } : undefined;
   // During a second timeout the skip returns before the replacement worker answers.
-  return !ui.retrying || [...ui.retrying].every((id) => !disabled.has(id));
+  if (ui.retrying && [...ui.retrying].some((id) => disabled.has(id))) return;
+  if (loaded?.previewId === undefined) return { held: false };
+  const timedOut = retryTarget(loaded.project, disabled);
+  if (timedOut !== undefined) return { held: false, timedOut };
+}
+
+export function canRetryPreview(clip?: string | null): boolean {
+  return previewRetry(clip) !== undefined;
 }
 
 /** Repaint even a paused or failed frame. The old bitmap still has the placeholder. */
 export function retryPreview(clip?: string | null): boolean {
-  if (!canRetryPreview(clip)) return false;
+  const retry = previewRetry(clip);
+  if (!retry) return false;
   const id = loaded?.previewId;
-  const held = heldByMain(clip);
-  const timedOut =
-    !held && clip === undefined && id !== undefined
-      ? worker?.disabled.values().next().value
-      : undefined;
+  const { held, timedOut } = retry;
   if (held || timedOut !== undefined) {
     const state = loaded?.recovery;
     if (id === undefined || (!state && timedOut === undefined)) return false;
