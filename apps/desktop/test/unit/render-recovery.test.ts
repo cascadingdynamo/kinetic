@@ -108,7 +108,13 @@ it("keeps both the crash pause and the invalid reload diagnostic", () => {
 it("holds the same build in a real snapshot and the live folder, including after edits and a revert", async () => {
   const dir = copyExample(join(profile, "project"));
   const store = new ProjectSnapshots(dir, { kept: () => 4 });
-  const session = new SnapshotSession(dir, store, undefined, {}, memory);
+  const session = new SnapshotSession(
+    dir,
+    store,
+    undefined,
+    {},
+    new PreviewRecovery(memory, vi.fn()),
+  );
   const key = async () => {
     const loaded = await loadProjectFolder(dir);
     if (!loaded.componentCode) throw new Error("missing bundle");
@@ -139,6 +145,49 @@ it("holds the same build in a real snapshot and the live folder, including after
   expect(again.load?.recovery?.crashes).toEqual([first, second]);
   writeFileSync(changed, bytes);
   expect(memory.read(await key())?.crashes).toEqual([first, second]);
+});
+
+it("checks for a later hold before starting a snapshot, then tracks it across a live reload", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const load = payload().load;
+  if (!load) throw new Error("missing load");
+  const stale = editor.prepareSnapshot(profile, load);
+  new RenderRecovery(profile).lost(file, second);
+  expect(editor.beginSnapshot(stale.previewId, 2)).toBe(false);
+  const fresh = editor.prepareSnapshot(profile, load);
+  expect(editor.beginSnapshot(fresh.previewId, 2)).toBe(true);
+  editor.slow(fresh.previewId, first);
+  editor.attach(payload(30, 4, "other"));
+  editor.lost();
+  expect(memory.read(file)?.crashes).toEqual([second, first]);
+  expect(memory.read(recoveryFile(profile, "other"))).toBeUndefined();
+});
+
+it("a closed session's final read cannot replace the next snapshot's active draw", async () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const dir = copyExample(join(profile, "project"));
+  const store = new ProjectSnapshots(dir, { kept: () => 4 });
+  const session = new SnapshotSession(dir, store, undefined, {}, editor);
+  const saved = await store.take("open");
+  if (!saved.ok) throw new Error(saved.reason);
+  const read = store.read.bind(store);
+  vi.spyOn(store, "read")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (name) => {
+      const files = await read(name);
+      session.discardPreview();
+      const load = payload().load;
+      if (!load) throw new Error("missing load");
+      const copy = editor.prepareSnapshot(profile, load);
+      editor.beginSnapshot(copy.previewId, 2);
+      editor.slow(copy.previewId, first);
+      return files;
+    });
+  expect(await session.preview(saved.name)).toMatchObject({
+    refusal: { code: "snapshot.expired" },
+  });
+  editor.lost();
+  expect(memory.read(file)?.crashes).toEqual([first]);
 });
 
 it("tries a clean start screen after three reloads, then stops if even that fails", () => {

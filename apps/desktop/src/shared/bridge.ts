@@ -477,6 +477,9 @@ export interface KineticBridge {
     snapshotCount(): Promise<number>;
     listSnapshots(): Promise<SnapshotInfo[]>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
+    /** Bracket the one-frame worker, independently of the token for Restore. */
+    beginSnapshot(previewId: number, frame: number): Promise<boolean>;
+    endSnapshot(previewId: number): void;
     restoreSnapshot(request: { token: string }): Promise<SnapshotAnswer>;
 
     /** The content hash, before the page asks for audio bytes. */

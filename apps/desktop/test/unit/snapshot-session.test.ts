@@ -85,16 +85,41 @@ it("will not recover from a copy whose code cannot open", async () => {
   expect(await recovery.preview(name)).toMatchObject({ refusal: { code: "snapshot.invalid" } });
 });
 
-it("refuses recovery before offering a snapshot without usable timeline settings", async () => {
+it.each([
+  ["zero duration", 30, 0, 2],
+  ["non-finite fps", "overflow", 3, 2],
+  ["unsafe duration", 30, 1e17, 2],
+  ["fractional fit", 30, "fit", 2.5],
+  ["overflowing fit", 30, "fit", Number.MAX_SAFE_INTEGER],
+] as const)(
+  "refuses recovery before offering a snapshot with %s",
+  async (_, fps, durationFrames, duration) => {
+    const doc = JSON.parse(original.toString());
+    Object.assign(doc.settings, { fps, durationFrames });
+    doc.tracks = [{ ...doc.tracks[0], clips: [{ ...doc.tracks[0].clips[0], from: 1, duration }] }];
+    writeFileSync(json, JSON.stringify(doc).replace('"overflow"', "1e999"));
+    const name = await taken();
+    writeFileSync(json, original);
+    const recovery = new SnapshotSession(dir, store, undefined);
+    const preview = await recovery.preview(name);
+    expect("refusal" in preview && preview.refusal.code).toBe("snapshot.invalid");
+    expect(await session.preview(name)).toMatchObject({ refusal: { code: "snapshot.invalid" } });
+    expect(readFileSync(json)).toEqual(original);
+  },
+);
+
+it("still offers a live restore to repair broken code when empty fit is valid", async () => {
   const doc = JSON.parse(original.toString());
-  doc.settings.durationFrames = 0;
+  doc.settings.durationFrames = "fit";
+  doc.tracks = [];
   writeFileSync(json, JSON.stringify(doc));
-  const name = await taken();
-  writeFileSync(json, original);
   const recovery = new SnapshotSession(dir, store, undefined);
-  const preview = await recovery.preview(name);
-  expect("refusal" in preview && preview.refusal.code).toBe("snapshot.invalid");
-  expect(readFileSync(json)).toEqual(original);
+  expect(await recovery.preview(await taken())).toMatchObject({ token: expect.any(String) });
+  writeFileSync(join(dir, "components", "TitleSlam.ts"), "export default {");
+  expect(await session.preview(await taken())).toMatchObject({
+    token: expect.any(String),
+    load: null,
+  });
 });
 
 it("rejects a preview after switching selections or reopening the folder", async () => {

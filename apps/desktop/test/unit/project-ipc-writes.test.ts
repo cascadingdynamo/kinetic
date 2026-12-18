@@ -17,7 +17,7 @@ import { SnapshotSession } from "../../src/main/snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
-import type { ProjectPayload } from "../../src/shared/bridge.js";
+import type { ProjectPayload, SnapshotPreview } from "../../src/shared/bridge.js";
 import { copyExample } from "../helpers/example.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -208,6 +208,7 @@ beforeEach(async () => {
   const h = registerBridgeHandlers({
     creates,
     recovery: new RenderRecovery(home),
+    lastSession: { crashed: true, lastProject: project },
     settings: service,
     get snapshotWaitMs() {
       return stalled ? 0 : (closeWaitMs ?? FLUSH_WAIT_MS);
@@ -279,33 +280,153 @@ describe("renderer recovery belongs to the open project", () => {
     return latest().previewId;
   }
 
-  it("refuses a switch the editor cannot display before replacing the session or preview", async () => {
+  it.each([
+    ["zero fps", 0, 3, 2],
+    ["non-finite fps", "overflow", 3, 2],
+    ["fractional fps", 0.5, 3, 2],
+    ["unsafe duration", 30, 1e17, 2],
+    ["fractional fit", 30, "fit", 2.5],
+    ["overflowing fit", 30, "fit", Number.MAX_SAFE_INTEGER],
+  ] as const)(
+    "refuses %s before replacing the session or preview",
+    async (_, fps, durationFrames, duration) => {
+      const id = await opened();
+      const other = join(home, "other");
+      mkdirSync(other);
+      writeFileSync(
+        join(other, "project.json"),
+        JSON.stringify({
+          ...doc,
+          settings: { ...doc.settings, fps, durationFrames },
+          tracks: doc.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => ({ ...c, duration })),
+          })),
+        }).replace('"overflow"', "1e999"),
+      );
+      const { ProjectSession } = await import("../../src/main/project-session.js");
+      const actual = await vi.importActual<typeof import("../../src/main/project-session.js")>(
+        "../../src/main/project-session.js",
+      );
+      const open = vi.spyOn(ProjectSession, "open").mockImplementationOnce((dir, send) =>
+        actual.ProjectSession.open(dir, send, {
+          watch: fakeWatch().watch,
+          bundle: async () => ({ code: "other", files: [], problems: [] }),
+        }),
+      );
+      try {
+        const before = sent.filter((m) => m.channel === "project:payload").length;
+        expect(await call("project:open", other)).toMatchObject({ ok: false, cause: "errors" });
+        expect(sent.filter((m) => m.channel === "project:payload")).toHaveLength(before);
+        expect(latest().previewId).toBe(id);
+        expect(await call("project:retryRender", id, undefined, { timedOut: "box" })).toBe(true);
+      } finally {
+        open.mockRestore();
+      }
+    },
+  );
+
+  async function savedCopy() {
+    await snapshotsTaken();
+    writeFileSync(join(project, "project.json"), JSON.stringify(doc));
+    const store = new ProjectSnapshots(project, { kept: () => 4 });
+    const saved = await store.take("open");
+    if (!saved.ok) throw new Error(saved.reason);
+    return async () => {
+      const result = (await call("project:previewSnapshot", saved.name)) as SnapshotPreview;
+      if ("refusal" in result || !result.load) throw new Error("missing snapshot");
+      return result.load;
+    };
+  }
+
+  it("attributes a lost snapshot draw to its own build and leaves live retry with the editor", async () => {
     const id = await opened();
-    const other = join(home, "other");
-    mkdirSync(other);
-    writeFileSync(
-      join(other, "project.json"),
-      JSON.stringify({ ...doc, settings: { ...doc.settings, fps: 0 } }),
+    const select = await savedCopy();
+    const copy = await select();
+    const disk = new RenderRecovery(home);
+    const key = recoveryFile(project, copy.componentCode);
+    const live = recoveryFile(project, "v1");
+    expect(key).not.toBe(live);
+    expect(copy.previewId).toBeDefined();
+    expect(copy.previewId).not.toBe(id);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    expect(await call("project:retryRender", copy.previewId, undefined, { timedOut: "box" })).toBe(
+      false,
     );
+    listener("project:slowDraw")(ui, copy.previewId, draw);
+    listener("project:slowDraw")(ui, id, null);
+    expect(disk.read(key)).toBeUndefined();
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    expect(disk.read(live)).toBeUndefined();
+    expect(latest().recovery).toBeUndefined();
+    expect((await select()).recovery?.crashes).toEqual([draw]);
+    expect(await call("project:retryRender", copy.previewId, disk.read(key)?.revision, "box")).toBe(
+      false,
+    );
+    expect(disk.read(key)?.crashes).toEqual([draw]);
+  });
+
+  it("remembers a snapshot load loss during recovery with no live project", async () => {
     const { ProjectSession } = await import("../../src/main/project-session.js");
-    const actual = await vi.importActual<typeof import("../../src/main/project-session.js")>(
-      "../../src/main/project-session.js",
-    );
-    const open = vi.spyOn(ProjectSession, "open").mockImplementationOnce((dir, send) =>
-      actual.ProjectSession.open(dir, send, {
-        watch: fakeWatch().watch,
-        bundle: async () => ({ code: "other", files: [], problems: [] }),
-      }),
-    );
+    const open = vi.spyOn(ProjectSession, "open").mockRejectedValueOnce(new Error("broken"));
     try {
-      const before = sent.filter((m) => m.channel === "project:payload").length;
-      expect(await call("project:open", other)).toMatchObject({ ok: false, cause: "errors" });
-      expect(sent.filter((m) => m.channel === "project:payload")).toHaveLength(before);
-      expect(latest().previewId).toBe(id);
-      expect(await call("project:retryRender", id, undefined, { timedOut: "box" })).toBe(true);
+      expect(await call("project:open", project)).toMatchObject({ ok: false });
     } finally {
       open.mockRestore();
     }
+    const select = await savedCopy();
+    const copy = await select();
+    expect(copy.previewId).toBeDefined();
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    const paused = await select();
+    expect(paused.recovery).toMatchObject({ unknown: 2, crashes: [] });
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+  });
+
+  it.each(["pending", "finished", "replaced", "closed"])(
+    "ignores a %s snapshot and late notices without masking the live draw",
+    async (when) => {
+      const id = await opened();
+      const select = await savedCopy();
+      const copy = await select();
+      const disk = new RenderRecovery(home);
+      listener("project:slowDraw")(ui, id, draw);
+      if (when !== "pending") {
+        expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+        if (when === "finished") listener("project:endSnapshot")(ui, copy.previewId);
+        if (when === "replaced") await select();
+        if (when === "closed") await call("project:close");
+        expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+      }
+      listener("project:slowDraw")(ui, copy.previewId, draw);
+      await rendererGone(false);
+      expect(disk.read(recoveryFile(project, copy.componentCode))).toBeUndefined();
+      expect(disk.read(recoveryFile(project, "v1"))?.crashes).toEqual(
+        when === "closed" ? undefined : [draw],
+      );
+    },
+  );
+
+  it("ignores a stale end, subframes and draws for another snapshot frame", async () => {
+    await opened();
+    const select = await savedCopy();
+    const old = await select();
+    expect(await call("project:beginSnapshot", old.previewId, 1)).toBe(true);
+    const copy = await select();
+    expect(await call("project:beginSnapshot", copy.previewId, 3)).toBe(false);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+    const subframe = { sender: wc, senderFrame: {} };
+    listener("project:endSnapshot")(ui, old.previewId);
+    listener("project:endSnapshot")(subframe, copy.previewId);
+    listener("project:slowDraw")(ui, old.previewId, draw);
+    listener("project:slowDraw")(ui, copy.previewId, { ...draw, frame: 2 });
+    listener("project:slowDraw")(subframe, copy.previewId, draw);
+    await rendererGone(false);
+    expect((await select()).recovery).toMatchObject({ unknown: 2, crashes: [] });
   });
 
   it("requires a loss and the same draw, editor, open and revision to record or retry", async () => {

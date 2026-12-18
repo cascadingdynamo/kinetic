@@ -790,7 +790,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // its opening copy is never waited for: the project is open whether or not it can be taken
     snapshots = snaps;
     if (copyFailed) snapshotFailed(...copyFailed);
-    browser = new SnapshotSession(next.dir, snaps, next, services.io, services.recovery);
+    browser?.discardPreview();
+    browser = new SnapshotSession(next.dir, snaps, next, services.io, preview);
     lastPayload = payload;
     wc.send("project:payload", {
       ...(preview?.attach(payload) ?? payload),
@@ -889,6 +890,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   listen("project:listening", (e) => {
     // Reattaching gives the page a new load id. A subframe cannot invalidate an active draw.
     if (preview && !fromUi(e)) return;
+    browser?.discardPreview();
     listening = true;
     if (pending) {
       const { dir, restore } = pending;
@@ -956,7 +958,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (typeof replaceRecent !== "string") throw new Error("project:open expects an old folder");
     }
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    if (!session) browser = undefined;
+    if (!session) {
+      browser?.discardPreview();
+      browser = undefined;
+    }
     const opening = openProject(dir, e.sender, replaceRecent);
     const mine = latest;
     const answer = await opening;
@@ -969,7 +974,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           kept: () => snapshotsKeptOf(local.prefs.values()),
           ...(services.io ? { io: services.io } : {}),
         });
-        browser = new SnapshotSession(dir, recovery, undefined, services.io, services.recovery);
+        browser = new SnapshotSession(dir, recovery, undefined, services.io, preview);
       }
     }
     return answer;
@@ -1077,6 +1082,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const closed = lastPayload?.sessionId ?? null;
     const old = session;
     old?.close();
+    browser?.discardPreview();
     preview?.clear();
     forgetProjectBytes(); // no Undo can reach them now
     issued.clear();
@@ -1317,6 +1323,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const result = await active?.preview(name);
     return active === browser && result ? result : snapshotExpired();
   });
+  handle("project:beginSnapshot", (e, id: unknown, frame: unknown) => {
+    requireUi(e, "project:beginSnapshot");
+    return preview?.beginSnapshot(id, frame) ?? false;
+  });
+  listen("project:endSnapshot", (e, id: unknown) => {
+    if (fromUi(e)) preview?.endSnapshot(id);
+  });
   handle("project:restoreSnapshot", (e, request: unknown) => {
     requireUi(e, "project:restoreSnapshot");
     refuseWhileRestarting("project:restoreSnapshot");
@@ -1379,6 +1392,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     async rendererGone(close) {
       listening = false;
       preview?.lost();
+      browser?.discardPreview();
       if (!close || !lastPayload) return;
       const name = lastPayload.name;
       if ((await closeProject()) !== null) return name;
@@ -1410,6 +1424,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     finishSnapshots,
     dispose() {
+      browser?.discardPreview();
+      preview?.clear();
       unwatchRecovery?.();
       offChanged();
       offNotice();

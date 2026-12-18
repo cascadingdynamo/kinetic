@@ -204,6 +204,8 @@ const bridge: KineticBridge = {
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     previewSnapshot: (name) => ipcRenderer.invoke("project:previewSnapshot", name),
+    beginSnapshot: (id, frame) => ipcRenderer.invoke("project:beginSnapshot", id, frame),
+    endSnapshot: (id) => ipcRenderer.send("project:endSnapshot", id),
     restoreSnapshot: (request) => ipcRenderer.invoke("project:restoreSnapshot", request),
 
     waveformKey: (source, owner) => ipcRenderer.invoke("project:waveformKey", source, owner),

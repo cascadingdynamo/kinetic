@@ -1,6 +1,6 @@
 /** Turns a loaded project folder into what the render worker needs, reading its asset files. */
 import { readFile } from "node:fs/promises";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, say } from "@kinetic/engine";
 import { type Problem, validateProject } from "@kinetic/project";
 import { editorTiming } from "../shared/editor-timing.js";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
@@ -17,7 +17,17 @@ export function rejectedReload(load: LoadPayload): Problem[] | null {
     BUILTIN_MODIFIERS,
     "project.json",
   );
-  return project ? null : problems.filter((x) => x.code !== "unknown-component");
+  if (!project) return problems.filter((x) => x.code !== "unknown-component");
+  if (editorTiming(load)) return null;
+  return [
+    {
+      severity: "error",
+      code: "schema",
+      file: "project.json",
+      path: ["tracks"],
+      message: say`The last clip ends beyond the supported frame range. Shorten the project in project.json.`,
+    },
+  ];
 }
 
 /** An open resets History and transfers Preview to the new session. Report unusable

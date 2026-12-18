@@ -295,6 +295,23 @@ describe("ProjectSession watching", () => {
     },
   );
 
+  it("reports unsafe fitted lengths even when the clip fields pass separately", async () => {
+    const dir = temp();
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    Object.assign(doc.tracks[0].clips[0], { from: 1, duration: Number.MAX_SAFE_INTEGER });
+    doc.assets = [{ id: "gone", type: "image", path: "gone.png" }];
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).toBeNull();
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+    );
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ code: "missing-asset-file", path: ["assets", 0, "path"] }),
+    );
+  });
+
   it("still opens a project whose clip needs repair (#259)", async () => {
     const dir = temp();
     cpSync(fx("ok"), dir, { recursive: true });

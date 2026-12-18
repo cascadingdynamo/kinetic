@@ -226,20 +226,21 @@ export class RenderRecovery {
   }
 }
 
-/** Only the current main-window load can name a draw or release a recorded failure.
-    The page never supplies a folder, component identity or project document. */
+interface PreviewLoad {
+  id: number;
+  file: string;
+  project: unknown;
+  draw?: DrawNotice | undefined;
+}
+
+/** The editor and its one-frame snapshot worker share a renderer, but only the
+    editor can retry. Main supplies the folder, component code and project. */
 export class PreviewRecovery {
   private next = 0;
   private current:
-    | {
-        id: number;
-        file: string;
-        load: LoadPayload;
-        recovery: RenderState | undefined;
-        writes: number;
-      }
+    | (PreviewLoad & { recovery: RenderState | undefined; writes: number })
     | undefined;
-  private draw: DrawNotice | undefined;
+  private snapshot: (PreviewLoad & { revision: string | undefined; frame?: number }) | undefined;
 
   constructor(
     private readonly storage: RenderRecovery,
@@ -256,31 +257,63 @@ export class PreviewRecovery {
       const rejected = rejectedReload(p.load);
       if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
     }
-    this.clear();
+    // Reloading the live document doesn't replace a snapshot still being drawn.
+    this.current = undefined;
+    if (p.reason === "open") this.snapshot = undefined;
     if (p.load.readOnly || typeof p.load.componentCode !== "string") return p;
     const id = ++this.next;
     const file = recoveryFile(p.dir, p.load.componentCode);
     const recovery = this.storage.read(file);
-    this.current = { id, file, load: p.load, recovery, writes: p.writes ?? latestWrite };
+    this.current = { id, file, project: p.load.project, recovery, writes: p.writes ?? latestWrite };
     return { ...p, load: { ...p.load, previewId: id, recovery } };
   }
 
+  /** Selection alone doesn't mean the page is running this build. */
+  prepareSnapshot(dir: string, load: LoadPayload): LoadPayload {
+    const file = recoveryFile(dir, load.componentCode);
+    const recovery = this.storage.read(file);
+    const id = ++this.next;
+    this.snapshot = { id, file, project: load.project, revision: recovery?.revision };
+    return { ...load, previewId: id, recovery };
+  }
+
+  beginSnapshot(id: unknown, frame: unknown): boolean {
+    const copy = this.snapshot;
+    if (!copy || copy.id !== id || copy.frame !== undefined) return false;
+    if (
+      typeof frame !== "number" ||
+      !Number.isSafeInteger(frame) ||
+      frame < 0 ||
+      frame >= projectLength(copy.project)
+    )
+      return false;
+    const state = this.storage.read(copy.file);
+    if (state?.unknown === 2 || state?.revision !== copy.revision) return false;
+    copy.frame = frame;
+    return true;
+  }
+
+  endSnapshot(id: unknown): void {
+    if (this.snapshot?.id === id) this.snapshot = undefined;
+  }
+
   slow(id: unknown, value: unknown): void {
-    if (!this.current || this.current.id !== id) return;
-    this.draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
+    const copy = this.snapshot;
+    const target = copy?.frame !== undefined && copy.id === id ? copy : this.current;
+    if (!target || target.id !== id) return;
+    const draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
+    target.draw = target === copy && draw?.frame !== copy.frame ? undefined : draw;
   }
 
   lost(): void {
-    const current = this.current;
-    if (!current) return;
-    const draw = verifiedDraw(current.load.project, this.draw);
-    this.storage.lost(current.file, draw, true);
+    const active = this.snapshot?.frame !== undefined ? this.snapshot : this.current;
+    if (active) this.storage.lost(active.file, verifiedDraw(active.project, active.draw), true);
     this.clear();
   }
 
   clear(): void {
     this.current = undefined;
-    this.draw = undefined;
+    this.snapshot = undefined;
   }
 
   refresh(name: string | null, requested = false): void {
@@ -303,12 +336,12 @@ export class PreviewRecovery {
     const watchdogOnly = typeof clip === "object" && clip !== null;
     if (watchdogOnly) {
       const { data } = Timeout.safeParse(clip);
-      if (!data || !retryTarget(c.load.project, new Set([data.timedOut]))) return false;
+      if (!data || !retryTarget(c.project, new Set([data.timedOut]))) return false;
     } else if (typeof revision !== "string") return false;
     else if (clip === null) component = null;
     else if (clip !== undefined) {
       if (typeof clip !== "string") return false;
-      const match = disabledClips(c.load.project, this.storage.read(c.file)).find(
+      const match = disabledClips(c.project, this.storage.read(c.file)).find(
         ({ error }) => error.clipId === clip,
       );
       if (!match) return false;
