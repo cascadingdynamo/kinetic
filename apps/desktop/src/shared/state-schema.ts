@@ -26,6 +26,9 @@ export const StateSchema = z.looseObject({
     .transform((a) => a.slice(0, MAX_RECENT))
     .default([]),
   lastProject: z.string().optional(),
+  /** Set by "Restart now": the next start reopens `lastProject` whatever "When Kinetic Starts"
+      says, then clears it (main/start-project.ts). */
+  reopenAtStart: z.boolean().optional(),
   /** The folder the last new project was made in (New Project's Location starts here). */
   lastNewProjectParent: z.string().optional(),
   /** Docking layout; validated by the layout module, not here. */

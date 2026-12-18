@@ -8,6 +8,7 @@ import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 /** Kinetic's own Settings sections. */
 export const CORE_SECTIONS: SectionDef[] = [
   { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
+  { id: "startup", title: "settings.section.startup", tab: "app", order: 12 },
   { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
   { id: "codeEditor", title: "settings.section.codeEditor", tab: "app", order: 25 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
@@ -49,6 +50,9 @@ export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
 /** Position of the Code Editor's file tabs (user). */
 export const CODE_TAB_POSITION_ID = "kinetic.codeEditor.tabPosition";
+
+/** When Kinetic Starts: the start screen (default) or the last project (user; read at launch). */
+export const START_WITH_ID = "kinetic.startup.startWith";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
@@ -123,6 +127,27 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     appliesIn: "page",
     agent: "allowed",
     since: SINCE,
+  }),
+  defineSetting({
+    id: START_WITH_ID,
+    section: "startup",
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "startScreen", title: "settings.startup.startWith.startScreen" },
+        { value: "lastProject", title: "settings.startup.startWith.lastProject" },
+      ],
+    },
+    // owner (2026-12-17): opening Kinetic shows the start screen; reopening the last project is
+    // the choice. A project the launch was given always opens (main/start-project.ts).
+    default: "startScreen",
+    title: "settings.startup.startWith.title",
+    keywords: ["launch", "open", "last project", "recent", "reopen"],
+    // read at each launch (main/window-app.ts): nothing waits on a restart, so no restart badge
+    applies: "live",
+    agent: "allowed",
+    since: "0.47.0",
   }),
   defineSetting({
     id: "kinetic.editing.editorCommand",

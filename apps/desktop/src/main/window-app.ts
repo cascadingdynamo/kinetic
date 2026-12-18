@@ -10,7 +10,7 @@ import { app, type BrowserWindow, ipcMain, Menu, powerMonitor, screen } from "el
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
-import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
+import { coreSetting, coreSettings, LANGUAGE_ID, START_WITH_ID } from "../shared/settings/core.js";
 import { appMenuTemplate } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
@@ -69,6 +69,7 @@ import {
 } from "./smoke.js";
 import { SNAPSHOT_STEPS } from "./snapshots.js";
 import { startApp } from "./start.js";
+import { projectAtStart } from "./start-project.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
 import { resourceRoot } from "./templates/resource-dir.js";
@@ -293,7 +294,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     prepare: async () => {
       // the project writes asked for land first; the open project becomes the last project
       await writesDone("prepare");
-      await settings.state.update({ lastProject: reopen });
+      await settings.state.update({ lastProject: reopen, reopenAtStart: true });
       diagnostics.log("info", "Restarting", { by: plan().by });
     },
     endRun: (o) => endRun(o),
@@ -331,6 +332,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         await restart();
         return undefined;
       } catch (e) {
+        // the app runs on: a later normal start follows the setting again
+        void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
         // a launch turned it back (#147): nothing failed; the app runs on, the folder opens
         if (e instanceof TurnedBackError) {
           diagnostics.log("info", "Restart: a launch turned it back, so the app keeps running");
@@ -687,11 +690,16 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     o.onFolder?.(o.folder);
     handlers.openFolder(o.folder);
   } else {
-    // No folder asked for: continue with the last project, if it is still there.
-    // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
-    // brought the app down, opening it again at once would only repeat it.
-    const last = prior.crashed ? undefined : settings.state.get().lastProject;
-    if (last) handlers.openFolder(last, { restore: true });
+    // No folder asked for: the start screen, or the last project (the setting, or a restart)
+    const { lastProject, reopenAtStart } = settings.state.get();
+    const last = projectAtStart({
+      startWith: settings.value(START_WITH),
+      ...(lastProject ? { lastProject } : {}),
+      crashed: prior.crashed,
+      restarting: reopenAtStart === true,
+    });
+    if (reopenAtStart) void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
+    if (last) handlers.openFolder(last.folder, { restore: last.restore });
   }
   app.on("window-all-closed", () => app.quit());
   await new Promise<void>((resolve) => {
@@ -728,6 +736,7 @@ const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
 const RESTARTED: Notice = { key: "app.notice.restarted" };
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
+const START_WITH = coreSetting(START_WITH_ID, "enum");
 /** Reloads per session: a page that dies every time it loads is not reloaded forever. */
 const MAX_RELOADS = 3;
 
