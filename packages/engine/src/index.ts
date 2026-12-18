@@ -28,6 +28,7 @@ export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export { exportWarnings, NO_SOUND_YET } from "./export-sound.js";
 export {
   copyJson,
+  jsonBytes,
   MAX_JSON_DEPTH,
   MAX_PAYLOAD_DEPTH,
   tooDeepAt,

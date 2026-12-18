@@ -229,7 +229,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
   const reports = await diagnostics.listReports().catch(() => []);
-  const previous = lastSession(userData, reports);
+  // this session's marker first written here: one that can't be written (a full disk, a profile
+  // folder Kinetic can't write to) can't record a clean quit either, so the last session's verdict
+  // would come back at every start; the notice below says what is wrong instead
+  const read = lastSession(userData, reports);
+  const marked = markRunning(userData);
+  const previous = marked ? read : { crashed: false };
   const prior: LastSession = previous.crashed
     ? {
         ...previous,
@@ -247,7 +252,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   } catch (e) {
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }
-  markRunning(userData);
+  if (!marked || diagnostics.problem !== undefined) {
+    const reason = String(diagnostics.problem ?? "the session marker couldn't be written");
+    process.stderr.write(`kinetic: this run isn't logged: ${reason}\n`);
+    notices.push({ key: "app.notice.notLogged", reason });
+  }
   const stopWatch = watchSettings(userData, () => void settings.refresh());
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start

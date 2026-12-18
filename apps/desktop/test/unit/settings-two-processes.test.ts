@@ -246,14 +246,16 @@ describe("settings.json and machine.json", () => {
   );
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "a file that may no longer be read is replaced by the next save",
+    "a file that may no longer be written is never written over: the save is refused (#78)",
     async () => {
       const app = await load();
       await app.set("a.b.app", 1);
-      chmodSync(join(dir, "settings.json"), 0);
-      await app.set("a.b.more", 2);
-      chmodSync(join(dir, "settings.json"), 0o600); // the new file has the old one's mode
-      expect(read("settings.json").values).toEqual({ "a.b.app": 1, "a.b.more": 2 });
+      for (const mode of [0, 0o444]) {
+        chmodSync(join(dir, "settings.json"), mode);
+        await expect(app.set("a.b.more", 2)).rejects.toMatchObject({ code: "EACCES" });
+        chmodSync(join(dir, "settings.json"), 0o600);
+        expect(read("settings.json").values).toEqual({ "a.b.app": 1 });
+      }
     },
   );
 

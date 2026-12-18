@@ -22,17 +22,21 @@
  */
 import { constants } from "node:fs";
 import { join } from "node:path";
+import type { Notice } from "../shared/notices.js";
 import { MAX_RECENT } from "../shared/recent-projects.js";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
+  BACKUP_NOTICE,
   type FileIo,
   ioOf,
   type KeyedContent,
   numberedName,
   parseJsonText,
   parseKeyed,
+  readStoreFile,
   renameWithRetry,
+  resetNotice,
   writeJsonAtomic,
   writeNewFile,
 } from "./keyed-file.js";
@@ -93,7 +97,7 @@ export async function readV1(
 ): Promise<{ bytes: Buffer; v1: unknown } | undefined> {
   let bytes: Buffer;
   try {
-    bytes = await io.readFile(join(dir, "settings.json"));
+    bytes = await readStoreFile(io, join(dir, "settings.json"));
   } catch {
     // missing or unreadable: the settings loader handles it
     return undefined;
@@ -122,6 +126,8 @@ interface ReadMode {
   write: boolean;
   /** The file steps it reads and writes through. */
   io: FileIo;
+  /** Where a file set aside is told, as the loader tells one (`resetNotice`, `BACKUP_NOTICE`). */
+  notices?: Notice[];
 }
 
 /** `<dir>/<name>` parsed by `parse` (undefined: unusable), or undefined when it isn't there. */
@@ -129,12 +135,12 @@ async function readExisting<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  { write, io }: ReadMode,
+  { write, io, notices }: ReadMode,
 ): Promise<T | undefined> {
   const file = join(dir, name);
   let bytes: Buffer;
   try {
-    bytes = await io.readFile(file);
+    bytes = await readStoreFile(io, file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT" || !write) return undefined;
     throw e;
@@ -146,13 +152,18 @@ async function readExisting<T>(
     // not JSON: unusable, below
   }
   if (value !== undefined) return value;
-  if (write) await writeNewFile(numberedName(file, ".corrupt", 2), bytes, io);
+  const kept = write ? await writeNewFile(numberedName(file, ".corrupt", 2), bytes, io) : undefined;
   // unusable: its backup (the last copy that loaded cleanly) is the base instead, if it reads
+  let saved: T | undefined;
   try {
-    return parse(parseJsonText(await io.readFile(`${file}.backup`)));
+    saved = parse(parseJsonText(await readStoreFile(io, `${file}.backup`)));
   } catch {
-    return undefined;
+    saved = undefined;
   }
+  // the migration writes the file afresh, so its loader finds nothing to tell: told here (#78)
+  if (kept !== undefined)
+    notices?.push(saved !== undefined ? BACKUP_NOTICE : resetNotice(name, kept, dir));
+  return saved;
 }
 
 /** A keyed file already there (from a crashed earlier run, say): its content, to merge into. */
@@ -189,7 +200,7 @@ async function setAsideV2(
     let content: KeyedContent | undefined;
     let mtime: number;
     try {
-      bytes = await io.readFile(join(dir, name));
+      bytes = await readStoreFile(io, join(dir, name));
       content = parseKeyed(parseJsonText(bytes));
       if (content === undefined) continue;
       // gone or unreadable since the listing: not a base (loading never throws for it)
@@ -267,7 +278,7 @@ async function backUpV1(dir: string, bytes: Buffer, io: FileIo): Promise<void> {
     const path = join(dir, n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`);
     let existing: Buffer;
     try {
-      existing = await io.readFile(path);
+      existing = await readStoreFile(io, path);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       await writeBytesAtomic(path, bytes, io);
@@ -337,7 +348,7 @@ async function retireOne(dir: string, name: string, io: FileIo): Promise<void> {
   const from = join(dir, name);
   let bytes: Buffer;
   try {
-    bytes = await io.readFile(from);
+    bytes = await readStoreFile(io, from);
     if (parseKeyed(parseJsonText(bytes)) === undefined) return;
   } catch {
     return; // not JSON, or unreadable: v0.7's own copy of a broken file, not ours to retire
@@ -346,7 +357,7 @@ async function retireOne(dir: string, name: string, io: FileIo): Promise<void> {
     const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
     let existing: Buffer;
     try {
-      existing = await io.readFile(to);
+      existing = await readStoreFile(io, to);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") continue; // a folder, say: next number
       await renameWithRetry(io, from, to);
@@ -434,7 +445,7 @@ function fillMissing(
 async function currentUser(dir: string, io: FileIo): Promise<KeyedContent | undefined> {
   let text: Buffer;
   try {
-    text = await io.readFile(join(dir, "settings.json"));
+    text = await readStoreFile(io, join(dir, "settings.json"));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, values: {}, rest: {} };
     return undefined;
@@ -511,6 +522,8 @@ export async function runMigrationIfNeeded(
   dir: string,
   ioPart: Partial<FileIo> = {},
   log: MigrationLog = () => {},
+  /** Where each damaged file the migration set aside is told. */
+  notices: Notice[] = [],
 ): Promise<"none" | "migrated" | "restored"> {
   const io = ioOf(ioPart);
   const found = await readV1(dir, io);
@@ -520,7 +533,7 @@ export async function runMigrationIfNeeded(
     await moveStateToSettings(dir, io, log);
     return restored;
   }
-  const plan = await planMigration(dir, found.v1, { write: true, io });
+  const plan = await planMigration(dir, found.v1, { write: true, io, notices });
   await backUpV1(dir, found.bytes, io);
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);
