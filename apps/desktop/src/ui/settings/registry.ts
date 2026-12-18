@@ -331,12 +331,7 @@ export function lastWriterOf(id: string): SettingWriter | undefined {
 /** Project writes not handed to main yet (they queue in the history), for `settingsWritesHanded`. */
 const queued = new Set<Promise<unknown>>();
 
-async function writeTo(
-  scope: Scope,
-  id: string,
-  next: { value: unknown } | undefined,
-  by: ChangeBy = "you",
-) {
+async function writeTo(scope: Scope, id: string, next: StoredValue, by: ChangeBy = "you") {
   if (scope === "project-local" && !projectOpen) noProject();
   if (scope !== "project") {
     writers.set(id, { by, window: runningInWindow() ?? MAIN_WINDOW });
@@ -367,33 +362,18 @@ export async function settingsWritesHanded(): Promise<void> {
  * A project pref: a `setProjectPref` operation through the history. In use at once; put back if
  * main refuses it (the history's toast says why), and this rejects.
  */
-async function writeProject(
-  id: string,
-  next: { value: unknown } | undefined,
-  by: ChangeBy,
-): Promise<void> {
+async function writeProject(id: string, next: StoredValue, by: ChangeBy): Promise<void> {
   if (!projectOpen) noProject();
-  const key = `project ${id}`;
-  const had = Object.hasOwn(stored.project, id);
-  const before = stored.project[id];
-  const entry = { scope: "project" as const, id, next };
+  const finish = beginWrite("project", id, next);
   let ok = false;
   try {
-    // inside the try: whatever happens from here, the finally clears the pending entry
-    pending.set(key, entry);
     showWrite("project", id, next, by);
     ok = await applyOp(
       { type: "setProjectPref", payload: next ? { id, value: next.value } : { id } },
       by,
     );
   } finally {
-    if (pending.get(key) === entry) {
-      pending.delete(key);
-      if (!ok) {
-        stored = withValue(stored, "project", id, had ? { value: before } : undefined);
-        announce(id);
-      }
-    }
+    finish(ok);
   }
   if (!ok) throw new Error(`${id}: the change wasn't saved to project.json`);
 }
@@ -402,8 +382,7 @@ async function writeProject(
 export function setProjectValues(prefs: Record<string, unknown>): void {
   projectOpen = true;
   let next: Stored = { ...stored, project: keepEqual(stored.project, prefs) };
-  for (const p of pending.values())
-    if (p.scope === "project") next = withValue(next, p.scope, p.id, p.next);
+  for (const p of pending.values()) if (p.scope === "project") next = withLatest(next, p);
   stored = next;
   announce();
 }
@@ -430,8 +409,7 @@ export function setLocalValues(values: Record<string, unknown>): void {
     projectStart = { ...projectStart, "project-local": values };
   }
   let next: Stored = { ...stored, "project-local": keepEqual(stored["project-local"], values) };
-  for (const p of pending.values())
-    if (p.scope === "project-local") next = withValue(next, p.scope, p.id, p.next);
+  for (const p of pending.values()) if (p.scope === "project-local") next = withLatest(next, p);
   stored = next;
   announce();
 }
@@ -459,46 +437,65 @@ onOperationApplied((call) => {
   announce();
 });
 
-/** Writes main hasn't answered yet: a read of every value that lands meanwhile keeps them. */
-const pending = new Map<
-  string,
-  { scope: Scope; id: string; next: { value: unknown } | undefined }
->();
+type StoredValue = { value: unknown } | undefined;
+interface Pending {
+  scope: Scope;
+  id: string;
+  /** The last confirmed value, followed by writes still in flight, in request order. */
+  values: { next: StoredValue }[];
+}
+const pending = new Map<string, Pending>();
+
+function withLatest(base: Stored, p: Pending): Stored {
+  return withValue(base, p.scope, p.id, p.values.at(-1)?.next);
+}
+
+/** Only the newest write owns the field. An older failure still changes what it can roll back to. */
+function beginWrite(scope: Scope, id: string, next: StoredValue) {
+  const key = `${scope} ${id}`;
+  let p = pending.get(key);
+  if (!p) {
+    const before = Object.hasOwn(stored[scope], id) ? { value: stored[scope][id] } : undefined;
+    p = { scope, id, values: [{ next: before }] };
+    pending.set(key, p);
+  }
+  const entry = { next };
+  p.values.push(entry);
+  return (saved: boolean): boolean => {
+    if (pending.get(key) !== p) return false;
+    const at = p.values.indexOf(entry);
+    if (at < 1) return false; // a newer write already succeeded
+    const current = at === p.values.length - 1;
+    if (saved) p.values.splice(0, at);
+    else p.values.splice(at, 1);
+    if (p.values.length === 1) pending.delete(key);
+    if (current && !saved) {
+      stored = withLatest(stored, p);
+      announce(id);
+    }
+    return current;
+  };
+}
 
 /** `base` with one value put in (`next`) or taken out (undefined). */
-function withValue(
-  base: Stored,
-  scope: Scope,
-  id: string,
-  next: { value: unknown } | undefined,
-): Stored {
+function withValue(base: Stored, scope: Scope, id: string, next: StoredValue): Stored {
   const copy = { ...base[scope] };
   if (next) copy[id] = next.value;
   else delete copy[id];
   return { ...base, [scope]: copy };
 }
 
-function showWrite(scope: Scope, id: string, next: { value: unknown } | undefined, by: ChangeBy) {
+function showWrite(scope: Scope, id: string, next: StoredValue, by: ChangeBy) {
   stored = withValue(stored, scope, id, next);
   announce(by === "you" && runningInWindow() === SETTINGS_WINDOW ? id : undefined);
 }
 
 /** Puts the change in place, asks main to store it, and puts the old value back if main can't. */
-async function write(
-  scope: DirectScope,
-  id: string,
-  next: { value: unknown } | undefined,
-  by: ChangeBy,
-) {
-  const key = `${scope} ${id}`;
-  const had = Object.hasOwn(stored[scope], id);
-  const before = stored[scope][id];
-  const entry = { scope, id, next };
+async function write(scope: DirectScope, id: string, next: StoredValue, by: ChangeBy) {
+  const finish = beginWrite(scope, id, next);
   const era = projectEra;
   let saved: unknown;
   try {
-    // inside the try: if anything here throws, the catch puts the old value back
-    pending.set(key, entry);
     showWrite(scope, id, next, by);
     if (scope === "project-local") {
       try {
@@ -510,17 +507,10 @@ async function write(
     } else if (next) await window.kinetic.settings.set(scope, id, next.value);
     else await window.kinetic.settings.reset(scope, id);
   } catch (e) {
-    // a later write to the same setting owns its value now
-    if (pending.get(key) === entry) {
-      pending.delete(key);
-      stored = withValue(stored, scope, id, had ? { value: before } : undefined);
-      announce(id);
-      void readAll().catch(() => {});
-    }
+    if (finish(false)) void readAll().catch(() => {});
     throw e;
   }
-  const current = pending.get(key) === entry;
-  if (current) pending.delete(key);
+  const current = finish(true);
   // what main now holds (a fixed file read again brings its values back), only while this write
   // is still the latest for the setting and its project is still the open one
   if (
@@ -569,7 +559,7 @@ async function readAll(): Promise<void> {
     machine: keepEqual(stored.machine, all.machine),
   };
   for (const p of pending.values())
-    if (p.scope === "user" || p.scope === "machine") next = withValue(next, p.scope, p.id, p.next);
+    if (p.scope === "user" || p.scope === "machine") next = withLatest(next, p);
   // a value main changed: an import or its undo this page asked for, else another program's
   // change to the file
   for (const scope of ["user", "machine"] as const)

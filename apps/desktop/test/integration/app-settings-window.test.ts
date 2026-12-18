@@ -683,6 +683,7 @@ const failureTimes = [
   "after hiding",
   "after Enter",
   "after retyping",
+  "after two submissions",
   "on Restart Now",
 ];
 it.skipIf(process.platform === "win32").each(failureTimes)(
@@ -708,7 +709,8 @@ it.skipIf(process.platform === "win32").each(failureTimes)(
         label: "Settings reports a failed write",
       });
     const beforeHide = question || when === "before hiding";
-    const enter = when === "after Enter" || when === "after retyping";
+    const twice = when === "after two submissions";
+    const enter = twice || when === "after Enter" || when === "after retyping";
     const expected = when === "after retyping" ? "code {file}" : TYPED;
     await a.holdWrites(true, beforeHide ? "state.json" : "machine.json");
     try {
@@ -717,6 +719,11 @@ it.skipIf(process.platform === "win32").each(failureTimes)(
         expect(await s.ui(SUBMIT_EDITOR)).toBe(false);
         expect(await a.ui(value(EDITOR))).toBe("code {file}");
         await s.ui(enterText(EDITOR_INPUT, TYPED));
+        if (twice) {
+          await s.ui(SUBMIT_EDITOR);
+          expect(await a.ui(value(EDITOR))).toBe(TYPED);
+          await s.ui(enterText(EDITOR_INPUT, INVALID));
+        }
         if (when === "after retyping") {
           await s.ui(enterText(EDITOR_INPUT, expected));
           await s.ui(SUBMIT_EDITOR);
@@ -746,6 +753,7 @@ it.skipIf(process.platform === "win32").each(failureTimes)(
       if (question) await a.waitFor(`!${PROMPT}`, { label: "the restart question closed" });
       else if (!enter) await a.ui("window.__restart");
       await rejected();
+      if (twice) await a.whenSettled();
     } finally {
       await a.holdWrites(false);
       removeTestDir(file);
@@ -753,6 +761,12 @@ it.skipIf(process.platform === "win32").each(failureTimes)(
     }
     expect((await a.restarts()).map((x) => x.step)).toEqual([]);
     expect(await a.ui(value(EDITOR))).toBe("");
+    if (twice) {
+      await a.ui(RESTART);
+      expect(await a.restarts()).toEqual([]);
+      expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(INVALID);
+      await s.ui(enterText(EDITOR_INPUT, TYPED));
+    }
     expect(await s.ui(`${EDITOR_INPUT}.value`)).toBe(expected);
     expect(await s.ui(`document.activeElement === ${EDITOR_INPUT}`)).toBe(true);
     await a.ui(RESTART);

@@ -426,6 +426,72 @@ describe("the project scopes (plan Task 10)", () => {
     ]);
   });
 
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])("overlapping writes preserve a newer draft (saved: %s, %s)", async (one, two) => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const id = "test.draft.machine";
+    const retired = watchDrafts();
+    await inSettings(() => rt.setValue(id, "original"));
+    await rt.settleSettings();
+    const save = bridge.settings.set.getMockImplementation();
+    bridge.settings.set.mockImplementation(async (scope, key, value) => {
+      if (value === "one" ? !one : !two) throw new Error("disk");
+      await save?.(scope, key, value);
+    });
+    const submit = (value: string) => inSettings(() => rt.setValue(id, value));
+    const writes = [submit("one"), submit("two")];
+    expect(rt.getValue(id)).toBe("two");
+    const results = await Promise.allSettled(writes);
+    expect(results.map((r) => r.status === "fulfilled")).toEqual([one, two]);
+    await rt.settleSettings();
+    expect(rt.getValue(id)).toBe(two ? "two" : one ? "one" : "original");
+    expect(retired).toEqual([]);
+    await save?.("machine", id, "outside");
+    await rt.settleSettings();
+    expect(retired).toEqual([id]);
+  });
+
+  it("a reset that fails before its predecessor restores the pending value until that fails", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const id = "test.draft.machine";
+    const retired = watchDrafts();
+    const earlier = Promise.withResolvers<void>();
+    bridge.settings.set.mockReturnValueOnce(earlier.promise);
+    bridge.settings.reset.mockRejectedValueOnce(new Error("reset"));
+    const first = inSettings(() => rt.setValue(id, "first"));
+    await expect(inSettings(() => rt.resetValue(id))).rejects.toThrow("reset");
+    await rt.settleSettings();
+    expect(rt.getValue(id)).toBe("first");
+    earlier.reject(new Error("write"));
+    await expect(first).rejects.toThrow("write");
+    expect(rt.storedValue(id)).toBeUndefined();
+    expect(retired).toEqual([]);
+  });
+
+  it.each(["project", "project-local"])(
+    "two rejected %s writes restore the last saved value",
+    async (scope) => {
+      const { inSettings } = await import("../../src/ui/settings/window-key.js");
+      const id = `test.draft.${scope}`;
+      const project = stubProject(() => ({ problem: { key: "project.write.hasErrors" } }));
+      project.setLocalPref.mockRejectedValue(new Error("disk"));
+      rt.setLocalValues({ [id]: "original" });
+      rt.setProjectValues({ [id]: "original" });
+      const retired = watchDrafts();
+      const edits = ["one", "two"].map((text) => inSettings(() => rt.setValue(id, text)));
+      expect((await Promise.allSettled(edits)).map((r) => r.status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      expect(rt.getValue(id)).toBe("original");
+      expect(retired).toEqual([]);
+    },
+  );
+
   it("project history replaces text unless it is acknowledging our own queued writes", async () => {
     const { inSettings } = await import("../../src/ui/settings/window-key.js");
     const { applyOp } = await import("../../src/ui/history.js");
