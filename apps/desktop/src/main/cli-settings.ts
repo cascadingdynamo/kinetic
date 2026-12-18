@@ -1,4 +1,5 @@
 /** `kinetic settings`: the command line's side of `agent-settings.ts` (text in, text or JSON out). */
+import { fileNamed, quoted } from "@kinetic/engine";
 import type { AnySettingDef } from "../shared/settings/types.js";
 import {
   type AgentSettingsOptions,
@@ -66,8 +67,8 @@ function written(r: SettingWritten): SettingsOutput {
   if (change?.snapshot)
     text.push(
       "path" in change.snapshot
-        ? `Snapshot before the change: ${change.snapshot.path}`
-        : `No snapshot was taken: ${change.snapshot.notTaken}`,
+        ? `Snapshot before the change: ${fileNamed(change.snapshot.path)}`
+        : `No snapshot was taken: ${quoted(change.snapshot.notTaken)}`,
     );
   return {
     ok: true,

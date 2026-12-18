@@ -158,18 +158,33 @@ function summary(problems: Problem[]): Sentence {
   return suggestions > 0 ? say`${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
-/** A lesson for a person (a technique's files are someone else's). */
-function lessonText({ title, summary, note, body, files, topics, skipped }: Lesson): string {
+/** A lesson for a person (a technique's files are someone else's): a project's names, title and
+    summaries quoted, its body below them as the document it is. */
+function lessonText({
+  title,
+  source,
+  summary,
+  note,
+  body,
+  files,
+  topics,
+  skipped,
+}: Lesson): string {
+  const own = (t: string, from: Lesson["source"]) => (from === "project" ? quoted(t) : t);
   const line = (t: NonNullable<Lesson["topics"]>[number]) =>
-    `${t.topic}  ${t.summary}${t.source === "project" ? " (from the project)" : ""}`;
+    t.source === "project"
+      ? `${named(t.topic)}  ${quoted(t.summary)} (from the project)`
+      : `${t.topic}  ${t.summary}`;
   const lines = [
-    title,
-    ...(summary ? [summary] : []),
+    own(title, source),
+    ...(summary ? [own(summary, source)] : []),
     ...(note ? ["", note] : []),
     ...(topics ? ["", ...topics.map(line)] : []),
     ...(body ? ["", body.trimEnd()] : []),
-    ...(files?.length ? ["", "Files:", ...files.map((f) => `  ${f.file} (${f.bytes} bytes)`)] : []),
-    ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${s.folder}: ${s.why}`)] : []),
+    ...(files?.length
+      ? ["", "Files:", ...files.map((f) => `  ${fileNamed(f.file)} (${f.bytes} bytes)`)]
+      : []),
+    ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${named(s.folder)}: ${s.why}`)] : []),
   ];
   return lines.join("\n");
 }
@@ -868,10 +883,15 @@ class Cli {
         if (o.json) await outJson({ ...base, reports });
         else if (reports.length === 0) await out(say`No crash reports.`);
         else {
-          await outText(
-            reports
-              .map((r) => `${r.id}  ${r.time}  ${r.kind} (${r.proc})  ${r.message}`)
-              .join("\n"),
+          // a report's own fields are what a crash wrote, a worker's included: values, one line each
+          await out(
+            joined(
+              reports.map(
+                (r) =>
+                  say`${named(r.id)}  ${quoted(r.time)}  ${named(r.kind)} (${named(r.proc)})  ${quoted(r.message)}`,
+              ),
+              "\n",
+            ),
           );
         }
         return EXIT.ok;

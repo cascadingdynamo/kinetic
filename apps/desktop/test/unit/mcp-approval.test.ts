@@ -587,6 +587,14 @@ describe("what is asked", () => {
     ["\u20DD\u0338a.mp4", "a.mp4"],
     ["a \u0338 b", "a b"],
     ["a\u02DDb", "a'b"],
+    ["a\u00A8b \u02F6c\u02F5 \u1CD3d", "a'b 'c' 'd"],
+    // a mark drawn as a double quote; one that composes with its letter stays the letter
+    ["a\u030Bb c\u0308\u030Ed Erdo\u030Bs", "a'b c'd Erd\u0151s"],
+    // the joiners draw nothing and belong to words and emoji
+    [
+      "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 \u{1F469}\u200D\u{1F4BB}",
+      "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 \u{1F469}\u200D\u{1F4BB}",
+    ],
     ["a  \t 　  b", "a b"],
     // two apostrophes of any kind read as a double quote; one is part of a name
     ["a.mp4'' in ''Desktop.mp4", "a.mp4' in 'Desktop.mp4"],
