@@ -5,6 +5,7 @@
  * through its seam (pids, clocks); the last tests hold it from a real second process.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { getEventListeners } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -667,6 +668,101 @@ describe("withWriteLock", () => {
       expect(existsSync(lock())).toBe(false);
     },
   );
+
+  it.each(["abort", "timeout", "zero wait"])(
+    "%s ends a queued wait even while the earlier write is stuck (#410)",
+    async (stop) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const ft = fakeTimeIo();
+      const ctl = new AbortController();
+      const release = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const first = withWriteLock(dir, async () => {
+        started.resolve();
+        await release.promise;
+        throw new Error("save failed");
+      }).catch((e) => e.message);
+      await started.promise;
+      const waiting = withWriteLock(dir, async () => calls.push("cancelled"), {
+        waitMs: stop === "zero wait" ? 0 : 100,
+        signal: ctl.signal,
+      }).catch((e) => e);
+      const next = withWriteLock(dir, async () => calls.push("next"));
+      const last = withWriteLock(dir, async () => calls.push("last"));
+      try {
+        if (stop === "abort") ctl.abort(new Error("stopped"));
+        if (stop === "timeout") await ft.advance(100);
+        else await ft.settle();
+        const outcome = await Promise.race([waiting, "still waiting"]);
+        if (stop === "abort") expect(outcome).toBe(ctl.signal.reason);
+        else expect(outcome).toBeInstanceOf(WriteLocked);
+        expect(getEventListeners(ctl.signal, "abort")).toHaveLength(0);
+        expect(calls).toEqual([]);
+      } finally {
+        release.resolve();
+        try {
+          await ft.run(Promise.all([first, waiting, next, last]));
+          expect(vi.getTimerCount()).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+      expect(await first).toBe("save failed");
+      expect(calls).toEqual(["next", "last"]);
+    },
+  );
+
+  it("uses one wait budget for the folder queue and another process's lock (#410)", async () => {
+    const c = lease();
+    const first = withWriteLock(dir, () => c.sleep(4_950), {
+      io: {
+        rmdir: async (path) => {
+          await REAL_IO.rmdir(path);
+          if (path === lock()) putLock(OTHER);
+        },
+      },
+    });
+    const queued = withWriteLock(dir, async () => "ran", {
+      ...c,
+      waitMs: 5_000,
+      alive: () => true,
+      sleep: async (ms) => {
+        await c.sleep(ms);
+        rmSync(lock(), { recursive: true });
+      },
+    });
+    await first;
+    await expect(queued).rejects.toBeInstanceOf(WriteLocked);
+    expect(c.monotonic()).toBe(5_000);
+  });
+
+  it("shares the pause for another process even if the front writer gives up (#410)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const ft = fakeTimeIo();
+    const ctl = new AbortController();
+    try {
+      await withWriteLock(dir, () => ft.advance(TURN_MS));
+      const front = withWriteLock(dir, async () => "ran", { waitMs: POLL_MS }).catch((e) => e);
+      const next = withWriteLock(
+        dir,
+        async () => {
+          const started = performance.now();
+          expect(getEventListeners(ctl.signal, "abort")).toHaveLength(0);
+          ctl.abort();
+          return started;
+        },
+        { waitMs: 2 * POLL_MS + 1, signal: ctl.signal },
+      );
+      expect(await ft.run(Promise.all([front, next]))).toEqual([
+        expect.any(WriteLocked),
+        TURN_MS + 2 * POLL_MS,
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("after a second of writes without a gap, pauses once with the lock free", async () => {
     let t = 1_000_000;
