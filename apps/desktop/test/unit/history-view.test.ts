@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Entry } from "../../src/ui/history.js";
-import { touchedName } from "../../src/ui/history-names.js";
+import { namesBefore, touchedName, valuesText } from "../../src/ui/history-names.js";
 import {
   entryName,
   type HistoryRow,
@@ -24,6 +24,7 @@ import {
   timeChars,
   visibleRows,
 } from "../../src/ui/panels/history/history-view.js";
+import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
 
 let nextId = 1;
 function entry(over: Partial<Entry> & Pick<Entry, "by" | "seq">): Entry {
@@ -174,6 +175,42 @@ describe("entry names use titles, never keys or ids (copy round, fix 1: I1, M1, 
     expect(touchedName({ path: ["prefs", "gone.thing"] }, src)).toBe(
       "Project Setting “gone.thing”",
     );
+  });
+});
+
+describe("History names clips as the Timeline does (#552)", () => {
+  it.each([
+    [{ name: "Title", component: "Badge" }, "Title"],
+    [{ name: "   ", component: "Badge" }, "Badge"],
+    [{ component: "Rect" }, "Rect"],
+    [{ asset: "music" }, "music"],
+    [{}, "c1"],
+  ] as const)("keeps the shown name after removing %o", (clip, name) => {
+    const calls = [{ type: "removeClip", payload: { clip: "c1" } }];
+    const kind = "asset" in clip ? "audio" : "visual";
+    const clips = [{ id: "c1", from: 0, duration: 5, ...clip }];
+    const doc = { tracks: [{ id: "t1", kind, clips }] };
+    expect(buildTimeline(doc).clips.get("c1")?.name).toBe(name);
+    const before = namesBefore(doc, calls, []);
+    const removed = entry({ by: "you", seq: 1, calls, before });
+    expect(entryName(removed, { doc: NAMED_DOC })).toBe(`Remove Clip ${name}`);
+    expect(touchedName({ clip: "c1", path: [] }, { earlier: [before] })).toBe(`Clip “${name}”`);
+  });
+
+  it("uses the id only when the clip is missing or two values would sound alike", () => {
+    const clips = [
+      { id: "one", component: "Rect" },
+      { id: "two", component: "Rect" },
+    ];
+    const src = { doc: { tracks: [{ clips }] } };
+    const touched = clips.map(({ id }) => ({ clip: id, path: ["from"] }));
+    const save = entry({ by: "outside", seq: 1, calls: [], touched });
+    expect(entryName(save, src)).toBe("2 Changes");
+    expect(valuesText([...touched, { clip: "one", path: ["duration"] }], src)).toBe(
+      "Timing of “one” and Timing of “two”",
+    );
+    expect(valuesText([{ clip: "one", path: ["from"] }], src)).toBe("Timing of “Rect”");
+    expect(touchedName({ clip: "missing", path: [] }, src)).toBe("Clip “missing”");
   });
 });
 
