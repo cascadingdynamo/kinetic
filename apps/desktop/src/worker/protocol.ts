@@ -84,6 +84,9 @@ export type DiagMessage =
  * plain data, and the page that gets them makes the sentences (`shared/worker-words.ts`).
  */
 
+/** Includes the form, JSON escapes and quotes around the clip error's facts. */
+export const MAX_ERROR_BYTES = 2048;
+
 /** A clip error as the worker sends it. `disabled`: a clip the watchdog stopped earlier, drawn as a
     placeholder. */
 export type WorkerClipError = Omit<ClipError, "message" | "said" | "kind"> & {

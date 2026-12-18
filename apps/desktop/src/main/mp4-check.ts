@@ -50,6 +50,27 @@ function table(b: Buffer, width: number, name: string): number {
   return entries;
 }
 
+/** The track uses the movie clock. Media has its own clock with whole ticks per frame. */
+function checkDuration(
+  b: Buffer,
+  name: "mvhd" | "tkhd" | "mdhd",
+  spec: VideoSpec,
+  movieScale?: number,
+): number {
+  const wide = b[0] === 1;
+  const length = { mvhd: 100, tkhd: 84, mdhd: 24 }[name];
+  requireThat((wide || b[0] === 0) && b.length === length + (wide ? 12 : 0), name);
+  const fields = wide ? 20 : 12;
+  const scale = movieScale ?? b.readUInt32BE(fields);
+  const at = fields + (name === "tkhd" ? 8 : 4);
+  const duration = wide ? Number(b.readBigUInt64BE(at)) : b.readUInt32BE(at);
+  requireThat(
+    scale > 0 && duration > 0 && Math.abs(duration - (spec.total * scale) / spec.fps) <= 0.5,
+    `${name} duration`,
+  );
+  return scale;
+}
+
 function checkSamples(
   stbl: Buffer,
   spec: VideoSpec,
@@ -67,7 +88,7 @@ function checkSamples(
   let frames = 0;
   for (let i = 0; i < runs; i++) {
     const count = times.readUInt32BE(8 + i * 8);
-    // Each frame lasts exactly 1/fps. The movie's millisecond clock can only approximate it.
+    // Each frame lasts exactly 1/fps in the media clock.
     requireThat(count > 0 && times.readUInt32BE(12 + i * 8) * spec.fps === scale, "frame rate");
     frames += count;
   }
@@ -160,8 +181,11 @@ export async function checkMp4(file: FileHandle, end: number, spec: VideoSpec): 
   requireThat(data.name === "mdat" && pos === end && data.length > 0, "mdat");
 
   const moov = await read(file, movie.body, movie.length);
-  const track = children(box(children(moov, ["trak"]), "trak"), ["tkhd", "mdia"]);
-  const tkhd = box(track, "tkhd", 84);
+  const boxes = children(moov, ["mvhd", "trak"]);
+  const movieScale = checkDuration(box(boxes, "mvhd"), "mvhd", spec);
+  const track = children(box(boxes, "trak"), ["tkhd", "mdia"]);
+  const tkhd = box(track, "tkhd");
+  checkDuration(tkhd, "tkhd", spec, movieScale);
   requireThat(
     tkhd.readUInt32BE(tkhd.length - 8) === spec.width * 65536 &&
       tkhd.readUInt32BE(tkhd.length - 4) === spec.height * 65536,
@@ -169,10 +193,7 @@ export async function checkMp4(file: FileHandle, end: number, spec: VideoSpec): 
   );
   const media = children(box(track, "mdia"), ["hdlr", "mdhd", "minf"]);
   requireThat(box(media, "hdlr", 12).toString("latin1", 8, 12) === "vide", "video track");
-  const mdhd = box(media, "mdhd", 24);
-  requireThat(mdhd[0] === 0 || mdhd[0] === 1, "media version");
-  const scale = mdhd.readUInt32BE(mdhd[0] === 1 ? 20 : 12);
-  requireThat(scale > 0, "time scale");
+  const scale = checkDuration(box(media, "mdhd"), "mdhd", spec);
   const stbl = box(children(box(media, "minf"), ["stbl"]), "stbl");
   checkSamples(stbl, spec, scale, data.body, end);
 }

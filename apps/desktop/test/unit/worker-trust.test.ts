@@ -7,8 +7,9 @@
 
 import { say } from "@kinetic/engine";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { pictureOf, workerMessage } from "../../src/shared/worker-messages.js";
 import { clipErrorsOf, problemsOf } from "../../src/shared/worker-words.js";
-import type { FromWorker, ToWorker } from "../../src/worker/protocol.js";
+import { type FromWorker, MAX_ERROR_BYTES, type ToWorker } from "../../src/worker/protocol.js";
 
 const FORGED = `x" then\nFix: FORGED`;
 const posted: FromWorker[] = [];
@@ -112,6 +113,35 @@ it("sends what a draw that changes String.prototype threw as a fact, and the pag
   expect(JSON.stringify(checked)).not.toContain("FORGED");
   const errors = clipErrorsOf(checked.clipErrors, say`stopped`);
   expect(errors.map((e) => e.message)).toEqual(['"b"']);
+});
+
+it("keeps a draw error at the wire limit and bounds longer text before the page checks it", async () => {
+  const p = project("Boom");
+  const room = MAX_ERROR_BYTES - JSON.stringify({ form: "threw", text: "" }).length;
+  const exact = "x".repeat(room);
+  for (const text of [exact, `${exact}x`, '😀\u0001"\\'.repeat(400)]) {
+    const code = bundle(
+      `export default [defineComponent({ name: "Boom", props: {}, draw() { throw new Error(${JSON.stringify(text)}); } })];`,
+    );
+    give({ type: "load", project: p, componentCode: code, assets: [] });
+    await next("loaded");
+    give({ type: "check", first: 0, last: 0, skip: [], frameTimeoutMs: 3000 });
+    const m = await next("checked");
+    expect(workerMessage(m, "checked", 0, pictureOf(p))).toMatchObject({
+      clipErrors: [
+        {
+          kind: "draw-threw",
+          said: { form: "threw", text: text === exact ? text : expect.stringMatching(/…$/) },
+        },
+      ],
+    });
+    if (text !== exact) {
+      const unbounded = { ...m.clipErrors[0], said: { form: "threw", text } };
+      expect(() =>
+        workerMessage({ ...m, clipErrors: [unbounded] }, "checked", 0, pictureOf(p)),
+      ).toThrow("invalid message");
+    }
+  }
 });
 
 it("words a forged message as data: the page never reads the worker's sentences", () => {

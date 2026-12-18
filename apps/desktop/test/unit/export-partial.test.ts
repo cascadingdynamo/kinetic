@@ -515,6 +515,39 @@ describe("finishing or discarding the claimed file", () => {
     expect(files()).toEqual(["video.mp4.partial"]);
   });
 
+  it("flushes the video with its mark on before asking for final approval", async () => {
+    const events: string[] = [];
+    const c = await claimPartial(out, {
+      beforeRename: async () => {
+        events.push("approve");
+        return "replace";
+      },
+    });
+    claims.push(c);
+    await writeVideoChunk(c.handle, 0, video, 0);
+    const sync = c.handle.sync.bind(c.handle);
+    c.handle.sync = async () => {
+      events.push(await partialState(partial, dead));
+      await sync();
+    };
+    await c.finish(out);
+    expect(events).toEqual(["stale", "approve", "foreign"]);
+  });
+
+  it("checks the name again after flushing the removal of the mark", async () => {
+    const c = await claim();
+    await writeVideoChunk(c.handle, 0, video, 0);
+    const sync = c.handle.sync.bind(c.handle);
+    c.handle.sync = async () => {
+      await sync();
+      if ((await c.handle.stat()).size === video.length) replaceWithOthers();
+    };
+    await expect(c.finish(out)).rejects.toThrow("was removed or replaced");
+    await c.discard();
+    expect(readFileSync(partial, "utf8")).toBe(mark(OTHER_PID));
+    expect(existsSync(out)).toBe(false);
+  });
+
   it("checks the name again after the video check", async () => {
     const c = await claim();
     await writeVideoChunk(c.handle, 0, video, 0);

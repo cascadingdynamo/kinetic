@@ -94,6 +94,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("reports malformed dimensions through project validation and finishes inspection", () => {
+  const settings = { ...load.project.settings, width: { toString: "bad" }, height: "16" };
+  const project = { ...load.project, settings };
+  give({ type: "inspect", jobId: 1, load: { ...load, project }, ...limits });
+  workers[0]?.loaded();
+  expect(replies).toContainEqual(
+    expect.objectContaining({
+      type: "loaded",
+      problems: expect.arrayContaining([
+        expect.objectContaining({ severity: "error", path: ["settings", "width"] }),
+        expect.objectContaining({ severity: "error", path: ["settings", "height"] }),
+      ]),
+    }),
+  );
+  expect(replies.at(-1)).toMatchObject({ type: "inspected" });
+});
+
 it("asks for exactly one frame at a time and counts only encoded frames", async () => {
   const w = start();
   w.loaded();

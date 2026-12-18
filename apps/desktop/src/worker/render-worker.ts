@@ -8,11 +8,13 @@ import {
   BUILTIN_MODIFIERS,
   boundsEnv,
   type ClipError,
+  type ClipSaid,
   type ComponentRegistry,
   clipBounds,
   createLayerPool,
   EASING_NAMES,
   ease,
+  jsonBytes,
   type LayerPool,
   p,
   type RenderAssets,
@@ -35,6 +37,7 @@ import type {
   WorkerClipError,
   WorkerProblem,
 } from "./protocol.js";
+import { MAX_ERROR_BYTES } from "./protocol.js";
 import { renderLocator } from "./render-location.js";
 
 interface WorkerScope {
@@ -212,6 +215,20 @@ interface Skip {
   ids: ReadonlySet<string>;
 }
 
+/** A long exception still gets its placeholder. Keep whole code points and count JSON escapes. */
+function errorFacts(said: ClipSaid = { form: "non-printable" }): ClipSaid {
+  if (jsonBytes(said, MAX_ERROR_BYTES) <= MAX_ERROR_BYTES) return said;
+  if (said.form !== "threw") return { form: "non-printable" };
+  let left = MAX_ERROR_BYTES - jsonBytes({ form: "threw", text: "…" }, MAX_ERROR_BYTES);
+  let text = "";
+  for (const ch of said.text) {
+    left -= jsonBytes(ch, MAX_ERROR_BYTES) - 2; // omit the two surrounding quotes
+    if (left < 0) break;
+    text += ch;
+  }
+  return { form: "threw", text: `${text}…` };
+}
+
 /**
  * Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze, and
  * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error. With
@@ -234,7 +251,7 @@ function drawFrame(
   const errors: WorkerClipError[] = [];
   const facts = (e: ClipError): WorkerClipError => {
     const { message: _words, said, ...rest } = e;
-    return { ...rest, said: said ?? { form: "non-printable" } };
+    return { ...rest, said: errorFacts(said) };
   };
   errors.push(
     ...renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors.map(facts),

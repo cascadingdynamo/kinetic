@@ -168,7 +168,7 @@ export interface ClaimOptions {
   platform?: NodeJS.Platform;
   /** Test seam: runs after a leftover is judged and before it is moved aside. */
   beforeTakeAside?: () => Promise<void>;
-  /** Runs first in `finish`, while the mark is still on: whether `<out>` is to be a new file, which
+  /** Runs after the video is flushed, while the mark is still on: whether `<out>` is to be a new file, which
       then never replaces one made since (an error with code EEXIST), or may replace what is there
       (as without this). What it throws stops the export. */
   beforeRename?: () => Promise<"new" | "replace">;
@@ -463,34 +463,38 @@ function ownFile(
     path: partial,
     handle,
     async finish(out, signal, verify) {
-      // before the mark comes off: it can take long, and a kill must leave a file known as ours
+      // Flush the large write with the recovery mark on, before checking the destination.
+      signal?.throwIfAborted();
+      await handle.sync();
+      signal?.throwIfAborted();
       const as = await beforeRename?.();
       signal?.throwIfAborted();
-      const mine = await ours();
+      const mine = identityOf(await handle.stat({ bigint: true }));
       const tail = Buffer.from(`\n${markOf(process.pid)}`);
-      // Reading the index takes time too. Check the name only once that work has ended.
-      if (mine && verify) await verify(Number(mine.size) - tail.length);
-      const there = await stats(partial).catch(() => null);
-      if (!mine || !there || !sameId(identityOf(there), mine)) {
-        await close();
+      const checkName = async (size: bigint) => {
+        const there = await stats(partial).catch(() => null);
+        if (there && sameId(identityOf(there), { ...mine, size })) return;
         throw new CannotWriteError(
           say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
         );
-      }
+      };
+      const length = Number(mine.size) - tail.length;
+      await verify?.(length);
+      await checkName(mine.size);
       // The mark comes off only now, so until here our file is recognisable by what it holds
       // (needed on FAT and exFAT, where moving it aside changes its id). The file stays open
       // through the rename (Node opens files so that Windows allows it), so if the rename fails
       // (on Windows, <out> open in a player) the mark goes back and `discard` still knows it.
-      const size = Number(mine.size);
-      if (size <= tail.length || (await markedPid(handle, size)) !== process.pid) {
+      if (length <= 0 || (await markedPid(handle, Number(mine.size))) !== process.pid) {
         throw new CannotWriteError(
           say`cannot write ${fileNamed(out)}: the video was not written to ${fileNamed(partial)}`,
         );
       }
       signal?.throwIfAborted();
       try {
-        await handle.truncate(size - tail.length);
+        await handle.truncate(length);
         await handle.sync();
+        await checkName(BigInt(length));
         signal?.throwIfAborted();
         if (as === "new") await publishNew(out, mine);
         else await fs.rename(partial, out);
@@ -500,7 +504,7 @@ function ownFile(
         const still = await stats(partial).catch(() => null);
         // nor one that has its name by now and whose second name this is
         if (still?.nlink === 1n && sameIdIgnoringSize(identityOf(still), mine)) {
-          await writeAll(handle, size - tail.length, tail).catch(() => {});
+          await writeAll(handle, length, tail).catch(() => {});
         }
         throw e;
       }

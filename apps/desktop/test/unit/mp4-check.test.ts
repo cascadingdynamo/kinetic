@@ -25,15 +25,26 @@ function movie(wide = false) {
   const mdat = wide
     ? Buffer.concat([words(1), Buffer.from("mdat"), words(0, 28, 1, 2, 3)])
     : box("mdat", words(1, 2, 3));
+  // Version 1 widens creation time, modification time and duration to 64 bits.
+  const times = wide ? words(0x01000000, 0, 0, 0, 0) : words(0, 0, 0);
+  const duration = (n: number) => (wide ? words(0, n) : words(n));
   const header = (offset: number) =>
     box(
       "moov",
+      box("mvhd", times, words(1000), duration(667), Buffer.alloc(80)),
       box(
         "trak",
-        box("tkhd", Buffer.alloc(76), words(video.width * 65536, video.height * 65536)),
+        box(
+          "tkhd",
+          times,
+          words(1, 0),
+          duration(667),
+          Buffer.alloc(52),
+          words(video.width * 65536, video.height * 65536),
+        ),
         box(
           "mdia",
-          box("mdhd", words(0, 0, 0, 3, 2, 0)),
+          box("mdhd", times, words(3), duration(2), words(0)),
           box("hdlr", words(0, 0), Buffer.from("vide")),
           box(
             "minf",
@@ -75,6 +86,12 @@ it("accepts both offset widths with a recovery mark past the video", async () =>
   await check(movie(true));
 });
 it.each([
+  ["mvhd", 20, 668],
+  ["tkhd", 24, 666],
+  ["mdhd", 20, 3],
+  ["mvhd", 4, 0x01000000],
+  ["tkhd", 4, 0x01000000],
+  ["mdhd", 4, 0x01000000],
   ["tkhd", 80, 0],
   ["stsz", 12, 1],
   ["stsz", 20, 9],

@@ -1,10 +1,14 @@
 /** Checks shared by the two pages receiving messages from a component worker. */
 import { type Bounds, jsonBytes, quoted, say, TRANSFORM_KEYS } from "@kinetic/engine";
-import type { FromWorker, WorkerClipError, WorkerProblem } from "../worker/protocol.js";
+import {
+  type FromWorker,
+  MAX_ERROR_BYTES,
+  type WorkerClipError,
+  type WorkerProblem,
+} from "../worker/protocol.js";
 import { WORKER_ERROR_KINDS } from "./worker-words.js";
 
 export const MAX_REPLY_BYTES = 32 * 1024 * 1024;
-const MAX_ERROR_BYTES = 2048;
 const text = (x: unknown): x is string => typeof x === "string";
 const record = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && Object.getPrototypeOf(x) === Object.prototype;
@@ -18,7 +22,11 @@ export function pictureOf(project: unknown) {
     for (const t of array(project.tracks)) {
       if (record(t)) for (const c of array(t.clips)) if (record(c) && text(c.id)) clips.add(c.id);
     }
-  return { width: Number(settings.width), height: Number(settings.height), clips };
+  return {
+    width: typeof settings.width === "number" ? settings.width : Number.NaN,
+    height: typeof settings.height === "number" ? settings.height : Number.NaN,
+    clips,
+  };
 }
 type Picture = ReturnType<typeof pictureOf>;
 
