@@ -336,6 +336,31 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 describe("v1 values at the nesting limit (#266)", () => {
   const nested = (n: number) => JSON.parse("[".repeat(n) + "]".repeat(n)) as unknown;
 
+  it("keeps the migrated file readable when indentation alone would exceed the read limit", async () => {
+    // About 68 KB compact. Two spaces per level put these 34 values over 64 MiB.
+    const fits = nested(MAX_JSON_DEPTH - 2);
+    const values = Object.fromEntries(Array.from({ length: 34 }, (_, i) => [`valid${i}`, fits]));
+    const bytes = JSON.stringify({
+      version: 1,
+      uiScale: 1.25,
+      future: nested(MAX_JSON_DEPTH - 1),
+      ...values,
+    });
+    writeFileSync(join(dir, "settings.json"), bytes);
+    const first = await loadSettled(dir);
+    expect(first.user.values()[UI_SCALE_ID]).toBe(1.25);
+    expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(bytes);
+    const reopened = await loadSettled(dir);
+    expect(reopened.notices).toEqual([]);
+    expect(reopened.user.values()[UI_SCALE_ID]).toBe(1.25);
+    const stored = await storedUserSettings(dir);
+    if ("problem" in stored) throw new Error(stored.problem);
+    const expected = JSON.stringify(fits);
+    for (const id of Object.keys(values)) {
+      expect(JSON.stringify(stored.values[id])).toBe(expected);
+    }
+  });
+
   it("sets aside only settings that cannot fit under values and names the actual backup once", async () => {
     const deepest = nested(MAX_JSON_DEPTH - 1);
     const fits = nested(MAX_JSON_DEPTH - 2);
