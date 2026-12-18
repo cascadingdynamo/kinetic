@@ -868,6 +868,17 @@ textarea {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* a lead control keeps its width while the search can give room; the search first narrows to its
+   least width, then the lead does (no wrap, nothing clipped) */
+.k-headrow-lead {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.k-headrow-lead ~ .k-headrow-search {
+  flex: 1 1 0;
+  min-width: var(--k-headrow-search-min-w);
+}
 .k-headrow-search--fixed {
   flex: none;
   width: var(--k-headrow-search-w);

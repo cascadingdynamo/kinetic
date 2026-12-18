@@ -1,9 +1,9 @@
 /**
  * Settings (Ctrl+,) in its own window (plan Task 6, #120; owner's picks P1 B, P2 A, P3 A), built
- * from the settings registry (plan Task 16, the section list). The top row holds App | Project
- * (Project greyed out with its reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
- * All, Export Settings…, Import Settings…); the tab's sections are on
- * the left, each with a badge slot (while searching, the match count; never a count of changed
+ * from the settings registry (plan Task 16, the section list). Its header is one row: App |
+ * Project (Project greyed out with its reason while no project is open), the search filling the
+ * middle, and the ⋯ menu (Reset {section}, Reset All, Export Settings…, Import Settings…) at the
+ * right; in a narrow window the search narrows first. The tab's sections are on the left, each with a badge slot (while searching, the match count; never a count of changed
  * settings); the chosen section's rows
  * are on the right, in a pane that scrolls with a kept gutter. A section with no row is hidden
  * (the Layout section's presets are a `json` setting with no control: the Layout menu manages
@@ -14,7 +14,7 @@
  * close, as in any window). Ctrl+Z and Ctrl+Shift+Z undo and redo the settings changed here
  * (settings/undo.ts). `openSettings({ settingId })` opens it (or brings it forward) on that
  * setting's section with the focus in its control.
- * Search (Ctrl+F, the field on the ⋯ line; settings/search.ts): while the field holds a query, the
+ * Search (Ctrl+F, the field in the header; settings/search.ts): while the field holds a query, the
  * pane shows what it found on the shown tab, grouped under the section titles, and each section's
  * badge slot holds its match count; nothing found is one line in the pane. Escape in the field
  * empties it first; the next Escape closes the window. Nothing moves as the query changes.
@@ -259,23 +259,24 @@ export function SettingsView({ windowKey }: { windowKey: string }) {
 
   return (
     <div className={`k-settings-window ${DIALOG_SURFACE_CLASS}`}>
-      <div className="k-settings-tabs">
-        <SegmentedControl
-          label={t("settings.dialog.tabs")}
-          options={[
-            { value: "app", title: t("settings.dialog.tab.app") },
-            {
-              value: "project",
-              title: t("settings.dialog.tab.project"),
-              disabled: !projectOpen,
-              disabledReason: t("settings.dialog.tab.noProject"),
-            },
-          ]}
-          value={view.tab}
-          onChange={(tab) => setView({ tab, section: undefined })}
-        />
-      </div>
       <SettingsBody
+        tabs={
+          <SegmentedControl
+            className="k-settings-tabs"
+            label={t("settings.dialog.tabs")}
+            options={[
+              { value: "app", title: t("settings.dialog.tab.app") },
+              {
+                value: "project",
+                title: t("settings.dialog.tab.project"),
+                disabled: !projectOpen,
+                disabledReason: t("settings.dialog.tab.noProject"),
+              },
+            ]}
+            value={view.tab}
+            onChange={(tab) => setView({ tab, section: undefined })}
+          />
+        }
         tab={view.tab}
         section={view.section}
         onSection={(section) => setView({ tab: view.tab, section })}
@@ -294,6 +295,7 @@ export function SettingsView({ windowKey }: { windowKey: string }) {
 }
 
 function SettingsBody({
+  tabs,
   tab,
   section,
   onSection,
@@ -301,6 +303,8 @@ function SettingsBody({
   onQuery,
   searchRef,
 }: {
+  /** App | Project, at the start of the header row. */
+  tabs: ReactNode;
   tab: Tab;
   section: string | undefined;
   onSection: (id: string) => void;
@@ -416,6 +420,7 @@ function SettingsBody({
       <HeaderRow
         bar
         className="k-settings-bar"
+        lead={tabs}
         search={
           <SearchField
             label={t("settings.search.label")}
