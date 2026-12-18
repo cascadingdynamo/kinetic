@@ -4,6 +4,7 @@
  * a project reaches a handler only as a `Power` in `context.can`, and only once its category is
  * allowed: an arch rule keeps tools from importing those functions themselves.
  */
+import type { Sentence } from "@kinetic/engine";
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
@@ -126,11 +127,11 @@ export interface Reads {
     load: () => Promise<T>,
   ): Promise<
     | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
-    | (Refusal & { fix: string })
+    | (Refusal & { fix: Sentence })
   >;
   /** project.json as `readId` last showed it, only for an id this server gave and while those bytes
       are kept. It opens nothing: showing it counts as no read. */
-  seenBy(readId: string): Promise<Buffer | (Refusal & { fix: string })>;
+  seenBy(readId: string): Promise<Buffer | (Refusal & { fix: Sentence })>;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;

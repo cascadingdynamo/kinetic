@@ -12,6 +12,8 @@ import {
   EASING_NAMES,
   PROP_KIND_TRAITS,
   p,
+  type Sentence,
+  say,
   TRANSFORM_KEYS,
   UNIT_WORDS,
 } from "@kinetic/engine";
@@ -64,7 +66,7 @@ interface Answer {
   skipped?: unknown[];
   more?: { cursor: string; how: string };
 }
-const SEVERAL = { code: "project.needed", message: "Say which one.", field: "project" };
+const SEVERAL = { code: "project.needed", message: say`Say which one.`, field: "project" };
 const call = async (
   input: Record<string, unknown> = {},
   dir: Awaited<ReturnType<ToolContext["project"]>> = project,
@@ -141,7 +143,7 @@ describe("the index", () => {
   });
 
   it("goes on, however little a page has room for", async () => {
-    const said = { ...SEVERAL, message: `Say which one.${'"'.repeat(5000)}` };
+    const said = { ...SEVERAL, message: `Say which one.${'"'.repeat(5000)}` as Sentence };
     const first = await told({}, said);
     expect(first.topics?.length).toBeGreaterThan(0);
   });

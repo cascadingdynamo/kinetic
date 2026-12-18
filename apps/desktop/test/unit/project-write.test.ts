@@ -17,9 +17,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { join } from "node:path";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
@@ -642,7 +641,7 @@ describe("applyProjectOperation", () => {
         checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined, core);
         return null;
       } catch (e) {
-        return e instanceof Error ? e.message : String(e);
+        return say`${quoted(e instanceof Error ? e.message : String(e))}`;
       }
     });
     expect(r).toMatchObject({
@@ -658,7 +657,7 @@ describe("applyProjectOperation", () => {
       dir,
       [set("test.prefs.a", 1), set("test.prefs.b", 2)],
       {},
-      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? "no" : null),
+      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? say`no` : null),
     );
     expect(r).toMatchObject({
       problem: { key: "project.write.undoImpossible" },
@@ -1054,7 +1053,7 @@ describe("the guard on the bytes a write read (#248)", () => {
   it("is given the bytes read and their document upgraded; its refusal writes nothing", async () => {
     writeFileSync(file(), V1);
     const seen: { bytes: string; version: unknown }[] = [];
-    const refusal = { code: "conflict.changedSince", message: "Changed since your read." };
+    const refusal = { code: "conflict.changedSince", message: say`Changed since your read.` };
     const r = await batch({
       guard: async (w) => {
         seen.push({ bytes: w.bytes.toString("utf8"), version: w.doc.schemaVersion });

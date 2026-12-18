@@ -182,6 +182,34 @@ describe("Live Checks filters", () => {
 });
 
 describe("muting a check for a clip", () => {
+  it("returns to the preceding row if the last warning goes away while the dialog is open", async () => {
+    const a = await open(copyFixture(), 2);
+    await a.ui(`(window.__off = window.__kineticTest.api.registerCheckSource({
+      id: 'test.transient',
+      get: () => [{ severity: 'warning', code: 'sample', clip: 'c1', message: 'Sample',
+        group: { id: 'sample', title: 'Sample' } }],
+      titleOf: () => 'Sample', subscribe: () => () => {}
+    }), 0)`);
+    await a.waitFor("!!document.querySelector('[data-check=sample] [data-mute]')", {
+      label: "extra warning",
+    });
+    await clickOn(a, "[data-check=sample] [data-mute]");
+    await a.waitFor(
+      "document.activeElement === document.querySelector('[data-mute-check] input')",
+      {
+        label: "reason field focused",
+      },
+    );
+    await a.ui("window.__off()");
+    await a.waitFor("!document.querySelector('[data-check=sample]')", { label: "warning gone" });
+    typeText(a, "intended");
+    press(a, "Enter");
+    await a.waitFor(
+      "document.activeElement === document.querySelector('[data-check-clip=c2] [data-mute]')",
+      { label: "focus on the preceding row's button" },
+    );
+  });
+
   it("asks why, saves it, leaves it out of the counts and the list; Undo and Redo; still muted after a relaunch", async () => {
     const dir = copyFixture();
     const file = join(dir, "project.json");
@@ -212,6 +240,11 @@ describe("muting a check for a clip", () => {
       },
     );
     typeText(a, "flies in later");
+    // A source can refresh the list while the dialog is open. An empty source coming and
+    // going rebuilds the entries while leaving the same two warnings on screen.
+    await a.ui(`window.__kineticTest.api.registerCheckSource({
+      id: 'test.refresh', get: () => [], subscribe: () => () => {}
+    })()`);
     press(a, "Enter");
     await expectRemainingWarning(a);
     // the muted row left: the keyboard is on the row now in its place, not on the page

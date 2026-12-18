@@ -4,6 +4,7 @@
  * the call's index, its type, where in the batch file, and what would be accepted; nothing is
  * written then. Each test works in its own temp folder.
  */
+
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, quoted, say } from "@kinetic/engine";
 import {
   applyBatch,
   type ChangeResult,
@@ -115,7 +116,7 @@ describe("readBatch", () => {
         type: "moveClip",
         at: "[0].payload.from",
         code: "moveClip.badPayload",
-        message: "from must be a whole number of frames (0 or more)",
+        message: say`from must be a whole number of frames (0 or more)`,
         field: "from",
         accepted: { type: "moveClip", payload: { clip: "box", from: 150 } },
       },
@@ -555,7 +556,7 @@ describe("applyCalls", () => {
         type: null,
         at: "",
         // what to do: the file is at fault, not a call
-        fix: `Run \`kinetic validate ${dir}\` to see what is wrong with project.json, fix it, then apply again.`,
+        fix: say`Run \`kinetic validate ${quoted(dir)}\` to see what is wrong with project.json, fix it, then apply again.`,
       },
     });
     expect(readFileSync(file(), "utf8")).toBe("{ broken");
@@ -2526,9 +2527,9 @@ describe("the text output", () => {
         {
           index: 1,
           type: "moveClip",
-          at: "[1].payload.from",
+          at: say`[1].payload.from`,
           code: "moveClip.badPayload",
-          message: "from must be a whole number of frames (0 or more)",
+          message: say`from must be a whole number of frames (0 or more)`,
           accepted: { type: "moveClip", payload: { clip: "box", from: 150 } },
         },
         3,
@@ -2547,7 +2548,7 @@ describe("the text output", () => {
           type: null,
           at: "",
           code: "project.write.hasErrors",
-          message: "project.json is not valid JSON",
+          message: say`project.json is not valid JSON`,
         },
         2,
       ),
@@ -2560,8 +2561,8 @@ describe("the text output", () => {
           type: null,
           at: "",
           code: "project.write.locked",
-          message: "another Kinetic (process 7) is writing this project",
-          fix: "Apply again once the other Kinetic has finished writing.",
+          message: say`another Kinetic (process 7) is writing this project`,
+          fix: say`Apply again once the other Kinetic has finished writing.`,
         },
         1,
       ),
@@ -2622,7 +2623,7 @@ describe("the text output", () => {
         snapshot: { notTaken: ".kinetic is a file, not a folder" },
       }),
     ).toBe(
-      "Applied 1 change to p/project.json.\nSnapshot not taken: .kinetic is a file, not a folder",
+      'Applied 1 change to p/project.json.\nSnapshot not taken: ".kinetic is a file, not a folder"',
     );
   });
 
@@ -2644,7 +2645,7 @@ describe("the text output", () => {
         type: null,
         at: "",
         code: "conflict.changedSince",
-        message: "2 values you write changed since your read.",
+        message: say`2 values you write changed since your read.`,
         conflicts: [
           { clip: "title", path: ["props", "text"], now: "User" },
           { path: ["settings", "fps"], now: 25 },
@@ -2696,7 +2697,10 @@ describe("the text output", () => {
       formatApplied("p/project.json", 1, {
         ok: true,
         written: true,
-        result: result({ verify: { kind: "read" }, warnings: ['Clip "box": Unknown key "x"'] }),
+        result: result({
+          verify: { kind: "read" },
+          warnings: [say`Clip ${quoted("box")}: Unknown key ${quoted("x")}`],
+        }),
       }),
     ).toBe(
       'Applied 1 change to p/project.json.\nTo check it, read the project back (kinetic inspect).\nWarning: Clip "box": Unknown key "x"',

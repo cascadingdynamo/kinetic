@@ -3,6 +3,7 @@
  * project.json's `checks.muted`, and `markMuted` marks the agents' list with it (marked, never
  * dropped). Errors are never muted: muting can't make a broken clip draw.
  */
+import { say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   canMute,
@@ -28,7 +29,7 @@ const doc = {
 const warning = (code: Problem["code"], clipId?: string): Problem => ({
   severity: "warning",
   code,
-  message: "m",
+  message: say`m`,
   path: [],
   ...(clipId !== undefined ? { clipId } : {}),
 });
@@ -195,7 +196,7 @@ describe("mute targets (fix round 1)", () => {
     const p: Problem = {
       severity: "suggestion",
       code: "literal-in-draw",
-      message: "m",
+      message: say`m`,
       path: [],
       file: "components/Title.ts",
     };

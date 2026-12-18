@@ -21,6 +21,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileNamed } from "@kinetic/engine";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
@@ -113,7 +114,7 @@ describe("learn", () => {
     const list = await cli("learn", "--project", dir);
     expect(list.code, list.stderr).toBe(0);
     expect(list.stdout).toMatch(/^operation:moveClip {2}\S/m);
-    expect(list.stdout).toContain("technique:whip  Whip Pan: A fast pan. (from the project)");
+    expect(list.stdout).toContain('"technique:whip"  "Whip Pan: A fast pan." (from the project)');
     expect(list.stdout).toContain("bad");
     // the topic last: Electron on Windows ends at once when a plain argument follows an "x:y" one
     const one = await cli("learn", "--project", dir, "technique:whip");
@@ -191,7 +192,7 @@ describe("validate", () => {
       ],
     });
     const text = await cli("validate", dir);
-    expect(text.stdout).toContain("(unknown-prop, muted for clip c1: kept for the next cut)");
+    expect(text.stdout).toContain('(unknown-prop, muted for clip c1: "kept for the next cut")');
   });
 
   it("marks a muted warning when the project can't be rendered too, and a hint muted for its file", async () => {
@@ -225,7 +226,7 @@ describe("validate", () => {
     writeFileSync(hintFile, JSON.stringify(hintDoc, null, 2));
     const text = await cli("validate", hint);
     expect(text.stdout).toContain(
-      "(literal-in-draw, muted for file components/Live.ts: the brand red)",
+      '(literal-in-draw, muted for file components/Live.ts: "the brand red")',
     );
   });
 
@@ -283,7 +284,7 @@ describe("validate", () => {
       expect.objectContaining({
         code: "component-build",
         file: "components/Title.ts",
-        message: expect.stringContaining('prop "title" is not a prop definition'),
+        message: expect.stringContaining("prop 'title' is not a prop definition"),
       }),
     );
     const out = join(tmpRoot, "bad-prop-schema.png");
@@ -886,7 +887,7 @@ describe("--out and the project's own files (#446)", () => {
         const r = await run(command, dir, join(dir, given));
         expect(readFileSync(join(dir, kept)).equals(before)).toBe(true);
         expect(r.code).toBe(1);
-        expect(r.stderr).toContain(`cannot write ${join(dir, given)}: `);
+        expect(r.stderr).toContain(`cannot write ${fileNamed(join(dir, given))}: `);
         expect(r.stderr).toContain("Choose another name");
       },
       60_000,
@@ -921,7 +922,7 @@ describe("--out and the project's own files (#446)", () => {
     const r = await cli("export", dir, "--out", out);
     await saved;
     expect(r.code, r.stderr).toBe(1);
-    expect(r.stderr).toContain(`cannot write ${out}: `);
+    expect(r.stderr).toContain(`cannot write ${fileNamed(out)}: `);
     expect(readFileSync(out, "utf8")).toBe("mine now");
     expect(existsSync(`${out}.partial`)).toBe(false);
   }, 90_000);
@@ -954,12 +955,12 @@ export default defineComponent({
   });
   const out = join(tmpRoot, "steering.png");
   const frame = await cli("render-frame", dir, "--frame", "0", "--out", out);
-  expect(frame.stdout).toContain("file not found: gone[31m.png");
-  expect(frame.stdout).toContain("at frame 0: loud[2J");
+  expect(frame.stdout).toContain('file not found: "gone [31m.png"');
+  expect(frame.stdout).toContain('at frame 0: "loud [2J"');
   expect(frame.stdout).not.toContain("\u001b");
   // its note is one line, and shows where a character was
   const sheet = await cli("contact-sheet", dir, "--out", out);
-  expect(sheet.stdout).toMatch(/shown at .* first: .*file not found: gone\?\[31m\.png/);
+  expect(sheet.stdout).toMatch(/shown at .* first: "Asset 'a' file not found: 'gone \[31m\.png'"/);
   expect(sheet.stdout).not.toContain("\u001b");
 }, 60_000);
 

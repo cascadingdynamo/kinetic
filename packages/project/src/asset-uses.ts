@@ -29,7 +29,7 @@ export function assetUses(def: PropDef, value: unknown, path: Path): AssetUse[] 
   while (stack.length > 0) {
     const [d, v, at, top] = stack.pop() as [PropDef, unknown, Path, boolean];
     // only a prop's own value can be keyed
-    if (top && isKeyframed(v as never)) {
+    if (top && isKeyframed(v)) {
       const keys = (v as { keyframes: unknown[] }).keyframes;
       for (let i = keys.length - 1; i >= 0; i--) {
         const k = keys[i];

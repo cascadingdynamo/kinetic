@@ -10,9 +10,10 @@
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { type Sentence, say } from "@kinetic/engine";
 
 const FOLDER = "techniques";
-const MAIN = "SKILL.md";
+const MAIN = "SKILL.md" as const;
 export const MAX_FILE_BYTES = 200_000;
 export const MAX_TECHNIQUES = 50;
 /** Files listed for one technique, how deep in it, and how long their path may be. */
@@ -23,7 +24,7 @@ const MAX_PATH = 100;
 const MAX_LIST = 3000;
 /** A name with one of these could pass for a line of Kinetic's own. */
 const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-const ODD_NAME = "has a line break or a control character in its name";
+const ODD_NAME = say`has a line break or a control character in its name`;
 const oneLine = (text: string) => text.replace(/[\s\p{Cc}]+/gu, " ");
 
 export interface Technique {
@@ -40,11 +41,11 @@ export interface Technique {
 /** `left`: the techniques beyond `MAX_TECHNIQUES`. */
 export interface Techniques {
   found: Technique[];
-  skipped: { folder: string; why: string }[];
+  skipped: { folder: string; why: Sentence }[];
   left: number;
 }
 
-type Text = { text: string } | { why: string };
+type Text = { text: string } | { why: Sentence };
 
 /** The plain file at `path`, a real path (no link in it), as text. */
 export async function readText(path: string): Promise<Text> {
@@ -52,24 +53,24 @@ export async function readText(path: string): Promise<Text> {
   // there on Windows)
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const handle = await open(path, flags).catch(() => null);
-  if (!handle) return { why: "can't be opened" };
+  if (!handle) return { why: say`can't be opened` };
   try {
     const own = await handle.stat({ bigint: true });
-    if (!own.isFile()) return { why: "is not a plain file" };
+    if (!own.isFile()) return { why: say`is not a plain file` };
     // a folder on the way may have become a link since it was listed, and a folder again by now.
     // shortcut: a program that keeps swapping the two at the right moments still gets by, rarely
     // (it could copy the outside file in as well); the system's own check, open() without any link
     // on the way, isn't there on Windows
     const there = await lstat(path, { bigint: true });
     if ((await realpath(path)) !== path || there.dev !== own.dev || there.ino !== own.ino)
-      return { why: "changed while it was opened" };
+      return { why: say`changed while it was opened` };
     const size = Number(own.size);
     if (size > MAX_FILE_BYTES)
-      return { why: `is too large: ${size} bytes, at most ${MAX_FILE_BYTES}` };
+      return { why: say`is too large: ${size} bytes, at most ${MAX_FILE_BYTES}` };
     const text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
-    return text.includes("\0") ? { why: "is not text" } : { text };
+    return text.includes("\0") ? { why: say`is not text` } : { text };
   } catch (e) {
-    return { why: e instanceof TypeError ? "is not text" : "can't be read" };
+    return { why: e instanceof TypeError ? say`is not text` : say`can't be read` };
   } finally {
     await handle.close();
   }
@@ -130,11 +131,11 @@ function parse(text: string): { title: string; summary: string; body: string } |
 }
 
 /** The folders in `techniques`, or why it isn't gone into. */
-async function foldersOf(project: string): Promise<Dirent[] | string> {
+async function foldersOf(project: string): Promise<Dirent[] | Sentence> {
   const kind = await lstat(join(project, FOLDER)).catch(() => null);
   if (kind === null) return [];
-  if (kind.isSymbolicLink()) return "is a link: links aren't followed";
-  if (!kind.isDirectory()) return "is not a folder";
+  if (kind.isSymbolicLink()) return say`is a link: links aren't followed`;
+  if (!kind.isDirectory()) return say`is not a folder`;
   return (await entriesOf(join(project, FOLDER))).filter(
     (e) => e.isDirectory() || e.isSymbolicLink(),
   );
@@ -143,17 +144,18 @@ async function foldersOf(project: string): Promise<Dirent[] | string> {
 async function readOne(
   project: string,
   entry: Dirent,
-): Promise<{ why: string } | (Omit<Technique, "folder"> & { body: string })> {
+): Promise<{ why: Sentence } | (Omit<Technique, "folder"> & { body: string })> {
   if (CONTROL.test(entry.name)) return { why: ODD_NAME };
-  if (entry.isSymbolicLink()) return { why: "is a link: links aren't followed" };
+  if (entry.isSymbolicLink()) return { why: say`is a link: links aren't followed` };
   const dir = join(project, FOLDER, entry.name);
   const main = (await entriesOf(dir)).find((e) => e.name === MAIN);
-  if (!main) return { why: `has no ${MAIN}` };
-  if (!main.isFile()) return { why: `${MAIN} is not a plain file` };
+  if (!main) return { why: say`has no ${MAIN}` };
+  if (!main.isFile()) return { why: say`${MAIN} is not a plain file` };
   const read = await readText(join(dir, MAIN));
-  if ("why" in read) return { why: `${MAIN} ${read.why}` };
+  if ("why" in read) return { why: say`${MAIN} ${read.why}` };
   const parsed = parse(read.text);
-  if (!parsed) return { why: `${MAIN} must start with a name and a description between two "---"` };
+  if (!parsed)
+    return { why: say`${MAIN} must start with a name and a description between two "---"` };
   return { ...parsed, ...(await filesOf(dir)) };
 }
 
@@ -183,11 +185,11 @@ export async function techniquesOf(project: string): Promise<Techniques> {
 export async function techniqueFile(project: string, folder: string, file?: string): Promise<Text> {
   const folders = await foldersOf(project);
   const entry = typeof folders === "string" ? undefined : folders.find((e) => e.name === folder);
-  if (!entry) return { why: "there is no technique with that name" };
+  if (!entry) return { why: say`there is no technique with that name` };
   const one = await readOne(project, entry);
   if ("why" in one) return one;
   if (file === undefined) return { text: one.body };
   if (!one.files.some((f) => f.file === file))
-    return { why: "there is no file with that name in the technique's list" };
+    return { why: say`there is no file with that name in the technique's list` };
   return readText(join(project, FOLDER, folder, file));
 }

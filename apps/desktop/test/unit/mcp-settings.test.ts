@@ -143,7 +143,7 @@ const entries = (a: Answer) => a.data.settings as Record<string, unknown>[];
 const code = (a: Answer) => /^Refused \((\S+)\)/.exec(a.text)?.[1];
 /** The read id once the find that a refusal names was made. */
 const lookAgain = (a: Answer) =>
-  server.look(JSON.parse(/Call find with (\{.*?\})/.exec(a.text)?.[1] ?? "{}"));
+  server.look(JSON.parse(/Accepted:\n- (\{.*\})/.exec(a.text)?.[1] ?? "{}"));
 const question = (a: Answer) => a.asks?.question.text;
 
 describe("list_settings", () => {
@@ -561,15 +561,21 @@ describe("set_setting", () => {
     expect(back.data).toMatchObject({ old_value: range("x".repeat(20_000)), new_value: null });
     const file = join(project, ".kinetic", "prefs.json");
     const before = readFileSync(file, "utf8");
-    const long = await set({ setting_id: RANGE, value: range("x".repeat(300_000)) });
-    expect(code(long)).toBe("setting.valueTooLong");
-    expect(readFileSync(file, "utf8")).toBe(before);
-    // one the app stored
-    const values = { [RANGE]: range("x".repeat(300_000)) };
-    writeFileSync(file, JSON.stringify({ version: 2, values }));
-    const gone = await set({ setting_id: RANGE, reset: true });
-    expect(code(gone)).toBe("setting.oldValueTooLong");
-    expect(stored(file).values).toEqual(values);
+    // A value can fit on disk and still be too long in the answer's single-line JSON.
+    const tooLong = ["x".repeat(300_000), "\u2029".repeat(6000)];
+    for (const note of tooLong) {
+      const long = await set({ setting_id: RANGE, value: range(note) });
+      expect(code(long)).toBe("setting.valueTooLong");
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+    for (const note of tooLong) {
+      // one the app stored
+      const values = { [RANGE]: range(note) };
+      writeFileSync(file, JSON.stringify({ version: 2, values }));
+      const gone = await set({ setting_id: RANGE, reset: true });
+      expect(code(gone)).toBe("setting.oldValueTooLong");
+      expect(stored(file).values).toEqual(values);
+    }
   });
 
   it("says in the question when the old value is too long to be given back", async () => {

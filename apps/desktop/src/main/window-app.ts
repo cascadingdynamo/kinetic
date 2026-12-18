@@ -6,6 +6,7 @@
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { quoted, say } from "@kinetic/engine";
 import { app, type BrowserWindow, ipcMain, Menu, powerMonitor, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
@@ -253,7 +254,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }
   if (!marked || diagnostics.problem !== undefined) {
     const reason = String(diagnostics.problem ?? "the session marker couldn't be written");
-    process.stderr.write(`kinetic: this run isn't logged: ${reason}\n`);
+    process.stderr.write(`${say`kinetic: this run isn't logged: ${quoted(reason)}`}\n`);
     notices.push({ key: "app.notice.notLogged", reason });
   }
   const stopWatch = watchSettings(userData, () => void settings.refresh());
