@@ -6,9 +6,10 @@
  *
  * Watchdog, as the render host's `Run` (host/host.ts): when a clip's draw() does not finish within
  * `frameTimeoutMs`, the worker is terminated, the clip is skipped (drawn as a placeholder), a new
- * worker reloads the project and the request is sent again. Skips last until the component code
- * changes. Any other phase (loading the project, which runs the components' module code, or
- * handing a frame over) that makes no progress for `stallTimeoutMs` terminates the worker and
+ * worker reloads the project and the request is sent again. Skips last until the user retries,
+ * opens a project or changes component code. Any other phase (loading the project, which
+ * runs the components' module code, or handing a frame over) that makes no progress for
+ * `stallTimeoutMs` terminates the worker and
  * fails what is waiting. A load with new component code replaces a worker that still has
  * unanswered work, so fixing frozen code recovers the preview. Only one frame request is in
  * flight; a newer request supersedes a queued one.
@@ -87,6 +88,8 @@ interface Waiter<T> {
 
 interface FrameRequest extends Waiter<PreviewFrame> {
   frame: number;
+  /** A retry belongs to the next request, even if this one has to restart. */
+  skip: string[];
   /** Clips the watchdog stopped while drawing this request (they get a "stopped" clip error). */
   stopped: Set<string>;
   watchdogErrors: ClipError[];
@@ -181,6 +184,18 @@ export class PreviewWorker {
     });
   }
 
+  get disabled(): ReadonlySet<string> {
+    return this.skip;
+  }
+
+  /** Only clips stopped by this watchdog qualify. A worker's own errors never do. */
+  retry(clip?: string): string[] {
+    if (clip !== undefined) return this.skip.delete(clip) ? [clip] : [];
+    const all = [...this.skip];
+    this.skip.clear();
+    return all;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -236,6 +251,7 @@ export class PreviewWorker {
     const req: FrameRequest = {
       frame,
       ...waiter,
+      skip: [...this.skip],
       stopped: new Set(),
       watchdogErrors: [],
       code: this.payload?.componentCode ?? "",
@@ -249,7 +265,7 @@ export class PreviewWorker {
     this.post({
       type: "bitmap",
       frame: req.frame,
-      skip: [...this.skip],
+      skip: req.skip,
       frameTimeoutMs: this.frameTimeoutMs,
     });
     this.expecting.push({ kind: "frame", req });
@@ -382,6 +398,7 @@ export class PreviewWorker {
     // A skip belongs to the code that froze; newer code gets its own chance.
     if (!req || req.code === this.payload?.componentCode) this.skip.add(clipId);
     if (req && !req.stopped.has(clipId)) {
+      req.skip = [...req.skip, clipId];
       req.stopped.add(clipId);
       req.watchdogErrors.push({
         clipId,
@@ -412,7 +429,12 @@ export class PreviewWorker {
     this.expecting.push({ kind: "load", waiters, project: this.payload.project });
     const req = this.inFlight;
     if (req) {
-      req.code = this.payload.componentCode;
+      if (req.code !== this.payload.componentCode) {
+        req.code = this.payload.componentCode;
+        req.skip = [];
+        req.stopped.clear();
+        req.watchdogErrors = [];
+      }
       this.postFrame(req);
     }
     this.guard();
