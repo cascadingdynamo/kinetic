@@ -15,9 +15,11 @@ import { activeRange, playRangeCommands } from "../play-range.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { handleCalls, previewTarget, resolveTarget } from "./handle-edit.js";
 import {
+  canRetryPreview,
   getPreviewGeometry,
   getPreviewUi,
   type PreviewGeometry,
+  retryPreview,
   setPreviewFull,
 } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
@@ -43,10 +45,30 @@ export function togglePlayback(): void {
   s().togglePlay();
 }
 
+/** Checks names one clip. The palette retries every clip the Preview stopped. */
+export function retryDisabled(clip?: string): boolean {
+  return runBy() === undefined && retryPreview(clip);
+}
+
 export function registerPlaybackCommands(): () => void {
   // The playhead G asks for (its home, the Preview's frame number, registers when it mounts).
   const offValues = defineFrameValues();
   const defs: Command[] = [
+    {
+      id: "render.retryDisabled",
+      get title() {
+        return t("command.render.retryDisabled");
+      },
+      get does() {
+        return t("command.render.retryDisabled.does");
+      },
+      category: "Playback",
+      menu: false,
+      when: () => canRetryPreview(),
+      run: () => {
+        retryDisabled();
+      },
+    },
     {
       id: "playback.toggle",
       get title() {
