@@ -94,7 +94,12 @@ import {
   writeExportFile,
 } from "./settings-transfer.js";
 import { SnapshotSession, snapshotExpired } from "./snapshot-session.js";
-import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
+import {
+  listSnapshots,
+  OpeningComponents,
+  ProjectSnapshots,
+  snapshotsKeptOf,
+} from "./snapshots.js";
 import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
@@ -671,6 +676,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
     let opened = false;
+    const opening = new OpeningComponents();
     /** Outside saves the new session saw before it became the open one: told after its open. */
     const early: OutsideChange[] = [];
     try {
@@ -690,6 +696,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         },
         {
           ...(services.io ? { io: services.io } : {}),
+          opening,
           onOutside: (c) => {
             if (!opened || session !== next) early.push(c);
             else publishOutside(c, wc);
@@ -747,7 +754,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     // Before the wait for the old project: another program may change this one's components
     // meanwhile. Of the bytes the open read, so a save just after the open is not in it.
-    void snaps.take("open", next.openedBytes ?? undefined);
+    void snaps.take("open", next.openedBytes ?? undefined, opening);
     openCopies = openCopies.then(() => snaps.whenIdle());
     const freed = await releaseSnapshots();
     // Watches start before prefs and the previous project's snapshot have landed.

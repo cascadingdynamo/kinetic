@@ -23,6 +23,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
+import { bundleComponents, type OpeningSources } from "./bundle-components.js";
 import { readWithRetry } from "./keyed-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -149,6 +150,8 @@ export interface SessionSeam {
 /** The seam, and where the session tells of another program's save of project.json. */
 export interface SessionOptions extends SessionSeam {
   onOutside?: (c: OutsideChange) => void;
+  /** Only the initial read contributes component sources to the opening copy. */
+  opening?: OpeningSources;
 }
 
 /** Events within this long of each other become one reload. */
@@ -248,10 +251,11 @@ export class ProjectSession {
   }
 
   /** Reads the folder through the seam (`bytes`: project.json as already read). */
-  private load(bytes?: Buffer | null): Promise<LoadedProject> {
+  private load(bytes?: Buffer | null, opening?: OpeningSources): Promise<LoadedProject> {
+    const bundle = this.bundle ?? bundleComponents;
     return loadProjectFolder(this.dir, {
       io: this.io,
-      ...(this.bundle ? { bundle: this.bundle } : {}),
+      bundle: opening ? (dir) => bundle(dir, undefined, opening) : bundle,
       ...(bytes !== undefined ? { bytes } : {}),
     });
   }
@@ -585,7 +589,7 @@ export class ProjectSession {
     let loaded: LoadedProject;
     let load: Awaited<ReturnType<typeof buildLoadPayload>>;
     try {
-      loaded = await session.load();
+      loaded = await session.load(undefined, seam.opening);
       load = await buildLoadPayload(loaded);
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
