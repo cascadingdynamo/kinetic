@@ -19,6 +19,7 @@ import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding, settleEndingInput } from "../shell/app-ending.js";
+import { invalidInput } from "../shell/unsaved-ending.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
@@ -89,7 +90,8 @@ export function showRestartPrompt(): Promise<"failed" | undefined> {
     run: restartThenWait,
     busy: t("settings.restart.saving"),
   }).then(
-    () => undefined,
+    // Restart Now may have returned focus to invalid text. Keep its window open.
+    (yes) => (yes && invalidInput() ? ("failed" as const) : undefined),
     () => {
       back(sayRestartFailed);
       return "failed" as const;
@@ -149,7 +151,8 @@ export function restartAfterwards(
       // the change may have set everything back to what this run started with
       if (restartPending().length === 0) return;
       try {
-        await restartThenWait(handedOff);
+        const blocked = await restartThenWait(handedOff);
+        if (blocked) return blocked.say;
       } catch {
         return () => back(sayRestartFailed);
       }
@@ -163,27 +166,50 @@ export function restartAfterwards(
 
 /** Restarts, then never resolves: main exits once its restart has saved, and until it has the
     question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does.
-    Resolves false, closing the question quietly, when a launch turned the restart back (#147).
+    A launch that turns the restart back closes the question quietly (#147). Invalid input
+    returns a step for the kit to run once the question has released focus.
     `handedOff` once the request is sent: the restart is main's work from then on. */
-async function restartThenWait(handedOff: HandedOff): Promise<false> {
-  const restarted = restartKinetic();
+async function restartThenWait(handedOff: HandedOff) {
+  const restarted = startRestart();
+  if (typeof restarted === "function") return { changed: false, say: restarted };
   handedOff();
   // nothing restarted: the question closes, and nothing is said
   if ((await restarted) === "cancelled") return false;
   return new Promise<never>(() => {});
 }
 
-// a settings write not handed to main yet is part of what the page saves in every ending
-onEnding(settingsWritesHanded);
+onEnding(async () => {
+  await settingsWritesHanded();
+  // Main can wait on project writes before it hides the windows. Check any typing in that gap.
+  if (restarting > 0 && invalidInput()) throw new Error("Invalid input during restart");
+});
 
 /**
  * Restart now: main runs the one ending (`endRun`, strict, which asks the page to save what it
  * holds: shell/app-ending.ts) and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
  * saved; the caller says so (`sayRestartFailed`). "cancelled", still running, when a launch
- * turned it back (#147): nothing to say, the launch's folder opens.
+ * turned it back (#147) or a field needs correction (#286).
  */
-export function restartKinetic(): Promise<"cancelled" | undefined> {
+export async function restartKinetic(): Promise<"cancelled" | undefined> {
+  const restarted = startRestart();
+  if (typeof restarted === "function") {
+    restarted();
+    return "cancelled";
+  }
+  try {
+    return await restarted;
+  } catch (error) {
+    // Main has restored the windows. A field edited during preparation can take focus now.
+    invalidInput()?.();
+    throw error;
+  }
+}
+
+/** A question must close before its caller can return focus to the field. */
+function startRestart() {
+  const show = invalidInput();
+  if (show) return show;
   // a value still being typed (Settings' field, never left) is sent before main refuses writes;
   // its write is then part of what the restart's ending waits for
   settleEndingInput();

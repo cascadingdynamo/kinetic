@@ -305,6 +305,34 @@ describe("the restart prompt and badge", () => {
   });
 
   it.skipIf(!realExtraWindows())(
+    "Restart Now closes the question and returns to the invalid field (#286)",
+    async () => {
+      app = await launchApp({ size: [900, 650] });
+      const s = await openSettingsOn(app, EDITOR);
+      const field = `document.querySelector('${EDITOR_FIELD}')`;
+      await clickOn(s, EDITOR_FIELD);
+      typeText(s, "kate");
+      press(s, "Tab");
+      await s.waitFor(
+        `${field}.getAttribute("aria-invalid") === "true" && document.activeElement !== ${field}`,
+        {
+          label: "the error after leaving the field",
+        },
+      );
+      await set(app, RUNS, 20);
+      await restartFromBadge(app);
+      await app.waitFor(`!${PROMPT}`, { label: "the restart question closed" });
+      await s.waitFor(`document.activeElement === ${field} && ${field}.value === "kate"`, {
+        label: "the invalid command focused again",
+      });
+      expect(await app.restarts()).toEqual([]);
+      await set(app, RUNS, 10);
+      press(s, "Escape");
+      await app.waitFor(SETTINGS_CLOSED, { label: "Escape abandoned the invalid edit" });
+    },
+  );
+
+  it.skipIf(!realExtraWindows())(
     "restart with Settings open keeps a typed value and Settings' place; Settings is not reopened (Task 7)",
     async () => {
       const profile = newProfileDir();

@@ -8,7 +8,8 @@
  * One setting has a control of its own (`CUSTOM`): Editor Command, a text field with a list of
  * known editors at its end.
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, EnumSetting, NumberSetting } from "../../shared/settings/types.js";
 import { t, userText } from "../../shared/strings/index.js";
@@ -22,13 +23,15 @@ import { Slider } from "../look/kit/Slider.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Toggle } from "../look/kit/Toggle.js";
 import type { Text } from "../look/kit/text.js";
+import { holdInvalidInput } from "../shell/unsaved-ending.js";
+import { focusAppWindow } from "../window-scope.js";
 import { resetSetting, saveSetting } from "./feedback.js";
 import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { recorded } from "./undo.js";
 import { useBad, useSetting } from "./use-setting.js";
-import { inSettings } from "./window-key.js";
+import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
 export interface ControlProps {
   def: AnySettingDef;
@@ -234,7 +237,18 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
     setTried(false);
   }, [value]);
   const error = textError(def, text);
-  const showsError = tried && error !== undefined;
+  const invalid = error !== undefined;
+  const input = useRef<HTMLInputElement>(null);
+  // Quit can arrive before blur. Put the field's accessible description in place before focus.
+  useLayoutEffect(() => {
+    if (!invalid) return;
+    return holdInvalidInput(SETTINGS_WINDOW, () => {
+      flushSync(() => setTried(true));
+      focusAppWindow(SETTINGS_WINDOW);
+      input.current?.focus();
+    });
+  }, [invalid]);
+  const showsError = tried && invalid;
   const told = useRef(onError);
   told.current = onError;
   useEffect(() => told.current?.(showsError), [showsError]);
@@ -256,6 +270,7 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
   };
   return (
     <TextField
+      inputRef={input}
       label={keyText(def.title)}
       labelledBy={labelId}
       describedBy={describedBy}

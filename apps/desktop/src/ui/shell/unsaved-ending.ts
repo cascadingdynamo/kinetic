@@ -67,21 +67,47 @@ const sourceFiles = (): string[] => [...sources].flatMap((src) => [...src.files(
 /** Everything unsaved: the project's changes and each source's files. */
 export const unsavedTotal = (): number => unsavedCount() + sourceFiles().length;
 
+// Invalid text holds a user's exit, but isn't a project edit or a file to discard.
+const invalidInputs = new Map<() => void, string>();
+
+/** Hold until the field is corrected or unmounted. A quit may ask its window to close too. */
+export function holdInvalidInput(key: string, show: () => void): () => void {
+  invalidInputs.set(show, key);
+  sourcesChanged();
+  return () => {
+    invalidInputs.delete(show);
+    sourcesChanged();
+  };
+}
+
+/** The first field to show. A restart confirmation must let go of focus before showing it. */
+export function invalidInput(key?: string): (() => void) | undefined {
+  for (const [show, owner] of invalidInputs) if (key === undefined || key === owner) return show;
+  return undefined;
+}
+
+function showInvalidInput(key?: string): boolean {
+  const show = invalidInput(key);
+  show?.();
+  return show !== undefined;
+}
+
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
-/** What main was last told ("question/count"); undefined: nothing yet. */
+/** What main was last told; undefined: nothing yet. */
 let reported: string | undefined;
 // Subscriber callbacks can send the release first. Reuse their acknowledgement
 // so the retried close never reaches main while the previous hold is still set.
 let acknowledged = Promise.resolve();
 
-/** Tells main whether to hold the window's close (a question open, or changes unsaved) and how
+/** Tells main whether to hold the close (a question, invalid input or changes unsaved) and how
     many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
   const count = unsavedTotal();
-  const on = question || count > 0;
-  if (`${question}/${count}` === reported) return acknowledged;
-  reported = `${question}/${count}`;
+  const on = question || count > 0 || invalidInputs.size > 0;
+  const next = `${on}/${question}/${count}`;
+  if (next === reported) return acknowledged;
+  reported = next;
   acknowledged =
     window.kinetic?.window.setCloseHeld(on, count, question).catch(() => {}) ?? Promise.resolve();
   return acknowledged;
@@ -165,10 +191,12 @@ let quitting = false;
 /** Main held the close of window `key`: an open question comes forward; else, with changes
     unsaved, the main window's close (the quit) asks first and closes the window again once they
     are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
-    the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
+    the one page's hold covers every window. It goes on as its X does (`requestCloseWindow`)
+    unless that window has invalid input too. */
 export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = false): Promise<void> {
   // A question may already have closed by delivery. Never replay its X as a quit.
   if (closeHeld() || forQuestion) return;
+  if (showInvalidInput(key === MAIN_WINDOW ? undefined : key)) return;
   // whatever main held it for (changes unsaved, maybe saved since it was told), it is no quit
   if (key !== MAIN_WINDOW) {
     await requestCloseWindow(key);
@@ -180,10 +208,10 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   let requested = false;
   try {
     for (const src of [...sources]) await src.flush?.();
-    if (closeHeld() || !(await confirmLoseUnsaved("quit"))) return;
+    if (closeHeld() || showInvalidInput() || !(await confirmLoseUnsaved("quit"))) return;
     // main must know before the close comes back: the window's close then quits the app
     await report();
-    if (!question && unsavedTotal() === 0) {
+    if (!question && unsavedTotal() === 0 && !showInvalidInput()) {
       mainWindow().close();
       requested = true;
     }

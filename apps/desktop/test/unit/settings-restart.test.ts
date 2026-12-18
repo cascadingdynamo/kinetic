@@ -276,6 +276,44 @@ describe("restartKinetic", () => {
     expect(said).toEqual(["blur", `set ${RUNS}=30`, "restart"]);
   });
 
+  it("stops a restart at an invalid field and allows it after correction (#286)", async () => {
+    const restart = vi.fn(async () => {});
+    Object.assign(window.kinetic, { app: { restart } });
+    const r = await import("../../src/ui/settings/restart.js");
+    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const focus = vi.fn();
+    const corrected = holdInvalidInput("settings", focus);
+    await expect(r.restartKinetic()).resolves.toBe("cancelled");
+    expect(restart).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledOnce();
+    corrected();
+    await r.restartKinetic();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a strict save if input became invalid while main prepared the restart", async () => {
+    const waiting = Promise.withResolvers<undefined>();
+    Object.assign(window.kinetic, { app: { restart: () => waiting.promise } });
+    const { restartKinetic } = await import("../../src/ui/settings/restart.js");
+    const { saveForEnding } = await import("../../src/ui/shell/app-ending.js");
+    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const started = restartKinetic();
+    const focus = vi.fn();
+    const corrected = holdInvalidInput("settings", focus);
+    expect(await saveForEnding()).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    waiting.reject(new Error("Page did not save"));
+    await expect(started).rejects.toThrow("Page did not save");
+    expect(focus).toHaveBeenCalledOnce();
+    // A forced quit still takes its normal save path.
+    expect(await saveForEnding()).toBe(true);
+    corrected();
+    const retry = vi.fn(async () => {});
+    Object.assign(window.kinetic, { app: { restart: retry } });
+    await restartKinetic();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("a restart whose save fails can be asked again: nothing of the first one is left", async () => {
     const restart = vi
       .fn<() => Promise<void>>()
@@ -337,6 +375,19 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
       "Couldn't finish saving, so Kinetic didn't restart",
       "warn",
     ]);
+  });
+
+  it("an invalid field regains focus only after the confirmation stops blocking it", async () => {
+    await rt.setValue(RUNS, 30);
+    const { holdInvalidInput } = await import("../../src/ui/shell/unsaved-ending.js");
+    const focus = vi.fn();
+    const corrected = holdInvalidInput("settings", focus);
+    const say = await r.restartAfterwards([RUNS])?.run(() => {});
+    expect(appRestart).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    say?.();
+    expect(focus).toHaveBeenCalledOnce();
+    corrected();
   });
 
   it("a restart a launch turned back (#147) closes the question quietly: nothing said, nothing failed", async () => {

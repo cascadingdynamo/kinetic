@@ -446,6 +446,75 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
 const TOAST_EXPORTED =
   "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";
 
+it.each(["close", "restart", "restart with late typing"])(
+  "%s returns to invalid Settings text, then saves the correction (#286)",
+  async (action) => {
+    const profile = newProfileDir();
+    temps.push(profile);
+    app = await launchApp({ size: [900, 650], userDataDir: profile });
+    // The field's input and focus work even in an offscreen document without a click target.
+    await app.ui(`(window.__kineticTest.openSettings({ settingId: "${EDITOR}" }), 0)`);
+    await app.waitFor(SETTINGS_OPEN, { label: "Settings opened" });
+    const s = app.win("settings");
+    const field = `document.querySelector('${EDITOR_FIELD}')`;
+    await s.waitFor(`!!${field}`, { label: "the editor command field" });
+    const type = (text: string) =>
+      s.ui(`(() => {
+        const input = ${field};
+        input.focus();
+        const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        set.call(input, ${JSON.stringify(text)});
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+        return 0;
+      })()`);
+    const restart = "window.__kineticTest.api.runCommand('app.restart').then(() => 0)";
+    if (action === "restart with late typing") {
+      // A restart writes state before hiding the windows. Enter text during that write.
+      await app.holdWrites(true, "state.json");
+      try {
+        await app.ui(`(window.__restart = ${restart}, 0)`);
+        await app.ui("window.kinetic.state.get()");
+        await type("kate");
+      } finally {
+        await app.holdWrites(false);
+      }
+      await app.ui("window.__restart");
+    } else {
+      await type("kate");
+      if (action === "restart") {
+        await s.ui(`(${field}.blur(), 0)`);
+        await app.ui(restart);
+      } else {
+        expect(await app.closeWindow()).toBe(true);
+      }
+    }
+    expect(await app.restarts()).toEqual([]);
+    await s.waitFor(
+      `${field}.getAttribute("aria-invalid") === "true" && document.activeElement === ${field}`,
+      { label: "the error on the focused field" },
+    );
+    expect(await s.ui(`${field}.value`)).toBe("kate");
+    expect(await app.ui(value(EDITOR))).toBe("");
+    expect(
+      await s.ui(
+        `document.getElementById(${field}.getAttribute("aria-describedby").split(" ")[0]).textContent`,
+      ),
+    ).toContain("{file}");
+    await type(TYPED);
+    expect(await s.ui(`${field}.hasAttribute("aria-invalid")`)).toBe(false);
+    if (action !== "close") {
+      await app.ui(restart);
+      expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+    } else {
+      const a = app;
+      app = undefined;
+      await a.closeToQuit();
+    }
+    const machine = JSON.parse(readFileSync(join(profile, "machine.json"), "utf8"));
+    expect(machine.values[EDITOR]).toBe(TYPED);
+  },
+);
+
 describe.skipIf(!realExtraWindows())("Settings' window and the ending (Task 7)", () => {
   /** The ending's warnings in a launch's session logs: a page that didn't save, a write still
       running at the bound or late. None may be logged by a quit that went well. */
