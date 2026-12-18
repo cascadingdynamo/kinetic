@@ -2245,6 +2245,65 @@ describe("applyCalls with a base (#248)", () => {
         },
       );
 
+      it.each([false, true])(
+        "failed recovery keeps the earlier interruption until a new read is recorded (user undo %s, #397)",
+        async (undo) => {
+          await step(textTo("One"), { base: await inspectId() });
+          const one = readFileSync(file());
+          let recovering = false;
+          let attempts = 0;
+          const io = {
+            writeFile: async (path: string, bytes: string | Uint8Array) => {
+              if (recovering && path.startsWith(`${file()}.`)) ++attempts;
+              writeFileSync(path, bytes);
+            },
+            rename: async (a: string, b: string) => {
+              if (b.includes(join(".kinetic", "requests")) && b.endsWith(".json")) {
+                // Two lands without its stamp. The user can undo it while the next step
+                // tries to record that it saw Two. The regular request file still says One.
+                if (recovering && undo) writeFileSync(file(), one);
+                throw Object.assign(new Error("unavailable"), { code: "EIO" });
+              }
+              renameSync(a, b);
+            },
+          };
+          expect(await applyCalls(dir, textTo("Two"), ctx(), io, undefined, as)).toMatchObject({
+            ok: true,
+            written: true,
+          });
+          expect(textOf()).toBe("Two");
+          const blocked = { ok: false, refusal: { code: "conflict.baseUnknown" } };
+          expect(await step(textTo("Three"))).toMatchObject(blocked);
+          const pending = await readRequest(dir, as.agent, as.request);
+          const base = await inspectId();
+          recovering = true;
+          const retry = await applyCalls(dir, textTo("Three"), ctx(), io, undefined, {
+            ...as,
+            base,
+          });
+          // Once the disk recovers, a step without a base must never resume from One.
+          expect(await step(textTo("Four"))).toMatchObject(blocked);
+          expect(textOf()).toBe(undo ? "One" : "Two");
+          expect(retry).toMatchObject({
+            ok: false,
+            refusal: { code: "project.write.ioFailed", errno: "EIO" },
+          });
+          expect(attempts).toBe(0);
+          expect(await readRequest(dir, as.agent, as.request)).toEqual(pending);
+          if (undo) {
+            expect(await step(textTo("Three"), { base })).toMatchObject({
+              ok: false,
+              refusal: { code: "conflict.changedSince" },
+            });
+            expect(textOf()).toBe("One");
+          }
+          expect(
+            await step(textTo("Three"), { base: undo ? await inspectId() : base }),
+          ).toMatchObject({ ok: true, written: true });
+          expect(await step(textTo("Four"))).toMatchObject({ ok: true, written: true });
+        },
+      );
+
       it("a failed rename lets the same step retry with its original read on the first try (#397)", async () => {
         const base = newReadId(await inspect());
         expect(

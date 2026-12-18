@@ -84,6 +84,7 @@ import {
   type ProjectWriteRefusal,
   plannedWrite,
   planWrite,
+  requestWriteFailed,
   type WriteGuard,
   writeDocumentOf,
 } from "./project-write.js";
@@ -489,8 +490,10 @@ export async function applyCalls(
       try {
         const l = await checkedLedger(step, w.bytes);
         if (l !== null) await keepCheck(request, l, w.bytes);
-      } catch {
-        // lost: later steps are checked from the older ledger, and a read again may be refused once
+      } catch (error) {
+        // A fresh read cannot authorize another attempt until it has replaced the old
+        // ledger. Preserve an existing refusal when only recording it failed.
+        if (!step.refusal) c = { refusal: refusalOf(requestWriteFailed(error), calls, dir) };
       }
     }
     seen = { bytes: w.bytes, ...c };

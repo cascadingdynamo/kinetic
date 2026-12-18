@@ -26,6 +26,7 @@ import { parseBase, REVISION } from "./revisions.js";
 export const REQUESTS_DIR = "requests";
 /** Ledgers not written for this long are pruned when another is written. */
 export const REQUEST_KEPT_MS = 7 * 24 * 3600 * 1000;
+const PENDING = ".pending";
 
 export interface RequestLedger {
   /** The revision its last step left. Null while the outcome is unknown, never a base. */
@@ -61,7 +62,7 @@ function placeOf(dir: string, agent: string, id: string) {
   const requests = join(local, REQUESTS_DIR);
   const folder = join(requests, hex(agent));
   const file = join(folder, `${hex(id)}.json`);
-  return { agent, id, local, requests, folder, file, pending: `${file}.pending` };
+  return { agent, id, local, requests, folder, file, pending: file + PENDING };
 }
 
 /** A marker records no proposed revision. Only a read newer than a refusal under the write
@@ -148,6 +149,10 @@ async function save(p: Place, l: RequestLedger, io: FileIo, discard?: () => Prom
   await ensurePlainFolder(io, p.requests);
   await ensurePlainFolder(io, p.folder);
   if (l.last === null) {
+    // Under the write lock only a refusal may date an existing marker. A new attempt
+    // would unlink it on failure and expose the interrupted step's stale ledger.
+    if (l.time === undefined && (await kindOf(io, p.pending)) !== "missing")
+      throw new Error("An earlier request step is still pending. Read the project again.");
     await writeTextAtomic(p.pending, `${l.time ?? null}\n`, io, { follow: false });
     return;
   }
@@ -189,10 +194,14 @@ async function prune(requests: string, io: FileIo): Promise<void> {
     const folder = join(requests, a);
     if ((await kindOf(io, folder)) !== "dir") continue;
     for (const name of await io.readdir(folder)) {
-      if (!name.endsWith(".json") && !name.endsWith(".json.pending")) continue;
-      const s = await io.lstat(join(folder, name)).catch(() => null);
-      if (s && !s.isSymbolicLink() && (s.mtimeMs ?? before) < before)
-        await io.unlink(join(folder, name)).catch(() => {});
+      const marker = name.endsWith(`.json${PENDING}`);
+      if (!name.endsWith(".json") && !marker) continue;
+      const path = join(folder, name);
+      const s = await io.lstat(path).catch(() => null);
+      if (!s || s.isSymbolicLink() || (s.mtimeMs ?? before) >= before) continue;
+      // A failed prune must never uncover the ledger this marker protects.
+      if (marker && (await kindOf(io, path.slice(0, -PENDING.length))) !== "missing") continue;
+      await io.unlink(path).catch(() => {});
     }
   }
 }

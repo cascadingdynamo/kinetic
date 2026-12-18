@@ -233,6 +233,11 @@ function trackNameIn(text: string, id: string): string {
 /** What the rename step's refusal starts with (a busy file on Windows reports EPERM there). */
 const RENAMING = say`Couldn't replace project.json`;
 
+/** A request must keep both its checked read and the start of each attempted write. */
+export function requestWriteFailed(error: unknown): ProjectWriteRefusal {
+  return diskRefusal(error, say`Couldn't save the request history in .kinetic`);
+}
+
 /** The refusal for a failed step of the atomic replace (`replaceIfUnchanged`). */
 function replaceFailed(step: ReplaceStep, e: unknown): ProjectWriteRefusal {
   if (step === "checkFolder") return diskRefusal(e, say`Couldn't write in the project folder`);
@@ -921,7 +926,7 @@ async function applyNow(
         try {
           after = await hooks.trackWrite(next);
         } catch (e) {
-          return diskRefusal(e, say`Couldn't save the request history in .kinetic`);
+          return requestWriteFailed(e);
         }
       }
       await hooks.beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
