@@ -51,7 +51,7 @@ export interface ComponentInfo {
 function plain(v: unknown): unknown {
   try {
     const s = JSON.stringify(v);
-    return s === undefined ? null : JSON.parse(s);
+    return s === undefined ? null : (JSON.parse(s) as unknown);
   } catch {
     return null;
   }

@@ -341,7 +341,7 @@ export async function runTool(
         { ...argumentRefusal(tool, raw, input.error), fix: ARGUMENT_FIX },
         input.error.issues.map((issue) => pathText(issue.path)),
       );
-    const category = categoryOf(tool, input.data as never);
+    const category = categoryOf(tool, input.data as Parameters<typeof categoryOf>[1]);
     let can = {};
     let asks: ToolAnswer["asks"];
     const call = [tool.name, rest.agent, input.data];
@@ -355,7 +355,9 @@ export async function runTool(
     };
     if (category !== null) {
       const { also } = tool;
-      const second = also ? await also.when(input.data as never, rest) : false;
+      const second = also
+        ? await also.when(input.data as Parameters<typeof also.when>[0], rest)
+        : false;
       // a guess could leave out what the user must allow
       if (typeof second !== "boolean") throw new Error(`${tool.name}: also.when gave no yes or no`);
       const categories = also && second ? [category, also.category] : [category];
@@ -416,7 +418,7 @@ export async function runTool(
     signal.throwIfAborted();
     started = true;
     const pictures: ToolAnswer["content"] = [];
-    const result = await tool.run(input.data as never, {
+    const result = await tool.run(input.data as Parameters<typeof tool.run>[0], {
       ...rest,
       signal,
       can: Object.freeze(can),

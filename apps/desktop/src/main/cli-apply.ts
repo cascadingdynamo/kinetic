@@ -227,7 +227,7 @@ export function readBatch(
 ): { calls: OperationCall[]; label?: string } | { refusal: ApplyRefusal; total: number } {
   let data: unknown;
   try {
-    data = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
+    data = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text) as unknown;
   } catch (e) {
     return whole(
       "batch.notJson",

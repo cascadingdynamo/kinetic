@@ -119,7 +119,7 @@ export function checkedCalls(calls: unknown): OperationCall[] {
       });
     let copy: unknown;
     try {
-      copy = JSON.parse(JSON.stringify(payload));
+      copy = JSON.parse(JSON.stringify(payload)) as unknown;
     } catch {
       throw refusalError({
         code: "batch.notJson",

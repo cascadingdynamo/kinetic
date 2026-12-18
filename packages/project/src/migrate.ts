@@ -376,7 +376,7 @@ function stepText(text: string, from: 1 | 2, newId: () => string): string {
   /** The value of `o`'s `key` as JSON.parse reads it (the last copy), or undefined. */
   const memberValue = (o: ObjectSpan, key: string): unknown => {
     const m = parsedMembers(o).find(([k]) => k === key)?.[1];
-    return m ? JSON.parse(text.slice(m.valueStart, m.valueEnd)) : undefined;
+    return m ? (JSON.parse(text.slice(m.valueStart, m.valueEnd)) as unknown) : undefined;
   };
   const track = (t: ObjectSpan): void =>
     level(t, colliding.track, (k, m) => {

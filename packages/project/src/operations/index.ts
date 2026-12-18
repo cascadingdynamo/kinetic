@@ -447,7 +447,7 @@ export function applyOperationToText(
   const src = text.startsWith("﻿") ? text.slice(1) : text;
   let doc: unknown;
   try {
-    doc = JSON.parse(src);
+    doc = JSON.parse(src) as unknown;
   } catch {
     return textProblem("project.notJson", say`project.json is not valid JSON`);
   }
@@ -487,7 +487,7 @@ export function applyBatchToText(
   const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
   let doc: unknown;
   try {
-    doc = JSON.parse(src);
+    doc = JSON.parse(src) as unknown;
   } catch {
     return textProblem("project.notJson", say`project.json is not valid JSON`);
   }

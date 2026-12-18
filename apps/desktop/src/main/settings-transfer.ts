@@ -166,7 +166,7 @@ function verdict(
 function valuesOf(text: string): Record<string, unknown> | undefined {
   let json: unknown;
   try {
-    json = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    json = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as unknown;
   } catch {
     return undefined;
   }

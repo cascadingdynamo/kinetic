@@ -24,7 +24,7 @@ export type SettingsOutput = { text: string } & (
 export function valueFromText(def: AnySettingDef | undefined, text: string): unknown {
   if (def?.kind.type === "string" || def?.kind.type === "enum") return text;
   try {
-    return JSON.parse(text);
+    return JSON.parse(text) as unknown;
   } catch {
     return text;
   }

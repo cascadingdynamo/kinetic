@@ -598,7 +598,7 @@ function validateOnce(
 
   /** The keyframe rule the value schema can't see: frames strictly increase. */
   function checkKeyframes(value: unknown, path: Path, clipId: string): void {
-    if (!isKeyframed(value as never)) return;
+    if (!isKeyframed(value)) return;
     const kfs = (value as { keyframes: unknown[] }).keyframes;
     let prev = Number.NEGATIVE_INFINITY;
     kfs.forEach((kf, i) => {
@@ -666,7 +666,7 @@ function validateOnce(
         continue;
       }
       const r = numberAnimatable.safeParse(value);
-      if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value as never));
+      if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value));
       checkKeyframes(value, path, clipId);
     }
   }
@@ -726,7 +726,7 @@ function validateOnce(
     for (const [key, pd] of Object.entries(def.props)) {
       if (pd.kind !== "asset") continue;
       const value = Object.hasOwn(c.props, key) ? c.props[key] : pd.default;
-      const held = isKeyframed(value as never)
+      const held = isKeyframed(value)
         ? (value as { keyframes: ({ value?: unknown } | null)[] }).keyframes.map((k) => k?.value)
         : [value];
       // a warning: such a clip could always be added, and an edit may not add an error
@@ -764,7 +764,7 @@ function validateOnce(
       }
       const r = propValueSchema(pd).safeParse(value);
       if (!r.success) {
-        reportZod(r.error, path, clipId, isKeyframed(value as never));
+        reportZod(r.error, path, clipId, isKeyframed(value));
         continue;
       }
       for (const use of assetUses(pd, value, path)) {

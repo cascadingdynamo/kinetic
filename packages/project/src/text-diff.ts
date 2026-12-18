@@ -402,7 +402,7 @@ export function writeDocumentChange(
 export function selfCheck(text: string, doc: Obj): { text: string } | { problem: Sentence } {
   let written: unknown;
   try {
-    written = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    written = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as unknown;
   } catch {
     return { problem: say`The edit didn't give valid JSON; nothing was written` };
   }

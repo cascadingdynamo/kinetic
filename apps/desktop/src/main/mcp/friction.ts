@@ -312,7 +312,7 @@ export async function frictionReport(dir: string): Promise<FrictionReport[]> {
 
 function parsed(row: string): unknown {
   try {
-    return JSON.parse(row);
+    return JSON.parse(row) as unknown;
   } catch {
     return undefined;
   }

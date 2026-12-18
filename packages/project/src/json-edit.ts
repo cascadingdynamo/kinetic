@@ -839,7 +839,7 @@ function applyAll(
   if (!checked) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text.slice(start));
+      parsed = JSON.parse(text.slice(start)) as unknown;
     } catch {
       return { problem: say`The file is not valid JSON` };
     }

@@ -508,44 +508,4 @@ it("no sentence for agents puts a value between plain quotes or joins keys bare"
   );
 });
 
-/** The one cast to `Sentence` outside quote.ts: a strings-table text whose values are sentences. */
-const OWN_CAST =
-  "apps/desktop/src/shared/strings/index.ts: ): Sentence => t(key, values) as string as Sentence;";
-
-/** Each line of `text` (the file `name`) that makes a `Sentence` or `Quoted` by a cast: only quote.ts may. */
-function castFaults(name: string, text: string): string[] {
-  const file = name.replaceAll("\\", "/");
-  if (/(^|\/)quote\.ts$/.test(file) && file.includes("packages/engine/")) return [];
-  return text
-    .split(/\r?\n/)
-    .flatMap((line, i) =>
-      /\bas\s+(Sentence|Quoted)\b|<(Sentence|Quoted)>\s*[\w("`]/.test(line)
-        ? [`${file}: ${line.trim()}`]
-            .filter((at) => at !== OWN_CAST)
-            .map((at) => at.replace(": ", `:${i + 1}: `))
-        : [],
-    );
-}
-
-it("finds a cast to Sentence or Quoted, CRLF or not", () => {
-  const text = "a\r\nconst m = x as Sentence;\r\nconst q = <Quoted>y;\r\nconst ok = say`x`;\r\n";
-  expect(castFaults("apps\\desktop\\src\\x.ts", text)).toEqual([
-    "apps/desktop/src/x.ts:2: const m = x as Sentence;",
-    "apps/desktop/src/x.ts:3: const q = <Quoted>y;",
-  ]);
-  expect(castFaults("packages/engine/src/quote.ts", text)).toEqual([]);
-});
-
-it("no source file but quote.ts makes a Sentence or a Quoted by a cast", () => {
-  const root = join(__dirname, "../../../..");
-  const dirs = ["packages/engine/src", "packages/project/src", "apps/desktop/src"];
-  const found = dirs.flatMap((d) =>
-    readdirSync(join(root, d), { recursive: true, encoding: "utf8" })
-      .filter((f) => /\.tsx?$/.test(f))
-      .flatMap((f) => castFaults(`${d}/${f}`, readFileSync(join(root, d, f), "utf8"))),
-  );
-  expect(
-    found,
-    "say, quoted, named or joined from @kinetic/engine; a cast lets project text in",
-  ).toEqual([]);
-});
+// casts to Sentence and Quoted: sentence-casts.test.ts

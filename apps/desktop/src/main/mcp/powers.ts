@@ -344,7 +344,7 @@ export function powersOf(
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
         return {
           seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as never),
+          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
           ...r,
         };
       } catch (error) {
