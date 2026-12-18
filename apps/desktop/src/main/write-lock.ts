@@ -62,6 +62,7 @@ import { uptime as osUptime } from "node:os";
 import { join, resolve } from "node:path";
 import { type Sentence, say } from "@kinetic/engine";
 import { type FileIo, ioOf, readStoreFile, unlinkWithRetry } from "./atomic-file.js";
+import { FileSizeChanged } from "./bounded-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 
@@ -431,7 +432,14 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     try {
       lease = await claim();
       if (lease) break;
-      if (await reap()) {
+      const removed = await reap().catch((e) => {
+        if (!(e instanceof FileSizeChanged)) throw e;
+        // A writer may still be filling the token. Start any stale check over.
+        seen = undefined;
+        holder = null;
+        return false;
+      });
+      if (removed) {
         // Give even a zero-wait caller one immediate try after freeing a stale lock.
         if (reclaimed && monotonic() >= deadline) throw new WriteLocked(holder);
         reclaimed = true;
