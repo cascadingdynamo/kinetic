@@ -68,7 +68,12 @@ import {
 } from "@kinetic/project";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { refusesChange } from "../shared/project-write.js";
-import { type RequestLedger, readRequest, recordRequest } from "./agent-requests.js";
+import {
+  type RequestLedger,
+  readRequest,
+  recordRequest,
+  stageRequestStep,
+} from "./agent-requests.js";
 import { dropAgentNotes, MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
@@ -79,6 +84,7 @@ import {
   type ProjectWriteRefusal,
   plannedWrite,
   planWrite,
+  requestWriteFailed,
   type WriteGuard,
   writeDocumentOf,
 } from "./project-write.js";
@@ -392,9 +398,9 @@ export async function applyCalls(
   const by = agentBy(agent) ?? `agent:${DEFAULT_AGENT}`;
   // what the guard saw on the bytes the write read: the calls run (a followed move) and why
   let seen: Seen | undefined;
-  // the request's ledger as this run found it, what each try starts from: once a try has written
-  // the ledger (`kept`), the file may name a write whose rename failed. `at`: the ledger a step
-  // goes on from, started over when its `--base` is a new read
+  // the request's ledger as this run found it, what each try starts from even after a check
+  // has updated it (`kept`). `at`: the ledger a step goes on from, started over when its
+  // `--base` is a new read
   let from: RequestLedger | null = null;
   let at: RequestLedger | null = null;
   let kept = false;
@@ -412,37 +418,42 @@ export async function applyCalls(
       ...(at?.time === undefined ? {} : { time: at.time }),
     };
   };
-  /** Writes the ledger. `was`, for a run that doesn't hold the write lock: it takes it for this,
-      and leaves a ledger another step wrote since `was`. So does a dry run when project.json is no
-      longer `checked` (#398). */
-  const keepLedger = async (
+  /** The writer's unlocked preflight cannot keep a check or its revisions. An explicit
+      dry run takes the lock to save its check only if nothing changed meanwhile (#398). */
+  const keepCheck = async (
     id: string,
-    l: RequestLedger,
-    checked?: Buffer,
-    was = o.dryRun ? from : undefined,
+    step: Checked,
+    bytes: Buffer,
+    phase: "locked" | "dryRun",
   ) => {
+    const l = await checkedLedger(step, bytes);
+    if (l === null) return;
     kept = true;
-    if (was === undefined) return recordRequest(dir, agent, id, l, io);
-    const write = async () => {
-      const now = await readRequest(dir, agent, id, io);
-      if (JSON.stringify(now) !== JSON.stringify(was)) return;
-      if (checked && !(await ioOf(io).readFile(join(dir, "project.json"))).equals(checked)) return;
-      await recordRequest(dir, agent, id, l, io);
+    const write = () => {
+      // A refusal repairs a missing or future time (clock reset or interrupted write). Only
+      // date it under the lock, after any project write the dry run waited for (#427).
+      const time = Date.now();
+      const reset = l.refusedAt !== undefined && (l.time ?? Number.POSITIVE_INFINITY) > time;
+      return recordRequest(dir, agent, id, reset ? { ...l, time } : l, io);
     };
-    await withWriteLock(dir, write, { io, ...(signal ? { signal } : {}) });
+    if (phase === "locked") return write();
+    const save = async () => {
+      const now = await readRequest(dir, agent, id, io);
+      if (JSON.stringify(now) !== JSON.stringify(from)) return;
+      if (!(await ioOf(io).readFile(join(dir, "project.json"))).equals(bytes)) return;
+      await write();
+    };
+    await withWriteLock(dir, save, { io, ...(signal ? { signal } : {}) });
   };
   /** The ledger after a step's check, before any write: what it was refused at, the new read it
       starts over from, or others' changes it has seen. Null: none to keep (no ledger yet: only
       a write makes one), or as it was. */
   const checkedLedger = async (c: Checked, bytes: Buffer): Promise<RequestLedger | null> => {
-    const found = from ?? (kept && request ? await readRequest(dir, agent, request, io) : null);
-    if (found === null) return null;
+    if (from === null) return null;
     // a new read id is a new read, though its step is refused (#402); a bare revision only may be
     if (c.refusal) {
       const isRead = o.base !== undefined && parseBase(o.base)?.read !== undefined;
-      const l = { ...(isRead && at ? at : found), refusedAt: revisionOf(bytes) };
-      // no time, or a later one (the clock was set back): from now on, so the next read is new
-      return (l.time ?? Number.POSITIVE_INFINITY) > Date.now() ? { ...l, time: Date.now() } : l;
+      return { ...(isRead && at ? at : from), refusedAt: revisionOf(bytes) };
     }
     // a step with nothing to write, or whose read is in doubt, has seen them all the same
     if (c.changed.length > 0 && (c.nothing || c.unsure)) return leaving(bytes, c.changed);
@@ -451,7 +462,7 @@ export async function applyCalls(
       const id = readIdOf(revisionOf(bytes), at.known, began);
       if (!at.known.includes(id)) at = { ...at, known: [...at.known, id] };
     }
-    // (a try whose rename failed is put right)
+    // A retry may need to put an earlier check right.
     if (at === null || at === from) return kept ? from : null;
     if (at.last === revisionOf(bytes)) await keepRevision(dir, bytes, io);
     return at;
@@ -484,28 +495,23 @@ export async function applyCalls(
         : await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
       c = step;
       try {
-        const l = await checkedLedger(step, w.bytes);
-        if (l !== null) await keepLedger(request, l, w.bytes);
-      } catch {
-        // lost: later steps are checked from the older ledger, and a read again may be refused once
+        if (w.phase !== "preflight") await keepCheck(request, step, w.bytes, w.phase);
+      } catch (error) {
+        // A fresh read cannot authorize another attempt until it has replaced the old
+        // ledger. Preserve an existing refusal when only recording it failed.
+        if (!step.refusal) c = { refusal: refusalOf(requestWriteFailed(error), calls, dir) };
       }
     }
     seen = { bytes: w.bytes, ...c };
     if (c.refusal) return { refusal: c.refusal };
     return c.calls ? { calls: c.calls, warnings: c.warnings ?? [] } : null;
   };
-  // after a write's checks, before its rename: the request's ledger now. A rename that then fails
-  // leaves a ledger naming a write that never landed: its values count as changed since, so later
-  // steps are only refused more (the safe direction)
-  let left: RequestLedger | undefined;
-  const recordStep = async (next: Buffer) => {
-    left = wrote = undefined; // a retry that fails to record has recorded nothing
-    if (request === undefined || seen?.changed === undefined) return;
-    // later than any read until the file is in place, so a lost second stamp only refuses one read
-    const l = { ...(await leaving(next, seen.changed)), time: Number.MAX_SAFE_INTEGER };
-    await keepLedger(request, l);
-    left = l;
+  const recordStep = async (id: string, next: Buffer) => {
+    if (seen?.changed === undefined) throw new Error("The request check is missing.");
+    const l = await leaving(next, seen.changed);
+    const finish = await stageRequestStep(dir, agent, id, l, io);
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
+    return finish;
   };
   const given = () => at?.known ?? (o.base === undefined ? [] : [o.base]);
   if (o.dryRun) return dryRun(dir, calls, ctx, io, guard, () => seen, given, began, o.planned);
@@ -525,12 +531,13 @@ export async function applyCalls(
   const noted: string[] = []; // a note for each try
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
     guard,
+    ...(request === undefined ? {} : { trackWrite: (bytes) => recordStep(request, bytes) }),
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
       next = w.next;
       o.seen?.writing(w);
-      // the note first: it must be there before the rename, and a failure only loses the name
+      // The note must be there before the rename. A failure only loses the name.
       await noteAgentWrite(
         dir,
         { before: w.bytes, next: w.next },
@@ -541,17 +548,11 @@ export async function applyCalls(
         (id) => noted.push(id),
         () => {},
       );
-      // a ledger that can't be kept only loses the request: its next step without --base is refused
-      await recordStep(w.next).catch(() => {});
-      if (snapped !== undefined && w.bytes.equals(snapped)) return;
-      taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
+      if (snapped === undefined || !w.bytes.equals(snapped))
+        taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },
     ...(signal ? { lock: { signal } } : {}),
   });
-  // the real time, now the file is in place (or the write failed): a read begun before may not have
-  // seen this step
-  if (request !== undefined && left)
-    await keepLedger(request, { ...left, time: Date.now() }, undefined, left).catch(() => {});
   const landed = !("problem" in r) && r.exact !== undefined;
   const lost = landed ? noted.slice(0, -1) : noted;
   if (lost.length > 0)
@@ -644,6 +645,8 @@ function isOlderRead(ledger: RequestLedger | null, base: string | undefined): bo
 function startedOver(ledger: RequestLedger | null, base: string | undefined): RequestLedger | null {
   if (base === undefined) return ledger;
   const { revision, read } = baseOf(base);
+  // A bare revision proves nothing about when an interrupted step was read.
+  if (ledger?.last === null && read === undefined) return ledger;
   const goesOn =
     read !== undefined
       ? ledger?.known.includes(base)
@@ -676,7 +679,8 @@ async function checkStep(
   now: { bytes: Buffer; doc: ProjectDoc },
   io: Partial<FileIo>,
 ): Promise<Checked> {
-  if (ledger === null) return { changed: [], refusal: baseUnknownRefusal("", id) };
+  if (ledger === null || ledger.last === null)
+    return { changed: [], refusal: baseUnknownRefusal("", id) };
   // a base given again may come after a newer read the request wasn't given, so a move is refused,
   // not followed. shortcut: a bare revision of a state the request knew, read again, looks like a
   // repeat too. What others changed since the last step still counts, but not a value they put back,
@@ -906,7 +910,7 @@ async function dryRun(
   }
   // the write's own check, on the bytes read
   const doc = writeDocumentOf(bytes);
-  if (doc !== null) await guard({ bytes, doc });
+  if (doc !== null) await guard({ bytes, doc, phase: "dryRun" });
   const g = seen();
   if (g?.refusal) return { ok: false, refusal: { index: null, type: null, at: "", ...g.refusal } };
   const run = g?.calls ?? calls;
