@@ -134,6 +134,43 @@ it("draws the whole range in one worker, and tells each frame's errors", () => {
   expect(worker().terminate).toHaveBeenCalledOnce();
 });
 
+const drawing = (clipId: string) => ({ clipId, component: "C", frame: 1 });
+const notices = () => replies.filter((r) => r.type === "slow-draw");
+
+it("only reports a draw still running at 250 ms, clearing it at the next clip or end of drawing", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(249);
+  expect(notices()).toEqual([]);
+  vi.advanceTimersByTime(1000);
+  expect(notices()).toEqual([{ type: "slow-draw", jobId: 7, draw: drawing("a") }]);
+  worker().say({ type: "drawing", ...drawing("b") });
+  expect(notices().at(-1)).toEqual({ type: "slow-draw", jobId: 7, draw: null });
+  vi.advanceTimersByTime(250);
+  expect(notices().at(-1)?.draw).toEqual(drawing("b"));
+  worker().say({ type: "drew", frame: 1 });
+  expect(notices().at(-1)?.draw).toBeNull();
+});
+
+it("keeps normal draws silent, including cancellation just before the notice", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(249);
+  worker().say({ type: "drawing", ...drawing("b") });
+  vi.advanceTimersByTime(249);
+  give({ type: "cancel", jobId: 7 });
+  vi.advanceTimersByTime(1000);
+  expect(notices()).toEqual([]);
+});
+
+it("withdraws a draw notice on cancellation", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(250);
+  give({ type: "cancel", jobId: 7 });
+  expect(notices().map((r) => r.draw)).toEqual([drawing("a"), null]);
+});
+
 it("goes on at the frame that froze, not from the start, with that clip left out", () => {
   start({ first: 0, last: 3 });
   worker().checked(0, [error("b", 0)]);
@@ -141,6 +178,7 @@ it("goes on at the frame that froze, not from the start, with that clip left out
   vi.advanceTimersByTime(3000);
   expect(worker().terminate).toHaveBeenCalledOnce();
   expect(replies).toContainEqual({ type: "skipped", jobId: 7, clipId: "a" });
+  expect(notices().map((r) => r.draw)).toEqual([drawing("a"), null]);
   expect(worker(1).got[1]).toMatchObject({ type: "check", first: 1, last: 3, skip: ["a"] });
 
   // the frame that froze says so once; each later one says that the clip stays disabled
