@@ -442,7 +442,7 @@ function cutsAround(c: Cuts, r: ZoneRect): Cuts[] {
 }
 
 /**
- * The clear area left after the given regions and `cropX` video px off each side, padded by `pad`
+ * The clear area left after the given regions and the crop on each axis, padded by `pad`
  * (16 px by default, the prototype's margin):
  * a rectangle with up to four corner notches.
  *
@@ -462,12 +462,13 @@ export function clearShape(
   cropX: number,
   video: VideoSize,
   pad: number = PAD,
+  cropY = 0,
 ): ClearShape {
   checkVideo(video);
   const INF = Number.POSITIVE_INFINITY;
   let c: Cuts = {
-    y0: 0,
-    y1: video.h,
+    y0: cropY,
+    y1: video.h - cropY,
     xl: cropX,
     xr: video.w - cropX,
     brX: INF,
@@ -553,13 +554,15 @@ export function clearShape(
 }
 
 export interface Tier extends ClearShape {
+  /** Video pixels removed from each side, and from each end vertically. */
   crop: number;
+  cropY: number;
   rects: ZoneRect[];
 }
 export interface Tiers {
-  /** Clear of what always shows, at this view's side crop (crop marks on) or none. */
+  /** Clear of what always shows, at this view's crop (crop marks on) or none. */
   safe: Tier;
-  /** Also clear of the optional regions and of the widest crop of any of the set's phones. */
+  /** Also clear of optional regions and the largest crop on each axis across the set's screens. */
   safest: Tier;
   /** Whether some phone crops more than this view does (by more than half a pixel). */
   widest: boolean;
@@ -573,7 +576,7 @@ export function tiers(
   set: Pick<Mappable, "fit" | "videoArea"> & {
     regions: readonly Pick<Region, "id" | "h" | "v" | "sometimes">[];
   },
-  view: { crop: { x: number }; rects: readonly ZoneRect[] },
+  view: { crop: { x: number; y?: number }; rects: readonly ZoneRect[] },
   screens: readonly Screen[],
   video: VideoSize,
   crop: boolean,
@@ -581,23 +584,25 @@ export function tiers(
 ): Tiers {
   const rectFor = (id: string) => view.rects.find((r) => r.id === id);
   const always = set.regions.filter((g) => !g.sometimes);
-  const widest = Math.max(view.crop.x, worstCase(set, screens, video).crop.x);
-  const safeCrop = crop ? view.crop.x : 0;
-  const safestCrop = crop ? widest : 0;
+  const { x, y = 0 } = view.crop;
+  const worst = worstCase(set, screens, video).crop;
+  const shape = (regs: typeof set.regions, cx: number, cy: number) => {
+    const cropX = crop ? cx : 0;
+    const cropY = crop ? cy : 0;
+    return { ...clearShape(regs, rectFor, cropX, video, pad, cropY), crop: cropX, cropY };
+  };
   const rectsOf = (regs: readonly { id: string }[]) =>
     regs.map((g) => rectFor(g.id)).filter((r): r is ZoneRect => r !== undefined);
   return {
     safe: {
-      ...clearShape(always, rectFor, safeCrop, video, pad),
-      crop: safeCrop,
+      ...shape(always, x, y),
       rects: rectsOf(always),
     },
     safest: {
-      ...clearShape(set.regions, rectFor, safestCrop, video, pad),
-      crop: safestCrop,
+      ...shape(set.regions, Math.max(x, worst.x), Math.max(y, worst.y)),
       rects: rectsOf(set.regions.filter((g) => g.sometimes)),
     },
-    widest: widest > view.crop.x + 0.5,
+    widest: worst.x > x + 0.5 || worst.y > y + 0.5,
   };
 }
 

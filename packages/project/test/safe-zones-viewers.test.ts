@@ -45,6 +45,24 @@ function userSet(id: string, name: string, w: number, h: number, extra: Partial<
 }
 
 describe("worstOverViewers (core)", () => {
+  it("keeps both crops when different viewers cut different edges", () => {
+    const video = { w: 1440, h: 1080 };
+    const set = { fit: "cover" as const, regions: [] };
+    const view = worstOverViewers(
+      [
+        { set, screens: [{ w: 1200, h: 1080 }] },
+        { set, screens: [{ w: 1440, h: 810 }] },
+      ],
+      video,
+    );
+    expect(view.crop).toEqual({ x: 120, y: 135 });
+    const on = viewersTiers(view, video, true, 0);
+    expect(on.safe.box).toMatchObject({ xl: 120, xr: 1320, y0: 135, y1: 945 });
+    expect(on.safe.area).toBe(1200 * 810);
+    expect(on.safest).toEqual(on.safe);
+    expect(viewersTiers(view, video, false, 0).safe.area).toBe(1440 * 1080);
+  });
+
   it("with one viewer is exactly worstCase over its phones, and its tiers are the same", () => {
     for (const s of BUILTIN_SETS)
       for (const opt of [true, false])
