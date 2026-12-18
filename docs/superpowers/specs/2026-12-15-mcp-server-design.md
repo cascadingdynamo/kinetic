@@ -33,7 +33,7 @@ Every recommendation here and every item in the list below it is accepted.
 | D5 | What if an agent sends two edits at once (#398)? | Kinetic runs them one after the other, and History keeps the agent's name on both. Changes how the app records outside edits, so it needs careful review | Only tell agents not to: nothing to build, but History can still lose the name |
 | D6 | How are you asked? | Your AI app shows a question that covers one action. Some apps wait only 60 to 90 seconds. If yours can't ask, the action is refused | Wait for cards inside Kinetic (#23): until then Ask First would always refuse |
 | D7 | Which folders can it reach? | Only project folders named in the setup text you paste into your AI app. You add a line for each new project | Any folder: no setup per project, but any project on your computer is in reach |
-| D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique, laid out the way Claude's "skills" are. This can change after we test whether it helps, so early folders may need rework. The first release reads folders you add; none come with it yet | Decide nothing until the test: no rework, but agents can't use techniques in the first release |
+| D8 | How are creative techniques shared (#350)? | As folders with a text file that explains the technique. The format remains provisional after T3, so early folders may need rework. Kinetic reads folders you add and includes none of its own | Waiting for the trial would have avoided rework but left techniques out of the first release |
 | D9 | Should Kinetic record where agents struggle (#74)? | Only in a mode for developers, off by default, kept on your computer. You learn nothing from ordinary use | Always on with an off switch: more to learn from, but it records everyone |
 | D10 | When do we run tests that cost money? | By hand, and one round before a release that changes the tools agents use, for at most $2 (owner, 2026-12-17): [the rule](../../guide/ax.md#measured) | Before every release: catches more, costs more |
 | D11 | Which AI apps can connect? | Current ones, and the older ones the official MCP package itself supports. Nothing extra is built for others | Current ones only: less testing, but apps that haven't updated can't connect |
@@ -79,7 +79,7 @@ Every recommendation here and every item in the list below it is accepted.
    doesn't control what an external agent does with files, and it can't promise that a person answered
    a question an AI app showed. Code, docs and every text a user reads keep to that (section 4).
 4. **Uncertain things are tested, not designed around:** the Windows spike, pictures, approval forms and
-   the evals. Technique folders stay provisional until T3 shows they help. What paid runs cost is
+   the evals. Technique folders remain provisional after T3 (§7). What paid runs cost is
    measured before a recurring budget or a threshold is set.
 
 ## Goals
@@ -619,15 +619,15 @@ built-in zones. Your own sets need a confined reader of your user folder: **open
 - **Where v1 looks:** `techniques/` in the project, for folders you add. **None come with the first
   release.** Nothing is downloaded.
 - **What it reads:** a folder with a `SKILL.md` file, laid out as
-  [Agent Skills](https://agentskills.io/specification) are. **This is provisional and can change after
-  T3**, and the guide says so. If T3 doesn't show that a folder helps, it goes no further.
+  [Agent Skills](https://agentskills.io/specification) are. The format remains provisional.
+  The decision after T3 (#415) was to keep the existing listing without expanding it.
 - **What it does:** `learn` lists name and summary, then gives one file at a time as text.
 - **Reading never grants running.** Scripts are text. A folder's example changes nothing until the agent
   makes an ordinary `edit`. Its component code runs only once it is in the project, in the same sandbox
   as any component.
 - **What a folder may hold:** a preview, the editable project, notes on timing and controls, a revision
   exercise, frame lists and crops for `look`, review questions, examples of failure.
-- **Creators must be able to revise the result** (#351): T3 scores how well the next human edit survives.
+- **Creators must be able to revise the result** (#351). T3 did not settle that question.
   **Reusable motion** (#352) is saved from a project, not taught. It gets its own design.
 
 ## 8. Friction (#74), in the release after
@@ -685,7 +685,7 @@ questions asked. A fifth is held out and never used for tuning.
 |---|---|---|
 | T1 | `learn` plus refusals, or every schema in `edit`? Frames only, or seconds too? **[Not run](#t1-and-t5-not-run-no-need-shown)** | `edit`'s input |
 | T2 | Which picture size and layout can a model read? Is a picture kept beside structured data? | `look`'s output |
-| T3 | Does a technique folder help, and in which format? | #350's format |
+| T3 | Does a technique folder help, and in which format? | The [completed trial](../../research/2026-12-17-technique-guidance.md) (#415) found no clear gain in how many known faults agents corrected. It did not compare folder formats. The listing in `learn` stays as it is |
 | T4 | Does packaged Windows get its input from a client? Do the AppImage and `.deb` speak cleanly? **Done:** Windows through a go-between, Linux directly | D1 on Windows |
 | T5 | Structured data or Markdown; the budgets. **[Not run](#t1-and-t5-not-run-no-need-shown)** | Result format |
 
@@ -748,8 +748,8 @@ From the owner's comment on #210. The first six run in `npm run check:fast`.
 
 **Windows input** (T4) at once; after #103 and #104, **safer writes** that help without MCP; **a reading server**
 with its registry and guards; **writing**, with the rule, `edit`, approval and settings; **seeing and
-exporting**; **measuring and shipping**. The release after brings what D12 names and T3. `edit` never
-ships without the rule and the gate.
+exporting**; **measuring and shipping**. The plan put D12's follow-ups and T3 after the first release.
+`edit` never ships without the rule and the gate.
 
 ## Coverage
 
@@ -805,8 +805,8 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Compare preview with export | **Open**, #418. `look` and export share the renderer, but no tool compares a frame with the finished video |
 | Discover summaries, fetch on demand; works across clients and from the CLI | §7 |
 | Existing operations and permissions; reading never authorizes | §7, §4 |
-| Personal direction kept apart from techniques | `learn` writes nothing. **Open**, #419: where personal direction lives |
-| Compatible version, capabilities and licence in the index | **Open**, part of T3 (#415) |
+| Personal direction kept apart from techniques | [The user decides what the AI app may remember](../../guide/ax.md#personal-direction) (#419). `learn` writes nothing |
+| Compatible version, capabilities and licence in the index | No additions after T3 (#415) |
 | First evaluation, with and without the folder | T3 |
 | Motion strip; frame lists, crops and review prompts | `look`; §7, as text |
 | Isolation | Next release |
