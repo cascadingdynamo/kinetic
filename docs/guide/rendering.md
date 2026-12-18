@@ -13,7 +13,7 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignored `dist` folder in `apps/desktop`).
 
 ## What a render returns
-For a project from a newer version of Kinetic, the folder reader keeps the original bytes and passes on only the schema version. It skips component builds and asset loading. The editor shows the [read-only notice](project-format.md#old-and-newer-files) without drawing a frame. Validation reports `newer-version`.
+For a project from a newer version of Kinetic, the folder reader keeps the original bytes and passes on only the schema version. It skips component builds and asset loading. The editor shows the [read-only notice](project-format.md#old-and-newer-files) without drawing a frame. Validation and MP4 export report `newer-version`. Export stops before checking the timeline length or touching the output path.
 
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
