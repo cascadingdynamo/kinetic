@@ -17,6 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +40,11 @@ import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 import { OTHER_PID } from "./helpers/other-pid.js";
 
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, open: vi.fn(real.open) };
+});
+
 let dir: string;
 const lock = () => join(dir, ".kinetic", "write.lock");
 const owner = () =>
@@ -51,6 +57,16 @@ const putLock = (body: unknown) => {
     typeof body === "string" ? body : JSON.stringify(body),
   );
 };
+
+/** The bounded reader gets the size from before the other process changed the file. */
+async function earlierSize(path: string, size: number) {
+  const h = await open(path, "r");
+  const st = await h.stat();
+  st.size = size;
+  vi.spyOn(h, "stat").mockResolvedValueOnce(st);
+  vi.mocked(open).mockResolvedValueOnce(h);
+}
+
 /**
  * Real wall-clock time (as file times are) plus `offset`, and a fake monotonic clock: each poll
  * moves it on, and `onPoll` runs (another holder's heartbeat, a clock jump).
@@ -157,6 +173,61 @@ describe("withWriteLock", () => {
       },
     });
     expect([ran, polls]).toEqual(["ran", 3]);
+  });
+
+  it("waits when a writer finishes its token between the size check and the read", async () => {
+    putLock(OTHER);
+    const file = owner();
+    const c = lease(() => {
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
+      rmSync(lock(), { recursive: true });
+    });
+    const result = await withWriteLock(dir, async () => "ran", {
+      ...c,
+      io: {
+        readFile: async (path, max) => {
+          if (path === file) await earlierSize(path, 0);
+          return REAL_IO.readFile(path, max);
+        },
+      },
+    });
+    expect([result, c.monotonic()]).toEqual(["ran", c.pollMs]);
+  });
+
+  it("restarts stale confirmation after a short read on the final check", async () => {
+    putLock(OTHER);
+    touchLock(Date.now() - 60_000);
+    const file = owner();
+    const c = lease();
+    let checks = 0;
+    const write = withWriteLock(dir, async () => "ran", {
+      ...c,
+      alive: () => true,
+      pollMs: CONFIRM_MS,
+      waitMs: 2 * CONFIRM_MS,
+      io: {
+        readFile: async (path, max) => {
+          if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2)
+            await earlierSize(path, statSync(path).size + 1);
+          return REAL_IO.readFile(path, max);
+        },
+      },
+    });
+    await expect(write).rejects.toBeInstanceOf(WriteLocked);
+    expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
+  });
+
+  it("reports a token read failure without entering or removing the lock", async () => {
+    putLock(OTHER);
+    const error = Object.assign(new Error("disk error"), { code: "EIO" });
+    const write = withWriteLock(dir, async () => "ran", {
+      ...lease(),
+      io: { readFile: () => Promise.reject(error) },
+    });
+    await expect(write).rejects.toBeInstanceOf(WriteLockFailed);
+    await expect(write).rejects.toHaveProperty("cause", error);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
   it("refuses, running nothing, when the other write holds it through the wait", async () => {
