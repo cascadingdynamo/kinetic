@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportFile } from "../../src/main/mcp/export-file.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 
 type Step = "stat" | "lstat" | "readlink" | "readFile" | "readdir" | "realpath";
@@ -58,6 +59,7 @@ async function interrupted(step: Step, path: string, file: string, given: unknow
   expect(fault).toBeUndefined();
   expect(stopped).toContain(`cannot write ${fileNamed(file)}: `);
   expect(stopped).toContain("try again");
+  expect(stopped).not.toContain("another name");
   expect(await why(file, given)).toEqual(before);
 }
 
@@ -156,6 +158,30 @@ it("requires a verified location for an existing output", async () => {
   expect(await why(file)).toBeNull();
   await interrupted("realpath", file, file);
 });
+
+it("can use the same name once the project folder can be checked", async () => {
+  await interrupted("realpath", dir, join(dir, "new.png"));
+});
+
+it.each(["readFile", "readlink"] as const)(
+  "offers no other name to an agent when %s fails during the output check",
+  async (step) => {
+    const project = realpathSync(dir);
+    const check = () =>
+      exportFile(project, "new.mp4", { json, made: new Map(), outside: false, overwrite: false });
+    fault = { step, path: join(project, "project.json") };
+    const stopped = await check();
+    expect(fault).toBeUndefined();
+    expect(stopped).toMatchObject({
+      code: "export.cannotWrite",
+      message: expect.stringContaining("cannot check"),
+      fix: expect.stringContaining("try again"),
+    });
+    expect(stopped).not.toHaveProperty("accepted");
+    expect(JSON.stringify(stopped)).not.toMatch(/another name|kinetic-guard-/);
+    expect(await check()).toEqual({ file: join(project, "new.mp4"), as: "new" });
+  },
+);
 
 it("still protects the local folder when the output parent cannot be checked", async () => {
   await interrupted("stat", join(dir, ".kinetic"), join(dir, ".kinetic/new.png"));

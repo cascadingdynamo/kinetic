@@ -199,7 +199,9 @@ In Claude Code, **/mcp** shows whether Kinetic is connected.
 The setup says which screen Kinetic uses to draw frames, and on some systems that changes with each login. If it stopped connecting after a login, make the setup file again and restart your AI app.
 
 ### The agent says it was refused
-The refusal names the row in **Settings > Agents**. Change it there if you want to let the agent go on. If it says that Kinetic can't tell what you chose, choose again in every row that shows no choice.
+If the refusal names a row in **Settings > Agents**, change it there if you want to let the agent go on. If Kinetic can't tell what you chose, choose again in every row that shows no choice.
+
+For a video export, Kinetic suggests another name when the name is taken. If Kinetic can't check the files, check that it can read the project folder and write to the output folder, then try the same name again.
 
 ### Windows: a command ends without a word
 Kinetic's commands can end without any message on Windows when a value has a colon in it, such as `--as my:agent` ([#460](https://github.com/cascadingdynamo/kinetic/issues/460)). Use a value without a colon. Paths such as `C:\videos` are fine, and the server for AI apps isn't affected.

@@ -10,7 +10,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
-import { whyNotWrite } from "../output-guard.js";
+import { outputProblem } from "../output-guard.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
 
@@ -128,10 +128,17 @@ export async function exportFile(
       fix: say`Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
   // a link to nothing is refused below, as a file that isn't this server's
-  if (
-    !(await statsOf(file))?.isSymbolicLink() &&
-    (await whyNotWrite(file, { dir: project, json: o.json })) !== null
-  )
+  const problem = (await statsOf(file))?.isSymbolicLink()
+    ? null
+    : await outputProblem(file, { dir: project, json: o.json });
+  if (problem?.retry)
+    return {
+      code: "export.cannotWrite",
+      message: say`${problem.why}. This check must pass before Kinetic can save the video.`,
+      field,
+      fix: say`${problem.retry} If that fails, tell the user.`,
+    };
+  if (problem)
     return {
       code: "export.inUse",
       message: say`The project or Kinetic needs ${quote(given, 200)} itself: a video is never saved there.`,
@@ -204,7 +211,7 @@ export function failureOf(error: unknown): Refused | null {
     return {
       code: "export.cannotWrite",
       message: say`The video couldn't be saved as \`out_file\`${why ? say` (${named(why)})` : ""}. Its folder must be writable and the disk have room, its name not too long, and no other export or file in the way.`,
-      fix: say`Wait for another export to the same file, or give \`out_file\` another, shorter name. If that is refused too, tell the user.`,
+      fix: say`If the name is taken or too long, try another. Otherwise check the project and output folders, wait for any export to the same file and try again. If that fails, tell the user.`,
     };
   }
   return null;

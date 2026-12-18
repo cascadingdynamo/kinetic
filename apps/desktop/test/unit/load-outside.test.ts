@@ -188,7 +188,9 @@ it.skipIf(!FILE_LINKS)(
     write(join(outside, "data.json"), "{}");
     const path = join(dir, "project.json");
     symlinkSync(join(outside, "data.json"), path);
-    expect(await whyNotWrite(join(dir, "new.png"), { dir, json: {} })).not.toBeNull();
+    const reason = await whyNotWrite(join(dir, "new.png"), { dir, json: {} });
+    expect(reason).toContain("try again");
+    expect(reason).not.toContain("another name");
     untouched(path);
   },
 );

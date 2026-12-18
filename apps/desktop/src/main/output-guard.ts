@@ -21,9 +21,13 @@ const CODE = /\.([cm]?[jt]sx?|json)$/i;
 type Project = Pick<LoadedProject, "dir" | "json">;
 
 /** Only a confirmed absence can leave a name free. A failed check stops this output. */
-class Unverified extends Error {}
+class Unverified extends Error {
+  constructor(readonly why: Sentence) {
+    super(why);
+  }
+}
 function unavailable(): never {
-  throw new Unverified();
+  throw new Unverified(say`Kinetic cannot check whether the project needs this file`);
 }
 function absent(error: unknown): null {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -97,32 +101,42 @@ async function ownFiles(project: Project): Promise<string[]> {
 
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
-  let why: Sentence | null;
+  const problem = await outputProblem(file, project);
+  if (!problem) return null;
+  const fix = problem.retry ?? say`Choose another name for the output.`;
+  return say`cannot write ${fileNamed(file)}: ${problem.why}. ${fix}`;
+}
+
+/** Keep the reason free of paths. A failed check needs a retry with the same name. */
+export async function outputProblem(
+  file: string,
+  project: Project,
+): Promise<{ why: Sentence; retry: Sentence | null } | null> {
   try {
-    why = await outputConflict(file, project);
+    const why = await outputConflict(file, project);
+    return why === null ? null : { why, retry: null };
   } catch (error) {
+    let why: Sentence;
     if (error instanceof LinkReadError) why = say`Kinetic cannot check a project link`;
-    else if (error instanceof Unverified)
-      why = say`Kinetic cannot check whether the project needs this file`;
+    else if (error instanceof Unverified) why = error.why;
     else throw error;
-    return say`cannot write ${fileNamed(file)}: ${why}. Check the project and output folders, then try again.`;
+    return { why, retry: say`Check the project and output folders, then try again.` };
   }
-  return why === null
-    ? null
-    : say`cannot write ${fileNamed(file)}: ${why}. Choose another name for the output.`;
 }
 
 async function outputConflict(file: string, project: Project): Promise<Sentence | null> {
   const also = resolve(project.dir);
   const root = await realpath(also).catch(() => null);
-  if (!root) return say`Kinetic cannot check the project folder`;
+  if (!root) throw new Unverified(say`Kinetic cannot check the project folder`);
   const links = { also, readlink: readlinkOnce(), rejectUnreadable: true };
   const outside = (path: string) => wayOut(root, resolve(path), links);
   const target = resolve(file);
   if ((isInside(also, target) || isInside(root, target)) && (await outside(target)) !== null)
     return say`a link leads outside the project folder`;
   if ((await outside(join(also, "project.json"))) !== null)
-    return say`Kinetic cannot check the project's assets through a link outside the folder`;
+    throw new Unverified(
+      say`Kinetic cannot check the project's assets because project.json links outside the folder`,
+    );
   const there = await placeOf(file);
   const folder = there ? dirname(there.real) : (await placeOf(dirname(file)))?.real;
   // without its folder it can't be written anyway

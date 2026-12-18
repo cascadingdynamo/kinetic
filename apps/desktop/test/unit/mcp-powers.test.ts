@@ -603,6 +603,8 @@ describe("the file an export may write", () => {
       if (code === "export.cannotWrite") {
         expect(r.message).not.toContain("/");
         expect(r.message).toMatch(/name not too long.*no other export or file in the way/);
+        expect(r.fix).toContain("project and output folders");
+        expect(r.fix).toMatch(/if .*name .*taken.*another/i);
         expect(r.fix).not.toMatch(/delete|move|rename/i);
       }
     }
