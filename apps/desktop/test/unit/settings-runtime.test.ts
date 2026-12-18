@@ -3,7 +3,7 @@
  * door and every reader use. The bridge is faked; each test gets a fresh module.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { CORE_SECTIONS, CORE_SETTINGS, coreSetting } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
 
@@ -378,6 +378,174 @@ describe("the project scopes (plan Task 10)", () => {
   }
   const FLAG = { ...ACME, id: "test.prefs.flag", scope: "project" as const };
   const LOCAL = { ...ACME, id: "test.view.zoom", scope: "project-local" as const };
+  const word = defineSetting({
+    id: "test.editing.word",
+    section: "editing",
+    scope: "user",
+    kind: { type: "string", maxLength: 40 },
+    default: "",
+    title: "test.editing.word.title",
+    since: "1.0.0",
+  });
+
+  function watchDrafts() {
+    const retired: string[] = [];
+    for (const scope of ["project", "project-local", "machine", "user"] as const) {
+      const id = `test.draft.${scope}`;
+      rt.registerSetting({ ...word, id, scope });
+      rt.onSettingReplacement(id, () => (saved) => {
+        if (saved) retired.push(id);
+      });
+    }
+    return retired;
+  }
+
+  it("only a changed value from outside replaces a draft, in every scope", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const retired = watchDrafts();
+    const id = "test.draft.machine";
+    bridge.settings.set.mockRejectedValueOnce(new Error("disk"));
+    await expect(inSettings(() => rt.setValue(id, "mine"))).rejects.toThrow("disk");
+    await inSettings(() => rt.setValue(id, "mine"));
+    await rt.settleSettings();
+    rt.setLocalValues({ "test.draft.project-local": "" });
+    rt.setProjectValues({ "test.draft.project": "" });
+    expect(retired).toEqual([]);
+    await bridge.settings.set("machine", id, "outside");
+    await rt.settleSettings();
+    expect(retired).toEqual([id]);
+    await rt.setValue("test.draft.user", "other window");
+    rt.setLocalValues({ "test.draft.project-local": "new" });
+    rt.setProjectValues({ "test.draft.project": "new" });
+    rt.setProjectValues({ "test.draft.project": "new" });
+    expect(retired).toEqual([
+      id,
+      "test.draft.user",
+      "test.draft.project-local",
+      "test.draft.project",
+    ]);
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])("overlapping writes preserve a newer draft (saved: %s, %s)", async (one, two) => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const id = "test.draft.machine";
+    const retired = watchDrafts();
+    await inSettings(() => rt.setValue(id, "original"));
+    await rt.settleSettings();
+    const save = bridge.settings.set.getMockImplementation();
+    bridge.settings.set.mockImplementation(async (scope, key, value) => {
+      if (value === "one" ? !one : !two) throw new Error("disk");
+      await save?.(scope, key, value);
+    });
+    const submit = (value: string) => inSettings(() => rt.setValue(id, value));
+    const writes = [submit("one"), submit("two")];
+    expect(rt.getValue(id)).toBe("two");
+    const results = await Promise.allSettled(writes);
+    expect(results.map((r) => r.status === "fulfilled")).toEqual([one, two]);
+    await rt.settleSettings();
+    expect(rt.getValue(id)).toBe(two ? "two" : one ? "one" : "original");
+    expect(retired).toEqual([]);
+    await save?.("machine", id, "outside");
+    await rt.settleSettings();
+    expect(retired).toEqual([id]);
+  });
+
+  it("a reset that fails before its predecessor restores the pending value until that fails", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const id = "test.draft.machine";
+    const retired = watchDrafts();
+    const earlier = Promise.withResolvers<void>();
+    bridge.settings.set.mockReturnValueOnce(earlier.promise);
+    bridge.settings.reset.mockRejectedValueOnce(new Error("reset"));
+    const first = inSettings(() => rt.setValue(id, "first"));
+    await expect(inSettings(() => rt.resetValue(id))).rejects.toThrow("reset");
+    await rt.settleSettings();
+    expect(rt.getValue(id)).toBe("first");
+    earlier.reject(new Error("write"));
+    await expect(first).rejects.toThrow("write");
+    expect(rt.storedValue(id)).toBeUndefined();
+    expect(retired).toEqual([]);
+  });
+
+  it.each(["project", "project-local"])(
+    "two rejected %s writes restore the last saved value",
+    async (scope) => {
+      const { inSettings } = await import("../../src/ui/settings/window-key.js");
+      const id = `test.draft.${scope}`;
+      const project = stubProject(() => ({ problem: { key: "project.write.hasErrors" } }));
+      project.setLocalPref.mockRejectedValue(new Error("disk"));
+      rt.setLocalValues({ [id]: "original" });
+      rt.setProjectValues({ [id]: "original" });
+      const retired = watchDrafts();
+      const edits = ["one", "two"].map((text) => inSettings(() => rt.setValue(id, text)));
+      expect((await Promise.allSettled(edits)).map((r) => r.status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      expect(rt.getValue(id)).toBe("original");
+      expect(retired).toEqual([]);
+    },
+  );
+
+  it("project history replaces text unless it is acknowledging our own queued writes", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const { applyOp } = await import("../../src/ui/history.js");
+    const retired = watchDrafts();
+    const id = "test.draft.project";
+    rt.setProjectValues({});
+    let write = 0;
+    stubProject(() => ({ inverse: { type: "setProjectPref", payload: { id } }, write: ++write }));
+    const first = inSettings(() => rt.setValue(id, "first"));
+    const second = inSettings(() => rt.setValue(id, "second"));
+    await Promise.all([first, second]);
+    expect(rt.getValue(id)).toBe("second");
+    expect(retired).toEqual([]);
+    await applyOp({ type: "setProjectPref", payload: { id, value: "main" } }, "you");
+    expect(retired).toEqual([id]);
+  });
+
+  it("a project switch retires only the departing project's text drafts", () => {
+    const retired = watchDrafts();
+    rt.markProjectOpen();
+    rt.setLocalValues({ "test.draft.project-local": "" });
+    rt.setProjectValues({ "test.draft.project": "first" });
+    expect(retired.splice(0)).toEqual(["test.draft.project"]);
+    rt.clearProjectValues();
+    rt.markProjectOpen();
+    expect(retired.sort()).toEqual(["test.draft.project", "test.draft.project-local"]);
+  });
+
+  it("Reset Section leaves a more recent write out of both the reset and its Undo", async () => {
+    const { resetSayLater } = await import("../../src/ui/settings/feedback.js");
+    const { recorded, undoSetting, newestSettingEntry } = await import(
+      "../../src/ui/settings/undo.js"
+    );
+    const editor = coreSetting("kinetic.editing.editorCommand", "string");
+    rt.registerSetting(word);
+    await rt.setValue(editor.id, "code {file}");
+    await rt.setValue(word.id, "first");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const reset = bridge.settings.reset.getMockImplementation();
+    bridge.settings.reset.mockImplementationOnce(async (scope, id) => {
+      await promise;
+      await reset?.(scope, id);
+    });
+    const action = resetSayLater([editor, word]);
+    await recorded(word.id, () => rt.setValue(word.id, "second").then(() => true));
+    resolve();
+    expect((await action).count).toBe(1);
+    expect(rt.getValue(word.id)).toBe("second");
+    await undoSetting();
+    expect(rt.getValue(word.id)).toBe("first");
+    expect(newestSettingEntry()?.changes.map((c) => c.id)).toEqual([editor.id]);
+    await undoSetting();
+    expect(rt.getValue(editor.id)).toBe("code {file}");
+  });
 
   it("reads project values from the payload's prefs, and defaults again once closed", () => {
     rt.registerSetting(FLAG);
