@@ -66,6 +66,7 @@ The render host limits what component code can do.
 ## Crashes
 - Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)). These events come from untrusted code, so main checks their shape, ignores malformed ones, and per job writes one report per distinct error (at most 5); repeats are counted in one warning when the job ends. Events from the host page itself are tagged with the running job; events with no running job get the same limits per rolling minute.
 - If the hidden window's process dies, pending jobs fail with `render host process gone (...)`, a `renderer-gone` crash report is written, and a fresh window is opened for the next job.
+- When a clip has been drawing for 250 ms, the page tells main once and clears the notice when that draw ends. If the process dies during the draw, the job's error names the clip, component and frame after main checks them against the job's project and current frame. This identifies what was running when the process died. The cause may be elsewhere. Earlier crashes keep the general error. Kinetic does not retry the job.
 - On SteamOS, a renderer that crashes (rather than being killed) is held by the system core-dump hook for over a minute before Electron reports it gone. The heartbeat check above catches a page that is frozen that way after 5 seconds; a crash that leaves the page responsive but the worker dead is caught by the worker's error event or the stall limit.
 
 ## Tests

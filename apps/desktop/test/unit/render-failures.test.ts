@@ -78,6 +78,26 @@ const project = {
   problems: [],
   assetFiles: new Map(),
 } as unknown as LoadedProject;
+
+const draw = { clipId: 'a"\nb', component: "Rect", frame: 1 };
+const scene = {
+  ...project,
+  json: {
+    schemaVersion: 3,
+    settings: { width: 16, height: 16, fps: 30, durationFrames: 3, background: "#000000" },
+    assets: [],
+    tracks: [
+      {
+        id: "t",
+        name: "T",
+        kind: "visual",
+        clips: [
+          { id: draw.clipId, component: "Rect", from: 1, duration: 2, props: { w: 1, h: 1 } },
+        ],
+      },
+    ],
+  },
+};
 const reportCrash = vi.fn(async (_: { message: string }) => "crashes/id");
 let host: RenderHost;
 let failed: FailedCalls;
@@ -104,6 +124,73 @@ async function reported(...messages: string[]) {
   }
   return reportCrash.mock.calls.map(([crash]) => crash.message);
 }
+
+it("names only the draw reported for that job when the shared process dies", async () => {
+  let jobs = 0;
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    if (++jobs === 1) page.says({ type: "slow-draw", jobId, draw });
+    else page.gone();
+  };
+  const [drawing, other] = await Promise.allSettled([
+    host.renderFrame(scene, 1),
+    host.renderFrame(project, 0),
+  ]);
+  expect(drawing).toMatchObject({
+    status: "rejected",
+    reason: { message: expect.stringContaining(`clip "a' b" ("Rect") at frame 1`) },
+  });
+  expect(other).toMatchObject({
+    status: "rejected",
+    reason: { message: "render host process gone (killed); the job was not completed" },
+  });
+  expect(jobs).toBe(2);
+});
+
+it.each([
+  ["cleared", null],
+  ["other clip", { ...draw, clipId: "other" }],
+  ["wrong component", { ...draw, component: "Other" }],
+  ["wrong job frame", { ...draw, frame: 2 }],
+] as const)("keeps the generic failure for a %s notice", async (_, notice) => {
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    page.says({ type: "slow-draw", jobId, draw });
+    page.says({ type: "slow-draw", jobId, draw: notice });
+    page.gone();
+  };
+  await expect(host.renderFrame(scene, 1)).rejects.toThrow(
+    "render host process gone (killed); the job was not completed",
+  );
+});
+
+it("tracks the current frame of a check", async () => {
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    page.says({ type: "checked", jobId, frame: 0, clipErrors: [], ended: false });
+    page.says({ type: "slow-draw", jobId, draw });
+    page.gone();
+  };
+  await expect(
+    host.checkFrames(scene, { first: 0, last: 2, until: 1e9 }, () => {}),
+  ).rejects.toThrow(`clip "a' b" ("Rect") at frame 1`);
+});
+
+it.each([
+  ["outside the clip", 0, null],
+  ["watchdog restart", 1, { type: "skipped", clipId: draw.clipId }],
+  ["frame finished", 1, { type: "checked", frame: 1, clipErrors: [], ended: false }],
+] as const)("ignores a check's irrelevant notice (%s)", async (_, first, next) => {
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    page.says({ type: "slow-draw", jobId, draw: { ...draw, frame: first } });
+    if (next) page.says({ ...next, jobId });
+    page.gone();
+  };
+  await expect(host.checkFrames(scene, { first, last: 2, until: 1e9 }, () => {})).rejects.toThrow(
+    "render host process gone (killed); the job was not completed",
+  );
+});
 
 it("each cause gets its own report", async () => {
   const causes = [
@@ -181,7 +268,11 @@ it("checks the picture size again in main", async () => {
   await expect(host.renderFrame(project, 1)).rejects.toThrow("invalid picture");
 });
 
-async function failedExport(run: (id: number) => void, expected: RegExp) {
+async function failedExport(
+  run: (id: number) => void,
+  expected: RegExp,
+  input: LoadedProject = project,
+) {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-export-"));
   const out = join(dir, "out.mp4");
   writeFileSync(out, "keep");
@@ -190,7 +281,7 @@ async function failedExport(run: (id: number) => void, expected: RegExp) {
     run(jobId);
   };
   try {
-    await expect(host.exportMp4({ ...project, dir }, out)).rejects.toThrow(expected);
+    await expect(host.exportMp4({ ...input, dir }, out)).rejects.toThrow(expected);
     expect(readFileSync(out, "utf8")).toBe("keep");
     expect(existsSync(`${out}.partial`)).toBe(false);
   } finally {
@@ -199,6 +290,18 @@ async function failedExport(run: (id: number) => void, expected: RegExp) {
 }
 const progress = (jobId: number) => page.says({ type: "progress", jobId, done: 1, total: 1 });
 const done = (jobId: number) => page.says({ type: "done", jobId, frames: 1, clipErrors: [] });
+
+it("reports the active export frame and discards its partial", async () => {
+  await failedExport(
+    (jobId) => {
+      page.says({ type: "progress", jobId, done: 1, total: 3 });
+      page.says({ type: "slow-draw", jobId, draw });
+      page.gone();
+    },
+    /clip "a' b" \("Rect"\) at frame 1/,
+    scene,
+  );
+});
 
 it("rejects unexpected or repeated progress and premature completion", async () => {
   await failedExport(
