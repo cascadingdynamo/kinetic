@@ -567,8 +567,8 @@ export class KeyedFile {
   private fromBackup = false;
   /** The app's own file: what can't be written yet waits in its pending file. */
   private keepsPending = false;
-  /** The file was deleted since it was read: the one made next gets the values held here too. */
-  private gone = false;
+  /** Keys held across a deletion until the replacement file supplies them or we save them. */
+  private held = new Set<string>();
   /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
   /** Called once values from outside this process are in use: the locked file read (with the
@@ -698,36 +698,42 @@ export class KeyedFile {
     }
   }
 
-  /** Takes `bytes` as the content when they hold another: true then. Broken bytes are left to
-      the next write, which puts what this process holds in their place. */
-  private adopt(bytes: Buffer): boolean {
+  private heldValues() {
+    return Object.fromEntries(
+      Object.entries(this.content.values).filter(([id]) => this.held.has(id)),
+    );
+  }
+
+  /** True if the values changed, undefined if the bytes were broken. */
+  private adopt(bytes: Buffer): boolean | undefined {
     let read: KeyedContent | undefined;
     try {
       read = parseKeyed(parseJsonText(bytes));
     } catch {
       // not JSON
     }
-    if (read === undefined) return false;
-    if (this.gone) read.values = { ...this.content.values, ...read.values };
-    this.gone = false;
+    if (read === undefined) return;
+    if (this.held.size) {
+      // Once a key appears on disk, a later absence is a reset by another writer.
+      for (const id of Object.keys(read.values)) this.held.delete(id);
+      read.values = { ...this.heldValues(), ...read.values };
+    }
     if (isDeepStrictEqual(read, this.content)) return false;
     this.content = read;
     return true;
   }
 
-  /** Takes what another process wrote to the file since it was read; true when it changed. A
-      file that isn't there, or may not be read, changes nothing (the next save puts what this
-      process holds in its place); one that can't be read for now rejects. */
-  private async takeOutside(): Promise<boolean> {
-    if (this.memoryOnly || this.lock) return false;
+  /** True when the content changed, undefined without a usable file. A temporary read error rejects. */
+  private async takeOutside(): Promise<boolean | undefined> {
+    if (this.memoryOnly || this.lock) return;
     let bytes: Buffer;
     try {
       bytes = await readWithRetry(this.io, this.path);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code ?? "";
-      if (code === "ENOENT") this.gone = Object.keys(this.content.values).length > 0;
+      if (code === "ENOENT") this.held = new Set(Object.keys(this.content.values));
       else if (!refused(code)) throw e;
-      return false;
+      return;
     }
     return this.adopt(bytes);
   }
@@ -744,13 +750,12 @@ export class KeyedFile {
       rejects: a file that can't be read is read again by the next write. */
   refresh(): Promise<void> {
     return this.writes.run(async () => {
-      const { gone } = this;
-      if (!(await this.takeOutside().catch(() => false))) return;
-      const held = this.content.values;
-      // the file made in the deleted one's place lacks this process's values
-      if (gone)
-        void this.update((now) => ({ patch: { ...held, ...now }, result: 0 })).catch(() => {});
-      this.reloaded();
+      const changed = await this.takeOutside().catch(() => undefined);
+      if (changed === undefined) return;
+      // Save the merged content without treating held values as explicit edits.
+      if (this.held.size)
+        void this.fold(() => ({ write: this.held.size > 0, result: 0 })).catch(() => {});
+      if (changed) this.reloaded();
     });
   }
 
@@ -824,6 +829,13 @@ export class KeyedFile {
     return undefined;
   }
 
+  /** The writer that holds the lock may still supply some of the missing keys. */
+  private waitForWriter(): void {
+    const record = newRecord(undefined);
+    if (this.held.size) record.changes.fill = this.heldValues();
+    this.holdBeside(record, false);
+  }
+
   /** From now on changes go to the pending file, until the watch finds the file free. */
   private holdBeside(record: PendingRecord, written: boolean): void {
     this.lock = new PendingLock(
@@ -894,7 +906,7 @@ export class KeyedFile {
     // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.fromBackup = false;
-    this.gone = false;
+    this.held.clear();
     this.content = next;
     if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     if (stale) this.onLateNotice?.(stale);
@@ -964,7 +976,7 @@ export class KeyedFile {
     // shortcut: what another process writes between this read and rename is lost, which beats
     // surely losing the changes; give a project's prefs a pending file if that ever shows
     if (this.inProject) return write();
-    this.holdBeside(newRecord(undefined), false);
+    this.waitForWriter();
     return this.flushPlans(plans);
   }
 
@@ -990,6 +1002,7 @@ export class KeyedFile {
     const next = { ...this.content, values };
     if (!writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
       return false;
+    this.held.clear();
     this.content = next;
     return true;
   }
@@ -1026,7 +1039,7 @@ export class KeyedFile {
     } catch (e) {
       // nothing ran. Another process keeps the lock: the changes wait beside the file
       if (!(e instanceof WriteLocked) || !this.keepsPending) throw e;
-      if (!this.lock) this.holdBeside(newRecord(undefined), false);
+      if (!this.lock) this.waitForWriter();
       await this.runPlans(plans, outcomes);
     }
   }
@@ -1119,7 +1132,7 @@ export class KeyedFile {
         { version: next.version, values: next.values, ...next.rest },
         this.io,
       );
-      this.gone = false;
+      this.held.clear();
     } else this.unsaved = true;
     this.content = next;
   }
