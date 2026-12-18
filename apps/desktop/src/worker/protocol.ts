@@ -122,6 +122,12 @@ export type ToWorker =
   /** Draw these frames only to find their clip errors: no picture is made. */
   | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
 
+export interface DrawNotice {
+  clipId: string;
+  component: string;
+  frame: number;
+}
+
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
@@ -129,7 +135,7 @@ export type FromWorker =
   | { type: "loaded"; problems: WorkerProblem[]; components: Record<string, ComponentInfo> }
   /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
-  | { type: "drawing"; clipId: string; component: string; frame: number }
+  | ({ type: "drawing" } & DrawNotice)
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
   | {
@@ -214,6 +220,8 @@ export type HostReply =
   | { type: "ready" }
   /** Sent about every second by the host page's own main thread (main's liveness check). */
   | { type: "heartbeat" }
+  /** A clip still drawing after 250 ms. Cleared as soon as that draw ends. */
+  | { type: "slow-draw"; jobId: number; draw: DrawNotice | null }
   /** The watchdog disabled this clip; main remembers it until the component code or
       project.json changes. */
   | { type: "skipped"; jobId: number; clipId: string }

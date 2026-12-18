@@ -85,6 +85,7 @@ const until = say`its code or project.json changes`;
 class Run {
   private worker: Worker | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private notice: ReturnType<typeof setTimeout> | "sent" | undefined;
   private readonly skip: Set<string>;
   /** Clips the watchdog stopped during this job (they already have a "stopped" clip error). */
   private readonly newSkips = new Set<string>();
@@ -143,7 +144,7 @@ class Run {
   }
 
   private arm(ms: number, fn: () => void): void {
-    clearTimeout(this.timer);
+    this.disarm();
     this.timer = setTimeout(fn, ms);
   }
 
@@ -156,6 +157,10 @@ class Run {
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.notice === "sent")
+      this.reply({ type: "slow-draw", jobId: this.job.jobId, draw: null });
+    else clearTimeout(this.notice);
+    this.notice = undefined;
   }
 
   private end(): void {
@@ -255,6 +260,12 @@ class Run {
         }
         this.drawing.add(m.clipId);
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
+        // If this process dies, only main can say which draw was in progress.
+        this.notice = setTimeout(() => {
+          this.notice = "sent";
+          const { clipId, component, frame } = m;
+          this.reply({ type: "slow-draw", jobId, draw: { clipId, component, frame } });
+        }, 250);
         return;
       case "drew":
         this.phase =
@@ -409,6 +420,7 @@ class Run {
   }
 
   private restart(clipId: string, component: string, frame: number): void {
+    this.disarm();
     const ms = this.job.frameTimeoutMs;
     this.worker?.terminate();
     this.worker = undefined;
