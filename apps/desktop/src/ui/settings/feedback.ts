@@ -25,6 +25,7 @@ import {
   canReset,
   lastWriterOf,
   listSettings,
+  putAsideDrafts,
   resetValue,
   type SettingWriter,
   setValue,
@@ -200,17 +201,25 @@ export async function resetSayLater(
 ): Promise<{ count: number; say: () => void }> {
   const back = carryWindow();
   const changed = defs.filter((d) => canReset(d.id));
+  const ids = changed.map((d) => d.id);
+  const edits = putAsideDrafts(ids);
   const failed: [AnySettingDef, unknown][] = [];
-  let count = 0;
+  const after = new Map<string, undefined>();
   let entry: SettingsUndoEntry | undefined;
   await recordAction(
-    changed.map((d) => d.id),
+    ids,
     async () => {
-      for (const d of changed)
-        if (await resetSetting(d, (def, e) => failed.push([def, e]))) count++;
+      for (const d of changed) {
+        const edit = edits.get(d.id);
+        const saved =
+          edit?.current() && (await back(() => resetSetting(d, (def, e) => failed.push([def, e]))));
+        edit?.finish?.(!!saved);
+        if (saved) after.set(d.id, undefined);
+      }
     },
-    { entry: (e) => (entry = e) },
+    { after, entry: (e) => (entry = e) },
   );
+  const count = after.size;
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
   const say = () =>
