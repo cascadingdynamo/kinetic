@@ -58,6 +58,22 @@ const setInApp = (a: AppHarness, id: string, value: unknown) =>
   );
 
 describe("kinetic settings on its own", () => {
+  it("refuses to report a default while a change awaits its first save", async () => {
+    const dir = profile();
+    const pending = join(dir, "settings.json.pending");
+    const text = JSON.stringify({ id: "x", set: { [UI_SCALE]: 1.5 }, removed: [] });
+    writeFileSync(pending, text);
+    expect(await settings(dir, "get", UI_SCALE)).toMatchObject({
+      code: 1,
+      json: { ok: false, refused: { code: "setting.busy" } },
+    });
+    const list = await settings(dir, "list");
+    expect(list).toMatchObject({ code: 0, json: { unreadable: [{ code: "setting.busy" }] } });
+    expect(list.json.settings).toContainEqual(
+      expect.objectContaining({ id: UI_SCALE, noValue: "unreadable" }),
+    );
+  });
+
   it("lists, sets, reads, refuses and resets on the test profile", async () => {
     const dir = profile();
     const list = await settings(dir, "list");

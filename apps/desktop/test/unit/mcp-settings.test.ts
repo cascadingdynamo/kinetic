@@ -272,6 +272,20 @@ describe("list_settings", () => {
     expect(answer.data.problems).toEqual([expect.stringMatching(/settings\.json.*Ask the user/)]);
   });
 
+  it("withholds both the saved and pending value from the list and a single read", async () => {
+    store({ [PRESETS]: [preset("private-saved")] });
+    writeFileSync(
+      `${userFile()}.pending`,
+      JSON.stringify({ id: "x", set: { [PRESETS]: [preset("private-pending")] }, removed: [] }),
+    );
+    const answer = await list();
+    expect(entries(answer).find((s) => s.id === PRESETS)).toMatchObject({ no_value: "unreadable" });
+    expect(answer.data.problems).toEqual([expect.stringContaining("settings.json")]);
+    const alone = await list({ setting_id: PRESETS });
+    expect(code(alone)).toBe("setting.busy");
+    expect(JSON.stringify([answer, alone])).not.toContain("private-");
+  });
+
   it("gives a damaged project file its own advice, and no path of the user's", async () => {
     mkdirSync(join(project, ".kinetic"));
     writeFileSync(join(project, ".kinetic", "prefs.json"), "{ nope");
