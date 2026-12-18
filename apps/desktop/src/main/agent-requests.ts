@@ -12,7 +12,14 @@
 import { join } from "node:path";
 import type { Touched } from "@kinetic/project";
 import { AGENT_NAME } from "../shared/change-by.js";
-import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
+import {
+  entryGuard,
+  type FileIo,
+  ioOf,
+  parseJsonText,
+  unlinkWithRetry,
+  writeTextAtomic,
+} from "./atomic-file.js";
 import { ensureLocalFolder, ensurePlainFolder, kindOf, LOCAL_DIR } from "./project-local.js";
 import { parseBase, REVISION } from "./revisions.js";
 
@@ -21,8 +28,8 @@ export const REQUESTS_DIR = "requests";
 export const REQUEST_KEPT_MS = 7 * 24 * 3600 * 1000;
 
 export interface RequestLedger {
-  /** The revision its last step left. */
-  last: string;
+  /** The revision its last step left. Null while the outcome is unknown, never a base. */
+  last: string | null;
   /** What others changed since the agent's read, up to `last`: theirs until it reads again. */
   theirs: Touched[];
   /** The read ids and bare revisions its steps were given as `--base` or gave back: one of them
@@ -53,8 +60,13 @@ function placeOf(dir: string, agent: string, id: string) {
   const local = join(dir, LOCAL_DIR);
   const requests = join(local, REQUESTS_DIR);
   const folder = join(requests, hex(agent));
-  return { local, requests, folder, file: join(folder, `${hex(id)}.json`) };
+  const file = join(folder, `${hex(id)}.json`);
+  return { agent, id, local, requests, folder, file, pending: `${file}.pending` };
 }
+
+/** A marker records no proposed revision. Only a read newer than a refusal under the write
+    lock can start the request again after an interruption. */
+const interrupted = (): RequestLedger => ({ last: null, known: [], theirs: [] });
 
 /** The ledger of `agent`'s request `id`, or null when there is none (or it isn't one). */
 export async function readRequest(
@@ -67,6 +79,18 @@ export async function readRequest(
     const p = placeOf(dir, agent, id);
     for (const f of [p.local, p.requests, p.folder])
       if ((await kindOf(io, f)) !== "dir") return null;
+    const marker = await kindOf(io, p.pending);
+    if (marker !== "missing") {
+      const blocked = interrupted();
+      if (marker === "file") {
+        const time = await ioOf(io)
+          .readFile(p.pending)
+          .then(parseJsonText)
+          .catch(() => null);
+        if (typeof time === "number") blocked.time = time;
+      }
+      return blocked;
+    }
     if ((await kindOf(io, p.file)) !== "file") return null;
     const l = parseJsonText(await ioOf(io).readFile(p.file));
     if (!isObj(l) || l.agent !== agent || l.id !== id) return null;
@@ -77,6 +101,8 @@ export async function readRequest(
     if (refusedAt !== undefined && (typeof refusedAt !== "string" || !REVISION.test(refusedAt)))
       return null;
     if (time !== undefined && typeof time !== "number") return null;
+    // Older versions staged a proposed revision in the ledger itself.
+    if (time === Number.MAX_SAFE_INTEGER) return interrupted();
     return {
       last,
       theirs,
@@ -84,9 +110,26 @@ export async function readRequest(
       ...(refusedAt === undefined ? {} : { refusedAt }),
       ...(time === undefined ? {} : { time }),
     };
-  } catch {
-    return null; // a bad name, gone meanwhile or unreadable: none, which only starts over
+  } catch (error) {
+    // A missing or malformed record starts over. An I/O error could hide a pending marker,
+    // so even a supplied base needs a new read before it can be used.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    return code && code !== "ENOENT" ? interrupted() : null;
   }
+}
+
+type Place = ReturnType<typeof placeOf>;
+
+/** The lock excludes other Kinetic writes. Check the marker and its parents again before
+    removing it, including on a busy-file retry. No file read or free disk space required. */
+async function markerRemoval(p: Place, io: FileIo) {
+  const check = entryGuard(io, await io.lstat(p.pending));
+  return () =>
+    unlinkWithRetry(io, p.pending, async (path) => {
+      for (const f of [p.local, p.requests, p.folder]) if ((await kindOf(io, f)) !== "dir") return;
+      await check(path);
+      await io.unlink(path);
+    });
 }
 
 /** Keeps `l` as the ledger of `agent`'s request `id`, pruning stale ones (rejects when it can't). */
@@ -97,39 +140,45 @@ export async function recordRequest(
   l: RequestLedger,
   ioPart: Partial<FileIo> = {},
 ): Promise<void> {
-  const io = ioOf(ioPart);
-  const p = placeOf(dir, agent, id);
+  return save(placeOf(dir, agent, id), l, ioOf(ioPart));
+}
+
+async function save(p: Place, l: RequestLedger, io: FileIo, discard?: () => Promise<void>) {
   await ensureLocalFolder(io, p.local);
   await ensurePlainFolder(io, p.requests);
   await ensurePlainFolder(io, p.folder);
-  const body = { agent, id, ...l };
+  if (l.last === null) {
+    await writeTextAtomic(p.pending, `${l.time ?? null}\n`, io, { follow: false });
+    return;
+  }
+  // A step uses the marker it staged. A new read after interruption clears the old marker.
+  const clear =
+    discard ?? ((await kindOf(io, p.pending)) === "file" ? await markerRemoval(p, io) : undefined);
+  const body = { agent: p.agent, id: p.id, ...l };
   await writeTextAtomic(p.file, `${JSON.stringify(body)}\n`, io, { follow: false });
+  await clear?.();
   await prune(p.requests, io).catch(() => {}); // a prune that fails only keeps stale ledgers
 }
 
 /**
- * Stage a step under the project's write lock. Until the replace finishes, no read can count as
- * newer than it. A crash leaves that conservative time in place. On a known failure, put back
- * the ledger after the check, or remove the provisional first step (#397). Finish before giving
- * up the lock, so another command can't save an earlier time in the gap (#427).
+ * Keep the checked ledger intact until the project replace succeeds. A failed attempt only
+ * needs to unlink its marker (#397). A crash, failed stamp or failed cleanup leaves the
+ * request blocked. Finish under the original lock to keep a dry run from dating it early (#427).
  */
 export async function stageRequestStep(
   dir: string,
   agent: string,
   id: string,
   next: RequestLedger,
-  previous: RequestLedger | null,
-  io: Partial<FileIo>,
+  ioPart: Partial<FileIo>,
 ): Promise<(written: boolean) => Promise<void>> {
-  const pending = { ...next, time: Number.MAX_SAFE_INTEGER };
-  await recordRequest(dir, agent, id, pending, io);
+  const io = ioOf(ioPart);
+  const p = placeOf(dir, agent, id);
+  await save(p, interrupted(), io);
+  const discard = await markerRemoval(p, io);
   return async (written) => {
-    // Only replace our own provisional entry. A missing or unreadable one proves nothing.
-    const current = await readRequest(dir, agent, id, io);
-    if (JSON.stringify(current) !== JSON.stringify(pending)) return;
-    const settled = written ? { ...next, time: Date.now() } : previous;
-    if (settled === null) await ioOf(io).unlink(placeOf(dir, agent, id).file);
-    else await recordRequest(dir, agent, id, settled, io);
+    if (written) await save(p, { ...next, time: Date.now() }, io, discard);
+    else await discard();
   };
 }
 
@@ -140,7 +189,7 @@ async function prune(requests: string, io: FileIo): Promise<void> {
     const folder = join(requests, a);
     if ((await kindOf(io, folder)) !== "dir") continue;
     for (const name of await io.readdir(folder)) {
-      if (!name.endsWith(".json")) continue;
+      if (!name.endsWith(".json") && !name.endsWith(".json.pending")) continue;
       const s = await io.lstat(join(folder, name)).catch(() => null);
       if (s && !s.isSymbolicLink() && (s.mtimeMs ?? before) < before)
         await io.unlink(join(folder, name)).catch(() => {});

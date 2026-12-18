@@ -2047,6 +2047,123 @@ describe("applyCalls with a base (#248)", () => {
         },
       };
 
+      /** The project temp file fills the disk. Restoring the request may itself fail. */
+      const fullAtWrite = (fault: "write" | "read" | "cleanup") => {
+        let full = false;
+        const noSpace = () => Object.assign(new Error("full"), { code: "ENOSPC" });
+        return {
+          writeFile: async (path: string, bytes: string | Uint8Array) => {
+            if (path.startsWith(`${file()}.`)) full = true;
+            if (full && (fault !== "read" || path.startsWith(`${file()}.`))) throw noSpace();
+            writeFileSync(path, bytes);
+          },
+          readFile: async (path: string) => {
+            if (full && fault === "read" && path.includes(join(".kinetic", "requests")))
+              throw Object.assign(new Error("unreadable"), { code: "EIO" });
+            return readFileSync(path);
+          },
+          unlink: async (path: string) => {
+            if (full && fault === "cleanup" && path.includes(join(".kinetic", "requests")))
+              throw noSpace();
+            await REAL_IO.unlink(path);
+          },
+        };
+      };
+
+      const failures = [
+        { fault: "write", first: true },
+        { fault: "write", first: false },
+        { fault: "read", first: true },
+        { fault: "read", first: false },
+      ] as const;
+      const failedStep = async ({ fault, first }: (typeof failures)[number]) => {
+        const base = await inspectId();
+        if (!first)
+          expect(await step(textTo("One"), { base })).toMatchObject({ ok: true, written: true });
+        const previous = await readRequest(dir, as.agent, as.request);
+        const before = readFileSync(file());
+        const options = first ? { base } : {};
+        expect(
+          await applyCalls(dir, textTo("Two"), ctx(), fullAtWrite(fault), undefined, {
+            ...as,
+            ...options,
+          }),
+        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        expect(readFileSync(file())).toEqual(before);
+        return { options, previous };
+      };
+
+      it.each(failures)(
+        "retry works even if rollback cannot $fault (first step $first, #397)",
+        async (failure) => {
+          const { options, previous } = await failedStep(failure);
+          expect(await readRequest(dir, as.agent, as.request)).toEqual(previous);
+          expect(await step(textTo("Two"), options)).toMatchObject({ ok: true, written: true });
+        },
+      );
+
+      it.each(failures)(
+        "a matching user edit stays theirs when rollback cannot $fault (first step $first, #397)",
+        async (failure) => {
+          const { options } = await failedStep(failure);
+          userRuns(textTo("Two"));
+          expect(await step(textTo("Three"), options)).toMatchObject({
+            ok: false,
+            refusal: { code: "conflict.changedSince" },
+          });
+          expect(textOf()).toBe("Two");
+        },
+      );
+
+      it("an interrupted request cannot claim a project write until a fresh read (#397)", async () => {
+        const base = await inspectId();
+        await step(textTo("One"), { base });
+        expect(
+          await applyCalls(dir, textTo("Two"), ctx(), fullAtWrite("cleanup"), undefined, as),
+        ).toMatchObject({ ok: false, refusal: { code: "project.write.diskFull" } });
+        userRuns(textTo("Two"));
+        for (const options of [{}, { base }, { base: await inspect() }, {}])
+          expect(await step(textTo("Three"), options)).toMatchObject({
+            ok: false,
+            refusal: { code: "conflict.baseUnknown" },
+          });
+        expect(textOf()).toBe("Two");
+        expect(await step(textTo("Three"), { base: await inspectId() })).toMatchObject({
+          ok: true,
+          written: true,
+        });
+      });
+
+      it("an unreadable marker cannot make an undo safe to overwrite (#397, #427)", async () => {
+        const base = await inspectId();
+        let saved = false;
+        const io = {
+          ...QUICK,
+          rename: async (a: string, b: string) => {
+            if (saved && b.includes(join(".kinetic", "requests")))
+              throw Object.assign(new Error("full"), { code: "ENOSPC" });
+            renameSync(a, b);
+            if (b === file()) saved = true;
+          },
+        };
+        expect(
+          await applyCalls(dir, textTo("One"), ctx(), io, undefined, { ...as, base }),
+        ).toMatchObject({ ok: true, written: true });
+        writeFileSync(file(), TEXT);
+        const unreadable = {
+          ...QUICK,
+          lstat: async (path: string) => {
+            if (path.endsWith(".pending"))
+              throw Object.assign(new Error("unreadable"), { code: "EIO" });
+            return REAL_IO.lstat(path);
+          },
+        };
+        expect(
+          await applyCalls(dir, textTo("Two"), ctx(), unreadable, undefined, { ...as, base }),
+        ).toMatchObject({ ok: false, refusal: { code: "conflict.baseUnknown" } });
+        expect(readFileSync(file(), "utf8")).toBe(TEXT);
+      });
+
       it("a failed rename lets the same step retry with its original read on the first try (#397)", async () => {
         const base = newReadId(await inspect());
         expect(

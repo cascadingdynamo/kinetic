@@ -370,12 +370,11 @@ export async function applyCalls(
   const by = agentBy(agent) ?? `agent:${DEFAULT_AGENT}`;
   // what the guard saw on the bytes the write read: the calls run (a followed move) and why
   let seen: Seen | undefined;
-  // the request's ledger as this run found it, what each try starts from: once a try has written
-  // the ledger (`kept`), the file may name a write whose rename failed. `at`: the ledger a step
-  // goes on from, started over when its `--base` is a new read
+  // the request's ledger as this run found it, what each try starts from even after a check
+  // has updated it (`kept`). `at`: the ledger a step goes on from, started over when its
+  // `--base` is a new read
   let from: RequestLedger | null = null;
   let at: RequestLedger | null = null;
-  let checked: RequestLedger | null = null;
   let kept = false;
   let wrote: string | undefined;
   const request = o.seen ? undefined : o.request;
@@ -415,12 +414,11 @@ export async function applyCalls(
       starts over from, or others' changes it has seen. Null: none to keep (no ledger yet: only
       a write makes one), or as it was. */
   const checkedLedger = async (c: Checked, bytes: Buffer): Promise<RequestLedger | null> => {
-    const found = from ?? (kept && request ? await readRequest(dir, agent, request, io) : null);
-    if (found === null) return null;
+    if (from === null) return null;
     // a new read id is a new read, though its step is refused (#402); a bare revision only may be
     if (c.refusal) {
       const isRead = o.base !== undefined && parseBase(o.base)?.read !== undefined;
-      return { ...(isRead && at ? at : found), refusedAt: revisionOf(bytes) };
+      return { ...(isRead && at ? at : from), refusedAt: revisionOf(bytes) };
     }
     // a step with nothing to write, or whose read is in doubt, has seen them all the same
     if (c.changed.length > 0 && (c.nothing || c.unsure)) return leaving(bytes, c.changed);
@@ -429,7 +427,7 @@ export async function applyCalls(
       const id = readIdOf(revisionOf(bytes), at.known, began);
       if (!at.known.includes(id)) at = { ...at, known: [...at.known, id] };
     }
-    // (a try whose rename failed is put right)
+    // A retry may need to put an earlier check right.
     if (at === null || at === from) return kept ? from : null;
     if (at.last === revisionOf(bytes)) await keepRevision(dir, bytes, io);
     return at;
@@ -461,13 +459,9 @@ export async function applyCalls(
         ? { changed: [], refusal: baseOlderRefusal(request) }
         : await checkStep(dir, request, at, at === from, o.base, calls, ctx, w, io);
       c = step;
-      checked = from;
       try {
         const l = await checkedLedger(step, w.bytes);
-        if (l !== null) {
-          checked = l;
-          await keepCheck(request, l, w.bytes);
-        }
+        if (l !== null) await keepCheck(request, l, w.bytes);
       } catch {
         // lost: later steps are checked from the older ledger, and a read again may be refused once
       }
@@ -480,8 +474,7 @@ export async function applyCalls(
     wrote = undefined; // a retry that fails to record has recorded nothing
     if (request === undefined || seen?.changed === undefined) return;
     const l = await leaving(next, seen.changed);
-    kept = true;
-    const finish = await stageRequestStep(dir, agent, request, l, checked, io);
+    const finish = await stageRequestStep(dir, agent, request, l, io);
     wrote = l.known.at(-1); // the id `leaving` made, when the agent has seen all of it
     return finish;
   };
@@ -617,6 +610,8 @@ function isOlderRead(ledger: RequestLedger | null, base: string | undefined): bo
 function startedOver(ledger: RequestLedger | null, base: string | undefined): RequestLedger | null {
   if (base === undefined) return ledger;
   const { revision, read } = baseOf(base);
+  // A bare revision proves nothing about when an interrupted step was read.
+  if (ledger?.last === null && read === undefined) return ledger;
   const goesOn =
     read !== undefined
       ? ledger?.known.includes(base)
@@ -649,7 +644,8 @@ async function checkStep(
   now: { bytes: Buffer; doc: ProjectDoc },
   io: Partial<FileIo>,
 ): Promise<Checked> {
-  if (ledger === null) return { changed: [], refusal: baseUnknownRefusal("", id) };
+  if (ledger === null || ledger.last === null)
+    return { changed: [], refusal: baseUnknownRefusal("", id) };
   // a base given again may come after a newer read the request wasn't given, so a move is refused,
   // not followed. shortcut: a bare revision of a state the request knew, read again, looks like a
   // repeat too. What others changed since the last step still counts, but not a value they put back,
