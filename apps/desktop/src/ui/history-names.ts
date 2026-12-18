@@ -500,9 +500,11 @@ export function docBeforeSave(inverse: readonly OperationCall[]): unknown {
     : undefined;
 }
 
-/** Only `keys` of `o`, those it has. */
+/** Keep only own strings so an unrelated project field cannot carry an object into History. */
 const pick = (o: Obj, keys: readonly string[]): Obj =>
-  Object.fromEntries(keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]));
+  Object.fromEntries(
+    keys.filter((k) => Object.hasOwn(o, k) && typeof o[k] === "string").map((k) => [k, o[k]]),
+  );
 
 /**
  * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
