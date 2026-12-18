@@ -11,6 +11,7 @@ import { BUILTIN_COMPONENTS, getModifier, type PropDef } from "@kinetic/engine";
 import type { OperationCall, Touched } from "@kinetic/project";
 import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
 import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
+import { clipName as shownClipName } from "../shared/clip-name.js";
 import type { ComponentTable } from "../shared/component-table.js";
 import { en, listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
 
@@ -31,7 +32,7 @@ export interface Named {
   readonly touched?: readonly Touched[];
   /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks and
       assets it refers to as they were before the change, so a clip removed later (or by this
-      change) or renamed since keeps its name, component and modifiers. Absent: names come from
+      change) or renamed since keeps its name, component, asset and modifiers. Absent: names come from
       the `NameSource`'s document. */
   readonly before?: unknown;
 }
@@ -333,10 +334,10 @@ function savedName(
   if (touched.length === 0 || touched.some(isWhole)) return undefined;
   const values = clipsSayAll(touched);
   const clipIds = new Set(values.flatMap((v) => ("clip" in v && v.clip ? [v.clip] : [])));
-  const names = new Set(values.map((v) => touchedName(v, src) as string));
+  const names = valueNames(values, src);
   const [first] = values;
   if (first === undefined) return undefined;
-  if (names.size === 1) return oneSavedName(first, src, before);
+  if (names.length === 1) return oneSavedName(first, src, before);
   const [clip, ...more] = clipIds;
   if (
     more.length === 0 &&
@@ -344,7 +345,7 @@ function savedName(
     values.every((v) => "clip" in v && v.clip === clip)
   )
     return t("history.op.changeClip", { clip: clipName(src, clip) });
-  return t("history.op.several", { count: names.size });
+  return t("history.op.several", { count: names.length });
 }
 
 /** `values` without the track's member a clip that entered or left it brings along: the clip
@@ -384,9 +385,10 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
   return t("history.op.changeValue", { value: touchedName(v, src) });
 }
 
-/** A clip's name as the project gives it, else its id. */
+/** Use the Timeline's name from the same document as the rest of this entry. */
 function clipName(src: NameSource, id: string): string {
-  return str(clipOf(src, id)?.name) || id;
+  const clip = clipOf(src, id);
+  return clip ? shownClipName(clip) : id;
 }
 
 /** A track's name, else its id. */
@@ -410,15 +412,15 @@ const TIMING = new Set(["from", "duration"]);
 
 /**
  * A touched value's name ("Opacity of “Title”", "Track “Music”", "Video Settings",
- * project.json): a clip by its name, else its id; each name the same however deep the path goes
+ * project.json): a clip by its Timeline name; each name the same however deep the path goes
  * inside it (a keyframe of Opacity is Opacity).
  */
-export function touchedName(touched: Touched, src: NameSource = {}): UiText {
+export function touchedName(touched: Touched, src: NameSource = {}, useClipId = false): UiText {
   if ("file" in touched) return userText(touched.file.split(/[\\/]/).at(-1) ?? touched.file);
   const { clip, path } = touched;
   const [first, second] = path;
   if (clip !== undefined) {
-    const name = clipName(src, clip);
+    const name = useClipId ? clip : clipName(src, clip);
     const value = valueOfClip(path, clip, src);
     if (value !== undefined) return t("history.value.ofClip", { value, clip: name });
     if (first !== undefined && TIMING.has(first)) return t("history.value.timing", { clip: name });
@@ -442,6 +444,24 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
 /** The most values a sentence names; the rest are counted. */
 export const VALUES_NAMED = 3;
 
+/** Start and length are one timing change per clip. If two clips share a value label,
+    use ids throughout the list so one clip's id can't collide with another's name. */
+function valueNames(
+  values: readonly Touched[],
+  src: NameSource,
+  named?: (v: Touched) => string | undefined,
+): string[] {
+  const clips = new Map<string, string | undefined>();
+  for (const value of values) {
+    const name = named?.(value) ?? touchedName(value, src);
+    const clip = "clip" in value ? value.clip : undefined;
+    if (clips.has(name) && clips.get(name) !== clip)
+      return [...new Set(values.map((v) => named?.(v) ?? touchedName(v, src, true)))];
+    clips.set(name, clip);
+  }
+  return [...clips.keys()];
+}
+
 /** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more.
     `named`: a value's own name when the caller has one (Settings' Video rows: "Length"). */
 export function valuesText(
@@ -449,10 +469,8 @@ export function valuesText(
   src: NameSource = {},
   named?: (v: Touched) => string | undefined,
 ): UiText {
-  const names = [
-    ...new Set(clipsSayAll(values).map((v) => named?.(v) ?? (touchedName(v, src) as string))),
-  ];
-  const shown: string[] = names.slice(0, VALUES_NAMED);
+  const names = valueNames(clipsSayAll(values), src, named);
+  const shown = names.slice(0, VALUES_NAMED);
   if (names.length > VALUES_NAMED)
     shown.push(t("history.value.more", { count: names.length - VALUES_NAMED }));
   return listText(shown);
@@ -482,14 +500,16 @@ export function docBeforeSave(inverse: readonly OperationCall[]): unknown {
     : undefined;
 }
 
-/** Only `keys` of `o`, those it has. */
+/** Keep only own strings so an unrelated project field cannot carry an object into History. */
 const pick = (o: Obj, keys: readonly string[]): Obj =>
-  Object.fromEntries(keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]));
+  Object.fromEntries(
+    keys.filter((k) => Object.hasOwn(o, k) && typeof o[k] === "string").map((k) => [k, o[k]]),
+  );
 
 /**
  * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
  * only the clips, tracks and assets `calls` and `touched` refer to, each with only what a name is
- * read from (a clip's name, component and modifiers' id, type and name; a track's name; an
+ * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; an
  * asset's path). Document-shaped, so the lookups here read it as they read a document; its size
  * follows the entry's, never the project's, and it shares nothing with the document. Every entry
  * keeps it the same way: a change made in Kinetic, a kept change, a save from another process.
@@ -523,7 +543,7 @@ export function namesBefore(
       const kept = (Array.isArray(track.clips) ? track.clips : [])
         .filter((c): c is Obj => isObj(c) && clips.has(str(c.id) ?? ""))
         .map((c) => ({
-          ...pick(c, ["id", "name", "component"]),
+          ...pick(c, ["id", "name", "component", "asset"]),
           modifiers: (Array.isArray(c.modifiers) ? c.modifiers : [])
             .filter(isObj)
             .map((m) => pick(m, ["id", "type", "name"])),

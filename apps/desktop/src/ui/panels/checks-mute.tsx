@@ -42,7 +42,7 @@ export function MuteCheckDialog({
   entry: CheckEntry | null;
   onClose: () => void;
   /** Told the change once it is asked for (the panel moves the keyboard when the row leaves). */
-  onMuted?: (entry: CheckEntry, change: Promise<boolean>) => void;
+  onMuted: (change: Promise<boolean>) => void;
 }) {
   const [reason, setReason] = useState("");
   const [empty, setEmpty] = useState(false);
@@ -71,7 +71,7 @@ export function MuteCheckDialog({
     onClose();
     // a refusal (the clip went meanwhile) is the history's one toast
     const change = applyOp({ type: "muteCheck", payload: { ...target, reason: why } }, "you");
-    onMuted?.(entry, change);
+    onMuted(change);
   };
 
   const target = shown?.mute;

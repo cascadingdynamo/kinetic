@@ -1,3 +1,4 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipFramesProblem,
@@ -76,18 +77,18 @@ export const addClip: Operation<AddClipPayload> = {
     const found = findTrack(doc, p.track);
     if (!found) return noTrack(doc, p.track);
     if (p.clip.id !== undefined && (typeof p.clip.id !== "string" || p.clip.id === ""))
-      return "A clip id must be a non-empty string";
+      return say`A clip id must be a non-empty string`;
     const frames = clipFramesProblem(p.clip);
     if (frames) return frames;
     if (p.clip.component !== undefined && p.clip.props === undefined)
       return {
         code: "addClip.refused",
-        message: "The clip has no props: give them, or {} to leave each at its default.",
+        message: say`The clip has no props: give them, or {} to leave each at its default.`,
         field: "clip.props",
         accepted: { type: "addClip", payload: addClip.about?.example },
       };
     const n = found.track.clips.length;
-    const where = ` on track "${found.track.id}"`;
+    const where = say` on track ${quoted(found.track.id)}`;
     const bad = neighbourProblem(
       "addClip",
       found.track.clips,

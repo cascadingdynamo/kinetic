@@ -61,13 +61,14 @@ describe("bundleComponents", () => {
   it("blocks Node built-ins with a located component-build problem", async () => {
     const r = await bundleComponents(fx("node-import"));
     expect(r.code).toBeNull();
+    expect(r.files).toEqual([]);
     expect(r.problems).toHaveLength(1);
     const pr = r.problems[0];
     expect(pr?.code).toBe("component-build");
     expect(pr?.severity).toBe("error");
     expect(pr?.file).toBe("components/Bad.ts");
     expect(pr?.line).toBe(1);
-    expect(pr?.message).toBe("'fs' is not available to components");
+    expect(pr?.message).toBe('"fs" is not available to components');
   });
 
   it("reports syntax errors with line and column", async () => {

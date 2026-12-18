@@ -3,6 +3,7 @@
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
 import "./no-dock.js";
+import { statSync } from "node:fs";
 import type { ClipError } from "@kinetic/engine";
 import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
@@ -12,10 +13,11 @@ import type { DrawCost, HostReply } from "../../src/worker/protocol.js";
 import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
 
 type Cmd =
+  | { id: number; cmd: "test-video"; page: string }
   | { id: number; cmd: "render"; dir: string; frame: number }
   | { id: number; cmd: "render-stopped"; dir: string; frame: number; afterMs: number }
   | { id: number; cmd: "check"; dir: string; first: number; last: number; abortAt?: number }
-  | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
+  | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number; measure?: boolean }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | {
@@ -49,6 +51,18 @@ app.whenReady().then(async () => {
 
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
+      case "test-video": {
+        const w = new BrowserWindow({
+          show: false,
+          webPreferences: { backgroundThrottling: false },
+        });
+        try {
+          await w.loadURL(c.page);
+          return await w.webContents.executeJavaScript("window.result");
+        } finally {
+          w.destroy();
+        }
+      }
       case "component-table": {
         // the table main runs operations with, as published by the last load of the project
         const published: string[] = [];
@@ -115,6 +129,20 @@ app.whenReady().then(async () => {
       }
       case "export": {
         const progress: [number, number][] = [];
+        const memory = () =>
+          app
+            .getAppMetrics()
+            .filter((m) => m.type === "Browser" || m.type === "Tab")
+            .reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
+        const initial = c.measure ? memory() : 0;
+        let peak = initial;
+        const samples: number[] = [];
+        const sample = (current: number) => {
+          peak = Math.max(current, peak);
+          const i = Math.floor(progress.length / 150);
+          samples[i] = Math.max(samples[i] ?? 0, current - initial);
+        };
+        let firstWrite = 0;
         const ac = new AbortController();
         try {
           const r = await host.exportMp4(
@@ -122,11 +150,22 @@ app.whenReady().then(async () => {
             c.out,
             (done, total) => {
               progress.push([done, total]);
+              if (c.measure) {
+                if (!firstWrite && statSync(`${c.out}.partial`).size > 1024 * 1024)
+                  firstWrite = done;
+                sample(memory());
+              }
               if (c.abortAt !== undefined && done === c.abortAt) ac.abort();
             },
             ac.signal,
           );
-          return { ok: true, progress, ...r };
+          if (c.measure) sample(memory());
+          return {
+            ok: true,
+            progress,
+            ...r,
+            ...(c.measure ? { peak, initial, samples, firstWrite } : {}),
+          };
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
         }

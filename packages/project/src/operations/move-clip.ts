@@ -1,3 +1,4 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipResultProblem,
@@ -79,13 +80,13 @@ export const moveClip: Operation<MoveClipPayload> = {
 
   validate(doc, p) {
     if (p.from === undefined && p.track === undefined)
-      return "Give the clip a new start (from), a new track, or both";
+      return say`Give the clip a new start (from), a new track, or both`;
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     const target = p.track === undefined ? at : findTrack(doc, p.track);
     if (!target) return noTrack(doc, String(p.track));
     const others = target.track.clips.filter((c) => c !== at.clip);
-    const where = ` on track "${target.track.id}"`;
+    const where = say` on track ${quoted(target.track.id)}`;
     const bad = neighbourProblem("moveClip", others, p, p.clip, takenIds(doc), "clip", where);
     if (bad) return bad;
     const place = placeIn(others, p, target.ti === at.ti ? at.ci : undefined);

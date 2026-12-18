@@ -68,6 +68,13 @@ export function readOnlyOf(json: unknown): "newer-version" | undefined {
   return versionProblem(json)?.code === "newer-version" ? "newer-version" : undefined;
 }
 
+/** The only field we can interpret in a newer project. Keep its version so validation
+    still explains why this Kinetic can't read it. */
+export function newerProjectHeader(json: unknown): { schemaVersion: number } | undefined {
+  const v = versionOf(json);
+  return typeof v === "number" && readOnlyOf(json) ? { schemaVersion: v } : undefined;
+}
+
 /**
  * An older project's content brought to the current version in memory, with the ids of
  * `keyframeIdsFor` and the upgrade's warnings (`renamed-v1-key`, `renamed-v2-key`); anything else

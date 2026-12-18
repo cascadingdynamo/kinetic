@@ -102,9 +102,15 @@ export interface SnapshotInfo {
   edits: number | null;
 }
 
-export type SnapshotPreview = { token: string; load: LoadPayload | null } | { refusal: Refusal };
+/** A refusal the user reads in the window: its words may be the window's own (`t`), with the user's
+    data in them. It never goes to an agent, which gets `Refusal`, in Kinetic's sentences. */
+export type ShownRefusal = Omit<Refusal, "message"> & { message: string };
+
+export type SnapshotPreview =
+  | { token: string; load: LoadPayload | null }
+  | { refusal: ShownRefusal };
 export type SnapshotAnswer =
-  | { refusal: Refusal }
+  | { refusal: ShownRefusal }
   | {
       ok: true;
       undo?: string;
@@ -418,6 +424,9 @@ export interface KineticBridge {
     onOpenRequested(cb: (dir: string) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
+    /** Copies what connects an AI app to the open project (`kinetic mcp --config`'s block).
+        Resolves to nothing: it holds this computer's paths. Rejects when it wasn't copied. */
+    copyAiSetup(): Promise<void>;
     /**
      * Opens a file of the open project (a path relative to its folder) in the editor command from
      * settings, or in the first known editor found (Kate, then VS Code). `line` starts at 1. Rejects, with a message

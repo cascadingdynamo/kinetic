@@ -12,6 +12,7 @@ import {
   EASING_NAMES,
   NO_SOUND_YET,
   type PropDef,
+  quoted,
   TRANSFORM_FIELDS,
   UNIT_WORDS,
 } from "@kinetic/engine";
@@ -75,7 +76,7 @@ const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 /** What an operation's section says under its summary, in lines. */
 export function operationLines(op: Operation<unknown>): string[] {
   const about = op.about;
-  if (!about) throw new Error(`Operation "${op.type}" has no about`);
+  if (!about) throw new Error(`Operation ${quoted(op.type)} has no about`);
   const { properties, required } = payloadFields(op);
   const fields = about.fields as Record<string, string>;
   const keys = Object.keys(properties);

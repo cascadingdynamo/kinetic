@@ -15,6 +15,7 @@ import {
   type AppHarness,
   type AppInput,
   clickOn,
+  closeProject,
   EXAMPLE_PROJECT,
   editKey,
   INPUT_WAIT_MS,
@@ -157,8 +158,8 @@ const NO_CHANGED_MARK = `(() => {
 const resetShown = (id: string) =>
   `(() => { const b = document.querySelector('${row(id)} [data-reset]'); return !!b && getComputedStyle(b).visibility === 'visible'; })()`;
 
-/** Where everything is (rounded px): `frame` is the window's content, its App | Project line,
-    the ⋯ line, the section list (every item's title and badge slot), the pane and the footer
+/** Where everything is (rounded px): `frame` is the window's content, its header row and the
+    App | Project switch in it, the section list (every item's title and badge slot), the pane and the footer
     (and its feedback slot); `rows` every slot of every row shown. */
 const LAYOUT = `(() => {
   const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(","); };
@@ -166,7 +167,7 @@ const LAYOUT = `(() => {
   const dialog = d.closest('.k-settings-window');
   const frame = {
     dialog: r(dialog),
-    head: [...dialog.querySelector('.k-settings-tabs').children].map(r).join(" | "),
+    tabs: [d.querySelector('.k-settings-tabs'), ...d.querySelector('.k-settings-tabs').children].map(r).join(" | "),
     bar: r(d.querySelector('.k-settings-bar')),
     nav: r(d.querySelector('.k-settings-nav')),
     pane: r(d.querySelector('.k-settings-pane')),
@@ -190,11 +191,11 @@ const FOOT_CLEAR = `(() => {
   return hit?.closest('.k-settings-foot') ? 'ok' : 'covered by ' + (hit?.className ?? 'nothing');
 })()`;
 
-/** "ok" when the header, the section list and the pane fit their boxes sideways. */
+/** "ok" when the header row, the section list and the pane fit their boxes sideways. */
 const FRAME_FITS = `(() => {
   const d = document.querySelector('[data-settings]');
-  const head = d.closest('.k-settings-window').querySelector('.k-settings-tabs');
-  for (const [name, e] of [['head', head], ['nav', d.querySelector('.k-settings-nav')], ['bar', d.querySelector('.k-settings-bar')]])
+  const head = d.querySelector('.k-settings-bar');
+  for (const [name, e] of [['head', head], ['nav', d.querySelector('.k-settings-nav')]])
     if (e.scrollWidth > e.clientWidth) return name + ' overflows';
   for (const e of head.querySelectorAll('*'))
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible')
@@ -206,6 +207,66 @@ const FRAME_FITS = `(() => {
   }
   return 'ok';
 })()`;
+
+/** "ok" when Settings' header is one row at the window's top: App | Project, the search, ⋯, left
+    to right in that order, each one control tall on one line inside it, the search no narrower
+    than its least width, the row one control and its padding tall (the sections start under it). */
+const ONE_ROW = `(() => {
+  const d = document.querySelector('[data-settings]');
+  const bar = d.querySelector('.k-settings-bar');
+  if (d.closest('.k-settings-window').firstElementChild !== d || d.firstElementChild !== bar)
+    return 'something above the header row';
+  const css = getComputedStyle(bar);
+  const px = (name) => parseFloat(css.getPropertyValue(name));
+  const parts = ['.k-settings-tabs', '[data-settings-search]', '[data-settings-more]'].map((q) => bar.querySelector(q));
+  if (parts.some((p) => !p)) return 'a part is missing';
+  const box = bar.getBoundingClientRect();
+  const b = parts.map((p) => p.getBoundingClientRect());
+  for (const [i, r] of b.entries()) {
+    if (Math.abs(r.height - px('--k-control-h')) > 0.5) return 'part ' + i + ' is ' + r.height + ' tall';
+    if (Math.abs(r.top - b[0].top) > 0.5) return 'part ' + i + ' is on another line';
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) return 'part ' + i + ' is outside the row';
+    if (i > 0 && r.left < b[i - 1].right) return 'part ' + i + ' overlaps the one before';
+  }
+  if (b[1].width < px('--k-headrow-search-min-w') - 0.5) return 'the search is ' + b[1].width + ' wide';
+  const tall = px('--k-control-h') + 2 * px('--k-space-2') + px('--k-line-w');
+  if (Math.abs(box.height - tall) > 0.5) return 'the row is ' + box.height + ' tall, not ' + tall;
+  if (Math.abs(d.querySelector('.k-settings-nav').getBoundingClientRect().top - box.bottom) > 0.5)
+    return 'the sections do not start under the row';
+  return 'ok';
+})()`;
+
+inWindow("Settings' header", () => {
+  it.each([
+    [760, 560],
+    [SETTINGS_MIN.width, SETTINGS_MIN.height],
+  ])(
+    "is one row at %i×%i: App | Project, the search, ⋯; Tab goes through them in that order",
+    async (w, h) => {
+      app = await launchApp({ size: [1280, 800] });
+      const s = await openSettingsWindow(app);
+      await sizeSettings(s, w, h);
+      await s.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+      expect(await s.ui(ONE_ROW)).toBe("ok");
+      expect(await s.ui(FRAME_FITS)).toBe("ok");
+      // App | Project keeps its titles whole in English, even at the least width
+      expect(
+        await s.ui(
+          "[...document.querySelectorAll('.k-settings-tabs [role=radio]')].some((e) => e.scrollWidth > e.clientWidth)",
+        ),
+      ).toBe(false);
+      // the keyboard: the switch, then the search, then ⋯
+      await s.ui(
+        "(document.querySelector('.k-settings-tabs [role=radio][aria-checked=true]').focus(), 0)",
+      );
+      press(s, "Tab");
+      await until(s, "!!document.activeElement?.closest('[data-settings-search]')");
+      press(s, "Tab");
+      await until(s, "document.activeElement?.matches('[data-settings-more]') === true");
+      await shot(s, `header-${w}`, "header");
+    },
+  );
+});
 
 inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
   it("Interface Size 150% applies live and persists; Reset brings 100%, its Undo in the footer restores 150%", async () => {
@@ -270,11 +331,11 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
       expect(((await s.ui(LAYOUT)) as Layout).frame).toEqual(appLayout.frame);
     }
     expect(await s.ui(LAYOUT)).toEqual(appLayout);
-    // Project tab: the same window, App | Project line, ⋯ line, nav box, pane and footer
+    // Project tab: the same window, header row and App | Project in it, nav box, pane and footer
     await clickOn(s, ".k-settings-tabs [role=radio][data-value=project]");
     await until(s, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
     const { frame: project } = (await s.ui(LAYOUT)) as Layout;
-    for (const k of ["dialog", "head", "bar", "nav", "pane", "said", "foot"])
+    for (const k of ["dialog", "tabs", "bar", "nav", "pane", "said", "foot"])
       expect(project[k], k).toBe(appLayout.frame[k]);
     // Video: size (two boxes), frame rate and length edited in place, background shown
     const boxes = (await s.ui(
@@ -1221,6 +1282,8 @@ inWindow("Settings", () => {
         await hover(s, label);
         await until(s, `(${tooltip}) === ${JSON.stringify(LONG)}`);
         expect(await s.ui(FRAME_FITS)).toBe("ok");
+        // App | Project's long titles: the header stays one row, the search at its least width
+        expect(await s.ui(ONE_ROW)).toBe("ok");
         await shot(s, `long-label-${size[0]}`);
         // an extension's segmented choice with long translated option titles fits its column
         await app.ui(`(() => { const api = window.__kineticTest.api;
@@ -1834,6 +1897,76 @@ describe("what agents may do (Settings > Agents, #103)", () => {
   }, 120_000);
 });
 
+describe("Copy AI App Setup (Settings > Agents, #429)", () => {
+  it("puts the setup the command prints on the real clipboard; greyed once no project is open", async () => {
+    const dir = newProfileDir();
+    const project = copyExample();
+    const BUTTON = "document.querySelector('[data-action=\"app.copyAiSetup\"] button')";
+    const pending = "setup-copy-pending";
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, folder: project });
+      const s = await openSettingsOn(app, "kinetic.agents.editing");
+      await until(s, `${BUTTON}?.getAttribute("aria-disabled") === null`);
+      // a marker first, so the copy is known to have landed when it is gone
+      await app.ui(`window.kinetic.clipboard.writeText("${pending}").then(() => 0)`);
+      await s.ui(`(${BUTTON}.click(), 0)`);
+      await until(
+        s,
+        `document.querySelector('[data-settings-said=done]')?.textContent?.startsWith("AI app setup copied")`,
+      );
+      const copied = JSON.parse(await app.clipboardText()).mcpServers.kinetic;
+      const r = await runCli(["mcp", project, "--config"], { cwd: dirname(project) });
+      const printed = JSON.parse(r.stdout).mcpServers.kinetic;
+      // the same program, project and (on Windows) go-between; the script is the test's own
+      expect(copied.command).toBe(printed.command);
+      expect(copied.args.slice(-2)).toEqual(printed.args.slice(-2));
+      expect(copied.args).toHaveLength(printed.args.length);
+      if (process.platform === "win32") {
+        expect(copied.args[0]).toBe(printed.args[0]);
+        expect(existsSync(copied.args[0])).toBe(true);
+        expect(copied.env.ELECTRON_RUN_AS_NODE).toBe("1");
+      }
+      // the picture for review: CI uploads this folder (an off-screen extra window has no pixels)
+      if (realExtraWindows()) {
+        await s.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+        await s.settle();
+        const out = join(dirname(fileURLToPath(import.meta.url)), "../kit-snapshots/out");
+        mkdirSync(out, { recursive: true });
+        writeFileSync(join(out, "settings-copy-ai-setup.png"), await s.capture());
+      }
+
+      // found by search, and counted in its section's badge
+      await s.ui(`document.querySelector('${SEARCH_INPUT}').focus()`);
+      typeText(s, "ai app setup");
+      await until(s, `!!document.querySelector('[data-group=agents]') && !!${BUTTON}`);
+      expect(((await s.ui(SECTION_COUNTS)) as Record<string, string>).agents).toBe("1");
+      press(s, "Escape");
+      await until(s, "!document.querySelector('[data-settings][data-searching]')");
+
+      // greyed in place: the focus stays on it, and the reason is heard there
+      await until(s, `!!${BUTTON}`);
+      await s.ui(`${BUTTON}.focus()`);
+      await closeProject(app);
+      await until(s, `${BUTTON}?.getAttribute("aria-disabled") === "true"`);
+      expect(await s.ui(`document.activeElement === ${BUTTON}`)).toBe(true);
+      expect(
+        await s.ui(
+          `document.getElementById(${BUTTON}.getAttribute("aria-describedby"))?.textContent`,
+        ),
+      ).toBe("Open a project first");
+      await app.ui(`window.kinetic.clipboard.writeText("${pending}").then(() => 0)`);
+      await s.ui(`(${BUTTON}.click(), 0)`);
+      await app.whenSettled();
+      expect(await app.clipboardText()).toBe(pending);
+    } finally {
+      await app?.quit("cleanup");
+      app = undefined;
+      removeTestDir(dir);
+      removeExampleCopy(project);
+    }
+  });
+});
+
 describe("a choice whose stored value can't be used", () => {
   it("shows none chosen, with a reset; the first choice of any kind counts, the default too", async () => {
     const dir = newProfileDir();
@@ -1897,7 +2030,12 @@ inWindow("the Agents section", () => {
     const s = await openSettingsOn(app, "kinetic.agents.editing");
     await sizeSettings(s, w, h);
     expect(await s.ui(NO_OVERFLOW)).toBe("ok");
-    expect(await s.ui(`document.querySelectorAll('[data-settings] [role=radio]').length`)).toBe(9);
+    // the section's own choices (App | Project in the header row is not one of them)
+    expect(
+      await s.ui(
+        `document.querySelectorAll('[data-settings] .k-settings-pane [role=radio]').length`,
+      ),
+    ).toBe(9);
     await shot(s, `agents-${w}`, "103");
   });
 });
@@ -2138,11 +2276,39 @@ inWindow("a question inside an action (Task 21 review)", () => {
 });
 
 /**
+ * "ok" when a section's actions are set apart from its settings: the space between the last
+ * setting's control and the first action is at least twice the space between two settings (with
+ * only one setting shown, twice its row's own padding). Else what is wrong.
+ */
+const ACTION_GAP = `(() => {
+  const space = (a, b) =>
+    b.children[1].getBoundingClientRect().top - a.children[1].getBoundingClientRect().bottom;
+  for (const grid of document.querySelectorAll('[data-settings] .k-settings-rows')) {
+    const settings = [...grid.querySelectorAll('.k-settings-row:not([data-action])')];
+    const action = grid.querySelector('.k-settings-row[data-action]');
+    const last = settings.at(-1);
+    if (!last || !action) continue;
+    const st = getComputedStyle(last);
+    const between = settings.length > 1
+      ? space(settings.at(-2), last)
+      : parseFloat(st.paddingTop) + parseFloat(st.paddingBottom);
+    const above = space(last, action);
+    if (above < 2 * between)
+      return 'the action ' + action.dataset.action + ' looks like part of the setting above it: ' +
+        above + ' px between them, at least ' + 2 * between + ' needed (twice the ' + between +
+        ' px between two settings)';
+  }
+  return 'ok';
+})()`;
+
+/**
  * The row grid of a section, by class (the owner, 2026-12-06): no label is cut while there is
  * room (the label column is as wide as the longest label needs, and gives up room only when the
  * values truly need it), every row's value
  * starts at one left edge, and the last used column (the resets, else the badges) ends at the
- * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. "ok" or what is wrong.
+ * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. An action's row can never
+ * use a badge or a reset, so it has neither: its button starts at the same left edge and stays
+ * inside the pane's, set apart from the settings above (ACTION_GAP). "ok" or what is wrong.
  */
 const ROW_GRID = `(() => {
   const pane = document.querySelector('[data-settings] .k-settings-pane');
@@ -2154,13 +2320,19 @@ const ROW_GRID = `(() => {
   const lefts = new Set(rows.map((r) => Math.round(r.children[1].getBoundingClientRect().left)));
   if (lefts.size !== 1) return 'values start at ' + [...lefts].join(', ');
   for (const r of rows) {
+    if (r.matches('[data-action]')) {
+      const b = r.querySelector('button').getBoundingClientRect();
+      if (Math.abs(b.left - [...lefts][0]) >= 1) return 'action starts at ' + b.left;
+      if (b.right >= edge + 1) return 'action ends at ' + b.right + ', the edge is ' + edge;
+      continue;
+    }
     const used = [...r.querySelectorAll('.k-settings-states .k-badge-group, .k-settings-reset')]
       .filter((e) => e.getClientRects().length > 0)
       .map((e) => e.getBoundingClientRect().right);
     const right = Math.max(...used);
     if (Math.abs(right - edge) >= 1) return 'last column ends at ' + right + ', the edge is ' + edge;
   }
-  return 'ok';
+  return ${ACTION_GAP};
 })()`;
 
 /**
@@ -2287,6 +2459,17 @@ inWindow("the settings row grid", () => {
           await shot(s, `grid-${zoom}x-${id}`, "r3");
         }
       }
+      // in search results too: "p" finds settings of Agents and its action
+      await clickOn(s, ".k-settings-tabs [role=radio][data-value=app]");
+      await until(s, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
+      await s.ui(`document.querySelector('${SEARCH_INPUT}').focus()`);
+      typeText(s, "p");
+      await until(
+        s,
+        "!!document.querySelector('[data-group=agents] [data-setting]') && !!document.querySelector('[data-group=agents] [data-action]')",
+      );
+      await s.settle();
+      expect(await s.ui(ACTION_GAP)).toBe("ok");
     },
   );
 });

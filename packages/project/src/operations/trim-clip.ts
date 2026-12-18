@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipResultProblem,
@@ -103,7 +104,7 @@ export const trimClip: Operation<TrimClipPayload> = {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     if (Number(trimmed(at.clip, p, isVisual(at.track)).duration) < 1)
-      return "A clip must be at least 1 frame long";
+      return say`A clip must be at least 1 frame long`;
     return null;
   },
 

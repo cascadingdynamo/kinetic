@@ -54,6 +54,7 @@
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
  */
+import { say } from "@kinetic/engine";
 import {
   type ChangeResult,
   changeResult,
@@ -87,6 +88,7 @@ import type {
   ProjectChangeBy,
   ProjectOutsideChange,
   ProjectPayload,
+  ShownRefusal,
   SnapshotAnswer,
 } from "../shared/bridge.js";
 import {
@@ -941,7 +943,7 @@ type Outcome =
 
 /** A refusal of a batch: the operation's own (with `index`, which call, from 0, in a batch of
     several), or main's (`code` its problem's key). */
-export type BatchRefusal = Refusal & { index?: number };
+export type BatchRefusal = ShownRefusal & { index?: number };
 
 /** What `applyBatchResult` answers: the shared `ChangeResult`, or the refusal. */
 export type BatchResult = { ok: true; result: ChangeResult } | { ok: false; refusal: BatchRefusal };
@@ -975,7 +977,7 @@ export async function applyBatchResult(
 /** No project is open (or it closed while the batch waited). */
 export const NO_PROJECT: BatchRefusal = {
   code: "project.none",
-  message: "No project is open, so nothing was changed",
+  message: say`No project is open, so nothing was changed`,
 };
 
 /** The refusal of a batch the page's own run refused. */

@@ -37,6 +37,7 @@ import { controlKind, valueText, visibleSections } from "../../src/ui/settings/t
 import { inSettings } from "../../src/ui/settings/window-key.js";
 import { useStore } from "../../src/ui/store.js";
 import { MAIN_WINDOW, runInWindow } from "../../src/ui/window-scope.js";
+import { tokenPx, UI_DIR } from "./look-scan.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
@@ -136,6 +137,11 @@ describe("sections and rows", () => {
     ).map((s) => s.id);
     expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output"]);
     expect(app).not.toContain("layout");
+  });
+  it("only Agents offers an action, the one that copies the AI app setup", () => {
+    expect(CORE_SECTIONS.filter((s) => s.actions).map((s) => [s.id, s.actions])).toEqual([
+      ["agents", ["app.copyAiSetup"]],
+    ]);
   });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
     expect(
@@ -270,6 +276,23 @@ describe("a row never marks a value as changed from its default", () => {
       /visibility:\s*hidden/,
     );
     expect(css).not.toMatch(/k-settings-reset[^{]*\{[^}]*display:\s*none/);
+  });
+});
+
+describe("a section's actions are set apart from its settings", () => {
+  const css = readFileSync(join(UI_DIR, "settings", "settings.css"), "utf8");
+  // the spacing token of `prop` in the rule whose selector is exactly `sel`, in px
+  const px = (sel: string, prop: string) => {
+    const at = css.indexOf(`\n${sel} {`);
+    expect(at, `settings.css has no rule ${sel}`).toBeGreaterThan(-1);
+    const rule = css.slice(at, css.indexOf("}", at));
+    return tokenPx(new RegExp(`\\s${prop}: var\\((--k-space-\\d)\\)`).exec(rule)?.[1] ?? prop);
+  };
+  it("the space above the first action is at least twice the space between two settings", () => {
+    const between = 2 * px(".k-settings-row", "padding");
+    const above =
+      between + px(".k-settings-row:not(.k-settings-action) + .k-settings-action", "margin-top");
+    expect(above).toBeGreaterThanOrEqual(2 * between);
   });
 });
 
@@ -488,10 +511,14 @@ describe("the window's layout comes from the kit (shared with New Project)", () 
     expect(out).not.toContain("k-dialogfoot-actions");
   });
 
-  it("the line under the header is the kit's HeaderRow: the search filling it, then ⋯", () => {
+  it("the header is one row, the kit's HeaderRow: App | Project, the search filling the rest, then ⋯", () => {
     const out = html();
+    expect(out).not.toContain('class="k-settings-tabs"');
     expect(out).toMatch(
-      /<div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-search"><div class="k-searchfield k-settings-search" data-settings-search="true">/,
+      /^<div class="k-settings-window [^"]*"><div class="k-settings"[^>]*><div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-lead"><div role="radiogroup"[^>]*class="k-seg k-settings-tabs"/,
+    );
+    expect(out).toMatch(
+      /<div class="k-headrow-search"><div class="k-searchfield k-settings-search" data-settings-search="true">/,
     );
     expect(out).toMatch(
       /<span class="k-headrow-more"><span class="k-tip-anchor"><button[^>]*data-settings-more/,

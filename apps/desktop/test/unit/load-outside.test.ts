@@ -68,7 +68,7 @@ describe("an asset", () => {
     };
   };
   const refused = (path: string, id = "a0") =>
-    `schema: asset path must stay inside the project folder: ${path} (asset "${id}")`;
+    `schema: asset path must stay inside the project folder: "${path}" (asset "${id}")`;
 
   it("is refused for a link that leads outside, and the place isn't looked at", async () => {
     write(join(outside, "there.png"));
@@ -112,7 +112,7 @@ describe("an asset", () => {
       paths.push("round.png", "dangling.png");
     }
     expect((await load(paths)).said).toEqual(
-      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: ${p}`),
+      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: "${p}"`),
     );
   });
 
@@ -148,7 +148,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     write(join(outside, "index.ts"), "export const a = 1;");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -156,7 +156,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     const spec = join(outside, "lib.ts").replaceAll("\\", "/");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -164,7 +164,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     link(outside, join(dir, "lib"));
     const { there, gone } = await both('import { a } from "../lib/lib"; a;');
-    expect(there).toEqual([["'../lib/lib' is outside the project folder", "components/X.ts", 1]]);
+    expect(there).toEqual([['"../lib/lib" is outside the project folder', "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -177,7 +177,7 @@ describe("an import", () => {
     mkdirSync(join(dir, "components", "lib"), { recursive: true });
     symlinkSync(join(outside, "lib.ts"), join(dir, at));
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -250,7 +250,7 @@ describe("an import", () => {
     write(join(dir, "components", "s.css"), css);
     expect(await messages('import "./s.css";')).toEqual([
       [
-        'components/s.css is a style sheet, which a component can only import as text: with { type: "text" }',
+        '"components/s.css" is a style sheet, which a component can only import as text: with { type: "text" }',
         "components/X.ts",
         1,
       ],
@@ -277,7 +277,7 @@ describe("an import", () => {
     );
     const [said] = await messages('import "../shared/a.TS";');
     expect(said).toEqual([
-      'No loader is configured for ".TS" files: shared/a.TS',
+      'No loader is configured for ".TS" files: "shared/a.TS"',
       "components/X.ts",
       1,
     ]);
@@ -296,7 +296,7 @@ describe("an import", () => {
     link(at === "node_modules" ? outside : join(outside, "x"), join(dir, at));
     const { there, gone } = await both('import { a } from "../shared/lib"; a;');
     expect(there.map(([m]) => m)).toEqual([
-      `${at} is a link that leads outside the project folder`,
+      `"${at}" is a link that leads outside the project folder`,
     ]);
     expect(gone).toEqual(there);
     // a project without components needs none of them
@@ -304,9 +304,82 @@ describe("an import", () => {
     expect((await bundleComponents(dir)).problems).toEqual([]);
   });
 
+  describe("with project configuration (#514)", () => {
+    it.each(["main", "module", "browser"])(
+      "checks a package's %s before resolution",
+      async (key) => {
+        write(
+          join(dir, "node_modules", "pkg", "package.json"),
+          JSON.stringify({ [key]: "../../../outside/entry.js" }),
+        );
+        write(join(outside, "entry.js"), "export default 1;");
+        const { there, gone } = await both('import "pkg";');
+        expect(there).toEqual([
+          [
+            '"node_modules/pkg/package.json" points outside the project folder',
+            "components/X.ts",
+            1,
+          ],
+        ]);
+        expect(gone).toEqual(there);
+      },
+    );
+
+    it("checks the target of a package entry, including an implied index", async () => {
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"./dist"}');
+      link(outside, join(dir, "node_modules/pkg/dist"));
+      write(join(outside, "index.js"), "export default 1;");
+      const { there, gone } = await both('import "pkg";');
+      expect(there[0]?.[0]).toBe(
+        '"node_modules/pkg/package.json" points outside the project folder',
+      );
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["tsconfig.json", '{"extends":"../outside/options.json"}'],
+      ["components/jsconfig.json", '{"compilerOptions":{"baseUrl":"../../outside"}}'],
+      ["components/tsconfig.json", '{"compilerOptions":{"paths":{"lib":["../../outside/lib"]}}}'],
+      ["tsconfig.json", '{"exte\\u006eds" /* local config */ : "../outside/options.json"}'],
+      [".pnp.data.json", "{}"],
+    ])("checks redirects in %s before loading code", async (name, settings) => {
+      write(join(dir, name), settings);
+      write(join(outside, "options.json"), "{}");
+      const { there, gone } = await both("");
+      expect(there).toHaveLength(1);
+      expect(there[0]?.[0]).toContain(`"${name}"`);
+      expect(gone).toEqual(there);
+    });
+
+    it("accepts compiler options, package entries and conditional exports", async () => {
+      write(join(dir, "tsconfig.json"), '{\n// "paths": {}\n"compilerOptions":{"strict":true,},}');
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"lib/main.js"}');
+      write(join(dir, "node_modules/pkg/tsconfig.json"), '{"extends":"./build.json"}');
+      write(join(dir, "node_modules/pkg/lib/main.js"), 'export { color } from "@local/palette";');
+      write(
+        join(dir, "node_modules/@local/palette/package.json"),
+        '{"exports":{".":{"browser":"./dist/browser.js","default":"./dist/index.js"}}}',
+      );
+      write(
+        join(dir, "node_modules/@local/palette/dist/browser.js"),
+        'export const color = "sky";',
+      );
+      write(join(dir, "components/X.ts"), 'import { color } from "pkg"; export default color;');
+      const { code, problems } = await bundleComponents(dir);
+      expect(problems).toEqual([]);
+      expect(code).toContain('"sky"');
+    });
+
+    it("refuses configuration it cannot check and names the file", async () => {
+      write(join(dir, "package.json"), "{}".padEnd(1024 * 1024 + 1));
+      const [problem] = await messages("");
+      expect(problem?.[0]).toContain('Could not check "package.json"');
+    });
+  });
+
   describe("with a pattern", () => {
     const refusal = (pattern: string) => [
-      `'${pattern}' is outside the project folder, or a link in there leads outside`,
+      `"${pattern}" is outside the project folder, or a link in there leads outside`,
       "components/X.ts",
       1,
     ];
@@ -360,7 +433,7 @@ describe("an import", () => {
       const { there, gone } = await both(code);
       expect(there).toEqual([
         [
-          "sub/a/tsconfig.json is a link that leads outside the project folder",
+          '"sub/a/tsconfig.json" is a link that leads outside the project folder',
           "components/X.ts",
           1,
         ],
@@ -459,7 +532,7 @@ describe("an import", () => {
       write(file);
       chmodSync(file, 0);
       const [said] = await messages('import { a } from "../shared/lib"; a;');
-      expect(said?.[0]).toMatch(/^Cannot read file ".*lib.ts": permission denied$/);
+      expect(said?.[0]).toMatch(/^"Cannot read file '.*lib.ts': permission denied"$/);
     },
   );
 
@@ -471,7 +544,7 @@ describe("an import", () => {
 
   it("a missing one is still esbuild's to say", async () => {
     const [said] = await messages('import { a } from "./gone"; a;');
-    expect(said?.[0]).toBe('Could not resolve "./gone"');
+    expect(said?.[0]).toBe("\"Could not resolve './gone'\"");
   });
 });
 

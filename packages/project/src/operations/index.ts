@@ -1,4 +1,16 @@
-import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import {
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  named,
+  pathText,
+  quoted,
+  type Sentence,
+  say,
+  tooDeepAt,
+  tooDeepProblem,
+  uncapitalized,
+  zodSays,
+} from "@kinetic/engine";
 import { holdsUnwritableNumber } from "../plain-json.js";
 import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
@@ -103,6 +115,7 @@ export {
   VERIFY_KINDS,
   type VerifyKind,
 } from "./types.js";
+
 export { unknownMember } from "./unknown-member.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { FPS_RANGE, type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
@@ -130,10 +143,10 @@ function applyOnce(
     if (!op)
       return refused({
         code: "operation.unknown",
-        message: `There is no operation "${call.type}"`,
+        message: say`There is no operation ${quoted(call.type)}`,
       });
     // a payload nested too deep would overflow the walks after it (#263)
-    const deep = tooDeepProblem(call.payload, "The payload", MAX_PAYLOAD_DEPTH);
+    const deep = tooDeepProblem(call.payload, say`The payload`, MAX_PAYLOAD_DEPTH);
     if (deep !== null) return refused({ code: `${call.type}.tooDeep`, message: deep });
     const parsed = op.schema.safeParse(call.payload);
     if (!parsed.success) {
@@ -158,7 +171,7 @@ function applyOnce(
     // the message only: a stack never reaches an agent
     return refused({
       code: `${call.type}.failed`,
-      message: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}`,
+      message: say`${named(call.type)} failed: ${quoted(e instanceof Error ? e.message : String(e))}`,
     });
   }
 }
@@ -170,11 +183,11 @@ const refused = (refusal: Refusal): OperationProblem => ({ problem: refusal.mess
  * The refusal of a change whose undo would be refused for `reason`: a clause is joined into one
  * sentence; a reason that is already whole sentences stands as written.
  */
-function undoImpossible(type: string, reason: string): OperationProblem {
-  const r = `${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+function undoImpossible(type: string, reason: Sentence): OperationProblem {
+  const r = uncapitalized(reason);
   const problem = /[.!?]$/.test(reason)
-    ? `This change couldn't be undone: ${r} Kinetic can't write it back, so fix it in project.json.`
-    : `This change couldn't be undone: ${r}, so Kinetic can't write it back. Fix it in project.json.`;
+    ? say`This change couldn't be undone: ${r} Kinetic can't write it back, so fix it in project.json.`
+    : say`This change couldn't be undone: ${r}, so Kinetic can't write it back. Fix it in project.json.`;
   return {
     kind: "undo-impossible",
     problem,
@@ -308,7 +321,7 @@ function batchOnce(
       if (calls.length === 1) return r;
       return {
         ...r,
-        problem: `Change ${i + 1} of ${calls.length} (${call.type}): ${r.problem}`,
+        problem: say`Change ${i + 1} of ${calls.length} (${named(call.type)}): ${r.problem}`,
         at: { index: i, reason: r.problem },
       };
     }
@@ -399,7 +412,8 @@ function writesWithin(
   return firstDifference(d, to) === null;
 }
 
-const textProblem = (code: string, message: string): OperationProblem => refused({ code, message });
+const textProblem = (code: string, message: Sentence): OperationProblem =>
+  refused({ code, message });
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -412,13 +426,13 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
  */
 export interface OperationProblem {
   /** The refusal's message (in a batch of more than one call, prefixed with which call). */
-  problem: string;
+  problem: Sentence;
   /** The refusal itself (refusal.ts): its code, message, field and what would be accepted. In a
       batch, the refused call's own. */
   refusal: Refusal;
   kind?: "undo-impossible";
   /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
-  at?: { index: number; reason: string };
+  at?: { index: number; reason: Sentence };
 }
 
 /** The frame rate `doc`'s settings hold, if any. */
@@ -460,10 +474,10 @@ function sharedRulesProblem(op: Operation<unknown>, before: ProjectDoc, after: P
 }
 
 /** What it writes must load again (#263: parseProjectText refuses a file nested deeper). */
-const depthProblem = (after: ProjectDoc): string | null =>
+const depthProblem = (after: ProjectDoc): Sentence | null =>
   tooDeepAt(after, MAX_JSON_DEPTH) === null
     ? null
-    : `the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`;
+    : say`the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`;
 
 /** Every shared rule and the depth, never the operation's own `check` (`bringsBack`). */
 const sharedProblem = (op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason =>
@@ -484,16 +498,17 @@ function undoProblem(
   after: ProjectDoc,
   call: OperationCall,
   ctx: OperationContext,
-): string | null {
+): Sentence | null {
   const op = getOperation(call.type);
-  if (!op) return `unknown operation "${call.type}"`;
+  if (!op) return say`unknown operation ${quoted(call.type)}`;
   const parsed = op.schema.safeParse(call.payload);
-  if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
+  const issue = parsed.success ? undefined : parsed.error.issues[0];
+  if (!parsed.success) return issue ? zodSays(issue) : say`wrong shape`;
   let back: ProjectDoc;
   try {
     back = op.apply(after, parsed.data, ctx);
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return say`${quoted(e instanceof Error ? e.message : String(e))}`;
   }
   const differs = firstDifference(back, before);
   // a value JSON can't write (1e400 reads as Infinity) can't be put back, however exactly
@@ -502,8 +517,8 @@ function undoProblem(
   if (reason !== null) return reasonText(reason);
   const broken = resultProblem(op, after, parsed.data, back, ctx);
   if (broken !== null) return reasonText(broken);
-  const where = differs !== null && differs.length > 0 ? ` (at ${differs.join(".")})` : "";
-  return `it wouldn't give back the project as it was${where}`;
+  const where = differs !== null && differs.length > 0 ? say` (at ${pathText(differs)})` : "";
+  return say`it wouldn't give back the project as it was${where}`;
 }
 
 /**
@@ -523,12 +538,13 @@ export function applyOperationToText(
   const src = text.startsWith("﻿") ? text.slice(1) : text;
   let doc: unknown;
   try {
-    doc = JSON.parse(src);
+    doc = JSON.parse(src) as unknown;
   } catch {
-    return textProblem("project.notJson", "project.json is not valid JSON");
+    return textProblem("project.notJson", say`project.json is not valid JSON`);
   }
-  if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
-  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (!isObject(doc))
+    return textProblem("project.notObject", say`project.json is not a JSON object`);
+  const deep = tooDeepProblem(doc, say`project.json`, MAX_JSON_DEPTH);
   if (deep !== null) return textProblem("project.tooDeep", deep);
   const r = applyOperation(doc, call, ctx);
   if ("problem" in r) return r;
@@ -562,12 +578,13 @@ export function applyBatchToText(
   const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
   let doc: unknown;
   try {
-    doc = JSON.parse(src);
+    doc = JSON.parse(src) as unknown;
   } catch {
-    return textProblem("project.notJson", "project.json is not valid JSON");
+    return textProblem("project.notJson", say`project.json is not valid JSON`);
   }
-  if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
-  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (!isObject(doc))
+    return textProblem("project.notObject", say`project.json is not a JSON object`);
+  const deep = tooDeepProblem(doc, say`project.json`, MAX_JSON_DEPTH);
   if (deep !== null) return textProblem("project.tooDeep", deep);
   const r = applyBatch(doc, calls, ctx, o);
   if ("problem" in r) return r;

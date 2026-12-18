@@ -3,7 +3,7 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
-import { type ClipError, defaultTransform } from "@kinetic/engine";
+import { type ClipError, defaultTransform, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
@@ -18,10 +18,20 @@ const pending: Pending[] = [];
 let loadAnswer: () => Promise<unknown> = () => Promise.resolve({ problems: [], components: {} });
 /** What the page published to main: [dir, components]. */
 const published: unknown[][] = [];
+const skips: Set<string>[] = [];
 
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
   isSuperseded: () => false,
   PreviewWorker: class {
+    readonly disabled = new Set<string>();
+    constructor() {
+      skips.push(this.disabled);
+    }
+    retry(id?: string) {
+      const retried = [...this.disabled].filter((clip) => id === undefined || clip === id);
+      for (const clip of retried) this.disabled.delete(clip);
+      return retried;
+    }
     load() {
       return loadAnswer();
     }
@@ -45,9 +55,8 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
 
 const { beginGesture, cancelGesture, endGestureFirst } = await import("../../src/ui/history.js");
 const { useStore } = await import("../../src/ui/store.js");
-const { attachCanvas, getPreviewGeometry, startPlayback } = await import(
-  "../../src/ui/panels/preview/playback.js"
-);
+const { attachCanvas, getPreviewGeometry, startPlayback, retryPreview, canRetryPreview } =
+  await import("../../src/ui/panels/preview/playback.js");
 
 const transfer = vi.fn();
 let now = 0;
@@ -75,6 +84,7 @@ async function step(ms: number) {
 beforeEach(async () => {
   loadAnswer = () => Promise.resolve({ problems: [], components: {} });
   published.length = 0;
+  skips.length = 0;
   vi.stubGlobal("window", {
     kinetic: { project: { publishComponents: (...a: unknown[]) => published.push(a) } },
   });
@@ -123,6 +133,109 @@ afterEach(() => {
 });
 
 describe("preview playback engine", () => {
+  it("never carries disabled clips or late frames across opens of the same code", async () => {
+    const project = st().project;
+    if (!project) throw new Error("no project");
+    skips[0]?.add("box");
+    move();
+    await answer();
+    expect(skips).toHaveLength(1);
+    expect(skips[0]?.has("box")).toBe(true);
+    for (const dir of ["/p", "/next"]) {
+      st().setFrame(10);
+      const stale = pending.shift();
+      expect(stale?.frame).toBe(10);
+      transfer.mockClear();
+      st().applyPayload({
+        dir,
+        name: "p",
+        load: project.load,
+        problems: [],
+        changed: [],
+        reason: "open",
+      });
+      expect(skips.at(-1)?.size).toBe(0);
+      expect(pending[0]?.frame).toBe(0);
+      stale?.resolve();
+      await flush();
+      expect(transfer).toHaveBeenCalledExactlyOnceWith(null); // clear only, no previous pixels
+      await answer();
+      expect(getPreviewGeometry()?.frame).toBe(0);
+      skips.at(-1)?.add("box");
+    }
+  });
+
+  it("retries a paused frame once and discards an earlier answer or failure", async () => {
+    const disabled = skips[0] as Set<string>;
+    disabled.add("box");
+    expect(retryPreview("other")).toBe(false);
+    expect(canRetryPreview("box")).toBe(true);
+    expect(retryPreview("box")).toBe(true);
+    expect(retryPreview("box")).toBe(false);
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    for (const n of [1, 2]) {
+      disabled.add("box");
+      st().setFrame(n);
+      const stale = pending.shift();
+      transfer.mockClear();
+      expect(retryPreview()).toBe(true);
+      expect(canRetryPreview()).toBe(false);
+      if (n === 1) stale?.resolve();
+      else stale?.reject(new Error("old frame"));
+      await flush();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(pending.map((p) => p.frame)).toEqual([n]);
+      await answer();
+      expect(transfer).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("only the user can retry disabled clips, even when they are off the current frame", async () => {
+    const { registerPlaybackCommands, retryDisabled } = await import(
+      "../../src/ui/panels/preview/commands.js"
+    );
+    const { availableCommands, runCommand } = await import("../../src/ui/commands/registry.js");
+    const off = registerPlaybackCommands();
+    try {
+      const id = "render.retryDisabled";
+      const offered = () => availableCommands().some((c) => c.id === id);
+      const disabled = skips[0] as Set<string>;
+      expect(offered()).toBe(false);
+      disabled.add("first");
+      disabled.add("second");
+      expect(st().clipErrors).toEqual([]);
+      expect(offered()).toBe(true);
+      await runCommand(id, { by: "agent:test" });
+      await runCommand(id, { by: "extension:test" });
+      expect([...disabled]).toEqual(["first", "second"]);
+      expect(pending).toHaveLength(0);
+      expect(retryDisabled("first")).toBe(true);
+      expect([...disabled]).toEqual(["second"]);
+      await answer();
+      await runCommand(id, { via: "palette" });
+      expect(offered()).toBe(false);
+      expect(pending).toHaveLength(1);
+      await answer();
+    } finally {
+      off();
+    }
+  });
+
+  it("does not offer the same retry again until that frame has answered", async () => {
+    const disabled = skips[0] as Set<string>;
+    disabled.add("box");
+    expect(retryPreview("box")).toBe(true);
+    // The watchdog has stopped the clip again but the replacement worker is still loading.
+    disabled.add("box");
+    expect(canRetryPreview()).toBe(false);
+    expect(retryPreview("box")).toBe(false);
+    expect(retryPreview()).toBe(false);
+    await answer();
+    expect(canRetryPreview("box")).toBe(true);
+    expect(canRetryPreview()).toBe(true);
+  });
+
   it("publishes only the geometry of the bitmap on the paused canvas", async () => {
     st().setFrame(11);
     expect(getPreviewGeometry()?.frame).toBe(0);
@@ -217,7 +330,7 @@ describe("preview playback engine", () => {
       component: "Box",
       frame: 0,
       kind: "draw-threw",
-      message: "failed",
+      message: say`failed`,
       location: { file: "components/Box.ts", line: 2, column: 1 },
     };
     for (let save = 0; save < 2; save++) {

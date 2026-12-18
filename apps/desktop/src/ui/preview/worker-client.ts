@@ -6,19 +6,23 @@
  *
  * Watchdog, as the render host's `Run` (host/host.ts): when a clip's draw() does not finish within
  * `frameTimeoutMs`, the worker is terminated, the clip is skipped (drawn as a placeholder), a new
- * worker reloads the project and the request is sent again. Skips last until the component code
- * changes. Any other phase (loading the project, which runs the components' module code, or
- * handing a frame over) that makes no progress for `stallTimeoutMs` terminates the worker and
+ * worker reloads the project and the request is sent again. Skips last until the user retries,
+ * opens a project or changes component code. Any other phase (loading the project, which
+ * runs the components' module code, or handing a frame over) that makes no progress for
+ * `stallTimeoutMs` terminates the worker and
  * fails what is waiting. A load with new component code replaces a worker that still has
  * unanswered work, so fixing frozen code recovers the preview. Only one frame request is in
  * flight; a newer request supersedes a queued one.
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { pictureOf, workerMessage, workerStopped } from "../../shared/worker-messages.js";
+import { checkLoad, clipErrorsOf } from "../../shared/worker-words.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import {
   type ClipGeometry,
   type DiagMessage,
+  disabledMessage,
   type FromWorker,
   type LoadPayload,
   type ToWorker,
@@ -84,6 +88,8 @@ interface Waiter<T> {
 
 interface FrameRequest extends Waiter<PreviewFrame> {
   frame: number;
+  /** A retry belongs to the next request, even if this one has to restart. */
+  skip: string[];
   /** Clips the watchdog stopped while drawing this request (they get a "stopped" clip error). */
   stopped: Set<string>;
   watchdogErrors: ClipError[];
@@ -98,7 +104,10 @@ export interface Loaded {
 }
 
 /** What the worker will answer next, in order (it handles its messages one after another). */
-type Expect = { kind: "load"; waiters: Waiter<Loaded>[] } | { kind: "frame"; req: FrameRequest };
+/** `project`: the project.json that load sent, checked here against the components it describes. */
+type Expect =
+  | { kind: "load"; waiters: Waiter<Loaded>[]; project: unknown }
+  | { kind: "frame"; req: FrameRequest };
 
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
@@ -112,6 +121,8 @@ export class PreviewWorker {
   /** One timer, as in the host's Run: the per-clip watchdog or the stall guard. */
   private timer: ReturnType<typeof setTimeout> | undefined;
   private drawing = false;
+  private drew = false;
+  private picture = pictureOf(null);
   private disposed = false;
 
   private readonly onDiag: (m: DiagMessage) => void;
@@ -150,7 +161,7 @@ export class PreviewWorker {
         return;
       }
       this.post({ type: "load", ...p });
-      this.expecting.push({ kind: "load", waiters: [waiter] });
+      this.expecting.push({ kind: "load", waiters: [waiter], project: p.project });
       this.guard();
     });
   }
@@ -173,6 +184,18 @@ export class PreviewWorker {
     });
   }
 
+  get disabled(): ReadonlySet<string> {
+    return this.skip;
+  }
+
+  /** Only clips stopped by this watchdog qualify. A worker's own errors never do. */
+  retry(clip?: string): string[] {
+    if (clip !== undefined) return this.skip.delete(clip) ? [clip] : [];
+    const all = [...this.skip];
+    this.skip.clear();
+    return all;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -187,13 +210,30 @@ export class PreviewWorker {
     // Relative to the page: kinetic-ui://app/render-worker.js, the module the render host uses.
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.picture = pictureOf(null);
+    this.drew = false;
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (this.worker === worker) this.handle(e.data);
+      if (this.worker !== worker) return;
+      const head = this.expecting[0];
+      const phase =
+        head?.kind === "load"
+          ? "load"
+          : head?.kind === "frame"
+            ? this.drew
+              ? "bitmap"
+              : "draw"
+            : "busy";
+      const frame = head?.kind === "frame" ? head.req.frame : -1;
+      try {
+        this.handle(workerMessage(e.data, phase, frame, this.picture));
+      } catch (err) {
+        this.failAll(new PreviewRenderError((err as Error).message));
+      }
     };
     worker.onerror = (e) => {
       if (this.worker !== worker) return;
       e.preventDefault();
-      this.failAll(new PreviewRenderError(`render worker failed: ${e.message || "unknown error"}`));
+      this.failAll(new PreviewRenderError(workerStopped(e.message || "unknown error")));
     };
     return worker;
   }
@@ -206,11 +246,12 @@ export class PreviewWorker {
     if (!this.worker && this.payload) {
       // The last worker was stopped (a stall or a crash): load the project into a new one first.
       this.post({ type: "load", ...this.payload });
-      this.expecting.push({ kind: "load", waiters: [] });
+      this.expecting.push({ kind: "load", waiters: [], project: this.payload.project });
     }
     const req: FrameRequest = {
       frame,
       ...waiter,
+      skip: [...this.skip],
       stopped: new Set(),
       watchdogErrors: [],
       code: this.payload?.componentCode ?? "",
@@ -224,7 +265,7 @@ export class PreviewWorker {
     this.post({
       type: "bitmap",
       frame: req.frame,
-      skip: [...this.skip],
+      skip: req.skip,
       frameTimeoutMs: this.frameTimeoutMs,
     });
     this.expecting.push({ kind: "frame", req });
@@ -282,17 +323,24 @@ export class PreviewWorker {
         }, this.frameTimeoutMs);
         return;
       case "drew":
+        this.drew = true;
         this.drawing = false;
         this.guard();
         return;
       case "loaded": {
         const e = this.expecting.shift();
-        if (e?.kind === "load")
-          for (const w of e.waiters) w.resolve({ problems: m.problems, components: m.components });
+        if (e?.kind === "load") {
+          // made here, not in the worker, whose component code could change the words
+          const { problems, projectLoaded } = checkLoad(m.problems, e.project, m.components);
+          // A failed reload keeps drawing the previous valid project, without editable handles.
+          if (projectLoaded) this.picture = pictureOf(e.project);
+          for (const w of e.waiters) w.resolve({ problems, components: m.components });
+        }
         this.guard();
         return;
       }
       case "bitmap": {
+        this.drew = false;
         this.drawing = false;
         const e = this.expecting.shift();
         if (e?.kind !== "frame") {
@@ -306,7 +354,9 @@ export class PreviewWorker {
           clips: m.clips,
           clipErrors: [
             ...req.watchdogErrors,
-            ...m.clipErrors.filter((c) => !req.stopped.has(c.clipId)),
+            ...clipErrorsOf(m.clipErrors, disabledMessage(this.frameTimeoutMs)).filter(
+              (c) => !req.stopped.has(c.clipId),
+            ),
           ],
         });
         this.next();
@@ -314,9 +364,10 @@ export class PreviewWorker {
         return;
       }
       case "fatal": {
+        this.drew = false;
         this.drawing = false;
         const e = this.expecting.shift();
-        const err = new PreviewRenderError(m.message, m.blocked === true);
+        const err = new PreviewRenderError(workerStopped(m.message));
         if (e?.kind === "load") for (const w of e.waiters) w.reject(err);
         else if (e?.kind === "frame") {
           e.req.reject(err);
@@ -347,6 +398,7 @@ export class PreviewWorker {
     // A skip belongs to the code that froze; newer code gets its own chance.
     if (!req || req.code === this.payload?.componentCode) this.skip.add(clipId);
     if (req && !req.stopped.has(clipId)) {
+      req.skip = [...req.skip, clipId];
       req.stopped.add(clipId);
       req.watchdogErrors.push({
         clipId,
@@ -374,10 +426,15 @@ export class PreviewWorker {
     this.expecting = [];
     if (!this.payload) return;
     this.post({ type: "load", ...this.payload });
-    this.expecting.push({ kind: "load", waiters });
+    this.expecting.push({ kind: "load", waiters, project: this.payload.project });
     const req = this.inFlight;
     if (req) {
-      req.code = this.payload.componentCode;
+      if (req.code !== this.payload.componentCode) {
+        req.code = this.payload.componentCode;
+        req.skip = [];
+        req.stopped.clear();
+        req.watchdogErrors = [];
+      }
       this.postFrame(req);
     }
     this.guard();

@@ -1,3 +1,4 @@
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { type Member, type ObjectSpan, readJsonText, type TextEdit } from "./json-edit.js";
 import { sameDocument } from "./operations/self-check.js";
 import { parseProjectText } from "./parse.js";
@@ -101,20 +102,20 @@ export function migrate(
  * version rule: `migrate` (so the reader) and the writer both refuse by it (#78 P3).
  */
 export function versionProblem(json: unknown): Problem | null {
-  if (!isObj(json)) return bad("schema", "Project must be a JSON object", []);
+  if (!isObj(json)) return bad("schema", say`Project must be a JSON object`, []);
   const v = json.schemaVersion;
   if (typeof v !== "number" || !Number.isInteger(v))
-    return bad("schema", 'Missing integer "schemaVersion"', ["schemaVersion"]);
+    return bad("schema", say`Missing integer "schemaVersion"`, ["schemaVersion"]);
   if (v > CURRENT_SCHEMA_VERSION)
     return bad(
       "newer-version",
-      `schemaVersion ${v} is newer than this app reads (version ${CURRENT_SCHEMA_VERSION}). Update Kinetic to edit this project.`,
+      say`schemaVersion ${v} is newer than this app reads (version ${CURRENT_SCHEMA_VERSION}). Update Kinetic to edit this project.`,
       ["schemaVersion"],
     );
   if (v < 1)
     return bad(
       "unsupported-version",
-      `schemaVersion ${v} is not supported (this app reads versions 1 to ${CURRENT_SCHEMA_VERSION})`,
+      say`schemaVersion ${v} is not supported (this app reads versions 1 to ${CURRENT_SCHEMA_VERSION})`,
       ["schemaVersion"],
     );
   return null;
@@ -168,7 +169,7 @@ function renamingLevel(from: 1 | 2, problems: Problem[]): ColliderLevel {
       const pr: Problem = {
         severity: "warning",
         code: from === 1 ? "renamed-v1-key" : "renamed-v2-key",
-        message: `Renamed "${key}" to "${to}" when upgrading to format ${from + 1}, which uses "${key}" for something else`,
+        message: say`Renamed ${quoted(key)} to ${quoted(to)} when upgrading to format ${from + 1}, which uses ${quoted(key)} for something else`,
         path: [...path, key],
       };
       if (clipId !== undefined) pr.clipId = clipId;
@@ -284,10 +285,10 @@ export function migrateText(
   if (mem.fromVersion === CURRENT_SCHEMA_VERSION) {
     return { text, fromVersion: mem.fromVersion, problems: mem.problems };
   }
-  const refuse = (why: string): { problem: Problem } => ({
+  const refuse = (why: Sentence): { problem: Problem } => ({
     problem: bad(
       "upgrade-mismatch",
-      `Couldn't write the upgrade to format ${CURRENT_SCHEMA_VERSION} (${why})`,
+      say`Couldn't write the upgrade to format ${CURRENT_SCHEMA_VERSION} (${why})`,
       [],
     ),
   });
@@ -305,12 +306,12 @@ export function migrateText(
       throw new Error("the upgrade from format 2 makes no ids");
     });
   } catch (e) {
-    return refuse(e instanceof Error ? e.message : String(e));
+    return refuse(say`${quoted(e instanceof Error ? e.message : String(e))}`);
   }
   const check = parseProjectText(out);
   // exactly, -0 and key order included (JSON text would call -0 and 0 the same)
   if ("problem" in check || !sameDocument(check.json, mem.json)) {
-    return refuse("the edited text does not match the upgrade");
+    return refuse(say`the edited text does not match the upgrade`);
   }
   return { text: out, fromVersion: mem.fromVersion, problems: mem.problems };
 }
@@ -379,7 +380,7 @@ function stepText(text: string, from: 1 | 2, newId: () => string): string {
   /** The value of `o`'s `key` as JSON.parse reads it (the last copy), or undefined. */
   const memberValue = (o: ObjectSpan, key: string): unknown => {
     const m = parsedMembers(o).find(([k]) => k === key)?.[1];
-    return m ? JSON.parse(text.slice(m.valueStart, m.valueEnd)) : undefined;
+    return m ? (JSON.parse(text.slice(m.valueStart, m.valueEnd)) as unknown) : undefined;
   };
   const track = (t: ObjectSpan): void =>
     level(t, colliding.track, (k, m) => {
@@ -396,6 +397,6 @@ function stepText(text: string, from: 1 | 2, newId: () => string): string {
   return doc.apply(edits);
 }
 
-function bad(code: Problem["code"], message: string, path: Problem["path"]): Problem {
+function bad(code: Problem["code"], message: Sentence, path: Problem["path"]): Problem {
   return { severity: "error", code, message, path };
 }

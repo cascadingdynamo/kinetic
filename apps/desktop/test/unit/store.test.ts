@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
@@ -28,13 +29,13 @@ describe("worker problems", () => {
   const schema: Problem = {
     severity: "error",
     code: "schema",
-    message: "durationFrames must be at least 1",
+    message: say`durationFrames must be at least 1`,
     path: ["tracks", 0, "clips", 0, "duration"],
   };
   const asset: Problem = {
     severity: "warning",
     code: "missing-asset-file",
-    message: "a",
+    message: say`a`,
     path: [],
   };
 
@@ -102,11 +103,30 @@ describe("worker problems", () => {
     expect(s().checksSettled).toBe(false);
   });
 
-  it("a project from a newer Kinetic is never drawn, so its checks are settled at open", () => {
-    const p = payload();
-    s().applyPayload({ ...p, load: p.load ? { ...p.load, readOnly: "newer-version" } : null });
-    expect(s().checksSettled).toBe(true);
-  });
+  it.each(["open", "reload"] as const)(
+    "a newer project needs no readable settings or worker check on %s",
+    (reason) => {
+      if (reason === "reload") {
+        s().applyPayload(payload());
+        s().setFrame(35);
+        s().play();
+      }
+      const load = {
+        project: { schemaVersion: 99 },
+        componentCode: "",
+        assets: [],
+        readOnly: "newer-version" as const,
+      };
+      s().applyPayload(payload({ reason, load }));
+      expect(s().project?.load).toBe(load);
+      expect(s().project?.length).toBe(0);
+      expect(s().playback).toMatchObject({ frame: 0, playing: false });
+      expect(s().problems).toEqual([]);
+      expect(s().checksSettled).toBe(true);
+      s().showDocument({ prefs: { flag: true } });
+      expect(s().project?.load).toBe(load);
+    },
+  );
 
   it("a late answer for an older load settles nothing", () => {
     s().applyPayload(payload());
@@ -136,7 +156,7 @@ describe("store", () => {
 
   it("applyPayload with load null keeps last good project, replaces problems", () => {
     s().applyPayload(payload());
-    const bad: Problem = { severity: "error", code: "json-syntax", message: "x", path: [] };
+    const bad: Problem = { severity: "error", code: "json-syntax", message: say`x`, path: [] };
     s().applyPayload(payload({ load: null, problems: [bad], reason: "reload" }));
     expect(s().project?.name).toBe("p");
     expect(s().problems).toEqual([bad]);

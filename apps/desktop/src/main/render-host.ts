@@ -3,7 +3,7 @@
  *
  * Containment for AI-written component code (it runs in the host page's worker only):
  * - the window has no Node (sandbox, contextIsolation, no nodeIntegration in page or worker) and
- *   a preload that exposes only `hostApi` (onJob, reply, diagnostics);
+ *   a preload that exposes only `hostApi` (onJob, reply, chunk, diagnostics);
  * - its own in-memory session serves the page from a custom scheme with a strict CSP
  *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
  *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
@@ -24,29 +24,51 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClipError, projectLength } from "@kinetic/engine";
-import { markMuted, type Problem } from "@kinetic/project";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  fileNamed,
+  jsonBytes,
+  named,
+  projectLength,
+  quoted,
+  resolveFrame,
+  say,
+} from "@kinetic/engine";
+import { markMuted, type Problem, validateProject } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
+import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
   ClipBoundsMap,
   DrawCost,
+  DrawNotice,
   HostJob,
   HostReply,
   JobLimits,
   LoadPayload,
   StripPicture,
+  VideoSpec,
 } from "../worker/protocol.js";
-import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
-import { type ClaimOptions, claimPartial, writeVideo } from "./export-partial.js";
+import { CHUNK_CHANNEL, JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import {
+  CannotWriteError,
+  type ClaimedPartial,
+  type ClaimOptions,
+  claimPartial,
+  writeVideoChunk,
+} from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { checkMp4 } from "./mp4-check.js";
 import { whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
+import { newerProjectHeader } from "./project-upgrade.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
 
@@ -54,6 +76,7 @@ declare const __APP_VERSION__: string | undefined;
 
 export { RENDER_HOST_SCHEME };
 
+const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
@@ -73,20 +96,16 @@ if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostSche
  * none): there is nothing to write, so it is refused before anything starts.
  */
 export class NothingToExportError extends Error {
+  readonly said =
+    say`nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.`;
   constructor() {
-    super(
-      "nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.",
-    );
+    super();
+    this.message = this.said;
     this.name = "NothingToExportError";
   }
 }
 
-/**
- * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
- * validation, or the component files do not build. (A component module that builds but fails
- * when loaded is only a problem; its clips draw placeholders.)
- */
-/** The project can't be rendered at all. `problems` is the agents' complete list, a muted one
+/** The project can't be rendered, or load errors prevent exporting it. `problems` is the agents' complete list, a muted one
     marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
   readonly problems: Problem[];
@@ -123,7 +142,20 @@ export interface JobOptions {
 
 type Result = Extract<HostReply, { type: "frame" | "checked" | "done" | "inspected" | "strip" }>;
 
+interface ExportStream {
+  spec: VideoSpec;
+  out: string;
+  handle: ClaimedPartial["handle"];
+  frames: number;
+  bytes: number;
+  loaded: boolean;
+  writing?: Promise<number>;
+}
+
 interface Pending {
+  stream?: ExportStream;
+  /** Only jobs that draw have a range. Its notice stays undefined until the load reply. */
+  draw: { frame: number; last: number; notice?: DrawNotice | null } | undefined;
   /** Task 8 load problems of the project, reported along with the worker's. */
   loadProblems: Problem[];
   /** The project's document, for marking muted problems. */
@@ -140,6 +172,37 @@ interface Pending {
   onChecked?: OnChecked;
 }
 type OnChecked = (frame: number, clipErrors: ClipError[], cost?: DrawCost) => void;
+type JobFailure = Error | ((pending: Pending) => Error);
+
+function drawRange(job: HostJob): Pending["draw"] {
+  if (job.type === "render") return { frame: job.frame, last: job.frame };
+  if (job.type === "check") return { frame: job.first, last: job.last };
+  if (job.type === "export") return { frame: 0, last: job.video.total - 1 };
+  return undefined;
+}
+
+/** Check the worker's claim only when needed, against this job's own document. */
+function processGone(reason: string, p: Pending): Error {
+  const notice = p.draw?.notice;
+  const generic = new Error(`render host process gone (${reason}); the job was not completed`);
+  if (!notice) return generic;
+  try {
+    const { frame, clipId, component } = notice;
+    const { project } = validateProject(p.doc, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    if (project && Number.isInteger(frame) && frame >= 0 && frame < projectLength(project)) {
+      const matches = resolveFrame(project, new Map(), frame).items.filter(
+        (c) => c.clipId === clipId,
+      );
+      if (matches.length === 1 && matches[0]?.component === component)
+        return new Error(
+          say`render host process gone (${named(reason)}) while drawing clip ${quoted(clipId)} (${quoted(component)}) at frame ${frame}`,
+        );
+    }
+  } catch {
+    // A failure to reconstruct the frame must never prevent the window from reopening.
+  }
+  return generic;
+}
 
 /** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
     reason (#15), never left out. */
@@ -207,6 +270,8 @@ export class RenderHost {
     this.liveness = setInterval(() => this.checkHeartbeat(), 500);
   }
 
+  private lastReply: { type: string; at: number } | undefined;
+
   /** It can't draw any more: its page kept failing. */
   get gaveUp(): boolean {
     return this.broken !== undefined;
@@ -264,8 +329,24 @@ export class RenderHost {
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", (e) => e.preventDefault());
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
-      if (current()) this.onReply(msg);
+      if (!current()) return;
+      if (msg.type !== "heartbeat") this.lastReply = { type: String(msg.type), at: Date.now() };
+      // Measure structured data before walking it. The PNG is checked separately, and video
+      // chunks are only accepted on the positional write channel.
+      const png =
+        (msg.type === "frame" || msg.type === "strip") && msg.png instanceof Uint8Array
+          ? msg.png
+          : undefined;
+      const rest = png ? { ...msg, png: null } : msg;
+      if (jsonBytes(rest, MAX_REPLY_BYTES) + (png?.byteLength ?? 0) > MAX_REPLY_BYTES)
+        this.tooLarge(msg);
+      else this.onReply(msg);
     });
+    wc.ipc.handle(
+      CHUNK_CHANNEL,
+      (_e, id: number, position: number, bytes: Uint8Array) =>
+        current() && this.chunk(id, position, bytes),
+    );
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
     });
@@ -279,10 +360,7 @@ export class RenderHost {
         this.markBroken("crashed before becoming ready, repeatedly");
         return;
       }
-      this.replaceWindow(
-        new Error(`render host process gone (${details.reason}); the job was not completed`),
-        decision.delayMs,
-      );
+      this.replaceWindow((p) => processGone(details.reason, p), decision.delayMs);
     });
 
     this.windowReady = false;
@@ -297,16 +375,16 @@ export class RenderHost {
     releaseOld();
   }
 
-  private failPending(err: Error): void {
+  private failPending(err: JobFailure): void {
     for (const [id, p] of [...this.pending]) {
       this.finish(id);
-      p.reject(err);
+      p.reject(typeof err === "function" ? err(p) : err);
     }
     this.relay.endAll();
   }
 
   /** Fails every pending job with `err` and swaps in a fresh window (after `delayMs`). */
-  private replaceWindow(err: Error, delayMs = 0): void {
+  private replaceWindow(err: JobFailure, delayMs = 0): void {
     this.failPending(err);
     const old = this.win;
     if (this.closed) return;
@@ -345,7 +423,17 @@ export class RenderHost {
     const wasReady = this.windowReady;
     const wc = this.win.webContents;
     const pid = wc.isDestroyed() ? 0 : wc.getOSProcessId();
-    this.diag.log("error", "render host stopped responding", { silentMs });
+    // shortcut: diagnostic for #570 (Windows stalls): what the page did last; drop once understood
+    const last = this.lastReply && {
+      type: this.lastReply.type,
+      ago: Date.now() - this.lastReply.at,
+    };
+    this.diag.log("error", "render host stopped responding", {
+      silentMs,
+      pending: this.pending.size,
+      mainLagMs: Math.round(this.heartbeat.lagMs),
+      ...(last ? { last } : {}),
+    });
     this.diag
       .reportCrash({
         kind: "renderer-gone",
@@ -381,6 +469,61 @@ export class RenderHost {
     return p;
   }
 
+  private stop(id: number, err: Error): void {
+    const pending = this.finish(id);
+    if (!pending) return;
+    const wc = this.win.webContents;
+    if (!wc.isDestroyed()) wc.send(JOB_CHANNEL, { type: "cancel", jobId: id });
+    pending.reject(err);
+  }
+
+  /** One write at a time through the claimed handle. A job ID cannot select a pathname. */
+  private async chunk(id: number, position: number, bytes: Uint8Array): Promise<boolean> {
+    const stream = this.pending.get(id)?.stream;
+    if (!stream) return false;
+    const { width, height, total } = stream.spec;
+    // Allow raw pictures plus container and per-packet overhead. Never allow a sparse seek
+    // beyond the largest file this particular job could reasonably produce.
+    const limit = Math.min(2 ** 40, MAX_CHUNK_BYTES + total * (width * height * 4 + 65536));
+    if (
+      !stream.loaded ||
+      stream.writing ||
+      !(bytes instanceof Uint8Array) ||
+      !bytes.length ||
+      bytes.length > MAX_CHUNK_BYTES ||
+      !Number.isSafeInteger(position) ||
+      position < 0 ||
+      position > stream.bytes ||
+      position + bytes.length > limit
+    ) {
+      this.stop(id, new Error("The render host sent an invalid video chunk"));
+      return false;
+    }
+    try {
+      stream.writing = writeVideoChunk(stream.handle, position, bytes, stream.bytes);
+      stream.bytes = await stream.writing;
+      return this.pending.has(id);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "write failed";
+      this.stop(
+        id,
+        new CannotWriteError(say`cannot write ${fileNamed(stream.out)}: ${named(code)}`),
+      );
+      return false;
+    } finally {
+      delete stream.writing;
+    }
+  }
+
+  /** A reply over `MAX_REPLY_BYTES`: its job fails, nothing of it is used. */
+  private tooLarge(msg: HostReply): void {
+    this.diag.log("warn", "render host reply too large: dropped", { type: String(msg.type) });
+    const id = "jobId" in msg ? msg.jobId : undefined;
+    const p = typeof id === "number" ? this.pending.get(id) : undefined;
+    if (!p || typeof id !== "number") return;
+    this.stop(id, new Error("The render worker sent a reply too large to use"));
+  }
+
   private onReply(msg: HostReply): void {
     if (msg.type === "heartbeat") {
       this.heartbeat.beat();
@@ -395,20 +538,62 @@ export class RenderHost {
     }
     const p = this.pending.get(msg.jobId);
     if (!p) return;
+    // Any further reply for this job supersedes its previous draw, including a watchdog skip.
+    if (p.draw?.notice) p.draw.notice = null;
     switch (msg.type) {
+      case "slow-draw":
+        if (p.draw?.notice !== undefined) {
+          p.draw.notice =
+            msg.draw?.frame === p.draw.frame && p.draw.frame <= p.draw.last ? msg.draw : null;
+        }
+        return;
       case "loaded": {
-        p.problems.push(...msg.problems);
+        if (p.draw) p.draw.notice = null;
+        for (const problem of msg.problems) p.problems.push(problem);
         const table = tableAfterLoad([...p.loadProblems, ...msg.problems], msg.components);
+        if (p.stream) {
+          // Only after the component definitions arrive can main validate their props.
+          const { problems } = validateProject(
+            p.doc,
+            new Map([...BUILTIN_COMPONENTS, ...(table ?? [])]),
+            BUILTIN_MODIFIERS,
+          );
+          const all = [...p.loadProblems, ...p.problems];
+          if (
+            all.some((x) => x.severity === "error") ||
+            problems.some((x) => x.severity === "error")
+          ) {
+            this.stop(
+              msg.jobId,
+              new RenderBlockedError(
+                all.some((x) => x.severity === "error") ? all : [...all, ...problems],
+                p.doc,
+              ),
+            );
+          } else p.stream.loaded = true;
+        }
         this.tables.set(p.project, table);
         for (const l of [...this.tableListeners]) l(p.project, table);
         return;
       }
       case "progress":
+        if (
+          !p.stream?.loaded ||
+          msg.total !== p.stream.spec.total ||
+          msg.done !== p.stream.frames + 1 ||
+          msg.done > msg.total
+        ) {
+          this.stop(msg.jobId, new Error("The render host sent invalid export progress"));
+          return;
+        }
+        p.stream.frames = msg.done;
+        if (p.draw) p.draw.frame = msg.done;
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
         return;
       case "checked":
         this.heartbeat.warm();
+        if (p.draw) p.draw.frame++;
         p.stopped.length = 0; // they are in its clip errors
         p.onChecked?.(msg.frame, msg.clipErrors, msg.cost);
         if (!msg.ended) return;
@@ -433,8 +618,26 @@ export class RenderHost {
               Object.assign(new Error(msg.message), { stack: `Error: ${msg.message}` }),
         );
         return;
-      case "frame":
       case "done":
+        if (
+          !p.stream?.loaded ||
+          p.stream.writing ||
+          msg.frames !== p.stream.spec.total ||
+          p.stream.frames !== p.stream.spec.total
+        ) {
+          this.stop(
+            msg.jobId,
+            new Error(
+              `The export ended after ${p.stream?.frames ?? 0} of ${p.stream?.spec.total ?? 0} frames`,
+            ),
+          );
+          return;
+        }
+        this.heartbeat.warm();
+        this.finish(msg.jobId);
+        p.resolve(msg);
+        return;
+      case "frame":
         this.heartbeat.warm();
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -473,6 +676,7 @@ export class RenderHost {
     job: (jobId: number, limits: JobLimits) => HostJob,
     signal?: AbortSignal,
     o: JobOptions & {
+      stream?: ExportStream;
       onProgress?: ((done: number, total: number) => void) | undefined;
       onChecked?: OnChecked;
     } = {},
@@ -498,17 +702,20 @@ export class RenderHost {
       .update(JSON.stringify([load.componentCode, load.project]))
       .digest("hex");
     const jobId = this.nextJob++;
+    const limits: JobLimits = {
+      ...this.limits,
+      files: p.componentFiles,
+      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
+      skip: this.skipsFor(project, hash),
+    };
+    const request = job(jobId, limits);
     const problems: Problem[] = [];
     const stopped: string[] = [];
     let stop = () => {};
     const result = new Promise<Result>((res, rej) => {
-      stop = () => {
-        if (!this.finish(jobId)) return;
-        const wc = this.win.webContents;
-        if (!wc.isDestroyed()) wc.send(JOB_CHANNEL, { type: "cancel", jobId });
-        rej(abortError(stopped));
-      };
+      stop = () => this.stop(jobId, abortError(stopped));
       this.pending.set(jobId, {
+        draw: drawRange(request),
         loadProblems: p.problems,
         doc: p.json,
         problems,
@@ -517,16 +724,12 @@ export class RenderHost {
         stopped,
         resolve: res,
         reject: rej,
+        ...(o.stream ? { stream: o.stream } : {}),
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
       });
     });
-    const limits: JobLimits = {
-      ...this.limits,
-      loadTimeoutMs: o.loadTimeoutMs ?? this.limits.stallTimeoutMs,
-      skip: this.skipsFor(project, hash),
-    };
-    this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
+    this.win.webContents.send(JOB_CHANNEL, request);
     signal?.addEventListener("abort", stop, { once: true });
     result.catch(() => {}).finally(() => signal?.removeEventListener("abort", stop));
     return { result, problems };
@@ -592,6 +795,8 @@ export class RenderHost {
     );
     const r = await result;
     if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
+    if (!validPng(r.png, pictureOf(load.project)))
+      throw new Error(`Frame ${frame} came back as an invalid picture`);
     return {
       png: new Uint8Array(r.png),
       problems: found(p, problems),
@@ -632,6 +837,8 @@ export class RenderHost {
     const { result } = await this.run(p, load, job, signal);
     const r = await result;
     if (r.type !== "strip") throw new Error("render host sent an unexpected reply");
+    if (!validPng(r.png, { width: strip.width, height: strip.height }))
+      throw new Error("The strip came back as an invalid picture");
     return new Uint8Array(r.png);
   }
 
@@ -644,7 +851,22 @@ export class RenderHost {
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
-    if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
+    // A newer file has only a version header. Its timeline length is unknown.
+    const header = newerProjectHeader(p.json);
+    if (header) {
+      const { problems } = validateProject(header, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+      throw new RenderBlockedError(problems, header);
+    }
+    const valid = validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    if (!valid.project || p.problems.some((x) => x.severity === "error"))
+      throw new RenderBlockedError(
+        [...p.problems, ...(!valid.project ? valid.problems : [])],
+        p.json,
+      );
+    const total = projectLength(valid.project);
+    if (total === 0) throw new NothingToExportError();
+    const { width, height, fps } = valid.project.settings;
+    const video = { width, height, fps, total };
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
@@ -654,13 +876,13 @@ export class RenderHost {
       await access(folder, constants.W_OK);
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-      throw new Error(
-        `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
+      throw new CannotWriteError(
+        say`cannot write ${fileNamed(out)}: the folder ${fileNamed(folder)} is missing or not writable (${named(why)})`,
       );
     }
     const spareProject = async () => {
       const why = await whyNotWrite(out, p);
-      if (why) throw new Error(why);
+      if (why) throw new CannotWriteError(why);
       return "replace" as const;
     };
     await spareProject();
@@ -674,29 +896,40 @@ export class RenderHost {
     } catch (e) {
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-      throw new Error(`cannot write ${out}: ${partial} can't be replaced (${why})`);
+      throw new CannotWriteError(
+        say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} can't be replaced (${named(why)})`,
+      );
     }
-    const { handle } = claimed;
+    const stream: ExportStream = {
+      spec: video,
+      out,
+      handle: claimed.handle,
+      frames: 0,
+      bytes: 0,
+      loaded: false,
+    };
     try {
       if (signal?.aborted) throw abortError();
       const load = await this.payload(p);
       const started = await this.run(
         p,
         load,
-        (jobId, limits) => ({ type: "export", jobId, load, ...limits }),
+        (jobId, limits) => ({ type: "export", jobId, load, video, ...limits }),
         signal,
-        { onProgress },
+        { onProgress, stream },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
-      // through the handle claimed above, never by opening the name again (it could be a link now)
-      await writeVideo(handle, r.mp4);
-      // renames only if <out>.partial is still our file, else says so
-      await claimed.finish(out);
+      await claimed.finish(out, signal, async (length) => {
+        if (length !== stream.bytes)
+          throw new Error("The video changed during export. Nothing was saved.");
+        await checkMp4(claimed.handle, length, video);
+      });
       return { problems: found(p, started.problems), clipErrors: r.clipErrors };
     } catch (e) {
       // removes <out>.partial only if it is still our file
+      await stream.writing?.catch(() => {});
       await claimed.discard();
       throw e;
     }

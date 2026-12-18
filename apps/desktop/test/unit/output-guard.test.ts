@@ -13,6 +13,7 @@ import {
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 
@@ -66,9 +67,10 @@ it.each([
   "shared/colors.ts",
   // not there yet, but Kinetic's own folder
   ".kinetic/new.png",
+  ".kinetic/new cut.png", // forces a quoted path on every platform
 ])("refuses %s", async (file) => {
   const said = await why(join(dir, file));
-  expect(said).toContain(`cannot write ${join(dir, file)}: `);
+  expect(said).toContain(`cannot write ${fileNamed(join(dir, file))}: `);
   expect(said).toContain("Choose another name");
 });
 

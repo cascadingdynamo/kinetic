@@ -50,7 +50,7 @@ function errorNames(): { file: string; name: string }[] {
     /\bthis\.name\s*=\s*([^;\n]+)/g,
     /^\s*(?:(?:override|readonly|public|declare)\s+)+name(?:\s*:\s*\w+)?\s*=\s*([^;\n]+)/gm,
     /^\s*name\s*=\s*(["'][^"'\n]*["'])\s*;/gm, // a class field without a modifier (not JSX)
-    /\b(?!this\b)[\w$\]\)]+\.name\s*=(?!=)\s*(["'`][^;\n]*)/g,
+    /\b(?!this\b)[\w$\])]+\.name\s*=(?!=)\s*(["'`][^;\n]*)/g,
     /Object\.assign\([^;]*?\{[^}]*?\bname\s*:\s*([^,}\n]+)/g,
     /new\s+DOMException\s*\([^,)]*,\s*([^)\n]+)\)/g,
   ];
@@ -123,7 +123,7 @@ describe("errors from main after IPC (#322)", () => {
   it("a batch that failed in main is refused with main's words, not Electron's wrapper", () => {
     expect(
       batchFailed(acrossIpc(new ProjectError("Folder is gone"), "project:applyBatch")),
-    ).toEqual({ code: "batch.failed", message: "The change failed: Folder is gone" });
+    ).toEqual({ code: "batch.failed", message: 'The change failed: "Folder is gone"' });
   });
 
   it("guard: every error class's name in the source survives the unwrap", () => {

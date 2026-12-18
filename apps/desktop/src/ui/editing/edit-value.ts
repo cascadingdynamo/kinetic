@@ -94,7 +94,7 @@ export function keyToggleCalls(
     if (!isAnimated(raw, interp))
       return [{ type: "setAnimated", payload: { clip: c.id, path: p, animated: true, frame } }];
     if (keyAt(raw, frame)) return [];
-    const value = resolveAnimatable(raw as never, frame, interp);
+    const value = resolveAnimatable(raw, frame, interp);
     return editValue({ clip: c, path, value, frame });
   });
 }

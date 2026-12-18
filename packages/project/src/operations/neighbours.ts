@@ -10,6 +10,7 @@
  * Undo-only members (`UNDO_ONLY`): agents never learn them, yet a call that names them is checked
  * like any other (`neighbourProblem`), so an invalid one is refused, never ignored.
  */
+import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import { idField, isObj } from "./clips.js";
 import type { Refusal } from "./refusal.js";
 
@@ -81,7 +82,7 @@ export function neighbourProblem(
   self: unknown,
   taken: ReadonlySet<string>,
   what: "clip" | "track" | "modifier",
-  where: string,
+  where: Sentence,
 ): Refusal | null {
   if (n.after === undefined && n.before === undefined) return null;
   const ids = idsIn(items);
@@ -91,8 +92,8 @@ export function neighbourProblem(
   };
   const no = (field: "after" | "before"): Refusal => ({
     code: `${what}.notFound`,
-    message: `There is no ${what} "${n[field]}"${where} for ${field}. ${
-      ids.length === 0 ? "There are none" : `Those there: ${ids.join(", ")}`
+    message: say`There is no ${what} ${quoted(n[field])}${where} for ${field}. ${
+      ids.length === 0 ? "There are none" : say`Those there: ${joined(ids.map(quoted), ", ")}`
     }.`,
     field,
     accepted: [...ids, null],
@@ -105,7 +106,7 @@ export function neighbourProblem(
   if (n.index !== undefined)
     return {
       code: `${type}.refused`,
-      message: "Give index, or after and before, not both",
+      message: say`Give index, or after and before, not both`,
       field: "index",
       accepted: [],
     };
@@ -114,7 +115,7 @@ export function neighbourProblem(
   if (a >= 0 && b >= 0 && a >= b)
     return {
       code: `${type}.refused`,
-      message: `${what} "${n.after}" comes after ${what} "${n.before}"${where}: before must come after it`,
+      message: say`${what} ${quoted(n.after)} comes after ${what} ${quoted(n.before)}${where}: before must come after it`,
       field: "before",
       accepted: [ids[a + 1] ?? null],
     };

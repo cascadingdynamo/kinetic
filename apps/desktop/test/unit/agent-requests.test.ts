@@ -18,7 +18,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type RequestLedger, readRequest, recordRequest } from "../../src/main/agent-requests.js";
+import {
+  type RequestLedger,
+  readRequest,
+  recordRequest,
+  stageRequestStep,
+} from "../../src/main/agent-requests.js";
 
 const dirs: string[] = [];
 const project = () => {
@@ -44,6 +49,44 @@ describe("request ledgers", () => {
     expect(await readRequest(dir, "Claude", "r-1")).toEqual(ledger);
     expect(await readRequest(dir, "Claude", "r-2")).toBeNull();
     expect(await readRequest(dir, "Other", "r-1")).toBeNull();
+  });
+
+  it("a pending step never exposes a proposed revision, including one left by an older version", async () => {
+    const dir = project();
+    const proposed = { ...ledger, last: "0123456789abcdef" };
+    await recordRequest(dir, "Claude", "r-1", ledger);
+    const finish = await stageRequestStep(dir, "Claude", "r-1", proposed, {});
+    const blocked = { last: null, known: [], theirs: [] };
+    expect(await readRequest(dir, "Claude", "r-1")).toEqual(blocked);
+    await finish(false);
+    expect(await readRequest(dir, "Claude", "r-1")).toEqual(ledger);
+    await recordRequest(dir, "Claude", "r-1", { ...proposed, time: Number.MAX_SAFE_INTEGER });
+    expect(await readRequest(dir, "Claude", "r-1")).toEqual(blocked);
+  });
+
+  it("a new step cannot replace a marker left by an interrupted step", async () => {
+    const dir = project();
+    await recordRequest(dir, "Claude", "r-1", ledger);
+    const pending = { last: null, known: [], theirs: [], time: 1_765_900_000_000 };
+    await recordRequest(dir, "Claude", "r-1", pending);
+    await expect(stageRequestStep(dir, "Claude", "r-1", ledger, {})).rejects.toThrow();
+    expect(await readRequest(dir, "Claude", "r-1")).toEqual(pending);
+  });
+
+  it("pruning a marker never exposes an older request whose deletion failed", async () => {
+    const dir = project();
+    await recordRequest(dir, "Claude", "r-1", ledger);
+    await stageRequestStep(dir, "Claude", "r-1", ledger, {});
+    const folder = join(requests(dir), Buffer.from("Claude").toString("hex"));
+    const old = (Date.now() - 8 * 24 * 3600 * 1000) / 1000;
+    for (const name of readdirSync(folder)) utimesSync(join(folder, name), old, old);
+    await recordRequest(dir, "Claude", "r-new", ledger, {
+      unlink: async (path) => {
+        if (path.endsWith(".json")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        rmSync(path);
+      },
+    });
+    expect(await readRequest(dir, "Claude", "r-1")).toMatchObject({ last: null });
   });
 
   it("a ledger holds read ids beside bare revisions, so one from before read ids still reads", async () => {

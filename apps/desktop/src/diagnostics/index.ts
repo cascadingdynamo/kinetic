@@ -29,7 +29,7 @@ import {
 } from "./crash-report.js";
 import { type LogEvent, type LogLevel, SessionLogger } from "./logger.js";
 import { diagnosticsDir, loadElectron } from "./paths.js";
-import { KEPT_REPORTS, pruneReports, pruneSessions } from "./prune.js";
+import { KEPT_REPORTS, MAX_REPORT_BYTES, pruneReports, pruneSessions } from "./prune.js";
 import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
@@ -51,6 +51,9 @@ export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
 
 export interface Diagnostics {
+  /** Why the session log can't be written (a full disk, a profile folder Kinetic can't write
+      to): it is then kept in memory only, for crash context. Undefined while it can. */
+  readonly problem?: unknown;
   log(level: LogLevel, msg: string, data?: Record<string, unknown>): void;
   /** Events forwarded from other processes. */
   ingest(e: LogEvent): void;
@@ -86,16 +89,25 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
   const root = diagnosticsDir();
   const logsDir = join(root, "logs");
   const crashesDir = join(root, "crashes");
-  mkdirSync(logsDir, { recursive: true });
-  mkdirSync(crashesDir, { recursive: true });
+  // best effort: a profile that can't be written stops the log and crash reports, never the start
+  let folderProblem: unknown;
+  for (const d of [logsDir, crashesDir]) {
+    try {
+      mkdirSync(d, { recursive: true });
+    } catch (e) {
+      folderProblem ??= e;
+    }
+  }
   pruneSessions(logsDir, o.keepSessions ?? 20);
   pruneReports(crashesDir, KEPT_REPORTS);
 
   const logger = new SessionLogger(join(logsDir, `${fileStamp()}-${process.pid}.jsonl`), o.proc);
+  const problem = folderProblem ?? logger.problem;
   const sinks: DiagnosticsSink[] = [];
   let readOutputTail: (() => OutputEntry[]) | undefined;
 
   const diag: Diagnostics = {
+    ...(problem !== undefined ? { problem } : {}),
     log: (level, msg, data) => logger.log(level, msg, data),
     ingest: (e) => logger.ingest(e),
     recordOperation: (op) => logger.recordOperation(op),
@@ -151,7 +163,27 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         ...(outputTail !== undefined ? { outputTail } : {}),
         ...(c.nativeDump !== undefined ? { nativeDump: String(c.nativeDump) } : {}),
       });
+      /** Without the optional sections, message and stack cut: always small. */
+      const slim = (r: CrashReport): CrashReport => {
+        const { outputTail: _o, details: _d, ...core } = r;
+        const cut = (s: string) => (s.length > 8000 ? `${s.slice(0, 8000)}…` : s);
+        return {
+          ...core,
+          message: cut(r.message),
+          ...(r.stack !== undefined ? { stack: cut(r.stack) } : {}),
+          recentOperations: [],
+          logTail: [],
+        };
+      };
+      const bytes = (r: CrashReport) => Buffer.byteLength(JSON.stringify(r, null, 2)) + 1;
       let report = build();
+      // a worker can fill the log tail and crash again and again (#78): the oldest lines go
+      // until the report fits, then everything optional
+      while (report.logTail.length > 0 && bytes(report) > MAX_REPORT_BYTES)
+        report = { ...report, logTail: report.logTail.slice(Math.ceil(report.logTail.length / 2)) };
+      if (bytes(report) > MAX_REPORT_BYTES) report = slim(report);
+      // written folders count too, not only at the start: room for this one
+      pruneReports(crashesDir, KEPT_REPORTS - 1);
       let dir: string;
       try {
         dir = writeReportSync(crashesDir, report);
@@ -159,11 +191,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         // EEXIST: id collision, regenerate once and never overwrite. Anything else: retry slimmed down.
         id = makeId();
         report = { ...report, id };
-        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
-          report = { ...report, recentOperations: [], logTail: [] };
-          delete report.outputTail;
-          delete report.details;
-        }
+        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") report = slim(report);
         dir = writeReportSync(crashesDir, report);
       }
       logger.flushSync();

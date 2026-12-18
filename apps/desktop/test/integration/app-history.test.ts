@@ -817,7 +817,7 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     const text = (await a.ui(`${DIALOG}.textContent`)) as string;
     expect(text).toContain("Undo “Change Opacity” and Claude's “Change Opacity”?");
     expect(text).toContain(
-      "Claude changed Opacity of “title” after you. Undoing yours also undoes Claude's.",
+      "Claude changed Opacity of “TitleSlam” after you. Undoing yours also undoes Claude's.",
     );
     expect(await a.ui(`${DIALOG}.querySelector('[data-confirm-ok]').textContent`)).toBe(
       "Undo Both",

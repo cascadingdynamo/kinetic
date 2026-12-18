@@ -1,3 +1,4 @@
+import { joined, named, type Quoted, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   audioClipSchema,
   audioTrackSchema,
@@ -12,12 +13,17 @@ import type { OperationCall } from "./types.js";
 
 type Shape = { shape: object };
 /** A member no one reads: where it is, whose it isn't, and what that one has. */
-type Unknown = { at: string; name: string; what: string; members: string[] };
+type Unknown = { at: string; name: string; what: Sentence | Quoted; members: string[] };
 
 const asset = projectSchema.shape.assets.element;
 const modifier = visualClipSchema.shape.modifiers.unwrap().element;
 
-function outside(value: Obj, members: string[], at: string, what: string): Unknown | null {
+function outside(
+  value: Obj,
+  members: string[],
+  at: string,
+  what: Sentence | Quoted,
+): Unknown | null {
   const name = Object.keys(value).find((k) => !members.includes(k));
   return name === undefined ? null : { at: `${at}${name}`, name, what, members };
 }
@@ -27,7 +33,12 @@ function outside(value: Obj, members: string[], at: string, what: string): Unkno
 function inItem(kind: string, value: unknown, at: string): Unknown | null {
   if (!isObj(value)) return null;
   const check = ({ shape }: Shape) =>
-    outside(value, Object.keys(shape), `${at}.`, kind === "asset" ? "an asset" : `a ${kind}`);
+    outside(
+      value,
+      Object.keys(shape),
+      `${at}.`,
+      kind === "asset" ? say`an asset` : say`a ${named(kind)}`,
+    );
   const each = (key: string, item: string) => {
     const list = value[key];
     for (const [i, x] of Array.isArray(list) ? list.entries() : []) {
@@ -58,7 +69,7 @@ export function unknownMember({ type, payload }: OperationCall): Refusal | null 
   if (!fields || !isObj(payload)) return null;
   // an item given whole is in the member named after its kind
   const found =
-    outside(payload, Object.keys(fields), "", type) ??
+    outside(payload, Object.keys(fields), "", named(type)) ??
     Object.entries(payload)
       .map(([kind, value]) => inItem(kind, value, kind))
       .find((x) => x !== null);
@@ -66,7 +77,7 @@ export function unknownMember({ type, payload }: OperationCall): Refusal | null 
   const name = found.name.length > 40 ? `${found.name.slice(0, 39)}…` : found.name;
   return {
     code: `${type}.badPayload`,
-    message: `There is no "${name}" in ${found.what}. Give only: ${found.members.join(", ")}.`,
+    message: say`There is no ${quoted(name)} in ${found.what}. Give only: ${joined(found.members.map(named), ", ")}.`,
     field: found.at.slice(0, 200),
   };
 }

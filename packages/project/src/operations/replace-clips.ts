@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import {
@@ -109,7 +110,7 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
   validate(doc, p) {
     for (const id of p.remove) if (!findClip(doc, id)) return noClip(doc, id, "remove");
     for (const x of p.put) {
-      if (typeof x.clip.id !== "string" || x.clip.id === "") return "Each clip put needs an id";
+      if (typeof x.clip.id !== "string" || x.clip.id === "") return say`Each clip put needs an id`;
       if (!findTrack(doc, x.track)) return noTrack(doc, x.track, "put");
     }
     const ids = idsOf(p);

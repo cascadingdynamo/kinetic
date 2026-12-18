@@ -1,4 +1,5 @@
 /** What an agent may do, per category (#103): the fixed list, the gate and the file it reads. */
+
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { say } from "@kinetic/engine";
 import { type Refusal, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storedUserSettings } from "../../src/main/agent-access.js";
@@ -147,7 +149,7 @@ describe("the gate", () => {
   );
 
   it("fails closed when the settings can't be read, and says why", () => {
-    const r = agentAccess("editing", { problem: "settings.json is damaged" });
+    const r = agentAccess("editing", { problem: say`settings.json is damaged` });
     expect(r).toMatchObject({ access: "blocked", refusal: { code: "agentAccess.unreadable" } });
     expect(refusalOf(r).message).toContain("settings.json is damaged");
   });
@@ -199,7 +201,7 @@ describe("the gate", () => {
     });
 
     it("settings that can't be read are one refusal too", () => {
-      const r = refusalOf(agentAccess(both, { problem: "settings.json is damaged" }));
+      const r = refusalOf(agentAccess(both, { problem: say`settings.json is damaged` }));
       expect(r.code).toBe("agentAccess.unreadable");
       expect(r.message).toContain("settings.json is damaged. Only Kinetic itself repairs it.");
     });
@@ -223,7 +225,7 @@ describe("the gate", () => {
         gate("ask", c),
         gate("blocked", c),
         gate("nonsense", c),
-        agentAccess(c, { problem: "settings.json.pending can't be read (permission denied)" }),
+        agentAccess(c, { problem: say`settings.json.pending can't be read (permission denied)` }),
       ]) {
         const r = refusalOf(a);
         expect(refusalLint(r, []), r.message).toEqual({ hard: [], defaults: [] });

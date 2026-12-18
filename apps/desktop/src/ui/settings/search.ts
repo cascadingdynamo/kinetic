@@ -75,6 +75,14 @@ export function matchesWords(words: readonly string[], texts: readonly string[])
   return matchesFinders(words.map(finder), texts);
 }
 
+/** Whether `query` finds a row that is no setting (a video fact, an action) by its words. No
+    filter finds one: it is never "changed", applied after a restart or an extension's. */
+export function findsText(query: string, texts: readonly string[]): boolean {
+  const q = parseQuery(query);
+  if (q.changed || q.restart || q.owners.length > 0) return false;
+  return matchesWords(q.words, texts);
+}
+
 /** True when every finder finds something in one of `texts`. */
 function matchesFinders(finders: readonly RegExp[], texts: readonly string[]): boolean {
   return finders.every((re) => texts.some((x) => re.test(x)));

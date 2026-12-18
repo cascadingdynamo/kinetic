@@ -10,9 +10,11 @@
  * write holds the write lock (`write-lock.ts`) from a fresh read of the file through its rename,
  * and puts only its own changes on what it read: neither process ever writes back an old copy.
  */
+
 import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { named, type Sentence, say } from "@kinetic/engine";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -24,8 +26,8 @@ import {
   placeAtFree,
   REAL_IO,
   RENAME_RETRY_MS,
+  readStoreFile,
   readSync,
-  renameWithRetry,
   writeJsonAtomic,
   writeJsonSync,
   writeNewFile,
@@ -54,10 +56,12 @@ import { WriteLocked, WriteLockFailed, withWriteLock, withWriteLockSync } from "
 export {
   type FileIo,
   ioOf,
+  MAX_SETTINGS_FILE_BYTES,
   moveToFree,
   numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
+  readStoreFile,
   renameWithRetry,
   type SyncIo,
   syncFolder,
@@ -99,16 +103,18 @@ export function unreadableNotice(e: unknown): Notice {
 }
 
 /** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
-export function reasonOf(e: unknown): string {
+export function reasonOf(e: unknown): Sentence {
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (code === "EACCES" || code === "EPERM") return "permission denied";
-  if (code === "ENOSPC") return "the disk is full";
-  if (code === "EROFS") return "the disk is read-only";
-  if (code === "EISDIR") return "it is a folder";
-  if (code === "ENOTDIR") return "its folder can't be used";
-  if (code === "EBUSY") return "another program is using it";
-  if (code === "ENOENT") return "it or its folder is missing";
-  return code ? `error ${code}` : "unknown error";
+  if (code === "EACCES" || code === "EPERM") return say`permission denied`;
+  if (code === "ENOSPC") return say`the disk is full`;
+  if (code === "EROFS") return say`the disk is read-only`;
+  if (code === "EISDIR") return say`it is a folder`;
+  if (code === "ENOTDIR") return say`its folder can't be used`;
+  if (code === "EBUSY") return say`another program is using it`;
+  if (code === "EFBIG") return say`it is too large`;
+  if (code === "ENOTFILE") return say`it is not a regular file`;
+  if (code === "ENOENT") return say`it or its folder is missing`;
+  return code ? say`error ${named(String(code))}` : say`unknown error`;
 }
 
 /** What reading one JSON file gave: its parsed content, or why there is none. "restored" also
@@ -217,7 +223,7 @@ export async function readJsonFile<T>(
         notice: BACKUP_UNSAVED_NOTICE,
         memoryOnly: true,
       };
-    return replaceUnreadable(file, saved, repairText?.(saved.value), io);
+    return replaceUnreadable(file, saved, repairText, io);
   }
   let value: T | undefined;
   try {
@@ -294,12 +300,12 @@ export function passes(code: string | undefined): boolean {
   return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
 }
 
-/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
-    (a Windows scanner can, for a moment). */
+/** Reads `file` (`readStoreFile`), trying again for about 2 s (`RENAME_RETRY_MS`) while another
+    program holds it (a Windows scanner can, for a moment). */
 export async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await io.readFile(file);
+      return await readStoreFile(io, file);
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
       if (wait === undefined || !passes((e as NodeJS.ErrnoException).code)) throw e;
@@ -337,14 +343,14 @@ async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
 /**
  * A file that stays unreadable, with a backup that reads: the file (a symlink's target) is moved
  * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup
- * written in its place (`repair`: that text instead, and `markLost` first, since the file is gone
+ * written in its place (`repairText`: that text instead, and `markLost` first, since the file is gone
  * between the two steps). If a step fails, the backup's values are used in memory only (and a
  * moved file is put back).
  */
 async function replaceUnreadable<T>(
   file: string,
   saved: { value: T; bytes: Buffer },
-  repair: string | undefined,
+  repairText: ((saved: T) => string) | undefined,
   io: FileIo,
 ): Promise<JsonRead<T>> {
   const unsaved = {
@@ -357,6 +363,7 @@ async function replaceUnreadable<T>(
   let aside: string | undefined;
   let unmark: (() => Promise<void>) | undefined;
   try {
+    const repair = repairText?.(saved.value);
     target = await io.realpath(file);
     if (repair !== undefined) unmark = await markLost(file, io);
     aside = await moveToFree(io, target, numberedName(target, ".unreadable", 2));
@@ -382,7 +389,7 @@ async function readBackup<T>(
   io: FileIo,
 ): Promise<{ value: T; bytes: Buffer } | undefined> {
   try {
-    const bytes = await io.readFile(`${file}.backup`);
+    const bytes = await readStoreFile(io, `${file}.backup`);
     const value = parse(parseJsonText(bytes));
     return value === undefined ? undefined : { value, bytes };
   } catch {
@@ -399,7 +406,7 @@ async function refreshBackup(file: string, bytes: Buffer, io: FileIo): Promise<v
   const path = `${file}.backup`;
   try {
     const own = !(await io.lstat(path)).isSymbolicLink();
-    if (own && (await io.readFile(path)).equals(bytes)) return;
+    if (own && (await readStoreFile(io, path)).equals(bytes)) return;
   } catch {
     // none yet (or unreadable): write it
   }
@@ -849,7 +856,7 @@ export class KeyedFile {
     const lock = this.lock;
     if (!lock) return true;
     let read: KeyedContent | undefined;
-    const bytes = await this.io.readFile(this.path).catch((e: NodeJS.ErrnoException) => {
+    const bytes = await readStoreFile(this.io, this.path).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
     });
     try {

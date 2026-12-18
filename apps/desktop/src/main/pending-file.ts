@@ -20,6 +20,7 @@ import {
   numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
+  readStoreFile,
   writeJsonSync,
   writeNewFile,
   writeTextAtomic,
@@ -115,7 +116,7 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
   const path = `${file}${PENDING_SUFFIX}`;
   let bytes: Buffer;
   try {
-    bytes = await io.readFile(path);
+    bytes = await readStoreFile(io, path);
   } catch {
     return undefined;
   }
@@ -455,7 +456,7 @@ export class LockWatch {
     if (this.stopped) return;
     let bytes: Buffer | undefined;
     try {
-      bytes = await this.io.readFile(this.file);
+      bytes = await readStoreFile(this.io, this.file);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
         this.schedule();

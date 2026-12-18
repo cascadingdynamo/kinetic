@@ -364,6 +364,8 @@ export const PROPER_NOUNS: readonly string[] = [
   "Compact",
   "Windows",
   "Linux",
+  // the Mac's folder for apps
+  "Applications folder",
   "JSON",
   "MP4",
   "ID",

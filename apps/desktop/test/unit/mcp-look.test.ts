@@ -1,9 +1,10 @@
 /** `look`: which frames it shows, and what it says beside the picture. Drawing is stubbed; the
     picture itself: test/integration/mcp-look.test.ts. */
+
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Bounds, ClipError } from "@kinetic/engine";
+import { type Bounds, type ClipError, type Sentence, say } from "@kinetic/engine";
 import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box } from "../../src/main/frame-strip.js";
@@ -260,7 +261,7 @@ describe("what fails", () => {
     clipId: "c1",
     component: "Badge",
     kind: "draw-threw",
-    message: "no size",
+    message: say`no size`,
   } as const;
 
   it("names a clip that fails on one frame only, beside the picture", async () => {
@@ -274,7 +275,7 @@ describe("what fails", () => {
       {
         severity: "error",
         code: "draw-threw",
-        message: "no size",
+        message: say`no size`,
         clip: { id: "c1", name: "Badge A" },
         at_frame: 7,
         failed_frames: 1,
@@ -286,15 +287,15 @@ describe("what fails", () => {
 
   it("gives the error and no picture when the project can't be drawn", async () => {
     const problems = [
-      { severity: "error", code: "asset-missing", message: "No picture.", path: [] },
-      { severity: "error", code: "component-build", message: "No such thing.", path: [] },
+      { severity: "error", code: "asset-missing", message: say`No picture.`, path: [] },
+      { severity: "error", code: "component-build", message: say`No such thing.`, path: [] },
     ];
     host.renderFrame.mockRejectedValueOnce(
       Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
     );
-    expect(await refused({})).toMatch(/look\.cantDraw.*No such thing\./);
+    expect(await refused({})).toMatch(/look\.cantDraw[\s\S]*\n- "No such thing\./);
     write(30, [{ id: "c1", duration: "long" }]);
-    expect(await refused({})).toMatch(/look\.cantDraw.*tracks\.0\.clips\.0\.duration/);
+    expect(await refused({})).toMatch(/look\.cantDraw[\s\S]*\n- "tracks\.0\.clips\.0\.duration/);
     writeFileSync(join(project, "project.json"), "{");
     expect(await refused({})).toContain("look.cantDraw");
   });
@@ -323,13 +324,13 @@ describe("what fails", () => {
       expect(host.renderFrame).toHaveBeenCalledTimes(2);
       expect(answer.not_drawn_frames).toEqual([2, 3, 4]);
       expect(answer.frozen_clips).toEqual([{ id: "c1", name: "Badge A" }]);
-      expect(answer.note).toMatch(/2, 3, 4.*"Badge A" \(c1\)/);
+      expect(answer.note).toMatch(/2, 3, 4.*"Badge A" \("c1"\)/);
       expect(answer.note).not.toContain("Every clip could be drawn");
     });
 
     it("gives no picture when the first frame isn't ready, and says why", async () => {
       host.renderFrame.mockImplementationOnce(freezing("c1"));
-      expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \(c1\)/);
+      expect(await refused({})).toMatch(/look\.stalled.*"Badge A" \("c1"\)/);
       host.renderFrame.mockImplementationOnce(freezing());
       expect(await refused({})).toMatch(/look\.stalled.*[Ll]oading the components/);
     });
@@ -357,19 +358,22 @@ describe("what fails", () => {
   });
 
   it("tells of the project's errors and warnings, the first error first, and not of muted ones", async () => {
-    const said = (severity: Problem["severity"], message: string, more = {}) =>
+    const said = (severity: Problem["severity"], message: Sentence, more = {}) =>
       ({ severity, code: "component-build", message, path: [], ...more }) as Problem;
     const give = (problems: Problem[]) =>
       host.renderFrame.mockImplementation(async (p, f) => ({ ...(await frameOf(p, f)), problems }));
     give([
-      said("warning", "Odd."),
-      said("error", "Failed to load: at load"),
-      said("suggestion", "Try."),
+      said("warning", say`Odd.`),
+      said("error", say`Failed to load: at load`),
+      said("suggestion", say`Try.`),
     ]);
     expect((await told({ frames: [0] })).note).toContain(
-      "The project has 2 errors or warnings, first: Failed to load: at load. Use `check` for all.",
+      'The project has 2 errors or warnings, first: "Failed to load: at load". Use `check` for all.',
     );
-    give([said("suggestion", "Try."), said("warning", "Odd.", { muted: { reason: "fine" } })]);
+    give([
+      said("suggestion", say`Try.`),
+      said("warning", say`Odd.`, { muted: { reason: "fine" } }),
+    ]);
     expect((await told({ frames: [0] })).note).not.toContain("The project has");
   });
 });
@@ -441,8 +445,8 @@ it("says when the components' code changed", async () => {
 /** What each frame was drawn from: its number, and the project given. */
 const drawnFrom = () =>
   host.renderFrame.mock.calls.map(([p, frame]) => {
-    const { json, componentCode } = p as LoadedProject;
-    return { frame, json: json as ProjectJson, componentCode };
+    const { json, componentCode, componentFiles } = p as LoadedProject;
+    return { frame, json: json as ProjectJson, componentCode, componentFiles };
   });
 interface ProjectJson {
   tracks: { clips: { id: string; enabled?: boolean; transform?: object }[] }[];
@@ -479,9 +483,10 @@ describe("before and after", () => {
       [3, { x: 2 }],
       [7, { x: 2 }],
     ]);
-    // the very same code on both sides, today's
+    // Both sides draw with today's bundle and the files the host accepts from that build.
     expect(new Set(drawn.map((d) => d.componentCode)).size).toBe(1);
     expect(drawn[0]?.componentCode).toContain("0.4 + 0.6");
+    for (const d of drawn) expect(d.componentFiles).toEqual(["components/Badge.ts"]);
     expect(labels()).toEqual([
       "Before 3  0:00.1",
       "After 3  0:00.1",
@@ -513,7 +518,13 @@ describe("before and after", () => {
     const box = { x: 1, y: 2, width: 3, height: 4 };
     host.renderFrame.mockImplementation(async (p, frame) => {
       const old = JSON.stringify((p as LoadedProject).json).includes('"x":1');
-      const error = { clipId: "c1", component: "Badge", kind: "draw-threw", message: "no", frame };
+      const error = {
+        clipId: "c1",
+        component: "Badge",
+        kind: "draw-threw",
+        message: say`no`,
+        frame,
+      };
       return {
         ...(await frameOf(p, frame)),
         clipErrors: old ? [error as ClipError] : [],
@@ -539,7 +550,7 @@ describe("before and after", () => {
           clipId: "c1",
           component: "Badge",
           kind: "draw-threw",
-          message: "no",
+          message: say`no`,
           frame,
         };
         const fails = sides.some((x) => json.includes(`"x":${x}`));
@@ -559,24 +570,24 @@ describe("before and after", () => {
     write(30, [at(1)]);
     const before = await readId();
     write(30, [at(2)]);
-    const wrong = (message: string): Problem => ({
+    const wrong = (message: Sentence): Problem => ({
       severity: "warning",
       code: "schema",
       path: ["tracks"],
       message,
     });
-    const both = wrong("on both sides");
+    const both = wrong(say`on both sides`);
     const problemsOf = (old: Problem[]) =>
       host.renderFrame.mockImplementation(async (p, frame) => ({
         ...(await frameOf(p, frame)),
         problems: JSON.stringify((p as LoadedProject).json).includes('"x":1') ? old : [both],
       }));
-    problemsOf([both, wrong("size must be at most 100")]);
+    problemsOf([both, wrong(say`size must be at most 100`)]);
     const { note } = await answered({ before, frames: [3] });
     expect(note).toMatch(
       /Before has an error or warning that After doesn't have.*size must be at most 100/,
     );
-    expect(note).toMatch(/The project has an error or warning, first: on both sides/);
+    expect(note).toMatch(/The project has an error or warning, first: "on both sides/);
     problemsOf([both]);
     expect((await answered({ before, frames: [3] })).note).not.toContain("Before has");
     // what changed in the code can show on both sides, so nothing says that it doesn't
@@ -588,7 +599,7 @@ describe("before and after", () => {
       severity: "warning",
       code: "invalid-prop",
       path: ["tracks", 0, "clips", clip, "props", "size"],
-      message: "size must be at most 100",
+      message: say`size must be at most 100`,
       clipId,
     });
     write(30, [at(1)]);
@@ -631,7 +642,7 @@ describe("before and after", () => {
         const problem = {
           severity: "warning",
           code: "invalid-prop",
-          message: "the fault",
+          message: say`the fault`,
         } as const;
         return {
           ...(await frameOf(p, frame)),
@@ -686,7 +697,7 @@ describe("before and after", () => {
       throw Object.assign(new Error("blocked"), { name: "RenderBlockedError", problems });
     });
     const alone = await refused({ frames: [3] });
-    expect(alone).toMatch(/look\.cantDraw.*Expected identifier/);
+    expect(alone).toMatch(/look\.cantDraw[\s\S]*\n- "\\"Expected identifier/);
     expect(await refused({ before, frames: [3] })).toBe(alone);
   });
 
@@ -729,7 +740,7 @@ describe("before and after", () => {
     // a clip that froze is what to correct
     one();
     stopping("c1");
-    expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" (c1)');
+    expect(await refused({ before, frames: [3, 7] })).toContain('"Badge A" ("c1")');
   });
 
   it("says so when nothing changed: two equal pictures are no proof of an edit", async () => {
