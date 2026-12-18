@@ -30,6 +30,7 @@ import { applyOp, type ChangeBy, onOperationApplied } from "../history.js";
 import { notifyAll } from "../listeners.js";
 import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { checkSettingGuard, settingGuard } from "./guards.js";
+import { SETTINGS_WINDOW } from "./window-key.js";
 
 export type Unregister = () => void;
 
@@ -72,7 +73,17 @@ let localStartNext = false;
 const listedSections = new Map<Tab | "all", readonly SectionDef[]>();
 
 /** Tells every listener; one that throws (an extension's) never stops the others or a write. */
-function announce(): void {
+function announce(own?: string): void {
+  // Take an outside change before blur or restart can submit the old draft. Settings' own
+  // writes and their rollbacks already have an owner that knows which typing came later.
+  for (const [id, draft] of drafts) {
+    const value = getValue(id);
+    const era = isProjectSetting(id) ? projectEra : 0;
+    if (draft.value === value && draft.era === era) continue;
+    draft.value = value;
+    draft.era = era;
+    if (id !== own && !askedOfMain.has(id)) draft.putAside()(true);
+  }
   notifyAll(listeners, "settings");
 }
 
@@ -252,12 +263,13 @@ const askedOfMain = new Map<string, SettingWriter>();
 // A reset, import or history step replaces any older text edit, including a failed save awaiting
 // retry. Each mounted field can put that edit aside and return a way to restore it on failure.
 type PutAside = () => (saved: boolean) => void;
-const drafts = new Map<string, PutAside>();
+const drafts = new Map<string, { putAside: PutAside; value: unknown; era: number }>();
 
 export function onSettingReplacement(id: string, putAside: PutAside): Unregister {
-  drafts.set(id, putAside);
+  const draft = { putAside, value: getValue(id), era: isProjectSetting(id) ? projectEra : 0 };
+  drafts.set(id, draft);
   return () => {
-    if (drafts.get(id) === putAside) drafts.delete(id);
+    if (drafts.get(id) === draft) drafts.delete(id);
   };
 }
 
@@ -277,7 +289,7 @@ export function putAsideDrafts(ids: readonly string[]) {
         (!isProjectSetting(id) || projectEra === era) &&
         lastWriterOf(id) === writer &&
         storedValue(id) === value;
-      return [id, { current, finish: drafts.get(id)?.() }];
+      return [id, { current, finish: drafts.get(id)?.putAside() }];
     }),
   );
 }
@@ -329,7 +341,7 @@ async function writeTo(
   if (scope !== "project") {
     writers.set(id, { by, window: runningInWindow() ?? MAIN_WINDOW });
     // main has the request as soon as `write` is called (its IPC is sent before any wait)
-    await write(scope, id, next);
+    await write(scope, id, next, by);
     return;
   }
   const p = writeProject(id, next, by);
@@ -369,8 +381,7 @@ async function writeProject(
   try {
     // inside the try: whatever happens from here, the finally clears the pending entry
     pending.set(key, entry);
-    stored = withValue(stored, "project", id, next);
-    announce();
+    showWrite("project", id, next, by);
     ok = await applyOp(
       { type: "setProjectPref", payload: next ? { id, value: next.value } : { id } },
       by,
@@ -380,7 +391,7 @@ async function writeProject(
       pending.delete(key);
       if (!ok) {
         stored = withValue(stored, "project", id, had ? { value: before } : undefined);
-        announce();
+        announce(id);
       }
     }
   }
@@ -429,8 +440,6 @@ export function setLocalValues(values: Record<string, unknown>): void {
 export function clearProjectValues(): void {
   projectOpen = false;
   projectEra++;
-  // Settings can stay mounted with the same row ids as a different project opens.
-  for (const [id, putAside] of drafts) if (isProjectSetting(id)) putAside()(true);
   for (const [key, p] of pending)
     if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
   stored = { ...stored, project: {}, "project-local": {} };
@@ -443,7 +452,8 @@ export function clearProjectValues(): void {
 // An undo or redo of a pref shows its value at once; the watcher's reload confirms it.
 onOperationApplied((call) => {
   const p = prefCallOf(call);
-  if (p === null || !projectOpen) return;
+  // An earlier write can be confirmed while the next already owns the field.
+  if (p === null || !projectOpen || pending.has(`project ${p.id}`)) return;
   const next = "value" in p ? { value: p.value } : undefined;
   stored = withValue(stored, "project", p.id, next);
   announce();
@@ -468,8 +478,18 @@ function withValue(
   return { ...base, [scope]: copy };
 }
 
+function showWrite(scope: Scope, id: string, next: { value: unknown } | undefined, by: ChangeBy) {
+  stored = withValue(stored, scope, id, next);
+  announce(by === "you" && runningInWindow() === SETTINGS_WINDOW ? id : undefined);
+}
+
 /** Puts the change in place, asks main to store it, and puts the old value back if main can't. */
-async function write(scope: DirectScope, id: string, next: { value: unknown } | undefined) {
+async function write(
+  scope: DirectScope,
+  id: string,
+  next: { value: unknown } | undefined,
+  by: ChangeBy,
+) {
   const key = `${scope} ${id}`;
   const had = Object.hasOwn(stored[scope], id);
   const before = stored[scope][id];
@@ -479,8 +499,7 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
   try {
     // inside the try: if anything here throws, the catch puts the old value back
     pending.set(key, entry);
-    stored = withValue(stored, scope, id, next);
-    announce();
+    showWrite(scope, id, next, by);
     if (scope === "project-local") {
       try {
         saved = await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
@@ -495,7 +514,7 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
     if (pending.get(key) === entry) {
       pending.delete(key);
       stored = withValue(stored, scope, id, had ? { value: before } : undefined);
-      announce();
+      announce(id);
       void readAll().catch(() => {});
     }
     throw e;

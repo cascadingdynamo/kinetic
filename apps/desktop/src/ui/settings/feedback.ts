@@ -211,7 +211,8 @@ export async function resetSayLater(
     async () => {
       for (const d of changed) {
         const edit = edits.get(d.id);
-        const saved = edit?.current() && (await resetSetting(d, (def, e) => failed.push([def, e])));
+        const saved =
+          edit?.current() && (await back(() => resetSetting(d, (def, e) => failed.push([def, e]))));
         edit?.finish?.(!!saved);
         if (saved) after.set(d.id, undefined);
       }

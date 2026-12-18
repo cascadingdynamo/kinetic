@@ -498,6 +498,24 @@ function enterText(field: string, text: string, requireFocus = false): string {
   })()`;
 }
 
+it("a change to the same setting replaces typed text before blur or restart", async () => {
+  app = await launchApp({ size: [900, 650] });
+  const s = await editorSettings(app);
+  for (const [draft, incoming] of [
+    [TYPED, "code {file}"],
+    [INVALID, TYPED],
+  ] as const) {
+    await s.ui(enterText(EDITOR_INPUT, draft));
+    await app.ui(`window.kinetic.settings.set("machine", "${EDITOR}", "${incoming}")`);
+    await s.waitFor(`${EDITOR_INPUT}.value === "${incoming}"`, { label: "outside value received" });
+    await s.ui(BLUR_EDITOR);
+    await app.whenSettled();
+    expect(await app.ui(value(EDITOR))).toBe(incoming);
+  }
+  await app.ui(RESTART);
+  expect((await app.restarts()).map((x) => x.step)).toEqual(["relaunch", "exit"]);
+});
+
 it("a saved or unchanged edit follows outside changes and reset, even on unmount", async () => {
   app = await launchApp({ size: [900, 650] });
   const s = await editorSettings(app);

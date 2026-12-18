@@ -388,7 +388,7 @@ describe("the project scopes (plan Task 10)", () => {
     since: "1.0.0",
   });
 
-  it("a project switch retires only the departing project's text drafts", () => {
+  function watchDrafts() {
     const retired: string[] = [];
     for (const scope of ["project", "project-local", "machine", "user"] as const) {
       const id = `test.draft.${scope}`;
@@ -397,14 +397,60 @@ describe("the project scopes (plan Task 10)", () => {
         if (saved) retired.push(id);
       });
     }
-    rt.markProjectOpen();
-    rt.setLocalValues({ "test.draft.project-local": "first" });
-    rt.setProjectValues({ "test.draft.project": "first" });
+    return retired;
+  }
+
+  it("only a changed value from outside replaces a draft, in every scope", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const retired = watchDrafts();
+    const id = "test.draft.machine";
+    bridge.settings.set.mockRejectedValueOnce(new Error("disk"));
+    await expect(inSettings(() => rt.setValue(id, "mine"))).rejects.toThrow("disk");
+    await inSettings(() => rt.setValue(id, "mine"));
+    await rt.settleSettings();
+    rt.setLocalValues({ "test.draft.project-local": "" });
+    rt.setProjectValues({ "test.draft.project": "" });
     expect(retired).toEqual([]);
+    await bridge.settings.set("machine", id, "outside");
+    await rt.settleSettings();
+    expect(retired).toEqual([id]);
+    await rt.setValue("test.draft.user", "other window");
+    rt.setLocalValues({ "test.draft.project-local": "new" });
+    rt.setProjectValues({ "test.draft.project": "new" });
+    rt.setProjectValues({ "test.draft.project": "new" });
+    expect(retired).toEqual([
+      id,
+      "test.draft.user",
+      "test.draft.project-local",
+      "test.draft.project",
+    ]);
+  });
+
+  it("project history replaces text unless it is acknowledging our own queued writes", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const { applyOp } = await import("../../src/ui/history.js");
+    const retired = watchDrafts();
+    const id = "test.draft.project";
+    rt.setProjectValues({});
+    let write = 0;
+    stubProject(() => ({ inverse: { type: "setProjectPref", payload: { id } }, write: ++write }));
+    const first = inSettings(() => rt.setValue(id, "first"));
+    const second = inSettings(() => rt.setValue(id, "second"));
+    await Promise.all([first, second]);
+    expect(rt.getValue(id)).toBe("second");
+    expect(retired).toEqual([]);
+    await applyOp({ type: "setProjectPref", payload: { id, value: "main" } }, "you");
+    expect(retired).toEqual([id]);
+  });
+
+  it("a project switch retires only the departing project's text drafts", () => {
+    const retired = watchDrafts();
+    rt.markProjectOpen();
+    rt.setLocalValues({ "test.draft.project-local": "" });
+    rt.setProjectValues({ "test.draft.project": "first" });
+    expect(retired.splice(0)).toEqual(["test.draft.project"]);
     rt.clearProjectValues();
     rt.markProjectOpen();
-    rt.setLocalValues({ "test.draft.project-local": "second" });
-    rt.setProjectValues({ "test.draft.project": "second" });
     expect(retired.sort()).toEqual(["test.draft.project", "test.draft.project-local"]);
   });
 
