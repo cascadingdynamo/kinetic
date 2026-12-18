@@ -2,7 +2,9 @@ import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { validateProject } from "@kinetic/project";
+import { describe, expect, it, vi } from "vitest";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
@@ -23,10 +25,34 @@ function snapshot(dir: string): Record<string, number> {
 describe("loadProjectFolder", () => {
   it("loads the ok fixture", async () => {
     const r = await loadProjectFolder(fx("ok"));
+    expect(r.componentFiles).toEqual(["components/Badge.ts"]);
     expect(r.problems).toEqual([]);
     expect(r.json).not.toBeNull();
     expect(r.componentCode).not.toBeNull();
     expect(r.projectFile).toBe(join(fx("ok"), "project.json"));
+  });
+
+  it("keeps a newer file intact for refusal without building code or resolving assets", async () => {
+    const bytes = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 99,
+        settings: null,
+        assets: [{ id: "logo", type: "image", path: "missing.png" }],
+      }),
+    );
+    const bundle = vi.fn(async () => ({ code: "unused", files: [], problems: [] }));
+    const loaded = await loadProjectFolder(fx("ok"), { bytes, bundle });
+    expect(bundle).not.toHaveBeenCalled();
+    expect(loaded.bytes).toBe(bytes);
+    expect(loaded.componentFiles).toEqual([]);
+    expect(loaded.assetFiles.size).toBe(0);
+    expect(loaded.problems).toEqual([]);
+    // CLI and agent validation still see the actual version, not an empty current project.
+    const read = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    expect(read.project).toBeNull();
+    expect(read.problems).toMatchObject([
+      { code: "newer-version", message: expect.stringContaining("99") },
+    ]);
   });
 
   it("reports a missing asset file with the asset id", async () => {

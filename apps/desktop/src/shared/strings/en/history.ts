@@ -309,27 +309,27 @@ export const history = {
   "history.op.changeTiming": {
     text: "Change Timing of {clip}",
     slot: "label",
-    note: "History row: a save from another process that changed when one clip plays (its start frame or length). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+    note: "History row for a change to a clip's start frame or length by another process. {clip} is its Timeline name. Leave it unquoted because sentences quote the whole row name.",
   },
   "history.op.changePlace": {
     text: "Change Track of {clip}",
     slot: "label",
-    note: "History row: a save from another process that moved one clip to another track. {clip}: the clip's name, unquoted.",
+    note: "History row when another process moved a clip to another track. {clip} is its Timeline name, unquoted.",
   },
   "history.op.changeClip": {
     text: "Change Clip {clip}",
     slot: "label",
-    note: "History row: a save from another process that changed one clip (several of its values, or its name or on/off state). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+    note: "History row when another process changed several values of a clip, its name or its on/off state. {clip} is its Timeline name. Leave it unquoted because sentences quote the whole row name.",
   },
   "history.op.removeClipNamed": {
     text: "Remove Clip {clip}",
     slot: "label",
-    note: "History row: one clip was removed, in Kinetic or by a save from another process. {clip}: the clip's name as it was before (its id when it had none), unquoted.",
+    note: "History row when Kinetic or another process removed a clip. {clip} is its Timeline name before removal, unquoted.",
   },
   "history.op.addClipNamed": {
     text: "Add Clip {clip}",
     slot: "label",
-    note: "History row: a save from another process that added one clip. {clip}: the new clip's name (its id when it has none), unquoted.",
+    note: "History row when another process added a clip. {clip} is the new clip's Timeline name, unquoted.",
   },
   "history.op.changeTrack": {
     text: "Change Track {track}",

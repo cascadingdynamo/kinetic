@@ -11,7 +11,8 @@
  * | `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint` | state, same name |
  * | any other key | user, under its own name (kept, unused) |
  *
- * Values are copied as they are: a bad one is found when read, and costs only itself. Write order:
+ * Values that fit their new home are copied as they are. A setting nested too deeply stays in
+ * the v1 backup and gets a notice. Other bad values are found when read. Write order:
  * `settings.v1.json` (a byte copy), `machine.json`, `state.json`, then `settings.json` last, by
  * an atomic rename. Until that rename the old file is still v1, so a crash migrates again from
  * scratch, with the same result.
@@ -22,6 +23,8 @@
  */
 import { constants } from "node:fs";
 import { join } from "node:path";
+import { tooDeepAt } from "@kinetic/engine";
+import { chooseAgain, isAccessSetting } from "../shared/agent-access.js";
 import type { Notice } from "../shared/notices.js";
 import { MAX_RECENT } from "../shared/recent-projects.js";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
@@ -273,18 +276,19 @@ function mergeRecent(v1: unknown, base: unknown): unknown {
  * Keeps the v1 file byte for byte as `settings.v1.json`, never over an earlier backup (then
  * `settings.v1.2.json`, …). A backup with the same bytes already there (a crash retry) is enough.
  */
-async function backUpV1(dir: string, bytes: Buffer, io: FileIo): Promise<void> {
+async function backUpV1(dir: string, bytes: Buffer, io: FileIo): Promise<string> {
   for (let n = 1; n < 1000; n++) {
-    const path = join(dir, n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`);
+    const name = n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`;
+    const path = join(dir, name);
     let existing: Buffer;
     try {
       existing = await readStoreFile(io, path);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       await writeBytesAtomic(path, bytes, io);
-      return;
+      return name;
     }
-    if (existing.equals(bytes)) return;
+    if (existing.equals(bytes)) return name;
   }
   throw new Error("too many settings.v1 backups");
 }
@@ -375,6 +379,28 @@ export interface MigrationPlan {
   user: KeyedContent;
   machine: KeyedContent;
   state: Record<string, unknown>;
+  skipped: number;
+}
+
+/**
+ * User and machine settings gain a level under `values`. Check each in the writer's
+ * envelope before it can replace a usable value from a previous install. Values too deep
+ * to move stay in the v1 backup. A lost access choice must never restore permission.
+ * State fields gain no level.
+ */
+function setAsideDeepSettings(
+  values: Record<string, unknown>,
+  base: Record<string, unknown>,
+): number {
+  let skipped = 0;
+  for (const [id, value] of Object.entries(values)) {
+    if (value === null || typeof value !== "object") continue;
+    if (tooDeepAt(keyedJson({ version: 2, values: { value }, rest: {} })) === null) continue;
+    if (isAccessSetting(id)) put(values, id, chooseAgain(base)[id]);
+    else delete values[id];
+    skipped++;
+  }
+  return skipped;
 }
 
 /**
@@ -396,11 +422,15 @@ export async function planMigration(
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
   const oldUser = (await setAsideV2(dir, mode.io))?.content;
+  const skipped =
+    setAsideDeepSettings(user, oldUser?.values ?? {}) +
+    setAsideDeepSettings(machine, oldMachine?.values ?? {});
   // A field an older build left in state.json only fills a setting the base doesn't hold, and goes
   // under the v1 file's values (newer still). state.json is written before settings.json here, so
   // a crash between them loses such a field; only unreleased builds ever wrote it to state.
   const moved = takeStateSettings(nextState);
   return {
+    skipped,
     machine: {
       version: oldMachine?.version ?? 2,
       values: overlay(oldMachine?.values ?? {}, machine),
@@ -534,10 +564,11 @@ export async function runMigrationIfNeeded(
     return restored;
   }
   const plan = await planMigration(dir, found.v1, { write: true, io, notices });
-  await backUpV1(dir, found.bytes, io);
+  const kept = await backUpV1(dir, found.bytes, io);
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);
   await writeJsonAtomic(dir, "settings.json", keyedJson(plan.user), io);
+  if (plan.skipped) notices.push({ key: "settings.notice.skipped", count: plan.skipped, kept });
   await retireSetAsides(dir, io, log);
   return "migrated";
 }

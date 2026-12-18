@@ -6,6 +6,7 @@ import { componentHints, type Problem } from "@kinetic/project";
 import type { Loader, Message, Plugin, PluginBuild } from "esbuild";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
+import { readPlainFile } from "./bounded-file.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 import { isInside } from "./library.js";
 import { readlinkOnce, wayOut } from "./way-out.js";
@@ -178,6 +179,13 @@ const CODE: Record<string, Loader> = {
 };
 const DATA = [".json", ".txt"];
 
+/** Only the opening build has a consumer for the exact input bytes. */
+export interface OpeningSources {
+  readonly maxBytes: number;
+  listed(names: readonly string[]): void;
+  read(file: string, bytes: Buffer | null): void;
+}
+
 /** Code that may hold an import with a pattern: an `import(` or `require` of more than one plain
     string, or an escape, which may spell either. */
 const MAY_HOLD_PATTERN =
@@ -221,6 +229,7 @@ function componentsPlugin(
   projectDir: string,
   dependencyRoot: string,
   outside: ReturnType<typeof outsideCheck>,
+  opening?: OpeningSources,
 ): Plugin {
   const dependencies = join(dependencyRoot, "node_modules");
   return {
@@ -264,13 +273,20 @@ function componentsPlugin(
       b.onLoad({ filter: /.*/, namespace: "file" }, async (args) => {
         // no code: esbuild follows nothing in it
         const { type } = args.with;
-        if (type !== undefined)
-          return ["text", "bytes", "json"].includes(type)
-            ? undefined
-            : refused(say`Importing with a type attribute of ${quoted(type)} is not supported`);
+        if (type !== undefined && type !== "text" && type !== "bytes" && type !== "json")
+          return refused(say`Importing with a type attribute of ${quoted(type)} is not supported`);
         const ending = /\.[^.]*$/.exec(basename(args.path))?.[0] ?? "";
-        if (DATA.includes(ending)) return undefined;
         const file = relative(projectDir, args.path).split(sep).join("/");
+        // Data imports normally go straight to esbuild. During an open the copier
+        // needs the same bytes, including text imported from a nested folder.
+        if (type !== undefined || DATA.includes(ending)) {
+          if (!opening || !file.startsWith("components/")) return undefined;
+          // Never make a large or special file a new unbounded read in main.
+          const contents = await readPlainFile(args.path, opening.maxBytes).catch(() => null);
+          opening.read(file, contents);
+          if (!contents) return undefined; // leave the original loader in charge
+          return { contents, loader: type === "bytes" ? "binary" : (type ?? "default") };
+        }
         const loader = Object.hasOwn(CODE, ending) ? CODE[ending] : undefined;
         if (loader === undefined) {
           return refused(
@@ -281,6 +297,7 @@ function componentsPlugin(
         }
         const bytes = await readFile(args.path).catch(() => null);
         if (bytes === null) return undefined; // esbuild says why
+        opening?.read(file, bytes);
         const text = bytes.toString("utf8");
         const errors = [];
         for (const m of await patternsIn(b, text, loader)) {
@@ -344,15 +361,23 @@ async function hints(dir: string, files: string[]): Promise<Problem[]> {
   return out;
 }
 
+interface ComponentBundle {
+  code: string | null;
+  files: string[];
+  problems: Problem[];
+}
+
 export async function bundleComponents(
   projectDir: string,
   dependencyRoot?: string,
-): Promise<{ code: string | null; problems: Problem[] }> {
+  opening?: OpeningSources,
+): Promise<ComponentBundle> {
   const dir = await realpath(projectDir);
   const also = resolve(projectDir);
   const components = join(dir, "components");
-  const refusedBundle = (message: Sentence): { code: null; problems: Problem[] } => ({
+  const refusedBundle = (message: Sentence): ComponentBundle => ({
     code: null,
+    files: [],
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
   const out = await wayOut(dir, components, { also });
@@ -363,11 +388,13 @@ export async function bundleComponents(
   let files: string[];
   try {
     const entries = await readdir(components, { withFileTypes: true });
+    opening?.listed(entries.map((e) => e.name));
     files = entries
       .filter((e) => e.isFile() && isComponentEntry(`components/${e.name}`))
       .map((e) => e.name)
       .sort();
-  } catch {
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") opening?.listed([]);
     files = [];
   }
   const dependencies = dependencyRoot ? await realpath(dependencyRoot) : dir;
@@ -381,7 +408,8 @@ export async function bundleComponents(
     )
     .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
-  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
+  const entries = files.map((f) => `components/${f}`);
+  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
 
   // esbuild reads ESBUILD_BINARY_PATH once, when it is first loaded, so set it first and load
   // esbuild lazily (a top-level import would run before this and the setting would be ignored).
@@ -398,11 +426,11 @@ export async function bundleComponents(
       write: false,
       metafile: true,
       logLevel: "silent",
-      plugins: [componentsPlugin(dir, dependencies, outside)],
+      plugins: [componentsPlugin(dir, dependencies, outside, opening)],
     });
-    const out = result.outputFiles?.[0]?.text;
+    const code = result.outputFiles?.[0]?.text ?? null;
     const own = Object.keys(result.metafile.inputs).filter((f) => PROJECT_CODE.test(f));
-    return { code: out ?? null, problems: await hints(dir, own.sort()) };
+    return { code, files: code === null ? [] : entries, problems: await hints(dir, own.sort()) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;
@@ -421,6 +449,6 @@ export async function bundleComponents(
       }
       return toProblem(m, undefined);
     });
-    return { code: null, problems };
+    return { code: null, files: [], problems };
   }
 }

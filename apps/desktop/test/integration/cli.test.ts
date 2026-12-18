@@ -788,6 +788,26 @@ describe("render-frame", () => {
 });
 
 describe("export", () => {
+  it("reports the same newer version as validate before checking the output path (#166)", async () => {
+    const original = '{ "schemaVersion": 99, "tracks": { "future": true } }\n';
+    const dir = project("newer", { "project.json": original });
+    const checked = await cli("validate", dir, "--json");
+    expect(checked.code).toBe(1);
+    const { problems } = json(checked);
+    expect(problems).toMatchObject([
+      { severity: "error", code: "newer-version", message: expect.stringContaining("99") },
+    ]);
+
+    // A missing output directory must not hide the version problem either.
+    for (const out of [join(tmpRoot, "future.mp4"), join(tmpRoot, "absent", "future.mp4")]) {
+      const result = await cli("export", dir, "--out", out, "--json");
+      expect(result.code).toBe(1);
+      expect(json(result)).toMatchObject({ type: "error", ok: false, problems, clipErrors: [] });
+      expect(existsSync(out) || existsSync(`${out}.partial`)).toBe(false);
+    }
+    expect(readFileSync(join(dir, "project.json"))).toEqual(Buffer.from(original));
+  });
+
   it("a project 0 frames long (no clips, its length matching the final clip) is refused before anything is written (#273)", async () => {
     const dir = project("empty-fit", {
       "project.json": `${JSON.stringify({

@@ -246,6 +246,11 @@ export const appSettings = {
     slot: "toast",
     note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
   },
+  "settings.notice.skipped": {
+    text: "{count, plural, one {# setting} other {# settings}} left in {kept} during upgrade",
+    slot: "toast",
+    note: "Warning on upgrading settings. {count} values were nested too deeply for the new file. {kept} names the original backup, such as settings.v1.json.",
+  },
   "settings.notice.badValues": {
     text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",

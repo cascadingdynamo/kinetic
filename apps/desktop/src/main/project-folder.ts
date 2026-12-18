@@ -6,7 +6,7 @@ import { type Problem, parseProjectText } from "@kinetic/project";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
-import { upgradeForReading } from "./project-upgrade.js";
+import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
 import { readlinkOnce, wayOut } from "./way-out.js";
 
 export interface LoadedProject {
@@ -14,8 +14,11 @@ export interface LoadedProject {
   projectFile: string;
   /** project.json's bytes as read; null when it couldn't be read. */
   bytes: Buffer | null;
+  /** For a newer format, only its schemaVersion. The original bytes stay above. */
   json: unknown | null;
   componentCode: string | null;
+  /** Entry files from this very build, including when the project changed since. */
+  componentFiles: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
   problems: Problem[];
@@ -56,6 +59,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     bytes: null,
     json: null,
     componentCode: null,
+    componentFiles: [],
     assetFiles: new Map(),
     problems: [],
   };
@@ -87,6 +91,12 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     loaded.problems.push(parsed.problem);
     return loaded;
   }
+  // The page also gets preferences and audio sources from this read. Stop before
+  // interpreting any of those fields, resolving assets or building component code.
+  // Empty code lets validation report the version and the editor show its notice.
+  const header = newerProjectHeader(parsed.json);
+  if (header) return { ...loaded, json: header, componentCode: "" };
+
   // an older file is upgraded in memory, with ids that stay the same until the upgrade is
   // written on the first change (project-upgrade.ts); the file is not touched
   const upgraded = upgradeForReading(parsed.json);
@@ -95,6 +105,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
 
   const bundle = await (o.bundle ?? bundleComponents)(dir);
   loaded.componentCode = bundle.code;
+  loaded.componentFiles = bundle.files;
   loaded.problems.push(...bundle.problems);
 
   const root = resolve(dir);
