@@ -131,6 +131,11 @@
   align-items: start;
   padding: var(--k-space-1) 0;
 }
+/* a section's actions are a group of their own: one wider space above the first that follows a
+   setting, so its button never looks like part of that setting */
+.k-settings-row:not(.k-settings-action) + .k-settings-action {
+  margin-top: var(--k-space-4);
+}
 /* the label column's own width, as the least its max-content asks for (no change in a wide
    window); a zero-height item of the grid's first column */
 .k-settings-rows::before {

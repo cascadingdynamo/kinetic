@@ -25,6 +25,7 @@ import { ask } from "../look/kit/confirm.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { pageNames } from "../page-names.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
+import { copyAiSetup } from "../settings/ai-setup.js";
 import { redoSettings, undoSettings } from "../settings/feedback.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -414,6 +415,20 @@ export function registerDefaultCommands(): () => void {
       menu: false,
       opens: true,
       run: importSettingsFromFile,
+    },
+    {
+      // the Agents section's button too (ADR 0018)
+      id: "app.copyAiSetup",
+      get title() {
+        return t("command.app.copyAiSetup");
+      },
+      get does() {
+        return t("command.app.copyAiSetup.does");
+      },
+      category: "Settings",
+      menu: false,
+      needsProject: true,
+      run: copyAiSetup,
     },
     {
       // Undo and Redo of project changes (ui/history.ts). In a text field the field's own undo

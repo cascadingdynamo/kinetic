@@ -7,6 +7,7 @@ import { parseArgs } from "../../src/main/cli-commands.js";
 import {
   agentOfClient,
   confine,
+  ownSetupBlock,
   resolveProject,
   resolveProjects,
   setupBlock,
@@ -392,5 +393,17 @@ describe("the setup block", () => {
     expect(block({ env: { KINETIC_USER_DATA: "/profile" } }).env).toEqual({
       KINETIC_USER_DATA: "/profile",
     });
+  });
+
+  it("of this run: this program, the folder with links followed, then what is added", async () => {
+    const real = realTempDir("kinetic-own-setup-");
+    try {
+      const { kinetic } = JSON.parse(await ownSetupBlock([real], ["--dev"])).mcpServers;
+      expect(kinetic.command).toBe(process.execPath);
+      expect(kinetic.args.slice(-3)).toEqual(["mcp", real, "--dev"]);
+      await expect(ownSetupBlock([join(real, "gone")])).rejects.toThrow(/no folder/);
+    } finally {
+      rmSync(real, { recursive: true, force: true });
+    }
   });
 });
