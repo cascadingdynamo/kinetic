@@ -25,6 +25,7 @@ import {
 import { REAL_IO } from "../../src/main/atomic-file.js";
 import { LOCAL_DIR } from "../../src/main/local-folder.js";
 import { KEPT_REVISIONS, keepRevision } from "../../src/main/revisions.js";
+import { PublishedWithTemporaryLink, UnverifiedPublication } from "../../src/main/staged-file.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 
 const dirs: string[] = [];
@@ -299,6 +300,26 @@ describe("pending agent drafts", () => {
     },
   );
 
+  it("checks room again after cleaning up for a volume without hard links", async () => {
+    const dir = project();
+    const root = folder(dir);
+    await expect(
+      saveDraft(dir, key, draft(), null, {
+        async link() {
+          throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" });
+        },
+        async unlink(path) {
+          await REAL_IO.unlink(path);
+          if (path.startsWith(root) && path.endsWith(".tmp"))
+            for (let i = 0; i < MAX_DRAFTS; i++)
+              writeFileSync(join(root, `${String(i).padStart(64, "0")}.json`), "other");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "full" });
+    expect(readdirSync(root)).toHaveLength(MAX_DRAFTS);
+    expect(await readDraft(dir, key)).toBeNull();
+  });
+
   it("does not claim a successful creation while its staged link remains", async () => {
     const dir = project();
     let busy = true;
@@ -315,6 +336,50 @@ describe("pending agent drafts", () => {
     onlyFile(dir);
     expect((await readDraft(dir, key))?.revision).toBe(revision);
   });
+
+  it.each(["create", "replace", "clean up"])(
+    "checks the drafts folder again before it can %s a staged file",
+    async (operation) => {
+      const dir = project();
+      const root = folder(dir);
+      const revision = operation === "replace" ? await saveDraft(dir, key, draft(), null) : null;
+      let linked = false;
+      const writes: string[] = [];
+      await expect(
+        saveDraft(dir, key, draft("Another title"), revision, {
+          async lstat(path) {
+            const entry = await REAL_IO.lstat(path);
+            if (linked && path === root) entry.isSymbolicLink = () => true;
+            return entry;
+          },
+          async readdir(path) {
+            const files = await REAL_IO.readdir(path);
+            if (path === root && operation === "create") linked = true;
+            return files;
+          },
+          async access(path, mode) {
+            await REAL_IO.access(path, mode);
+            if (path === root && operation === "replace") linked = true;
+          },
+          async link(from, to) {
+            if (operation !== "clean up") return REAL_IO.link(from, to);
+            linked = true;
+            throw new Error("stopped");
+          },
+          async writeNew(path, data) {
+            if (linked && path.startsWith(root)) writes.push("write");
+            await REAL_IO.writeNew(path, data);
+          },
+          async unlink(path) {
+            if (linked && path.startsWith(root)) writes.push("unlink");
+            await REAL_IO.unlink(path);
+          },
+        }),
+      ).rejects.toThrow();
+      expect(linked).toBe(true);
+      expect(writes).toEqual([]);
+    },
+  );
 
   it("preserves a temporary file it failed to claim or that somebody replaced", async () => {
     for (const replaced of [false, true]) {
@@ -357,6 +422,94 @@ describe("pending agent drafts", () => {
     expect(existsSync(path)).toBe(true);
     expect(await readDraft(dir, key)).toEqual({ draft: draft(), revision });
   });
+
+  it.each(["replacement", "same-size rewrite", "new link"])(
+    "keeps the earlier draft when the staged proposal changes during the last read (%s)",
+    async (how) => {
+      const dir = project();
+      const revision = await saveDraft(dir, key, draft(), null);
+      const file = onlyFile(dir);
+      const other = join(dir, "other");
+      let tmp = "";
+      let altered = false;
+      const result = saveDraft(dir, key, draft("Our title"), revision, {
+        async writeNew(path, bytes) {
+          await REAL_IO.writeNew(path, bytes);
+          if (path.startsWith(folder(dir)) && path.endsWith(".tmp")) tmp = path;
+        },
+        async lstat(path) {
+          const entry = await REAL_IO.lstat(path);
+          // Simulate a drive whose timestamps can't distinguish two consecutive writes.
+          if (path === tmp) Object.assign(entry, { mtimeMs: 10, ctimeMs: 10 });
+          return entry;
+        },
+        async readFile(path, limit) {
+          const bytes = await REAL_IO.readFile(path, limit);
+          if (tmp && !altered && path === file) {
+            altered = true;
+            const rewrite = readFileSync(tmp, "utf8").replace("Our title", "Alt title");
+            if (how === "new link") linkSync(tmp, other);
+            else if (how === "same-size rewrite") writeFileSync(tmp, rewrite);
+            else {
+              writeFileSync(other, rewrite);
+              renameSync(other, tmp);
+            }
+          }
+          return bytes;
+        },
+      });
+      await expect(result).rejects.toMatchObject({ code: "changed" });
+      expect(altered).toBe(true);
+      expect(await readDraft(dir, key)).toEqual({ draft: draft(), revision });
+      if (how === "new link") expect(readFileSync(other, "utf8")).toContain("Our title");
+      else expect(readFileSync(tmp, "utf8")).toContain("Alt title");
+    },
+  );
+
+  it("refuses a second link to the staged draft before the first save", async () => {
+    const dir = project();
+    const other = join(dir, "other");
+    await expect(
+      saveDraft(dir, key, draft(), null, {
+        async readdir(path) {
+          const files = await REAL_IO.readdir(path);
+          // Another name appears during the last capacity check, after reading our staged bytes.
+          const tmp = path === folder(dir) && files.find((name) => name.endsWith(".tmp"));
+          if (tmp) linkSync(join(path, tmp), other);
+          return files;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "changed" });
+    expect(await readDraft(dir, key)).toBeNull();
+    expect(readFileSync(other, "utf8")).toContain("New title");
+  });
+
+  it.each([false, true])(
+    "distinguishes a leftover link from an uncertain first save (read fails %s)",
+    async (unverified) => {
+      const dir = project();
+      const result = saveDraft(dir, key, draft(), null, {
+        async unlink(path) {
+          if (path.startsWith(folder(dir)) && path.endsWith(".tmp"))
+            throw Object.assign(new Error("denied"), { code: "EACCES" });
+          return REAL_IO.unlink(path);
+        },
+        async readFile(path, limit) {
+          if (unverified && path.startsWith(folder(dir)) && path.endsWith(".json"))
+            throw Object.assign(new Error("could not check"), { code: "EIO" });
+          return REAL_IO.readFile(path, limit);
+        },
+      });
+      await expect(result).rejects.toBeInstanceOf(
+        unverified ? UnverifiedPublication : PublishedWithTemporaryLink,
+      );
+      const entries = readdirSync(folder(dir));
+      expect(entries).toHaveLength(2);
+      for (const name of entries)
+        expect(JSON.parse(readFileSync(join(folder(dir), name), "utf8")).draft).toEqual(draft());
+      await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "unreadable" });
+    },
+  );
 
   it("does not expose a record linked during its read", async () => {
     const dir = project();

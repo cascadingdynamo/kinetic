@@ -15,18 +15,17 @@ import {
 import { z } from "zod";
 import { isTouched, validRequest } from "./agent-requests.js";
 import {
-  entryGuard,
   type FileIo,
   ioOf,
   parseJsonText,
   syncFolder,
   TargetChanged,
   unlinkWithRetry,
-  writeTextAtomic,
 } from "./atomic-file.js";
 import { readCalls } from "./cli-apply.js";
 import { ensurePlainFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 import { hashOf } from "./revision-of.js";
+import { createStagedFile, replaceStagedFile, singleFile } from "./staged-file.js";
 import { withWriteLock } from "./write-lock.js";
 
 /** Space for the original document and edits, at most 64 MiB of pending work per project. */
@@ -125,48 +124,52 @@ async function available(folder: string, io: FileIo) {
   return true;
 }
 
+async function requireFolder(folder: string, io: FileIo) {
+  if (!(await available(folder, io))) throw new TargetChanged();
+}
+
 async function names(folder: string, io: FileIo) {
   const files = (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s));
   if (files.length > MAX_DRAFTS) throw new DraftError("full");
   return files.sort();
 }
 
+// The shared writer guards the file itself. Check the project folders too, including
+// on retries and cleanup, since a folder can become a link while a draft is staged.
+function stagedIo(folder: string, io: FileIo): FileIo {
+  return {
+    ...io,
+    async writeNew(path, bytes) {
+      await requireFolder(folder, io);
+      return io.writeNew(path, bytes);
+    },
+    async lstat(path) {
+      await requireFolder(folder, io);
+      return io.lstat(path);
+    },
+  };
+}
+
 async function inspect(path: string, io: FileIo) {
   const folder = dirname(path);
   if (!(await available(folder, io))) return null;
-  const stat = async (file: string) => {
-    const entry = await io.lstat(file);
-    if (!entry.isFile() || entry.isSymbolicLink() || ("nlink" in entry && entry.nlink !== 1))
-      throw new TargetChanged();
-    if (entry.size > MAX_DRAFT_BYTES) throw new DraftError("oversize");
-    return entry;
-  };
-  const entry = await stat(path).catch((e) => {
+  const file = await singleFile(io, path).catch((e) => {
     if (e?.code !== "ENOENT") throw e;
     return null;
   });
-  if (!entry) return null;
-  const check = entryGuard({ ...io, lstat: stat }, entry);
-  const read = async () => {
-    const bytes = await io.readFile(path, MAX_DRAFT_BYTES);
-    if (bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
-    if (!(await available(folder, io))) throw new TargetChanged();
-    await check(path);
-    return bytes;
-  };
-  const bytes = await read();
-  const unchanged = async () => {
-    if (!(await available(folder, io))) throw new TargetChanged();
-    await check(path);
-    if (!(await read()).equals(bytes)) throw new TargetChanged();
-  };
-  return { bytes, unchanged, entry };
+  if (!file) return null;
+  if (file.entry.size > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  const bytes = await io.readFile(path, MAX_DRAFT_BYTES);
+  if (bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  await requireFolder(folder, io);
+  await file.check(path);
+  return { bytes, check: file.check };
 }
 
 async function open(folder: string, name: string, io: FileIo) {
   try {
     const file = await inspect(join(folder, name), io);
-    return file && { ...decode(file.bytes, name), unchanged: file.unchanged };
+    return file && { ...decode(file.bytes, name), ...file };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code;
     if (code === "EFBIG" || code === "oversize") throw new DraftError("oversize");
@@ -214,56 +217,6 @@ export function discardDraft(dir: string, key: Key, expected: string, part: Part
   return change(dir, nameOf(key), expected, null, ioOf(part));
 }
 
-async function write(file: string, next: Buffer, io: FileIo, unchanged?: () => Promise<void>) {
-  const folder = dirname(file);
-  // Claim the temporary name exclusively. A failed claim leaves nothing of ours to remove.
-  let staged: ReturnType<typeof entryGuard> | undefined;
-  const clean = async (tmp: string) => {
-    const check = staged;
-    if (!check) return;
-    await unlinkWithRetry(io, tmp, async (path) => {
-      if (!(await available(folder, io))) throw new DraftError("changed");
-      await check(path);
-      await io.unlink(path);
-    });
-  };
-  await writeTextAtomic(
-    file,
-    next,
-    {
-      ...io,
-      async writeFile(tmp, data) {
-        if (!(await available(folder, io))) throw new TargetChanged();
-        await io.writeNew(tmp, data);
-        const made = await inspect(tmp, io);
-        if (!made?.bytes.equals(next)) throw new TargetChanged();
-        staged = entryGuard(io, made.entry);
-      },
-      rm: clean,
-      async rename(tmp, to) {
-        if (!staged || !(await available(folder, io))) throw new DraftError("changed");
-        await staged(tmp);
-        if (unchanged) {
-          await unchanged();
-          return io.rename(tmp, to);
-        }
-        try {
-          await io.link(tmp, to);
-        } catch (e) {
-          // A rename after a name check could silently replace a competing writer.
-          const code = (e as NodeJS.ErrnoException)?.code;
-          if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) throw e;
-          if (!(await available(folder, io))) throw new DraftError("changed");
-          await io.writeNew(to, next);
-        }
-        // An extra hard link would make the record unreadable at the next open.
-        await clean(tmp);
-      },
-    },
-    { follow: false },
-  );
-}
-
 async function change(
   dir: string,
   name: string,
@@ -282,19 +235,29 @@ async function change(
         const current = await open(folder, name, io);
         if (!current && expected !== null) throw new DraftError("missing");
         if (current && current.revision !== expected) throw new DraftError("changed");
-        if (!next) {
-          if (!current) throw new DraftError("missing");
-          await unlinkWithRetry(io, file, async (p) => {
-            await current.unchanged();
-            await io.unlink(p);
-          });
-          return syncFolder(folder);
-        }
         if (!current) {
+          if (!next) throw new DraftError("missing");
           await ensurePlainFolder(io, folder);
-          if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+          const room = async () => {
+            await requireFolder(folder, io);
+            if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+          };
+          await room();
+          return createStagedFile(file, next, stagedIo(folder, io), room);
         }
-        await write(file, next, io, current?.unchanged);
+        const reread = async () => {
+          const found = await inspect(file, io);
+          if (!found) throw new TargetChanged();
+          // A matching revision may still be a different file. Changed bytes stop busy retries.
+          if (found.bytes.equals(current.bytes)) await current.check(file);
+          return found.bytes;
+        };
+        if (next) return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread);
+        await unlinkWithRetry(io, file, async (path) => {
+          if (!(await reread()).equals(current.bytes)) throw new TargetChanged();
+          await io.unlink(path);
+        });
+        return syncFolder(folder);
       },
       { io },
     );

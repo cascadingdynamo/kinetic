@@ -34,6 +34,7 @@ const PROJECT_WRITERS: Record<string, string> = {
   "main/snapshot-restore.ts": "puts a whole snapshot back, after taking one of what was there",
   "main/snapshots.ts": "copies project.json into .kinetic/snapshots, never onto it",
   "main/code-files.ts": "replaces component code only: its paths are all inside components/",
+  "main/agent-drafts.ts": "only replaces proposals in .kinetic/drafts under the project write lock",
   "main/safe-zone-files.ts":
     "only replaces an opened set in the Safe Zones library and always exports to a new file",
   "main/staged-file.ts": "checks a temporary file on behalf of the listed replacement callers",
