@@ -100,6 +100,17 @@ export function SafeZonesOverlay({ width, height }: { width: number; height: num
                 vectorEffect="non-scaling-stroke"
               />
             ))}
+            {d.crop.y.map((y) => (
+              <line
+                key={y}
+                className="k-safe-crop-line"
+                x1={0}
+                y1={y}
+                x2={width}
+                y2={y}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
             <path d={d.crop.ticks} vectorEffect="non-scaling-stroke" />
           </g>
         )}

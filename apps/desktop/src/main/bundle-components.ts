@@ -464,14 +464,15 @@ export async function bundleComponents(
   const outside = outsideCheck(dir, dependencies, also);
   const why = files.length > 0 ? await outside.settings(await realpath(components)) : null;
   if (why) return refusedBundle(why);
+  // Keep the generated source map independent of the folder that a snapshot lives in.
+  const entries = files.map((f) => `components/${f}`);
   const imports = files
     .map(
       (f, i) =>
-        `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(join(dir, "components", f))};`,
+        `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(`./${entries[i]}`)};`,
     )
     .join("\n");
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
-  const entries = files.map((f) => `components/${f}`);
   const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
 
   // esbuild reads ESBUILD_BINARY_PATH once, when it is first loaded, so set it first and load

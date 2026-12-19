@@ -7,7 +7,7 @@
  * - The hatch: what covers it only sometimes, when optional areas are shown.
  * - Sketches: rough pills and circles of each app's header, buttons, caption, shop card and nav.
  * - Safe (solid) and Safest (faint, only when it differs) outlines, from core's `tiers`.
- * - Crop marks: where the phone that crops most cuts the sides, with ticks.
+ * - Crop marks: the largest crop on each axis, with ticks.
  *
  * Always the worst case over every phone of the drawn viewers. Every drawing constant (and the
  * clear shapes' margin) is sized for 1080×1920 and multiplied by `drawScale` (video.h / 1920), so
@@ -43,8 +43,8 @@ export interface ZoneDrawing {
   safe: string;
   /** null when it is the same as Safe. */
   safest: string | null;
-  /** The crop lines' x and their ticks, or null when crop marks are off or nothing is cropped. */
-  crop: { x: number[]; ticks: string } | null;
+  /** The crop lines on each axis and their ticks, or null when off or nothing is cropped. */
+  crop: { x: number[]; y: number[]; ticks: string } | null;
 }
 
 /** A rectangle with corners of radius `r` (clamped as SVG clamps `rx`), as a path. */
@@ -105,7 +105,7 @@ export function zoneDrawing(
   const vis1 = W - cx - 40 * k;
   if (s > 0) {
     const insTop = Math.max(0, ...view.screens.map((d) => d.insets?.top ?? 0)) / s;
-    const sy = Math.min(insTop / 2 + 6 * k, 60 * k);
+    const sy = view.crop.y + Math.min(insTop / 2 + 6 * k, 60 * k);
     pill(vis0 + 16 * k, sy, 80 * k, 22 * k);
     for (let i = 0; i < 3; i++) circle(vis1 - 70 * k + i * 30 * k, sy, 8 * k);
   }
@@ -164,16 +164,21 @@ export function zoneDrawing(
 
   const t = viewersTiers(view, video, crop, ZONE_PAD * k);
   let cropMarks: ZoneDrawing["crop"] = null;
-  if (crop && cx > 0.5) {
-    const xs = [cx, W - cx];
+  const marks = (cut: number, length: number) => (cut > 0.5 ? [cut, length - cut] : []);
+  const x = marks(t.safe.crop, W);
+  const y = marks(t.safe.cropY, H);
+  if (x.length || y.length) {
     const tick = 40 * k;
-    const ticks = xs
-      .map((x) => {
-        const dir = x < W / 2 ? -1 : 1;
-        return `M${x} ${tick}h${dir * tick}M${x} ${H - tick}h${dir * tick}`;
-      })
-      .join("");
-    cropMarks = { x: xs, ticks };
+    let ticks = "";
+    for (const px of x) {
+      const dx = px < W / 2 ? -tick : tick;
+      ticks += `M${px} ${tick}h${dx}M${px} ${H - tick}h${dx}`;
+    }
+    for (const py of y) {
+      const dy = py < H / 2 ? -tick : tick;
+      ticks += `M${tick} ${py}v${dy}M${W - tick} ${py}v${dy}`;
+    }
+    cropMarks = { x, y, ticks };
   }
   return {
     w: W,

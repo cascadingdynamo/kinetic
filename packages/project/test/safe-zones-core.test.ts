@@ -954,6 +954,12 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
         ] as const) {
           const shape = t[tier];
           if (shape.box) {
+            if (crop) {
+              expect(shape.box.xl).toBeGreaterThanOrEqual(view.crop.x);
+              expect(shape.box.xr).toBeLessThanOrEqual(video.w - view.crop.x);
+              expect(shape.box.y0).toBeGreaterThanOrEqual(view.crop.y);
+              expect(shape.box.y1).toBeLessThanOrEqual(video.h - view.crop.y);
+            }
             expect(pathArea(shape.d), `seed ${seed} ${tier} area`).toBeCloseTo(shape.area, 4);
             expect(outlineFaults(shape.d), `seed ${seed} ${tier} ${shape.d}`).toEqual([]);
           }
@@ -968,6 +974,26 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
 });
 
 describe("tiers", () => {
+  it("a wider screen trims the top and bottom of Safest, and of Safe on that screen", () => {
+    const video = { w: 1440, h: 1080 };
+    const wide = { w: 1920, h: 1080 };
+    const set = { fit: "cover" as const, regions: [] };
+    const screens = [video, wide];
+    const view = mapRegions(set, wide, video);
+    expect(view.crop).toEqual({ x: 0, y: 135 });
+    const same = tiers(set, mapRegions(set, video, video), screens, video, true);
+    expect(same.widest).toBe(true);
+    expect(same.safe.box).toMatchObject({ y0: 16, y1: 1064 });
+    expect(same.safest.box).toMatchObject({ y0: 151, y1: 929 });
+    const on = tiers(set, view, screens, video, true);
+    expect(on.widest).toBe(false);
+    expect(on.safe).toEqual(same.safest);
+    expect(on.safest).toEqual(on.safe);
+    const off = tiers(set, view, screens, video, false);
+    expect(off.safe).toEqual(same.safe);
+    expect(off.safest).toEqual(off.safe);
+  });
+
   for (const { shown, screens, label, view } of views())
     for (const crop of [true, false])
       it(`Safe contains Safest: ${label}, crop marks ${crop ? "on" : "off"}`, () => {

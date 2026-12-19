@@ -8,6 +8,7 @@
  */
 import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { SlowDraw } from "../shared/render-recovery.js";
 import {
   type Expected,
   pictureOf,
@@ -85,7 +86,7 @@ const until = say`its code or project.json changes`;
 class Run {
   private worker: Worker | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private notice: ReturnType<typeof setTimeout> | "sent" | undefined;
+  private readonly notice = new SlowDraw();
   private readonly skip: Set<string>;
   /** Clips the watchdog stopped during this job (they already have a "stopped" clip error). */
   private readonly newSkips = new Set<string>();
@@ -157,10 +158,7 @@ class Run {
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.notice === "sent")
-      this.reply({ type: "slow-draw", jobId: this.job.jobId, draw: null });
-    else clearTimeout(this.notice);
-    this.notice = undefined;
+    this.notice.clear();
   }
 
   private end(): void {
@@ -216,6 +214,7 @@ class Run {
           return;
         }
         this.loading.add(m.file);
+        this.reply({ type: "loading", jobId, file: m.file ?? null });
         if (m.file === undefined) this.stallGuard("loading the project");
         else this.loadGuard(m.file);
         return;
@@ -261,11 +260,7 @@ class Run {
         this.drawing.add(m.clipId);
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
         // If this process dies, only main can say which draw was in progress.
-        this.notice = setTimeout(() => {
-          this.notice = "sent";
-          const { clipId, component, frame } = m;
-          this.reply({ type: "slow-draw", jobId, draw: { clipId, component, frame } });
-        }, 250);
+        this.notice.start(m, (draw) => this.reply({ type: "slow-draw", jobId, draw }));
         return;
       case "drew":
         this.phase =

@@ -272,6 +272,76 @@ describe("ProjectSession watching", () => {
   }
   const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
 
+  it.each(["opening", "refreshing"])(
+    "does not offer invalid timeline settings while %s a candidate for Open",
+    async (when) => {
+      const dir = temp();
+      cpSync(fx("ok"), dir, { recursive: true });
+      const path = join(dir, "project.json");
+      const doc = JSON.parse(readFileSync(path, "utf8"));
+      doc.settings.fps = 0;
+      if (when === "opening") writeFileSync(path, JSON.stringify(doc));
+      const { got } = await openAt(dir);
+      if (when === "refreshing") {
+        expect(got[0]?.load).not.toBeNull();
+        writeFileSync(path, JSON.stringify(doc));
+        changed(dir, "project.json");
+        await until("invalid settings", () => got.length === 2);
+      }
+      expect(got.at(-1)?.load).toBeNull();
+      expect(got.at(-1)?.problems).toContainEqual(
+        expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+      );
+    },
+  );
+
+  it("reports unsafe fitted lengths even when the clip fields pass separately", async () => {
+    const dir = temp();
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    Object.assign(doc.tracks[0].clips[0], { from: 1, duration: Number.MAX_SAFE_INTEGER });
+    doc.assets = [{ id: "gone", type: "image", path: "gone.png" }];
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).toBeNull();
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+    );
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ code: "missing-asset-file", path: ["assets", 0, "path"] }),
+    );
+  });
+
+  it("keeps a rejected fit reload out of History and counts the next valid change once", async () => {
+    const dir = temp();
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    const clip = doc.tracks[0].clips[0];
+    Object.assign(clip, { from: 1, duration: 2, component: "Rect", props: {} });
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    for (const duration of [Number.MAX_SAFE_INTEGER, 3]) {
+      clip.duration = duration;
+      writeFileSync(path, JSON.stringify(doc));
+      changed(dir, "project.json");
+      await until("timeline reload", () => got.length === (duration === 3 ? 3 : 2));
+    }
+    expect(got[1]).toMatchObject({ load: null, writes: 0 });
+    expect(got[2]).toMatchObject({ load: expect.any(Object), writes: 1 });
+  });
+
+  it("still opens a project whose clip needs repair (#259)", async () => {
+    const dir = temp();
+    cpSync(fx("ok"), dir, { recursive: true });
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(path, "utf8"));
+    doc.tracks[0].clips[0].duration = -1;
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).not.toBeNull();
+  });
+
   it("10 writes within 100 ms → exactly one reload", async () => {
     const { dir, got } = await openCopy();
     const file = join(dir, "project.json");
