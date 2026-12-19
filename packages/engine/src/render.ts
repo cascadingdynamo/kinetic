@@ -43,8 +43,14 @@ export interface ClipError {
   said?: ClipSaid;
   /** Project-relative source, one-based. The optional line hash identifies stale diagnostics. */
   location?: { file: string; line: number; column: number; lineHash?: number };
-  /** `timed-out`: the render host's watchdog stopped draw(), or it stays disabled after that. */
-  kind: "unknown-component" | "draw-threw" | "missing-asset" | "impure-call" | "timed-out";
+  /** Only main can confirm a renderer crash. A watchdog stop is a timeout. */
+  kind:
+    | "unknown-component"
+    | "draw-threw"
+    | "missing-asset"
+    | "impure-call"
+    | "timed-out"
+    | "crashed";
 }
 
 /** A clip error's facts, plain data: texts from component code or the project, never words. */

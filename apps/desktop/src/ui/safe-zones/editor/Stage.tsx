@@ -1,6 +1,6 @@
 import type { VideoSize, ZoneRect } from "@kinetic/project";
 import { type CSSProperties, type PointerEvent, useEffect, useState } from "react";
-import { t } from "../../../shared/strings/index.js";
+import { t, userText } from "../../../shared/strings/index.js";
 import {
   AlertIcon,
   ExpandIcon,
@@ -181,7 +181,7 @@ export function Stage({
     });
   }
   return (
-    <section className="k-zone-workspace" aria-label={t("zoneEditor.stage")}>
+    <section className="k-zone-workspace">
       <div className="k-zone-toolbar">
         <Button
           variant={draw ? "default" : "ghost"}
@@ -266,21 +266,22 @@ export function Stage({
                       <div
                         key={r.id}
                         className="k-zone-box k-zone-area"
-                        style={box(r, device)}
+                        style={{ ...box(r, device), display: "grid" }}
                         data-zone-area={r.id}
                         data-selected={selected}
                         data-optional={!!region.sometimes}
-                        title={draw ? undefined : region.label}
                       >
-                        {selected &&
-                          handles.map((handle) => (
-                            <span
-                              key={handle}
-                              className="k-zone-handle"
-                              data-zone-handle={handle}
-                              style={{ cursor: `${handle}-resize` }}
-                            />
-                          ))}
+                        <Tooltip title={userText(region.label)} disabled={draw} describe={false}>
+                          {selected &&
+                            handles.map((handle) => (
+                              <span
+                                key={handle}
+                                className="k-zone-handle"
+                                data-zone-handle={handle}
+                                style={{ cursor: `${handle}-resize` }}
+                              />
+                            ))}
+                        </Tooltip>
                       </div>
                     );
                   })}

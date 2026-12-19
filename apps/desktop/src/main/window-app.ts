@@ -7,10 +7,10 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { quoted, say } from "@kinetic/engine";
-import { app, type BrowserWindow, ipcMain, Menu, powerMonitor, screen } from "electron";
+import { app, type BrowserWindow, dialog, ipcMain, Menu, powerMonitor, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
-import type { Notice } from "../shared/notices.js";
+import { type Notice, restartFailure } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import { appMenuTemplate } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
@@ -50,6 +50,7 @@ import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
+import { RenderRecovery, WindowRestarts } from "./render-recovery.js";
 import {
   createRestart,
   type LaunchFacts,
@@ -331,6 +332,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
   handlers = registerBridgeHandlers({
     creates,
+    recovery: new RenderRecovery(userData, diagnostics),
     snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
     settings,
     settingsAtStart,
@@ -738,8 +740,6 @@ const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
 const RESTARTED: Notice = { key: "app.notice.restarted" };
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
-/** Reloads per session: a page that dies every time it loads is not reloaded forever. */
-const MAX_RELOADS = 3;
 
 /**
  * The UI page's renderer died (killed, out of memory, a GPU fault). Its crash report is written by
@@ -755,15 +755,32 @@ function recoverFromRendererCrash(
   /** Closes the dead page's extra windows (the host's `closeAll`), before the reload. */
   closeWindows: () => void,
 ): void {
-  let reloads = 0;
+  const restarts = new WindowRestarts();
   win.webContents.on("render-process-gone", (_e, details) => {
     if (details.reason === "clean-exit") return;
     markFatalCrash(userData);
     diagnostics.log("error", "UI window renderer gone", { reason: details.reason });
-    if (win.isDestroyed() || reloads >= MAX_RELOADS) return;
-    reloads++;
-    handlers.queueNotice(RESTARTED);
+    if (win.isDestroyed()) return;
     closeWindows();
-    win.webContents.reload();
+    const next = restarts.next();
+    if (next === "stop") {
+      // Even the start screen cannot load. Do not leave a dead window or keep restarting it.
+      const { title, message } = restartFailure();
+      dialog.showErrorBox(title, message);
+      app.quit();
+      return;
+    }
+    void handlers
+      .rendererGone(next === "close-project")
+      .catch(() => {
+        // The normal close may still be waiting for a save. Keep the project and its hold.
+        diagnostics.log("error", "Could not close the project after repeated renderer losses");
+      })
+      .then((project) => {
+        if (win.isDestroyed()) return;
+        if (project) restarts.projectClosed();
+        handlers.queueNotice(project ? { key: "app.notice.crashClosed", project } : RESTARTED);
+        win.webContents.reload();
+      });
   });
 }

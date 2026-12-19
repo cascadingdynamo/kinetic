@@ -4,18 +4,14 @@
  * and pan on the kit Viewport in the real window: Ctrl+wheel zooms around the pointer, the wheel
  * pans, a drag pans and Esc puts it back, double-click fits, and none of it moves the chrome.
  */
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
-import { buildOnce, removeTestDir } from "./electron-harness.js";
+import { removeTestDir, runCli } from "./electron-harness.js";
 
-const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-preview-"));
 const FRAME = 120;
 
@@ -29,31 +25,11 @@ afterAll(async () => {
 
 /** Runs `kinetic render-frame` and returns the decoded PNG. */
 async function renderFrameCli(frame: number): Promise<PNG> {
-  buildOnce();
   const out = join(tmpRoot, `frame-${frame}.png`);
-  const electron = createRequire(import.meta.url)("electron") as unknown as string;
-  const child = spawn(
-    electron,
-    [
-      join(desktopDir, "dist", "main.cjs"),
-      "render-frame",
-      EXAMPLE_PROJECT,
-      "--frame",
-      String(frame),
-      "--out",
-      out,
-    ],
-    {
-      cwd: tmpRoot,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: join(tmpRoot, "diagnostics") },
-    },
+  const { code, stderr } = await runCli(
+    ["render-frame", EXAMPLE_PROJECT, "--frame", String(frame), "--out", out],
+    { cwd: tmpRoot, env: { KINETIC_DIAGNOSTICS_DIR: join(tmpRoot, "diagnostics") } },
   );
-  let stderr = "";
-  child.stderr.on("data", (d: Buffer) => {
-    stderr += d.toString();
-  });
-  const code = await new Promise<number | null>((r) => child.on("close", r));
   expect(code, stderr).toBe(0);
   return PNG.sync.read(readFileSync(out));
 }

@@ -523,14 +523,9 @@ describe("tooltips: what a screen reader hears", () => {
     const zones = '.k-transport [aria-label^="Safe Zones:"]';
     expect(await a.ui(`!!document.querySelector(${JSON.stringify(zones)})`)).toBe(true);
     expect(await attr(a, zones, "aria-describedby")).toBe(null);
-    // No control anywhere is described by its own name again.
-    const repeats = await a.ui(`[...document.querySelectorAll('[aria-describedby]')].filter((e) => {
-      const name = (e.getAttribute('aria-label') ?? e.textContent ?? '').trim();
-      const desc = e.getAttribute('aria-describedby').split(/\\s+/)
-        .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
-      return desc === name || desc.startsWith(name + ' (') || name.startsWith(desc + ':');
-    }).map((e) => e.getAttribute('aria-label') ?? e.textContent)`);
-    expect(repeats).toEqual([]);
+    const { names, problems } = await a.axNames();
+    expect(names).toContain("Play");
+    expect(problems).toEqual([]);
   });
 
   it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {

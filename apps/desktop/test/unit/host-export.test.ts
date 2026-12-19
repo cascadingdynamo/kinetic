@@ -111,6 +111,14 @@ it("reports malformed dimensions through project validation and finishes inspect
   expect(replies.at(-1)).toMatchObject({ type: "inspected" });
 });
 
+it("reports the current component file to main while it loads", () => {
+  const w = start();
+  w.say({ type: "loading", file: "components/A.ts" });
+  expect(replies.at(-1)).toEqual({ type: "loading", jobId: 1, file: "components/A.ts" });
+  w.say({ type: "loading" });
+  expect(replies.at(-1)).toMatchObject({ type: "loading", file: null });
+});
+
 it("asks for exactly one frame at a time and counts only encoded frames", async () => {
   const w = start();
   w.loaded();

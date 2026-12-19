@@ -3,6 +3,11 @@ import type { StringEntry } from "../types.js";
 /** English strings, area: Live Checks' filters and muted checks (#15; ui/panels/Checks.tsx,
     ui/checks/). Merged with the other areas in ./index.ts. */
 export const checksView = {
+  "checks.row.retryComponent": {
+    text: "Try {component} Again",
+    slot: "aria",
+    note: "Button beside a clip disabled after a crash. Retries all uses of the same component.",
+  },
   "checks.row.retry": {
     text: "Try {clip} Again in Preview",
     slot: "aria",

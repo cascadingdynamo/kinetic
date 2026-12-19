@@ -15,7 +15,8 @@ import { holdsUnwritableNumber } from "../plain-json.js";
 import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
-import { withCheckCache } from "./check-cache.js";
+import { checkedProjectLength } from "../validate.js";
+import { cachedCheck, withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
@@ -201,6 +202,11 @@ export function applyBatch(
   o: ApplyBatchOptions = {},
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
   return withCheckCache(() => {
+    // Main writes an exact Undo's kept bytes verbatim. Check those even when the calls succeed.
+    if (o.returnsTo !== undefined) {
+      const invalid = lengthProblem(o.returnsTo) ?? lengthProblem(doc);
+      if (invalid) return textProblem("project.invalidLength", invalid);
+    }
     const r = batchOnce(doc, calls, ctx);
     if (!("problem" in r)) return r;
     if (o.returnsTo !== undefined) return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
@@ -215,8 +221,8 @@ export interface ApplyBatchOptions {
    * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
    * kept of the change being undone (never from the page), and only with the very undo calls it
    * issued with those bytes (`issued.exactFor`): with any other calls the batch could write any
-   * document main once held. A batch whose result is exactly this document is accepted even
-   * when its own rules refuse it: what it gives back is what the file held, broken or not (#259).
+   * document main once held. With a usable timeline length, a batch whose result is exactly
+   * this document can give back even its old errors (#259).
    */
   returnsTo?: ProjectDoc;
   /**
@@ -373,8 +379,18 @@ function resultProblem(
   );
 }
 
+/** Scoped checks can leave clips out. Both the result and its Undo need the real end. */
+function lengthProblem(doc: ProjectDoc): Sentence | null {
+  return cachedCheck(doc, "length", () => {
+    const length = checkedProjectLength(doc);
+    return typeof length === "number" ? null : length;
+  });
+}
+
 /** The shared rules of `resultProblem`, without the operation's own `check`. */
 function sharedRulesProblem(op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason {
+  const invalid = lengthProblem(after) ?? lengthProblem(before);
+  if (invalid) return invalid;
   const rateChanged = op.rescalesTiming === true && fpsOf(before) !== fpsOf(after);
   return op.outsideChange
     ? null

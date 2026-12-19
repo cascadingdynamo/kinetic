@@ -8,6 +8,7 @@ import {
   noAssetSet,
   type PropDef,
   p,
+  projectLength,
   propValueSchema,
   quoted,
   type Sentence,
@@ -38,6 +39,14 @@ const toPath = (path: readonly PropertyKey[]): Path =>
 const numberAnimatable = propValueSchema(p.number());
 
 type Components = ReadonlyMap<string, { props: Record<string, PropDef> }>;
+
+/** Two valid frame fields can add up to an unsafe fitted end. Empty projects end at zero. */
+export function checkedProjectLength(project: unknown): number | Sentence {
+  const length = projectLength(project);
+  return Number.isSafeInteger(length) && length >= 0
+    ? length
+    : say`The project ends outside the supported frame range. Shorten the final clip in project.json.`;
+}
 
 /**
  * `components`: each component's declared props (a `ComponentRegistry`, or the operations' table).
@@ -784,6 +793,14 @@ function validateOnce(
     }
   }
 
+  // Stand-ins only help find other errors. Their synthetic positions are never played.
+  if (!places) {
+    const length = checkedProjectLength(project);
+    if (typeof length !== "number") {
+      add("error", "schema", length, ["tracks"]);
+      return { project: null, problems };
+    }
+  }
   return { project, problems };
 }
 

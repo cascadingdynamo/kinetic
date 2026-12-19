@@ -17,6 +17,25 @@ describe("validateProject", () => {
     expect(hasErrors(r.problems)).toBe(false);
   });
 
+  it("checks the resolved fit length, including the last safe end and empty project", () => {
+    const j = minimal();
+    const settings = j.settings as Json;
+    settings.durationFrames = "fit";
+    const check = () => validateProject(j, registry, BUILTIN_MODIFIERS, "project.json");
+    setClips(j, []);
+    expect(check().project).not.toBeNull();
+    setClips(j, [clip("a", 1, Number.MAX_SAFE_INTEGER - 1)]);
+    expect(check().project).not.toBeNull();
+    setClips(j, [clip("a", 1, Number.MAX_SAFE_INTEGER)]);
+    expect(check()).toMatchObject({
+      project: null,
+      problems: [{ severity: "error", code: "schema", file: "project.json", path: ["tracks"] }],
+    });
+    settings.durationFrames = 30;
+    expect(check().project).not.toBeNull();
+    expect(codes(j)).toEqual(["clip-out-of-range"]);
+  });
+
   it("accepts a project with prefs, and keeps them", () => {
     const j = { ...minimal(), prefs: { "acme.a.b": { any: ["json"] } } };
     const r = validateProject(j, registry, BUILTIN_MODIFIERS);

@@ -71,7 +71,7 @@ export function ZoneEditor({
   const [pane, setPane] = useState<"areas" | "screens">("areas");
   const [draw, setDraw] = useState(false);
   const [showing, show] = useState(true);
-  const root = useRef<HTMLElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const restore = useRef(false);
   const d = editor.draft();
   const full = d.set.regions.length >= ZONE_LIMITS.regions;
@@ -174,7 +174,7 @@ export function ZoneEditor({
   const canWrite = !busy && !invalidNumber && checked.ok;
 
   return (
-    <section aria-label={t("zoneEditor.title")} ref={root} onKeyDown={keys}>
+    <div role="none" ref={root} onKeyDown={keys}>
       <Dialog
         open
         size="settings"
@@ -267,6 +267,6 @@ export function ZoneEditor({
           </div>
         </div>
       </Dialog>
-    </section>
+    </div>
   );
 }

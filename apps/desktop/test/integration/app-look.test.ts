@@ -59,6 +59,13 @@ function expectTipUnder(t: TipPlace | null, text: string): void {
 
 let app: AppHarness | undefined;
 const profiles: string[] = [];
+async function checkNames(a: Pick<AppHarness, "axNames">, surface: string, expected?: string) {
+  const { names, problems } = await a.axNames();
+  expect(names.length, surface).toBeGreaterThan(0);
+  if (expected) expect(names, surface).toContain(expected);
+  expect.soft(problems, surface).toEqual([]);
+}
+
 afterEach(async () => {
   await app?.quit("cleanup");
   app = undefined;
@@ -66,6 +73,56 @@ afterEach(async () => {
 });
 
 describe("look", () => {
+  it("checks names on Start, with a hidden badge, and in Keyboard Shortcuts", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.waitFor("!!document.querySelector('.k-start-actions button')");
+    await checkNames(app, "Start", "New Project…");
+    // A counter hidden from assistive technology must not turn the same label into a new hint.
+    await app.ui(`(() => {
+      const badge = document.createElement("span");
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = "2";
+      document.querySelector(".k-start-actions button").append(badge);
+    })()`);
+    await app.settle();
+    await checkNames(app, "Start with a hidden badge", "New Project…");
+    await app.ui("window.__kineticTest.api.runCommand('app.shortcuts').then(() => 0)");
+    await app.waitFor("!!document.querySelector('dialog[open] [data-shortcut-list]')");
+    await checkNames(app, "Keyboard Shortcuts", "Done");
+  });
+
+  it("checks the dock with every registered panel shown in turn", async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await app.waitFor(DOCK_READY);
+    const ids = (await app.ui("window.__kineticTest.panels().map(p => p.id)")) as string[];
+    expect(ids).toEqual(expect.arrayContaining(["preview", "checks", "output"]));
+    for (const id of ids) {
+      await app.ui(`window.__kineticLayout.showPanel(${JSON.stringify(id)}), 0`);
+      const host = `[data-panel-host="${id}"]`;
+      await app.waitFor(`!!document.querySelector(${JSON.stringify(host)})?.firstElementChild`, {
+        label: id,
+      });
+      await app.whenSettled(OPEN_WAIT_MS);
+      // The panel itself receives keyboard focus unless it provides a more specific target.
+      const panel = `document.querySelector(${JSON.stringify(host)})`;
+      expect.soft(await app.ui("window.__kineticLayout.focusActivePanel()"), id).toBe(true);
+      if (!(await app.ui(`!!${panel}.querySelector("[data-autofocus]")`))) {
+        const title = await app.ui(
+          `document.querySelector('.k-tab[data-panel="${id}"] .k-tab-title').textContent`,
+        );
+        expect.soft(await app.ui(`document.activeElement === ${panel}`), id).toBe(true);
+        expect.soft(await app.axNode(host), id).toMatchObject({ ignored: false, name: title });
+      }
+      await checkNames(app, id);
+    }
+  });
+
+  it.skipIf(!realExtraWindows())("checks names in Settings' own document", async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    const settings = await openSettingsWindow(app);
+    await checkNames(settings, "Settings", "Search Settings");
+  });
+
   it("tokens are defined", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     const accent = await app.ui(
@@ -258,6 +315,7 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
+    await checkNames(a, "kit showcase", "Play");
     // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
     // Space opens a control's menu only when the keyboard put the focus there.
     await tabInto(a, ".k-dock .k-kit-menu [aria-haspopup=menu]");
@@ -270,6 +328,7 @@ describe("kit behaviour", () => {
       text: "Zoom to FitShift+Z",
       outline: "solid 2px",
     });
+    await checkNames(a, "View menu", "Zoom to Fit");
     press(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual SizeCtrl+1"), {
       timeout: INPUT_WAIT_MS,
@@ -604,6 +663,7 @@ describe("palette contrast", () => {
     await app.waitFor("!!document.querySelector('[data-palette] .k-menu-row--active')", {
       label: "the palette with a highlighted row",
     });
+    await checkNames(app, "Command Palette", "Search Commands");
     // Composites each text's colour over every background from the window down to it, as drawn.
     const rows = (await app.ui(`(() => {
       const c = document.createElement('canvas'); c.width = c.height = 1;
@@ -670,6 +730,7 @@ describe("menu highlight", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(await a.ui(FIRST)).toEqual({ focused: false, bg: "rgba(0, 0, 0, 0)" });
+    await checkNames(a, "File menu", "New Project…");
     // The pointer is on the title, not an item: hovering an item still highlights it.
     await shot(a, "after-menu-click.png");
     const r =
