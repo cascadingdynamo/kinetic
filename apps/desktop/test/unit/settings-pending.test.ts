@@ -512,6 +512,73 @@ describe("the last save while the pending changes are being joined", () => {
     expect(json(name).values).toEqual({ count: 1 });
   });
 
+  it.each([
+    ["settings.json", "held"],
+    ["machine.json", "held"],
+    ["settings.json", "queued"],
+    ["machine.json", "queued"],
+    ["settings.json", "failed flush"],
+    ["settings.json", "superseded"],
+    ["machine.json", "superseded"],
+  ] as const)("%s takes a newer outside save after a rename (%s)", async (name, variant) => {
+    const path = join(dir, name);
+    const editing = "kinetic.agents.editing";
+    const superseded = variant === "superseded";
+    const allow = superseded && name === "settings.json";
+    const failed = variant === "failed flush";
+    writeFileSync(path, keyed({ other: 0 }));
+    const landed = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const ending = {
+      ...io,
+      rename: async (from: string, to: string) => {
+        await io.rename(from, to);
+        if (to !== path) return;
+        landed.resolve();
+        await gate.promise;
+      },
+    };
+    const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+    const first = superseded
+      ? file.setMany({ held: true, ...(allow ? { [editing]: "allowed" } : {}) })
+      : file.set("held", true);
+    await landed.promise;
+    const outside = {
+      version: 3,
+      values: {
+        ...json(name).values,
+        other: 42,
+        ...(superseded ? { held: false } : {}),
+        ...(allow ? { [editing]: "blocked" } : {}),
+      },
+      future: { extra: 1 },
+    };
+    writeFileSync(path, JSON.stringify(outside));
+    const later =
+      variant === "queued" || failed
+        ? file.update((v) => ({
+            patch: { later: Number(v.later ?? 0) + 1, held: false },
+            result: v.other,
+          }))
+        : undefined;
+    const saved = file.flushSync(failed ? [() => ({ patch: { invalid: BigInt(1) } })] : []);
+    const repeated = saved && file.flushSync();
+    const atEnd = json(name);
+    gate.resolve();
+    const [, before] = await run(Promise.all([first, later, file.whenWritten()]));
+    const expected = {
+      ...outside,
+      values: { ...outside.values, ...(later ? { later: 1, held: false } : {}) },
+    };
+    expect([saved, repeated]).toEqual([!failed, !failed]);
+    expect(atEnd).toEqual(failed ? outside : expected);
+    expect(before).toBe(later ? 42 : undefined);
+    expect(file.values()).toEqual(expected.values);
+    expect(json(name)).toEqual(expected);
+    const reopened = await run(KeyedFile.load(dir, name, io, { backup: true }));
+    expect(reopened.file.values()).toEqual(expected.values);
+  });
+
   it("does not replay a saved change while notifying listeners under the write lock", async () => {
     const { file } = await loadUser();
     writeFileSync(join(dir, "settings.json"), keyed({ other: 1 }));
@@ -524,6 +591,53 @@ describe("the last save while the pending changes are being joined", () => {
     expect(before).toBeUndefined();
     expect(json("settings.json").values).toEqual({ other: 1, count: 1 });
   });
+
+  it.each(["before rename", "after failed rename cleanup"])(
+    "applies the first update once over the outside file %s",
+    async (when) => {
+      const name = "settings.json";
+      const path = join(dir, name);
+      writeFileSync(path, keyed({ count: 1 }));
+      const ready = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      let failed: string | undefined;
+      const ending = {
+        ...io,
+        rename: async (from: string, to: string) => {
+          if (to === path) {
+            if (when === "after failed rename cleanup") {
+              failed = from;
+              throw Object.assign(new Error("disk"), { code: "EIO" });
+            }
+            ready.resolve();
+            await gate.promise;
+          }
+          await io.rename(from, to);
+        },
+        rm: async (tmp: string) => {
+          await io.rm(tmp);
+          if (tmp === failed) {
+            ready.resolve();
+            await gate.promise;
+          }
+        },
+      };
+      const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+      const first = file.update((v) => ({
+        patch: { count: Number(v.count) + 1 },
+        result: v.count,
+      }));
+      await ready.promise;
+      writeFileSync(path, keyed({ count: 4, other: 42 }));
+      const saved = file.flushSync();
+      gate.resolve();
+      const [before] = await run(Promise.all([first, file.whenWritten()]));
+      expect(saved).toBe(true);
+      expect(before).toBe(4);
+      expect(file.values()).toEqual({ count: 5, other: 42 });
+      expect(json(name).values).toEqual(file.values());
+    },
+  );
 
   it("ignores a stale read from the writer a final settings save took over", async () => {
     const name = "settings.json";

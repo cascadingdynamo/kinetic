@@ -28,7 +28,6 @@ import {
   RENAME_RETRY_MS,
   readStoreFile,
   readStoreSync,
-  readSync,
   StoreWriter,
   writeJsonAtomic,
   writeNewFile,
@@ -1023,9 +1022,17 @@ export class KeyedFile {
     if (plans.length === 0) return true;
     if (this.lock) return this.flushPlans(plans);
     const write = () => {
-      // A rename already sent may have put these very plans on disk. Use the
-      // values read under this writer's lock to avoid applying them twice.
-      const bytes = this.writer.renaming ? undefined : readSync(this.path);
+      const current = this.writer.readForFlush(this.path);
+      if (!current) return false;
+      const { bytes, landed } = current;
+      if (landed) {
+        // An outside save since our rename wins, even on the same key.
+        this.held.clear();
+        if (!bytes || this.adopt(bytes) === undefined) return false;
+        this.folded.applied();
+        const remaining = [...this.folded.pending(), ...later];
+        return !remaining.length || this.flushPlans(remaining);
+      }
       if (bytes) this.adopt(bytes);
       return this.flushPlans(plans);
     };

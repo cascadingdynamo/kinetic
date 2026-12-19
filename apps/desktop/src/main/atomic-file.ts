@@ -638,26 +638,44 @@ export async function writeJsonAtomic(
   await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
+interface PreparedRename {
+  discardSync(): void;
+  landedSync(): boolean;
+}
+
 /** One store's serial writes. A successful final save owns both the file and the
     in-memory result, even if the application keeps running afterwards. */
 export class StoreWriter {
-  private active: { discard?: () => void } | undefined;
+  private active: { rename?: PreparedRename } | undefined;
 
-  /** The file could already contain this write, before its promise settles. */
-  get renaming(): boolean {
-    return !!this.active?.discard;
+  /** Under the write lock at shutdown. The rename may finish before its promise
+      settles, even during our read. In that case take the file after the rename
+      and keep the delayed callback from putting its older values back in memory. */
+  readForFlush(path: string): { bytes: Buffer | undefined; landed: boolean } | undefined {
+    try {
+      const rename = this.active?.rename;
+      if (!rename?.landedSync()) {
+        const bytes = readSync(path);
+        if (!rename?.landedSync()) return { bytes, landed: false };
+      }
+      const bytes = readStoreSync(path);
+      this.active = undefined;
+      return { bytes, landed: true };
+    } catch {
+      return undefined;
+    }
   }
 
   /** False if the final save took over. */
   async write(path: string, data: unknown, io: FileIo, follow = true): Promise<boolean> {
-    const active: { discard?: () => void } = {};
+    const active: { rename?: PreparedRename } = {};
     this.active = active;
     try {
       await writeTextAtomic(path, jsonFileText(data), io, {
         follow,
-        beforeRename: (discard) => {
+        beforeRename: (rename) => {
           if (this.active !== active) return false;
-          active.discard = discard;
+          active.rename = rename;
           return true;
         },
       });
@@ -671,7 +689,7 @@ export class StoreWriter {
   }
 
   saveSync(dir: string, name: string, data: unknown): boolean {
-    if (!writeJsonSync(dir, name, data, undefined, this.active?.discard)) return false;
+    if (!writeJsonSync(dir, name, data, undefined, this.active?.rename?.discardSync)) return false;
     this.active = undefined;
     return true;
   }
@@ -694,7 +712,7 @@ export async function writeTextAtomic(
     /** False: replace a symlink at `path` instead of writing through it. */
     follow?: boolean;
     /** A last synchronous save can revoke this write, even during a busy rename's retry. */
-    beforeRename?: ((discardSync: () => void) => boolean) | undefined;
+    beforeRename?: (rename: PreparedRename) => boolean;
   } = {},
 ): Promise<void> {
   let file = path;
@@ -718,13 +736,25 @@ export async function writeTextAtomic(
   if (mode !== undefined) await io.access(file, constants.W_OK);
   // unique per write: two writes at once never share a temp file
   const tmp = tempBeside(file);
+  let discarded = false;
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
-    if (beforeRename && !beforeRename(() => REAL_SYNC_IO.discardSync(tmp)))
+    if (
+      beforeRename &&
+      !beforeRename({
+        discardSync: () => {
+          REAL_SYNC_IO.discardSync(tmp);
+          discarded = true;
+        },
+        // A successful rename consumes its source. Our own cleanup does too.
+        landedSync: () => !discarded && !REAL_SYNC_IO.stampSync(tmp),
+      })
+    )
       throw new TargetChanged();
     await renameWithRetry(io, tmp, file);
   } catch (e) {
+    discarded = true;
     await io.rm(tmp).catch(() => {}); // the write's own error is the one to report
     throw e;
   }
