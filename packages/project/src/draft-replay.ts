@@ -1,5 +1,6 @@
 /** Rebuild a selection from the latest project. Only the final batch produces its inverse. */
 import { type Sentence, say } from "@kinetic/engine";
+import { assetUses } from "./asset-uses.js";
 import {
   changedSince,
   clashOf,
@@ -20,8 +21,9 @@ import {
   recordingContext,
   seededContext,
 } from "./operations/index.js";
+import { isReason } from "./operations/refusal.js";
 import { sameDocument } from "./operations/self-check.js";
-import { pathField } from "./operations/values.js";
+import { locateValue, valueDef } from "./operations/values.js";
 import {
   clashesWith,
   FPS,
@@ -83,7 +85,7 @@ function review(
   inverse: OperationCall[],
   ctx: OperationContext,
 ): Omitted | null {
-  if (changed.length === 0) return null;
+  if (!changed.length && !omitted.length) return null;
   const reach = undoReach(inverse);
   const field = reach[0];
   const writes = touchedValues(before, after);
@@ -91,10 +93,20 @@ function review(
     reach.length !== 1 ||
     !field ||
     !("clip" in field) ||
-    !pathField.safeParse(field.path).success ||
     !writes.every((v) => touchesOverlap([v], reach))
   )
     return { status: "blocked", reason: "The operation needs its original inputs." };
+  // An asset id can still validate after the original asset was replaced. Resolve
+  // references through the property's definition, including keys and nested values.
+  const target = locateValue(after, field.clip, field.path);
+  if (isReason(target)) return { status: "blocked", reason: "The target is not a clip value." };
+  const definition = valueDef(after, target, ctx);
+  if (typeof definition === "string") return { status: "blocked", reason: definition };
+  const references = assetUses(definition.def, target.value, []).map(({ id }) => ({
+    path: ["assets", id],
+  }));
+  if (touchesOverlap(changed, references) || touchesOverlap(omitted, references))
+    return { status: "blocked", reason: "A referenced asset changed or was omitted." };
   const planned = withFrameRate(reach, [before, after], ctx);
   // Only a whole move can carry keys across changed clip timing. A trim, even
   // combined with a move, must not leave a key on a different content frame.
@@ -163,14 +175,20 @@ export function replayDraft(
   const calls: OperationCall[] = [];
   const ids: string[] = [];
   const changes: Change[] = [];
+  const invalid = (failure: OperationProblem): OperationProblem =>
+    steps.length === 1
+      ? failure
+      : { ...failure, at: { index: changes.length, reason: failure.problem } };
   const omitted: Touched[] = [];
   let original = base;
   let candidate = current;
   for (const step of steps) {
-    if (!allowed.has(step.call.type)) return problem(say`A draft needs public operations.`);
-    if (prefCallOf(step.call)) return problem(say`Project preferences cannot join a draft.`);
+    if (!allowed.has(step.call.type))
+      return invalid(problem(say`A draft needs public operations.`));
+    if (prefCallOf(step.call))
+      return invalid(problem(say`Project preferences cannot join a draft.`));
     const staged = run(original, [step.call], step.ids ?? [], ctx);
-    if ("problem" in staged) return staged;
+    if ("problem" in staged) return invalid(staged);
     const writes = touchedValues(original, staged.doc);
     const unlocks = writes.some(
       (t) =>
@@ -192,6 +210,9 @@ export function replayDraft(
       calls.push(call);
       ids.push(...(step.ids ?? []));
       candidate = doc;
+      // The two views now agree, but this approval covered only the reviewed
+      // proposal. Ask again before a later call overwrites that same value.
+      if (selected.field) intervening.push(...undoReach(staged.inverse));
       changes.push(selected);
     } else {
       omitted.push(...writes);

@@ -1,7 +1,9 @@
+import { p } from "@kinetic/engine";
 import { expect, it } from "vitest";
 import { replayDraft } from "../src/draft-replay.js";
 import { applyBatch, exampleProject, type OperationCall, type ProjectDoc } from "../src/index.js";
 import { touchedValues } from "../src/touched.js";
+import { minimal } from "./fixtures.js";
 import { noNewIds, testContext } from "./operation-kit.js";
 
 function run(doc: ProjectDoc, ...calls: OperationCall[]) {
@@ -76,6 +78,38 @@ it("accepts the reviewed field only until that field changes again", () => {
   );
   expect(revised.calls).toEqual([]);
   expect(revised.changes[0]).toMatchObject({ status: "conflict", field: { proposed: "Revised" } });
+});
+
+it("an approval of the first title cannot approve a later overwrite", () => {
+  const base = baseProject();
+  const current = run(base, prop("text", "Current")).doc;
+  const first = prop("text", "Title 1");
+  const last = prop("text", "Title 2");
+  const size = prop("size", 72);
+  const initial = replay(
+    base,
+    current,
+    [{ call: first }, { call: last }, { call: size }],
+    noNewIds(),
+  );
+  expect(initial.changes.map((c) => c.status)).toEqual(["conflict", "blocked", "selected"]);
+  const conflict = initial.changes[0];
+  if (conflict?.status !== "conflict") throw new Error("expected first title conflict");
+  const approved = { call: first, choice: conflict.field };
+  const once = replay(base, current, [approved, { call: last }, { call: size }], noNewIds());
+  expect(once.calls).toEqual([first, size]);
+  expect(once.doc).toEqual(run(current, first, size).doc);
+  const next = once.changes[1];
+  if (next?.status !== "conflict") throw new Error("expected another title conflict");
+  expect(next.field).toMatchObject({ current: "Title 1", proposed: "Title 2" });
+  const both = [approved, { call: last, choice: next.field }, { call: size }];
+  const twice = replay(base, current, both, noNewIds());
+  expect(twice.doc).toEqual(run(current, last, size).doc);
+  expect(run(twice.doc, ...twice.inverse).doc).toEqual(current);
+  const latest = run(current, prop("text", "Newer")).doc;
+  const stale = replay(base, latest, both, noNewIds());
+  expect(stale.calls).toEqual([size]);
+  expect(stale.doc).toEqual(run(latest, size).doc);
 });
 
 it("replays in order without treating a prior selected edit as the creator's work", () => {
@@ -296,6 +330,85 @@ it("retains evidence of a removed target even after a same-id replacement", () =
   expect(result.calls).toEqual([]);
 });
 
+function font(path: string, id?: string): OperationCall {
+  return { type: "addAsset", payload: { asset: { ...(id ? { id } : {}), type: "font", path } } };
+}
+
+it("keeps the creator's changed title and accepts a reference to an unchanged asset", () => {
+  const base = exampleProject();
+  const current = run(base, font("Other.ttf", "a_other"), prop("text", "Current")).doc;
+  const use = prop("font", "inter");
+  const result = replay(
+    base,
+    current,
+    [{ call: prop("text", "Draft") }, { call: use }],
+    noNewIds(),
+  );
+  expect(result.calls).toEqual([use]);
+  expect(result.doc).toEqual(run(current, use).doc);
+  expect(run(result.doc, ...result.inverse).doc).toEqual(current);
+});
+
+it.each([
+  { skip: false, path: "Theirs.ttf" },
+  { skip: true, path: "Theirs.ttf" },
+  { skip: true, path: "Mine.ttf" },
+])("an omitted asset cannot redirect the font to $path (skipped $skip)", ({ skip, path }) => {
+  const base = exampleProject();
+  const current = run(base, font(path, "a_new")).doc;
+  const text = prop("text", "a_new");
+  const result = replay(
+    base,
+    current,
+    [
+      { call: font("Mine.ttf"), ids: ["a_new"], ...(skip ? { choice: "skip" as const } : {}) },
+      { call: prop("font", "a_new") },
+      { call: text },
+    ],
+    noNewIds(),
+  );
+  expect(result.changes.map((c) => c.status)).toEqual([
+    skip ? "skipped" : "blocked",
+    "blocked",
+    "selected",
+  ]);
+  expect(result.calls).toEqual([text]);
+  expect(result.doc).toEqual(run(current, text).doc);
+});
+
+it("blocks a missing or replaced asset, including a removal and re-add with unchanged bytes", () => {
+  const base = exampleProject();
+  const removed = run(base, { type: "removeAsset", payload: { asset: "inter" } }).doc;
+  const replacement = run(removed, font("Theirs.ttf", "inter")).doc;
+  const use = prop("font", "inter");
+  for (const current of [removed, replacement, base]) {
+    const observed = [...touchedValues(base, removed), ...touchedValues(removed, current)];
+    const result = replay(base, current, [{ call: use }], noNewIds(), observed);
+    expect(result.changes[0]?.status).toBe("blocked");
+    expect(result.calls).toEqual([]);
+  }
+});
+
+it("checks nested references by their declared kinds, leaving ordinary text alone", () => {
+  const base = run(minimal(), font("Mine.ttf", "inter")).doc;
+  const current = run(
+    base,
+    { type: "removeAsset", payload: { asset: "inter" } },
+    font("Theirs.ttf", "inter"),
+  ).doc;
+  const props = {
+    size: p.number(),
+    rows: p.list(p.object({ font: p.asset({ kind: "font" }) })),
+    label: p.text(),
+  };
+  const ctx = { ...noNewIds(), components: new Map([["Box", { props }]]) };
+  const text = prop("label", "inter", "c1");
+  const rows = prop("rows", [{ font: "inter" }], "c1");
+  const result = replay(base, current, [{ call: rows }, { call: text }], ctx);
+  expect(result.calls).toEqual([text]);
+  expect(replay(base, base, [{ call: rows }], ctx).calls).toEqual([rows]);
+});
+
 it("refuses invalid drafts as a whole, including internal operations and settings", () => {
   const base = baseProject();
   const title = prop("text", "Draft");
@@ -307,6 +420,23 @@ it("refuses invalid drafts as a whole, including internal operations and setting
   ]) {
     const result = replayDraft(base, base, [{ call: title }, { call }], noNewIds());
     expect(result).toHaveProperty("problem");
+    expect(result).toMatchObject({ at: { index: 1, reason: expect.any(String) } });
     expect(result).not.toHaveProperty("doc");
   }
+});
+
+it("preserves the batch refusal and the original step index even after a skipped call", () => {
+  const base = baseProject();
+  const title = prop("text", "Draft");
+  const invalid = prop("size", "invalid");
+  const batch = applyBatch(base, [title, invalid], noNewIds());
+  if (!("problem" in batch)) throw new Error("expected invalid size");
+  const result = replayDraft(
+    base,
+    base,
+    [{ call: title, choice: "skip" }, { call: invalid }],
+    noNewIds(),
+  );
+  expect(result).toMatchObject({ at: batch.at, refusal: batch.refusal });
+  expect(replayDraft(base, base, [{ call: invalid }], noNewIds())).not.toHaveProperty("at");
 });
