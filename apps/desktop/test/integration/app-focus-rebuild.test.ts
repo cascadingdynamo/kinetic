@@ -17,6 +17,7 @@ import {
   press,
   tabInto,
 } from "./app-harness.js";
+import { dismissCompact } from "./compact-suggestion.js";
 import { MOD } from "./key-chars.js";
 import { clipGrid, STORE, timelineWindows } from "./timeline-window.js";
 
@@ -63,8 +64,10 @@ async function tabTo(selector: string) {
 
 describe("a rebuild keeps the keyboard on its control (#78)", () => {
   beforeAll(async () => {
-    a = await launchApp({ size: [1400, 900], folder: EXAMPLE_PROJECT });
+    a = await launchApp({ size: [1024, 720], folder: EXAMPLE_PROJECT });
     await a.whenSettled();
+    // Trigger and close the suggestion before full screen can first raise it on a smaller display.
+    await dismissCompact(a);
     await a.ui(ID);
   });
   afterAll(async () => {
@@ -473,12 +476,12 @@ it("Tab reaches the Compact suggestion above Full Screen Preview in both directi
         const e = document.activeElement;
         if (!e.checkVisibility({ visibilityProperty: true }) || e.closest('[inert]')) return 'hidden';
         if (e.closest('.k-toasts')) return e.innerText || e.getAttribute('aria-label');
-        return e.closest('[data-preview-full]') ? 'Preview' : e.tagName;
+        return e.closest('[data-preview-full]') ? e.dataset.command ?? 'Preview' : e.tagName;
       })()`);
     };
     const actions = ["Use Compact", "Don't Ask Again", "Close"];
     for (const name of [...actions].reverse()) expect(await step(true)).toBe(name);
-    expect(await step(true)).toBe("Preview");
+    expect(await step(true)).toBe("view.previewFullscreen");
     for (const name of actions) expect(await step(false)).toBe(name);
     expect(await step(false)).toBe("Preview");
     expect(await narrow.ui(viewport)).toBe(true);
