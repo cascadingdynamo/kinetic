@@ -13,6 +13,7 @@ import {
   Mp4OutputFormat,
   Output,
 } from "mediabunny";
+import { PNG } from "pngjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
@@ -27,7 +28,7 @@ afterAll(async () => {
 });
 
 // Reuse the same pixels so the memory test measures the export, not the fixture's allocation rate.
-const draw = `let pixels;
+const noise = `let pixels;
 function draw(ctx,props,{width,height,frame}){
  let seed=frame+1;
  pixels??=ctx.createImageData(width,height);
@@ -40,15 +41,14 @@ function draw(ctx,props,{width,height,frame}){
 }`;
 const small = { width: 512, height: 288, fps: 24, durationFrames: 24 };
 
-/** The same deterministic pictures in the project and the original canvas encoder. */
-async function noise(settings: typeof small, measure = false) {
-  const dir = mkdtempSync(join(root, "noise-"));
+async function exportFixture(settings: typeof small, draw = noise, measure = false) {
+  const dir = mkdtempSync(join(root, "frames-"));
   mkdirSync(join(dir, "components"));
   writeFileSync(
-    join(dir, "components", "Noise.ts"),
+    join(dir, "components", "Fixture.ts"),
     `import {defineComponent} from "kinetic";
  ${draw}
- export default defineComponent({name:"Noise",props:{},draw});`,
+ export default defineComponent({name:"Fixture",props:{},draw});`,
   );
   writeFileSync(
     join(dir, "project.json"),
@@ -64,7 +64,7 @@ async function noise(settings: typeof small, measure = false) {
           clips: [
             {
               id: "clip",
-              component: "Noise",
+              component: "Fixture",
               from: 0,
               duration: settings.durationFrames,
               props: {},
@@ -88,14 +88,15 @@ async function noise(settings: typeof small, measure = false) {
     measure,
   });
   expect(result, JSON.stringify(result)).toMatchObject({ ok: true, clipErrors: [] });
-  return { out, dir, ...result };
+  return { out, dir, settings, ...result };
 }
 
-it("matches the original canvas encoder on every decoded frame", async () => {
-  const { dir, out } = await noise(small);
+async function readVideo<T>(
+  { dir, out, settings }: Awaited<ReturnType<typeof exportFixture>>,
+  inspect: string,
+) {
   const page = join(dir, "decode.html");
-  // Build the old path only for this comparison. Both encodings use this machine's codec.
-  const reference = await build({
+  const script = await build({
     bundle: true,
     write: false,
     platform: "browser",
@@ -106,8 +107,44 @@ it("matches the original canvas encoder on every decoded frame", async () => {
    import {Output,BufferTarget,Mp4OutputFormat,VideoSample,VideoSampleSource,QUALITY_HIGH,
            Input,BufferSource,MP4,VideoSampleSink} from "mediabunny";
    import exported from ${JSON.stringify(out)};
-   ${draw}
-   const {width,height,fps,durationFrames}=${JSON.stringify(small)};
+   const {width,height,fps,durationFrames}=${JSON.stringify(settings)};
+   async function decode(src, read) {
+     // Seeking a video element can paint the same picture twice. Decode in presentation order.
+     const input=new Input({source:new BufferSource(src),formats:[MP4]});
+     const canvas=new OffscreenCanvas(width,height);
+     const ctx=canvas.getContext("2d",{willReadFrequently:true});
+     const frames=[];
+     try{
+       const sink=new VideoSampleSink(await input.getPrimaryVideoTrack());
+       for await(const sample of sink.samples()){
+         try{
+           if(sample.displayWidth!==width || sample.displayHeight!==height)
+             throw new Error("Decoded frame dimensions differ from the project");
+           sample.draw(ctx,0,0);
+           frames.push(await read(ctx,sample));
+         }finally{sample.close()}
+       }
+     }finally{
+       input.dispose();
+     }
+     return frames;
+   }
+   ${inspect}
+   `,
+    },
+  });
+  writeFileSync(join(dir, "decode.js"), script.outputFiles[0]?.text ?? "");
+  writeFileSync(page, '<script src="./decode.js"></script>');
+  return driver.call<T>({ cmd: "test-video", page: pathToFileURL(page).href });
+}
+
+it("matches the original canvas encoder on every decoded frame", async () => {
+  const fixture = await exportFixture(small);
+  // Build the old path only for this comparison. Both encodings use this machine's codec.
+  const decoded = await readVideo<{ actual: string[]; expected: string[] }>(
+    fixture,
+    `
+   ${noise}
    async function reference(){
      const target=new BufferTarget();
      const output=new Output({format:new Mp4OutputFormat({fastStart:"in-memory"}),target});
@@ -126,37 +163,58 @@ it("matches the original canvas encoder on every decoded frame", async () => {
      await output.finalize();
      return target.buffer;
    }
-   async function decode(src) {
-     // Seeking a video element can paint the same picture twice. Decode in presentation order.
-     const input=new Input({source:new BufferSource(src),formats:[MP4]});
-     const canvas=new OffscreenCanvas(width,height);
-     const ctx=canvas.getContext("2d",{willReadFrequently:true});
-     const hashes=[];
-     try{
-       const sink=new VideoSampleSink(await input.getPrimaryVideoTrack());
-       for await(const sample of sink.samples()){
-         try{sample.draw(ctx,0,0)}finally{sample.close()}
-         const hash=await crypto.subtle.digest("SHA-256",ctx.getImageData(0,0,width,height).data);
-         hashes.push(Array.from(new Uint8Array(hash)).join("."));
-       }
-     }finally{
-       input.dispose();
-     }
-     return hashes;
+   async function hash(ctx) {
+     const bytes=await crypto.subtle.digest("SHA-256",ctx.getImageData(0,0,width,height).data);
+     return Array.from(new Uint8Array(bytes)).join(".");
    }
-   window.result=(async()=>({expected:await decode(await reference()),actual:await decode(exported)}))();
+   window.result=(async()=>({expected:await decode(await reference(),hash),actual:await decode(exported,hash)}))();
    `,
-    },
-  });
-  writeFileSync(join(dir, "reference.js"), reference.outputFiles[0]?.text ?? "");
-  writeFileSync(page, '<script src="./reference.js"></script>');
-  const decoded = await driver.call<{ actual: string[]; expected: string[] }>({
-    cmd: "test-video",
-    page: pathToFileURL(page).href,
-  });
+  );
   expect(decoded.expected).toHaveLength(small.durationFrames);
   expect(new Set(decoded.expected).size).toBe(small.durationFrames);
   expect(decoded.actual).toEqual(decoded.expected);
+});
+
+it("matches the frames drawn for look at the start, middle and end of the finished MP4", async () => {
+  const colors = ["#c03030", "#30c030", "#3030c0"];
+  const fixture = await exportFixture(
+    { ...small, durationFrames: colors.length },
+    `
+    function draw(ctx,props,{frame,width,height}){
+      ctx.fillStyle=${JSON.stringify(colors)}[frame];
+      ctx.fillRect(0,0,width,height);
+    }`,
+  );
+  const drawn = [];
+  for (const frame of colors.keys()) {
+    const r = await driver.call<{ png: string; clipErrors: unknown[] }>({
+      cmd: "render",
+      dir: fixture.dir,
+      frame,
+    });
+    expect(r.clipErrors).toEqual([]);
+    const { width, height, data } = PNG.sync.read(Buffer.from(r.png, "base64"));
+    expect([width, height]).toEqual([fixture.settings.width, fixture.settings.height]);
+    const center = ((height / 2) * width + width / 2) * 4;
+    drawn.push(data.subarray(center, center + 3));
+  }
+  const frames = await readVideo<{ frame: number; rgb: number[] }[]>(
+    fixture,
+    `
+    window.result=decode(exported,(ctx,sample)=>({
+      frame:sample.timestamp*fps,
+      rgb:Array.from(ctx.getImageData(width/2,height/2,1,1).data.slice(0,3))
+    }));`,
+  );
+  expect(frames).toHaveLength(colors.length);
+  for (const [index, { frame, rgb }] of frames.entries()) {
+    expect(frame).toBeCloseTo(index, 3);
+    // Allow H.264 color conversion. Each sample must match exactly one drawn frame.
+    const matches = drawn.flatMap((pixel, i) =>
+      pixel.every((v, c) => Math.abs(v - (rgb[c] ?? Number.NaN)) <= 24) ? [i] : [],
+    );
+    expect(matches, `frame ${index}, decoded RGB ${rgb}`).toEqual([index]);
+  }
 });
 
 // The first quarter must contain enough video to fill a decoder's queue on every platform.
@@ -241,7 +299,7 @@ async function playback(bytes: Buffer) {
   }
 }
 it("starts playing before 30% arrives, unlike a copy with its index at the end", async () => {
-  const { out } = await noise(stream);
+  const { out } = await exportFixture(stream);
   const bytes = readFileSync(out);
   const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
   const target = new BufferTarget();
@@ -265,7 +323,11 @@ it.runIf(process.env.KINETIC_EXPORT_STRESS === "1")(
   async () => {
     for (const durationFrames of [450, 900]) {
       const settings = { width: 1080, height: 1920, fps: 30, durationFrames };
-      const { firstWrite, peak, initial, samples, out } = await noise(settings, true);
+      const { firstWrite, peak, initial, samples, out } = await exportFixture(
+        settings,
+        noise,
+        true,
+      );
       const frameBytes = settings.width * settings.height * 4;
       console.log({
         durationFrames,
