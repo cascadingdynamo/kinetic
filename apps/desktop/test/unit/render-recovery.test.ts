@@ -163,12 +163,22 @@ it("checks for a later hold before starting a snapshot, then tracks it across a 
   expect(memory.read(recoveryFile(profile, "other"))).toBeUndefined();
 });
 
+it("does not attribute a draw to an attached document before its worker starts", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const id = editor.attach({ ...payload(), reason: "open" }).load?.previewId;
+  editor.slow(id, first);
+  editor.lost();
+  expect(memory.read(file)).toMatchObject({ crashes: [], unknown: 2 });
+});
+
 it("ignores a late completion after the reloaded document starts drawing", () => {
   const editor = new PreviewRecovery(memory, vi.fn());
   const old = editor.attach(payload()).load;
+  expect(editor.beginPreview(old?.previewId)).toBe(true);
   editor.slow(old?.previewId, first);
   const current = editor.attach(payload(30, 1)).load;
   const newDraw = { ...first, frame: 0 };
+  expect(editor.beginPreview(current?.previewId)).toBe(true);
   editor.slow(current?.previewId, newDraw);
   editor.slow(old?.previewId, null);
   editor.lost();
@@ -178,6 +188,7 @@ it("ignores a late completion after the reloaded document starts drawing", () =>
 it("keeps a verified live draw when a different snapshot starts before process loss", () => {
   const editor = new PreviewRecovery(memory, vi.fn());
   const live = editor.attach(payload());
+  expect(editor.beginPreview(live.load?.previewId)).toBe(true);
   editor.slow(live.load?.previewId, first);
   const load = payload(30, 4, "snapshot").load;
   if (!load) throw new Error("missing load");
@@ -199,6 +210,7 @@ it.each(["both", "retracted", "wrong frame"] as const)(
     if (!load || !live) throw new Error("missing load");
     const copy = editor.prepareSnapshot(profile, load);
     expect(editor.beginSnapshot(copy.previewId, 1)).toBe(true);
+    expect(editor.beginPreview(live.previewId)).toBe(true);
     const older = { ...first, frame: 1 };
     editor.slow(copy.previewId, older);
     editor.slow(live.previewId, first);

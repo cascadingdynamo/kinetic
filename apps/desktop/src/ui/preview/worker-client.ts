@@ -116,7 +116,7 @@ export class PreviewWorker {
   private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
   private payload: LoadPayload | undefined;
-  private framePreviewId: number | undefined;
+  private activation: { id: number; accepted: boolean } | undefined;
   private readonly skip = new Set<string>();
   private crashed: string[] = [];
   private readonly notice = new SlowDraw();
@@ -134,7 +134,7 @@ export class PreviewWorker {
   private readonly onDiag: (m: DiagMessage) => void;
   /** Ends the whenSettled probe (test hooks only): busy while a load or frame is owed. */
   private readonly offProbe = addBusyProbe(() =>
-    this.expecting.length > 0 || this.queued ? "preview render" : null,
+    this.expecting.length > 0 || this.inFlight || this.queued ? "preview render" : null,
   );
 
   /** `onDiag` receives the worker's crash events and the watchdog's stops (default: to main, on
@@ -144,9 +144,12 @@ export class PreviewWorker {
       frameTimeoutMs?: number;
       stallTimeoutMs?: number;
       onDiag?: (m: DiagMessage) => void;
+      /** A one-frame snapshot has already passed main's separate beginSnapshot check. */
+      snapshotId?: number;
     } = {},
   ) {
     this.onDiag = o.onDiag ?? sendWorkerDiag;
+    if (o.snapshotId !== undefined) this.activation = { id: o.snapshotId, accepted: true };
     this.frameTimeoutMs = o.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS;
     this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
@@ -169,7 +172,7 @@ export class PreviewWorker {
     if (!retained) {
       if (codeChanged) this.skip.clear();
       this.crashed = disabledClips(p.project, p.recovery).map(({ error }) => error.clipId);
-      if (!this.payload) this.framePreviewId = p.previewId;
+      if (recoveryChanged && this.payload) this.activation = undefined;
       this.payload = p;
     }
     return new Promise((resolve, reject) => {
@@ -268,6 +271,14 @@ export class PreviewWorker {
   }
 
   private send(frame: number, waiter: Waiter<PreviewFrame>): void {
+    if (
+      this.activation &&
+      !this.activation.accepted &&
+      this.payload?.previewId === this.activation.id
+    ) {
+      waiter.reject(new SupersededError(frame));
+      return;
+    }
     if (!this.worker && this.payload) {
       // The last worker was stopped (a stall or a crash): load the project into a new one first.
       this.postLoad(this.payload);
@@ -287,13 +298,31 @@ export class PreviewWorker {
     this.guard();
   }
 
-  private postFrame(req: FrameRequest): void {
-    this.seen.clear();
-    // A reload joins the worker queue. Only the first frame for its new id retires the old one.
-    if (req.previewId !== undefined && req.previewId !== this.framePreviewId) {
-      this.framePreviewId = req.previewId;
-      window.kinetic.project.slowDraw(req.previewId, null);
+  /** Only the first frame of each live document waits for main to retain its source. */
+  private async activate(req: FrameRequest, id: number): Promise<void> {
+    const worker = this.worker;
+    const load = this.payload;
+    try {
+      const accepted = await window.kinetic.project.beginPreview(id, load?.recovery?.revision);
+      if (this.worker !== worker || this.inFlight !== req) return;
+      this.activation = { id, accepted };
+      if (accepted && this.payload === load) this.postFrame(req);
+      else {
+        req.reject(new SupersededError(req.frame));
+        this.next();
+      }
+      this.guard();
+    } catch (e) {
+      if (this.worker === worker && this.inFlight === req) this.failAll(e as Error);
     }
+  }
+
+  private postFrame(req: FrameRequest): void {
+    if (req.previewId !== undefined && req.previewId !== this.activation?.id) {
+      void this.activate(req, req.previewId);
+      return;
+    }
+    this.seen.clear();
     this.post({
       type: "bitmap",
       frame: req.frame,
@@ -331,8 +360,8 @@ export class PreviewWorker {
     const head = this.expecting[0];
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!head) return;
-    const phase = head.kind === "load" ? "loading the project" : "drawing the frame";
+    if (!head && !this.inFlight) return;
+    const phase = head?.kind === "load" ? "loading the project" : "drawing the frame";
     const ms = this.stallTimeoutMs;
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -494,8 +523,8 @@ export class PreviewWorker {
     this.worker = undefined;
     for (const e of this.expecting) {
       if (e.kind === "load") for (const w of e.waiters) w.reject(err);
-      else e.req.reject(err);
     }
+    this.inFlight?.reject(err);
     this.expecting = [];
     this.inFlight = undefined;
     const q = this.queued;

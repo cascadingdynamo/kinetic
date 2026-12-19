@@ -277,7 +277,9 @@ describe("renderer recovery belongs to the open project", () => {
       changed: [],
       reason: "reload",
     });
-    return latest().previewId;
+    const id = latest().previewId;
+    expect(await call("project:beginPreview", id)).toBe(true);
+    return id;
   }
 
   it.each([
@@ -350,6 +352,7 @@ describe("renderer recovery belongs to the open project", () => {
     expect(copy.previewId).toBeDefined();
     expect(copy.previewId).not.toBe(id);
     expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    expect(await call("project:beginPreview", copy.previewId)).toBe(false);
     expect(await call("project:retryRender", copy.previewId, undefined, { timedOut: "box" })).toBe(
       false,
     );
@@ -453,6 +456,8 @@ describe("renderer recovery belongs to the open project", () => {
     expect(disk.read(key)?.crashes).toEqual([draw]);
     expect(await retry(previewId)).toBe(true);
     expect(await retry(previewId)).toBe(false);
+    expect(await call("project:beginPreview", previewId, recovery?.revision)).toBe(false);
+    expect(await call("project:beginPreview", previewId, disk.read(key)?.revision)).toBe(true);
     expect(disk.read(key)?.crashes).toEqual([]);
   });
 
@@ -507,6 +512,10 @@ describe("renderer recovery belongs to the open project", () => {
   it("a stale draw or a subframe cannot name a clip after a switch", async () => {
     const old = await opened();
     const current = await opened();
+    const begin = handlers.get("project:beginPreview");
+    if (!begin) throw new Error("no preview handler");
+    expect(() => begin({ sender: wc, senderFrame: {} }, current)).toThrow(/window/);
+    expect(await call("project:beginPreview", old)).toBe(false);
     const slow = listener("project:slowDraw");
     slow(ui, old, draw);
     slow({ sender: wc, senderFrame: {} }, current, draw);

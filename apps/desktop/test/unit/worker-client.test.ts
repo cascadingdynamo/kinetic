@@ -122,40 +122,182 @@ async function loadedWorker(pw: PreviewWorker, p = payload()): Promise<FakeWorke
   return w;
 }
 
+function recoveryBridge() {
+  const dir = "preview-test";
+  const storage = new RenderRecovery(dir);
+  vi.spyOn(storage, "read").mockReturnValue(undefined);
+  const lost = vi.spyOn(storage, "lost").mockImplementation(() => {});
+  const preview = new PreviewRecovery(storage, vi.fn());
+  const messages: (() => void)[] = [];
+  const drain = async () => {
+    for (const send of messages.splice(0)) send();
+    await flush();
+  };
+  const project = {
+    slowDraw: (id: number, draw: unknown) => messages.push(() => preview.slow(id, draw)),
+    beginPreview: (id: number, revision?: string) =>
+      new Promise<boolean>((resolve) =>
+        messages.push(() => resolve(preview.beginPreview(id, revision))),
+      ),
+  };
+  vi.stubGlobal("window", { kinetic: { project } });
+  const attach = (background?: string) => {
+    const { load } = preview.attach({
+      dir,
+      name: "test",
+      reason: background ? "reload" : "open",
+      changed: [],
+      problems: [],
+      load: payload("code", background),
+    });
+    if (!load) throw new Error("missing load");
+    return load;
+  };
+  return { attach, drain, preview, lost, dir, messages };
+}
+
 describe("PreviewWorker", () => {
-  it.each(["reported", "delayed", "finished"] as const)(
-    "tracks a %s draw while project reloads queue behind the frame",
+  it("uses the snapshot's own confirmation without activating the live preview", async () => {
+    const { previewFrame } = await import("../../src/ui/snapshots/preview.js");
+    const { preview, dir, messages } = recoveryBridge();
+    const load = preview.prepareSnapshot(dir, payload("copy"));
+    Object.assign(window.kinetic.project, {
+      previewSnapshot: async () => ({ token: "copy", load }),
+      beginSnapshot: preview.beginSnapshot.bind(preview),
+      endSnapshot: preview.endSnapshot.bind(preview),
+    });
+    const canvas = {
+      getContext: () => ({ transferFromImageBitmap: vi.fn() }),
+    } as unknown as HTMLCanvasElement;
+    const shown = previewFrame("copy", 3, canvas, new AbortController().signal);
+    await flush();
+    const w = FakeWorker.all[0];
+    if (!w) throw new Error("missing snapshot worker");
+    w.loaded();
+    await flush();
+    expect(messages).toHaveLength(0);
+    w.bitmap(3);
+    expect(await shown).toEqual({ token: "copy", drawn: true });
+  });
+
+  it.each(["before", "after"] as const)(
+    "keeps frame ownership when newer loads reach main %s first-frame confirmation",
     async (when) => {
-      const dir = "preview-test";
-      const storage = new RenderRecovery(dir);
-      vi.spyOn(storage, "read").mockReturnValue(undefined);
-      const lost = vi.spyOn(storage, "lost").mockImplementation(() => {});
-      const preview = new PreviewRecovery(storage, vi.fn());
-      const slowDraw = preview.slow.bind(preview);
-      vi.stubGlobal("window", { kinetic: { project: { slowDraw } } });
-      const attach = (background?: string) => {
-        const { load } = preview.attach({
-          dir,
-          name: "test",
-          reason: background ? "reload" : "open",
-          changed: [],
-          problems: [],
-          load: payload("code", background),
-        });
-        if (!load) throw new Error("missing load");
-        return load;
-      };
+      const { attach, drain, preview, lost, dir, messages } = recoveryBridge();
       const pw = new PreviewWorker();
       const w = await loadedWorker(pw, attach());
+      const draw = { clipId: "a", component: "Text", frame: 3 };
+      const first = pw.frame(draw.frame);
+      await drain();
+      w.reply({ type: "drawing", ...draw });
+      const secondLoad = pw.load(attach("#111111"));
+      vi.advanceTimersByTime(250);
+      await drain();
+      w.bitmap(draw.frame);
+      await first;
+      await drain();
+      const second = pw.frame(draw.frame);
+      if (when === "after") await drain();
+      const newer = [attach("#222222"), attach("#333333")];
+      await drain();
+      if (when === "before") {
+        expect(w.requests()).toHaveLength(1);
+        expect(isSuperseded(await failure(second))).toBe(true);
+        expect(isSuperseded(await failure(pw.frame(4)))).toBe(true);
+        expect(messages).toHaveLength(0);
+      }
+      const loads = newer.map((p) => pw.load(p));
+      w.loaded();
+      await secondLoad;
+      if (when === "after") {
+        w.reply({ type: "drawing", ...draw });
+        vi.advanceTimersByTime(250);
+        await drain();
+        const copy = preview.prepareSnapshot(dir, payload("copy"));
+        expect(preview.beginSnapshot(copy.previewId, 3)).toBe(true);
+        preview.lost();
+        expect(lost).toHaveBeenCalledExactlyOnceWith(recoveryFile(dir, "code"), draw, true);
+        w.bitmap(draw.frame);
+        await second;
+      }
+      w.loaded();
+      w.loaded();
+      await Promise.all(loads);
+      if (when === "before") {
+        const last = pw.frame(draw.frame);
+        await drain();
+        w.bitmap(draw.frame);
+        await last;
+        const again = pw.frame(4);
+        expect(messages).toHaveLength(0);
+        w.bitmap(4);
+        await again;
+      }
+      pw.dispose();
+    },
+  );
+
+  it.each(["dispose", "stall"])(
+    "settles both waiting frames on %s and ignores a late first-frame confirmation",
+    async (how) => {
+      const { attach, drain } = recoveryBridge();
+      const pw = new PreviewWorker({ stallTimeoutMs: 100, onDiag: vi.fn() });
+      const w = await loadedWorker(pw, attach());
+      await loadedWorker(pw, attach("#111111"));
+      const frames = [failure(pw.frame(3)), failure(pw.frame(4))];
+      if (how === "dispose") pw.dispose();
+      else vi.advanceTimersByTime(100);
+      await drain();
+      for (const e of await Promise.all(frames))
+        expect(e.message).toMatch(how === "dispose" ? /disposed/ : /no progress/);
+      expect(w.terminated).toBe(true);
+      expect(w.requests()).toHaveLength(0);
+      pw.dispose();
+    },
+  );
+
+  it("does not post an approved frame behind a newer load that arrived during confirmation", async () => {
+    const { attach, drain } = recoveryBridge();
+    const pw = new PreviewWorker();
+    const w = await loadedWorker(pw, attach());
+    await loadedWorker(pw, attach("#111111"));
+    const stale = failure(pw.frame(3));
+    const queued = pw.frame(4);
+    const confirming = drain();
+    const latest = pw.load(attach("#222222"));
+    await confirming;
+    expect(isSuperseded(await stale)).toBe(true);
+    expect(w.requests()).toHaveLength(0);
+    await drain();
+    expect(w.requests().map((r) => r.frame)).toEqual([4]);
+    w.loaded();
+    w.bitmap(4);
+    await Promise.all([queued, latest]);
+    pw.dispose();
+  });
+
+  it.each(["reported", "delayed", "finished", "fresh worker"] as const)(
+    "tracks a draw while project reloads queue behind the frame (%s)",
+    async (when) => {
+      const { attach, drain, preview, lost, dir } = recoveryBridge();
+      const pw = new PreviewWorker();
+      // A fresh worker may first see a reload when the original document never drew.
+      if (when === "fresh worker") attach();
+      const w = await loadedWorker(pw, attach(when === "fresh worker" ? "#111111" : undefined));
       if (when === "delayed") await loadedWorker(pw, attach("#8899aa"));
       const draw = { clipId: "a", component: "Text", frame: 3 };
       const frame = pw.frame(draw.frame);
+      await drain();
       w.reply({ type: "drawing", ...draw });
-      if (when !== "delayed") vi.advanceTimersByTime(250);
+      if (when !== "delayed") {
+        vi.advanceTimersByTime(250);
+        await drain();
+      }
       const reloads = [pw.load(attach("#112233")), pw.load(attach("#445566"))];
       if (when === "delayed") vi.advanceTimersByTime(250);
       expect(w.terminated).toBe(false);
       if (when === "finished") w.reply({ type: "drew", frame: draw.frame });
+      await drain();
       preview.lost();
       w.bitmap(draw.frame, [], when === "finished");
       w.loaded();
@@ -172,11 +314,13 @@ describe("PreviewWorker", () => {
 
   it("reports only the active slow draw to main and clears it on completion or disposal", async () => {
     const slowDraw = vi.fn();
-    vi.stubGlobal("window", { kinetic: { project: { slowDraw } } });
+    const beginPreview = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { slowDraw, beginPreview } } });
     const pw = new PreviewWorker();
     const w = await loadedWorker(pw, { ...payload(), previewId: 8 });
     const draw = { clipId: "a", component: "Text", frame: 4 };
     const f = pw.frame(4);
+    await flush();
     w.reply({ type: "drawing", ...draw });
     vi.advanceTimersByTime(249);
     expect(slowDraw).not.toHaveBeenCalled();
@@ -189,6 +333,7 @@ describe("PreviewWorker", () => {
     vi.advanceTimersByTime(250);
     expect(slowDraw).toHaveBeenCalledTimes(2);
     const next = failure(pw.frame(4));
+    expect(beginPreview).toHaveBeenCalledExactlyOnceWith(8, undefined);
     w.reply({ type: "drawing", ...draw });
     vi.advanceTimersByTime(250);
     pw.dispose();

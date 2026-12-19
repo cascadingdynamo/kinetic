@@ -847,6 +847,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // The next project load still picks up another process's crashes.
     }
   }
+  handle("project:beginPreview", (e, id: unknown, revision: unknown) => {
+    requireUi(e, "project:beginPreview");
+    return preview?.beginPreview(id, revision) ?? false;
+  });
   listen("project:slowDraw", (e, id: unknown, draw: unknown) => {
     if (fromUi(e)) preview?.slow(id, draw);
   });

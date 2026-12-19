@@ -472,7 +472,9 @@ function pump(): void {
       if (w !== worker) return;
       const stale = inFlight === "before-retry";
       inFlight = null;
-      if (!stale && asked.view === drawn && !isSuperseded(e)) {
+      if (!stale && asked.view === drawn) {
+        // Main can retire this document before the next reload reaches us.
+        if (isSuperseded(e)) return;
         // Show it and move on: the next frame is asked for as usual.
         failedFrame = want;
         setShown(null);

@@ -35,7 +35,7 @@ export async function previewFrame(
     const at = clampFrame(frame, length);
     if (!(await bridge.beginSnapshot(id, at))) return signal.aborted ? null : missing;
     if (signal.aborted) return null;
-    worker = new PreviewWorker();
+    worker = new PreviewWorker({ snapshotId: id });
     await worker.load(load);
     if (signal.aborted) return null;
     const { bitmap, clipErrors } = await worker.frame(at);

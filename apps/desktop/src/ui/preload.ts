@@ -192,6 +192,7 @@ const bridge: KineticBridge = {
     applyBatch: (calls, meta) => ipcRenderer.invoke("project:applyBatch", calls, meta),
     publishComponents: (dir, components, complete) =>
       ipcRenderer.send("project:components", dir, components, complete),
+    beginPreview: (id, revision) => ipcRenderer.invoke("project:beginPreview", id, revision),
     slowDraw: (id, draw) => ipcRenderer.send("project:slowDraw", id, draw),
     retryRender: (id, revision, clip) =>
       ipcRenderer.invoke("project:retryRender", id, revision, clip),

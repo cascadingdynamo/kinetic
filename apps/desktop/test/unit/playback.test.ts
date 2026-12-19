@@ -21,7 +21,7 @@ const published: unknown[][] = [];
 const skips: Set<string>[] = [];
 
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
-  isSuperseded: () => false,
+  isSuperseded: (e: Error) => e.name === "SupersededError",
   PreviewWorker: class {
     readonly disabled = new Set<string>();
     constructor() {
@@ -55,8 +55,14 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
 
 const { beginGesture, cancelGesture, endGestureFirst } = await import("../../src/ui/history.js");
 const { useStore } = await import("../../src/ui/store.js");
-const { attachCanvas, getPreviewGeometry, startPlayback, retryPreview, canRetryPreview } =
-  await import("../../src/ui/panels/preview/playback.js");
+const {
+  attachCanvas,
+  getPreviewGeometry,
+  getPreviewUi,
+  startPlayback,
+  retryPreview,
+  canRetryPreview,
+} = await import("../../src/ui/panels/preview/playback.js");
 
 const transfer = vi.fn();
 let now = 0;
@@ -685,6 +691,19 @@ describe("preview playback engine", () => {
     expect(st().playback.playing).toBe(true);
     expect(st().playback.frame).toBeGreaterThanOrEqual(at);
     expect(st().playback.frame).toBeLessThan(at + 3);
+  });
+
+  it("waits for a newer load when main has already retired the frame's document", async () => {
+    st().setFrame(3);
+    const stale = pending.shift();
+    expect(stale?.frame).toBe(3);
+    stale?.reject(Object.assign(new Error(), { name: "SupersededError" }));
+    await flush();
+    expect(pending).toHaveLength(0);
+    expect(getPreviewUi().error).toBeNull();
+    move();
+    expect(pending.map((p) => p.frame)).toEqual([3]);
+    await answer();
   });
 
   it("one failed frame does not stop drawing during playback", async () => {

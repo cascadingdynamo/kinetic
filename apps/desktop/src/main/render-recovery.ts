@@ -269,10 +269,9 @@ export class PreviewRecovery {
     const id = ++this.next;
     const file = recoveryFile(p.dir, p.load.componentCode);
     const recovery = this.storage.read(file);
-    const previous = this.current;
+    if (this.current?.file !== file || this.current.recovery?.revision !== recovery?.revision)
+      this.drawing = undefined;
     this.current = { id, file, project: p.load.project, recovery, writes: p.writes ?? latestWrite };
-    if (previous?.file !== file || previous.recovery?.revision !== recovery?.revision)
-      this.drawing = this.current;
     return { ...p, load: { ...p.load, previewId: id, recovery } };
   }
 
@@ -305,9 +304,17 @@ export class PreviewRecovery {
     if (this.snapshot?.id === id) this.snapshot = undefined;
   }
 
+  /** A queued reload may already have been superseded before its first frame reaches main. */
+  beginPreview(id: unknown, revision?: unknown): boolean {
+    const c = this.current;
+    if (!c || c.id !== id || c.recovery?.revision !== revision || c.recovery?.unknown === 2)
+      return false;
+    this.drawing = c;
+    return true;
+  }
+
   slow(id: unknown, value: unknown): void {
     const copy = this.snapshot;
-    if (this.current?.id === id) this.drawing = this.current;
     const target = copy?.frame !== undefined && copy.id === id ? copy : this.drawing;
     if (!target || target.id !== id) return;
     const draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
@@ -345,7 +352,7 @@ export class PreviewRecovery {
     if (!state || state.revision === c.recovery?.revision) return;
     const held = (s?: RenderState) => s?.unknown === 2 || !!s?.crashes.length;
     if (!requested && !held(state) && !held(c.recovery)) return;
-    this.drawing = c;
+    this.drawing = undefined;
     c.draw = undefined;
     c.recovery = state;
     this.publish(c.id, state);

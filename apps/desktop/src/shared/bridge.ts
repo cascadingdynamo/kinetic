@@ -462,6 +462,8 @@ export interface KineticBridge {
       components: Record<string, ComponentInfo> | null,
       complete: boolean,
     ): void;
+    /** Confirm a live document before drawing its first frame. */
+    beginPreview(previewId: number, revision: string | undefined): Promise<boolean>;
     slowDraw(previewId: number, draw: DrawNotice | null): void;
     /** A clip id retries its component, null resumes Preview. The palette omits the clip
         for recorded crashes or names a Preview timeout if there was no crash. */
