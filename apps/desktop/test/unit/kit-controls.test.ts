@@ -30,7 +30,7 @@ import { Select } from "../../src/ui/look/kit/Select.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 import { Toggle } from "../../src/ui/look/kit/Toggle.js";
-import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
+import { titleRepeatsName, tooltipDescription } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
@@ -248,6 +248,20 @@ describe("a tooltip that only repeats the accessible name describes nothing", ()
     expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones")).toBe(true);
     expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones: Reels")).toBe(true);
     expect(titleRepeatsName("Zoom: Fit", "Zoom")).toBe(true);
+    expect(titleRepeatsName("Safe   Zones", "Safe Zones")).toBe(true);
+  });
+
+  it("keeps new information when the tip leads with the control's name", () => {
+    expect(tooltipDescription("Shadow", "Shadow on: drawn on the clip")).toBe(
+      "on: drawn on the clip",
+    );
+    expect(tooltipDescription("Play", "Play: starts at the current frame")).toBe(
+      "starts at the current frame",
+    );
+    expect(tooltipDescription("Play", "Playback starts here")).toBe("Playback starts here");
+    expect(tooltipDescription("Play", "Play")).toBe("");
+    expect(tooltipDescription("Zoom: Fit", "Zoom")).toBe("");
+    expect(tooltipDescription("Frame 3", "Double-click to edit")).toBe("Double-click to edit");
   });
 
   it("anything that adds words still describes", () => {
