@@ -295,4 +295,4 @@ export {
   undoFrameRate,
   undoReach,
 } from "./touched.js";
-export { validateProject } from "./validate.js";
+export { checkedProjectLength, validateProject } from "./validate.js";

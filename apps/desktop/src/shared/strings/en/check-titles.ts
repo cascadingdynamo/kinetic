@@ -5,6 +5,11 @@ import type { StringEntry } from "../types.js";
     Each is shown in quotes inside those, so it reads as a name: sentence case, no final period.
     Merged with the other areas in ./index.ts. */
 export const checkTitles = {
+  "checks.title.crashed": {
+    text: "Rendering stopped",
+    slot: "status",
+    note: "Name of the Live Checks error after the process drawing a frame crashed.",
+  },
   "checks.title.jsonSyntax": {
     text: "JSON syntax",
     slot: "status",

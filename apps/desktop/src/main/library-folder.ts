@@ -1,9 +1,9 @@
 /**
  * "Show Safe Zones Folder": opens the user's safe-zone library folder in the file manager, making
- * it first if it is missing. This is the only place the library code writes anything, and all it
- * writes is that one empty folder (and its missing parents) at the fixed path main chose
- * (`safeZonesDir(userData)`); the page passes no path. It never writes, moves or removes a file.
- * Reading stays in `library.ts`, which writes nothing.
+ * it first if it is missing. This command only makes that empty folder (and its missing parents)
+ * at the fixed path main chose (`safeZonesDir(userData)`). The page passes no path. This command
+ * never writes, moves or removes a file.
+ * The reader (`library.ts`) writes nothing. Only the editor (`safe-zone-files.ts`) saves files.
  */
 import * as fsp from "node:fs/promises";
 import { dirname } from "node:path";

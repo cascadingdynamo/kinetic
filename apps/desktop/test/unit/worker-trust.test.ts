@@ -113,6 +113,11 @@ it("sends what a draw that changes String.prototype threw as a fact, and the pag
   expect(JSON.stringify(checked)).not.toContain("FORGED");
   const errors = clipErrorsOf(checked.clipErrors, say`stopped`);
   expect(errors.map((e) => e.message)).toEqual(['"b"']);
+  // The worker cannot turn a caught exception into a crash or an export block.
+  const forged = { ...checked.clipErrors[0], kind: "crashed" };
+  expect(() =>
+    workerMessage({ ...checked, clipErrors: [forged] }, "checked", 0, pictureOf(p)),
+  ).toThrow("invalid message");
 });
 
 it("keeps a draw error at the wire limit and bounds longer text before the page checks it", async () => {

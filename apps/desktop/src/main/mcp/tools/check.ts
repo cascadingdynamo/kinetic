@@ -114,6 +114,7 @@ const output = z.strictObject({
 
 /** What to do about a clip that fails to draw. */
 const FIXES: Readonly<Record<ClipError["kind"], string>> = {
+  crashed: "Correct the component's code or ask the user to choose Try Again in Live Checks.",
   "unknown-component": `Use a component that find lists, or correct or write the component's file. ${WRITE_COMPONENT}`,
   "draw-threw": "Correct the component's code, or the props that this clip gives it.",
   "missing-asset":
@@ -341,6 +342,14 @@ const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
   ...place(p),
   ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
+  ...(p.code === "crashed"
+    ? {
+        fix:
+          p.clipId === undefined
+            ? say`Change the component code or ask the user to choose Try Again in Preview.`
+            : FIXES.crashed,
+      }
+    : {}),
   ...(p.code === "component-build"
     ? { fix: say`Correct the component's file. ${WRITE_COMPONENT}` }
     : {}),
