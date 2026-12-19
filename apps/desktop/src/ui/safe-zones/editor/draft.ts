@@ -23,6 +23,12 @@ export interface Draft {
   selected: string | null;
 }
 
+/** The picker and the new draft identify the same built-in viewer. */
+export function copyName(set: ZoneSet) {
+  const { name, viewer } = set;
+  return viewer ? t("zoneEditor.viewer", { name, viewer }) : t("zoneEditor.copy", { name });
+}
+
 /** New and copied sets have no library identity. Only the host knows which file may be replaced. */
 export function openDraft(initial: ZoneSet | null, video: VideoSize): Draft {
   let set: ZoneSet;
@@ -47,11 +53,8 @@ export function openDraft(initial: ZoneSet | null, video: VideoSize): Draft {
       regions: [],
     };
   } else if (BUILTIN_SETS.some((s) => s.id === initial.id)) {
-    const { app: _app, viewer, ...fields } = initial;
-    const name = viewer
-      ? t("zoneEditor.viewer", { name: initial.name, viewer })
-      : t("zoneEditor.copy", { name: initial.name });
-    set = { ...fields, id: "draft", name };
+    const { app: _app, viewer: _viewer, ...fields } = initial;
+    set = { ...fields, id: "draft", name: copyName(initial) };
   } else {
     set = initial;
   }

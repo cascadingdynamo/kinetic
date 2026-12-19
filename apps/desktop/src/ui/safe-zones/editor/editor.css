@@ -1,3 +1,8 @@
+.k-zone-host {
+  /* Use the kit's window clamping with room for the screen and all its controls. */
+  --k-dialog-settings-w: var(--k-zone-editor-w);
+  --k-dialog-settings-h: var(--k-zone-editor-h);
+}
 .k-zone-editor {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -11,6 +16,9 @@
 }
 .k-zone-set {
   width: 40%;
+  /* Center the input alongside Undo and Redo. Its error line stays in the reserved space. */
+  --zone-name-offset: calc((var(--k-field-error-h) + var(--k-space-1)) / 2);
+  margin-block: var(--zone-name-offset) calc(-1 * var(--zone-name-offset));
 }
 .k-zone-workspace {
   display: grid;
@@ -143,6 +151,8 @@
   visibility: hidden;
 }
 .k-zone-sidebar {
+  --k-num-name-w: 1fr;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--k-space-1);
@@ -151,14 +161,28 @@
   padding: var(--k-space-2);
   min-width: 0;
 }
+.k-zone-rows {
+  /* Give the list a whole number of button rows even as the dialog shrinks. */
+  display: grid;
+  grid-template-rows: repeat(auto-fill, var(--k-control-h));
+  min-height: calc(3 * var(--k-control-h));
+  min-width: 0;
+  flex: 1;
+}
 .k-zone-list {
+  grid-row: 1 / -1;
   position: relative;
   overflow: auto;
   scrollbar-gutter: stable;
   background: var(--k-bg);
   border-radius: var(--k-radius);
-  min-height: calc(3 * var(--k-status-h));
-  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.k-zone-item {
+  /* The row includes the button's own padding, so it matches a track in the list. */
+  display: grid;
+  grid-template: var(--k-control-h) / minmax(0, 1fr);
 }
 .k-zone-row {
   width: 100%;
@@ -166,8 +190,8 @@
   grid-template-columns: var(--k-icon-sm) minmax(0, 1fr) var(--k-icon);
   gap: var(--k-space-2);
   align-items: center;
-  min-height: var(--k-status-h);
-  padding: var(--k-space-1) var(--k-space-2);
+  min-width: 0;
+  padding-inline: var(--k-space-2);
 }
 .k-zone-item[data-chosen="true"] {
   background: var(--k-accent-fill);

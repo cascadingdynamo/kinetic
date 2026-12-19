@@ -22,6 +22,7 @@ import { Notice } from "../../look/kit/Notice.js";
 import { SegmentedControl } from "../../look/kit/SegmentedControl.js";
 import { moveArea, openDraft, removeArea } from "./draft.js";
 import { Areas, NameField, Screens } from "./Fields.js";
+import type { FileFeedback } from "./files.js";
 import { historyKeys, keyAction } from "./history.js";
 import { Stage } from "./Stage.js";
 import { type EditorHost, session } from "./session.js";
@@ -38,6 +39,8 @@ export interface ZoneEditorProps extends EditorHost {
   initial: ZoneSet | null;
   video: VideoSize;
   ref?: Ref<ZoneEditorHandle>;
+  open?: boolean;
+  feedback?: FileFeedback | undefined;
   onStatusChange?: (status: { dirty: boolean; busy: boolean }) => void;
 }
 
@@ -53,7 +56,16 @@ function shortcut(direction: "undo" | "redo") {
   return key ? { shortcut: formatShortcut(key) } : {};
 }
 
-export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: ZoneEditorProps) {
+export function ZoneEditor({
+  ref,
+  initial,
+  video,
+  open = true,
+  feedback,
+  onStatusChange,
+  ...host
+}: ZoneEditorProps) {
+  const recovery = feedback?.blocked ? { tooltip: t("zoneEditor.blockedSave") } : {};
   const [editor] = useState(() => session(openDraft(initial, video)));
   const { edits, invalidNumber, busy, failed, checked } = useSyncExternalStore(
     editor.subscribe,
@@ -90,12 +102,10 @@ export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: Zon
   const status = useRef(onStatusChange);
   status.current = onStatusChange;
   useLayoutEffect(() => {
-    let last: { dirty: boolean; busy: boolean } | undefined;
     const report = () => {
-      const current = editor.read();
-      if (last?.dirty === current.dirty && last.busy === current.busy) return;
-      last = { dirty: current.dirty, busy: current.busy };
-      status.current?.(last);
+      // Even dirty → dirty can be new work since a discard. The host coalesces close reports.
+      const { dirty, busy } = editor.read();
+      status.current?.({ dirty, busy });
     };
     report();
     return editor.subscribe(report);
@@ -166,9 +176,9 @@ export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: Zon
   const canWrite = !busy && !invalidNumber && checked.ok;
 
   return (
-    <div role="none" ref={root} onKeyDown={keys}>
+    <div role="none" className="k-zone-host" ref={root} onKeyDown={keys}>
       <Dialog
-        open
+        open={open}
         size="settings"
         title={t("zoneEditor.title")}
         busy={busy}
@@ -178,6 +188,7 @@ export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: Zon
           <>
             <div className="k-zone-set" inert={busy}>
               <NameField
+                autoFocus
                 editor={editor}
                 label={t("zoneEditor.setName")}
                 value={d.set.name}
@@ -205,9 +216,25 @@ export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: Zon
           </>
         }
         footer={
-          <DialogFoot said={failure && <Notice tone="bad" urgent truncate cutTip text={failure} />}>
+          <DialogFoot
+            said={
+              failure ? (
+                <Notice tone="bad" urgent truncate cutTip text={failure} />
+              ) : (
+                feedback && (
+                  <Notice
+                    {...feedback.message}
+                    urgent={feedback.message.tone !== "info"}
+                    truncate
+                    cutTip
+                  />
+                )
+              )
+            }
+          >
             <Button
-              variant="ghost"
+              variant={feedback?.blocked ? "primary" : "ghost"}
+              {...recovery}
               disabled={!canWrite}
               onClick={() => void editor.run("export", actions)}
             >
@@ -217,8 +244,9 @@ export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: Zon
               {t("kit.confirm.cancel")}
             </Button>
             <Button
-              disabled={!canWrite}
-              variant="primary"
+              disabled={!canWrite || !!feedback?.blocked}
+              {...recovery}
+              variant={feedback?.blocked ? "default" : "primary"}
               onClick={() => void editor.run("save", actions)}
             >
               {t("zoneEditor.save")}

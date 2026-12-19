@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
-import { MAIN_WINDOW, onWindowClosed, uiWindowKey } from "../window-scope.js";
+import { onWindowClosed, uiWindowKey } from "../window-scope.js";
 import { isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
 
 /** The open overlay's id, or null. The ids are those overlays declare (`OverlayIds`). */
@@ -55,6 +55,7 @@ const LIST: PaletteStage = { stage: "list", at: null };
 interface Open {
   readonly overlay: Exclude<Overlay, null>;
   readonly stage: PaletteStage;
+  holds?: Set<symbol>;
 }
 /** The open overlay of each window that has one. */
 const open = new Map<string, Open>();
@@ -84,6 +85,23 @@ onWindowClosed((key) => {
   if (open.delete(key)) notify();
 });
 
+/** Keep an editor's draft mounted until its own Save or Cancel finishes. Unlike a kit question
+    this holds only the current overlay, never another window or the app's quit question. */
+export function holdOverlay(windowKey: string): () => void {
+  const current = open.get(windowKey);
+  if (!current) return () => {};
+  const token = Symbol();
+  current.holds ??= new Set();
+  const holds = current.holds;
+  holds.add(token);
+  return () => holds.delete(token);
+}
+
+function held(key: string) {
+  const current = open.get(key);
+  return current && (closeHeld() || current.holds?.size);
+}
+
 /** Opens an overlay in a window (the current one unless `in` names one; null closes its open
     one). The palette opens in its list stage; it asks only through `openPaletteAsk`. An id no
     overlay registered throws (as an unknown command does): the caller asked for something that
@@ -94,7 +112,7 @@ export function setOverlay(o: Overlay, opts?: { in?: string }): void {
   const now = open.get(key)?.overlay ?? null;
   if (o === now) return;
   // an open question holds its overlay: Escape, the X, a click outside and Ctrl+, all end here
-  if (now !== null && closeHeld()) return;
+  if (held(key)) return;
   if (o === null) open.delete(key);
   else open.set(key, { overlay: o, stage: LIST });
   notify();
@@ -123,7 +141,7 @@ export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): 
   const key = uiWindowKey();
   const now = getOverlay(key);
   // an open question holds its overlay (as in `setOverlay`): nothing asks in its place
-  if (now !== null && now !== "palette" && closeHeld()) return false;
+  if (now !== "palette" && held(key)) return false;
   open.set(key, { overlay: "palette", stage: { stage: "ask", ask, back } });
   notify();
   return true;

@@ -21,6 +21,8 @@ export function session(initial: Draft) {
   let closed = false;
   let busy = false;
   let failed = false;
+  // A copy or an import can be saved without changing a field. A refused write still matters.
+  let saveRefused = false;
   let pending: Promise<boolean> | undefined;
   let drag: { abort: (() => void) | undefined; dirty: boolean } | undefined;
   const draft = () => edits.live ?? edits.now;
@@ -32,7 +34,11 @@ export function session(initial: Draft) {
       failed,
       // A preview back at the original position still has a committed edit to protect.
       dirty:
-        !closed && (typing !== null || drag?.dirty === true || JSON.stringify(set) !== baseline),
+        !closed &&
+        (saveRefused ||
+          typing !== null ||
+          drag?.dirty === true ||
+          JSON.stringify(set) !== baseline),
       invalidNumber: typing !== null && parseNumber(typing) === undefined,
       checked: writeZoneSetFile(set, DEVICES),
     };
@@ -83,6 +89,7 @@ export function session(initial: Draft) {
       // The host owns file-specific errors. A rejected request must also leave a visible draft.
       failed = true;
     } finally {
+      if (action === "save") saveRefused = !closed;
       busy = false;
       publish();
     }

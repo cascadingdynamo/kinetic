@@ -2,6 +2,56 @@ import type { StringEntry } from "../types.js";
 
 /** English strings for the Safe Zones editor. Merged in ./index.ts. */
 export const zoneEditor = {
+  "zoneEditor.start": {
+    text: "Start From",
+    slot: "label",
+    note: "Select a blank set, an existing file or a copy of a built-in viewer.",
+  },
+  "zoneEditor.new": {
+    text: "New Set",
+    slot: "label",
+    note: "Start with a blank screen at the current video's size.",
+  },
+  "zoneEditor.file": {
+    text: "Edit {name} ({file})",
+    slot: "label",
+    note: "The file name distinguishes sets that share a name.",
+  },
+  "zoneEditor.fileViewer": {
+    text: "Edit {name} ({viewer}, {file})",
+    slot: "label",
+    note: "The viewer and file name distinguish sets for the same app.",
+  },
+  "zoneEditor.import": {
+    text: "Import",
+    slot: "button",
+    note: "Pick a file to open as an unsaved draft.",
+  },
+  "zoneEditor.open": {
+    text: "Open Editor",
+    slot: "button",
+    note: "Open the chosen safe zones in the editor.",
+  },
+  "zoneEditor.exported": {
+    text: "Exported a copy.",
+    slot: "notice",
+    note: "The draft is still open for editing after export.",
+  },
+  "zoneEditor.checkSave": {
+    text: "Couldn't verify the save.",
+    slot: "errorWhat",
+    note: "The file service disconnected during a save. A file may exist already.",
+  },
+  "zoneEditor.recover": {
+    text: "Export a copy or check the library before reopening the set.",
+    slot: "errorFix",
+    note: "After a possible save, a second write could create a duplicate.",
+  },
+  "zoneEditor.blockedSave": {
+    text: "To avoid a duplicate, export a copy or reopen the set before saving.",
+    slot: "tooltip",
+    note: "Description for Save and Export after a file may have been published.",
+  },
   "zoneEditor.untitled": {
     text: "Untitled",
     slot: "label",
@@ -243,12 +293,12 @@ export const zoneEditor = {
     note: "An inset prevents anchoring to this edge without changing the visible area.",
   },
   "zoneEditor.x": {
-    text: "Horizontal Offset",
+    text: "X Offset",
     slot: "label",
     note: "Points from the horizontal anchor, after the system inset.",
   },
   "zoneEditor.y": {
-    text: "Vertical Offset",
+    text: "Y Offset",
     slot: "label",
     note: "Points from the vertical anchor, after the system inset.",
   },

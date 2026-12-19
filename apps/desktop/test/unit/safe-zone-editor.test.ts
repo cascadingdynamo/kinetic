@@ -702,6 +702,17 @@ describe("editor input and pointer capture", () => {
 });
 
 describe("the editor's boundary with the library", () => {
+  it("protects a requested save that failed even if the freshly imported draft was unchanged", async () => {
+    const h = host();
+    const s = session(openDraft(fixture, size));
+    h.onSave.mockResolvedValueOnce(false);
+    expect(await s.run("save", h)).toBe(false);
+    await s.flush();
+    expect(s.read().dirty).toBe(true);
+    expect(await s.run("close", h)).toBe(false);
+    expect(h.discard).toHaveBeenCalledOnce();
+    expect(h.onClose).not.toHaveBeenCalled();
+  });
   it("keeps an invalid name in the draft, asks before discarding it and never writes it", async () => {
     const h = host();
     const s = session(openDraft(fixture, size));

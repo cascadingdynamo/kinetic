@@ -34,15 +34,18 @@ export function NameField({
   value,
   edit,
   disabled = false,
+  autoFocus = false,
 }: Editable & {
   label: UiText<"label">;
   value: string;
   edit: (d: Draft, text: string) => Draft;
   disabled?: boolean;
+  autoFocus?: boolean;
 }) {
   const commit = () => editor.change("commit");
   return (
     <TextField
+      autoFocus={autoFocus}
       label={label}
       reserveError
       prefix={label}
@@ -209,32 +212,36 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
           {t("zoneEditor.deleteArea")}
         </Button>
       </div>
-      <div ref={rows} className="k-zone-list">
-        {regions.map((a) => {
-          const current = a.id === d.selected;
-          const when = a.sometimes ? t("zoneEditor.sometimes") : t("zoneEditor.always");
-          const values = { name: a.label, when };
-          const name = current ? t("zoneEditor.selectedRow", values) : t("zoneEditor.row", values);
-          return (
-            <div key={a.id} className="k-zone-item" data-zone-row={a.id} data-chosen={current}>
-              <RowButton
-                label={name}
-                title={userText(a.label)}
-                onClick={() => {
-                  editor.change((d) => ({ ...d, selected: a.id }));
-                  activate();
-                }}
-              >
-                <span className="k-zone-row">
-                  <span className="k-zone-key" aria-hidden="true" data-optional={!!a.sometimes} />
-                  <span className="k-zone-label">{userText(a.label)}</span>
-                  <span aria-hidden="true">{current && <CheckIcon />}</span>
-                </span>
-              </RowButton>
-            </div>
-          );
-        })}
-        {!area && <EmptyState title={t("zoneEditor.empty")} />}
+      <div className="k-zone-rows">
+        <div ref={rows} className="k-zone-list">
+          {regions.map((a) => {
+            const current = a.id === d.selected;
+            const when = a.sometimes ? t("zoneEditor.sometimes") : t("zoneEditor.always");
+            const values = { name: a.label, when };
+            const name = current
+              ? t("zoneEditor.selectedRow", values)
+              : t("zoneEditor.row", values);
+            return (
+              <div key={a.id} className="k-zone-item" data-zone-row={a.id} data-chosen={current}>
+                <RowButton
+                  label={name}
+                  title={userText(a.label)}
+                  onClick={() => {
+                    editor.change((d) => ({ ...d, selected: a.id }));
+                    activate();
+                  }}
+                >
+                  <span className="k-zone-row">
+                    <span className="k-zone-key" aria-hidden="true" data-optional={!!a.sometimes} />
+                    <span className="k-zone-label">{userText(a.label)}</span>
+                    <span aria-hidden="true">{current && <CheckIcon />}</span>
+                  </span>
+                </RowButton>
+              </div>
+            );
+          })}
+          {!area && <EmptyState title={t("zoneEditor.empty")} />}
+        </div>
       </div>
       {area && (
         <Fragment key={area.id}>

@@ -23,6 +23,16 @@ export const safeZones = {
     slot: "menu",
     note: "Ctrl+K on/off command with a check: the same as Show Optional Areas in the Safe Zones menu.",
   },
+  "command.safeZones.edit": {
+    text: "Edit Safe Zones…",
+    slot: "menu",
+    note: "Preview menu and palette action that opens the Safe Zones editor.",
+  },
+  "command.safeZones.edit.does": {
+    text: "Creates, edits or imports a set of safe zones",
+    slot: "description",
+    note: "Palette action line for the Safe Zones editor.",
+  },
   "command.safeZones.showFolder": {
     text: "Show Safe Zones Folder",
     slot: "menu",
