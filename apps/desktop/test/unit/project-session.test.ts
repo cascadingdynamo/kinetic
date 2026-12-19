@@ -14,7 +14,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { type BundleComponents, loadProjectFolder } from "../../src/main/project-folder.js";
-import { ProjectSession, projectFsError } from "../../src/main/project-session.js";
+import {
+  ProjectSession,
+  projectFsError,
+  RELOAD_DEBOUNCE_MS,
+} from "../../src/main/project-session.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { ipcMessage, isProjectError } from "../../src/shared/project-error.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -491,6 +496,37 @@ describe("ProjectSession watching", () => {
     expect(reloads(got)).toHaveLength(1);
     expect(reloads(got)[0]?.writes).toBe(2);
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
+  });
+
+  it("the app waits for a reload to finish reading project.json before writing (#458)", async () => {
+    const { dir, got, s } = await openCopy();
+    const read = ft.hold("readFile");
+    changed(dir, "project.json");
+    await ft.advanceWhileHeld(RELOAD_DEBOUNCE_MS);
+    expect(read.waiting()).toBe(1);
+
+    const id = "test.prefs.flag";
+    const set = { type: "setProjectPref", payload: { id, value: true } };
+    const write = applyProjectBatch(
+      dir,
+      [set],
+      ft.io,
+      undefined,
+      undefined,
+      undefined,
+      s.writeWatch(),
+    );
+    await ft.settle();
+    const waiting = read.waiting();
+    read.release();
+    const result = await ft.run(write);
+    expect(waiting).toBe(1); // only the reload reached the read
+    expect(result).toHaveProperty("inverse");
+    await until("both reloads", () => reloads(got).length >= 2);
+    expect(reloads(got).map((p) => [p.writes, p.prefs])).toEqual([
+      [0, {}],
+      [1, { [id]: true }],
+    ]);
   });
 
   it("a write that ends while a reload reads: that payload counts as older, and another reload follows", async () => {
