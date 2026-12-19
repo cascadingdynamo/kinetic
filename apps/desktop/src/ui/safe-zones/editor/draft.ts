@@ -2,9 +2,9 @@ import {
   BUILTIN_SETS,
   DEVICES,
   type Device,
+  mapRegions,
   screensOf,
   type VideoSize,
-  worstCase,
   ZONE_LIMITS,
   type ZoneSet,
 } from "@kinetic/project";
@@ -143,7 +143,7 @@ export function removeArea(d: Draft): Draft {
 
 /** 1:1 screen coordinates include the bars and areas outside the fitted video. */
 export function screenAreas(set: Pick<ZoneSet, "regions">, screen: Device) {
-  return worstCase({ fit: "contain", regions: set.regions }, [screen], screen).rects;
+  return mapRegions({ fit: "contain", regions: set.regions }, screen, screen).rects;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));

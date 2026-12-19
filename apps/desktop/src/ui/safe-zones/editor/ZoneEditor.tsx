@@ -1,4 +1,4 @@
-import { type Device, type VideoSize, ZONE_LIMITS, type ZoneSet } from "@kinetic/project";
+import { type VideoSize, ZONE_LIMITS, type ZoneSet } from "@kinetic/project";
 import {
   type KeyboardEvent,
   type Ref,
@@ -20,7 +20,7 @@ import { isHTMLElement } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { SegmentedControl } from "../../look/kit/SegmentedControl.js";
-import { moveArea, openDraft, removeArea, screenOf } from "./draft.js";
+import { moveArea, openDraft, removeArea } from "./draft.js";
 import { Areas, NameField, Screens } from "./Fields.js";
 import { historyKeys, keyAction } from "./history.js";
 import { Stage } from "./Stage.js";
@@ -37,7 +37,6 @@ export interface ZoneEditorProps extends EditorHost {
   /** Mount per edit session. Null starts a new set and built-ins open as copies. */
   initial: ZoneSet | null;
   video: VideoSize;
-  videoArea: (set: ZoneSet, screen: Device) => VideoSize & { x: number; y: number };
   ref?: Ref<ZoneEditorHandle>;
   onStatusChange?: (status: { dirty: boolean; busy: boolean }) => void;
 }
@@ -54,14 +53,7 @@ function shortcut(direction: "undo" | "redo") {
   return key ? { shortcut: formatShortcut(key) } : {};
 }
 
-export function ZoneEditor({
-  ref,
-  initial,
-  video,
-  onStatusChange,
-  videoArea,
-  ...host
-}: ZoneEditorProps) {
+export function ZoneEditor({ ref, initial, video, onStatusChange, ...host }: ZoneEditorProps) {
   const [editor] = useState(() => session(openDraft(initial, video)));
   const { edits, invalidNumber, busy, failed, checked } = useSyncExternalStore(
     editor.subscribe,
@@ -238,7 +230,6 @@ export function ZoneEditor({
           <Stage
             editor={editor}
             video={video}
-            area={videoArea(d.set, screenOf(d))}
             full={full}
             draw={draw}
             setDraw={setDraw}

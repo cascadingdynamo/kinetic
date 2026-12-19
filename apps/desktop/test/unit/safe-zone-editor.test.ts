@@ -31,7 +31,7 @@ import {
 } from "../../src/ui/safe-zones/editor/draft.js";
 import { Areas, NameField, Screens } from "../../src/ui/safe-zones/editor/Fields.js";
 import { history, keyAction, step } from "../../src/ui/safe-zones/editor/history.js";
-import { composition, coverage, preview } from "../../src/ui/safe-zones/editor/preview.js";
+import { coverage, preview } from "../../src/ui/safe-zones/editor/preview.js";
 import { Stage } from "../../src/ui/safe-zones/editor/Stage.js";
 import { type EditorSession, session } from "../../src/ui/safe-zones/editor/session.js";
 import { ZoneEditor } from "../../src/ui/safe-zones/editor/ZoneEditor.js";
@@ -331,7 +331,6 @@ function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
         h(Stage, {
           editor,
           video: size,
-          area: { ...size, x: 0, y: 0 },
           full: false,
           draw: false,
           showing: true,
@@ -767,12 +766,6 @@ describe("the editor's boundary with the library", () => {
     expect(h.onClose).toHaveBeenCalledOnce();
     expect(h.onSave).toHaveBeenCalledOnce();
   });
-  it("uses the fitted area origin when a crop extends past one edge of the screen", () => {
-    const c = composition(size, { w: 200, h: 100 }, 1.2, { x: 20, y: 10, w: 160, h: 70 });
-    expect(c.screen).toEqual({ x: 20, y: 15, ...size });
-    expect(c.video).toEqual({ x: 0, y: 0, w: 240, h: 120 });
-    expect(c.content).toEqual({ w: 240, h: 120 });
-  });
   it("renders native kit controls, one clear-area view and no invented sample", () => {
     const render = (initial: ZoneSet | null) =>
       renderToStaticMarkup(
@@ -782,7 +775,6 @@ describe("the editor's boundary with the library", () => {
           h(ZoneEditor, {
             initial,
             video: size,
-            videoArea: () => ({ x: 0, y: 0, w: 200, h: 90 }),
             ...host(),
           }),
         ),
@@ -792,6 +784,9 @@ describe("the editor's boundary with the library", () => {
     expect(blank).toContain("Add Area");
     expect(blank).not.toContain("Area 1");
     const own = render(fixture);
+    expect(own.match(/k-zone-box k-zone-video/g)).toHaveLength(1);
+    expect(own.match(/aria-label="Screen Preview"/g)).toHaveLength(1);
+    expect(own).not.toContain('aria-label="Safe Zones"');
     expect(own).toContain("Controls");
     expect(own).toContain("Always");
     expect(own).toContain("Sometimes");
@@ -800,10 +795,71 @@ describe("the editor's boundary with the library", () => {
     expect(own).not.toContain("Safest");
     expect(own).toContain("Save");
     expect(own).toContain("Export");
+    // While editing insets the video area can collapse even when width still sets a valid scale.
+    const collapsed = render({ ...fixture, fit: "width", videoArea: { top: 90 } });
+    expect(collapsed).not.toContain("k-zone-scene");
+    expect(collapsed).not.toMatch(/NaN|Infinity/);
   });
 });
 
 describe("one exact coverage preview", () => {
+  it.each(["contain", "width", "cover", "height"] as const)(
+    "fits a landscape video on the selected portrait screen with %s, drawing in screen points",
+    (fit) => {
+      const video = { w: 1920, h: 1080 };
+      const portrait = {
+        ...screen,
+        w: 360,
+        h: 720,
+        insets: { left: 20, right: 10, top: 40, bottom: 30 },
+      };
+      const opened = openDraft(
+        {
+          ...fixture,
+          fit,
+          devices: [portrait],
+          screens: fixture.screens.toReversed(),
+          videoArea: { left: 70, right: 20, top: 80, bottom: 30 },
+        },
+        video,
+      );
+      const d = { ...opened, screen: portrait.id };
+      const drawn = addArea(d, { x: 250, y: 345 }, { x: 280, y: 375 });
+      const view = preview(drawn, video, true);
+      expect(view.areas).toEqual([
+        { id: "controls", x0: 300, x1: 330, y0: 0, y1: 50 },
+        { id: drawn.selected, x0: 250, x1: 280, y0: 345, y1: 375 },
+      ]);
+      // The fitted area runs from (90, 120) to (330, 660). Controls above it stay editable.
+      if (fit === "width" || fit === "contain") {
+        expect(view.composition).toEqual({
+          content: { w: 360, h: 720 },
+          screen: { x: 0, y: 0, w: 360, h: 720 },
+          video: { x: 90, y: 322.5, w: 240, h: 135 },
+        });
+        expect(view.boxes).toEqual([{ id: drawn.selected, x0: 1280, x1: 1520, y0: 180, y1: 420 }]);
+      } else {
+        expect(view.composition).toEqual({
+          content: { w: 960, h: 720 },
+          screen: { x: 270, y: 0, w: 360, h: 720 },
+          video: { x: 0, y: 120, w: 960, h: 540 },
+        });
+        expect(view.boxes).toEqual([
+          { id: drawn.selected, x0: 1040, x1: 1100, y0: 450, y1: 510 },
+          { x0: 0, x1: 720, y0: 0, y1: 1080 },
+          { x0: 1200, x1: 1920, y0: 0, y1: 1080 },
+        ]);
+      }
+    },
+  );
+  it("keeps both the screen and a video extending past only its right edge in view", () => {
+    const d = openDraft({ ...fixture, videoArea: { left: 70, bottom: 5 } }, size);
+    expect(preview(d, size, true).composition).toEqual({
+      content: { w: 225, h: 100 },
+      screen: { x: 0, y: 0, ...size },
+      video: { x: 45, y: 0, w: 180, h: 90 },
+    });
+  });
   it("keeps a center box local, unions overlapping boxes and includes optional areas only when requested", () => {
     const first = addArea(openDraft(null, size), { x: 50, y: 30 }, { x: 100, y: 60 });
     const both = editArea(addArea(first, { x: 80, y: 40 }, { x: 110, y: 70 }), { sometimes: true });
@@ -830,12 +886,13 @@ describe("one exact coverage preview", () => {
     const d = openDraft(fixture, size);
     const video = { w: 100, h: 100 };
     const h = preview(d, video, true);
-    expect(h.scale).toBeCloseTo(0.9);
+    expect(h.composition?.video).toEqual({ x: 55, y: 0, w: 90, h: 90 });
     expect(h.crop).toEqual({ x: 0, y: 0 });
     expect(h.areas).toEqual([{ id: "controls", x0: 150, x1: 180, y0: 0, y1: 20 }]);
     expect(h.boxes).toEqual([]);
     const w = preview({ ...d, set: { ...d.set, fit: "width" } }, video, true);
     expect(w.crop.y).toBeCloseTo(27.5);
+    expect(w.composition?.screen).toEqual({ x: 0, y: 55, ...size });
     expect(w.boxes).toContainEqual({ x0: 0, y0: 0, x1: 100, y1: 27.5 });
     const cover = preview({ ...d, set: { ...d.set, fit: "cover" } }, { w: 300, h: 100 }, true);
     expect(cover.crop.x).toBeCloseTo(35 / 0.9);

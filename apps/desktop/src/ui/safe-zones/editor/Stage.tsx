@@ -21,7 +21,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { addArea, type Handle, moveArea } from "./draft.js";
 import { ScreenChoice } from "./Fields.js";
-import { composition, preview } from "./preview.js";
+import { preview } from "./preview.js";
 import type { EditorSession } from "./session.js";
 
 type Rect = VideoSize & { x: number; y: number };
@@ -72,7 +72,6 @@ function Coverage({ view }: { view: ReturnType<typeof preview> }) {
 export function Stage({
   editor,
   video,
-  area,
   draw,
   showing,
   setDraw,
@@ -82,7 +81,6 @@ export function Stage({
 }: {
   editor: EditorSession;
   video: VideoSize;
-  area: Rect;
   draw: boolean;
   showing: boolean;
   setDraw: (draw: boolean) => void;
@@ -95,12 +93,10 @@ export function Stage({
   const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
   const d = editor.draft();
   const view = preview(d, video, avoid);
-  const { screen: device, areas, boxes } = view;
-  const valid = area.w > 0 && area.h > 0 && Number.isFinite(view.scale) && view.scale > 0;
-  const c = composition(device, video, valid ? view.scale : 1, area);
+  const { screen: device, areas, boxes, composition: c } = view;
   const port = useViewport({
     axis: "xy",
-    content: c.content,
+    content: c?.content ?? device,
     scale,
     onScale: setScale,
     center,
@@ -120,7 +116,7 @@ export function Stage({
   function press(e: PointerEvent<HTMLDivElement>) {
     if (
       !showing ||
-      !valid ||
+      !c ||
       editor.dragging ||
       e.button !== 0 ||
       !e.isPrimary ||
@@ -189,7 +185,7 @@ export function Stage({
           icon={<SelectionIcon />}
           aria-pressed={draw}
           tooltip={t("zoneEditor.drawHint")}
-          disabled={full || !valid}
+          disabled={full || !c}
           onClick={() => {
             setDraw(!draw);
             show(true);
@@ -230,7 +226,7 @@ export function Stage({
           onPress={press}
           onDoubleClick={port.fit}
         >
-          {valid && (
+          {c && (
             <div
               aria-hidden="true"
               className="k-zone-scene"
@@ -301,7 +297,7 @@ export function Stage({
             }}
           />
         </Tooltip>
-        {valid && <Coverage view={view} />}
+        {c && <Coverage view={view} />}
         <IconButton label={t("zoneEditor.viewFit")} icon={<ExpandIcon />} onClick={port.fit} />
       </div>
       <ScreenChoice editor={editor} />

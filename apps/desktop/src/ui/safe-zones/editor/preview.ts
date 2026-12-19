@@ -1,19 +1,20 @@
-import { shownSet, type VideoSize, worstCase, type ZoneRect } from "@kinetic/project";
+import { mapRegions, shownSet, type VideoSize, type ZoneRect } from "@kinetic/project";
 import { type Draft, screenAreas, screenOf } from "./draft.js";
 
 type Box = Omit<ZoneRect, "id">;
 
 /** Show the whole screen and all the video it crops, even for an asymmetric video area. */
-export function composition(
+function composition(
   device: VideoSize,
   video: VideoSize,
-  scale: number,
-  area: VideoSize & { x: number; y: number },
+  { area, bars, crop, scale }: ReturnType<typeof mapRegions>,
 ) {
+  if (area.w <= 0 || area.h <= 0 || !Number.isFinite(scale) || scale <= 0) return null;
   const w = video.w * scale;
   const h = video.h * scale;
-  const x = area.x + (area.w - w) / 2;
-  const y = area.y + (area.h - h) / 2;
+  // Bars are already in screen points. Crop is measured in video pixels.
+  const x = area.x + bars.x - crop.x * scale;
+  const y = area.y + bars.y - crop.y * scale;
   const left = Math.min(0, x);
   const top = Math.min(0, y);
   return {
@@ -42,7 +43,8 @@ export function coverage({ w, h }: VideoSize, boxes: readonly Box[]) {
 /** Editing stays in screen points. Only coverage, including the cropped strips, is in video pixels. */
 export function preview(d: Draft, video: VideoSize, avoidOptional: boolean) {
   const screen = screenOf(d);
-  const { scale, rects, crop } = worstCase(shownSet(d.set, avoidOptional), [screen], video);
+  const mapped = mapRegions(shownSet(d.set, avoidOptional), screen, video);
+  const { rects, crop } = mapped;
   const { x, y } = crop;
   const { w, h } = video;
   const boxes: Box[] = [...rects];
@@ -51,7 +53,7 @@ export function preview(d: Draft, video: VideoSize, avoidOptional: boolean) {
   return {
     screen,
     areas: screenAreas(d.set, screen),
-    scale,
+    composition: composition(screen, video, mapped),
     boxes,
     crop,
     empty: coverage(video, boxes),
