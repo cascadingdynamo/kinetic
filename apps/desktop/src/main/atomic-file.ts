@@ -22,6 +22,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -759,8 +760,7 @@ export async function writeTextAtomic(
       beforeRename &&
       !beforeRename({
         discardSync: () => {
-          REAL_SYNC_IO.discardSync(tmp);
-          discarded = true;
+          discarded ||= REAL_SYNC_IO.discardSync(tmp);
         },
         // A successful rename consumes its source. Our own cleanup does too.
         landedSync: () => !discarded && !REAL_SYNC_IO.stampSync(tmp),
@@ -784,7 +784,16 @@ export interface SyncIo {
 
 const REAL_SYNC_IO = {
   renameSync,
-  discardSync: (tmp: string) => rmSync(tmp, { force: true }),
+  discardSync(tmp: string): boolean {
+    try {
+      unlinkSync(tmp);
+      return true;
+    } catch (e) {
+      // The rename may have consumed its source since the last read. A retry must know that.
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return false;
+    }
+  },
   // blocks this thread only: nothing else may run while the session ends
   sleepSync: (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   stampSync(path: string) {
