@@ -172,6 +172,22 @@ describe("fakeTimeIo", () => {
     expect(await t.advanceUntil(() => flag, 500)).toBe(true);
   });
 
+  it("run fails by name at its bound and leaves the next timer for a later run", async () => {
+    const t = fakeTimeIo();
+    const later = new Promise<string>((resolve) => setTimeout(() => resolve("done"), 501));
+    await expect(t.run(later, 500)).rejects.toThrow(
+      "run: the work had not ended after 500 ms of fake time",
+    );
+    expect(vi.getTimerCount()).toBe(1);
+    expect(await t.run(later, 1)).toBe("done");
+  });
+
+  it("run passes on a rejection at the bound", async () => {
+    const t = fakeTimeIo();
+    const failed = new Promise((_, reject) => setTimeout(() => reject(new Error("busy")), 500));
+    await expect(t.run(failed, 500)).rejects.toThrow("busy");
+  });
+
   it("counts a failing step as finished and passes the failure on", async () => {
     const t = fakeTimeIo({ rm: async () => Promise.reject(new Error("no")) });
     await expect(t.io.rm("/x")).rejects.toThrow("no");

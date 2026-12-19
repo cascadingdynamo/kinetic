@@ -26,7 +26,7 @@ import {
   migrateText,
   validateProject,
 } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
@@ -42,6 +42,7 @@ import {
   rememberBytes,
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -383,6 +384,44 @@ describe("applyProjectOperation", () => {
   it("refuses a missing project.json as gone, with its code", async () => {
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
     expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
+  });
+
+  it("applyProjectBatch waits for the lock before reading project.json (#458)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const polled = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const sleep = () => {
+      polled.resolve();
+      return released.promise;
+    };
+    const doc = JSON.parse(SAMPLE);
+    doc.settings.durationFrames += 1;
+    const edited = `${JSON.stringify(doc, null, 2)}\n`;
+    expect(edited).not.toBe(SAMPLE);
+    const readFile = vi.fn(REAL_IO.readFile);
+    const readProject = () => readFile.mock.calls.some(([path]) => path === file());
+    // A nested contender reaches the disk lock directly, without waiting in the local queue.
+    const { batch, readEarly } = await withWriteLock(dir, async () => {
+      const batch = applyProjectBatch(
+        dir,
+        [set("test.prefs.flag", true)],
+        { readFile },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { lock: { sleep } },
+      );
+      await Promise.race([polled.promise, batch]); // also finish if the batch skipped the lock
+      writeFileSync(file(), edited);
+      return { batch, readEarly: readProject() };
+    });
+    released.resolve();
+    expect(await batch).toHaveProperty("inverse");
+    expect(readEarly).toBe(false);
+    expect(readProject()).toBe(true);
+    expect(withoutPrefs(read())).toBe(edited);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
   });
 
   it("keeps an edit made on disk after the app loaded the project, and adds the pref", async () => {
