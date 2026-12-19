@@ -17,7 +17,12 @@ import {
   SAFE_ZONES_FILES_MAX,
   safeZoneNames,
 } from "./library.js";
-import { createStagedFile, replaceStagedFile, singleFile } from "./staged-file.js";
+import {
+  createStagedFile,
+  PublishedWithTemporaryLink,
+  replaceStagedFile,
+  singleFile,
+} from "./staged-file.js";
 
 const refuse = (reason: string) => ({ ok: false, reason }) as const;
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
@@ -25,6 +30,10 @@ const changed = () => refuse("The file changed or was removed. Reopen the set or
 class LibraryProblem extends Error {}
 
 function writeFailure(e: unknown) {
+  if (e instanceof PublishedWithTemporaryLink)
+    return refuse(
+      `Kinetic saved “${basename(e.file)}” but couldn't remove its temporary link “${basename(e.temporary)}”. Check folder permissions or import the saved file to edit a copy.`,
+    );
   if (e instanceof LibraryProblem) return refuse(e.message);
   const c = code(e);
   if (e instanceof TargetChanged || c === "ENOENT") return changed();

@@ -301,6 +301,50 @@ it("checks the last slot again when a hard link is unavailable", async () => {
   expect(readFileSync(join(dir, "arrived.json"), "utf8")).toBe(text);
 });
 
+it("keeps the last slot for a file that arrives during the staged read", async () => {
+  for (let i = 1; i < SAFE_ZONES_FILES_MAX; i++) put(`${i}.json`, "{}");
+  const io = ioOf({
+    readFile: async (path, limit) => {
+      const bytes = await REAL_IO.readFile(path, limit);
+      if (path.endsWith(".tmp")) put("arrived.json");
+      return bytes;
+    },
+  });
+  expect(await saveSafeZoneSet(dir, set, null, io)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining(String(SAFE_ZONES_FILES_MAX)),
+  });
+  expect(readdirSync(dir)).toHaveLength(SAFE_ZONES_FILES_MAX);
+  expect(readFileSync(join(dir, "arrived.json"), "utf8")).toBe(text);
+});
+
+it.each(["save", "export"])(
+  "reports the published %s if a temporary link cannot be removed",
+  async (kind) => {
+    vi.spyOn(REAL_IO, "unlink").mockRejectedValue(
+      Object.assign(new Error("denied"), { code: "EACCES" }),
+    );
+    const folder = kind === "save" ? dir : root;
+    const result =
+      kind === "save"
+        ? await saveSafeZoneSet(dir, set, null)
+        : await exportSafeZoneSet(dir, join(root, "studio.json"), set);
+    const files = readdirSync(folder);
+    const saved = files.find((name) => name.endsWith(".json"));
+    const link = files.find((name) => name.endsWith(".tmp"));
+    if (!saved || !link || result.ok) throw new Error("The extra link needs attention");
+    expect(JSON.parse(readFileSync(join(folder, saved), "utf8"))).toEqual(data);
+    expect(readFileSync(join(folder, saved))).toEqual(readFileSync(join(folder, link)));
+    expect(result.reason).toMatch(/saved/i);
+    expect(result.reason).toContain(saved);
+    expect(result.reason).toContain(link);
+    expect(result.reason).toMatch(/permission|import/i);
+    expect(result.reason).not.toMatch(/changed|removed the file/i);
+    if (kind === "save") expect((await openSafeZoneSet(dir, saved)).ok).toBe(false);
+    expect((await importSafeZoneSet(join(folder, saved))).ok).toBe(true);
+  },
+);
+
 it("rejects an invalid target, a revision for another file and a removed source", async () => {
   const file = "first.json";
   put(file);
@@ -405,6 +449,28 @@ function replaceStage(path: string) {
   stamp(incoming);
   renameSync(incoming, path);
 }
+
+it("does not claim another writer's file was saved when cleanup fails", async () => {
+  let published = "";
+  let temporary = "";
+  const io = ioOf({
+    link: async (from, to) => {
+      temporary = from;
+      published = to;
+      await REAL_IO.link(from, to);
+    },
+    unlink: async () => {
+      replaceStage(published);
+      throw Object.assign(new Error("read only"), { code: "EROFS" });
+    },
+  });
+  expect(await saveSafeZoneSet(dir, set, null, io)).toMatchObject({
+    ok: false,
+    reason: expect.stringMatching(/changed/i),
+  });
+  expect(readFileSync(published, "utf8")).toMatch(/^A+$/);
+  expect(JSON.parse(readFileSync(temporary, "utf8"))).toEqual(data);
+});
 
 it.each(["new", "edit", "busy edit"])(
   "the %s path rechecks its temporary file after the last destination check",

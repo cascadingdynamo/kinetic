@@ -10,23 +10,49 @@ import {
   unlinkWithRetry,
 } from "./atomic-file.js";
 
-/** Editing a file with another name would silently split the two copies. */
-export async function singleFile(io: FileIo, path: string) {
+type Entry = Awaited<ReturnType<FileIo["lstat"]>>;
+
+function checkedTime(entry: Entry, allowLinks = false) {
+  if (
+    entry.dev === undefined ||
+    !entry.ino ||
+    entry.ino < 0 ||
+    !entry.isFile() ||
+    entry.isSymbolicLink() ||
+    (!allowLinks && "nlink" in entry && entry.nlink !== 1)
+  )
+    throw new TargetChanged();
+  return "ctimeMs" in entry && typeof entry.ctimeMs === "number" ? entry.ctimeMs : undefined;
+}
+
+// Keep identity through the entire save. Compare change times across each read,
+// since our own chmod, link and unlink can change them between reads.
+function readGuard(io: FileIo, original: Entry, allowLinks: boolean, since?: number) {
+  let start = since;
   const lstat: FileIo["lstat"] = async (p) => {
     const entry = await io.lstat(p);
-    if (
-      entry.dev === undefined ||
-      !entry.ino ||
-      entry.ino < 0 ||
-      !entry.isFile() ||
-      entry.isSymbolicLink() ||
-      ("nlink" in entry && entry.nlink !== 1)
-    )
-      throw new TargetChanged();
+    const now = checkedTime(entry, allowLinks);
+    if (start !== undefined && start !== now) throw new TargetChanged();
+    start ??= now;
     return entry;
   };
-  const entry = await lstat(path);
-  return { entry, check: entryGuard({ ...io, lstat }, entry) };
+  return entryGuard({ ...io, lstat }, original);
+}
+
+/** Editing a file with another name would silently split the two copies. */
+export async function singleFile(io: FileIo, path: string) {
+  const entry = await io.lstat(path);
+  return { entry, check: readGuard(io, entry, false, checkedTime(entry)) };
+}
+
+/** Publication succeeded, but a second name still prevents editing the file. */
+export class PublishedWithTemporaryLink extends Error {
+  constructor(
+    readonly file: string,
+    readonly temporary: string,
+  ) {
+    super("The published file still has its temporary link");
+  }
 }
 
 async function claim(tmp: string, bytes: Buffer, io: FileIo) {
@@ -34,7 +60,8 @@ async function claim(tmp: string, bytes: Buffer, io: FileIo) {
   const made = await singleFile(io, tmp);
   if (made.entry.size !== bytes.length) throw new TargetChanged();
 
-  async function check(path: string, beside?: () => Promise<void>, guard = made.check) {
+  async function check(path: string, beside?: () => Promise<void>, allowLinks = false) {
+    const guard = readGuard(io, made.entry, allowLinks);
     // Size and mtime can survive a rewrite. A name can also change during the read.
     await guard(path);
     if (!(await io.readFile(path, bytes.length)).equals(bytes)) throw new TargetChanged();
@@ -45,10 +72,19 @@ async function claim(tmp: string, bytes: Buffer, io: FileIo) {
   const remove = () =>
     unlinkWithRetry(io, tmp, async (path) => {
       // After a successful link both names point to our file.
-      await check(path, undefined, entryGuard(io, made.entry));
+      await check(path, undefined, true);
       await io.unlink(path);
     });
-  return { check, remove };
+  async function linked(path: string) {
+    // A failed unlink may also mean someone replaced the temporary name.
+    try {
+      await check(path, () => entryGuard(io, made.entry)(tmp), true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return { check, remove, linked };
 }
 
 /** Publish the flushed copy in one step on volumes that support hard links. */
@@ -61,9 +97,9 @@ export async function createStagedFile(
   const tmp = tempBeside(path, true);
   const stage = await claim(tmp, bytes, io);
   let linked = false;
+  let cleanupFailed = false;
   try {
-    await recheck?.();
-    await stage.check(tmp);
+    await stage.check(tmp, recheck);
     try {
       await io.link(tmp, path);
       linked = true;
@@ -75,11 +111,17 @@ export async function createStagedFile(
       await io.writeNew(path, bytes);
     }
   } finally {
-    await stage.remove().catch(() => {});
+    await stage.remove().catch(() => {
+      cleanupFailed = true;
+    });
   }
   await syncFolder(dirname(path));
   // A cleanup failure can leave a second name, which would prevent a later edit.
-  if (linked) await stage.check(path);
+  if (linked) {
+    if (cleanupFailed && (await stage.linked(path)))
+      throw new PublishedWithTemporaryLink(path, tmp);
+    await stage.check(path);
+  }
 }
 
 /** The caller checks the destination's revision. Recheck our source on every rename. */
