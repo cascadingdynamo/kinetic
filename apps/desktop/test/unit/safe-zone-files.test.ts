@@ -1,12 +1,15 @@
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -390,6 +393,237 @@ it("claims an edit's temporary file exclusively and leaves an occupied name alon
   expect(readFileSync(join(dir, "studio.json"), "utf8")).toBe(text);
   const tmp = readdirSync(dir).find((name) => name.endsWith(".tmp"));
   expect(tmp && readFileSync(join(dir, tmp), "utf8")).toBe("occupied");
+});
+
+const busy = () => Object.assign(new Error("busy"), { code: "EBUSY" });
+
+// A synchronizer can keep both size and modification time when it imports a file.
+const stamp = (path: string) => utimesSync(path, 1_700_000_000, 1_700_000_000);
+function replaceStage(path: string) {
+  const incoming = join(root, "incoming");
+  writeFileSync(incoming, Buffer.alloc(readFileSync(path).length, 65));
+  stamp(incoming);
+  renameSync(incoming, path);
+}
+
+it.each(["new", "edit", "busy edit"])(
+  "the %s path rechecks its temporary file after the last destination check",
+  async (kind) => {
+    const file = "studio.json";
+    put(file);
+    const opened = await openSafeZoneSet(dir, file);
+    if (!opened.ok) throw new Error(opened.reason);
+    let tmp = "";
+    let busyOnce = kind === "busy edit";
+    const io = ioOf({
+      writeNew: async (path, bytes) => {
+        await REAL_IO.writeNew(path, bytes);
+        tmp = path;
+        stamp(path);
+      },
+      readdir: async (path) => {
+        if (tmp && kind === "new") replaceStage(tmp);
+        return REAL_IO.readdir(path);
+      },
+      readFile: async (path, max) => {
+        if (tmp && path === join(dir, file) && !busyOnce) replaceStage(tmp);
+        return REAL_IO.readFile(path, max);
+      },
+      rename: async (from, to) => {
+        if (busyOnce) {
+          busyOnce = false;
+          throw busy();
+        }
+        return REAL_IO.rename(from, to);
+      },
+    });
+    const result = await saveSafeZoneSet(dir, set, kind === "new" ? null : opened.source, io);
+    expect(result.ok).toBe(false);
+    expect(readFileSync(tmp, "utf8")).toMatch(/^A+$/);
+    expect(readFileSync(join(dir, file), "utf8")).toBe(text);
+    expect(readdirSync(dir)).toHaveLength(2);
+  },
+);
+
+it.each(["hard link", "in-place edit", "identical copy"])(
+  "the stage is invalid after a concurrent change during the final read (%s)",
+  async (how) => {
+    const file = join(dir, "studio.json");
+    put("studio.json");
+    const opened = await openSafeZoneSet(dir, "studio.json");
+    if (!opened.ok) throw new Error(opened.reason);
+    let tmp = "";
+    let changed = false;
+    const io = ioOf({
+      writeNew: async (path, bytes) => {
+        await REAL_IO.writeNew(path, bytes);
+        tmp = path;
+        stamp(path);
+      },
+      readFile: async (path, max) => {
+        if (tmp && !changed && path === file) {
+          changed = true;
+          const other = join(root, "other");
+          if (how === "hard link") linkSync(tmp, other);
+          else if (how === "in-place edit") {
+            writeFileSync(tmp, Buffer.alloc(readFileSync(tmp).length, 65));
+            stamp(tmp);
+          } else {
+            writeFileSync(other, readFileSync(tmp));
+            stamp(other);
+            renameSync(other, tmp);
+          }
+        }
+        return REAL_IO.readFile(path, max);
+      },
+    });
+    expect((await saveSafeZoneSet(dir, set, opened.source, io)).ok).toBe(false);
+    expect(changed).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe(text);
+    if (how === "in-place edit") expect(readFileSync(tmp, "utf8")).toMatch(/^A+$/);
+    else expect(existsSync(how === "hard link" ? join(root, "other") : tmp)).toBe(true);
+  },
+);
+
+it.each(["linked", "fallback", "failed"])(
+  "the %s write leaves a replacement for its temporary file alone",
+  async (kind) => {
+    let tmp = "";
+    const io = ioOf({
+      link: async (from, to) => {
+        tmp = from;
+        if (kind === "fallback") throw noLinks();
+        if (kind === "linked") await REAL_IO.link(from, to);
+        replaceStage(tmp);
+        if (kind === "failed") throw new Error("failed to link");
+      },
+      writeNew: async (path, bytes) => {
+        await REAL_IO.writeNew(path, bytes);
+        if (tmp) replaceStage(tmp);
+      },
+    });
+    const result = await saveSafeZoneSet(dir, set, null, io);
+    expect(result.ok).toBe(kind !== "failed");
+    expect(readFileSync(tmp, "utf8")).toMatch(/^A+$/);
+    if (result.ok) expect(JSON.parse(readFileSync(join(dir, result.file), "utf8"))).toEqual(data);
+  },
+);
+
+it.each(["success", "failed edit"])("retries busy temporary cleanup after %s", async (kind) => {
+  put("studio.json");
+  const opened = await openSafeZoneSet(dir, "studio.json");
+  if (!opened.ok) throw new Error(opened.reason);
+  let attempts = 0;
+  const remove = async (path: string) => {
+    if (!attempts++) throw busy();
+    await REAL_IO.unlink(path);
+  };
+  const io = ioOf({
+    rm: remove,
+    unlink: remove,
+    rename: async () => {
+      throw new Error("failed");
+    },
+  });
+  const result = await saveSafeZoneSet(dir, set, kind === "success" ? null : opened.source, io);
+  expect(result.ok).toBe(kind === "success");
+  expect(attempts).toBe(2);
+  expect(readdirSync(dir).some((name) => name.endsWith(".tmp"))).toBe(false);
+});
+
+it("leaves the old set intact if its permissions cannot be preserved", async () => {
+  const file = "studio.json";
+  put(file);
+  const opened = await openSafeZoneSet(dir, file);
+  if (!opened.ok) throw new Error(opened.reason);
+  const io = ioOf({
+    chmod: async () => {
+      throw Object.assign(new Error("read only"), { code: "EACCES" });
+    },
+  });
+  expect(await saveSafeZoneSet(dir, set, opened.source, io)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("permission"),
+  });
+  expect(readFileSync(join(dir, file), "utf8")).toBe(text);
+  expect(readdirSync(dir)).toEqual([file]);
+});
+
+it.each([0, -1, undefined])(
+  "never publishes or removes a stage with an unknown identity (inode %s)",
+  async (ino) => {
+    const io = ioOf({
+      lstat: async (path) => {
+        const entry = await REAL_IO.lstat(path);
+        if (path.endsWith(".tmp")) Object.assign(entry, { ino });
+        return entry;
+      },
+    });
+    expect((await saveSafeZoneSet(dir, set, null, io)).ok).toBe(false);
+    expect(readdirSync(dir)).toEqual([expect.stringMatching(/\.tmp$/)]);
+  },
+);
+
+it("keeps the edit that arrives while checking the staged bytes", async () => {
+  const file = "studio.json";
+  put(file);
+  const opened = await openSafeZoneSet(dir, file);
+  if (!opened.ok) throw new Error(opened.reason);
+  let destinationChecked = false;
+  let staged = false;
+  const io = ioOf({
+    writeNew: async (path, bytes) => {
+      await REAL_IO.writeNew(path, bytes);
+      staged = true;
+    },
+    readFile: async (path, max) => {
+      const result = await REAL_IO.readFile(path, max);
+      if (staged && path === join(dir, file)) destinationChecked = true;
+      if (destinationChecked && path.endsWith(".tmp")) put(file, `${text}\n`);
+      return result;
+    },
+  });
+  expect((await saveSafeZoneSet(dir, set, opened.source, io)).ok).toBe(false);
+  expect(readFileSync(join(dir, file), "utf8")).toBe(`${text}\n`);
+  expect(readdirSync(dir)).toEqual([file]);
+});
+
+it("leaves both names alone if the destination is linked during the final read", async () => {
+  const file = "studio.json";
+  put(file);
+  const opened = await openSafeZoneSet(dir, file);
+  if (!opened.ok) throw new Error(opened.reason);
+  const other = join(root, "other");
+  const io = ioOf({
+    readFile: async (path, max) => {
+      const bytes = await REAL_IO.readFile(path, max);
+      if (path === join(dir, file) && readdirSync(dir).some((p) => p.endsWith(".tmp"))) {
+        linkSync(path, other);
+      }
+      return bytes;
+    },
+  });
+  expect((await saveSafeZoneSet(dir, set, opened.source, io)).ok).toBe(false);
+  expect(readFileSync(join(dir, file), "utf8")).toBe(text);
+  expect(readFileSync(other, "utf8")).toBe(text);
+  expect(readdirSync(dir)).toEqual([file]);
+  expect((await openSafeZoneSet(dir, file)).ok).toBe(false);
+});
+
+it("rechecks ownership when temporary cleanup retries", async () => {
+  let tmp = "";
+  const io = ioOf({
+    unlink: async (path) => {
+      if (tmp) return REAL_IO.unlink(path);
+      tmp = path;
+      replaceStage(path);
+      throw busy();
+    },
+  });
+  const result = await saveSafeZoneSet(dir, set, null, io);
+  if (!result.ok) throw new Error(result.reason);
+  expect(readFileSync(tmp, "utf8")).toMatch(/^A+$/);
+  expect(JSON.parse(readFileSync(join(dir, result.file), "utf8"))).toEqual(data);
 });
 
 it("allows only one concurrent save from an opened version", async () => {

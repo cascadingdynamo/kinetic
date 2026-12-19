@@ -6,15 +6,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { DEVICES, readZoneSetFile, writeZoneSetFile, type ZoneSet } from "@kinetic/project";
 import type { SafeZoneResult, SafeZoneSource } from "../shared/safe-zone-files.js";
-import {
-  entryGuard,
-  type FileIo,
-  REAL_IO,
-  replaceIfUnchanged,
-  syncFolder,
-  TargetChanged,
-  tempBeside,
-} from "./atomic-file.js";
+import { type FileIo, REAL_IO, TargetChanged } from "./atomic-file.js";
 import { WriteQueue } from "./keyed-file.js";
 import {
   isBareName,
@@ -25,6 +17,7 @@ import {
   SAFE_ZONES_FILES_MAX,
   safeZoneNames,
 } from "./library.js";
+import { createStagedFile, replaceStagedFile, singleFile } from "./staged-file.js";
 
 const refuse = (reason: string) => ({ ok: false, reason }) as const;
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
@@ -94,10 +87,9 @@ async function snapshot(dir: string, file: string, io: FileIo) {
   const names = await libraryNames(dir, false, io);
   if (!names.slice(0, SAFE_ZONES_FILES_MAX).includes(file)) throw new TargetChanged();
   const path = join(dir, file);
-  const entry = await io.lstat(path);
-  if (!entry.isFile()) throw new TargetChanged();
+  const { entry, check } = await singleFile(io, path);
   const bytes = await io.readFile(path, SAFE_ZONES_FILE_MAX);
-  await entryGuard(io, entry)(path);
+  await check(path);
   const revision = createHmac("sha256", sessionKey)
     .update(JSON.stringify([path, entry.dev, entry.ino]))
     .update(bytes)
@@ -132,31 +124,6 @@ export async function importSafeZoneSet(path: string): Promise<SafeZoneResult<{ 
   }
 }
 
-/** Publish the flushed copy in one step on volumes that support hard links. */
-async function create(
-  path: string,
-  bytes: Buffer,
-  io: FileIo,
-  recheck?: () => Promise<void>,
-): Promise<void> {
-  const tmp = tempBeside(path, true);
-  await io.writeNew(tmp, bytes);
-  try {
-    await recheck?.();
-    try {
-      await io.link(tmp, path);
-    } catch (e) {
-      // A check followed by rename could replace a file someone just saved.
-      if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code(e) ?? "")) throw e;
-      await recheck?.();
-      await io.writeNew(path, bytes);
-    }
-  } finally {
-    await io.rm(tmp).catch(() => {});
-  }
-  await syncFolder(dirname(path));
-}
-
 // One app instance owns the library. Serialize the count check and each revision check through
 // publication so two windows cannot both use the last slot or replace the same opening revision.
 const writes = new WriteQueue();
@@ -174,7 +141,7 @@ export function saveSafeZoneSet(
       if (source === null) {
         await checkRoom(dir, io, true);
         const file = `set-${randomBytes(8).toString("hex")}.json`;
-        await create(join(dir, file), encoded.bytes, io, () => checkRoom(dir, io, false));
+        await createStagedFile(join(dir, file), encoded.bytes, io, () => checkRoom(dir, io, false));
         return { ok: true, file };
       }
       if (!source || typeof source.revision !== "string") return changed();
@@ -185,27 +152,14 @@ export function saveSafeZoneSet(
         return found;
       };
       const before = await current();
-      // Claim even the temporary name exclusively. A failed claim leaves no file of ours to remove.
-      let staged: string | undefined;
-      const result = await replaceIfUnchanged(
+      await replaceStagedFile(
         before.path,
         before.bytes,
         encoded.bytes,
-        {
-          ...io,
-          readFile: async () => (await current()).bytes,
-          writeFile: async (path, bytes) => {
-            await io.writeNew(path, bytes);
-            staged = path;
-          },
-          rm: async (path) => {
-            if (path === staged) await io.rm(path);
-          },
-        },
-        (_step, e) => writeFailure(e),
+        io,
+        async () => (await current()).bytes,
       );
-      if (result === "changed") return changed();
-      return result === "written" ? { ok: true, file } : result;
+      return { ok: true, file };
     } catch (e) {
       return writeFailure(e);
     }
@@ -233,7 +187,7 @@ export async function exportSafeZoneSet(
     });
     if (library && relative(library, destination) === "")
       return refuse("Use Save to add a set to the safe zones folder.");
-    await create(join(destination, file), encoded.bytes, REAL_IO);
+    await createStagedFile(join(destination, file), encoded.bytes, REAL_IO);
     return { ok: true };
   } catch (e) {
     return writeFailure(e);
