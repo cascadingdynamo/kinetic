@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
+import { importSettings, restoreSettings } from "../../src/main/settings-transfer.js";
 import { StateStore } from "../../src/main/state.js";
 import { chooseAgain } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -447,6 +448,218 @@ describe("a pending file at a start that repairs the file (P3)", () => {
 // The session ends (`flushSync`, then the process is gone: the folder as it was then is copied)
 // while the freed file is being joined with its pending changes.
 describe("the last save while the pending changes are being joined", () => {
+  it("a final save before dispatch retires the edits it wrote", async () => {
+    const { file } = await loadUser();
+    const { store } = await run(StateStore.load(dir, io));
+    const increment = file.update((v) => ({
+      patch: { count: Number(v.count ?? 0) + 1 },
+      result: v.count,
+    }));
+    const change = store.update(({ recent }) => ({ recent: ["/one", ...recent] }));
+    expect(file.flushSync()).toBe(true);
+    expect(store.flushSync()).toBe(true);
+    await run(Promise.all([change, file.whenWritten(), store.whenWritten()]));
+    expect(await increment).toBeUndefined();
+    expect(json("settings.json").values).toEqual({ count: 1 });
+    expect(json("state.json").recent).toEqual(["/one"]);
+  });
+
+  it("a held direct state save cannot replace a later window size on cancelled shutdown", async () => {
+    const { store } = await run(StateStore.load(dir, io));
+    const size = (width: number) => ({ window: { width, height: 600, maximized: false } });
+    const gate = hold("rename");
+    const first = store.update(size(420));
+    await gate.reached;
+    const next = store.update(size(800));
+    const saved = store.flushSync(size(1600));
+    gate.release();
+    await run(Promise.all([first, next]));
+    expect(saved).toBe(true);
+    expect((await run(StateStore.load(dir, io))).store.get()).toMatchObject(size(1600));
+  });
+
+  it("a held direct settings save keeps the final choice when shutdown is cancelled", async () => {
+    const { file } = await loadUser();
+    const gate = hold("rename");
+    const first = file.set("width", 420);
+    await gate.reached;
+    const next = file.set("width", 800);
+    const saved = file.flushSync([() => ({ patch: { width: 1600 } })]);
+    gate.release();
+    await run(Promise.all([first, next, file.whenWritten()]));
+    const current = file.values().width;
+    file.stop();
+    expect(saved).toBe(true);
+    expect([(await loadUser()).file.values().width, current]).toEqual([1600, 1600]);
+  });
+
+  it("does not replay an increment already renamed when a last save starts", async () => {
+    const name = "settings.json";
+    const ending = {
+      ...io,
+      rename: async (from: string, to: string) => {
+        await io.rename(from, to);
+        if (to === join(dir, name)) saved.push(file.flushSync());
+      },
+    };
+    const saved: boolean[] = [];
+    const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+    const before = await run(
+      file.update((v) => ({ patch: { count: Number(v.count ?? 0) + 1 }, result: v.count })),
+    );
+    expect(saved).toEqual([true]);
+    expect(before).toBeUndefined();
+    expect(json(name).values).toEqual({ count: 1 });
+  });
+
+  it("does not replay a saved change while notifying listeners under the write lock", async () => {
+    const { file } = await loadUser();
+    writeFileSync(join(dir, "settings.json"), keyed({ other: 1 }));
+    const saved: boolean[] = [];
+    file.onReloaded = () => saved.push(file.flushSync());
+    const before = await run(
+      file.update((v) => ({ patch: { count: Number(v.count ?? 0) + 1 }, result: v.count })),
+    );
+    expect(saved).toEqual([true]);
+    expect(before).toBeUndefined();
+    expect(json("settings.json").values).toEqual({ other: 1, count: 1 });
+  });
+
+  it("ignores a stale read from the writer a final settings save took over", async () => {
+    const name = "settings.json";
+    writeFileSync(join(dir, name), keyed({ count: 1 }));
+    const saved: boolean[] = [];
+    let ending = false;
+    const { file } = await run(
+      KeyedFile.load(
+        dir,
+        name,
+        {
+          ...io,
+          readFile: async (path, max) => {
+            const bytes = await io.readFile(path, max);
+            if (ending && path === join(dir, name))
+              saved.push(file.flushSync([() => ({ patch: { extra: true } })]));
+            return bytes;
+          },
+        },
+        { backup: true },
+      ),
+    );
+    ending = true;
+    const before = await run(
+      file.update((v) => ({ patch: { count: Number(v.count) + 1 }, result: v.count })),
+    );
+    expect(saved).toEqual([true]);
+    expect(before).toBe(1);
+    expect(file.values()).toEqual({ count: 2, extra: true });
+    expect(json(name).values).toEqual({ count: 2, extra: true });
+  });
+
+  it("a failed final save leaves queued edits and their outcomes with the writer", async () => {
+    locked.add("settings.json");
+    writeFileSync(join(dir, "settings.json"), keyed({}));
+    const { file } = await loadUser();
+    const gate = hold("rename");
+    const first = file.set("width", 420);
+    await gate.reached;
+    const next = file.update((v) => ({ patch: { width: 800 }, result: v.width }));
+    const saved = file.flushSync([() => ({ patch: { invalid: BigInt(1) } })]);
+    gate.release();
+    expect(await run(Promise.all([first, next]))).toEqual([undefined, 420]);
+    expect(saved).toBe(false);
+    file.stop();
+    locked.clear();
+    expect((await loadUser()).file.values()).toEqual({ width: 800 });
+  });
+
+  it.each(["settings.json", "machine.json"] as const)(
+    "%s consumes the waiting batch once and keeps later edits separate",
+    async (name) => {
+      writeFileSync(join(dir, name), keyed({}));
+      locked.add(name);
+      const { file } = await run(KeyedFile.load(dir, name, io, { backup: true }));
+      const gate = hold("rename");
+      const first = file.set("width", 420);
+      await gate.reached;
+      const queued = file.set("width", 800);
+      const once = file.update((values) => ({
+        patch: { count: Number(values.count ?? 0) + 1 },
+        result: values.width,
+      }));
+      const refused = file.update(() => {
+        throw new Error("invalid change");
+      });
+      const rejected = expect(refused).rejects.toThrow("invalid change");
+      const saved = file.flushSync([() => ({ patch: { width: 1600 } })]);
+      const again = file.flushSync();
+      const after = file.set("later", true);
+      gate.release();
+      const results = await run(Promise.all([first, queued, once, rejected, after]));
+      expect(results[2]).toBe(800);
+      expect([saved, again]).toEqual([true, true]);
+      file.stop();
+      locked.clear();
+      const expected = { width: 1600, count: 1, later: true };
+      expect(file.values()).toEqual(expected);
+      const reopened = await run(KeyedFile.load(dir, name, io, { backup: true }));
+      expect(reopened.file.values()).toEqual(expected);
+    },
+  );
+
+  it("a queued import returns its original Undo data after a last save", async () => {
+    const scale = "kinetic.appearance.uiScale";
+    locked.add("settings.json");
+    writeFileSync(join(dir, "settings.json"), keyed({}));
+    const { file: user } = await loadUser();
+    const gate = hold("rename");
+    const first = user.set(scale, 1.5);
+    await gate.reached;
+    const change = importSettings(
+      { user },
+      JSON.stringify({
+        kind: "kinetic-settings",
+        version: 1,
+        app: "0.7.0",
+        values: { [scale]: 2 },
+      }),
+    );
+    const saved = user.flushSync();
+    gate.release();
+    const [, result] = await run(Promise.all([first, change]));
+    expect(saved).toBe(true);
+    if ("problem" in result) throw new Error(result.problem.key);
+    expect(result.previous).toEqual([{ id: scale, had: true, value: 1.5 }]);
+    expect(await run(restoreSettings(user, result))).toEqual({ left: [] });
+    user.stop();
+    locked.clear();
+    expect((await loadUser()).file.values()[scale]).toBe(1.5);
+  });
+
+  it("state consumes the waiting batch once even across a repeated last save", async () => {
+    writeFileSync(join(dir, "state.json"), "{}");
+    locked.add("state.json");
+    const { store } = await run(StateStore.load(dir, io));
+    const size = (width: number) => ({ window: { width, height: 600, maximized: false } });
+    const gate = hold("rename");
+    const first = store.update(size(420));
+    await gate.reached;
+    const queued = store.update(size(800));
+    const once = store.update(({ recent }) => ({ recent: ["/one", ...recent] }));
+    const rejected = expect(store.update(size(-1))).rejects.toThrow();
+    const saved = store.flushSync(size(1600));
+    const again = store.flushSync();
+    const after = store.update({ lastProject: "/two" });
+    gate.release();
+    await run(Promise.all([first, queued, once, rejected, after]));
+    expect([saved, again]).toEqual([true, true]);
+    store.stop();
+    locked.clear();
+    const expected = { ...size(1600), recent: ["/one"], lastProject: "/two" };
+    expect(store.get()).toMatchObject(expected);
+    expect((await run(StateStore.load(dir, io))).store.get()).toMatchObject(expected);
+  });
+
   it("does not cancel a valid pending write if the last save cannot be prepared", async () => {
     const name = "settings.json";
     writeFileSync(join(dir, name), keyed({}));
@@ -558,6 +771,11 @@ describe("the last save while the pending changes are being joined", () => {
     ["state.json", "move"],
     ["settings.json", "stat"],
     ["state.json", "stat"],
+    ["settings.json", "first read"],
+    ["state.json", "first read"],
+    ["settings.json", "second read"],
+    ["settings.json", "first read permission reset"],
+    ["settings.json", "second read blocked permission reset"],
     ["settings.json", "permission reset"],
     ["settings.json", "failed permission reset"],
     ["settings.json", "retry after failed permission reset"],
@@ -568,10 +786,14 @@ describe("the last save while the pending changes are being joined", () => {
       const settings = name === "settings.json";
       const editing = "kinetic.agents.editing";
       const conflict = moment.endsWith("permission reset");
+      const blocked = moment.includes("blocked");
       const edit = moment.includes("editing");
       const path = join(dir, name);
       const write = (lastProject: string) => {
-        const values = { lastProject, ...(conflict ? { [editing]: "ask" } : {}) };
+        const values = {
+          lastProject,
+          ...(conflict ? { [editing]: blocked ? "blocked" : "ask" } : {}),
+        };
         writeFileSync(path, settings ? keyed(values) : JSON.stringify(values));
       };
       write("/start");
@@ -590,13 +812,22 @@ describe("the last save while the pending changes are being joined", () => {
         if (moment === "move" && data.aside) end();
       };
       let failedReset = false;
+      let reads = 0;
       let failCopy: "read" | "write" | undefined;
       const ending = {
         ...io,
         readFile: async (file: string, max?: number) => {
           if (failCopy === "read" && file === `${path}.pending`)
             throw Object.assign(new Error("disk"), { code: "EIO" });
-          return io.readFile(file, max);
+          const bytes = await io.readFile(file, max);
+          if (file === path && !locked.has(name) && moment.includes("read")) {
+            reads++;
+            if (reads === (moment.startsWith("first") ? 1 : 2)) {
+              end();
+              write("/newer");
+            }
+          }
+          return bytes;
         },
         writeNew: async (file: string, data: string | Uint8Array) => {
           if (failCopy === "write" && file === `${path}.pending.stale.2`)
@@ -668,14 +899,14 @@ describe("the last save while the pending changes are being joined", () => {
       const expected = {
         lastProject: "/outside",
         recent: ["/last"],
-        ...(conflict ? { [editing]: "choose again" } : {}),
+        ...(conflict ? { [editing]: blocked ? "blocked" : "choose again" } : {}),
         ...(edit ? { extra: "resumed" } : {}),
       };
       const restarted = settings
         ? (await run(KeyedFile.load(after, "settings.json", {}, options))).file.values()
         : (await run(StateStore.load(after))).store.get();
       expect(restarted).toMatchObject(expected);
-      if (moment === "stat") expected.lastProject = "/newer";
+      if (moment === "stat" || moment.includes("read")) expected.lastProject = "/newer";
       expect(await advanceUntil(() => !existsSync(`${path}.pending`), 20_000)).toBe(true);
       await run(store.whenWritten());
       expect(store instanceof KeyedFile ? store.values() : store.get()).toMatchObject(expected);
@@ -691,6 +922,31 @@ describe("the last save while the pending changes are being joined", () => {
       expect(json(`${name}.pending.stale.2`).set).toEqual(held);
     },
   );
+
+  it("keeps a last save when the file disappears during the watch's read", async () => {
+    const name = "settings.json";
+    const path = join(dir, name);
+    writeFileSync(path, keyed({}));
+    locked.add(name);
+    const saved: boolean[] = [];
+    const ending = {
+      ...io,
+      readFile: async (target: string, max?: number) => {
+        if (target === path && !locked.has(name) && !saved.length)
+          saved.push(file.flushSync([() => ({ patch: { last: 2 } })]));
+        return io.readFile(target, max);
+      },
+    };
+    const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+    await run(file.set("first", 1));
+    rmSync(path);
+    locked.clear();
+    expect(await advanceUntil(() => saved.length > 0, 20_000)).toBe(true);
+    await run(file.whenWritten());
+    file.stop();
+    expect(saved).toEqual([true]);
+    expect((await loadUser()).file.values()).toEqual({ first: 1, last: 2 });
+  });
 
   it("keeps the permission reset and the original pending file when moving it fails", async () => {
     const name = "settings.json";

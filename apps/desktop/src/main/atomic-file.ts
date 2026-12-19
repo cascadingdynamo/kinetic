@@ -9,9 +9,13 @@
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
+  closeSync,
   constants,
   copyFileSync,
+  fstatSync,
   lstatSync,
+  openSync,
+  readSync as readChunkSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -24,7 +28,7 @@ import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, say, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { fitFileName } from "../shared/file-name.js";
-import { readPlainFile } from "./bounded-file.js";
+import { FileSizeChanged, PLAIN_READ_FLAGS, readPlainFile } from "./bounded-file.js";
 import { jsonTextWithin } from "./store-json.js";
 
 /**
@@ -634,6 +638,45 @@ export async function writeJsonAtomic(
   await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
+/** One store's serial writes. A successful final save owns both the file and the
+    in-memory result, even if the application keeps running afterwards. */
+export class StoreWriter {
+  private active: { discard?: () => void } | undefined;
+
+  /** The file could already contain this write, before its promise settles. */
+  get renaming(): boolean {
+    return !!this.active?.discard;
+  }
+
+  /** False if the final save took over. */
+  async write(path: string, data: unknown, io: FileIo, follow = true): Promise<boolean> {
+    const active: { discard?: () => void } = {};
+    this.active = active;
+    try {
+      await writeTextAtomic(path, jsonFileText(data), io, {
+        follow,
+        beforeRename: (discard) => {
+          if (this.active !== active) return false;
+          active.discard = discard;
+          return true;
+        },
+      });
+      return this.active === active;
+    } catch (e) {
+      if (this.active === active) throw e;
+      return false;
+    } finally {
+      this.active = undefined;
+    }
+  }
+
+  saveSync(dir: string, name: string, data: unknown): boolean {
+    if (!writeJsonSync(dir, name, data, undefined, this.active?.discard)) return false;
+    this.active = undefined;
+    return true;
+  }
+}
+
 /**
  * Writes `text` to `path` atomically (temp file beside it, flushed, renamed over it, folder
  * synced). A symlinked file is written through to its target and an existing file keeps its mode;
@@ -700,8 +743,33 @@ const REAL_SYNC_IO = {
   // blocks this thread only: nothing else may run while the session ends
   sleepSync: (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   stampSync(path: string) {
-    const { size, mtimeMs } = statSync(path);
-    return { size, mtimeMs };
+    try {
+      const { size, mtimeMs } = statSync(path);
+      return { size, mtimeMs };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return undefined;
+    }
+  },
+  /** As readStoreFile, only for a final save interrupting a read. */
+  readStoreSync(path: string) {
+    const fd = openSync(realpathSync(path), PLAIN_READ_FLAGS);
+    try {
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.size > MAX_SETTINGS_FILE_BYTES)
+        throw new Error("Expected a plain file within the settings size limit");
+      const bytes = Buffer.alloc(file.size + 1);
+      let n = 0;
+      while (n < bytes.length) {
+        const read = readChunkSync(fd, bytes, n, bytes.length - n, n);
+        if (!read) break;
+        n += read;
+      }
+      if (n !== file.size) throw new FileSizeChanged("File size changed during read");
+      return bytes.subarray(0, n);
+    } finally {
+      closeSync(fd);
+    }
   },
   /** A final save must keep the existing changes before it replaces their file. */
   copyToFreeSync(path: string, nameOf: (n: number) => string): string {
@@ -720,7 +788,7 @@ const REAL_SYNC_IO = {
   },
 };
 
-export const { copyToFreeSync, stampSync } = REAL_SYNC_IO;
+export const { copyToFreeSync, readStoreSync, stampSync } = REAL_SYNC_IO;
 
 /** The bytes of `path` now, for a synchronous write onto them (`writeJsonSync`); undefined when
     there are none or they can't be read. */

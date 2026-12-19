@@ -23,6 +23,7 @@ import {
   parseJsonText,
   placeAtFree,
   REAL_IO,
+  readStoreSync,
   slowIo,
   TargetChanged,
   unlinkWithRetry,
@@ -205,6 +206,20 @@ describe("writeTextAtomic: a long file name (#257)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("checks the file and size before reading outside choices at shutdown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-ending-"));
+  const file = join(dir, "settings.json");
+  try {
+    expect(() => readStoreSync(dir)).toThrow();
+    writeFileSync(file, "held");
+    expect(readStoreSync(file).toString()).toBe("held");
+    truncateSync(file, MAX_SETTINGS_FILE_BYTES + 1);
+    expect(() => readStoreSync(file)).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("copyToFreeSync", () => {

@@ -23,10 +23,9 @@ import {
   parseJsonText,
   RENAME_RETRY_MS,
   readStoreFile,
+  StoreWriter,
   stampSync,
-  writeJsonSync,
   writeNewFile,
-  writeTextAtomic,
 } from "./atomic-file.js";
 
 /** Explicit changes win over the file. Values held across a deletion fill only missing keys. */
@@ -235,10 +234,9 @@ export async function writePending(
   file: string,
   r: PendingRecord,
   io: FileIo,
-  beforeRename?: (discardSync: () => void) => boolean,
+  writer = new StoreWriter(),
 ): Promise<void> {
-  const text = jsonFileText(pendingJson(r));
-  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false, beforeRename });
+  await writer.write(`${file}${PENDING_SUFFIX}`, pendingJson(r), io, false);
 }
 
 /** As `writePending`, synchronously (the session is ending). Never throws. */
@@ -246,9 +244,9 @@ export function writePendingSync(
   dir: string,
   name: string,
   r: PendingRecord,
-  discardEarlier?: () => void,
+  writer = new StoreWriter(),
 ): boolean {
-  return writeJsonSync(dir, `${name}${PENDING_SUFFIX}`, pendingJson(r), undefined, discardEarlier);
+  return writer.saveSync(dir, `${name}${PENDING_SUFFIX}`, pendingJson(r));
 }
 
 /**
@@ -287,11 +285,15 @@ export async function isStale(
   if (!r.base) return false;
   const now = found ?? (await stampOf(file, io));
   const pending = await stampOf(`${file}${PENDING_SUFFIX}`, io);
-  if (!now || !pending) return false;
   return staleAt(r.base, now, pending);
 }
 
-function staleAt(base: FileStamp, now: FileStamp, pending: FileStamp): boolean {
+function staleAt(
+  base: FileStamp,
+  now: FileStamp | undefined,
+  pending: FileStamp | undefined,
+): boolean {
+  if (!now || !pending) return false;
   const changed = now.mtimeMs !== base.mtimeMs || now.size !== base.size;
   return changed && now.mtimeMs > pending.mtimeMs;
 }
@@ -359,9 +361,10 @@ export async function startPending(
  */
 export class PendingLock {
   private copied: string | undefined;
-  private resetsIfStale: ((ending: boolean) => Record<string, unknown> | undefined) | undefined;
+  private reading: PendingRecord | undefined;
+  private stale: { record: PendingRecord; reset: Record<string, unknown> } | undefined;
   private aside: string | undefined;
-  private discardSync: (() => void) | undefined;
+  private readonly writer = new StoreWriter();
   readonly watch: LockWatch;
 
   constructor(
@@ -372,15 +375,32 @@ export class PendingLock {
     public written: boolean,
     onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     onLong: () => void,
+    private readonly atEnd?: {
+      values: () => Record<string, unknown>;
+      standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+    },
   ) {
-    this.watch = new LockWatch(file, io, onFree, onLong);
+    this.watch = new LockWatch(file, io, onFree, onLong, (active) => {
+      this.reading = active ? this.record : undefined;
+    });
   }
 
-  /** A save interrupting the stale check, or following a failed reset, starts a fresh record.
-      The original stays in place until the replacement is ready. */
+  /** From the watch's first read, a final save must check the stamps before rewriting
+      .pending would make stale changes look new. Keep the original until its replacement
+      is ready. Only a conflicting choice needs a synchronous read of outside values. */
   private recordForEdit(ending: boolean): PendingRecord {
-    const reset = this.resetsIfStale?.(ending);
-    if (!reset) return this.record;
+    const record = this.record;
+    let reset = this.stale?.record === record ? this.stale.reset : undefined;
+    if (!reset) {
+      if (!ending || this.reading !== record || !this.written || !record.base) return record;
+      if (!staleAt(record.base, stampSync(this.file), stampSync(`${this.file}${PENDING_SUFFIX}`)))
+        return record;
+      const guard = this.atEnd;
+      reset =
+        guard && Object.keys(stalePatch({}, record, guard.standIn)).length
+          ? stalePatch(guard.values(), record, guard.standIn)
+          : {};
+    }
     const fresh = newRecord(undefined);
     fresh.changes.set = reset;
     return fresh;
@@ -401,17 +421,7 @@ export class PendingLock {
       if (this.record !== before) return false;
     }
     const next = { ...record, changes: addToPending(record.changes, patch, removed) };
-    try {
-      await writePending(this.file, next, this.io, (discard) => {
-        if (this.record !== before) return false;
-        this.discardSync = discard;
-        return true;
-      });
-    } catch (e) {
-      if (this.record === before) throw e;
-    } finally {
-      this.discardSync = undefined;
-    }
+    await writePending(this.file, next, this.io, this.writer);
     if (this.record !== before) return false;
     this.record = next;
     this.written = true;
@@ -437,46 +447,30 @@ export class PendingLock {
     let c = record.changes;
     for (const { patch, removed = [] } of changes) c = addToPending(c, patch, removed);
     const next = { ...record, changes: c };
-    if (!writePendingSync(dir, name, next, this.discardSync)) return false;
+    if (!writePendingSync(dir, name, next, this.writer)) return false;
     this.record = next;
     this.written = true;
     return true;
   }
 
-  /** While checking a freed file or saving its permission resets, a final save can interrupt
-      either step. Recheck the stamps synchronously in that case, so rewriting .pending never
-      makes stale changes look new. A replacement record needs a fresh read before joining. */
+  /** A replacement record needs a fresh read before joining, even if a last save
+      interrupted the watch before it got as far as checking the stamps. */
   async checkStale(guard?: {
     values: Record<string, unknown>;
     standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>;
     save: (values: Record<string, unknown>) => Promise<void>;
   }): Promise<boolean | "retry"> {
     const record = this.record;
-    const { base } = record;
-    if (!this.written || !base) return false;
-    const resets = () => (guard ? stalePatch(guard.values, record, guard.standIn) : {});
-    let stale = false;
-    this.resetsIfStale = (ending) => {
-      if (record !== this.record) return;
-      if (
-        stale ||
-        (ending && staleAt(base, stampSync(this.file), stampSync(`${this.file}${PENDING_SUFFIX}`)))
-      )
-        return resets();
-    };
-    try {
-      stale = await isStale(record, this.file, this.io);
-      if (record !== this.record) return "retry";
-      if (!stale) return false;
-      if (guard) {
-        const patch = resets();
-        if (Object.keys(patch).length) await guard.save({ ...guard.values, ...patch });
-      }
-      return record === this.record ? true : "retry";
-    } finally {
-      // If saving the reset failed, edits before the next try must still leave this record aside.
-      if (!stale || record !== this.record) this.resetsIfStale = undefined;
-    }
+    if (this.reading && this.reading !== record) return "retry";
+    if (!this.written || !record.base) return false;
+    const stale = await isStale(record, this.file, this.io);
+    if (record !== this.record) return "retry";
+    if (!stale) return false;
+    const reset = guard ? stalePatch(guard.values, record, guard.standIn) : {};
+    // If saving the reset fails, edits before the next try must still leave this record aside.
+    this.stale = { record, reset };
+    if (guard && Object.keys(reset).length) await guard.save({ ...guard.values, ...reset });
+    return record === this.record ? true : "retry";
   }
 
   /**
@@ -550,6 +544,7 @@ export class LockWatch {
     private readonly io: FileIo,
     private readonly onFree: (bytes: Buffer | undefined) => Promise<boolean>,
     private readonly onLong: () => void,
+    private readonly onChecking: (active: boolean) => void,
   ) {
     this.longTimer = setTimeout(() => {
       this.longTimer = undefined;
@@ -573,9 +568,13 @@ export class LockWatch {
     this.attempt++;
     this.timer = setTimeout(() => {
       this.timer = undefined;
+      this.onChecking(true);
       const run = this.tryOnce();
       checks.add(run);
-      void run.finally(() => checks.delete(run));
+      void run.finally(() => {
+        this.onChecking(false);
+        checks.delete(run);
+      });
     }, wait);
     this.timer.unref?.();
   }
