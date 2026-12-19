@@ -5,7 +5,10 @@
 }
 .k-zone-editor {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  /* Leave the fields just above the kit's 42ch stacking point after padding and scrollbar. */
+  grid-template-columns:
+    minmax(0, 1fr)
+    clamp(40%, calc(42ch + 2 * var(--k-space-2) + var(--k-scrollbar) + var(--k-line-w)), 50%);
   min-height: 0;
   flex: 1;
   font-size: var(--k-text-sm);

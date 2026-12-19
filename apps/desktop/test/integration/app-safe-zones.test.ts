@@ -713,6 +713,10 @@ describe("editing Safe Zones", () => {
     expect(await editorGeometry(a)).toEqual(expected);
     await a.resize(960, 620);
     expect(await editorGeometry(a)).toEqual(expected);
+    // Simulate wider system digits without depending on a particular font being installed.
+    await a.ui(`${EDITOR}.style.fontSize = "var(--k-text-lg)"`);
+    expect(await editorGeometry(a)).toEqual(expected);
+    await a.ui(`${EDITOR}.style.removeProperty("font-size")`);
     await clickEditor(a, "Screens");
     expect(await editorGeometry(a)).toEqual(expected);
     await clickEditor(a, "Export");
