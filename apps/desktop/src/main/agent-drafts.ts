@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { isTouched, validRequest } from "./agent-requests.js";
 import {
+  entryGuard,
   type FileIo,
   ioOf,
   parseJsonText,
@@ -32,6 +33,15 @@ import { withWriteLock } from "./write-lock.js";
 export const MAX_DRAFTS = 8;
 export const MAX_DRAFT_BYTES = 8 * 1024 * 1024;
 
+// The proposal may already fill its slot. Allow only the exact extra bytes of two hashes.
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const interruption = z.strictObject({ before: digest, after: digest });
+const MARK_BYTES = Buffer.byteLength(',"interrupted":{"before":"","after":""}') + 2 * 64;
+interface Version {
+  revision: string;
+  interrupted?: z.infer<typeof interruption>;
+}
+
 interface Key {
   agent: string;
   /** The same scoped request id as in the ledger. */
@@ -45,7 +55,14 @@ export interface Draft {
 
 export class DraftError extends Error {
   constructor(
-    readonly code: "invalid" | "unreadable" | "oversize" | "missing" | "changed" | "full",
+    readonly code:
+      | "invalid"
+      | "unreadable"
+      | "oversize"
+      | "missing"
+      | "changed"
+      | "full"
+      | "interrupted",
   ) {
     super(`Draft ${code}`);
   }
@@ -67,6 +84,7 @@ const record = z.strictObject({
   generation: z.uuid(),
   agent: z.string(),
   id: z.string(),
+  interrupted: interruption.optional(),
   draft: z.strictObject({
     base: z.custom<ProjectDoc>((v) => projectSchema.safeParse(v).success),
     steps: z.custom<Draft["steps"]>(
@@ -89,21 +107,29 @@ const record = z.strictObject({
 /** Validate shape and public payloads here. Replay checks ids and meaning against the project. */
 function decode(bytes: Buffer, name: string) {
   const raw = parseJsonText(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  const { agent, id, draft } = record.parse(raw);
+  const { agent, id, draft, interrupted } = record.parse(raw);
+  if (!interrupted && bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
   if (nameOf({ agent, id }) !== name || !isWritableJson(raw)) throw new DraftError("invalid");
   const calls = readCalls(draft.steps.map(({ call }) => call));
   if ("refusal" in calls || calls.calls.some(prefCallOf)) throw new DraftError("invalid");
-  return { agent, id, draft, revision: hashOf(bytes) };
+  const version: Version = { revision: hashOf(bytes), ...(interrupted && { interrupted }) };
+  return { agent, id, draft, version };
 }
 
-function encode({ agent, id }: Key, name: string, draft: Draft) {
+function encode(
+  { agent, id }: Key,
+  name: string,
+  draft: Draft,
+  interrupted?: Version["interrupted"],
+) {
   if (jsonBytes(draft, MAX_DRAFT_BYTES) > MAX_DRAFT_BYTES) throw new DraftError("oversize");
   // The project writer preserves negative zero even in an operation's payload.
-  const head = JSON.stringify({ version: 1, generation: randomUUID(), agent, id });
+  const head = JSON.stringify({ version: 1, generation: randomUUID(), agent, id, interrupted });
   const result = setMemberAt(head, ["draft"], draft);
   if ("problem" in result) throw new DraftError("invalid");
   const bytes = Buffer.from(result.text);
-  if (bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  if (bytes.length > MAX_DRAFT_BYTES + (interrupted ? MARK_BYTES : 0))
+    throw new DraftError("oversize");
   try {
     decode(bytes, name);
   } catch {
@@ -158,21 +184,24 @@ async function inspect(path: string, io: FileIo) {
     return null;
   });
   if (!file) return null;
-  if (file.entry.size > MAX_DRAFT_BYTES) throw new DraftError("oversize");
-  const bytes = await io.readFile(path, MAX_DRAFT_BYTES);
-  if (bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  const limit = MAX_DRAFT_BYTES + (file.entry.size > MAX_DRAFT_BYTES ? MARK_BYTES : 0);
+  if (file.entry.size > limit) throw new DraftError("oversize");
+  const bytes = await io.readFile(path, limit);
+  if (bytes.length > limit) throw new DraftError("oversize");
   await requireFolder(folder, io);
   await file.check(path);
   return { bytes, check: file.check };
 }
 
 async function open(folder: string, name: string, io: FileIo) {
+  let file: Awaited<ReturnType<typeof inspect>> | undefined;
   try {
-    const file = await inspect(join(folder, name), io);
+    file = await inspect(join(folder, name), io);
     return file && { ...decode(file.bytes, name), ...file };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code;
-    if (code === "EFBIG" || code === "oversize") throw new DraftError("oversize");
+    if (code === "EFBIG" || code === "oversize" || (file && file.bytes.length > MAX_DRAFT_BYTES))
+      throw new DraftError("oversize");
     throw new DraftError("unreadable");
   }
 }
@@ -180,18 +209,18 @@ async function open(folder: string, name: string, io: FileIo) {
 /** Also usable while the project writer already holds the lock for review. */
 export async function readDraft(dir: string, key: Key, io: Partial<FileIo> = {}) {
   const d = await open(folderOf(dir), nameOf(key), ioOf(io));
-  return d && { draft: d.draft, revision: d.revision };
+  return d && { draft: d.draft, ...d.version };
 }
 
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   const io = ioOf(part);
   const folder = folderOf(dir);
-  const list: ((Key & { revision: string }) | { problem: DraftError["code"] })[] = [];
+  const list: ((Key & Version) | { problem: DraftError["code"] })[] = [];
   if (!(await available(folder, io))) return list;
   for (const name of await names(folder, io)) {
     try {
       const d = await open(folder, name, io);
-      if (d) list.push({ agent: d.agent, id: d.id, revision: d.revision });
+      if (d) list.push({ agent: d.agent, id: d.id, ...d.version });
     } catch (e) {
       if (!(e instanceof DraftError)) throw e;
       list.push({ problem: e.code });
@@ -234,7 +263,7 @@ async function change(
       async () => {
         const current = await open(folder, name, io);
         if (!current && expected !== null) throw new DraftError("missing");
-        if (current && current.revision !== expected) throw new DraftError("changed");
+        if (current && current.version.revision !== expected) throw new DraftError("changed");
         if (!current) {
           if (!next) throw new DraftError("missing");
           await ensurePlainFolder(io, folder);
@@ -245,19 +274,8 @@ async function change(
           await room();
           return createStagedFile(file, next, stagedIo(folder, io), room);
         }
-        const reread = async () => {
-          const found = await inspect(file, io);
-          if (!found) throw new TargetChanged();
-          // A matching revision may still be a different file. Changed bytes stop busy retries.
-          if (found.bytes.equals(current.bytes)) await current.check(file);
-          return found.bytes;
-        };
-        if (next) return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread);
-        await unlinkWithRetry(io, file, async (path) => {
-          if (!(await reread()).equals(current.bytes)) throw new TargetChanged();
-          await io.unlink(path);
-        });
-        return syncFolder(folder);
+        if (next && current.version.interrupted) throw new DraftError("interrupted");
+        return revise(file, current, next, io);
       },
       { io },
     );
@@ -266,4 +284,91 @@ async function change(
       throw new DraftError("changed");
     throw e;
   }
+}
+
+async function revise(
+  file: string,
+  current: NonNullable<Awaited<ReturnType<typeof inspect>>>,
+  next: Buffer | null,
+  io: FileIo,
+  checkProject?: () => Promise<void>,
+) {
+  const folder = dirname(file);
+  const reread = async () => {
+    await checkProject?.();
+    const found = await inspect(file, io);
+    if (!found) throw new TargetChanged();
+    // A matching revision may still be a different file. Changed bytes stop busy retries.
+    if (found.bytes.equals(current.bytes)) await current.check(file);
+    return found.bytes;
+  };
+  if (next) return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread);
+  await unlinkWithRetry(io, file, async (path) => {
+    if (!(await reread()).equals(current.bytes)) throw new TargetChanged();
+    await io.unlink(path);
+  });
+  return syncFolder(folder);
+}
+
+/**
+ * Use as trackWrite, under the writer's lock, after checking the creator's review and access.
+ * Each attempt has its own generation. The hashes are evidence for comparing with disk only.
+ * A crash or failed cleanup keeps the proposal marked until explicit review or discard.
+ */
+export async function stageDraftAcceptance(
+  dir: string,
+  key: Key,
+  review: { revision: string; project: Buffer; reviewedInterruption?: true },
+  next: Buffer,
+  part: Partial<FileIo> = {},
+) {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  const name = nameOf(key);
+  const file = join(folder, name);
+  const current = await open(folder, name, io);
+  if (!current) throw new DraftError("missing");
+  if (current.version.revision !== review.revision) throw new DraftError("changed");
+  if (current.version.interrupted && review.reviewedInterruption !== true)
+    throw new DraftError("interrupted");
+
+  const project = join(dir, "project.json");
+  const original = await singleFile(io, project);
+  const evidence = { before: hashOf(review.project), after: hashOf(next) };
+  const unchanged = async () => {
+    await requireFolder(folder, io);
+    await original.check(project);
+    const bytes = await io.readFile(project, review.project.length);
+    await original.check(project);
+    if (hashOf(bytes) !== evidence.before) throw new TargetChanged();
+  };
+  // The post-rename read must still name our own file, even if a copy has the same bytes.
+  const marked = encode(key, name, current.draft, evidence);
+  let ours: ReturnType<typeof entryGuard> | undefined;
+  await revise(
+    file,
+    current,
+    marked,
+    {
+      ...io,
+      async writeNew(path, bytes) {
+        await io.writeNew(path, bytes);
+        await requireFolder(folder, io);
+        ours = entryGuard(io, await io.lstat(path));
+      },
+    },
+    unchanged,
+  );
+  const pending = await inspect(file, io);
+  if (!ours || !pending?.bytes.equals(marked)) throw new TargetChanged();
+  await ours(file);
+  let settled = false;
+  return async (written: boolean) => {
+    if (settled) throw new TargetChanged();
+    settled = true;
+    // A failed rename can leave the outcome unknown. Restore the exact old review only
+    // while the original project and our own marked file are both still in place.
+    if (written) await revise(file, pending, null, io);
+    else await revise(file, pending, current.bytes, io, unchanged);
+  };
 }
