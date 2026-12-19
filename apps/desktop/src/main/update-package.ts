@@ -1,3 +1,14 @@
+export const UPDATE_REPOSITORY = "cascadingdynamo/kinetic";
+export const UPDATE_PROOFS = {
+  primary: { manifest: "Kinetic-release.json", bundle: "Kinetic-release.sigstore.json" },
+  mac: { manifest: "Kinetic-mac.json", bundle: "Kinetic-mac.sigstore.json" },
+} as const;
+export const PROOF_LIMITS = { manifest: 4096, bundle: 65536 };
+
+export function isUpdateCommit(value: unknown): value is string {
+  return typeof value === "string" && /^(?!0{40})[0-9a-f]{40}$/.test(value);
+}
+
 // Every release includes a Windows installer. Its three version fields are each 16 bits.
 export function versionRank(version: string): number | undefined {
   if (version.length > 17) return; // Bound the split at 65535.65535.65535.
