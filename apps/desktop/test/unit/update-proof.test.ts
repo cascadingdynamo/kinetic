@@ -8,6 +8,8 @@ import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error -- the release script is plain JavaScript without declarations.
 import { releaseManifest } from "../../../../scripts/package/release-manifest.mjs";
 import { SIGSTORE_TRUSTED_ROOT } from "../../src/main/sigstore-trusted-root.js";
+import { updateCandidate } from "../../src/main/update-candidate.js";
+import * as packages from "../../src/main/update-package.js";
 import { verifyUpdateProof } from "../../src/main/update-proof.js";
 
 // SLSA bundle from https://registry.npmjs.org/-/npm/v1/attestations/@sigstore%2fverify@4.1.5
@@ -126,6 +128,49 @@ function verified(subjectAlternativeName = primarySigner, authority = issuer) {
   });
 }
 afterEach(() => vi.restoreAllMocks());
+
+function candidate(name: string) {
+  const releases = `${repository}/releases`;
+  return updateCandidate(
+    { os: "windows", install: "installer", arch: "x64", version: "1.2.2" },
+    {
+      draft: false,
+      prerelease: false,
+      published_at: "2026-01-01T00:00:00Z",
+      tag_name: release.tag,
+      html_url: `${releases}/tag/${release.tag}`,
+      assets: [
+        {
+          name,
+          state: "uploaded",
+          size: measurement.bytes,
+          digest: `sha256:${measurement.sha256}`,
+          browser_download_url: `${releases}/download/${release.tag}/${name}`,
+        },
+      ],
+    },
+  );
+}
+
+it("applies the version rule to both candidate selection and signed measurements", () => {
+  verified();
+  const rank = packages.versionRank;
+  vi.spyOn(packages, "versionRank").mockImplementation((v) =>
+    v === "1.2.3" ? undefined : rank(v),
+  );
+  expect(candidate(windows.name)).toEqual({ kind: "unavailable" });
+  expect(verifyUpdateProof(primary, raw, bundle(statement(raw)))).toBeUndefined();
+});
+
+it("uses one installer name for candidate selection and signed measurements", () => {
+  verified();
+  const name = "Kinetic-next-setup.exe";
+  vi.spyOn(packages.UPDATE_PACKAGES.windows, "name").mockReturnValue(name);
+  const data = bytes({ ...manifest, packages: [{ ...windows, name }, linux, deb] });
+  const checked = verifyUpdateProof(primary, data, bundle(statement(data)));
+  expect(candidate(name)).toEqual({ kind: "unverified", tag: release.tag, name, ...measurement });
+  expect(checked?.packages[0]).toEqual({ ...windows, name });
+});
 
 it("checks real offline Sigstore provenance without authorizing another repository", () => {
   expect(hash("sha256", SIGSTORE_TRUSTED_ROOT)).toBe(

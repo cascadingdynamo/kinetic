@@ -4,6 +4,7 @@ import { TrustedRoot } from "@sigstore/protobuf-specs";
 import { toSignedEntity, toTrustMaterial, Verifier } from "@sigstore/verify";
 import { z } from "zod";
 import { SIGSTORE_TRUSTED_ROOT } from "./sigstore-trusted-root.js";
+import { UPDATE_PACKAGES, type UpdatePackage, versionRank } from "./update-package.js";
 
 type Release = { role: "primary" | "mac"; tag: string; commit: string };
 
@@ -22,9 +23,9 @@ function extension(id: number, value: string) {
   return { oid: { id: [1, 3, 6, 1, 4, 1, 57264, 1, id] }, value: Buffer.from(value) };
 }
 
-function measurement(name: string, platform: string, arch: string) {
+function measurement({ name, platform, arch }: UpdatePackage, version: string) {
   return z.strictObject({
-    name: z.literal(name),
+    name: z.literal(name(version)),
     platform: z.literal(platform),
     arch: z.literal(arch),
     bytes: z.int().positive(),
@@ -34,23 +35,17 @@ function measurement(name: string, platform: string, arch: string) {
 
 // Match the complete output of scripts/package/release-manifest.mjs for this role.
 function readManifest(data: Buffer, { role, tag, commit }: Release) {
-  if (typeof tag !== "string" || tag.length > 18 || typeof commit !== "string") return;
+  if (typeof tag !== "string" || !tag.startsWith("v") || typeof commit !== "string") return;
   const version = tag.slice(1);
-  const parts = version.split(".");
-  if (
-    !tag.startsWith("v") ||
-    parts.length !== 3 ||
-    !parts.every((n) => /^(0|[1-9]\d{0,4})$/.test(n) && Number(n) <= 65535) ||
-    !/^(?!0{40})[0-9a-f]{40}$/.test(commit)
-  )
-    return;
+  if (versionRank(version) === undefined || !/^(?!0{40})[0-9a-f]{40}$/.test(commit)) return;
+  const { windows, appImage, deb, mac } = UPDATE_PACKAGES;
   const packages =
     role === "mac"
-      ? z.tuple([measurement(`Kinetic-${version}-mac-arm64.dmg`, "darwin", "arm64")])
+      ? z.tuple([measurement(mac, version)])
       : z.tuple([
-          measurement(`Kinetic-${version}-windows-x64-setup.exe`, "win32", "x64"),
-          measurement(`Kinetic-${version}-linux-x64.AppImage`, "linux", "x64"),
-          measurement(`kinetic_${version}_amd64.deb`, "linux", "x64"),
+          measurement(windows, version),
+          measurement(appImage, version),
+          measurement(deb, version),
         ]);
   return z
     .strictObject({ tag: z.literal(tag), commit: z.literal(commit), packages })
