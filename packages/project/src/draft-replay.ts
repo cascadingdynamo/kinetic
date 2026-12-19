@@ -2,9 +2,11 @@
 import { type Sentence, say } from "@kinetic/engine";
 import { assetUses } from "./asset-uses.js";
 import {
+  addChanged,
   changedSince,
   clashOf,
   followMoves,
+  staleCalls,
   unfollowed,
   type Value,
   valueAt,
@@ -27,7 +29,9 @@ import { sameDocument } from "./operations/self-check.js";
 import { locateValue, valueDef } from "./operations/values.js";
 import {
   clashesWith,
+  clashing,
   FPS,
+  isShiftMarker,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -176,6 +180,23 @@ export function stageDraft(
   return { doc: result.doc, steps: result.calls.length ? added : [] };
 }
 
+// Only the live diff moves keys. One marker per clip identifies the values
+// carried by a move even when successive observations add up to zero.
+function oneMovePerClip(observed: readonly Touched[]) {
+  const moved = new Set<string>();
+  return observed.filter((t) => {
+    if (!isShiftMarker(t) || !("clip" in t)) return true;
+    if (moved.has(t.clip)) return false;
+    moved.add(t.clip);
+    return true;
+  });
+}
+
+/** Keep moves distinct from hand edits, even after a clip moved away and back. */
+export function draftObservations(previous: readonly Touched[], since: readonly Touched[]) {
+  return oneMovePerClip(addChanged(oneMovePerClip(previous), oneMovePerClip(since)));
+}
+
 /** Invalid drafts fail as a whole. A changed project can block individual selections. */
 export function replayDraft(
   base: ProjectDoc,
@@ -201,10 +222,9 @@ function replay(
   added?: RecordedStep[],
 ) {
   const allowed = new Set(publicOperationTypes());
-  // The live diff already counts moves. Extra observations can invalidate a
-  // target (removed and recreated, for example), never shift a key twice.
-  const net = observed.length ? changedSince(base, current) : [];
-  const intervening = unfollowed(observed.filter((t) => !net.some((v) => sameDocument(t, v))));
+  const seen = oneMovePerClip(observed);
+  const hasMoves = seen.some(isShiftMarker);
+  const intervening = hasMoves ? unfollowed(clashing(seen, seen)) : seen;
   const calls: OperationCall[] = [];
   const ids: string[] = [];
   const changes: Change[] = [];
@@ -242,6 +262,9 @@ function replay(
     else if (unlocks) change = { status: "blocked", reason: say`A draft cannot unlock a track.` };
     else if (touchesOverlap(omitted, writes))
       change = { status: "blocked", reason: say`A required change was omitted.` };
+    // A move back to the original frame still invalidates a placement (#393).
+    else if (hasMoves && staleCalls([step.call], seen).length)
+      change = { status: "blocked", reason: say`The timing changed.` };
     else
       change = plan(step, changedSince(original, candidate, intervening), omitted, candidate, ctx);
     if (change.status === "selected") {

@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import {
   changedSince,
+  draftObservations,
   isWritableJson,
   type OperationCall,
   type OperationContext,
@@ -98,10 +99,10 @@ export async function readDraftView(
       const draft = {
         base,
         steps: proposal,
-        observed: changedSince(base, current, [...observed, ...batch.since]),
+        observed: changedSince(base, current, draftObservations(observed, batch.since)),
       };
       if (dryRun) {
-        validateDraftRecord(key, draft);
+        await validateDraftRecord(dir, key, draft, revision, io);
         return { staged: false, doc, revision } as const;
       }
       const next = await saveDraft(dir, key, draft, revision, io, check);
@@ -131,7 +132,7 @@ export async function reviewDraft(
     const choice = choices?.[i];
     return choice ? { ...step, choice } : step;
   });
-  const result = replayDraft(base, current, selected, ctx, [...observed, ...since]);
+  const result = replayDraft(base, current, selected, ctx, draftObservations(observed, since));
   if ("problem" in result) throw new DraftError("invalid");
   return { ...result, revision, project, interrupted: saved.interrupted };
 }

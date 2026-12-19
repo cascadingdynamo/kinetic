@@ -161,6 +161,10 @@ async function names(folder: string, io: FileIo) {
   return files.sort();
 }
 
+async function requireRoom(folder: string, io: FileIo) {
+  if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+}
+
 // The shared writer guards the file itself. Check the project folders too, including
 // on retries and cleanup, since a folder can become a link while a draft is staged.
 function stagedIo(folder: string, io: FileIo): FileIo {
@@ -230,9 +234,17 @@ export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   return list;
 }
 
-/** A dry run must still fit the same on-disk record as an actual save. */
-export function validateDraftRecord(key: DraftKey, draft: Draft) {
+/** Check a preview without creating a folder or reserving a slot. */
+export async function validateDraftRecord(
+  dir: string,
+  key: DraftKey,
+  draft: Draft,
+  expected: string | null,
+  io: FileIo,
+) {
   encode(key, nameOf(key), draft);
+  const folder = folderOf(dir);
+  if (expected === null && (await available(folder, io))) await requireRoom(folder, io);
 }
 
 export async function saveDraft(
@@ -283,7 +295,7 @@ async function change(
           await ensurePlainFolder(io, folder);
           const room = async () => {
             await requireFolder(folder, io);
-            if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+            await requireRoom(folder, io);
             await recheck?.();
           };
           await room();

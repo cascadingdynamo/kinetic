@@ -27,7 +27,7 @@ export {
   unseenWarning,
   withFrameRate,
 } from "./conflicts.js";
-export { replayDraft, stageDraft } from "./draft-replay.js";
+export { draftObservations, replayDraft, stageDraft } from "./draft-replay.js";
 export {
   aspectLabel,
   findFormat,

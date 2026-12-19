@@ -6,10 +6,13 @@ import {
   exampleProject,
   type OperationCall,
   seededContext,
+  touchedValues,
 } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
+  listDrafts,
   MAX_DRAFT_BYTES,
+  MAX_DRAFTS,
   readDraft,
   saveDraft,
   stageDraftAcceptance,
@@ -120,6 +123,60 @@ it("does not save a dry run, refusal, blocked call or unchanged batch", async ()
     expect((await readDraft(dir, key))?.revision).toBe(first.revision);
   }
   expect(readFileSync(project)).toEqual(bytes);
+});
+
+it("previews an existing draft and no-ops at capacity but refuses a new draft", async () => {
+  const draft = { base: exampleProject(), steps: [{ call: edit }], observed: [] };
+  for (let i = 1; i < MAX_DRAFTS; i++) await saveDraft(dir, { ...key, id: String(i) }, draft, null);
+  const last = await append(null, edit);
+  const saved = await listDrafts(dir);
+  expect(saved).toHaveLength(MAX_DRAFTS);
+  const dry = { ...access, dryRun: true };
+  expect(await (await view(last.revision)).stage([width], dry)).toMatchObject({
+    staged: false,
+    revision: last.revision,
+  });
+  const extra = await readDraftView(dir, { ...key, id: "extra" }, null, ctx);
+  for (const dryRun of [false, true]) {
+    const options = { ...access, dryRun };
+    expect(await extra.stage([title("Hello")], options)).toMatchObject({ staged: false });
+    await expect(extra.stage([edit], options)).rejects.toMatchObject({ code: "full" });
+  }
+  expect(await listDrafts(dir)).toEqual(saved);
+});
+
+it.each([20, 0])("follows a clip moved from 0 to 10 and then %i across an append", async (from) => {
+  const size = (frame: number) => ({
+    type: "setKeyframe",
+    payload: { clip: "title", path: ["props", "size"], key: "k_out", frame, value: 100 },
+  });
+  const move = (start: number) => {
+    const change = { type: "moveClip", payload: { clip: "title", from: start } };
+    const result = applyBatch(exampleProject(), [change], ctx);
+    if ("problem" in result) throw new Error(result.problem);
+    writeFileSync(project, JSON.stringify(result.doc));
+    return result.doc;
+  };
+  const first = await append(null, size(10), edit);
+  const middle = move(10);
+  const next = await append(first.revision, width);
+  const current = move(from);
+  const review = await reviewDraft(dir, key, next.revision, ctx);
+  expect(review.calls).toEqual([size(10 + from), edit, width]);
+  expect(applyBatch(review.doc, review.inverse, ctx)).toMatchObject({ doc: current });
+  const tracked = await reviewDraft(dir, key, next.revision, ctx, {
+    observed: touchedValues(middle, current),
+  });
+  expect(tracked.calls).toEqual(review.calls);
+  const last = await (await view(next.revision)).stage([title("Again")], {
+    ...access,
+    observed: touchedValues(middle, current),
+  });
+  if ("problem" in last || !last.revision) throw new Error("Expected draft");
+  const manual = await reviewDraft(dir, key, last.revision, ctx, {
+    observed: [{ clip: "title", path: ["props", "size", "keyframes", "k_out", "frame"] }],
+  });
+  expect(manual.changes[0]?.status).toBe("blocked");
 });
 
 it("enforces the draft size limit even on a dry run without touching disk", async () => {
