@@ -26,6 +26,7 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { type AXNode, auditNames } from "../helpers/accessible-names.js";
 import { appPids, reportDriverStart } from "../helpers/driver-start.js";
 import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
@@ -69,6 +70,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
+  | { id: number; cmd: "axNames" }
   | { id: number; cmd: "ime"; compose?: string; commit?: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
@@ -98,6 +100,7 @@ type WinOp =
   | { op: "prefs" }
   | { op: "zoom" }
   | { op: "axNode"; selector: string }
+  | { op: "axNames" }
   | { op: "ime"; compose?: string; commit?: string }
   | { op: "edit"; what: EditCommand };
 
@@ -112,6 +115,7 @@ const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "dragFiles",
   "reducedMotion",
   "axNode",
+  "axNames",
   "ime",
   "reload",
 ]);
@@ -222,6 +226,14 @@ async function axNodeOf(wc: Electron.WebContents, selector: string) {
         name: n.name?.value ?? null,
       }
     : null;
+}
+/** Keep large trees in the driver. Only names and findings travel over test IPC. */
+async function axNamesOf(wc: WebContents) {
+  attachDebugger(wc);
+  const { nodes } = (await wc.debugger.sendCommand("Accessibility.getFullAXTree")) as {
+    nodes: AXNode[];
+  };
+  return auditNames(nodes);
 }
 const errInfo = (e: unknown) =>
   e instanceof Error
@@ -835,6 +847,8 @@ startWindowApp({
         return cwc.getZoomFactor();
       case "axNode":
         return await axNodeOf(cwc, o.selector);
+      case "axNames":
+        return await axNamesOf(cwc);
     }
   };
   const handle = async (c: Cmd): Promise<unknown> => {
@@ -977,6 +991,8 @@ startWindowApp({
         return await imeStep(wc, c);
       case "axNode":
         return await axNodeOf(wc, c.selector);
+      case "axNames":
+        return await axNamesOf(wc);
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
         // navigation, which the window refuses (will-navigate).
