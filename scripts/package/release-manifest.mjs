@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import config from "../../apps/desktop/electron-builder.config.cjs";
 import { PACKAGES } from "./verify.mjs";
-import { checkVersion, windowsFileVersion } from "./version.mjs";
+import { buildVersion, checkVersion, windowsFileVersion } from "./version.mjs";
 
 const releases = [
   {
@@ -33,10 +33,15 @@ const releases = [
   },
 ];
 
-function expectedPackages({ tag, commit }, job) {
-  const version = typeof tag === "string" && tag.startsWith("v") && tag.slice(1);
-  if (!version || checkVersion(version, { kind: "release", next: version, latest: null }))
+function expectedPackages({ tag, commit }, job, run) {
+  const version = typeof tag === "string" && tag.startsWith("v") ? tag.slice(1) : "";
+  if (run !== undefined) {
+    const [next] = version.split("-");
+    if (!next || !run || buildVersion({ kind: "build", next, latest: null, run }) !== version)
+      throw new Error("Expected a numbered build for this run");
+  } else if (!version || checkVersion(version, { kind: "release", next: version, latest: null })) {
     throw new Error("Expected a stable release tag");
+  }
   windowsFileVersion(version);
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || /^0+$/.test(commit))
     throw new Error("Expected the full tested commit");
@@ -68,9 +73,9 @@ async function measure(dir, asset) {
   }
 }
 
-/** The caller supplies the tested commit (workflow_run.head_sha or the resolved Mac tag). */
-export async function measurePackages(dir, { tag, commit }, job) {
-  const expected = expectedPackages({ tag, commit }, job);
+/** A run number measures dry builds only. releaseManifest always requires a stable tag. */
+export async function measurePackages(dir, { tag, commit }, job, run) {
+  const expected = expectedPackages({ tag, commit }, job, run);
   // Ignore electron-builder's metadata and unpacked trees. Never open a name from a report.
   const entries = (await readdir(dir, { withFileTypes: true })).filter(
     (e) => !e.isDirectory() && !/\.(ya?ml|blockmap)$/.test(e.name),
