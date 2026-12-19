@@ -18,6 +18,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { hitAreas } from "./hit-areas.js";
+import { layoutSettled } from "./layout-settled.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -577,19 +578,17 @@ describe("tooltips: what a screen reader hears", () => {
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
     const a = await open([520, 700]);
-    await a.waitFor(
-      "document.querySelector('[data-transport-bar]').getBoundingClientRect().width < 460",
-      {
-        label: "the preview is narrow",
-      },
+    // The readout can hide while the dock is resizing and when the clock also disappears.
+    await a.whenSettled();
+    const { x, y, width, height } = await layoutSettled(
+      a,
+      `.k-transport-row[data-compact]:not([data-tiny]) ${TIMECODE}`,
     );
-    await a.waitFor(
-      `getComputedStyle(document.querySelector('[data-frame-readout]')).visibility === "hidden"`,
-      {
-        label: "the frame number is hidden",
-      },
-    );
-    const timecode = await rect(a, TIMECODE);
+    expect(width).toBeGreaterThan(0);
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).visibility`),
+    ).toBe("hidden");
+    const timecode: Rect = [x, y, width, height];
     const controls = await rect(a, ".k-transport-controls");
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
