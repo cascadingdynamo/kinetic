@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error -- plain .mjs script without type declarations
 import * as manifest from "../package/release-manifest.mjs";
 // @ts-expect-error -- plain .mjs script without type declarations
 import { versionProblems } from "../package/verify.mjs";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const release = { tag: "v1.2.3", commit: "a".repeat(40) };
 interface Asset {
@@ -81,6 +87,21 @@ it("hashes the entire binary file and counts bytes across chunks", async () => {
     bytes: binary.length,
     sha256: createHash("sha256").update(binary).digest("hex"),
   });
+});
+
+it("rejects a short read even when the file size stays the same and closes the handle", async () => {
+  const dir = folder(win);
+  const file = await open(join(dir, win));
+  try {
+    // Return only the first two of the four bytes. Both stat calls still see the real file.
+    const short = file.createReadStream({ autoClose: false, end: 1 });
+    vi.spyOn(file, "createReadStream").mockReturnValueOnce(short);
+    vi.mocked(open).mockResolvedValueOnce(file);
+    await expect(measurePackages(dir, release, "windows")).rejects.toThrow(/changed while reading/);
+    expect(file.fd).toBe(-1);
+  } finally {
+    await file.close();
+  }
 });
 
 it("combines every smoke job in the release matrix in any delivery order", async () => {
