@@ -208,12 +208,10 @@ function FrameReadout({
         : undefined,
     [available],
   );
-  // The accessible name holds still while playing (a name that changes 30 times a second gets
-  // read out on the focused button); it catches up on pause or a seek.
-  const playing = useStore((s) => s.playback.playing);
+  // Keep the spoken frame still during playback, even when a layout change remounts the button.
+  const playStart = useStore((s) => (s.playback.playing ? s.playback.playStart : null));
   // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
-  const named = useRef(frame);
-  if (!playing) named.current = frame;
+  const named = playStart ?? frame;
   // Bounds and error words, read on each render: the Transport re-renders when the project's
   // length changes.
   const field = frameType.field();
@@ -237,7 +235,7 @@ function FrameReadout({
         if (!on) setRequest(null);
         onEditingChange(on);
       }}
-      valueLabel={t("preview.frame.value", { frame: String(named.current) })}
+      valueLabel={t("preview.frame.value", { frame: String(named) })}
       label={request ? editingName(request.title) : t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
       shortcut={goTo ? keyOf(shortcutIn(goTo).shortcut).shortcut : undefined}

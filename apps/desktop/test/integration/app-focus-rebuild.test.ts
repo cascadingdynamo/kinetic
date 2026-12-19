@@ -18,7 +18,7 @@ import {
   tabInto,
 } from "./app-harness.js";
 import { MOD } from "./key-chars.js";
-import { STORE } from "./timeline-window.js";
+import { clipGrid, STORE, timelineWindows } from "./timeline-window.js";
 
 const RUNS = Number(process.env.KINETIC_FOCUS_RUNS ?? 20);
 const SEED = Number(process.env.KINETIC_FOCUS_SEED ?? 1);
@@ -363,6 +363,96 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
       expect(await a.ui(ring), on ? "fallback" : "restored viewport").toEqual([false, "none"]);
     }
     expect(await now()).toEqual(viewport);
+  });
+
+  it("keeps the playing frame readout's focus and spoken number across a redraw", async () => {
+    await a.ui(`${STORE}.setFrame(0)`);
+    await tabTo("[data-frame-readout]");
+    const before = await now();
+    await a.ui(`${STORE}.play()`);
+    await a.waitFor(`${STORE}.playback.frame > 20`);
+    press(a, "F");
+    await a.waitFor("!!document.activeElement.closest('[data-preview-full]')");
+    const full = await now();
+    press(a, "Escape");
+    await a.waitFor("!!document.activeElement.closest('[data-dock]')");
+    const docked = await now();
+    press(a, "Enter");
+    await a.settle();
+    expect(full).toEqual(before);
+    expect(docked).toEqual(before);
+    expect(await a.ui("document.activeElement.matches('[data-frame-readout] input')")).toBe(true);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    expect(await a.ui("Number(document.activeElement.value)")).toBe(
+      await a.ui(`${STORE}.playback.frame`),
+    );
+  });
+});
+
+describe("rebuilding a panel with repeated controls", () => {
+  const { project, openTimeline } = timelineWindows();
+
+  it.each(["lock", "clip"])(
+    "restores a Timeline %s only when its row is still drawn",
+    async (kind) => {
+      const grid = clipGrid(30, 1);
+      for (const track of grid.tracks) track.name = "Overlay";
+      const app = await openTimeline(project(grid));
+      const rebuildFrom = async (row: number) => {
+        const control =
+          kind === "lock"
+            ? `[data-track=t${row}] [data-toggle=lock]`
+            : `[data-clip=c${row}_0] button`;
+        await app.waitFor(`!!document.querySelector('${control}')`);
+        await app.ui(`document.querySelector('${control}').focus()`);
+        await app.waitFor(`document.activeElement.matches('${control}')`);
+        press(app, "b", [MOD]);
+        await app.waitFor("document.activeElement.matches('[data-panel-host=preview]')");
+        press(app, "b", [MOD]);
+        await app.waitFor(
+          "!!document.querySelector('[data-track=t0]') && document.activeElement !== document.body",
+        );
+        return control;
+      };
+      press(app, "Tab");
+      const visible = await rebuildFrom(1);
+      expect(await app.ui(`document.activeElement.matches('${visible}')`)).toBe(true);
+      await app.ui(
+        "const scroller = document.querySelector('.k-tl-body'); scroller.scrollTop = scroller.scrollHeight",
+      );
+      await rebuildFrom(28);
+      expect(
+        await app.ui("document.activeElement.closest('[data-track], [data-clip]') === null"),
+      ).toBe(true);
+      press(app, "Enter");
+      await app.whenSettled();
+      expect(await app.ui("window.__kineticTest.history.entries().length")).toBe(0);
+      expect(await app.ui("!!document.querySelector('[data-clip] [aria-pressed=true]')")).toBe(
+        false,
+      );
+    },
+  );
+
+  it("returns to the same History row when another change arrives above it", async () => {
+    const app = await openTimeline(project(clipGrid(1, 1)));
+    const change = (value: number) =>
+      app.ui(`window.__kineticTest.history.applyBatch([{ type: 'setProjectPref',
+        payload: { id: 'test.focus.setting', value: ${value} } }], { by: 'you' })`);
+    await app.ui("window.__kineticLayout.showPanel('history'), 0");
+    expect(await change(1)).toBe(true);
+    const key = "document.activeElement.closest('[data-history-key]')?.dataset.historyKey";
+    await tabInto(app, "[data-history-key]");
+    const first = await app.ui(key);
+    press(app, "b", [MOD]);
+    await app.waitFor("document.activeElement.matches('[data-panel-host=preview]')");
+    expect(await change(2)).toBe(true);
+    press(app, "b", [MOD]);
+    await app.waitFor(
+      "document.querySelectorAll('[data-history-key]').length === 2 && document.activeElement !== document.body",
+    );
+    expect(await app.ui(key)).toBe(first);
+    press(app, "Enter");
+    await app.waitFor("window.__kineticTest.history.entries().filter(e => !e.done).length === 2");
   });
 });
 

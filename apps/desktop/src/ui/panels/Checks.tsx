@@ -184,6 +184,7 @@ function Row({
       className={muted ? "k-check k-check--muted" : "k-check"}
       data-severity={p.idle ? undefined : p.severity}
       data-row-key={rowKey}
+      data-focus-scope={rowKey}
       {...attrs}
     >
       {p.open ? (

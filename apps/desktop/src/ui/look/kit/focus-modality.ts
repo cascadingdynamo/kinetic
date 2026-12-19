@@ -176,15 +176,13 @@ function parkFocus(
  * What finds a control again once a rebuild has drawn it anew (a layout load rebuilds every panel;
  * the preview's full screen moves its body): its panel's body (`data-panel-body`), its tag and
  * role, and what names it: its command, its tab's panel, its panel host, else its accessible
- * name, id or field name (a command's label may change with its state; its id does not). `nth`
- * tells look-alikes apart, counted in the panel's body, else in the page. Null when nothing names
- * it outside a panel's body: an unnamed element of the page can't be told from the others.
+ * name, id or field name. Repeated controls belong to a stable row (`data-focus-scope`).
+ * A position can point at another item after rows move, disappear or scroll out of view.
  */
 interface Mark {
   body: string | null;
   tag: string;
   key: string;
-  nth: number;
 }
 
 function keyOf(el: Element): { body: string | null; key: string; named: boolean } {
@@ -197,14 +195,15 @@ function keyOf(el: Element): { body: string | null; key: string; named: boolean 
     cmd ? "" : a("aria-label") || el.id || a("name"),
   ];
   const body = el.closest("[data-panel-body]")?.getAttribute("data-panel-body") ?? null;
+  const scope = el.closest("[data-focus-scope]")?.getAttribute("data-focus-scope");
   return {
     body,
-    key: JSON.stringify([body, el.tagName, a("role"), ...name]),
+    key: JSON.stringify([body, scope, el.tagName, a("role"), ...name]),
     named: name.some(Boolean),
   };
 }
 
-/** `tag` elements under `root` with `key`, in page order. */
+/** `tag` elements under `root` with `key`. */
 function lookAlikes(root: ParentNode, tag: string, key: string): Element[] {
   return [...root.querySelectorAll(tag)].filter((e) => keyOf(e).key === key);
 }
@@ -214,11 +213,11 @@ function markOf(el: Element): Mark | null {
   if (body === null && !named) return null;
   // the page, or what a rebuild took out of it
   const root = (body === null ? null : el.closest("[data-panel-body]")) ?? el.getRootNode();
-  const nth = lookAlikes(root as ParentNode, el.tagName, key).indexOf(el);
-  return { body, tag: el.tagName, key, nth: Math.max(0, nth) };
+  if (lookAlikes(root as ParentNode, el.tagName, key).some((other) => other !== el)) return null;
+  return { body, tag: el.tagName, key };
 }
 
-/** The control `m` marks, as drawn in `doc` now (the last look-alike when there are fewer now). */
+/** Only a unique match can take the next key. */
 function findMark(m: Mark, doc: Document): HTMLElement | null {
   const root =
     m.body === null
@@ -228,8 +227,7 @@ function findMark(m: Mark, doc: Document): HTMLElement | null {
         );
   if (!root) return null;
   const all = lookAlikes(root, m.tag, m.key);
-  const e = all[Math.min(m.nth, all.length - 1)];
-  return isHTMLElement(e) ? e : null;
+  return all.length === 1 && isHTMLElement(all[0]) ? all[0] : null;
 }
 
 /** `el` drawn again: the control that took its place when a rebuild took it out of the page. */

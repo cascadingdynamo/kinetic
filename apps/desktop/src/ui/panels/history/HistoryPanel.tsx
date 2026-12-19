@@ -256,6 +256,7 @@ export function HistoryPanel() {
         role="none"
         className="k-history-row"
         data-history-key={key}
+        data-focus-scope={key}
         {...(row.parent === undefined
           ? { "data-history-id": row.id }
           : { "data-history-step": row.id })}

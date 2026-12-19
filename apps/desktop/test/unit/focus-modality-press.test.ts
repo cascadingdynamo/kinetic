@@ -59,7 +59,7 @@ describe("a pointer press and the focus it leaves in place", () => {
 });
 
 /** A control replaced in a later frame, as Full Screen Preview can do. */
-function delayedReplacement() {
+function delayedReplacement(duplicates?: "before" | "after") {
   const { win, document, fire } = fakeWindow();
   const frames: Array<() => void> = [];
   const buttons: object[] = [];
@@ -72,11 +72,11 @@ function delayedReplacement() {
     nodeType: 1,
     namespaceURI: "http://www.w3.org/1999/xhtml",
     tagName: "BUTTON",
-    id: "loop",
+    id: "",
     isConnected: true,
     ownerDocument: doc,
     closest: () => null,
-    getAttribute: () => null,
+    getAttribute: (name: string) => (name === "aria-label" ? "Loop" : null),
     getRootNode: () => doc,
     focus() {
       doc.activeElement = this;
@@ -86,6 +86,7 @@ function delayedReplacement() {
   trackFocusModality(win as unknown as Window);
   const old = button();
   buttons.push(old);
+  if (duplicates === "before") buttons.push(button());
   fire("pointerdown");
   old.focus();
   fire("keydown", { key: "f" });
@@ -95,11 +96,21 @@ function delayedReplacement() {
   const next = button();
   old.isConnected = false;
   doc.activeElement = doc.body;
-  buttons[0] = next;
+  buttons.splice(0, buttons.length, next);
+  if (duplicates === "after") buttons.push(button());
   return { doc, old, next, fire, frame };
 }
 
 describe("focus during a delayed redraw", () => {
+  it.each(["before", "after"] as const)(
+    "does not guess which button to restore when names repeat %s the redraw",
+    (when) => {
+      const { doc, frame } = delayedReplacement(when);
+      frame();
+      expect(doc.activeElement).toBe(doc.body);
+    },
+  );
+
   it("unmounting the old Full Screen Preview keeps the new one's Tab handler", () => {
     const ownerDocument = new EventTarget() as Document;
     const mount = () => layout.mountCoveringBody({ ownerDocument } as HTMLElement);
