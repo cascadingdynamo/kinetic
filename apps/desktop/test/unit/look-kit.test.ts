@@ -584,16 +584,7 @@ export function interactiveFindings(file: string, src: string): string[] {
     if (!/^[A-Z][a-z]+$/.test(m[1] as string)) add(m.index);
   // createElement("button"), createElementNS(ns, "input"), React.createElement('select'),
   // jsx("button", ...), _jsxs("input"), and any local alias of one (`import { createElement as h }`)
-  const creators = [
-    CREATORS,
-    alternation(
-      ["createElement", "createElementNS", "jsx", "jsxs", "jsxDEV"].flatMap((n) =>
-        localNames(text, n).slice(1),
-      ),
-    ),
-  ]
-    .filter(Boolean)
-    .join("|");
+  const creators = elementCreators(text);
   for (const m of text.matchAll(
     new RegExp(
       `(?<![\\w$])(?:${creators})\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
@@ -890,6 +881,169 @@ const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "output/output.css: .k-output-row > .k-tip-anchor":
     "places the chevron's tooltip anchor in the row (top-aligned, negative margin); becomes a placement prop on IconButton when a second row needs it",
 };
+
+const NAME_OPT_OUTS: Record<string, OptOut> = {
+  'code/view/index.ts: EditorView.contentAttributes.of({ "aria-label": f.label }),':
+    "CodeMirror owns the editable element and accepts its file name as a content attribute",
+  "code/view/markers.ts: number.title = this.title;":
+    "CodeMirror creates this non-interactive gutter marker for a line diagnostic",
+  'code-editor/CodeEditorView.tsx: {...(shown ? { "aria-labelledby": fileTabId(panel, String(shown.id)) } : {})}':
+    "the tab panel takes its name from the chosen FileTabs tab",
+  "commands/ShortcutList.tsx: <section key={g.category} aria-labelledby={`${headId}-${g.category}`}>":
+    "a shortcuts category takes its name from its heading",
+  'layout/api.ts: el.setAttribute("aria-label", def.title);':
+    "the dock's focusable panel host takes its name from the panel registry",
+  'layout/dockview-adapter.ts: dv.setAttribute("aria-label", n);':
+    "Dockview owns the tab element and the adapter includes the kit badge words in its name",
+  'output/OutputPanel.tsx: aria-label={t("output.log")}': "names the scrollable log region",
+  'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
+    "the palette owns the results list of its combobox",
+  "palette/Palette.tsx: aria-labelledby={headId(from)}":
+    "names each result group after its heading",
+  "panels/Checks.tsx: aria-describedby={narrowed ? describedBy : undefined}":
+    "the filter adds its active state to the kit button via a VisuallyHidden description",
+  'panels/Checks.tsx: <ul className="k-checks-list" aria-label={t("checks.list")}>':
+    "names the project check list",
+  'panels/Checks.tsx: aria-label={t("checks.group", { group: userText(g.title) })}':
+    "names a clip check list",
+  'panels/history/HistoryPanel.tsx: <div className="k-history-bar" role="toolbar" aria-label={t("history.toolbar")}>':
+    "names the History toolbar",
+  'panels/history/HistoryPanel.tsx: <ul className="k-history-list" role="tree" aria-label={t("history.list")}>':
+    "names the History tree",
+  'panels/inspector/InspectorPanel.tsx: <div className="k-insp-empty" role="img" aria-label={t("inspector.empty")}>':
+    "alternative text for the empty Inspector illustration",
+  "panels/inspector/key-cell.tsx: aria-label={name}":
+    "the property names a group of keyframe controls",
+  'panels/preview/PreviewPanel.tsx: aria-label={t("preview.canvas")}':
+    "alternative text for the Preview canvas",
+  "panels/timeline/TimelinePanel.tsx: aria-label={userText(lane.name)}":
+    "the track name identifies its control group",
+  'panels/timeline/TimelinePanel.tsx: aria-describedby={silenced !== "" ? describedBy : undefined}':
+    "the track group explains why this track is silent",
+  "settings/SettingsView.tsx: aria-labelledby={`${paneId}-group-${s.id}`}":
+    "a search result group takes its section heading",
+  "settings/SettingsView.tsx: aria-labelledby={":
+    "the settings pane takes the selected section tab's name",
+  'settings/SettingsView.tsx: aria-label={searching ? t("settings.search.results") : undefined}':
+    "the results pane has no selected section tab",
+  'shell/App.tsx: <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>':
+    "names the menu navigation landmark",
+  'shell/PlaybackStatus.tsx: aria-label={t("status.size.aria", { size: text })}':
+    "alternative text for the video size indicator",
+  'shell/ReportViewer.tsx: <section className="k-report-pre" aria-label={label} tabIndex={0}>':
+    "names a scrollable report region",
+  'shell/StartScreen.tsx: <section className="k-start-recent" aria-labelledby="k-start-recent-title">':
+    "the recent projects region takes its heading",
+  "snapshots/SnapshotsDialog.tsx: aria-labelledby={name ? sectionTabId(panel, name) : undefined}":
+    "the snapshot pane takes its selected tab's name",
+  'snapshots/SnapshotsDialog.tsx: aria-label={t("snapshots.preview")}':
+    "alternative text for the snapshot preview",
+  "windows/mount.ts: child.title = title();": {
+    count: 2,
+    reason: "the window document's title at mount and on update",
+  },
+};
+
+function elementCreators(text: string): string {
+  return [
+    CREATORS,
+    alternation(
+      ["createElement", "createElementNS", "jsx", "jsxs", "jsxDEV"].flatMap((n) =>
+        localNames(text, n).slice(1),
+      ),
+    ),
+  ]
+    .filter(Boolean)
+    .join("|");
+}
+
+/** Kit titles like Dialog's heading are content. A native title can silently become a description. */
+function nameFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const found: string[] = [];
+  const writes = [
+    /(?<![\w[-])aria-?(?:label|description|(?:labelledby|describedby)(?:elements)?)["'`]?\s*\]?\s*(?:=(?!=)|:)/gi,
+    /(?:\.title|\[\s*["'`]title["'`]\s*\])\s*=(?!=)/gi,
+    /\bsetAttribute(?:NS\([^,]*,|\()\s*["'`](?:title|aria-(?:label(?:ledby)?|describedby|description))["'`]\s*,/gi,
+  ];
+  for (const write of writes)
+    for (const m of text.matchAll(write)) found.push(lineAt(text, m.index));
+
+  const buttons = ["Button", "IconButton"].flatMap((name) => localNames(text, name));
+  const titleProp = /[{,]\s*["'`]?title["'`]?\s*[:,}]/i;
+  const tags = inlineSpreads(text);
+  for (const [index, tag] of openingTags(tags, true)) {
+    const name = /^<([\w$.-]+)/.exec(tag)?.[1]?.split(".").pop() ?? "";
+    if (isComponentName(name) && !buttons.includes(name)) continue;
+    if (
+      /\s+title\s*=/i.test(tag) ||
+      [...tag.matchAll(/\.\.\.\s*\{[^}]*\}/g)].some(([spread]) => titleProp.test(spread))
+    )
+      found.push(writtenLine(text, tags, index));
+  }
+  const calls = new RegExp(
+    `\\b(?:${elementCreators(text)})\\(\\s*(?:["'\`][\\w-]+["'\`]|(?:[\\w$]+\\.)*(?:${alternation(buttons)}))\\s*,\\s*`,
+    "g",
+  );
+  for (const m of text.matchAll(calls)) {
+    const start = m.index + m[0].length;
+    const id = /^[\w$]+/.exec(text.slice(start))?.[0];
+    const props = id ? localValue(text, id) : text.slice(start, closeOf(text, start));
+    if (props && titleProp.test(props)) found.push(lineAt(text, m.index));
+  }
+  return found.map((line) => finding(file, line));
+}
+
+describe("accessible names and descriptions", () => {
+  it("routes names, descriptions and native titles through the kit", () => {
+    const found = outsideKit("script").flatMap((f) => nameFindings(f, read(f)));
+    expect(checkOptOuts(found, NAME_OPT_OUTS)).toEqual({ unlisted: [], stale: [], noReason: [] });
+  });
+
+  it("finds direct attributes, spreads and DOM writes without flagging reads or component titles", () => {
+    for (const bad of [
+      "<IconButton aria-label={label} />",
+      '<div aria-describedby="t" />',
+      '<div aria-description="t" />',
+      '<div aria-labelledby="t" />',
+      '<span title="Play" />',
+      '<Button title="Play" />',
+      '<Kit.IconButton title="Play" />',
+      'import { Button as Action } from "./Button"; <Action title="Play" />',
+      'import { createElement as h } from "react"; h("span", { title: text })',
+      'el.setAttributeNS(null, "aria-label", x)',
+      'el.setAttribute("aria-desc" + "ribedby", x)',
+      "el.ariaLabelledByElements = [name]",
+      'const p = { title: name }; createElement("span", p)',
+      'const p = { "aria-label": name }; <div {...p}/>',
+      "const p = { title: name }; <div {...p}/>",
+      "const p = { title }; <Button {...p}/>",
+      'createElement("span", { title: text })',
+      'createElement("span", { title })',
+      "createElement(Kit.Button, { title })",
+      'el.setAttribute("aria-" + "label", x)',
+      'el.setAttribute("title", x)',
+      "el.ariaLabel = x",
+      'el["ariaDescription"] = x',
+      "el.title = x",
+    ])
+      expect.soft(nameFindings("x.tsx", bad), bad).toHaveLength(1);
+    for (const ok of [
+      "<Tooltip title={label}><span>{label}</span></Tooltip>",
+      "<Dialog title={name} />",
+      'el.getAttribute("aria-label")',
+      'el.hasAttribute("aria-describedby")',
+      "const p = { title: name }; <Dialog {...p}/>",
+      '<div data-title="Play" />',
+      'createElement("span", { "data-title": text })',
+      "const p = { name: title }; <div {...p}/>",
+      'createElement("span", {}, createElement(Dialog, {title: name}))',
+      "const title = button.title === x",
+      'el.querySelector("[aria-label=Play]")',
+    ])
+      expect.soft(nameFindings("x.tsx", ok), ok).toEqual([]);
+  });
+});
 
 describe("interactive elements", () => {
   it("no raw interactive element outside the kit", () => {
