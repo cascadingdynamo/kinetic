@@ -10,44 +10,28 @@
  * A project newer than this app (`readOnlyOf`) opens read-only: the writer refuses every change.
  */
 import { createHash } from "node:crypto";
-import {
-  CURRENT_SCHEMA_VERSION,
-  migrate,
-  newKeyframeId,
-  type Problem,
-  versionProblem,
-} from "@kinetic/project";
-
-/** How many version 1 contents keep their ids (the newest first; one open project needs one). */
-const KEEP = 16;
-const idsByContent = new Map<string, string[]>();
+import { CURRENT_SCHEMA_VERSION, migrate, type Problem, versionProblem } from "@kinetic/project";
 
 /**
- * The keyframe ids for a version 1 project's parsed content, as a `newId` for `migrate` or
- * `migrateText`: each call gives the next id; the same content replays the same ids, in the same
- * order, at every read, and the writer's upgrade uses them too. New ones are minted (and kept)
- * past the end.
+ * A stored draft can outlive the process that upgraded its base. Both migration paths
+ * request missing ids in the same order. Migration skips repeats among generated ids,
+ * and we also skip any ids the file already contains.
  */
 export function keyframeIdsFor(json: unknown): () => string {
-  const key = createHash("sha256")
-    .update(JSON.stringify(json) ?? "")
-    .digest("hex");
-  const ids = idsByContent.get(key) ?? [];
-  idsByContent.delete(key);
-  idsByContent.set(key, ids); // newest last
-  while (idsByContent.size > KEEP) {
-    const oldest = idsByContent.keys().next().value;
-    if (oldest === undefined) break;
-    idsByContent.delete(oldest);
-  }
+  const existing = new Set<string>();
+  const text = JSON.stringify(json, (key, value: unknown) => {
+    if (key === "id" && typeof value === "string") existing.add(value);
+    return value;
+  });
+  const seed = createHash("sha256").update(text ?? "");
   let next = 0;
   return () => {
-    let id = ids[next];
-    if (id === undefined) {
-      id = newKeyframeId();
-      ids.push(id);
-    }
-    next++;
+    let id: string;
+    do {
+      // Six bytes cover all eight base-36 digits and fit in a safe integer.
+      const n = seed.copy().update(`:${next++}`).digest().readUIntBE(0, 6);
+      id = `k_${(n % 36 ** 8).toString(36).padStart(8, "0")}`;
+    } while (existing.has(id));
     return id;
   };
 }

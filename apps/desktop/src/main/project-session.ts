@@ -27,8 +27,13 @@ import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents, type OpeningSources } from "./bundle-components.js";
 import { readWithRetry } from "./keyed-file.js";
-import { buildLoadPayload } from "./load-payload.js";
-import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
+import { buildEditorLoad } from "./load-payload.js";
+import {
+  type BundleComponents,
+  type LoadedProject,
+  loadProjectFolder,
+  projectFileReader,
+} from "./project-folder.js";
 import {
   isGoodProject,
   type OutsideChange,
@@ -477,10 +482,11 @@ export class ProjectSession {
   private readProject(
     changed: readonly string[],
   ): Promise<{ bytes: Buffer | null; writes: number }> {
-    return whileNoWrite(this.dir, this.io, async () => {
+    const reader = projectFileReader(this.dir, this.io);
+    return whileNoWrite(this.dir, reader, async () => {
       const look = async () => ({
         // the load reports one that can't be read
-        bytes: await readWithRetry(this.io, join(this.dir, "project.json")).catch(() => null),
+        bytes: await readWithRetry(reader, join(this.dir, "project.json")).catch(() => null),
         notes: await readAgentNotes(this.dir, this.io),
       });
       let { bytes, notes } = await look();
@@ -539,7 +545,7 @@ export class ProjectSession {
       const { bytes, writes } = await this.readProject(changed);
       if (this.closed) return;
       const loaded = await this.load(bytes);
-      const load = await buildLoadPayload(loaded);
+      const load = await buildEditorLoad(loaded);
       const waveSources = load ? await this.waves.refresh(audioFilesOf(loaded)) : undefined;
       if (this.closed || this.gone) return;
       this.remember(loaded);
@@ -585,14 +591,14 @@ export class ProjectSession {
     const io = session.io;
     if (!(await present(io, abs, "dir", abs)))
       throw new ProjectError("This folder doesn't exist", "missing");
-    if (!(await present(io, join(abs, "project.json"), "file", abs))) {
+    if (!(await present(projectFileReader(abs, io), join(abs, "project.json"), "file", abs))) {
       throw new ProjectError("No project.json in this folder", "noProjectJson");
     }
     let loaded: LoadedProject;
-    let load: Awaited<ReturnType<typeof buildLoadPayload>>;
+    let load: Awaited<ReturnType<typeof buildEditorLoad>>;
     try {
       loaded = await session.load(undefined, seam.opening);
-      load = await buildLoadPayload(loaded);
+      load = await buildEditorLoad(loaded);
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
     }
@@ -613,6 +619,11 @@ export class ProjectSession {
       writes: 0,
     });
     return session;
+  }
+
+  /** A reload that started before this write can finish after it, while bundling components. */
+  get latestWrite(): number {
+    return this.writes;
   }
 
   /**

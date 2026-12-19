@@ -11,6 +11,7 @@ import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
+import { Kbd } from "../../src/ui/look/kit/Kbd.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
@@ -29,7 +30,7 @@ import { Select } from "../../src/ui/look/kit/Select.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 import { Toggle } from "../../src/ui/look/kit/Toggle.js";
-import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
+import { titleRepeatsName, tooltipDescription } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
@@ -247,6 +248,20 @@ describe("a tooltip that only repeats the accessible name describes nothing", ()
     expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones")).toBe(true);
     expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones: Reels")).toBe(true);
     expect(titleRepeatsName("Zoom: Fit", "Zoom")).toBe(true);
+    expect(titleRepeatsName("Safe   Zones", "Safe Zones")).toBe(true);
+  });
+
+  it("keeps new information when the tip leads with the control's name", () => {
+    expect(tooltipDescription("Shadow", "Shadow on: drawn on the clip")).toBe(
+      "on: drawn on the clip",
+    );
+    expect(tooltipDescription("Play", "Play: starts at the current frame")).toBe(
+      "starts at the current frame",
+    );
+    expect(tooltipDescription("Play", "Playback starts here")).toBe("Playback starts here");
+    expect(tooltipDescription("Play", "Play")).toBe("");
+    expect(tooltipDescription("Zoom: Fit", "Zoom")).toBe("");
+    expect(tooltipDescription("Frame 3", "Double-click to edit")).toBe("Double-click to edit");
   });
 
   it("anything that adds words still describes", () => {
@@ -281,6 +296,15 @@ describe("Menu choosers", () => {
     expect(html).not.toContain("k-menu-check");
     expect(html).not.toContain("aria-checked");
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
+  });
+
+  it("keeps the shortcut visible without adding it to the menu item's name", () => {
+    const html = menu(plain);
+    expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Shift\+Z"/);
+    expect(html).toMatch(/<kbd[^>]*aria-hidden="true"[^>]*>Shift\+Z<\/kbd>/);
+    expect(html.match(/aria-keyshortcuts=/g)).toHaveLength(1);
+    // A standalone key in the shortcut list has no control to announce it.
+    expect(renderToStaticMarkup(h(Kbd, { children: "Shift+Z" }))).not.toContain("aria-hidden");
   });
 
   it("choices are radio or checkbox items with aria-checked; only a chosen one draws its check", () => {
@@ -356,6 +380,7 @@ describe("Menu remove action", () => {
     },
     {
       label: u("Output"),
+      shortcut: "Shift+←",
       remove: { label: u("Close Output"), onSelect: () => {} },
       onSelect: () => {},
     },
@@ -366,6 +391,8 @@ describe("Menu remove action", () => {
     expect(html).toContain("k-menu--removes");
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
     expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Delete Backspace"/);
+    expect(html).toContain('aria-keyshortcuts="Shift+ArrowLeft Delete Backspace"');
+    expect(html).toContain(">Shift+←</kbd>");
     // the row's wrapper adds no role of its own
     expect(html.match(/class="k-menu-row" role="none"/g)).toHaveLength(2);
   });

@@ -5,12 +5,32 @@ export const preview = {
   "command.render.retryDisabled": {
     text: "Try Disabled Clips Again",
     slot: "menu",
-    note: "Palette command for clips that took too long to draw in Preview.",
+    note: "Palette command for clips that took too long to draw or were disabled after a crash.",
   },
   "command.render.retryDisabled.does": {
-    text: "Lets Preview draw stopped clips again when they come into view",
+    text: "Resumes Preview and lets Kinetic draw disabled clips again",
     slot: "description",
-    note: "Includes clips outside the current frame. Other renders keep their own state.",
+    note: "Includes clips outside the current frame. Clears crash holds for renders and exports too.",
+  },
+  "preview.crashPaused": {
+    text: "Preview paused after a crash in {project}.",
+    slot: "errorWhat",
+    note: "Kinetic could not identify a single clip to disable in the project named project.",
+  },
+  "preview.resume": {
+    text: "Try Again",
+    slot: "button",
+    note: "Draw this project again after the window crashed. Playback stays stopped.",
+  },
+  "preview.play.paused": {
+    text: "Resume Preview to play",
+    slot: "description",
+    note: "Why the Play button is unavailable after the window crashed.",
+  },
+  "preview.retryFailed": {
+    text: "Couldn't resume rendering. Check that Kinetic can save settings",
+    slot: "toast",
+    note: "Main could not clear the saved record of a rendering failure.",
   },
   "command.preview.nudgeDown": {
     text: "Nudge Down in Preview",

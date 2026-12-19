@@ -14,6 +14,7 @@
  */
 import { FRAME_FIELD_PATHS, FRAME_PROP_PATHS } from "./frame-values.js";
 import { eachKeyed } from "./operations/clips.js";
+import { sameDocument } from "./operations/self-check.js";
 import type { ProjectDoc } from "./operations/types.js";
 
 export type Touched = { clip?: string; path: string[] } | { file: string };
@@ -25,9 +26,6 @@ type Obj = Record<string, unknown>;
 type Out = Exclude<Touched, { file: string }>[];
 
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-
-const same = (a: unknown, b: unknown): boolean =>
-  a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** The ids of a list whose items are all objects with a string id, each once; else null. */
 function idsOf(items: readonly unknown[]): string[] | null {
@@ -56,14 +54,15 @@ function push(out: Out, path: string[], clip: string | undefined): void {
 }
 
 function diffValue(a: unknown, b: unknown, path: string[], clip: string | undefined, out: Out) {
-  if (a === b) return;
+  if (Object.is(a, b)) return;
   if (isObj(a) && isObj(b)) return diffObject(a, b, path, clip, out);
   if (Array.isArray(a) && Array.isArray(b)) {
     const ia = idsOf(a);
     const ib = ia && idsOf(b);
     if (ia && ib) return diffById(a as Obj[], b as Obj[], ia, ib, path, clip, out);
+    if (sameDocument(a, b)) return;
   }
-  if (!same(a, b)) push(out, path, clip);
+  push(out, path, clip);
 }
 
 function diffObject(a: Obj, b: Obj, path: string[], clip: string | undefined, out: Out): void {
@@ -133,7 +132,7 @@ function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): v
     const ca = Array.isArray(t.clips) ? idsOf(t.clips) : null;
     const cb = Array.isArray(next.clips) ? idsOf(next.clips) : null;
     if (ca && cb && reordered(ca, cb)) out.push({ path: ["tracks", id, "clips", "#order"] });
-    else if ((!ca || !cb) && !same(t.clips, next.clips))
+    else if ((!ca || !cb) && !sameDocument(t.clips, next.clips))
       out.push({ path: ["tracks", id, "clips"] });
   }
   if (reordered(ia, ib)) out.push({ path: ["tracks", "#order"] });
@@ -227,7 +226,7 @@ function clipShift(a: Obj, b: Obj): number | undefined {
   if (!Number.isInteger(a.from) || !Number.isInteger(b.from)) return undefined;
   const d = (b.from as number) - (a.from as number);
   if (d === 0) return undefined;
-  for (const m of KEPT_BY_MOVE) if (!same(a[m], b[m])) return undefined;
+  for (const m of KEPT_BY_MOVE) if (!sameDocument(a[m], b[m])) return undefined;
   const ka = keyFrames(a);
   const kb = keyFrames(b);
   if (!ka || !kb) return undefined;
@@ -252,7 +251,7 @@ const fpsOf = (doc: ProjectDoc): unknown => (isObj(doc.settings) ? doc.settings.
 /** A marker for each clip `after` holds moved whole from `before`; none across a rate change
     (it retimes every frame by a factor: never a move). */
 function shiftMarkers(before: ProjectDoc, after: ProjectDoc): Touched[] {
-  if (!same(fpsOf(before), fpsOf(after))) return [];
+  if (!sameDocument(fpsOf(before), fpsOf(after))) return [];
   const was = clipsById(before);
   const out: Touched[] = [];
   for (const [id, b] of clipsById(after)) {

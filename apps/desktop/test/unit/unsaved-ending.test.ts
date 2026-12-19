@@ -288,8 +288,7 @@ describe("invalid input at the end (#286)", () => {
   });
 });
 
-describe("the Code Editor's typing a save refused joins the one question (review 48B C2)", () => {
-  /** A source like the Code Editor's: files a refused save holds. */
+describe("unsaved work in editors joins the one question (review 48B C2)", () => {
   function source(files: string[]) {
     const fns = new Set<() => void>();
     let held = [...files];
@@ -331,15 +330,19 @@ describe("the Code Editor's typing a save refused joins the one question (review
     off();
   });
 
-  it("the quit asks once, naming the file; Quit Without Saving lets it go and quits", async () => {
+  it.each([
+    ["components/Title.ts", "Title.ts"],
+    ["library\\kit.json", "kit.json"],
+    ["Safe Zones", "Safe Zones"],
+  ])("quit names %s without the path and waits for Quit Without Saving", async (file, name) => {
     const off = ending.holdCloseWhileUnsaved();
-    const s = source(["components/Title.ts"]);
+    const s = source([file]);
     const offSrc = ending.registerUnsavedSource(s.src);
     await ending.closeBlocked();
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
       title: "Quit without saving changes?",
-      body: "Your typing in Title.ts isn't in the file.",
+      body: `You have unsaved changes in ${name}.`,
     });
     expect(closed).toBe(0);
     answer = true;
@@ -350,15 +353,28 @@ describe("the Code Editor's typing a save refused joins the one question (review
     off();
   });
 
-  it("with project changes too, one question names both", async () => {
+  it("counts a new Safe Zones set alongside a code file and keeps both on Cancel", async () => {
+    const offCode = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const offZones = ending.registerUnsavedSource(source(["Safe Zones"]).src);
+    expect(await ending.confirmLoseUnsaved("quit")).toBe(false);
+    expect(asked).toMatchObject([{ body: "You have unsaved changes in 2 places." }]);
+    expect(ending.unsavedTotal()).toBe(2);
+    offCode();
+    offZones();
+  });
+
+  it.each([
+    [["Safe Zones"], "Safe Zones"],
+    [["components/Title.ts", "components/Logo.ts"], "2 other places"],
+  ] as const)("with project changes too, one question names both (%s)", async (files, names) => {
     await keepOne();
-    const s = source(["components/Title.ts", "components/Logo.ts"]);
+    const s = source([...files]);
     const offSrc = ending.registerUnsavedSource(s.src);
     expect(await ending.confirmLoseUnsaved("close")).toBe(false);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
       title: "Close without saving changes?",
-      body: "1 change isn't in project.json, and your typing in 2 code files isn't in them.",
+      body: `1 change isn't in project.json. You have unsaved changes in ${names}.`,
     });
     offSrc();
   });

@@ -27,6 +27,7 @@ export {
   unseenWarning,
   withFrameRate,
 } from "./conflicts.js";
+export { draftObservations, replayDraft, stageDraft } from "./draft-replay.js";
 export {
   aspectLabel,
   findFormat,
@@ -226,6 +227,7 @@ export {
 } from "./safe-zones/builtins.js";
 export {
   drawScale,
+  mapRegions,
   PAD as ZONE_PAD,
   readZoneSetFile,
   screensOf,
@@ -296,4 +298,4 @@ export {
   undoFrameRate,
   undoReach,
 } from "./touched.js";
-export { validateProject } from "./validate.js";
+export { checkedProjectLength, validateProject } from "./validate.js";

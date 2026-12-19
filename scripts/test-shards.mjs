@@ -1,5 +1,5 @@
 // Splits the integration test files into shards of about equal run time (issue #179), and checks
-// a shard's wall time against its CI timeout. vitest's own --shard splits by file count, which
+// wall time and stale per-file estimates. vitest's own --shard splits by file count, which
 // piled the heavy files into one shard until it hit the job timeout.
 //
 // The run times live in scripts/integration-durations.json (seconds per file, from slow-disk CI
@@ -148,6 +148,22 @@ export function guardVerdict(seconds, timeoutMin) {
   return { level: "ok", message: `${text}: fine` };
 }
 
+/** A slow file matters only when both the ratio and the extra time are large (#313). */
+export function staleTimings(durations, measured) {
+  const notes = [];
+  for (const [file, ms] of Object.entries(measured)) {
+    const listed = durations[file];
+    const seconds = ms / 1000;
+    if (!(seconds > 2 * listed && seconds - listed > 120)) continue;
+    const fail = seconds > 4 * listed;
+    notes.push({
+      level: fail ? "fail" : "warn",
+      message: `::${fail ? "error" : "warning"}::${file} took ${Math.round(ms) / 1000} s, listed at ${listed} s. Refresh with npm run test:integration:durations -- --run <CI run id>.`,
+    });
+  }
+  return notes;
+}
+
 /**
  * The list after a measured run: `measured` is milliseconds per file name. Measured files
  * replace their entry (whole seconds), the rest stay. With `existing` (the files there are now),
@@ -168,7 +184,8 @@ export function mergeDurations(old, measured, existing) {
 export function measuredFromReport(report) {
   const out = {};
   for (const r of report.testResults ?? []) {
-    if (typeof r.name !== "string" || !r.name.endsWith(".test.ts")) continue;
+    if (typeof r?.name !== "string" || !r.name.endsWith(".test.ts")) continue;
+    if (!Number.isFinite(r.startTime) || !Number.isFinite(r.endTime) || r.startTime < 0) continue;
     if (!(r.endTime > r.startTime)) continue;
     const at = r.name.split("\\").join("/").indexOf(`${INTEGRATION_DIR}/`);
     if (at < 0) continue;
@@ -182,6 +199,10 @@ export function measuredFromReport(report) {
   return out;
 }
 
+function readTimings(path) {
+  return measuredFromReport(JSON.parse(readFileSync(path, "utf8")));
+}
+
 function main(argv) {
   const [cmd, ...rest] = argv;
   if (cmd === "guard") {
@@ -192,9 +213,20 @@ function main(argv) {
       console.error("usage: test-shards.mjs guard --started <epoch seconds> --timeout-min <n>");
       return 2;
     }
-    const v = guardVerdict(Date.now() / 1000 - started, timeoutMin);
-    console.log(v.message);
-    return v.level === "fail" ? 1 : 0;
+    const notes = [guardVerdict(Date.now() / 1000 - started, timeoutMin)];
+    const durations = readDurations();
+    for (const path of ["integration-timing.json", "integration-timing.alone.json"]) {
+      let measured;
+      try {
+        measured = readTimings(path);
+      } catch (error) {
+        if (error.code !== "ENOENT") console.log(`::warning::Cannot read timings from ${path}.`);
+        continue;
+      }
+      notes.push(...staleTimings(durations, measured));
+    }
+    for (const note of notes) console.log(note.message);
+    return notes.some((note) => note.level === "fail") ? 1 : 0;
   }
   if (cmd === "refresh") {
     let paths = rest;
@@ -217,8 +249,7 @@ function main(argv) {
         return 2;
       }
       const measured = {};
-      for (const p of paths)
-        Object.assign(measured, measuredFromReport(JSON.parse(readFileSync(p, "utf8"))));
+      for (const p of paths) Object.assign(measured, readTimings(p));
       const doc = JSON.parse(readFileSync(DURATIONS_FILE, "utf8"));
       doc.files = mergeDurations(doc.files, measured, listIntegrationFiles());
       writeFileSync(DURATIONS_FILE, `${JSON.stringify(doc, null, 2)}\n`);

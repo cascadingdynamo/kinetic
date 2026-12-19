@@ -18,6 +18,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { hitAreas } from "./hit-areas.js";
+import { layoutSettled } from "./layout-settled.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -93,12 +94,11 @@ describe("go to frame: the readout", () => {
     expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(VALUE)})`)).toBe(true);
     expect(await a.ui("document.activeElement.tagName")).toBe("BUTTON");
     expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 42");
-    // Keyboard focus shows the tip at once, and the readout is described by it.
+    // Keyboard focus shows the full tip. The control exposes the hint and shortcut separately.
     await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"), {
       timeout: INPUT_WAIT_MS,
     });
-    // The focused button itself is described by the hint, and names its shortcut.
-    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit (G)");
+    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit");
     expect(await a.ui("document.activeElement.getAttribute('aria-keyshortcuts')")).toBe("G");
 
     press(a, "Enter");
@@ -524,19 +524,18 @@ describe("tooltips: what a screen reader hears", () => {
     const zones = '.k-transport [aria-label^="Safe Zones:"]';
     expect(await a.ui(`!!document.querySelector(${JSON.stringify(zones)})`)).toBe(true);
     expect(await attr(a, zones, "aria-describedby")).toBe(null);
-    // No control anywhere is described by its own name again.
-    const repeats = await a.ui(`[...document.querySelectorAll('[aria-describedby]')].filter((e) => {
-      const name = (e.getAttribute('aria-label') ?? e.textContent ?? '').trim();
-      const desc = e.getAttribute('aria-describedby').split(/\\s+/)
-        .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
-      return desc === name || desc.startsWith(name + ' (') || name.startsWith(desc + ':');
-    }).map((e) => e.getAttribute('aria-label') ?? e.textContent)`);
-    expect(repeats).toEqual([]);
+    const { names, problems } = await a.axNames();
+    expect(names).toContain("Play");
+    expect(problems).toEqual([]);
   });
 
   it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {
     const a = await open();
-    expect(await describedAs(a, VALUE)).toBe("Double-click to edit (G)");
+    expect(await describedAs(a, VALUE)).toBe("Double-click to edit");
+    // The zoom gesture is part of the hint itself.
+    const zoom = '.k-transport [aria-label^="Zoom:"]';
+    expect(await describedAs(a, zoom)).toContain("+wheel");
+    expect(await attr(a, zoom, "aria-keyshortcuts")).toBe(null);
     // The copy is read through aria-describedby only, never as page text of its own.
     expect(
       await a.ui(`[...document.querySelectorAll('.k-tip-anchor > .k-visually-hidden')]
@@ -579,19 +578,17 @@ describe("tooltips: what a screen reader hears", () => {
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
     const a = await open([520, 700]);
-    await a.waitFor(
-      "document.querySelector('[data-transport-bar]').getBoundingClientRect().width < 460",
-      {
-        label: "the preview is narrow",
-      },
+    // The readout can hide while the dock is resizing and when the clock also disappears.
+    await a.whenSettled();
+    const { x, y, width, height } = await layoutSettled(
+      a,
+      `.k-transport-row[data-compact]:not([data-tiny]) ${TIMECODE}`,
     );
-    await a.waitFor(
-      `getComputedStyle(document.querySelector('[data-frame-readout]')).visibility === "hidden"`,
-      {
-        label: "the frame number is hidden",
-      },
-    );
-    const timecode = await rect(a, TIMECODE);
+    expect(width).toBeGreaterThan(0);
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).visibility`),
+    ).toBe("hidden");
+    const timecode: Rect = [x, y, width, height];
     const controls = await rect(a, ".k-transport-controls");
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });

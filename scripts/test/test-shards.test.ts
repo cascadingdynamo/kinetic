@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -15,6 +16,7 @@ const {
   balancedShard,
   expandBalancedShard,
   guardVerdict,
+  staleTimings,
   mergeDurations,
   fileSeconds,
 } = shards;
@@ -174,6 +176,53 @@ describe("guardVerdict", () => {
   });
 });
 
+describe("stale integration timings (#313)", () => {
+  it("needs both more than double and over 120 extra seconds, and fails above quadruple", () => {
+    const check = (listed: number, seconds: number) =>
+      staleTimings({ file: listed }, { file: seconds * 1000 });
+    expect(check(200, 400)).toEqual([]);
+    expect(check(10, 130)).toEqual([]);
+    expect(check(200, 400.001)[0].level).toBe("warn");
+    expect(check(100, 400)[0].level).toBe("warn");
+    expect(check(100, 400.001)[0].level).toBe("fail");
+    expect(staleTimings({}, { unlisted: 500_000 })).toEqual([]);
+    expect(check(287, 766.8171)[0].message).toMatch(/::warning::.*file.*766\.817 s.*287 s/);
+  });
+
+  it("checks both reports independently of the job timeout, even when one is absent", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "kinetic-timing-"));
+    const script = join(dirname(shards.DURATIONS_FILE), "test-shards.mjs");
+    const run = (elapsed = 0) =>
+      spawnSync(
+        process.execPath,
+        [script, "guard", "--started", String(Date.now() / 1000 - elapsed), "--timeout-min", "30"],
+        { cwd, encoding: "utf8", timeout: 60_000 },
+      );
+    const durations = shards.readDurations();
+    const report = (path: string, file: string, factor: number) => {
+      const name = `${shards.INTEGRATION_DIR}/${file}`;
+      const endTime = durations[file] * factor * 1000;
+      writeFileSync(
+        join(cwd, path),
+        JSON.stringify({ testResults: [{ name, startTime: 0, endTime }] }),
+      );
+    };
+    try {
+      expect(run(1621).status).toBe(1);
+      report("integration-timing.json", "app-settings-window.test.ts", 3);
+      expect(run()).toMatchObject({ status: 0, stdout: expect.stringContaining("::warning::") });
+      writeFileSync(join(cwd, "integration-timing.json"), "{");
+      report("integration-timing.alone.json", "app-timeline-frames.alone.test.ts", 200);
+      const result = run();
+      expect(result.status).toBe(1);
+      expect(result.stdout).toMatch(/::warning::.*integration-timing.json/);
+      expect(result.stdout).toMatch(/::error::.*app-timeline-frames.alone.test.ts/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("mergeDurations", () => {
   it("replaces measured files, keeps the others, and rounds to seconds", () => {
     const merged = mergeDurations({ "a.test.ts": 10, "b.test.ts": 20 }, { "a.test.ts": 12_400 });
@@ -246,6 +295,12 @@ describe("listIntegrationFiles", () => {
 });
 
 describe("measuredFromReport", () => {
+  it("never counts a missing start as time since the epoch", () => {
+    const name = "apps/desktop/test/integration/a.test.ts";
+    const testResults = [{ name, startTime: null, endTime: 1_700_000_000_000 }];
+    expect(measuredFromReport({ testResults })).toEqual({});
+  });
+
   it("keys each file by its path under the integration folder", () => {
     const root = "/w/apps/desktop/test/integration";
     const out = measuredFromReport({

@@ -46,7 +46,7 @@ export function togglePlayback(): void {
 }
 
 /** Checks names one clip. The palette retries every clip the Preview stopped. */
-export function retryDisabled(clip?: string): boolean {
+export function retryDisabled(clip?: string | null): boolean {
   return runBy() === undefined && retryPreview(clip);
 }
 
@@ -82,7 +82,11 @@ export function registerPlaybackCommands(): () => void {
       // a project 0 frames long (no clips, its length matching the final clip) has nothing to
       // play; Pause is never held back (the store pauses when the length drops to 0 anyway)
       unavailable: () =>
-        s().project && !canPlay(s()) && !s().playback.playing ? t("preview.play.empty") : undefined,
+        s().project?.load?.recovery?.unknown === 2
+          ? t("preview.play.paused")
+          : s().project && !canPlay(s()) && !s().playback.playing
+            ? t("preview.play.empty")
+            : undefined,
       run: togglePlayback,
     },
     {

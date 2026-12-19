@@ -9,19 +9,27 @@
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
+  closeSync,
   constants,
+  copyFileSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync as readChunkSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, say, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { fitFileName } from "../shared/file-name.js";
-import { readPlainFile } from "./bounded-file.js";
+import { FileSizeChanged, PLAIN_READ_FLAGS, readPlainFile } from "./bounded-file.js";
 import { jsonTextWithin } from "./store-json.js";
 
 /**
@@ -111,8 +119,23 @@ async function durableWriteNew(path: string, data: string | Uint8Array): Promise
     await fh.writeFile(data);
     await fh.sync();
   } catch (e) {
+    // Keep the handle open so its identity cannot be reused. Another writer
+    // may already have replaced this name, even with a file of the same size.
+    try {
+      const made = await fh.stat({ bigint: true });
+      const now = await fsp.lstat(path, { bigint: true });
+      if (
+        made.ino > 0n &&
+        made.dev !== undefined &&
+        now.dev === made.dev &&
+        now.ino === made.ino &&
+        now.isFile()
+      )
+        await fsp.unlink(path);
+    } catch {
+      // Unknown identity or failed cleanup: keep the original write error.
+    }
     await fh.close().catch(() => {});
-    await fsp.rm(path, { force: true });
     throw e;
   }
   await fh.close();
@@ -631,6 +654,63 @@ export async function writeJsonAtomic(
   await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
+interface PreparedRename {
+  discardSync(): void;
+  landedSync(): boolean;
+}
+
+/** One store's serial writes. A successful final save owns both the file and the
+    in-memory result, even if the application keeps running afterwards. */
+export class StoreWriter {
+  private active: { rename?: PreparedRename } | undefined;
+
+  /** Under the write lock at shutdown. The rename may finish before its promise
+      settles, even during our read. In that case take the file after the rename
+      and keep the delayed callback from putting its older values back in memory. */
+  readForFlush(path: string): { bytes: Buffer | undefined; landed: boolean } | undefined {
+    try {
+      const rename = this.active?.rename;
+      if (!rename?.landedSync()) {
+        const bytes = readSync(path);
+        if (!rename?.landedSync()) return { bytes, landed: false };
+      }
+      const bytes = readStoreSync(path);
+      this.active = undefined;
+      return { bytes, landed: true };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** False if the final save took over. */
+  async write(path: string, data: unknown, io: FileIo, follow = true): Promise<boolean> {
+    const active: { rename?: PreparedRename } = {};
+    this.active = active;
+    try {
+      await writeTextAtomic(path, jsonFileText(data), io, {
+        follow,
+        beforeRename: (rename) => {
+          if (this.active !== active) return false;
+          active.rename = rename;
+          return true;
+        },
+      });
+      return this.active === active;
+    } catch (e) {
+      if (this.active === active) throw e;
+      return false;
+    } finally {
+      this.active = undefined;
+    }
+  }
+
+  saveSync(dir: string, name: string, data: unknown): boolean {
+    if (!writeJsonSync(dir, name, data, undefined, this.active?.rename?.discardSync)) return false;
+    this.active = undefined;
+    return true;
+  }
+}
+
 /**
  * Writes `text` to `path` atomically (temp file beside it, flushed, renamed over it, folder
  * synced). A symlinked file is written through to its target and an existing file keeps its mode;
@@ -641,8 +721,15 @@ export async function writeTextAtomic(
   path: string,
   text: string | Uint8Array,
   io: FileIo,
-  /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
-  { follow = true }: { follow?: boolean } = {},
+  {
+    follow = true,
+    beforeRename,
+  }: {
+    /** False: replace a symlink at `path` instead of writing through it. */
+    follow?: boolean;
+    /** A last synchronous save can revoke this write, even during a busy rename's retry. */
+    beforeRename?: (rename: PreparedRename) => boolean;
+  } = {},
 ): Promise<void> {
   let file = path;
   if (follow) {
@@ -665,11 +752,24 @@ export async function writeTextAtomic(
   if (mode !== undefined) await io.access(file, constants.W_OK);
   // unique per write: two writes at once never share a temp file
   const tmp = tempBeside(file);
+  let discarded = false;
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
+    if (
+      beforeRename &&
+      !beforeRename({
+        discardSync: () => {
+          discarded ||= REAL_SYNC_IO.discardSync(tmp);
+        },
+        // A successful rename consumes its source. Our own cleanup does too.
+        landedSync: () => !discarded && !REAL_SYNC_IO.stampSync(tmp),
+      })
+    )
+      throw new TargetChanged();
     await renameWithRetry(io, tmp, file);
   } catch (e) {
+    discarded = true;
     await io.rm(tmp).catch(() => {}); // the write's own error is the one to report
     throw e;
   }
@@ -682,11 +782,67 @@ export interface SyncIo {
   sleepSync(ms: number): void;
 }
 
-const REAL_SYNC_IO: SyncIo = {
+const REAL_SYNC_IO = {
   renameSync,
+  discardSync(tmp: string): boolean {
+    try {
+      unlinkSync(tmp);
+      return true;
+    } catch (e) {
+      // The rename may have consumed its source since the last read. A retry must know that.
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return false;
+    }
+  },
   // blocks this thread only: nothing else may run while the session ends
-  sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  sleepSync: (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  stampSync(path: string) {
+    try {
+      const { size, mtimeMs } = statSync(path);
+      return { size, mtimeMs };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return undefined;
+    }
+  },
+  /** As readStoreFile, only for a final save interrupting a read. */
+  readStoreSync(path: string) {
+    const fd = openSync(realpathSync(path), PLAIN_READ_FLAGS);
+    try {
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.size > MAX_SETTINGS_FILE_BYTES)
+        throw new Error("Expected a plain file within the settings size limit");
+      const bytes = Buffer.alloc(file.size + 1);
+      let n = 0;
+      while (n < bytes.length) {
+        const read = readChunkSync(fd, bytes, n, bytes.length - n, n);
+        if (!read) break;
+        n += read;
+      }
+      if (n !== file.size) throw new FileSizeChanged("File size changed during read");
+      return bytes.subarray(0, n);
+    } finally {
+      closeSync(fd);
+    }
+  },
+  /** A final save must keep the existing changes before it replaces their file. */
+  copyToFreeSync(path: string, nameOf: (n: number) => string): string {
+    const source = lstatSync(path);
+    if (!source.isFile() || source.size > MAX_SETTINGS_FILE_BYTES)
+      throw new Error("Expected a plain file within the settings size limit");
+    for (let n = 1; ; n++) {
+      const aside = nameOf(n);
+      try {
+        copyFileSync(path, aside, constants.COPYFILE_EXCL);
+        return aside;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
+      }
+    }
+  },
 };
+
+export const { copyToFreeSync, readStoreSync, stampSync } = REAL_SYNC_IO;
 
 /** The bytes of `path` now, for a synchronous write onto them (`writeJsonSync`); undefined when
     there are none or they can't be read. */
@@ -713,6 +869,7 @@ export function writeJsonSync(
   name: string,
   data: unknown,
   io: SyncIo = REAL_SYNC_IO,
+  discardEarlier?: () => void,
 ): boolean {
   let file = join(dir, name);
   try {
@@ -730,6 +887,9 @@ export function writeJsonSync(
   }
   try {
     writeFileSync(tmp, jsonFileText(data));
+    // Only once this write is ready. A rename already dispatched must finish first
+    // or find its source gone, including on a Windows retry.
+    discardEarlier?.();
     for (let attempt = 0; ; attempt++) {
       try {
         io.renameSync(tmp, file);

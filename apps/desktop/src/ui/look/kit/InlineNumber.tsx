@@ -151,8 +151,12 @@ interface FieldBaseProps extends SharedProps {
   /** How the value is written at rest and as typing's starting text (a time in the user's
       format, as the readout's `format`); also its accessible value. `parse` reads it back. */
   format?: (value: number) => string;
-  /** A scrub started: the `onCommit`s until `onGestureEnd` are one gesture's live values. */
-  onGestureStart?: () => void;
+  /** Pending input, or null whenever the field goes back to showing its value. */
+  onDraftChange?: (text: string | null) => void;
+  /** Reserve the target at press instead of first movement. A click then ends the gesture with false. */
+  gestureStart?: "press" | "move";
+  /** One gesture through `onGestureEnd`. The owner can cancel it before another edit. */
+  onGestureStart?: (cancel: () => void) => void;
 }
 
 /** How a scrub ends: kept (true), or cancelled (false: Esc, a lost pointer, the field going
@@ -462,6 +466,8 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     disabled = false,
     compact = false,
     mixed = false,
+    onDraftChange,
+    gestureStart = "move",
     onGestureStart,
     onGestureEnd,
     keep: keepProp,
@@ -496,8 +502,10 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   /** The same, at once: a blur that Enter or Esc causes must see the draft already cleared. */
   const draftNow = useRef<string | null>(null);
   const setDraft = (next: string | null) => {
+    if (next === draftNow.current) return;
     draftNow.current = next;
     setDraftState(next);
+    onDraftChange?.(next);
   };
   const [invalid, setInvalid] = useState(false);
 
@@ -565,12 +573,15 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     // several values: the scrub counts its distance, unclamped (each value is kept in min..max
     // by the owner), and the dash stays (review R1)
     const start = startedMixed ? distanceScrub(range) : { ...range, value: from };
+    const begin = () => {
+      if (abortScrub.current) onGestureStart?.(abortScrub.current);
+    };
     const g = startScrub(
       { ...start, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
         onStart: () => {
           setScrubbing(true);
-          onGestureStart?.();
+          if (gestureStart === "move") begin();
         },
         onValue: (n) => {
           if (startedMixed) commit.scrub(clampNumber(from + n, min, max), n);
@@ -580,7 +591,6 @@ function InlineNumberField(props: InlineNumberFieldProps) {
           }
         },
         onEnd: (committed) => {
-          abortScrub.current = null;
           setScrubbing(false);
           setLive(undefined);
           onGestureEnd?.(committed);
@@ -591,12 +601,20 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       target: e.currentTarget,
       scrub: g,
       onClick,
+      onFinish: () => {
+        abortScrub.current = null;
+        if (gestureStart === "press" && !g.started) onGestureEnd?.(false);
+      },
       pointerId: e.pointerId,
     });
+    if (gestureStart === "press") begin();
   };
   // Unmounted mid-scrub (the panel closed): the gesture is cancelled, nothing written.
   useEffect(() => () => abortScrub.current?.(), []);
-  useEndOnUnmount(open, onEditingChange);
+  useEndOnUnmount(open, () => {
+    if (draftNow.current !== null) onDraftChange?.(null);
+    onEditingChange?.(false);
+  });
 
   const nameCut = useIsCut(nameEl, [name]);
   const unitCut = useIsCut(unitEl, [unit]);
@@ -631,6 +649,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
           ? (e) => {
               if (e.button !== 0) return;
               e.preventDefault();
+              if (abortScrub.current) return;
               // Typing is open: a valid entry is kept and the scrub starts from it; anything
               // else is dropped quietly (no error flashes on the way to a drag).
               let from = current;
@@ -685,6 +704,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
         onPointerDown={(e) => {
           if (disabled || e.button !== 0 || open.current) return;
           e.preventDefault();
+          if (abortScrub.current) return;
           if (scrub) beginScrub(e, BOX_SCRUB_PX, current, openTyping);
           else openTyping();
         }}
@@ -772,6 +792,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
                 : fieldKeyValue(e.key, e, typed ?? value, range);
             if (n === undefined) return;
             e.preventDefault();
+            if (abortScrub.current) return; // A step must never start from the pointer's preview.
             setDraft(null);
             setInvalid(false);
             reselect.current = true;

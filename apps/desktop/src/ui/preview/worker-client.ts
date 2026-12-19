@@ -16,6 +16,7 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { disabledClips, SlowDraw } from "../../shared/render-recovery.js";
 import { pictureOf, workerMessage, workerStopped } from "../../shared/worker-messages.js";
 import { checkLoad, clipErrorsOf } from "../../shared/worker-words.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
@@ -88,6 +89,7 @@ interface Waiter<T> {
 
 interface FrameRequest extends Waiter<PreviewFrame> {
   frame: number;
+  previewId: number | undefined;
   /** A retry belongs to the next request, even if this one has to restart. */
   skip: string[];
   /** Clips the watchdog stopped while drawing this request (they get a "stopped" clip error). */
@@ -114,7 +116,11 @@ export class PreviewWorker {
   private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
   private payload: LoadPayload | undefined;
+  private activation: { id: number; accepted: boolean } | undefined;
   private readonly skip = new Set<string>();
+  private crashed: string[] = [];
+  private readonly notice = new SlowDraw();
+  private readonly seen = new Set<string>();
   private expecting: Expect[] = [];
   private inFlight: FrameRequest | undefined;
   private queued: { frame: number; waiter: Waiter<PreviewFrame> } | undefined;
@@ -128,7 +134,7 @@ export class PreviewWorker {
   private readonly onDiag: (m: DiagMessage) => void;
   /** Ends the whenSettled probe (test hooks only): busy while a load or frame is owed. */
   private readonly offProbe = addBusyProbe(() =>
-    this.expecting.length > 0 || this.queued ? "preview render" : null,
+    this.expecting.length > 0 || this.inFlight || this.queued ? "preview render" : null,
   );
 
   /** `onDiag` receives the worker's crash events and the watchdog's stops (default: to main, on
@@ -138,9 +144,12 @@ export class PreviewWorker {
       frameTimeoutMs?: number;
       stallTimeoutMs?: number;
       onDiag?: (m: DiagMessage) => void;
+      /** A one-frame snapshot has already passed main's separate beginSnapshot check. */
+      snapshotId?: number;
     } = {},
   ) {
     this.onDiag = o.onDiag ?? sendWorkerDiag;
+    if (o.snapshotId !== undefined) this.activation = { id: o.snapshotId, accepted: true };
     this.frameTimeoutMs = o.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS;
     this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
@@ -149,18 +158,33 @@ export class PreviewWorker {
       the components it loaded. */
   load(p: LoadPayload): Promise<Loaded> {
     if (this.disposed) return Promise.reject(new Error("the preview worker is disposed"));
+    if (p.recovery?.unknown === 2)
+      return Promise.reject(new PreviewRenderError("Rendering paused after a crash", true));
+    // A frame can already be queued behind this load before the worker replies. On a schema
+    // failure it keeps drawing the prior project, so keep that project's holds and restart data.
+    const retained =
+      this.payload &&
+      (this.crashed.length || this.skip.size) &&
+      !checkLoad([], p.project, {}).projectLoaded;
     const codeChanged =
-      this.payload !== undefined && this.payload.componentCode !== p.componentCode;
-    if (codeChanged) this.skip.clear();
-    this.payload = p;
+      !retained && this.payload !== undefined && this.payload.componentCode !== p.componentCode;
+    const recoveryChanged = !retained && this.payload?.recovery?.revision !== p.recovery?.revision;
+    if (!retained) {
+      if (codeChanged) this.skip.clear();
+      this.crashed = disabledClips(p.project, p.recovery).map(({ error }) => error.clipId);
+      if (recoveryChanged && this.payload) this.activation = undefined;
+      this.payload = p;
+    }
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject };
+      if (recoveryChanged && this.worker)
+        this.failAll(new SupersededError(this.inFlight?.frame ?? 0));
       if (codeChanged && this.worker && this.expecting.length > 0) {
         // The old code may be frozen (e.g. a loop at module top level): start over with the new.
         this.respawn([waiter]);
         return;
       }
-      this.post({ type: "load", ...p });
+      this.postLoad(p);
       this.expecting.push({ kind: "load", waiters: [waiter], project: p.project });
       this.guard();
     });
@@ -242,15 +266,28 @@ export class PreviewWorker {
     this.ensureWorker().postMessage(m);
   }
 
+  private postLoad({ project, componentCode, assets }: LoadPayload): void {
+    this.post({ type: "load", project, componentCode, assets });
+  }
+
   private send(frame: number, waiter: Waiter<PreviewFrame>): void {
+    if (
+      this.activation &&
+      !this.activation.accepted &&
+      this.payload?.previewId === this.activation.id
+    ) {
+      waiter.reject(new SupersededError(frame));
+      return;
+    }
     if (!this.worker && this.payload) {
       // The last worker was stopped (a stall or a crash): load the project into a new one first.
-      this.post({ type: "load", ...this.payload });
+      this.postLoad(this.payload);
       this.expecting.push({ kind: "load", waiters: [], project: this.payload.project });
     }
     const req: FrameRequest = {
       frame,
       ...waiter,
+      previewId: this.payload?.previewId,
       skip: [...this.skip],
       stopped: new Set(),
       watchdogErrors: [],
@@ -261,11 +298,35 @@ export class PreviewWorker {
     this.guard();
   }
 
+  /** Only the first frame of each live document waits for main to retain its source. */
+  private async activate(req: FrameRequest, id: number): Promise<void> {
+    const worker = this.worker;
+    const load = this.payload;
+    try {
+      const accepted = await window.kinetic.project.beginPreview(id, load?.recovery?.revision);
+      if (this.worker !== worker || this.inFlight !== req) return;
+      this.activation = { id, accepted };
+      if (accepted && this.payload === load) this.postFrame(req);
+      else {
+        req.reject(new SupersededError(req.frame));
+        this.next();
+      }
+      this.guard();
+    } catch (e) {
+      if (this.worker === worker && this.inFlight === req) this.failAll(e as Error);
+    }
+  }
+
   private postFrame(req: FrameRequest): void {
+    if (req.previewId !== undefined && req.previewId !== this.activation?.id) {
+      void this.activate(req, req.previewId);
+      return;
+    }
+    this.seen.clear();
     this.post({
       type: "bitmap",
       frame: req.frame,
-      skip: req.skip,
+      skip: [...req.skip, ...this.crashed],
       frameTimeoutMs: this.frameTimeoutMs,
     });
     this.expecting.push({ kind: "frame", req });
@@ -287,6 +348,7 @@ export class PreviewWorker {
   }
 
   private disarm(): void {
+    this.notice.clear();
     clearTimeout(this.timer);
     this.timer = undefined;
     this.drawing = false;
@@ -298,8 +360,8 @@ export class PreviewWorker {
     const head = this.expecting[0];
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!head) return;
-    const phase = head.kind === "load" ? "loading the project" : "drawing the frame";
+    if (!head && !this.inFlight) return;
+    const phase = head?.kind === "load" ? "loading the project" : "drawing the frame";
     const ms = this.stallTimeoutMs;
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -310,8 +372,18 @@ export class PreviewWorker {
 
   private handle(m: FromWorker): void {
     switch (m.type) {
-      case "drawing":
-        clearTimeout(this.timer);
+      case "drawing": {
+        if (
+          this.seen.has(m.clipId) ||
+          this.inFlight?.skip.includes(m.clipId) ||
+          this.crashed.includes(m.clipId)
+        )
+          throw new PreviewRenderError("The render worker sent an invalid message");
+        this.seen.add(m.clipId);
+        this.disarm();
+        const id = this.inFlight?.previewId;
+        if (id !== undefined)
+          this.notice.start(m, (draw) => window.kinetic.project.slowDraw(id, draw));
         this.drawing = true;
         this.timer = setTimeout(() => {
           const stop = () => this.restart(m.clipId, m.component, m.frame);
@@ -322,7 +394,9 @@ export class PreviewWorker {
           void held.then(() => !this.disposed && this.drawing && stop());
         }, this.frameTimeoutMs);
         return;
+      }
       case "drew":
+        this.notice.clear();
         this.drew = true;
         this.drawing = false;
         this.guard();
@@ -364,6 +438,7 @@ export class PreviewWorker {
         return;
       }
       case "fatal": {
+        this.notice.clear();
         this.drew = false;
         this.drawing = false;
         const e = this.expecting.shift();
@@ -425,10 +500,11 @@ export class PreviewWorker {
     ];
     this.expecting = [];
     if (!this.payload) return;
-    this.post({ type: "load", ...this.payload });
+    this.postLoad(this.payload);
     this.expecting.push({ kind: "load", waiters, project: this.payload.project });
     const req = this.inFlight;
     if (req) {
+      req.previewId = this.payload.previewId;
       if (req.code !== this.payload.componentCode) {
         req.code = this.payload.componentCode;
         req.skip = [];
@@ -447,8 +523,8 @@ export class PreviewWorker {
     this.worker = undefined;
     for (const e of this.expecting) {
       if (e.kind === "load") for (const w of e.waiters) w.reject(err);
-      else e.req.reject(err);
     }
+    this.inFlight?.reject(err);
     this.expecting = [];
     this.inFlight = undefined;
     const q = this.queued;

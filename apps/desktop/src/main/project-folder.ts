@@ -1,13 +1,16 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quoted, say } from "@kinetic/engine";
 import { type Problem, parseProjectText } from "@kinetic/project";
+import { ProjectError } from "../shared/project-error.js";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
+import { kindOf } from "./local-folder.js";
 import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
-import { readlinkOnce, wayOut } from "./way-out.js";
+import { LinkReadError, readlinkOnce, traceLinks, wayOut } from "./way-out.js";
 
 export interface LoadedProject {
   dir: string;
@@ -21,6 +24,8 @@ export interface LoadedProject {
   componentFiles: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
+  /** Metadata of the assets accepted by this load, if requested and the load reached that step. */
+  assetStamp?: { hash: string; incomplete: boolean };
   problems: Problem[];
 }
 
@@ -46,6 +51,39 @@ export interface LoadOptions {
   io?: Partial<FileIo>;
   bundle?: BundleComponents;
   bytes?: Buffer | null;
+  /** Compare assets across reads without opening the media. */
+  trackAssets?: boolean;
+}
+
+const OUTSIDE = say`project.json must point to a file inside the project folder`;
+
+/** For project.json only. The lock lookup and each read attempt check their own path. */
+export function projectFileReader(dir: string, io: FileIo): FileIo {
+  const named = join(dir, "project.json");
+  async function checked(file: string) {
+    if (file === named && !(await io.lstat(file)).isSymbolicLink()) return file;
+    const root = await io.realpath(dir);
+    const target = await traceLinks(root, resolve(file), {
+      also: resolve(dir),
+      readlink: io.readlink,
+      rejectUnreadable: true,
+    }).catch((e) => {
+      // Keep the existing disk error handling and busy-file retries.
+      throw e instanceof LinkReadError ? e.cause : e;
+    });
+    if (target.outside) throw new ProjectError(OUTSIDE, "unreadable");
+    return target.path;
+  }
+  return {
+    ...io,
+    async realpath(file) {
+      return io.realpath(await checked(file));
+    },
+    // Use a plain file handle even on the initial, uncapped read.
+    async readFile(file, limit = Number.POSITIVE_INFINITY) {
+      return io.readFile(await checked(file), limit);
+    },
+  };
 }
 
 /** Reads a project folder. Read-only: never writes anything under `dir` (an older project.json
@@ -65,19 +103,21 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   };
 
   let bytes: Buffer | null;
+  let problem = say`${en["project.write.unreadable.what"].text}`;
   try {
-    bytes = o.bytes !== undefined ? o.bytes : await io.readFile(projectFile);
-  } catch {
+    bytes =
+      o.bytes !== undefined ? o.bytes : await projectFileReader(dir, io).readFile(projectFile);
+  } catch (error) {
+    if (error instanceof ProjectError) problem = OUTSIDE;
     bytes = null;
   }
   if (bytes === null) {
+    // Even a failed read supplied by a caller must not follow the link to diagnose it.
+    const missing = (await kindOf(io, projectFile).catch(() => null)) === "missing";
     loaded.problems.push({
       severity: "error",
       code: "schema",
-      // another program may hold it: it's there, but can't be read
-      message: existsSync(projectFile)
-        ? say`${en["project.write.unreadable.what"].text}`
-        : say`project.json not found`,
+      message: missing ? say`project.json not found` : problem,
       path: [],
       file: "project.json",
     });
@@ -112,6 +152,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   const assets = assetEntries(parsed.json);
   const realRoot = assets.length > 0 ? await realpath(root).catch(() => root) : root;
   const links = { readlink: readlinkOnce(), also: root };
+  const stamp = o.trackAssets ? createHash("sha256") : undefined;
   for (const a of assets) {
     const abs = resolve(root, a.path);
     const rel = relative(root, abs);
@@ -129,8 +170,10 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       continue;
     }
     let realRel: string | undefined;
+    let file: BigIntStats | undefined;
     try {
-      if (!endless && (await stat(abs)).isFile()) realRel = relative(realRoot, await realpath(abs));
+      if (!endless) file = await stat(abs, { bigint: true });
+      if (file?.isFile()) realRel = relative(realRoot, await realpath(abs));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
@@ -145,7 +188,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         continue;
       }
     }
-    if (realRel === undefined) {
+    if (realRel === undefined || !file) {
       loaded.problems.push({
         severity: "error",
         code: "missing-asset-file",
@@ -164,6 +207,24 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       continue;
     }
     loaded.assetFiles.set(a.id, abs);
+    // Use the stat already needed for this file. No second path lookup or media read.
+    stamp?.update(
+      JSON.stringify([
+        a.id,
+        a.path,
+        realRel,
+        String(file.dev),
+        String(file.ino),
+        String(file.size),
+        String(file.mtimeNs),
+        String(file.ctimeNs),
+      ]),
+    );
   }
+  if (stamp)
+    loaded.assetStamp = {
+      hash: stamp.digest("hex"),
+      incomplete: loaded.assetFiles.size !== assets.length,
+    };
   return loaded;
 }

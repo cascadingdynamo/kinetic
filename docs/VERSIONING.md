@@ -37,7 +37,7 @@ The extension API has its own version, `KINETIC_API_VERSION`, separate from the 
 
 - `main` holds releases only. You cannot commit on it (the pre-commit hook refuses). Work on a feature branch.
 - Merge pull requests into `main` with a **merge commit** (not squash and not rebase), so each commit's label survives. Squashing would collapse everything into one label.
-- When a merge reaches `main` and CI has passed on that commit, the release workflow computes the version and creates a draft GitHub Release whose notes are that version's changelog. It builds the Windows and Linux packages, attaches them, smoke-tests them, and only then publishes the release; GitHub creates the tag `vX.Y.Z` at that moment. If a step fails, the draft stays unpublished and merging the fix computes the same version. It makes no commits back to `main`. Details: [packaging guide](guide/packaging.md#how-a-release-is-made).
+- When a merge reaches `main` and CI has passed on that commit, the release workflow computes the version and creates a draft GitHub Release whose notes are that version's changelog. It builds the Windows and Linux packages, attaches them, smoke-tests them and [attests their manifest](guide/packaging.md#update-files) for the commit CI tested. After a final check it publishes the same draft by ID. GitHub creates the tag `vX.Y.Z` at that moment. If a check fails, the draft stays unpublished and merging the fix computes the same version. It makes no commits back to `main`. See the [packaging guide](guide/packaging.md#how-a-release-is-made).
 - The app in development (`npm run desktop:dev`, tests) shows the latest tag (`git describe --tags --abbrev=0`). Packages follow the build-version rule below.
 
 ## Build versions
