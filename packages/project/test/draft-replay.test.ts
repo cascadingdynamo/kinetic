@@ -334,6 +334,42 @@ function font(path: string, id?: string): OperationCall {
   return { type: "addAsset", payload: { asset: { ...(id ? { id } : {}), type: "font", path } } };
 }
 
+function replaceCurrentFont(doc: ProjectDoc, id: "inter" | "heading") {
+  return run(
+    doc,
+    prop("font", id === "inter" ? "heading" : "inter"),
+    { type: "removeAsset", payload: { asset: id } },
+    font("New.ttf", id),
+    prop("font", id),
+  ).doc;
+}
+
+it("invalidates a choice to clear a font when the reviewed font id now denotes another file", () => {
+  const base = exampleProject();
+  const current = run(base, prop("font", "inter")).doc;
+  const clear = prop("font", "");
+  const conflict = replay(base, current, [{ call: clear }], noNewIds()).changes[0];
+  if (conflict?.status !== "conflict") throw new Error("expected font conflict");
+  const approved = { call: clear, choice: conflict.field };
+  expect(replay(base, current, [approved], noNewIds()).calls).toEqual([clear]);
+  const latest = replaceCurrentFont(current, "inter");
+  const observed = [...touchedValues(base, current), ...touchedValues(current, latest)];
+  const text = prop("text", "Independent");
+  const result = replay(base, latest, [approved, { call: text }], noNewIds(), observed);
+  expect(result.changes[0]?.status).toBe("blocked");
+  expect(result.calls).toEqual([text]);
+  expect(run(result.doc, ...result.inverse).doc).toEqual(latest);
+});
+
+it("blocks a clean-looking font switch when only the original asset path changed", () => {
+  const base = exampleProject();
+  const current = replaceCurrentFont(base, "heading");
+  expect(touchedValues(base, current)).toEqual([{ path: ["assets", "heading", "path"] }]);
+  const result = replay(base, current, [{ call: prop("font", "inter") }], noNewIds());
+  expect(result.changes[0]?.status).toBe("blocked");
+  expect(result.calls).toEqual([]);
+});
+
 it("keeps the creator's changed title and accepts a reference to an unchanged asset", () => {
   const base = exampleProject();
   const current = run(base, font("Other.ttf", "a_other"), prop("text", "Current")).doc;
@@ -399,6 +435,7 @@ it("checks nested references by their declared kinds, leaving ordinary text alon
   const props = {
     size: p.number(),
     rows: p.list(p.object({ font: p.asset({ kind: "font" }) })),
+    fonts: p.list(p.asset({ kind: "font" }), { default: ["inter"] }),
     label: p.text(),
   };
   const ctx = { ...noNewIds(), components: new Map([["Box", { props }]]) };
@@ -406,7 +443,14 @@ it("checks nested references by their declared kinds, leaving ordinary text alon
   const rows = prop("rows", [{ font: "inter" }], "c1");
   const result = replay(base, current, [{ call: rows }, { call: text }], ctx);
   expect(result.calls).toEqual([text]);
-  expect(replay(base, base, [{ call: rows }], ctx).calls).toEqual([rows]);
+  const initial = replay(base, base, [{ call: rows }], ctx);
+  expect(initial.calls).toEqual([rows]);
+  const latest = replay(current, current, [{ call: rows }], ctx).doc;
+  const clear = prop("rows", [], "c1");
+  const replaced = replay(initial.doc, latest, [{ call: clear }, { call: text }], ctx);
+  expect(replaced.calls).toEqual([text]);
+  const clearDefault = prop("fonts", [], "c1");
+  expect(replay(base, current, [{ call: clearDefault }], ctx).calls).toEqual([]);
 });
 
 it("refuses invalid drafts as a whole, including internal operations and settings", () => {

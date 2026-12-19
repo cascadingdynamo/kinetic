@@ -96,15 +96,19 @@ function review(
     !writes.every((v) => touchesOverlap([v], reach))
   )
     return { status: "blocked", reason: "The operation needs its original inputs." };
-  // An asset id can still validate after the original asset was replaced. Resolve
-  // references through the property's definition, including keys and nested values.
+  // An id can still validate after its asset was replaced. Both sides of the
+  // comparison depend on the referenced assets, including keys and nested values.
   const target = locateValue(after, field.clip, field.path);
   if (isReason(target)) return { status: "blocked", reason: "The target is not a clip value." };
   const definition = valueDef(after, target, ctx);
   if (typeof definition === "string") return { status: "blocked", reason: definition };
-  const references = assetUses(definition.def, target.value, []).map(({ id }) => ({
-    path: ["assets", id],
-  }));
+  const current = valueAt(before, field);
+  const proposed = target.value;
+  const references = [current, proposed]
+    .flatMap((value) =>
+      assetUses(definition.def, value === undefined ? definition.fallback : value, []),
+    )
+    .map(({ id }) => ({ path: ["assets", id] }));
   if (touchesOverlap(changed, references) || touchesOverlap(omitted, references))
     return { status: "blocked", reason: "A referenced asset changed or was omitted." };
   const planned = withFrameRate(reach, [before, after], ctx);
@@ -122,8 +126,6 @@ function review(
   }
   const conflicts = clashOf(changed, planned);
   if (!conflicts.length) return null;
-  const current = valueAt(before, field);
-  const proposed = valueAt(after, field);
   if (
     !sameDocument(conflicts, reach) ||
     typeof current === "object" ||
