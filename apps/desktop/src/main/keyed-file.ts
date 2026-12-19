@@ -39,7 +39,6 @@ import {
   applyPending,
   besideStale,
   type FileStamp,
-  isStale,
   lockedNotice,
   markLost,
   newRecord,
@@ -560,6 +559,8 @@ export class KeyedFile {
   /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
       that reads the file again (`pending-file.ts`). */
   private lock: PendingLock | undefined;
+  /** The freed file is in use, still inside `exclusive` while its pending file goes away. */
+  private cleaningPending = false;
   private log: PendingLog | undefined;
   private beforeWrite: (() => Promise<void>) | undefined;
   private standIn: StandIn = (values) => ({ ...values });
@@ -877,17 +878,19 @@ export class KeyedFile {
       // not JSON: below
     }
     let next: KeyedContent;
-    let stale: Notice | undefined;
-    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      const values = besideStale(read.values, lock.record, this.standIn);
-      if (!isDeepStrictEqual(values, read.values)) {
-        // before the move, as in `startUp`; a failure tries it all again
-        read = { ...read, values };
-        await writeJsonAtomic(this.dir, this.name, keyedJson(read), this.io);
-      }
-      stale = await setAsideStale(this.path, this.io, this.log);
-      next = read;
-    } else if (read) next = lock.written ? this.withPending(read, lock.record) : read;
+    const outside = read;
+    const stale =
+      outside !== undefined &&
+      (await lock.checkStale({
+        values: outside.values,
+        standIn: this.standIn,
+        save: async (values) => {
+          read = { ...outside, values };
+          await writeJsonAtomic(this.dir, this.name, keyedJson(read), this.io);
+        },
+      }));
+    if (stale === "retry") return false;
+    if (read) next = lock.written && !stale ? this.withPending(read, lock.record) : read;
     else {
       // broken: kept as .corrupt (once); what this session uses (backup and changes) replaces it
       if (bytes) await lock.keepCorrupt(bytes);
@@ -903,13 +906,17 @@ export class KeyedFile {
     }
     const save = () => writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
     if (next !== read && !(await lock.join(save))) return false;
-    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.fromBackup = false;
     this.held.clear();
     this.content = next;
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
-    if (stale) this.onLateNotice?.(stale);
+    this.cleaningPending = true;
+    try {
+      const notice = await lock.finish(stale, this.log);
+      if (notice) this.onLateNotice?.(notice);
+    } finally {
+      this.cleaningPending = false;
+    }
     this.reloaded();
     return true;
   }
@@ -971,6 +978,9 @@ export class KeyedFile {
       if (bytes) this.adopt(bytes);
       return this.flushPlans(plans);
     };
+    // Reuse lockFreed's turn even when a file blocks .kinetic. Starting a new pending file
+    // here would put the last save under the very name being moved or deleted.
+    if (this.cleaningPending) return write();
     const done = withWriteLockSync(this.lockDir, write);
     if (done) return done.value;
     // shortcut: what another process writes between this read and rename is lost, which beats
@@ -1124,7 +1134,7 @@ export class KeyedFile {
     const next = { ...this.content, values };
     if (this.lock) {
       // locked: only this session's changes, beside it; never the file or its backup
-      await this.lock.add(patch, removed);
+      if (!(await this.lock.add(patch, removed))) return;
     } else if (!this.memoryOnly) {
       await writeJsonAtomic(
         this.dir,

@@ -10,11 +10,14 @@ import { randomBytes } from "node:crypto";
 import {
   accessSync,
   constants,
+  copyFileSync,
+  lstatSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -641,8 +644,15 @@ export async function writeTextAtomic(
   path: string,
   text: string | Uint8Array,
   io: FileIo,
-  /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
-  { follow = true }: { follow?: boolean } = {},
+  {
+    follow = true,
+    beforeRename,
+  }: {
+    /** False: replace a symlink at `path` instead of writing through it. */
+    follow?: boolean;
+    /** A last synchronous save can revoke this write, even during a busy rename's retry. */
+    beforeRename?: ((discardSync: () => void) => boolean) | undefined;
+  } = {},
 ): Promise<void> {
   let file = path;
   if (follow) {
@@ -668,6 +678,8 @@ export async function writeTextAtomic(
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
+    if (beforeRename && !beforeRename(() => REAL_SYNC_IO.discardSync(tmp)))
+      throw new TargetChanged();
     await renameWithRetry(io, tmp, file);
   } catch (e) {
     await io.rm(tmp).catch(() => {}); // the write's own error is the one to report
@@ -682,11 +694,33 @@ export interface SyncIo {
   sleepSync(ms: number): void;
 }
 
-const REAL_SYNC_IO: SyncIo = {
+const REAL_SYNC_IO = {
   renameSync,
+  discardSync: (tmp: string) => rmSync(tmp, { force: true }),
   // blocks this thread only: nothing else may run while the session ends
-  sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  sleepSync: (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  stampSync(path: string) {
+    const { size, mtimeMs } = statSync(path);
+    return { size, mtimeMs };
+  },
+  /** A final save must keep the existing changes before it replaces their file. */
+  copyToFreeSync(path: string, nameOf: (n: number) => string): string {
+    const source = lstatSync(path);
+    if (!source.isFile() || source.size > MAX_SETTINGS_FILE_BYTES)
+      throw new Error("Expected a plain file within the settings size limit");
+    for (let n = 1; ; n++) {
+      const aside = nameOf(n);
+      try {
+        copyFileSync(path, aside, constants.COPYFILE_EXCL);
+        return aside;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
+      }
+    }
+  },
 };
+
+export const { copyToFreeSync, stampSync } = REAL_SYNC_IO;
 
 /** The bytes of `path` now, for a synchronous write onto them (`writeJsonSync`); undefined when
     there are none or they can't be read. */
@@ -713,6 +747,7 @@ export function writeJsonSync(
   name: string,
   data: unknown,
   io: SyncIo = REAL_SYNC_IO,
+  discardEarlier?: () => void,
 ): boolean {
   let file = join(dir, name);
   try {
@@ -730,6 +765,9 @@ export function writeJsonSync(
   }
   try {
     writeFileSync(tmp, jsonFileText(data));
+    // Only once this write is ready. A rename already dispatched must finish first
+    // or find its source gone, including on a Windows retry.
+    discardEarlier?.();
     for (let attempt = 0; ; attempt++) {
       try {
         io.renameSync(tmp, file);

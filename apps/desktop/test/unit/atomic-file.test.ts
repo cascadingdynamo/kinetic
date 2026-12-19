@@ -7,12 +7,14 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  copyToFreeSync,
   type FileIo,
   ioOf,
   jsonFileText,
@@ -199,6 +201,26 @@ describe("writeTextAtomic: a long file name (#257)", () => {
       expect(readFileSync(file, "utf8")).toBe("x");
       expect(readdirSync(dir)).toEqual([`${"汉".repeat(83)}.json`]);
       expect(writes[0]).not.toBe(file);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("copyToFreeSync", () => {
+  it("keeps an existing copy and refuses a pending file larger than the store limit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-ending-"));
+    const pending = join(dir, "settings.json.pending");
+    const name = numberedName(pending, ".stale", 2);
+    try {
+      writeFileSync(name(1), "old");
+      writeFileSync(pending, "held");
+      expect(copyToFreeSync(pending, name)).toBe(name(2));
+      expect(readFileSync(name(1), "utf8")).toBe("old");
+      expect(readFileSync(name(2), "utf8")).toBe("held");
+      truncateSync(pending, MAX_SETTINGS_FILE_BYTES + 1);
+      expect(() => copyToFreeSync(pending, name)).toThrow();
+      expect(existsSync(name(3))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { StateStore } from "../../src/main/state.js";
+import { chooseAgain } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
@@ -446,6 +447,298 @@ describe("a pending file at a start that repairs the file (P3)", () => {
 // The session ends (`flushSync`, then the process is gone: the folder as it was then is copied)
 // while the freed file is being joined with its pending changes.
 describe("the last save while the pending changes are being joined", () => {
+  it("does not cancel a valid pending write if the last save cannot be prepared", async () => {
+    const name = "settings.json";
+    writeFileSync(join(dir, name), keyed({}));
+    locked.add(name);
+    const saved: boolean[] = [];
+    const ending = {
+      ...io,
+      rename: async (from: string, to: string) => {
+        if (to === join(dir, `${name}.pending`))
+          saved.push(file.flushSync([() => ({ patch: { invalid: BigInt(1) } })]));
+        await io.rename(from, to);
+      },
+    };
+    const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+    await run(file.set("kept", "valid"));
+    file.stop();
+    expect(saved).toEqual([false]);
+    locked.clear();
+    expect((await loadUser()).file.values()).toEqual({ kept: "valid" });
+  });
+
+  it.each([
+    ["settings.json", "write"],
+    ["settings.json", "rename"],
+    ["settings.json", "retry"],
+    ["state.json", "write"],
+    ["state.json", "rename"],
+    ["state.json", "retry"],
+  ])(
+    "%s retains a final save made during a pending %s even if shutdown is cancelled",
+    async (name, step) => {
+      const settings = name === "settings.json";
+      writeFileSync(join(dir, name), settings ? keyed({}) : "{}");
+      locked.add(name);
+      let save: () => boolean;
+      const saved: boolean[] = [];
+      const pending = join(dir, `${name}.pending`);
+      const ending = {
+        ...io,
+        writeFile: async (path: string, data: string | Uint8Array) => {
+          // A subsequent repair may be interrupted or have no space left to write.
+          if (saved.length) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+          await io.writeFile(path, data);
+          if (step === "write" && path.startsWith(`${pending}.`)) saved.push(save());
+        },
+        rename: async (from: string, to: string) => {
+          if (to === pending && !saved.length) {
+            saved.push(save());
+            if (step === "retry") throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          await io.rename(from, to);
+        },
+      };
+      const store = settings
+        ? (await run(KeyedFile.load(dir, "settings.json", ending, { backup: true }))).file
+        : (await run(StateStore.load(dir, ending))).store;
+      const patch = { recent: ["/last"] };
+      if (store instanceof KeyedFile) {
+        save = () => store.flushSync([() => ({ patch })]);
+        await run(store.set("lastProject", "/held"));
+      } else {
+        save = () => store.flushSync(patch);
+        await run(store.update({ lastProject: "/held" }));
+      }
+      store.stop();
+      expect(saved).toEqual([true]);
+      const expected = { lastProject: "/held", ...patch };
+      expect(json(`${name}.pending`).set).toEqual(expected);
+      expect(store instanceof KeyedFile ? store.values() : store.get()).toMatchObject(expected);
+      locked.clear();
+      const restarted = settings
+        ? (await loadUser()).file.values()
+        : (await run(StateStore.load(dir, io))).store.get();
+      expect(restarted).toMatchObject(expected);
+      await run(whenBackupsWritten());
+      expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    },
+  );
+
+  it("keeps a last save made during deletion when a file blocks the lock folder", async () => {
+    const name = "settings.json";
+    writeFileSync(join(dir, ".kinetic"), "occupied");
+    writeFileSync(join(dir, name), keyed({ "a.b.old": 0 }));
+    locked.add(name);
+    const saved: boolean[] = [];
+    const ending = {
+      ...io,
+      rm: async (path: string) => {
+        if (path === join(dir, `${name}.pending`))
+          saved.push(file.flushSync([() => ({ patch: { "a.b.two": 2 } })]));
+        await io.rm(path);
+      },
+    };
+    const { file } = await run(KeyedFile.load(dir, name, ending, { backup: true }));
+    await run(file.set("a.b.one", 1));
+    locked.clear();
+    expect(await advanceUntil(() => saved.length > 0, 20_000)).toBe(true);
+    await run(file.whenWritten());
+    file.stop();
+    expect(saved).toEqual([true]);
+    expect(file.values()).toEqual({ "a.b.old": 0, "a.b.one": 1, "a.b.two": 2 });
+    expect(existsSync(join(dir, `${name}.pending`))).toBe(false);
+    const next = await loadUser();
+    expect(next.file.values()).toEqual({ "a.b.old": 0, "a.b.one": 1, "a.b.two": 2 });
+  });
+
+  it.each([
+    ["settings.json", "move"],
+    ["state.json", "move"],
+    ["settings.json", "stat"],
+    ["state.json", "stat"],
+    ["settings.json", "permission reset"],
+    ["settings.json", "failed permission reset"],
+    ["settings.json", "retry after failed permission reset"],
+    ["settings.json", "retry after editing following a failed permission reset"],
+  ])(
+    "%s keeps the outside edit when a last save lands during the stale file's %s",
+    async (name, moment) => {
+      const settings = name === "settings.json";
+      const editing = "kinetic.agents.editing";
+      const conflict = moment.endsWith("permission reset");
+      const edit = moment.includes("editing");
+      const path = join(dir, name);
+      const write = (lastProject: string) => {
+        const values = { lastProject, ...(conflict ? { [editing]: "ask" } : {}) };
+        writeFileSync(path, settings ? keyed(values) : JSON.stringify(values));
+      };
+      write("/start");
+      locked.add(name);
+      let save: () => boolean;
+      const saved: boolean[] = [];
+      const after = join(dir, "after");
+      const end = () => {
+        if (locked.has(name) || saved.length) return;
+        saved.push(save());
+        mkdirSync(after);
+        for (const n of readdirSync(dir).filter((n) => n.startsWith(name)))
+          cpSync(join(dir, n), join(after, n), { preserveTimestamps: true });
+      };
+      const log = (_message: string, data: Record<string, unknown>) => {
+        if (moment === "move" && data.aside) end();
+      };
+      let failedReset = false;
+      let failCopy: "read" | "write" | undefined;
+      const ending = {
+        ...io,
+        readFile: async (file: string, max?: number) => {
+          if (failCopy === "read" && file === `${path}.pending`)
+            throw Object.assign(new Error("disk"), { code: "EIO" });
+          return io.readFile(file, max);
+        },
+        writeNew: async (file: string, data: string | Uint8Array) => {
+          if (failCopy === "write" && file === `${path}.pending.stale.2`)
+            throw Object.assign(new Error("full"), { code: "ENOSPC" });
+          return io.writeNew(file, data);
+        },
+        stat: async (file: string) => {
+          const stamp = await io.stat(file);
+          if (
+            moment === "stat" &&
+            file === `${path}.pending` &&
+            !saved.length &&
+            !locked.has(name)
+          ) {
+            end();
+            write("/newer");
+          }
+          return stamp;
+        },
+        rename: async (from: string, to: string) => {
+          if (conflict && to === path && !failedReset && !saved.length) {
+            if (!moment.startsWith("retry")) end();
+            if (moment.includes("failed")) {
+              failedReset = true;
+              throw Object.assign(new Error("full"), { code: "ENOSPC" });
+            }
+          }
+          return io.rename(from, to);
+        },
+      };
+      const options = { backup: true, log, standIn: chooseAgain };
+      const store = settings
+        ? (await run(KeyedFile.load(dir, "settings.json", ending, options))).file
+        : (await run(StateStore.load(dir, ending, undefined, log))).store;
+      const patch = { recent: ["/last"] };
+      const held = { lastProject: "/held", ...(conflict ? { [editing]: "allowed" } : {}) };
+      if (store instanceof KeyedFile) {
+        await run(store.setMany(held));
+        save = () => store.flushSync([() => ({ patch })]);
+      } else {
+        await run(store.update(held));
+        save = () => store.flushSync(patch);
+      }
+      const earlier = new Date(Date.now() - 60_000);
+      utimesSync(`${path}.pending`, earlier, earlier);
+      writeFileSync(`${path}.pending.stale`, "an earlier one");
+      write("/outside");
+      locked.clear();
+      if (moment.startsWith("retry")) {
+        expect(await advanceUntil(() => failedReset, 20_000)).toBe(true);
+        await run(store.whenWritten());
+        if (edit && store instanceof KeyedFile) {
+          const original = readFileSync(`${path}.pending`);
+          for (const step of ["read", "write"] as const) {
+            failCopy = step;
+            await expect(run(store.set("extra", "failed"))).rejects.toMatchObject({
+              code: step === "read" ? "EIO" : "ENOSPC",
+            });
+            expect(readFileSync(`${path}.pending`)).toEqual(original);
+            expect(store.values()).not.toHaveProperty("extra");
+          }
+          failCopy = undefined;
+          await run(store.set("extra", "resumed"));
+        }
+        end();
+      }
+      expect(await advanceUntil(() => saved.length > 0, 20_000)).toBe(true);
+      expect(saved).toEqual([true]);
+      const expected = {
+        lastProject: "/outside",
+        recent: ["/last"],
+        ...(conflict ? { [editing]: "choose again" } : {}),
+        ...(edit ? { extra: "resumed" } : {}),
+      };
+      const restarted = settings
+        ? (await run(KeyedFile.load(after, "settings.json", {}, options))).file.values()
+        : (await run(StateStore.load(after))).store.get();
+      expect(restarted).toMatchObject(expected);
+      if (moment === "stat") expected.lastProject = "/newer";
+      expect(await advanceUntil(() => !existsSync(`${path}.pending`), 20_000)).toBe(true);
+      await run(store.whenWritten());
+      expect(store instanceof KeyedFile ? store.values() : store.get()).toMatchObject(expected);
+      // A cancelled shutdown can leave the same store serving more edits.
+      if (store instanceof KeyedFile) await run(store.set("dismissedCompactHint", true));
+      else await run(store.update({ dismissedCompactHint: true }));
+      store.stop();
+      const next = settings
+        ? (await loadUser()).file.values()
+        : (await run(StateStore.load(dir, io))).store.get();
+      expect(next).toMatchObject({ ...expected, dismissedCompactHint: true });
+      expect(readFileSync(`${path}.pending.stale`, "utf8")).toBe("an earlier one");
+      expect(json(`${name}.pending.stale.2`).set).toEqual(held);
+    },
+  );
+
+  it("keeps the permission reset and the original pending file when moving it fails", async () => {
+    const name = "settings.json";
+    const path = join(dir, name);
+    const editing = "kinetic.agents.editing";
+    writeFileSync(join(dir, ".kinetic"), "occupied");
+    writeFileSync(path, keyed({ [editing]: "allowed" }));
+    const backup = keyed({ [editing]: "blocked" });
+    writeFileSync(`${path}.backup`, backup);
+    locked.add(name);
+    const saved: boolean[] = [];
+    const ending = {
+      ...io,
+      link: async (from: string, to: string) => {
+        if (from === `${path}.pending`) {
+          saved.push(file.flushSync([() => ({ patch: { last: 2 } })]));
+          throw Object.assign(new Error("no hard links"), { code: "EXDEV" });
+        }
+        return io.link(from, to);
+      },
+      rename: async (from: string, to: string) => {
+        if (from === `${path}.pending`) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+        return io.rename(from, to);
+      },
+    };
+    const options = { backup: true, standIn: chooseAgain };
+    const { file } = await run(KeyedFile.load(dir, name, ending, options));
+    const notices: unknown[] = [];
+    file.onLateNotice = (notice) => notices.push(notice);
+    await run(file.setMany({ [editing]: "allowed", other: "old" }));
+    const original = readFileSync(`${path}.pending`, "utf8");
+    utimesSync(`${path}.pending`, 1, 1);
+    writeFileSync(path, keyed({ [editing]: "ask", other: "new" }));
+    locked.clear();
+    expect(await advanceUntil(() => notices.length > 0, 20_000)).toBe(true);
+    file.stop();
+    expect(saved).toEqual([true]);
+    expect(notices).toEqual([expect.objectContaining({ kept: `${name}.pending` })]);
+    const expected = { [editing]: "choose again", other: "new", last: 2 };
+    expect(file.values()).toEqual(expected);
+    expect(json(name).values).toEqual(expected);
+    expect(readFileSync(`${path}.pending`, "utf8")).toBe(original);
+    expect(readFileSync(`${path}.backup`, "utf8")).toBe(backup);
+    const next = await run(KeyedFile.load(dir, name, io, options));
+    expect(next.file.values()).toEqual(expected);
+    expect(readFileSync(`${path}.pending.stale`, "utf8")).toBe(original);
+  });
+
   it.each([
     ["settings.json", "the file is renamed"],
     ["settings.json", "the pending file is about to go"],

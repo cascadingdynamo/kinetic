@@ -12,8 +12,10 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Notice } from "../shared/notices.js";
 import {
+  copyToFreeSync,
   type FileIo,
   jsonFileText,
   moveToFree,
@@ -21,6 +23,7 @@ import {
   parseJsonText,
   RENAME_RETRY_MS,
   readStoreFile,
+  stampSync,
   writeJsonSync,
   writeNewFile,
   writeTextAtomic,
@@ -170,10 +173,19 @@ export function besideStale(
   r: PendingRecord,
   standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>,
 ): Record<string, unknown> {
-  const next = { ...values };
+  return { ...values, ...stalePatch(values, r, standIn) };
+}
+
+/** Only the choices that need a reset. A new pending file mustn't pin unrelated outside values. */
+function stalePatch(
+  values: Readonly<Record<string, unknown>>,
+  r: PendingRecord,
+  standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
   const marked = standIn(values);
   for (const k of [...Object.keys(r.changes.set), ...r.changes.removed])
-    if (Object.hasOwn(marked, k)) next[k] = marked[k];
+    if (Object.hasOwn(marked, k) && !isDeepStrictEqual(marked[k], values[k])) next[k] = marked[k];
   return next;
 }
 
@@ -219,14 +231,24 @@ const pendingJson = (r: PendingRecord) => ({
 });
 
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
-export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
+export async function writePending(
+  file: string,
+  r: PendingRecord,
+  io: FileIo,
+  beforeRename?: (discardSync: () => void) => boolean,
+): Promise<void> {
   const text = jsonFileText(pendingJson(r));
-  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
+  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false, beforeRename });
 }
 
 /** As `writePending`, synchronously (the session is ending). Never throws. */
-export function writePendingSync(dir: string, name: string, r: PendingRecord): boolean {
-  return writeJsonSync(dir, `${name}${PENDING_SUFFIX}`, pendingJson(r));
+export function writePendingSync(
+  dir: string,
+  name: string,
+  r: PendingRecord,
+  discardEarlier?: () => void,
+): boolean {
+  return writeJsonSync(dir, `${name}${PENDING_SUFFIX}`, pendingJson(r), undefined, discardEarlier);
 }
 
 /**
@@ -266,8 +288,20 @@ export async function isStale(
   const now = found ?? (await stampOf(file, io));
   const pending = await stampOf(`${file}${PENDING_SUFFIX}`, io);
   if (!now || !pending) return false;
-  const changed = now.mtimeMs !== r.base.mtimeMs || now.size !== r.base.size;
+  return staleAt(r.base, now, pending);
+}
+
+function staleAt(base: FileStamp, now: FileStamp, pending: FileStamp): boolean {
+  const changed = now.mtimeMs !== base.mtimeMs || now.size !== base.size;
   return changed && now.mtimeMs > pending.mtimeMs;
+}
+
+function keptStale(file: string, aside: string, log?: PendingLog): Notice {
+  log?.(
+    "A settings file changed elsewhere while it was locked; its pending changes were set aside",
+    { file, aside },
+  );
+  return staleNotice(file, aside);
 }
 
 /** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. The
@@ -276,14 +310,7 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
   const path = `${file}${PENDING_SUFFIX}`;
   try {
     const aside = await moveToFree(io, path, numberedName(path, ".stale", 2));
-    log?.(
-      "A settings file changed elsewhere while it was locked; its pending changes were set aside",
-      {
-        file,
-        aside,
-      },
-    );
-    return staleNotice(file, aside);
+    return keptStale(file, aside, log);
   } catch (e) {
     // left where it is: the next start finds it stale again
     log?.("Could not set aside a stale settings pending file", { file: path, error: String(e) });
@@ -332,6 +359,9 @@ export async function startPending(
  */
 export class PendingLock {
   private copied: string | undefined;
+  private resetsIfStale: ((ending: boolean) => Record<string, unknown> | undefined) | undefined;
+  private aside: string | undefined;
+  private discardSync: (() => void) | undefined;
   readonly watch: LockWatch;
 
   constructor(
@@ -346,12 +376,46 @@ export class PendingLock {
     this.watch = new LockWatch(file, io, onFree, onLong);
   }
 
-  /** Adds a change: the pending file first, then the record. */
-  async add(patch: Readonly<Record<string, unknown>>, removed: readonly string[] = []) {
-    const next = { ...this.record, changes: addToPending(this.record.changes, patch, removed) };
-    await writePending(this.file, next, this.io);
+  /** A save interrupting the stale check, or following a failed reset, starts a fresh record.
+      The original stays in place until the replacement is ready. */
+  private recordForEdit(ending: boolean): PendingRecord {
+    const reset = this.resetsIfStale?.(ending);
+    if (!reset) return this.record;
+    const fresh = newRecord(undefined);
+    fresh.changes.set = reset;
+    return fresh;
+  }
+
+  /** False when a last save took over and already updated the store, including this change. */
+  async add(
+    patch: Readonly<Record<string, unknown>>,
+    removed: readonly string[] = [],
+  ): Promise<boolean> {
+    const before = this.record;
+    const record = this.recordForEdit(false);
+    if (record !== before && !this.aside) {
+      const path = `${this.file}${PENDING_SUFFIX}`;
+      const bytes = await readStoreFile(this.io, path);
+      if (this.record !== before) return false;
+      this.aside = await writeNewFile(numberedName(path, ".stale", 2), bytes, this.io);
+      if (this.record !== before) return false;
+    }
+    const next = { ...record, changes: addToPending(record.changes, patch, removed) };
+    try {
+      await writePending(this.file, next, this.io, (discard) => {
+        if (this.record !== before) return false;
+        this.discardSync = discard;
+        return true;
+      });
+    } catch (e) {
+      if (this.record === before) throw e;
+    } finally {
+      this.discardSync = undefined;
+    }
+    if (this.record !== before) return false;
     this.record = next;
     this.written = true;
+    return true;
   }
 
   /** As `add`, synchronously, for several changes (the session is ending). False if not written. */
@@ -360,13 +424,59 @@ export class PendingLock {
     name: string,
     changes: readonly { patch: Readonly<Record<string, unknown>>; removed?: readonly string[] }[],
   ): boolean {
-    let c = this.record.changes;
+    let record: PendingRecord;
+    try {
+      record = this.recordForEdit(true);
+      if (record !== this.record && !this.aside) {
+        const path = `${this.file}${PENDING_SUFFIX}`;
+        this.aside = copyToFreeSync(path, numberedName(path, ".stale", 2));
+      }
+    } catch {
+      return false;
+    }
+    let c = record.changes;
     for (const { patch, removed = [] } of changes) c = addToPending(c, patch, removed);
-    const next = { ...this.record, changes: c };
-    if (!writePendingSync(dir, name, next)) return false;
+    const next = { ...record, changes: c };
+    if (!writePendingSync(dir, name, next, this.discardSync)) return false;
     this.record = next;
     this.written = true;
     return true;
+  }
+
+  /** While checking a freed file or saving its permission resets, a final save can interrupt
+      either step. Recheck the stamps synchronously in that case, so rewriting .pending never
+      makes stale changes look new. A replacement record needs a fresh read before joining. */
+  async checkStale(guard?: {
+    values: Record<string, unknown>;
+    standIn: (values: Readonly<Record<string, unknown>>) => Record<string, unknown>;
+    save: (values: Record<string, unknown>) => Promise<void>;
+  }): Promise<boolean | "retry"> {
+    const record = this.record;
+    const { base } = record;
+    if (!this.written || !base) return false;
+    const resets = () => (guard ? stalePatch(guard.values, record, guard.standIn) : {});
+    let stale = false;
+    this.resetsIfStale = (ending) => {
+      if (record !== this.record) return;
+      if (
+        stale ||
+        (ending && staleAt(base, stampSync(this.file), stampSync(`${this.file}${PENDING_SUFFIX}`)))
+      )
+        return resets();
+    };
+    try {
+      stale = await isStale(record, this.file, this.io);
+      if (record !== this.record) return "retry";
+      if (!stale) return false;
+      if (guard) {
+        const patch = resets();
+        if (Object.keys(patch).length) await guard.save({ ...guard.values, ...patch });
+      }
+      return record === this.record ? true : "retry";
+    } finally {
+      // If saving the reset failed, edits before the next try must still leave this record aside.
+      if (!stale || record !== this.record) this.resetsIfStale = undefined;
+    }
   }
 
   /**
@@ -390,6 +500,16 @@ export class PendingLock {
     if (this.record !== later) return false;
     this.record = joined;
     return saved;
+  }
+
+  /** After the store has adopted the file and stopped sending changes here, a last synchronous
+      save can no longer replace the pending file we're about to move or delete. */
+  async finish(stale: boolean, log?: PendingLog): Promise<Notice | undefined> {
+    this.stop();
+    if (!this.written) return;
+    if (stale) return setAsideStale(this.file, this.io, log);
+    await removePending(this.file, this.io, log);
+    if (this.aside) return keptStale(this.file, this.aside, log);
   }
 
   /** The broken bytes found when the lock cleared, copied to `.corrupt` once per episode. */

@@ -29,7 +29,6 @@ import {
   APPLIED_FIELD,
   applyPending,
   type FileStamp,
-  isStale,
   lockedNotice,
   newRecord,
   PendingLock,
@@ -251,11 +250,9 @@ export class StateStore {
       // not JSON: below
     }
     let raw: Record<string, unknown>;
-    let stale: Notice | undefined;
-    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      stale = await setAsideStale(this.path, this.io, this.log);
-      raw = read;
-    } else if (read) raw = lock.written ? StateStore.withPending(read, lock.record) : read;
+    const stale = read !== undefined && (await lock.checkStale());
+    if (stale === "retry") return false;
+    if (read) raw = lock.written && !stale ? StateStore.withPending(read, lock.record) : read;
     else {
       // broken: kept as .corrupt (once); what this session uses replaces it
       await lock.keepCorrupt(bytes);
@@ -263,11 +260,10 @@ export class StateStore {
     }
     const save = () => writeJsonAtomic(this.dir, NAME, raw, this.io);
     if (raw !== read && !(await lock.join(save))) return false;
-    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.adopt(raw);
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
-    if (stale) this.onLateNotice?.(stale);
+    const notice = await lock.finish(stale, this.log);
+    if (notice) this.onLateNotice?.(notice);
     return true;
   }
 
@@ -329,7 +325,7 @@ export class StateStore {
       return;
     if (this.lock) {
       // locked: only this session's changes, beside it; never the file or its backup
-      await this.lock.add(patch);
+      if (!(await this.lock.add(patch))) return;
     } else if (!this.memoryOnly) {
       await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
       this.written = true;
