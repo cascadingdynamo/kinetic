@@ -34,6 +34,7 @@ import {
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
+import { expectNudgeSaves } from "./timeline-saves.js";
 import { clearShot, STORE, TL } from "./timeline-window.js";
 
 const apps: AppHarness[] = [];
@@ -388,13 +389,15 @@ describe("Timeline edits", () => {
     expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 80 });
   });
 
+  const NUDGES_EACH_WAY = 10;
   /**
-   * Twenty nudges and a Delete are 21 project writes: in the slow-disk mode each takes
-   * the slowed steps slowWritesMs counts, so the test's bound and the wait for the twenty queued
-   * nudges grow with them (0 extra on a normal disk).
+   * Twenty nudges and a Delete are 21 project writes. In slow-disk mode the outer bound
+   * allows for all of them, and the wait for progress allows for one at a time.
    */
   it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", {
-    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(21, Number(process.env.KINETIC_SLOW_IO || 0)),
+    timeout:
+      INTEGRATION_TIMEOUT_MS +
+      slowWritesMs(2 * NUDGES_EACH_WAY + 1, Number(process.env.KINETIC_SLOW_IO || 0)),
   }, async () => {
     const a = await open();
     const shownBoxes = async () => ({
@@ -410,8 +413,9 @@ describe("Timeline edits", () => {
     const k = first.a.w / 30;
     await clickOn(a, `${TL} [data-clip="b"]`);
     await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    const nudgesSaved = await expectNudgeSaves(a, "b", 2 * NUDGES_EACH_WAY);
     // ten nudges right, each one longer project (the length fits b): a and d stay put
-    for (let i = 1; i <= 10; i++) {
+    for (let i = 1; i <= NUDGES_EACH_WAY; i++) {
       press(a, "ArrowRight", ["alt"]);
       await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
       await a.settle();
@@ -421,16 +425,23 @@ describe("Timeline edits", () => {
     }
     expect(await a.ui(`${STORE}.project.length`)).toBe(100);
     expect(
-      Math.abs((await box(a, `${TL} [data-clip="b"]`)).x - (b0.x + 10 * k)),
+      Math.abs((await box(a, `${TL} [data-clip="b"]`)).x - (b0.x + NUDGES_EACH_WAY * k)),
     ).toBeLessThanOrEqual(1);
     // and back left: the project shortens, the lanes keep their room and scale
-    for (let i = 9; i >= 0; i--) {
+    for (let i = NUDGES_EACH_WAY - 1; i >= 0; i--) {
       press(a, "ArrowLeft", ["alt"]);
       await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
     }
-    // the right nudges' writes may still be queued in main (that loop waits only for the page):
-    // all twenty are behind this wait on a slow disk
-    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(20, await a.slowIoMs()));
+    // The loops wait only for the page. Drain the queued writes before the outside save.
+    const start = Date.now();
+    const observations = await nudgesSaved();
+    const saved = Date.now();
+    await a.whenSettled();
+    if (process.platform === "win32" && process.env.CI) {
+      console.info(
+        `Timeline nudges: ${observations} History updates observed in ${saved - start}ms, settled in ${Date.now() - saved}ms more`,
+      );
+    }
     await a.settle();
     same((await shownBoxes()).a, first.a);
     // another program saves b far past the end: the lanes grow without moving
