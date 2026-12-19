@@ -11,6 +11,7 @@ import { userText } from "../../src/shared/strings/index.js";
 import {
   fieldCommits,
   InlineNumber,
+  type InlineNumberFieldProps,
   readEntry,
   typingBack,
 } from "../../src/ui/look/kit/InlineNumber.js";
@@ -271,6 +272,17 @@ describe("scrub", () => {
     s.cancel();
     expect(calls).toEqual([]);
   });
+  it("never reports a value if a competing gesture refused the start", () => {
+    const onValue = vi.fn();
+    const onEnd = vi.fn();
+    const s = startScrub(
+      { value: 20, min: 0, max: 100, step: 1, decimals: 0, x: 0, threshold: 0 },
+      { onStart: () => s.cancel(), onValue, onEnd },
+    );
+    s.move(40, NONE);
+    expect(onEnd).toHaveBeenCalledWith(false);
+    expect(onValue).not.toHaveBeenCalled();
+  });
   it("a move that changes nothing calls nothing", () => {
     const { s, onValue } = scrub();
     s.move(101, NONE);
@@ -411,6 +423,159 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     w.el.dispatchEvent(pointer("pointerup", 200));
     expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
   });
+});
+
+type FieldStep = (field: {
+  type(text: string): void;
+  key(key: string): void;
+  press(id: number, box?: boolean): void;
+  send(type: string, id: number, x?: number): void;
+}) => void;
+
+/** Run an input step per server render, using the field's real handlers and capture listeners. */
+function FieldProbe({
+  run,
+  target,
+  ...events
+}: Pick<
+  InlineNumberFieldProps,
+  "onCommit" | "onDraftChange" | "onGestureEnd" | "onGestureStart" | "gestureStart"
+> & {
+  run: FieldStep;
+  target: EventTarget;
+}) {
+  const { type: Field, props } = InlineNumber({
+    name: u("Width"),
+    value: 20,
+    min: 0,
+    max: 100,
+    scrub: true,
+    ...events,
+    error: { what: u("Invalid number."), fix: u("Type a number.") },
+  });
+  const view = Field(props);
+  const [name, , box] = view.props.children;
+  const input = box.props.children[0].props;
+  run({
+    type(value) {
+      input.onFocus({ currentTarget: { select: vi.fn() } });
+      input.onChange({ target: { value } });
+    },
+    key: (key) => input.onKeyDown({ key, ...NONE, preventDefault: vi.fn() }),
+    press: (pointerId, onBox) =>
+      (onBox ? box : name).props.onPointerDown({
+        currentTarget: target,
+        clientX: 0,
+        button: 0,
+        pointerId,
+        preventDefault: vi.fn(),
+      }),
+    send: (type, pointerId, x) =>
+      target.dispatchEvent(Object.assign(pointer(type, x), { pointerId })),
+  });
+  return view;
+}
+
+function replayField(...steps: FieldStep[]) {
+  const target = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    ownerDocument: { defaultView: new EventTarget() },
+  });
+  const events = { onDraftChange: vi.fn(), onCommit: vi.fn(), onGestureEnd: vi.fn() };
+  let turn = 0;
+  renderToStaticMarkup(h(FieldProbe, { ...events, target, run: (f) => steps[turn++]?.(f) }));
+  expect(turn).toBeGreaterThanOrEqual(steps.length);
+  return events;
+}
+
+describe("field input ownership", () => {
+  it.each([false, true])("can cancel a still press before movement or a click (box %s)", (box) => {
+    const target = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: { defaultView: new EventTarget() },
+    });
+    const onGestureStart = vi.fn((cancel: () => void) => cancel());
+    const onGestureEnd = vi.fn();
+    const onCommit = vi.fn();
+    renderToStaticMarkup(
+      h(FieldProbe, {
+        target,
+        gestureStart: "press",
+        onGestureStart,
+        onGestureEnd,
+        onCommit,
+        run: ({ press, send }) => {
+          press(7, box);
+          expect(onGestureStart).toHaveBeenCalledOnce();
+          if (!box) send("pointermove", 7, 4);
+          send("pointerup", 7);
+        },
+      }),
+    );
+    expect(onGestureEnd.mock.calls).toEqual([[false]]);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+  it("does not commit a stray step from the same field while scrubbing", () => {
+    const result = replayField(
+      (f) => f.type(""),
+      (f) => {
+        f.press(1);
+        f.send("pointermove", 1, 40);
+      },
+      (f) => {
+        f.key("ArrowUp");
+        f.send("pointercancel", 1);
+      },
+    );
+    expect(result.onCommit.mock.calls).toEqual([
+      [30, "scrub"],
+      [20, "scrub"],
+    ]);
+    expect(result.onGestureEnd.mock.calls).toEqual([[false]]);
+  });
+  it.each([
+    ["", "Enter"],
+    ["bad", "ArrowUp"],
+    ["bad", "PageDown"],
+    ["19", "ArrowUp"],
+  ])("reports the cleared draft after %s and %s without a blur", (value, key) => {
+    const result = replayField(
+      (f) => f.type(value),
+      (f) => f.key(key),
+    );
+    expect(result.onDraftChange.mock.calls).toEqual([[value], [null]]);
+  });
+  it("reports dropping invalid typing at the start of a label scrub", () => {
+    const result = replayField(
+      (f) => f.type("invalid"),
+      (f) => {
+        f.press(1);
+        f.send("pointerup", 1);
+      },
+    );
+    expect(result.onDraftChange.mock.calls).toEqual([["invalid"], [null]]);
+    expect(result.onCommit).not.toHaveBeenCalled();
+  });
+  it.each(["pointerup", "pointercancel", "lostpointercapture"])(
+    "allows one pointer per field, including pending presses ending with %s",
+    (end) => {
+      const result = replayField(({ press, send }) => {
+        press(1);
+        press(2, true);
+        send("pointermove", 2, 60);
+        send("pointerup", 2);
+        send(end, 1);
+        press(3);
+        send("pointermove", 3, 40);
+        press(4);
+        send("pointermove", 4, 60);
+        send("pointerup", 4);
+        send("pointerup", 3);
+      });
+      expect(result.onCommit.mock.calls).toEqual([[30, "scrub"]]);
+      expect(result.onGestureEnd.mock.calls).toEqual([[true]]);
+    },
+  );
 });
 
 const field = (over: Record<string, unknown> = {}) =>

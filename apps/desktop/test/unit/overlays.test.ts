@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   getOverlay,
   getPaletteStage,
+  holdOverlay,
   openPaletteAsk,
   setOverlay,
 } from "../../src/ui/commands/overlays.js";
@@ -84,5 +85,26 @@ describe("overlays per window", () => {
     setOverlay(null, { in: "panel:1" });
     expect(getOverlay("panel:1")).toBe("palette");
     release();
+  });
+  it("a working draft holds its own overlay against shortcuts, close and value requests", () => {
+    offScope.on();
+    setOverlay("shortcuts");
+    const release = holdOverlay(MAIN_WINDOW);
+    const other = holdOverlay(MAIN_WINDOW);
+    setOverlay("palette");
+    setOverlay(null);
+    const ask = { title: "T" as never, values: [], at: 0 };
+    expect(openPaletteAsk(ask, null)).toBe(false);
+    expect(getOverlay()).toBe("shortcuts");
+    current = "settings";
+    expect(openPaletteAsk(ask, null)).toBe(true);
+    current = MAIN_WINDOW;
+    release();
+    release();
+    setOverlay(null);
+    expect(getOverlay()).toBe("shortcuts");
+    other();
+    expect(openPaletteAsk(ask, null)).toBe(true);
+    expect(getOverlay()).toBe("palette");
   });
 });

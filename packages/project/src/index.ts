@@ -225,6 +225,7 @@ export {
 } from "./safe-zones/builtins.js";
 export {
   drawScale,
+  mapRegions,
   PAD as ZONE_PAD,
   readZoneSetFile,
   screensOf,

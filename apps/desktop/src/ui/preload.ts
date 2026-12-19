@@ -131,6 +131,10 @@ const bridge: KineticBridge = {
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),
+    openSafeZoneSet: (file) => ipcRenderer.invoke("library:openSafeZoneSet", file),
+    saveSafeZoneSet: (set, source) => ipcRenderer.invoke("library:saveSafeZoneSet", set, source),
+    importSafeZoneSet: () => ipcRenderer.invoke("library:importSafeZoneSet"),
+    exportSafeZoneSet: (set) => ipcRenderer.invoke("library:exportSafeZoneSet", set),
     showSafeZonesFolder: () => ipcRenderer.invoke("library:showSafeZonesFolder"),
   },
   clipboard: {

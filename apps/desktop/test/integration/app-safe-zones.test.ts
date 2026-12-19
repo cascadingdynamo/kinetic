@@ -85,8 +85,9 @@ async function open(
   size: [number, number],
   userDataDir: string,
   folder = projectCopy(),
+  mocks: Pick<Parameters<typeof launchApp>[0], "settingsFile" | "libraryDelayMs"> = {},
 ): Promise<AppHarness> {
-  const a = await launchApp({ size, folder, userDataDir });
+  const a = await launchApp({ size, folder, userDataDir, ...mocks });
   apps.push(a);
   await a.waitFor(`${STORE}.project?.name === "hello-short"`, {
     label: "project open",
@@ -172,6 +173,7 @@ for (const size of [
         ["menuitemradio", LONG, "false", null, "From kit.json in the safe zones folder"],
         ["menuitemcheckbox", "Crop Marks", "true", "true", "Choose a set first."],
         ["menuitemcheckbox", "Show Optional Areas", "true", "true", "Choose a set first."],
+        ["menuitem", "Edit Safe Zones…", null, null, null],
         [
           "menuitem",
           "Show Safe Zones Folder",
@@ -311,6 +313,7 @@ describe("safe zones: library and keyboard", () => {
         name,
       ).toBe(true);
     expect(found.some((t) => t.includes("Show Safe Zones Folder"))).toBe(true);
+    expect(found.some((t) => t.includes("Edit Safe Zones…"))).toBe(true);
   }, 90000);
 
   it("a user set file appears in the menu, also one dropped in while the app runs", async () => {
@@ -531,8 +534,219 @@ describe("safe zones: library and keyboard", () => {
   }, 90000);
 });
 
+const PICK = "document.querySelector('dialog[open] [data-zone-choices] select')";
+const EDITOR = "document.querySelector('dialog[open] .k-zone-editor')";
+const NAME = "document.querySelector('dialog[open] .k-zone-set input')";
+const ALERT = "document.querySelector('dialog[open][role=alertdialog]')";
+const ROWS = "document.querySelectorAll('dialog[open] [data-zone-row]').length";
+const editorButton = (text: string) =>
+  `[...document.querySelectorAll('dialog[open]:not([role=alertdialog]) button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
+const clickEditor = async (a: AppHarness, text: string) => {
+  const button = editorButton(text);
+  await a.waitFor(`!!${button} && !${button}.disabled`, { label: `${text} available` });
+  await a.ui(`${button}.focus(); ${button}.click()`);
+  await a.settle();
+};
+const openPicker = async (a: AppHarness) => {
+  await choose(a, "Edit Safe Zones…");
+  await a.waitFor(`!!${PICK} && !${PICK}.disabled`, { label: "safe zone choices loaded" });
+};
+const edit = async (a: AppHarness, value: string) => {
+  await openPicker(a);
+  await a.ui(
+    `${PICK}.value = ${JSON.stringify(value)}; ${PICK}.dispatchEvent(new Event("change", { bubbles: true }))`,
+  );
+  await clickEditor(a, "Open Editor");
+  await a.waitFor(`!!${EDITOR} && !${PICK}`, { label: "draft open" });
+};
+
+/** Check the actual kit controls. Scrollbars belong to the list unless the window is too short. */
+const editorGeometry = async (a: AppHarness) => {
+  await a.whenSettled();
+  await a.waitFor(ANIMATIONS_DONE);
+  return a.ui(`(() => {
+    const root = ${EDITOR};
+    const side = root.querySelector(".k-zone-sidebar");
+    const header = root.closest("dialog").querySelector(".k-dialog-head");
+    const middle = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    const list = side.querySelector(".k-zone-list");
+    const rows = [...side.querySelectorAll("[data-zone-row]")];
+    const visible = rows.filter(r => r.offsetTop < list.scrollTop + list.clientHeight &&
+      r.offsetTop + r.offsetHeight > list.scrollTop);
+    return {
+      headerAligned: Math.abs(middle(header.querySelector(".k-dialog-title")) - middle(${NAME})) <= 1,
+      cutLabels: [...side.querySelectorAll(".k-inline-num-name")]
+        .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
+      overflow: side.scrollWidth > side.clientWidth + 1 || side.scrollHeight > side.clientHeight + 1,
+      fullRows: visible.every(r => r.offsetTop >= list.scrollTop &&
+        r.offsetTop + r.offsetHeight <= list.scrollTop + list.clientHeight),
+      enoughRows: visible.length >= Math.min(3, rows.length),
+    };
+  })()`);
+};
+
+describe("editing Safe Zones", () => {
+  it("creates a set, keeps Undo local, protects a draft on quit and keeps the preview choice", async () => {
+    const { dir } = profile();
+    const a = await open([1280, 800], dir);
+    await choose(a, "Reels");
+    await edit(a, "new");
+    expect(await a.ui(`${NAME}.value`)).toBe("Untitled");
+    expect(await a.ui(`${editorButton("Save")}.disabled`)).toBe(true);
+    await clickEditor(a, "Add Area");
+    await a.waitFor(`${ROWS} === 1`);
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${ROWS} === 0`, { label: "local undo" });
+    press(a, "Z", ["control", "shift"]);
+    await a.waitFor(`${ROWS} === 1`, { label: "local redo" });
+    press(a, "K", ["control"]);
+    await a.whenSettled();
+    expect(await a.ui(`!!${EDITOR} && !document.querySelector("[data-palette]")`)).toBe(true);
+    expect(await a.closeWindow()).toBe(true);
+    await a.waitFor(`${ALERT}?.textContent.includes("Quit without saving changes?")`);
+    expect(
+      await a.ui(`document.getElementById(${ALERT}.getAttribute("aria-describedby"))?.textContent`),
+    ).toBe("You have unsaved changes in Safe Zones.");
+    press(a, "Escape");
+    await a.waitFor(`!${ALERT} && ${ROWS} === 1`);
+    await clickEditor(a, "Save");
+    await a.waitFor(`!${EDITOR}`, { label: "draft saved" });
+    expect(await a.ui(`${STORE}.view.safeZones.set`)).toBe("reels");
+    expect(await a.ui("window.kinetic.library.safeZones()")).toMatchObject([
+      { json: { name: "Untitled", regions: [{ label: "Area 1" }] } },
+    ]);
+    await choose(a, "Untitled");
+    expect(await a.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe("Safe Zones: Untitled");
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+
+  it("leaves an external edit intact and the draft open for export to a new file", async () => {
+    const { dir, lib } = profile({ "kit.json": userSet("My Kit") });
+    const out = join(dir, "export.json");
+    const a = await open([1280, 800], dir, projectCopy(), { settingsFile: out });
+    await edit(a, "user.kit");
+    await clickEditor(a, "Add Area");
+    const external = userSet("Changed elsewhere");
+    const target = join(lib, "kit.json");
+    writeFileSync(target, JSON.stringify(external));
+    await clickEditor(a, "Save");
+    await a.waitFor(
+      "document.querySelector('dialog[open] [role=alert]')?.textContent.includes('Reopen')",
+    );
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(external);
+    await clickEditor(a, "Export");
+    await a.waitFor(
+      "document.querySelector('dialog[open] .k-dialogfoot [role=status]')?.textContent.includes('Exported')",
+    );
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
+      name: "My Kit",
+      regions: [{ label: "Bar" }, { label: "Area 2" }],
+    });
+    press(a, "Escape");
+    await a.waitFor(`${ALERT}?.textContent.includes("Discard changes")`);
+    press(a, "Escape");
+    await a.waitFor(`!${ALERT} && ${ROWS} === 2`);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+
+  it("imports a draft without writing it and saves a new file only on request", async () => {
+    const { dir } = profile();
+    const input = join(dir, "incoming.json");
+    const incoming = userSet("Incoming");
+    writeFileSync(input, JSON.stringify(incoming));
+    const a = await open([1280, 800], dir, projectCopy(), { settingsFile: input });
+    await openPicker(a);
+    await clickEditor(a, "Import");
+    await a.waitFor(`${NAME}?.value === "Incoming"`);
+    expect(await a.ui("window.kinetic.library.safeZones()")).toEqual([]);
+    await clickEditor(a, "Add Area");
+    await clickEditor(a, "Save");
+    await a.waitFor(`!${EDITOR}`);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(input, "utf8"))).toEqual(incoming);
+    expect(await a.ui("window.kinetic.library.safeZones()")).toMatchObject([
+      { json: { name: "Incoming", regions: [{ label: "Bar" }, { label: "Area 2" }] } },
+    ]);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+
+  it("returns focus after a cancelled picker and closing a built-in copy without saving", async () => {
+    const a = await open([1280, 800], profile().dir, projectCopy(), {
+      // Startup and Preview read normally. Keep the editor's own list pending during Import.
+      libraryDelayMs: [0, 0, "hold"],
+    });
+    const importing = editorButton("Import");
+    await choose(a, "Edit Safe Zones…");
+    try {
+      await a.waitFor(`${PICK}?.disabled && !${importing}?.disabled`);
+      await clickEditor(a, "Import");
+      await a.waitFor(`!${importing}.disabled`, { label: "file picker cancelled" });
+      expect(await a.ui(`document.activeElement === ${importing} && ${PICK}.disabled`)).toBe(true);
+    } finally {
+      await a.releaseLibraryReads();
+    }
+    await a.waitFor(`!!${PICK} && !${PICK}.disabled`);
+    expect(await a.ui(`document.activeElement === ${importing}`)).toBe(true);
+    press(a, "Escape");
+    await a.waitFor(`!${PICK}`);
+    await tabInto(a, '[aria-haspopup=menu][aria-label^="Safe Zones"]');
+    press(a, "Enter");
+    await a.waitFor(`!!${MENU}`);
+    press(a, "End");
+    press(a, "Up");
+    press(a, "Enter");
+    await a.waitFor(`!!${PICK} && !${PICK}.disabled`);
+    await a.ui(
+      `${PICK}.value = "tiktok-ios"; ${PICK}.dispatchEvent(new Event("change", { bubbles: true }))`,
+    );
+    await clickEditor(a, "Open Editor");
+    await a.waitFor(`${NAME}?.value === "Copy of TikTok (iPhone)"`);
+    const expected = {
+      headerAligned: true,
+      cutLabels: [],
+      overflow: false,
+      fullRows: true,
+      enoughRows: true,
+    };
+    expect(await editorGeometry(a)).toEqual(expected);
+    await a.resize(960, 620);
+    expect(await editorGeometry(a)).toEqual(expected);
+    // Simulate wider system digits without depending on a particular font being installed.
+    await a.ui(`${EDITOR}.style.fontSize = "var(--k-text-lg)"`);
+    expect(await editorGeometry(a)).toEqual(expected);
+    await a.ui(`${EDITOR}.style.removeProperty("font-size")`);
+    await clickEditor(a, "Screens");
+    expect(await editorGeometry(a)).toEqual(expected);
+    await clickEditor(a, "Export");
+    await a.waitFor(`!!${EDITOR} && !${editorButton("Save")}.disabled`);
+    press(a, "Escape");
+    await a.waitFor(`!${EDITOR} && document.activeElement === ${BUTTON}`, {
+      label: "focus restored",
+    });
+    expect(await a.ui("window.kinetic.library.safeZones()")).toEqual([]);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+});
+
 const shots = process.env.KINETIC_LOOK_SHOTS;
 describe.skipIf(!shots)("safe zones screenshots", () => {
+  it("captures the real Safe Zones editor at normal and compact sizes", async () => {
+    const a = await open([1280, 800], profile().dir);
+    await edit(a, "tiktok-ios");
+    for (const [width, height] of [
+      [1280, 800],
+      [960, 620],
+    ] as const) {
+      await a.resize(width, height);
+      await a.whenSettled();
+      await a.waitFor(ANIMATIONS_DONE);
+      mkdirSync(shots as string, { recursive: true });
+      writeFileSync(join(shots as string, `editor-${width}.png`), await a.capture());
+    }
+    await clickEditor(a, "Cancel");
+  }, 90000);
   it("saves the button (None, Reels, a long name), the menu and the Reels overlay", async () => {
     const a = await open([1280, 800], profile({ "kit.json": userSet(LONG) }).dir);
     await a.ui(`${STORE}.setFrame(200)`);

@@ -339,7 +339,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
     calls.length = 0;
   });
 
-  it("None and the apps, your sets, the toggles, then Show Safe Zones Folder", () => {
+  it("None and the apps, your sets, the toggles, then the editor and folder", () => {
     expect(labels(menu({ set: "reels", viewer: null, crop: true }))).toEqual([
       "None",
       "TikTok",
@@ -352,6 +352,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "Crop Marks",
       "Show Optional Areas",
       "---",
+      "Edit Safe Zones…",
       "Show Safe Zones Folder",
     ]);
   });
@@ -436,6 +437,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "Crop Marks",
       "Show Optional Areas",
       "---",
+      "Edit Safe Zones…",
       "Show Safe Zones Folder",
     ]);
     const m = items(menu({ set: "user.kit-a", viewer: "user.kit-b", crop: true }));
@@ -459,6 +461,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "view.safeZones.viewer.user.kit-b",
       "view.safeZones.crop",
       "view.safeZones.showOptional",
+      "view.safeZones.edit",
       "view.safeZones.showFolder",
     ]);
   });
