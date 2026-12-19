@@ -11,6 +11,7 @@ import {
   type Transform,
 } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import type { DrawNotice, RenderState } from "../shared/render-recovery.js";
 import type { ComponentInfo } from "./describe-components.js";
 
 export type AssetKind = "image" | "font" | "audio";
@@ -45,6 +46,9 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
+  /** Main to editor only. Retries use the newest id. Draw notices use the frame's load id. */
+  previewId?: number;
+  recovery?: RenderState | undefined;
   /** project.json content (parsed JSON; an older file as upgraded in memory, see
       `main/project-upgrade.ts`) */
   project: unknown;
@@ -122,11 +126,7 @@ export type ToWorker =
   /** Draw these frames only to find their clip errors: no picture is made. */
   | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
 
-export interface DrawNotice {
-  clipId: string;
-  component: string;
-  frame: number;
-}
+export type { DrawNotice };
 
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
@@ -174,7 +174,7 @@ export interface JobLimits {
   stallTimeoutMs: number;
   /** Longest time one component file's own code, outside draw, may take while it loads. */
   loadTimeoutMs: number;
-  /** Clips disabled by the watchdog earlier, while the code and project.json are unchanged. */
+  /** Clips that timed out or whose component main disabled after a renderer loss. */
   skip: string[];
 }
 /** Finished frames as one picture: what is shown of each, and where. All in pixels. */
@@ -220,6 +220,8 @@ export type HostReply =
   | { type: "ready" }
   /** Sent about every second by the host page's own main thread (main's liveness check). */
   | { type: "heartbeat" }
+  /** The component file the load watchdog is timing. Null after module evaluation. */
+  | { type: "loading"; jobId: number; file: string | null }
   /** A clip still drawing after 250 ms. Cleared as soon as that draw ends. */
   | { type: "slow-draw"; jobId: number; draw: DrawNotice | null }
   /** The watchdog disabled this clip; main remembers it until the component code or

@@ -200,6 +200,19 @@ describe("without a range", () => {
     host.inspect.mockRejectedValueOnce(new Error("the window is gone"));
     await expect(call()).rejects.toThrow("the window is gone");
   });
+
+  it("sends an unidentified process loss to the user without starting another draw", async () => {
+    const problems = [{ severity: "error", code: "crashed", message: say`Paused.`, path: [] }];
+    host.inspect.mockRejectedValueOnce(
+      Object.assign(new Error("paused"), { name: "RenderBlockedError", problems }),
+    );
+    expect(await told({ from_frame: 0 })).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+      problems: [{ code: "crashed", fix: expect.stringMatching(/ask the user.*Preview/) }],
+    });
+    expect(host.checkFrames).not.toHaveBeenCalled();
+  });
 });
 
 describe("asked again in the same session", () => {
@@ -537,6 +550,7 @@ describe("with a range", () => {
     ["missing-asset", /asset/],
     ["impure-call", /time\.random/],
     ["timed-out", /less work/],
+    ["crashed", /ask the user.*Live Checks/],
   ])("says what to do about %s", async (kind, fix) => {
     host.draw.mockResolvedValueOnce([{ ...failure(0), kind }] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 0 });

@@ -26,6 +26,7 @@ import { Notice } from "../../look/kit/Notice.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
+import { retryDisabled } from "./commands.js";
 import { useVideoSize } from "./format.js";
 import { usePreviewHandles } from "./PreviewHandles.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
@@ -58,7 +59,12 @@ export function PreviewPanel() {
 function PreviewBody({ full }: { full: boolean }) {
   const { width, height } = useVideoSize();
   const zoom = useStore((s) => s.view.zoom);
-  const { error, errorFrame } = usePreviewUi();
+  const { error, errorFrame, retrying } = usePreviewUi();
+  const paused = useStore((s) =>
+    s.project?.load.recovery?.unknown === 2 ? s.project.name : undefined,
+  );
+  const stopped =
+    paused === undefined ? undefined : t("preview.crashPaused", { project: userText(paused) });
   const failed =
     errorFrame === null ? t("preview.loadFailed") : t("preview.drawFailed", { frame: errorFrame });
   const readOnly = useStore((s) => s.project?.load.readOnly);
@@ -133,6 +139,29 @@ function PreviewBody({ full }: { full: boolean }) {
             />
           </div>
         )}
+        {stopped && (
+          <div className="k-preview-float k-preview-error">
+            <Notice
+              tone="bad"
+              icon={<ErrorIcon />}
+              live={false}
+              text={{ what: stopped }}
+              truncate
+              cutTip
+            />
+            <Button
+              size="row"
+              disabled={!!retrying}
+              data-resume-preview
+              onClick={() => {
+                if (retryDisabled(null))
+                  canvas.current?.closest<HTMLElement>("[data-viewport]")?.focus();
+              }}
+            >
+              {t("preview.resume")}
+            </Button>
+          </div>
+        )}
         {error && (
           <div className="k-preview-float k-preview-error">
             <Notice
@@ -146,11 +175,12 @@ function PreviewBody({ full }: { full: boolean }) {
         {/* The one voice for the error and the read-only notice: always on the page, so a new
             text is noticed. */}
         <Announce>
-          {error
-            ? t("app.error.toast", { what: failed, fix: userText(error) })
-            : readOnly === "newer-version"
-              ? projectWriteText(READ_ONLY)
-              : ""}
+          {stopped ??
+            (error
+              ? t("app.error.toast", { what: failed, fix: userText(error) })
+              : readOnly === "newer-version"
+                ? projectWriteText(READ_ONLY)
+                : "")}
         </Announce>
       </div>
       <Transport fitScale={view.fitScale} />

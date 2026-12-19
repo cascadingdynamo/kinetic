@@ -20,13 +20,14 @@
  */
 import "./panel.css";
 import "./checks.css";
-import { MUTED_CLIP_GONE, type MuteTarget, sameDocument } from "@kinetic/project";
+import { MUTED_CLIP_GONE, type MuteTarget } from "@kinetic/project";
 import {
   type ReactElement,
   type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -59,6 +60,7 @@ import { type ProjectState, type StoreState, useStore } from "../store.js";
 import { MuteCheckDialog } from "./checks-mute.js";
 import { retryDisabled } from "./preview/commands.js";
 import { canRetryPreview, usePreviewUi } from "./preview/playback.js";
+import { samePicture } from "./preview/same-picture.js";
 
 type Severity = CheckEntry["severity"];
 
@@ -123,8 +125,10 @@ export const unmuteCalls = (targets: readonly MuteTarget[]) =>
   targets.map((payload) => ({ type: "unmuteCheck", payload }));
 
 /** An extension can place its own check in the same group. */
-const timeoutClip = (p: CheckEntry) =>
-  p.sourceId === "checks.clips" && p.code === "timed-out" ? p.clip : undefined;
+const disabledClip = (p: CheckEntry) =>
+  p.sourceId === "checks.clips" && (p.code === "timed-out" || p.code === "crashed")
+    ? p.clip
+    : undefined;
 
 function Row({
   p,
@@ -141,7 +145,12 @@ function Row({
   retrying: boolean;
   onRetry: (clip: string) => void;
 }) {
-  const clip = timeoutClip(p);
+  const clip = disabledClip(p);
+  const crashed = useStore((s) =>
+    p.code === "crashed" && clip !== undefined
+      ? s.clipErrors.find((e) => e.kind === "crashed" && e.clipId === clip)?.component
+      : undefined,
+  );
   const sev = p.idle ? IDLE : SEVERITY[p.severity];
   const label = sev.word();
   const where = p.where ?? "";
@@ -195,7 +204,11 @@ function Row({
           <IconButton
             size="row"
             icon={<RestartIcon />}
-            label={t("checks.row.retry", { clip: userText(clip) })}
+            label={
+              crashed === undefined
+                ? t("checks.row.retry", { clip: userText(clip) })
+                : t("checks.row.retryComponent", { component: userText(crashed) })
+            }
             {...(retrying ? { disabledReason: t("checks.row.retrying") } : {})}
             data-retry
             onClick={() => onRetry(clip)}
@@ -363,7 +376,7 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
       p.code,
       p.clip,
       p.file,
-      timeoutClip(p) === undefined ? p.message : null,
+      disabledClip(p) === undefined ? p.message : null,
     ]);
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
@@ -372,102 +385,119 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
   return out;
 }
 
+function rowAt(panel: HTMLElement, at: number, leaving?: string) {
+  const rows = Array.from(panel.querySelectorAll<HTMLElement>("li[data-row-key]")).filter(
+    (row) => row.dataset.rowKey !== leaving,
+  );
+  return rows[Math.min(at, rows.length - 1)];
+}
+
 /**
  * After Mute, Unmute or Retry takes a row out of the list, the keyboard goes to the row now at its
  * place (its button, else the row), the one above when it was last, else the filter button; only
  * while the focus is still the panel's or the page's (`focusStillHere`).
  */
-function useRefocus(
+export function useRefocus(
   root: RefObject<HTMLDivElement | null>,
   keys: readonly string[],
   retrying: ReadonlySet<string> | null,
 ) {
-  const [left, setLeft] = useState<{
-    key: string;
-    at: number;
-    load: ProjectState["load"];
-    retry?: string;
-  } | null>(null);
-  // Saving reloads project.json. Its payload clears worker warnings, briefly unmounting
-  // the very button we just focused. Check ownership before React removes that button.
-  const returning = useRef<
+  // A save can clear the worker rows between the edit's reply and React's next layout.
+  // Make the request visible to the store subscription as soon as the edit succeeds.
+  const request = useRef<
+    | { key: string; at: number; load: ProjectState["load"]; retry?: string }
     | { key: string; button: HTMLElement }
-    | { key: string; cleared: StoreState["workerProblems"] }
+    | { key: string | undefined; cleared: StoreState["workerProblems"]; leaving?: string }
     | null
   >(null);
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
   const workers = useStore((s) => s.workerProblems);
   useLayoutEffect(
     () =>
       useStore.subscribe(({ project, opens, workerProblems }, before) => {
-        const pending = returning.current;
-        if (!pending || project?.load === before.project?.load) return;
-        returning.current = null; // one reload only, never carry the request into another edit
-        if (
-          "button" in pending &&
-          hostDocument(pending.button).activeElement === pending.button &&
-          before.project &&
-          project &&
-          before.opens === opens &&
-          before.project.load.assets !== project.load.assets &&
-          project.reloadedFiles?.length === 1 &&
-          project.reloadedFiles[0] === "project.json" &&
-          sameDocument(before.project.load.project, project.load.project)
-        )
-          returning.current = { key: pending.key, cleared: workerProblems };
+        const pending = request.current;
+        if (!pending || project?.load === before.project?.load || "retry" in pending) return;
+        request.current = null; // one reload only, never carry the request into another edit
+        if ("cleared" in pending || before.opens !== opens || !samePicture(before.project, project))
+          return;
+        if ("button" in pending) {
+          if (hostDocument(pending.button).activeElement === pending.button)
+            request.current = { key: pending.key, cleared: workerProblems };
+        } else {
+          const el = root.current;
+          if (!el || !focusStillHere(el, hostDocument(el).activeElement)) return;
+          // Remember the actual neighbour before React removes the worker's findings.
+          const key = rowAt(el, pending.at, pending.key)?.dataset.rowKey;
+          request.current = { key, cleared: workerProblems, leaving: pending.key };
+        }
       }),
-    [],
+    [root],
   );
   useLayoutEffect(() => {
     const el = root.current;
-    const pending = returning.current;
-    if (!el || (!left && !pending)) return;
+    const pending = request.current;
+    if (!el || !pending || "button" in pending) return;
     const active = hostDocument(el).activeElement;
     let at: number;
-    if (left) {
-      returning.current = null;
+    if ("at" in pending) {
+      const left = pending;
       // A source may remove the row after the operation resolves. Wait only for this edit.
-      const current = left.load === useStore.getState().project?.load;
+      const load = useStore.getState().project?.load;
+      const current =
+        left.load === load ||
+        (left.retry !== undefined &&
+          load?.previewId !== undefined &&
+          left.load.previewId === load.previewId &&
+          left.load.project === load.project);
       if (
         current &&
         keys.includes(left.key) &&
         (left.retry === undefined || retrying?.has(left.retry))
       )
         return;
-      setLeft(null);
+      request.current = null;
       // A second timeout leaves the button in place. Also respect focus moved during the draw.
       if (left.retry !== undefined && el.contains(active)) return;
       if (!current || !focusStillHere(el, active)) return;
       at = left.at;
     } else {
-      if (!pending || !("cleared" in pending) || workers === pending.cleared) return;
-      returning.current = null;
+      if (pending.leaving !== undefined && keys.includes(pending.leaving)) return;
       // Even a move to the panel's own filter during the gap was deliberate.
-      if (!focusStillHere(el, active) || el.contains(active)) return;
-      at = keys.indexOf(pending.key);
+      if (!focusStillHere(el, active) || el.contains(active)) {
+        request.current = null;
+        return;
+      }
+      if (pending.key !== undefined && workers === pending.cleared && !keys.includes(pending.key))
+        return;
+      request.current = null;
+      at = pending.key === undefined ? 0 : keys.indexOf(pending.key);
       if (at < 0) return;
     }
-    const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
-    const row = rows[Math.min(at, rows.length - 1)];
+    const row = rowAt(el, at);
     const to =
       row?.querySelector<HTMLElement>("[data-mute], [data-unmute], [data-retry]") ??
       row?.querySelector<HTMLElement>("button") ??
       el.querySelector<HTMLElement>("[data-checks-filter]");
     to?.focus();
-    if (left && row?.dataset.rowKey && to && row.contains(to)) {
-      returning.current = { key: row.dataset.rowKey, button: to };
+    if ("at" in pending && row?.dataset.rowKey && to && row.contains(to)) {
+      request.current = { key: row.dataset.rowKey, button: to };
     }
-  }, [left, keys, root, workers, retrying]);
+  });
   /** Use the row's current place, or its place when Mute opened if it already left. */
   const refocus = (key: string, change: Promise<boolean>, openedAt = 0) => {
     const at = keys.indexOf(key);
     void change.then((ok) => {
       const load = useStore.getState().project?.load;
-      if (ok && load) setLeft({ key, at: at < 0 ? openedAt : at, load });
+      if (!ok || !load) return;
+      request.current = { key, at: at < 0 ? openedAt : at, load };
+      refresh();
     });
   };
   const afterRetry = (key: string, clip: string) => {
     const load = useStore.getState().project?.load;
-    if (load) setLeft({ key, at: keys.indexOf(key), load, retry: clip });
+    if (!load) return;
+    request.current = { key, at: keys.indexOf(key), load, retry: clip };
+    refresh();
   };
   return { refocus, afterRetry };
 }

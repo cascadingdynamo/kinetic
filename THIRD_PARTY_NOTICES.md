@@ -29,6 +29,10 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | @modelcontextprotocol/core | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @modelcontextprotocol/server | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @opentelemetry/api | 1.9.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-js | yes |
+| @sigstore/bundle | 5.0.1 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
+| @sigstore/core | 4.0.2 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
+| @sigstore/protobuf-specs | 0.5.2 | Apache-2.0 | https://github.com/sigstore/protobuf-specs | no (updater not connected) |
+| @sigstore/verify | 4.1.5 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
 | @types/dom-mediacapture-transform | 0.1.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
 | @types/dom-webcodecs | 0.1.13 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
 | @types/node | 24.19.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (installed with the `electron` npm package; build time only) |
@@ -1231,6 +1235,32 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 ````
+
+### @sigstore/bundle 5.0.1
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Reads Sigstore attestation bundles.
+
+### @sigstore/core 4.0.2
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Supports certificate and signature verification.
+
+### @sigstore/protobuf-specs 0.5.2
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/protobuf-specs
+- Role: Decodes the Sigstore trust root and bundle messages.
+
+### @sigstore/verify 4.1.5
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Verifies release attestations offline.
+
+The Sigstore packages and the unmodified [public trust root](https://github.com/sigstore/root-signing/blob/c9bda74ad2221f938f7d2e0295ca3aad2da710a8/targets/trusted_root.json) are from the Sigstore Authors. The Apache License 2.0 text above applies to all five.
 
 ### @types/dom-mediacapture-transform 0.1.12
 

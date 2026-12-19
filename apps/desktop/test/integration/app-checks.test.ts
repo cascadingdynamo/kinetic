@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { CodedError } from "../../src/shared/coded-error.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
 import { expectSamePx } from "../helpers/same-px.js";
@@ -53,8 +54,10 @@ function copyFixture(name: string): string {
   return d;
 }
 
-async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
-  const dir = copyFixture(name);
+async function open(
+  name: string,
+  dir = copyFixture(name),
+): Promise<{ a: AppHarness; dir: string }> {
   const a = await launchApp({ size: [1280, 800], folder: dir });
   app = a;
   await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
@@ -64,6 +67,90 @@ async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
 }
 
 describe("checks", () => {
+  const crashRetry =
+    "document.querySelector('[data-check-group=c1] [data-check=crashed] [data-retry]')";
+  const resume = "document.querySelector('[data-resume-preview]')";
+  const shown = "document.querySelector('[data-preview-canvas]')?.dataset.shown";
+  const draw = { clipId: "c1", component: "Badge", frame: 12 };
+
+  it("shows and clears a loss recorded by a different process", async () => {
+    const { a, dir } = await open("ok");
+    await a.whenSettled(OPEN_WAIT_MS);
+    const memory = new RenderRecovery(a.userDataDir);
+    const code = (await a.ui(`${STORE}.project.load.componentCode`)) as string;
+    const file = recoveryFile(dir, code);
+    memory.lost(file, draw);
+    await a.waitFor(`!!${crashRetry}`, { label: "another process disabled Badge" });
+    await a.ui(`${crashRetry}.click()`);
+    await a.waitFor(`!${crashRetry} && ${STORE}.clipErrors.length === 0`, {
+      label: "Badge retried",
+    });
+    await a.whenSettled(OPEN_WAIT_MS);
+    expect(memory.read(file)?.crashes).toEqual([]);
+    memory.lost(file, undefined, true);
+    await a.waitFor(`!!${resume}`, { label: "another process paused Preview" });
+    await a.ui(`${resume}.click()`);
+    await a.waitFor(`!${resume} && ${shown} === '0'`, { label: "the resumed Preview" });
+    expect(memory.read(file)?.unknown).toBe(0);
+  }, 90000);
+
+  it("offers a crashed component in Checks off frame, then redraws only after a user retry", async () => {
+    const dir = copyFixture("ok");
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(doc.tracks[0].clips[0], { from: 12, duration: 18 });
+    writeFileSync(file, JSON.stringify(doc));
+    const { a } = await open("ok", dir);
+    await a.whenSettled(OPEN_WAIT_MS);
+    const state = `${STORE}.project.load`;
+    // Only this disposable page dies. No memory exhaustion or race with a running watchdog.
+    await a.ui(`window.kinetic.project.slowDraw(${state}.previewId, ${JSON.stringify(draw)}), 0`);
+    await a.crashRenderer();
+    await vi.waitFor(async () => expect(await a.ui(`!!${crashRetry}`)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
+    await a.whenSettled(OPEN_WAIT_MS);
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(0);
+    expect(await a.ui(`${STORE}.clipErrors`)).toMatchObject([
+      { clipId: "c1", component: "Badge", kind: "crashed", frame: 12 },
+    ]);
+    expect(await a.ui(`${crashRetry}.getAttribute("aria-label")`)).toContain("Badge");
+    // Offscreen pages need focus after a reload. Tab gives the button keyboard focus:
+    // after pointer focus Space would play the video.
+    await a.focusMain();
+    await a.ui("document.querySelector('[data-check=crashed] .k-check-row').focus(), 0");
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${crashRetry}`, { label: "Tab reaches Retry" });
+    press(a, "Space");
+    await a.waitFor(`!${crashRetry} && ${STORE}.clipErrors.length === 0`, {
+      label: "the component is enabled again",
+    });
+    await a.whenSettled(OPEN_WAIT_MS);
+    expect(await a.ui(`${state}.recovery.crashes`)).toEqual([]);
+    expect(await a.ui("document.activeElement?.hasAttribute('data-checks-filter')")).toBe(true);
+    await a.ui(`${STORE}.setFrame(12)`);
+    await a.waitFor(`${shown} === '12'`, { label: "the retried clip in view" });
+    expect(await a.ui(`${STORE}.clipErrors`)).toEqual([]);
+  }, 90000);
+
+  it("an unidentified loss reopens paused and Try Again draws the same project once", async () => {
+    const { a } = await open("ok");
+    await a.whenSettled(OPEN_WAIT_MS);
+    await a.crashRenderer();
+    await vi.waitFor(async () => expect(await a.ui(`!!${resume}`)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
+    await a.whenSettled(OPEN_WAIT_MS);
+    expect(await a.ui(`${shown} ?? null`)).toBeNull();
+    await a.focusMain();
+    await a.ui("document.querySelector('[data-panel-body=preview] [data-viewport]').focus(), 0");
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${resume}`, { label: "Tab reaches Try Again" });
+    press(a, "Enter");
+    await a.waitFor(`!${resume} && ${shown} === '0'`, { label: "the resumed Preview" });
+    expect(await a.ui(`${STORE}.project.name`)).toBe("ok");
+  }, 90000);
+
   it("a component that throws shows a clip error row; clicking calls openInEditor with file and line", async () => {
     const { a } = await open("problems");
     // The editor: node running a script that writes the arguments it got, one per line (a

@@ -1,17 +1,19 @@
 import { z } from "zod";
 import type { MachineFacts } from "../shared/machine-facts.js";
+import { UPDATE_PACKAGES, UPDATE_REPOSITORY, versionRank } from "./update-package.js";
 
-type Installed = Pick<MachineFacts, "os" | "install"> & { arch: string; version: string };
+export type Installed = Pick<MachineFacts, "os" | "install"> & { arch: string; version: string };
 
-const RELEASES = "https://github.com/cascadingdynamo/kinetic/releases";
+const RELEASES = `https://github.com/${UPDATE_REPOSITORY}/releases`;
 const release = z.object({
   draft: z.literal(false),
   prerelease: z.literal(false),
   published_at: z.iso.datetime(),
   tag_name: z.string().startsWith("v"),
   html_url: z.string(),
-  assets: z.array(z.looseObject({ name: z.string() })),
 });
+const files = z.object({ assets: z.array(z.unknown()) });
+const named = z.object({ name: z.string() });
 const uploaded = z.object({
   state: z.literal("uploaded"),
   browser_download_url: z.string(),
@@ -19,25 +21,25 @@ const uploaded = z.object({
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
 });
 
-// Every release includes a Windows installer. Its three version fields are each 16 bits.
-function versionRank(version: string): number | undefined {
-  const parts = version.split(".");
-  if (parts.length !== 3) return;
-  let rank = 0;
-  for (const part of parts) {
-    if (!/^(0|[1-9]\d{0,4})$/.test(part) || Number(part) > 65535) return;
-    rank = rank * 65536 + Number(part);
-  }
-  return rank;
+export function updateTarget(installed: Installed) {
+  const current = versionRank(installed.version);
+  const target = Object.values(UPDATE_PACKAGES).find(
+    (p) => p.os === installed.os && p.install === installed.install && p.arch === installed.arch,
+  );
+  if (current !== undefined && target) return { current, target };
 }
 
-function packagePattern({ os, install, arch }: Installed) {
-  if (os === "mac" && install === "installer" && arch === "arm64")
-    return "Kinetic-<v>-mac-arm64.dmg";
-  if (arch !== "x64") return;
-  if (os === "windows" && install === "installer") return "Kinetic-<v>-windows-x64-setup.exe";
-  if (os === "linux" && install === "appimage") return "Kinetic-<v>-linux-x64.AppImage";
-  if (os === "linux" && install === "deb") return "kinetic_<v>_amd64.deb";
+export function updateAsset(metadata: unknown, tag: string, name: string) {
+  let match: unknown;
+  for (const file of files.safeParse(metadata).data?.assets ?? []) {
+    const entry = named.safeParse(file).data;
+    if (!entry) return;
+    if (entry.name !== name) continue;
+    if (match) return;
+    match = file;
+  }
+  const asset = uploaded.safeParse(match).data;
+  if (asset && asset.browser_download_url === `${RELEASES}/download/${tag}/${name}`) return asset;
 }
 
 /** Select one candidate for verification. Release metadata alone proves neither the commit
@@ -48,9 +50,9 @@ export function updateCandidate(
 ):
   | { kind: "unsupported" | "unavailable" | "current" }
   | { kind: "unverified"; tag: string; name: string; bytes: number; sha256: string } {
-  const current = versionRank(installed.version);
-  const pattern = packagePattern(installed);
-  if (current === undefined || !pattern) return { kind: "unsupported" };
+  const match = updateTarget(installed);
+  if (!match) return { kind: "unsupported" };
+  const { target, current } = match;
 
   const data = release.safeParse(metadata).data;
   if (!data || data.html_url !== `${RELEASES}/tag/${data.tag_name}`) return { kind: "unavailable" };
@@ -59,11 +61,9 @@ export function updateCandidate(
   const next = versionRank(version);
   if (next === undefined) return { kind: "unavailable" };
 
-  const name = pattern.replace("<v>", version);
-  const matches = data.assets.filter((a) => a.name === name);
-  const asset = matches.length === 1 && uploaded.safeParse(matches[0]).data;
-  if (!asset || asset.browser_download_url !== `${RELEASES}/download/${tag}/${name}`)
-    return { kind: "unavailable" };
+  const name = target.name(version);
+  const asset = updateAsset(metadata, tag, name);
+  if (!asset) return { kind: "unavailable" };
   if (next <= current) return { kind: "current" };
   return {
     kind: "unverified",
