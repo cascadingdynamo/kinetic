@@ -94,10 +94,31 @@ function delayedReplacement() {
   old.isConnected = false;
   doc.activeElement = doc.body;
   buttons[0] = next;
-  return { doc, next, fire, frame };
+  return { doc, old, next, fire, frame };
 }
 
 describe("focus during a delayed redraw", () => {
+  it("a blur while the original control can still take focus cancels a pending redraw", () => {
+    const { doc, old, frame } = delayedReplacement();
+    old.isConnected = true; // focus left it before the replacement
+    keepFocusAcross(
+      () => {
+        old.isConnected = false;
+      },
+      doc as unknown as Document,
+    );
+    frame();
+    expect(doc.activeElement).toBe(doc.body);
+  });
+
+  it("a second rebuild while focus is between controls keeps the pending target", () => {
+    const { doc, next, frame } = delayedReplacement();
+    keepFocusAcross(() => {}, doc as unknown as Document);
+    frame();
+    expect(doc.activeElement).toBe(next);
+    expect(focusedByKeyboard(next)).toBe(false);
+  });
+
   it("follows the control when it finally moves and keeps its pointer modality", () => {
     const { doc, next, frame } = delayedReplacement();
     frame();
@@ -110,6 +131,7 @@ describe("focus during a delayed redraw", () => {
     (event) => {
       const { doc, fire, frame } = delayedReplacement();
       fire(event, { target: {} });
+      keepFocusAcross(() => {}, doc as unknown as Document);
       frame();
       expect(doc.activeElement).toBe(doc.body);
     },

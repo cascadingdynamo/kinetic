@@ -74,6 +74,7 @@ export interface HostWindowLike extends PlaceWindow {
   close(): void;
   destroy(): void;
   setAlwaysOnTop(on: boolean): void;
+  getMinimumSize(): number[];
   setMinimumSize(width: number, height: number): void;
   getSize(): number[];
   setSize(width: number, height: number): void;
@@ -96,7 +97,7 @@ const CHILD_LOOK = { backgroundColor: WINDOW_BACKGROUND } as const;
 export const FRAME_ROOM_PX = 64;
 
 /**
- * The main window's minimum page area in CSS px, as an extra window's `size.min`, scaled by
+ * The main window's minimum size at 100%, as an extra window's `size.min`, scaled by
  * Interface Size the same way: the shell's own width (the menu bar and the status bar, whose
  * items never shrink, about 780 px with the built-in items) and room for the built-in layouts'
  * floors. Below it the shell would be wider than the window and cut off what is past its edge.
@@ -194,9 +195,9 @@ export interface WindowHost {
    */
   setZoom(factor: number): void;
   /**
-   * The connected displays changed (one was removed): a window no user can reach any more (left
+   * The displays or their work areas changed: a window no user can reach any more (left
    * off every display, or only a sliver on one) moves onto a connected one, the main window too,
-   * and an extra window takes the minimum size of the display it is on now. Only where the app
+   * and every window takes the minimum size of the display it is on now. Only where the app
    * places windows; a maximized, full-screen or minimized window is the system's to move, and is
    * checked the same way when it leaves that state (review-t7 minor 4).
    */
@@ -340,9 +341,10 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   }
 
   /** A window's minimum for the display it is on now (after a move or a zoom). */
-  function fitMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">): ReturnType<typeof minFor> {
-    const fit = minFor(spec, win.getNormalBounds());
-    win.setMinimumSize(fit.width, fit.height);
+  function fitMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">, bounds: Rect) {
+    const fit = minFor(spec, bounds);
+    const [w, h] = win.getMinimumSize();
+    if (w !== fit.width || h !== fit.height) win.setMinimumSize(fit.width, fit.height);
     return fit;
   }
 
@@ -354,7 +356,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   function growToMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
     if (win.isDestroyed()) return;
     const b = win.getNormalBounds();
-    const { width: w, height: h, area } = fitMin(win, spec);
+    const { width: w, height: h, area } = fitMin(win, spec, b);
     const [nowW = 0, nowH = 0] = win.getSize();
     if (win.isMaximized() || (nowW >= w && nowH >= h)) return;
     const width = Math.max(nowW, w);
@@ -367,25 +369,42 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   }
 
   /** Moves `win` onto a connected display when no user can reach it (see `displaysChanged`). */
-  function bringBack(win: HostWindowLike): void {
-    if (deps.placement() !== "app") return;
-    if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
-    const displays = deps.displays();
-    if (displays.length === 0) return;
+  function bringBack(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
+    if (win.isDestroyed()) return;
     const b = win.getNormalBounds();
-    if (reachable(b, displays)) return;
+    const displays = deps.displays();
+    if (
+      deps.placement() !== "app" ||
+      win.isMaximized() ||
+      win.isFullScreen() ||
+      win.isMinimized() ||
+      !displays.length ||
+      reachable(b, displays)
+    ) {
+      fitMin(win, spec, b);
+      return;
+    }
     const p = placeOf(b, displays, deps.primaryId(), "app");
-    win.setBounds({
+    const target = {
       x: p.x ?? b.x,
       y: p.y ?? b.y,
       width: p.width ?? b.width,
       height: p.height ?? b.height,
-    });
+    };
+    // The old minimum could prevent the window from fitting on the remaining display.
+    fitMin(win, spec, target);
+    win.setBounds(target);
   }
 
   /** A window leaving full screen, maximized or minimized is checked as on a display change. */
-  function watchStates(win: HostWindowLike): void {
-    for (const ev of LEAVING_STATES) win.on(ev, () => bringBack(win));
+  function watchStates(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
+    for (const ev of LEAVING_STATES) win.on(ev, () => bringBack(win, spec));
+    // A drag can cross displays. Never move the window back during the drag.
+    const refit = () => {
+      if (!win.isDestroyed()) fitMin(win, spec, win.getNormalBounds());
+    };
+    win.on("move", refit);
+    win.on("moved", refit);
   }
 
   const host: WindowHost = {
@@ -525,7 +544,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
               ...(deps.displayOf ? { displayOf: deps.displayOf } : {}),
             });
       live.set(key, { win, spec, place: tracker });
-      watchStates(win);
+      watchStates(win, spec);
       // the empty window page has no title of its own: the one main gave stays until the page
       // names the window (its document's title)
       win.on("page-title-updated", (e: { preventDefault(): void }, title: string) => {
@@ -612,13 +631,8 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
 
     displaysChanged() {
       const main = deps.main();
-      if (main) bringBack(main);
-      // the display it is on now may be smaller than the one it was made for
-      if (main && !main.isDestroyed()) fitMin(main, MAIN_SPEC);
-      for (const l of live.values()) {
-        bringBack(l.win);
-        if (!l.win.isDestroyed()) fitMin(l.win, l.spec);
-      }
+      if (main) bringBack(main, MAIN_SPEC);
+      for (const l of live.values()) bringBack(l.win, l.spec);
     },
 
     hideAll() {
@@ -684,7 +698,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     // first as well (closeAll), so none waits for the commit.
     wc.on("did-navigate", closeAll);
     wc.on("render-process-gone", closeAll);
-    watchStates(main);
+    watchStates(main, MAIN_SPEC);
   }
   return host;
 }

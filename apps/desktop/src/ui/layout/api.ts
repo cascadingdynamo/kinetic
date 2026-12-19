@@ -10,6 +10,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
+import { TABBABLE } from "../look/kit/Dialog.js";
 import { isParkedFocus, keepFocusAcross, lastModality } from "../look/kit/focus-modality.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
@@ -92,6 +93,35 @@ const changeListeners = new Set<() => void>();
 const screenListeners = new Set<() => void>();
 /** The panel covering the whole window (Preview fullscreen), or null. */
 let covering: string | null = null;
+/** A closed panel covers nothing. Keep its request while a layout closes and reopens it. */
+function coveringPanel(): string | null {
+  return covering !== null && dock?.api.getPanel(covering) ? covering : null;
+}
+let coveringBody: HTMLElement | null = null;
+
+/** Chromium visits the page itself when Tab wraps. In a covering panel wrap to the other
+    visible end instead. Ordinary Tab moves and menus and dialogs keep their own behavior. */
+function coveringStops(body: HTMLElement): HTMLElement[] {
+  return [...body.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.closest("[inert]") &&
+      !el.matches(":disabled") &&
+      el.checkVisibility({ visibilityProperty: true }),
+  );
+}
+
+function wrapTab(e: KeyboardEvent): void {
+  if (!coveringBody || e.key !== "Tab" || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
+    return;
+  const stops = coveringStops(coveringBody);
+  const from = e.shiftKey ? stops[0] : stops.at(-1);
+  const to = e.shiftKey ? stops.at(-1) : stops[0];
+  if (e.target !== from || !to) return;
+  e.preventDefault();
+  to.focus();
+}
+
 /** Tells the UI's listeners, then the registries'. One that throws stops neither (reported once). */
 const fireScreen = () => {
   notifyAll(screenListeners, "layout.onScreenChange listener");
@@ -845,6 +875,11 @@ export const layout = {
       take it (no project: the dock is inert). Where a closing dialog sends the keyboard when what
       opened it is gone. */
   focusActivePanel(): boolean {
+    if (coveringPanel() !== null) {
+      const first = coveringBody && coveringStops(coveringBody)[0];
+      first?.focus({ preventScroll: true });
+      return !!first && first.ownerDocument.activeElement === first;
+    }
     const id = dock?.api.activePanel?.id;
     const host = id ? hosts.get(id) : undefined;
     if (!host?.isConnected || host.getClientRects().length === 0) return false;
@@ -900,11 +935,23 @@ export const layout = {
     if (!dock) return false;
     const p = dock.api.getPanel(id);
     if (!p) return false;
-    // a closed panel covers nothing (a layout load closes and reopens panels, so the request
-    // stays until its owner clears it)
-    if (covering !== null && dock.api.getPanel(covering)) return id === covering;
+    const full = coveringPanel();
+    if (full !== null) return id === full;
     const away = dock.api.hasMaximizedGroup() && !p.group.api.isMaximized();
     return !away && p.api.isVisible && p.group.api.isVisible;
+  },
+
+  coveringPanel,
+
+  /** Ref for the panel's portal. The dock host underneath it is inert. */
+  mountCoveringBody(body: HTMLElement | null) {
+    if (!body) return;
+    coveringBody = body;
+    body.addEventListener("keydown", wrapTab);
+    return () => {
+      body.removeEventListener("keydown", wrapTab);
+      if (coveringBody === body) coveringBody = null;
+    };
   },
 
   /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)`: only it

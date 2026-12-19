@@ -28,7 +28,7 @@ let last: Modality = "pointer";
 const focusedBy = new WeakMap<object, Modality>();
 const tracked = new WeakSet<object>();
 /** A new focus, pointer press or rebuild supersedes any pending redraw in that window. */
-const following = new WeakMap<Document, object>();
+const following = new WeakMap<Document, { was: HTMLElement }>();
 
 /** Records how `el` got its focus (the focusin listener; tests call it directly). */
 export function noteFocus(el: unknown, how: Modality): void {
@@ -146,9 +146,15 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
 }
 
 /** A rebuild can hide a whole panel. Remember its control only while focus stays parked. */
+interface ReturnTarget {
+  mark: Mark | null;
+  /** If a covering panel left the original mounted, even an unnamed button can be restored. */
+  covered: HTMLElement | null;
+}
+
 function parkFocus(
   doc: Document | undefined,
-  returnTo: Mark | null = null,
+  returnTo: ReturnTarget | null = null,
   how?: Modality,
 ): boolean {
   const took = fallbacks.get(doc)?.() ?? false;
@@ -233,6 +239,11 @@ function drawnAgain(el: unknown): HTMLElement | null {
   return m && findMark(m, el.ownerDocument);
 }
 
+/** A panel covered by Full Screen Preview is still mounted, but no longer interactive. */
+function gone(el: HTMLElement): boolean {
+  return !el.isConnected || !!el.closest("[inert]");
+}
+
 /**
  * Runs `rebuild`, which may take the control holding the keyboard out of the page and draw it
  * anew (a layout load, the preview's full screen). The keyboard follows it: to the same control
@@ -241,42 +252,53 @@ function drawnAgain(el: unknown): HTMLElement | null {
  */
 export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocument()): void {
   const was = doc.activeElement;
-  const token = {};
-  following.set(doc, token);
   if (!isHTMLElement(was) || was === doc.body) {
+    // Keep following a missing control through overlapping rebuilds. Losing focus while
+    // the old control was still available was a blur, not a redraw.
+    const pending = following.get(doc);
+    if (pending && !gone(pending.was)) following.delete(doc);
     rebuild();
     return;
   }
+  const token = { was };
+  following.set(doc, token);
   const how = focusModality(was);
-  const mark = parked?.at === was && parked.returnTo ? parked.returnTo : markOf(was);
+  const pending = parked?.at === was ? parked.returnTo : null;
+  const mark = pending ? pending.mark : markOf(was);
   rebuild();
   let tries = 30;
   const attempt = () => {
     if (following.get(doc) !== token) return;
     const now = doc.activeElement;
-    if (was.isConnected ? now !== was : now && now !== doc.body) return;
-    if (!was.isConnected) {
+    const missing = gone(was);
+    if (now !== was && (!missing || (now && now !== doc.body))) {
+      following.delete(doc);
+      return;
+    }
+    if (missing) {
       // A removed element need not fire focusout.
       if (parked?.at === was) {
         parked.stop();
         parked = null;
       }
-      const back = mark && findMark(mark, doc);
-      if (back && restoreFocus(back, how)) return;
+      const back = pending?.covered?.isConnected ? pending.covered : mark && findMark(mark, doc);
+      if (back && !gone(back) && restoreFocus(back, how)) return;
       // A visible panel may still be mounting or measuring its controls (Preview's transport).
       if (!mark?.body || !isOnScreen(mark.body) || !tries) {
-        parkFocus(doc, mark, how);
-        return;
+        const covered = was.isConnected ? was : null;
+        const target = pending ?? (mark || covered ? { mark, covered } : null);
+        if (parkFocus(doc, target, how)) return;
       }
     }
     // Full Screen Preview may move the old body in a later React commit.
     if (tries-- > 0) hostWindow(doc.body).requestAnimationFrame(attempt);
+    else following.delete(doc);
   };
   attempt();
 }
 
 /** Where the fallback last put the focus. */
-let parked: { at: Element; returnTo: Mark | null; stop(): void } | null = null;
+let parked: { at: Element; returnTo: ReturnTarget | null; stop(): void } | null = null;
 
 /**
  * Calls `moved` once, when the focus has moved on from `el` to somewhere else in the page; returns

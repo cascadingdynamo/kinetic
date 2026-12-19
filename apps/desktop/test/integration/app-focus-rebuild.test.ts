@@ -18,6 +18,7 @@ import {
   tabInto,
 } from "./app-harness.js";
 import { MOD } from "./key-chars.js";
+import { STORE } from "./timeline-window.js";
 
 const RUNS = Number(process.env.KINETIC_FOCUS_RUNS ?? 20);
 const SEED = Number(process.env.KINETIC_FOCUS_SEED ?? 1);
@@ -161,6 +162,92 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     await a.waitFor(`!${FULL}`, { label: "the preview is back in the dock" });
     await calm();
     expect(await a.ui(`document.activeElement?.matches('[data-dock] ${button}')`)).toBe(true);
+  });
+
+  it("F from the Timeline parks focus in Preview and Enter cannot activate the hidden control", async () => {
+    const magnet = '[data-command="timeline.magnet"]';
+    const pressed = `document.querySelector('${magnet}').getAttribute('aria-pressed')`;
+    await tabTo(magnet);
+    const before = await now();
+    const initial = await a.ui(pressed);
+    press(a, "F");
+    await a.waitFor(FULL);
+    await calm();
+    const inPreview = await a.ui(
+      "document.activeElement.matches('[data-preview-full] [data-viewport]')",
+    );
+    press(a, "Enter");
+    press(a, "Home");
+    press(a, "Right");
+    await a.waitFor(`${STORE}.playback.frame === 1`, { label: "step forward still works" });
+    press(a, "Left");
+    await a.waitFor(`${STORE}.playback.frame === 0`);
+    press(a, "Escape");
+    await a.waitFor(`!${FULL}`);
+    await calm();
+    expect(await a.ui(pressed)).toBe(initial);
+    expect(inPreview).toBe(true);
+    expect(await now()).toEqual(before);
+  });
+
+  it("leaving the parked focus in Preview cancels the return to a covered control", async () => {
+    await tabTo('[data-command="timeline.magnet"]');
+    press(a, "F");
+    await a.waitFor(FULL);
+    await calm();
+    await tabInto(a, '[data-command="playback.loop"]');
+    const loop = await now();
+    press(a, "Escape");
+    await a.waitFor(`!${FULL}`);
+    await calm();
+    expect(await now()).toEqual(loop);
+  });
+
+  it("Tab stays in Full Screen Preview and a palette takes precedence", async () => {
+    await tabTo('[data-panel-body="preview"] [data-viewport]');
+    press(a, "F");
+    await a.waitFor(FULL);
+    await calm();
+    // A disabled button with a tabindex can match the kit's Tab selector. Neither it nor the
+    // transport's real hidden overflow button should be the first or last stop.
+    await a.ui(`(() => {
+      const panel = document.querySelector('[data-preview-full]');
+      const disabled = document.createElement('button');
+      disabled.disabled = true;
+      disabled.tabIndex = 0;
+      panel.prepend(disabled);
+      panel.append(disabled.cloneNode());
+      return true;
+    })()`);
+    press(a, "Tab", ["shift"]);
+    await a.settle();
+    const last = await a.ui(
+      `document.activeElement.matches('[data-preview-full] [data-command="view.previewFullscreen"]')`,
+    );
+    press(a, "Tab");
+    await a.settle();
+    const first = await now();
+    expect(
+      await a.ui("document.activeElement.matches('[data-preview-full] [data-viewport]')"),
+    ).toBe(true);
+    press(a, "k", [MOD]);
+    const inPalette = "document.activeElement?.matches('[data-palette] input')";
+    await a.waitFor(inPalette);
+    press(a, "Tab");
+    press(a, "Tab", ["shift"]);
+    await a.settle();
+    expect(await a.ui(inPalette)).toBe(true);
+    press(a, "Escape");
+    await calm();
+    expect(await a.ui(FULL)).toBe(true);
+    const again = await now();
+    press(a, "Escape");
+    await a.waitFor(`!${FULL}`);
+    await calm();
+    expect(last).toBe(true);
+    expect(first.shown).toBe(true);
+    expect(again).toEqual(first);
+    expect(await now()).toEqual(first);
   });
 
   it(`seeded fuzz: ${RUNS} runs from random Tab stops (seed ${SEED})`, {
