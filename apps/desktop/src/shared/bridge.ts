@@ -4,7 +4,14 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, ProjectDoc, Refusal, Touched } from "@kinetic/project";
+import type {
+  OperationCall,
+  Problem,
+  ProjectDoc,
+  Refusal,
+  Touched,
+  ZoneSet,
+} from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
@@ -15,6 +22,7 @@ import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
 import type { RenderState } from "./render-recovery.js";
+import type { SafeZoneResult, SafeZoneSource } from "./safe-zone-files.js";
 import type {
   ImportPlan,
   ImportResult,
@@ -375,6 +383,18 @@ export interface KineticBridge {
         name order. A missing folder gives an empty list. Rejects, with a message fit to show,
         when the folder can't be listed. */
     safeZones(): Promise<SafeZoneFile[]>;
+    /** Open a listed name for editing. Its revision belongs to this file only. */
+    openSafeZoneSet(
+      file: string,
+    ): Promise<SafeZoneResult<{ set: ZoneSet; source: SafeZoneSource }>>;
+    /** A null source creates a new set. Only an unchanged source can be replaced. */
+    saveSafeZoneSet(
+      set: ZoneSet,
+      source: SafeZoneSource | null,
+    ): Promise<SafeZoneResult<{ file: string }>>;
+    /** Main picks both paths. Import opens a draft, Export makes a new file. Null means cancelled. */
+    importSafeZoneSet(): Promise<SafeZoneResult<{ set: ZoneSet }> | null>;
+    exportSafeZoneSet(set: ZoneSet): Promise<SafeZoneResult | null>;
     /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
         missing. Takes no path. Resolves to null when it opened, else to why not and what to do
         (both fit to show). */

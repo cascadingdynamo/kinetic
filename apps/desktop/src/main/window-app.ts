@@ -38,9 +38,9 @@ import {
 } from "./end-run.js";
 import {
   type BridgeHandlers,
+  type JsonFileDialogs,
   registerBridgeHandlers,
-  type SettingsFileDialogs,
-  systemSettingsFileDialogs,
+  systemJsonFileDialogs,
 } from "./ipc.js";
 import { laterLaunches } from "./later-launch.js";
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
@@ -60,7 +60,6 @@ import {
 } from "./restart.js";
 import { handleSessionEnd } from "./session-end.js";
 import { SettingsService, SettingsStores } from "./settings.js";
-import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { watchSettings } from "./settings-watch.js";
 import {
   installSmokeHook,
@@ -104,7 +103,7 @@ export interface WindowAppOptions {
   onFolder?: (folder: string) => void;
   /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
   localesDir?: string;
-  /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
+  /** Tests: settings and Safe Zones use this file instead of asking. Needs `testHooks`. */
   settingsFile?: string;
   /** Tests: what "Restart now" does after saving, in place of relaunching and exiting (a test
       can't follow a new process); needs `testHooks`. */
@@ -330,6 +329,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   /** What the slow-disk mode adds to a snapshot (nothing on a real disk): a close and a restart
       wait for one under way. */
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
+  const dialogs = jsonFileDialogs(o);
   handlers = registerBridgeHandlers({
     creates,
     recovery: new RenderRecovery(userData, diagnostics),
@@ -363,7 +363,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     windows: () => windowHost,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
-    settingsFiles: settingsFileDialogs(o),
+    settingsFiles: dialogs,
+    safeZoneFiles: dialogs,
     // the version the window shows (pinned under the test hooks)
     appVersion: reportedAppVersion(
       typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
@@ -722,18 +723,19 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
 
 declare const __APP_VERSION__: string | undefined;
 
-/** The file pickers of settings export and import: the system dialogs, starting in Documents; with
-    the test hooks, `settingsFile` instead of a dialog (tests never show one). */
-function settingsFileDialogs(o: WindowAppOptions): SettingsFileDialogs {
-  const file = o.testHooks === true ? o.settingsFile : undefined;
-  if (file) return { chooseExport: async () => file, chooseImport: async () => file };
-  let start = DEFAULT_EXPORT_NAME;
+/** Settings and Safe Zones use the same JSON pickers. Tests never open a native dialog. */
+function jsonFileDialogs(o: WindowAppOptions): JsonFileDialogs {
+  if (o.testHooks) {
+    const pick = async () => o.settingsFile ?? null;
+    return { chooseExport: pick, chooseImport: pick };
+  }
+  let start = "";
   try {
-    start = join(app.getPath("documents"), DEFAULT_EXPORT_NAME);
+    start = app.getPath("documents");
   } catch {
     // no Documents folder known: the dialog's own starting folder
   }
-  return systemSettingsFileDialogs(start);
+  return systemJsonFileDialogs(start);
 }
 
 const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
