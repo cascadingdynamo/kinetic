@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MachineFacts } from "../shared/machine-facts.js";
+import { UPDATE_PACKAGES, versionRank } from "./update-package.js";
 
 type Installed = Pick<MachineFacts, "os" | "install"> & { arch: string; version: string };
 
@@ -19,27 +20,6 @@ const uploaded = z.object({
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
 });
 
-// Every release includes a Windows installer. Its three version fields are each 16 bits.
-function versionRank(version: string): number | undefined {
-  const parts = version.split(".");
-  if (parts.length !== 3) return;
-  let rank = 0;
-  for (const part of parts) {
-    if (!/^(0|[1-9]\d{0,4})$/.test(part) || Number(part) > 65535) return;
-    rank = rank * 65536 + Number(part);
-  }
-  return rank;
-}
-
-function packagePattern({ os, install, arch }: Installed) {
-  if (os === "mac" && install === "installer" && arch === "arm64")
-    return "Kinetic-<v>-mac-arm64.dmg";
-  if (arch !== "x64") return;
-  if (os === "windows" && install === "installer") return "Kinetic-<v>-windows-x64-setup.exe";
-  if (os === "linux" && install === "appimage") return "Kinetic-<v>-linux-x64.AppImage";
-  if (os === "linux" && install === "deb") return "kinetic_<v>_amd64.deb";
-}
-
 /** Select one candidate for verification. Release metadata alone proves neither the commit
     behind the tag nor which package passed the release checks. */
 export function updateCandidate(
@@ -49,8 +29,10 @@ export function updateCandidate(
   | { kind: "unsupported" | "unavailable" | "current" }
   | { kind: "unverified"; tag: string; name: string; bytes: number; sha256: string } {
   const current = versionRank(installed.version);
-  const pattern = packagePattern(installed);
-  if (current === undefined || !pattern) return { kind: "unsupported" };
+  const target = Object.values(UPDATE_PACKAGES).find(
+    (p) => p.os === installed.os && p.install === installed.install && p.arch === installed.arch,
+  );
+  if (current === undefined || !target) return { kind: "unsupported" };
 
   const data = release.safeParse(metadata).data;
   if (!data || data.html_url !== `${RELEASES}/tag/${data.tag_name}`) return { kind: "unavailable" };
@@ -59,7 +41,7 @@ export function updateCandidate(
   const next = versionRank(version);
   if (next === undefined) return { kind: "unavailable" };
 
-  const name = pattern.replace("<v>", version);
+  const name = target.name(version);
   const matches = data.assets.filter((a) => a.name === name);
   const asset = matches.length === 1 && uploaded.safeParse(matches[0]).data;
   if (!asset || asset.browser_download_url !== `${RELEASES}/download/${tag}/${name}`)
