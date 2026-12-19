@@ -190,6 +190,8 @@ export interface ClaimedPartial {
     out: string,
     signal?: AbortSignal,
     verify?: (length: number) => Promise<void>,
+    /** Optional slow read while marked, before the last destination check. */
+    sample?: (length: number) => Promise<void>,
   ): Promise<void>;
   /** Closes the file and removes it, only if the name still holds our file. Never throws. */
   discard(): Promise<void>;
@@ -462,18 +464,30 @@ function ownFile(
   return {
     path: partial,
     handle,
-    async finish(out, signal, verify) {
+    async finish(out, signal, verify, sample) {
       // Flush the large write with the recovery mark on, before checking the destination.
       signal?.throwIfAborted();
       await handle.sync();
       signal?.throwIfAborted();
+      const tail = Buffer.from(`\n${markOf(process.pid)}`);
+      const sampled = sample && (await handle.stat({ bigint: true }));
+      if (sample && sampled) {
+        await sample(Number(sampled.size) - tail.length);
+        signal?.throwIfAborted();
+      }
       const as = await beforeRename?.();
       signal?.throwIfAborted();
       const mine = identityOf(await handle.stat({ bigint: true }));
-      const tail = Buffer.from(`\n${markOf(process.pid)}`);
       const checkName = async (size: bigint) => {
         const there = await stats(partial).catch(() => null);
-        if (there && sameId(identityOf(there), { ...mine, size })) return;
+        if (
+          there &&
+          sameId(identityOf(there), { ...mine, size }) &&
+          (!sampled ||
+            size !== mine.size ||
+            (sameFile(sampled, there) && sampled.ctimeNs === there.ctimeNs))
+        )
+          return;
         throw new CannotWriteError(
           say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
         );

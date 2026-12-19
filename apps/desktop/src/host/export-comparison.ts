@@ -1,6 +1,6 @@
 import { FPS_RANGE } from "@kinetic/project";
 import { CustomSource, Input, MP4, type VideoSample, VideoSampleSink } from "mediabunny";
-import type { VideoSpec } from "../worker/protocol.js";
+import { exportFrames, exportReadBudget, type VideoSpec } from "../worker/protocol.js";
 
 interface ExportSelection {
   video: VideoSpec;
@@ -20,42 +20,20 @@ export async function exportSamples(
   signal?.throwIfAborted();
   if (
     ![width, height, fps, total, size].every((n) => Number.isSafeInteger(n) && n > 0) ||
-    fps > FPS_RANGE.max ||
-    !Array.isArray(frames) ||
-    frames.length < 1 ||
-    frames.length > 8
+    fps > FPS_RANGE.max
   )
     throw new Error("Invalid export selection");
-  const wanted = [...frames];
-  let previous = -1;
-  for (const frame of wanted) {
-    if (!Number.isSafeInteger(frame) || frame <= previous || frame >= total)
-      throw new Error("Expected increasing frame numbers within the export");
-    previous = frame;
-  }
+  const wanted = exportFrames(frames, total);
 
-  // Bound both large samples and repeated tiny reads, independently of movie length.
-  let bytesLeft = 256 * 1024 * 1024;
-  let readsLeft = 8192;
+  const charge = exportReadBudget(size);
   const source = new CustomSource({
     getSize: () => size,
     prefetchProfile: "none",
     async read(start, end) {
       signal?.throwIfAborted();
       const length = end - start;
-      if (
-        !Number.isSafeInteger(start) ||
-        !Number.isSafeInteger(end) ||
-        start < 0 ||
-        end > size ||
-        length <= 0 ||
-        length > 16 * 1024 * 1024 ||
-        length > bytesLeft ||
-        readsLeft === 0
-      )
-        throw new Error("Export sample read outside limits");
-      bytesLeft -= length;
-      readsLeft--;
+      if (!Number.isSafeInteger(end)) throw new Error("Invalid export read");
+      charge(start, length);
       const bytes = await readRange(start, length);
       if (!(bytes instanceof Uint8Array) || bytes.byteLength !== length)
         throw new Error("Incomplete export sample read");

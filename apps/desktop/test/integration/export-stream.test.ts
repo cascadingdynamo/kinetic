@@ -15,6 +15,7 @@ import {
 } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { layoutOf } from "../../src/main/frame-strip.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
 const root = mkdtempSync(join(tmpdir(), "kinetic-stream-"));
@@ -41,7 +42,12 @@ function draw(ctx,props,{width,height,frame}){
 }`;
 const small = { width: 512, height: 288, fps: 24, durationFrames: 24 };
 
-async function exportFixture(settings: typeof small, draw = noise, measure = false) {
+async function exportFixture(
+  settings: typeof small,
+  draw = noise,
+  measure = false,
+  compare?: number[],
+) {
   const dir = mkdtempSync(join(root, "frames-"));
   mkdirSync(join(dir, "components"));
   writeFileSync(
@@ -81,11 +87,13 @@ async function exportFixture(settings: typeof small, draw = noise, measure = fal
     initial: number;
     samples: number[];
     firstWrite: number;
+    comparison?: string | null;
   }>({
     cmd: "export",
     dir,
     out,
     measure,
+    ...(compare ? { compare } : {}),
   });
   expect(result, JSON.stringify(result)).toMatchObject({ ok: true, clipErrors: [] });
   return { out, dir, settings, ...result };
@@ -228,9 +236,11 @@ it("reads only the chosen pictures across an MP4 key frame", async () => {
   const fixture = await exportFixture(
     { ...small, width: 128, height: 96, durationFrames: 27 },
     draw,
+    false,
+    selected,
   );
   const samples = await readVideo<
-    { frame: number; timestamp: number; drawn: number[]; rgb: number[] }[]
+    { frame: number; timestamp: number; drawn: number[]; rgb: number[]; display: number[] }[]
   >(
     fixture,
     `
@@ -249,13 +259,39 @@ it("reads only the chosen pictures across an MP4 key frame", async () => {
       const drawn=pixel();
       ctx.clearRect(0,0,width,height);
       sample.draw(ctx,0,0);
-      pairs.push({frame,timestamp:sample.timestamp,drawn,rgb:pixel()});
+      // Repeated readback can switch the video conversion to software. Match the strip's
+      // display canvas separately, keeping the independent MP4 check on the readback canvas.
+      const display=new OffscreenCanvas(width,height).getContext("2d");
+      display.imageSmoothingQuality="high";
+      sample.draw(display,0,0,width,height);
+      pairs.push({frame,timestamp:sample.timestamp,drawn,rgb:pixel(),display:Array.from(display.getImageData(width/2,height/2,1,1).data.slice(0,3))});
     }).then(()=>pairs);`,
   );
   expect(samples.map((s) => s.frame)).toEqual(selected);
-  for (const { frame, timestamp, drawn, rgb } of samples) {
+  expect(fixture.comparison).toBeTypeOf("string");
+  const strip = PNG.sync.read(Buffer.from(fixture.comparison ?? "", "base64"));
+  const layout = layoutOf(2 * selected.length, fixture.settings, 2);
+  expect([strip.width, strip.height]).toEqual([layout.width, layout.height]);
+  for (const [i, { frame, timestamp, drawn, rgb, display }] of samples.entries()) {
     expect(timestamp * small.fps).toBeCloseTo(frame, 3);
     expect(drawn.every((v, c) => Math.abs(v - (rgb[c] ?? Number.NaN)) <= 24)).toBe(true);
+    for (const [side, expected] of [drawn, display].entries()) {
+      const cell = layout.cells[2 * i + side];
+      if (!cell) throw new Error("Missing pair");
+      const center = ((cell.y + cell.height / 2) * strip.width + cell.x + cell.width / 2) * 4;
+      const pixel = strip.data.subarray(center, center + 3);
+      expect(
+        expected.every((v, c) => Math.abs(v - (pixel[c] ?? Number.NaN)) <= 2),
+        `frame ${frame}, side ${side}, expected ${expected}, got ${[...pixel]}`,
+      ).toBe(true);
+      // The white label must be visible above each side, including the narrow final pair.
+      const at = (cell.y - 25) * strip.width + cell.x;
+      const white = Array.from({ length: 21 }, (_, row) => (at + row * strip.width) * 4).some(
+        (start) =>
+          strip.data.subarray(start, start + cell.width * 4).some((v, c) => c % 4 === 0 && v > 200),
+      );
+      expect(white).toBe(true);
+    }
   }
 });
 

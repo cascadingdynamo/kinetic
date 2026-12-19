@@ -489,6 +489,26 @@ describe("finishing or discarding the claimed file", () => {
     expect(files()).toEqual(["video.mp4"]);
   });
 
+  it("refuses a same-size change after sampling, including during final approval", async () => {
+    const c: ClaimedPartial = await claimPartial(out, {
+      beforeRename: async () => {
+        await c.handle.write(Uint8Array.of(0), 0, 1, 25);
+        await c.handle.utimes(1, 1);
+        return "new";
+      },
+    });
+    claims.push(c);
+    await writeVideoChunk(c.handle, 0, video, 0);
+    let length = 0;
+    await expect(
+      c.finish(out, undefined, undefined, async (n) => {
+        length = n;
+      }),
+    ).rejects.toThrow();
+    expect(length).toBe(video.length);
+    expect(existsSync(out)).toBe(false);
+  });
+
   it("discard removes our file and leaves nothing else", async () => {
     const c = await claim();
     await c.discard();
