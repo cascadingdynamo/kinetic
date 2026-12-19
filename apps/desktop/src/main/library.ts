@@ -45,7 +45,7 @@ const DANGLING = "It's a link to a file that doesn't exist.";
 const LOOP = "It's a link that leads back to itself.";
 const FOLDER = "It's a folder, not a file.";
 const NOT_FILE = "It isn't a regular file.";
-const TOO_BIG = "It's bigger than 256 KB, the most Kinetic reads from one safe-zone file.";
+const TOO_BIG = `It's bigger than ${SAFE_ZONES_FILE_MAX / 1024} KB, the most Kinetic reads from one safe-zone file.`;
 const UTF16 = "It's saved as UTF-16. Save it as UTF-8 and Kinetic will read it.";
 const NOT_UTF8 = "It isn't saved as UTF-8. Save it as UTF-8 and Kinetic will read it.";
 const EMPTY = "The file is empty.";
@@ -59,8 +59,10 @@ export const SAFE_ZONES_MAX_DEPTH = 64;
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
 /** A plain reason for a failed read of one file. */
-function readReason(e: unknown): string {
+export function readReason(e: unknown): string {
   const c = code(e);
+  if (c === "EFBIG") return TOO_BIG;
+  if (c === "ENOTFILE") return NOT_FILE;
   if (c === "EACCES" || c === "EPERM")
     return "Kinetic isn't allowed to read it (permission denied).";
   if (c === "EISDIR") return FOLDER;
@@ -80,7 +82,7 @@ export function isInside(root: string, target: string, p: typeof path.posix = pa
 }
 
 /** A bare file name: no folder part on either platform, no NUL, not `.` or `..`. */
-function isBareName(name: string): boolean {
+export function isBareName(name: string): boolean {
   return (
     name !== "" &&
     name !== "." &&
@@ -201,12 +203,17 @@ export async function readSafeZoneFile(
   }
 }
 
-const isSetName = (n: string) => !n.startsWith(".") && /\.json$/i.test(n);
+export const isSetName = (n: string) => !n.startsWith(".") && /\.json$/i.test(n);
 const codeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** Name order ignoring case (as file managers show it), then code-unit order to break a tie:
     the same on every machine, whatever its locale. */
 const byName = (a: string, b: string) =>
   codeUnits(a.toLowerCase(), b.toLowerCase()) || codeUnits(a, b);
+
+/** Editing and listing count the same names in the same order, even for unreadable files. */
+export function safeZoneNames(names: string[]): string[] {
+  return names.filter(isSetName).sort(byName);
+}
 
 /**
  * Lists and reads the safe-zone files in `dir`, in name order (ignoring case). A missing folder gives an empty
@@ -231,7 +238,7 @@ export async function listSafeZoneSets(
       throw new Error("Kinetic isn't allowed to open it (permission denied).");
     throw new Error(`It couldn't be opened (${c ? `error ${c}` : "unknown error"}).`);
   }
-  const sets = names.filter(isSetName).sort(byName);
+  const sets = safeZoneNames(names);
   await hooks.afterList?.();
   const out: SafeZoneFile[] = [];
   for (const name of sets.slice(0, SAFE_ZONES_FILES_MAX)) {

@@ -34,6 +34,9 @@ const PROJECT_WRITERS: Record<string, string> = {
   "main/snapshot-restore.ts": "puts a whole snapshot back, after taking one of what was there",
   "main/snapshots.ts": "copies project.json into .kinetic/snapshots, never onto it",
   "main/code-files.ts": "replaces component code only: its paths are all inside components/",
+  "main/safe-zone-files.ts":
+    "only replaces an opened set in the Safe Zones library and always exports to a new file",
+  "main/staged-file.ts": "checks a temporary file on behalf of the listed replacement callers",
   "main/cli.ts": "writes a rendered picture; names project.json only in what it prints",
   "main/templates/make-generated.ts": "makes a new project's first project.json",
   "main/templates/make-resource.ts": "makes a new project's first project.json from a template",
@@ -41,11 +44,12 @@ const PROJECT_WRITERS: Record<string, string> = {
 
 const NAMES_PROJECT = /["'`/]project\.json["'`]/;
 const WRITES =
-  /\b(?:writeFile(?:Sync)?|writeNew(?:File)?|write(?:Text|Json|Bytes)Atomic|writeJsonSync|appendFile(?:Sync)?|createWriteStream|copyFile(?:Sync)?|cp(?:Sync)?|rename(?:Sync|WithRetry)?|moveToFree)\s*\(/;
+  /\b(?:writeFile(?:Sync)?|writeNew(?:File)?|createStagedFile|write(?:Text|Json|Bytes)Atomic|writeJsonSync|appendFile(?:Sync)?|createWriteStream|copyFile(?:Sync)?|cp(?:Sync)?|rename(?:Sync|WithRetry)?|moveToFree)\s*\(/;
 
 /** Whether `code` can write project.json: it names it and writes, or replaces a file in place. */
 const writesProject = (code: string) =>
-  (NAMES_PROJECT.test(code) && WRITES.test(code)) || /\breplaceIfUnchanged\s*[(<]/.test(code);
+  (NAMES_PROJECT.test(code) && WRITES.test(code)) ||
+  /\breplace(?:IfUnchanged|StagedFile)\s*[(<]/.test(code);
 
 describe("project.json has one writer", () => {
   it("only the listed files may write it", () => {
@@ -69,7 +73,9 @@ describe("project.json has one writer", () => {
       true,
     );
     expect(writesProject('await io.writeNew(dir + "/project.json", text);')).toBe(true);
+    expect(writesProject('await createStagedFile(dir + "/project.json", bytes, io);')).toBe(true);
     expect(writesProject("await replaceIfUnchanged(file, was, next, io, failed);")).toBe(true);
+    expect(writesProject("await replaceStagedFile(file, was, next, io, current);")).toBe(true);
     expect(writesProject('await readFile(join(dir, "project.json"), "utf8");')).toBe(false);
     expect(writesProject('await writeFile(join(dir, "state.json"), text);')).toBe(false);
   });
