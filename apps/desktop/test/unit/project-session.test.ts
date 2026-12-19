@@ -6,12 +6,14 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { type BundleComponents, loadProjectFolder } from "../../src/main/project-folder.js";
 import {
@@ -497,6 +499,48 @@ describe("ProjectSession watching", () => {
     expect(reloads(got)[0]?.writes).toBe(2);
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
   });
+
+  it.skipIf(process.platform === "win32").each(["before reload", "on EBUSY", "on ELOOP"])(
+    "checks project.json again when it changes %s",
+    async (when) => {
+      const dir = join(temp(), "project");
+      cpSync(fx("ok"), dir, { recursive: true });
+      const file = join(dir, "project.json");
+      const original = join(dirname(dir), "original.json");
+      let linked = false;
+      const replace = () => {
+        renameSync(file, original);
+        symlinkSync(original, file);
+        linked = true;
+      };
+      const followed: string[] = [];
+      let retry = false;
+      ft = fakeTimeIo({
+        realpath: (path) => {
+          if (linked && (path === file || path === original)) followed.push("realpath");
+          return REAL_IO.realpath(path);
+        },
+        async readFile(path, maxBytes) {
+          if (path === file && retry) {
+            retry = false;
+            replace();
+            throw fsErr(when === "on EBUSY" ? "EBUSY" : "ELOOP");
+          }
+          if (linked && (path === file || path === original)) followed.push("read");
+          return REAL_IO.readFile(path, maxBytes);
+        },
+      });
+      const { got } = await openAt(dir);
+      if (when === "before reload") replace();
+      else retry = true;
+      changed(dir, "project.json");
+      await until("the refused reload", () => reloads(got).length === 1);
+      expect(linked).toBe(true);
+      expect(followed).toEqual([]);
+      expect(reloads(got)[0]).toMatchObject({ load: null, writes: 0 });
+      expect(reloads(got)[0]?.problems[0]?.file).toBe("project.json");
+    },
+  );
 
   it("the app waits for a reload to finish reading project.json before writing (#458)", async () => {
     const { dir, got, s } = await openCopy();

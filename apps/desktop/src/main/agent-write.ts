@@ -13,7 +13,13 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AGENT_NAME, CHANGE_BY } from "../shared/change-by.js";
-import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
+import {
+  type FileIo,
+  ioOf,
+  MAX_SETTINGS_FILE_BYTES,
+  parseJsonText,
+  writeTextAtomic,
+} from "./atomic-file.js";
 import { readWithRetry } from "./keyed-file.js";
 import { ensureLocalFolder, kindOf, LOCAL_DIR } from "./project-local.js";
 import { hashOf, KEPT_REVISIONS, keepRevision, readRevision } from "./revisions.js";
@@ -132,7 +138,11 @@ export async function readAgentNotes(
   ioPart: Partial<FileIo> = {},
 ): Promise<AgentNote[]> {
   try {
-    return notesOf(await ioOf(ioPart).readFile(join(dir, LOCAL_DIR, AGENT_WRITE)));
+    const io = ioOf(ioPart);
+    const folder = join(dir, LOCAL_DIR);
+    const file = join(folder, AGENT_WRITE);
+    if ((await kindOf(io, folder)) !== "dir" || (await kindOf(io, file)) !== "file") return [];
+    return notesOf(await io.readFile(file, MAX_SETTINGS_FILE_BYTES));
   } catch {
     return [];
   }

@@ -13,6 +13,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -639,6 +640,24 @@ describe("several agent writes before the app looks (#398)", () => {
     await look(o);
     expect(o.changes.map((c) => c.by)).toEqual(["agent:A"]);
   });
+
+  it.each(["folder", "link"])(
+    "does not attribute edits from a %s in place of the notes",
+    async (kind) => {
+      const o = await openCopy();
+      const file = join(o.dir, ".kinetic", AGENT_WRITE);
+      const other = join(o.dir, "other");
+      mkdirSync(join(o.dir, ".kinetic"), { recursive: true });
+      if (kind === "folder") mkdirSync(file);
+      else {
+        mkdirSync(other);
+        symlinkSync(other, file, "junction");
+      }
+      const readFile = vi.fn(io.readFile);
+      expect(await readAgentNotes(o.dir, { ...io, readFile })).toEqual([]);
+      expect(readFile).not.toHaveBeenCalled();
+    },
+  );
 
   it("an unreadable note file keeps the unseen writes when adding or dropping a note (#428)", async () => {
     const o = await openCopy();
