@@ -231,6 +231,7 @@ describe("api.project.applyOperations", () => {
       ["moveClips", { clips: ["box"], by: 0, places: [{ track: "main" }] }],
       ["addTrack", { track: { name: "T", kind: "visual" }, before: "nope" }],
       ["removeModifier", { clip: "box", modifier: "m", keepList: true }],
+      ["moveModifier", { clip: "box", modifier: "m", index: 0, before: null }],
     ] as const) {
       const r = await refusal(api.project.applyOperations([{ type, payload }], label()));
       expect(r, type).toMatchObject({ code: `${type}.badPayload`, index: 0 });

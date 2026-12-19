@@ -31,7 +31,7 @@ let asked = 0;
 
 async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
   const ctx = seededContext(createOperationContext(BUILTIN_COMPONENTS), meta.ids ?? []);
-  const r = applyBatchToText(file, batch, ctx);
+  const r = applyBatchToText(file, batch, ctx, { step: meta.step ?? "change" });
   if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
   if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
   file = r.text;
@@ -216,6 +216,31 @@ describe("undo out of order through the history (#78)", () => {
       await run("agent:bot", [call("setTrackMeta", { track: "t2", name: "Agent's" }), c]);
       await undo("you");
       await undo("others");
+      expect(file).toBe(first);
+      expect(asked).toBe(0);
+    },
+  );
+
+  it.each([
+    ["m1", 1, 0, ["new", "m1", "m2"]],
+    ["m2", 0, 2, ["m1", "m2", "new"]],
+  ] as const)(
+    "undoing a move of %s keeps a later insertion at the edge",
+    async (modifier, index, at, order) => {
+      const first = file;
+      await run("agent:bot", [call("moveModifier", { clip: "c2", modifier, index })]);
+      await run("you", [
+        call("addModifier", { clip: "c2", modifier: { id: "new", type: "Blur" }, index: at }),
+      ]);
+      const both = file;
+      expect(writes).toBe(2);
+      await undo("others");
+      const mods = JSON.parse(file).tracks[0].clips[1].modifiers;
+      expect(mods.map((m: { id: string }) => m.id)).toEqual(order);
+      await h.redo("others");
+      expect(file).toBe(both);
+      await undo("others");
+      await undo("you");
       expect(file).toBe(first);
       expect(asked).toBe(0);
     },

@@ -1,11 +1,18 @@
 import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
-import { idField } from "./clips.js";
+import { idField, takenIds } from "./clips.js";
 import { applyMembers, findModifier } from "./members.js";
+import {
+  type Neighbours,
+  neighbourFields,
+  neighbourProblem,
+  neighboursAt,
+  placeIn,
+} from "./neighbours.js";
 import { isReason, type Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
-export interface MoveModifierPayload {
+export interface MoveModifierPayload extends Neighbours {
   clip: string;
   modifier: string;
   /** Its new place in the clip's modifiers (they apply in order). */
@@ -38,24 +45,37 @@ export const moveModifier: Operation<MoveModifierPayload> = {
     clip: idField,
     modifier: idField,
     index: z.number().int().min(0),
+    ...neighbourFields,
   }) as z.ZodType<MoveModifierPayload>,
 
-  validate(doc, p) {
+  validate(doc, { index, ...p }) {
     const m = findModifier(doc, p.clip, p.modifier);
     if (isReason(m)) return m;
+    // The public index stays required. Undo names the neighbours at that index too.
+    if (p.after !== undefined || p.before !== undefined)
+      return neighbourProblem(
+        "moveModifier",
+        m.list.filter((_, i) => i !== m.mi),
+        p,
+        p.modifier,
+        takenIds(doc),
+        "modifier",
+        say` on clip ${quoted(p.clip)}`,
+      );
+    const place = p.repairIndex ?? index;
     const last = m.list.length - 1;
-    if (p.index > last)
-      return say`index ${p.index} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${m.list.length - 1}`;
+    if (place > last)
+      return say`index ${place} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${last}`;
     return null;
   },
 
-  apply(doc, p) {
+  apply(doc, { index, ...p }) {
     const m = findModifier(doc, p.clip, p.modifier) as Exclude<
       ReturnType<typeof findModifier>,
       Refusal
     >;
     const list = m.list.filter((_, i) => i !== m.mi);
-    list.splice(p.index, 0, m.modifier);
+    list.splice(placeIn(list, p) ?? index, 0, m.modifier);
     return applyMembers(doc, [
       { target: { clip: p.clip }, changes: [{ name: "modifiers", value: list }] },
     ]);
@@ -66,6 +86,9 @@ export const moveModifier: Operation<MoveModifierPayload> = {
       ReturnType<typeof findModifier>,
       Refusal
     >;
-    return { type: "moveModifier", payload: { clip: p.clip, modifier: p.modifier, index: m.mi } };
+    return {
+      type: "moveModifier",
+      payload: { clip: p.clip, modifier: p.modifier, index: m.mi, ...neighboursAt(m.list, m.mi) },
+    };
   },
 };

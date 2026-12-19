@@ -8,6 +8,7 @@ import {
   applyBatch,
   clashesWith,
   getOperation,
+  moveModifier,
   type Operation,
   type OperationCall,
   type ProjectDoc,
@@ -78,12 +79,17 @@ describe("after and before", () => {
         { clip: "box", modifier: "remove" },
         { tracks: [{ ...track, clips: [clip("box", 0, 20, { modifiers: mods })] }] },
       ],
+      [
+        "moveModifier",
+        { clip: "box", modifier: "remove", index: 0 },
+        { tracks: [{ ...track, clips: [clip("box", 0, 20, { modifiers: mods })] }] },
+      ],
       ["moveClip", { clip: "remove", track: "t2" }, { tracks: [track, target] }],
       ["moveClips", { clips: ["remove"], tracks: 1 }, { tracks: [track, target] }],
     ])("%s keeps its repair behavior", (type, payload, items) => {
       const d = { ...minimal(), ...items };
       const r = run(d, [{ type, payload }]);
-      if ("id" in bad && bad.id === "a" && type.startsWith("move")) {
+      if ("id" in bad && bad.id === "a" && type.startsWith("moveClip")) {
         // As before #78, moving a clip on a track with duplicate ids is itself refused.
         expect(r).toMatchObject({ refusal: { code: `${type}.refused` } });
         return;
@@ -92,14 +98,13 @@ describe("after and before", () => {
       const back = applyBatch(r.doc, r.inverse, noNewIds(), { returnsTo: d });
       if ("problem" in back) throw new Error(back.problem);
       expect(JSON.stringify(back.doc)).toBe(JSON.stringify(d));
-      const list =
-        type === "removeModifier"
-          ? { clip: "box", path: ["modifiers"] }
-          : type === "removeTrack"
-            ? { path: ["tracks"] }
-            : type === "removeAsset"
-              ? { path: ["assets"] }
-              : { path: ["tracks", "t1", "clips"] };
+      const list = type.endsWith("Modifier")
+        ? { clip: "box", path: ["modifiers"] }
+        : type === "removeTrack"
+          ? { path: ["tracks"] }
+          : type === "removeAsset"
+            ? { path: ["assets"] }
+            : { path: ["tracks", "t1", "clips"] };
       expect(undoFootprint([], r.inverse)).toContainEqual(list);
     });
   });
@@ -242,6 +247,24 @@ describe("after and before", () => {
     expect(clashesWith(undoFootprint(tA, A.inverse), touchedValues(A.doc, B.doc))).toBe(true);
   });
 
+  it("a modifier move depends on its neighbour's presence but not its settings", () => {
+    const d = editingDoc();
+    const r = run(d, [{ type: "moveModifier", payload: { clip: "c2", modifier: "m1", index: 1 } }]);
+    if ("problem" in r) throw new Error(r.problem);
+    const reach = undoFootprint([], r.inverse);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["modifiers", "m1"] }])).toBe(true);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["modifiers", "m2"] }])).toBe(true);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["modifiers", "m2", "props"] }])).toBe(false);
+  });
+
+  it("moveModifier requires the public index and checks the private placement", () => {
+    expect(payloadFields(moveModifier).required).toContain("index");
+    const payload = { clip: "c2", modifier: "m1", index: 1, after: "m1" };
+    expect(run(editingDoc(), [{ type: "moveModifier", payload }])).toMatchObject({
+      refusal: { field: "after" },
+    });
+  });
+
   it("agents don't learn them: they are an undo's", () => {
     for (const type of [
       "addTrack",
@@ -249,6 +272,7 @@ describe("after and before", () => {
       "moveClip",
       "moveClips",
       "addModifier",
+      "moveModifier",
       "removeModifier",
     ]) {
       const op = getOperation(type) as Operation<unknown>;

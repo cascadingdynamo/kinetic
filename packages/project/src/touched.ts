@@ -530,14 +530,18 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         out.push({ path: ["tracks", "#order"] });
         break;
       case "moveModifier":
-        if (typeof p.clip === "string") out.push({ clip: p.clip, path: ["modifiers", "#order"] });
-        break;
-      case "addModifier":
+      case "addModifier": {
         if (typeof p.clip !== "string") break;
+        const place = besides(["modifiers"], p);
+        if (typeof p.modifier === "string") {
+          out.push({ clip: p.clip, path: ["modifiers", p.modifier, "#place"] });
+          if (!place.length) out.push({ clip: p.clip, path: ["modifiers", "#order"] });
+        }
         if (isObj(p.modifier) && typeof p.modifier.id === "string")
           out.push({ clip: p.clip, path: ["modifiers", p.modifier.id] });
-        for (const t of besides(["modifiers"], p)) out.push({ ...t, clip: p.clip });
+        for (const t of place) out.push({ ...t, clip: p.clip });
         break;
+      }
       case "restoreRemoved":
         // the clips its call puts back, and the project's checks member whole
         if (isObj(p.call)) out.push(...undoReach([p.call as { type: string; payload: unknown }]));

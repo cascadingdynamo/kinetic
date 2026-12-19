@@ -225,14 +225,24 @@ export function applyBatch(
       else if (o.judgedBy !== undefined) r = bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
     }
     if ("problem" in r) return r;
-    if (o.inverseOrigins)
-      for (const [index, step] of r.steps.entries()) o.inverseOrigins.set(step.undo, index);
-    return { doc: r.doc, inverse: netUndo(doc, r.doc, r.steps, ctx) };
+    const perCall = o.step === "undo" || o.step === "redo";
+    for (const [index, step] of r.steps.entries()) {
+      // History slices by input count. A no-op needs an empty inverse in its own slot.
+      if (perCall && sameDocument(step.before, step.after))
+        step.undo = valueUndoCall(step.before, step.after);
+      o.inverseOrigins?.set(step.undo, index);
+    }
+    const inverse = perCall
+      ? r.steps.map((s) => s.undo).reverse()
+      : netUndo(doc, r.doc, r.steps, ctx);
+    return { doc: r.doc, inverse };
   });
 }
 
 /** What a batch may know besides its calls. */
 export interface ApplyBatchOptions {
+  /** Undo and Redo can combine separate History entries whose changes cancel each other. */
+  step?: "change" | "undo" | "redo";
   /** A writer checking individual inverses can look up the forward call that made each one.
       A direct inverse of the batch as a whole has no single originating call. */
   inverseOrigins?: Map<OperationCall, number>;

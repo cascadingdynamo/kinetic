@@ -52,6 +52,7 @@ import {
   say,
 } from "@kinetic/engine";
 import {
+  type ApplyBatchOptions,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -542,7 +543,7 @@ type AfterAttempt = (written: boolean) => Promise<void>;
     about to be written and whether the write upgrades an older file. */
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
-interface WriteHooks {
+interface WriteHooks extends Pick<ApplyBatchOptions, "step"> {
   /** A tracked request must prepare successfully before the write. Settle each attempt
       under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
   trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
@@ -686,6 +687,7 @@ function changeOf(
   /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
       main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
   judgedBy?: ProjectDoc,
+  step: ApplyBatchOptions["step"] = "change",
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -700,6 +702,7 @@ function changeOf(
   const r = applyBatchToText(base.text, calls, ctx, {
     ...(returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {}),
     inverseOrigins,
+    step,
   });
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
@@ -907,6 +910,7 @@ async function applyNow(
       checkInverse,
       keptDocument(verbatim),
       verbatim === undefined ? keptDocument(kept) : undefined,
+      hooks.step,
     );
     if ("problem" in planned) return planned;
     const { base, r } = planned;

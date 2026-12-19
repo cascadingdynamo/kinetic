@@ -105,6 +105,38 @@ function errorsOn(text: string): string[] {
 }
 
 describe("applyProjectOperation", () => {
+  it.each(["undo", "redo", "change"] as const)(
+    "keeps an inverse per call for History flips only (%s)",
+    async (step) => {
+      writeFileSync(file(), SAMPLE);
+      const flag = "test.prefs.flag";
+      const other = "test.prefs.other";
+      const r = await applyProjectBatch(
+        dir,
+        [set(flag, true), set(other), set(flag)],
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { step, flip: true },
+      );
+      if ("problem" in r) throw new Error(r.reason);
+      expect(read()).toBe(SAMPLE);
+      expect(r.exact).toBeUndefined();
+      // Retry Save also checks for outside saves, but is still a new change.
+      if (step === "change") return expect(r.inverse).toEqual([]);
+      expect(r.inverse).toHaveLength(3);
+      await applyProjectOperation(dir, set(other, 7));
+      for (const [i, call] of r.inverse.entries()) {
+        expect(await applyProjectOperation(dir, call)).toHaveProperty("inverse");
+        const prefs = JSON.parse(read()).prefs;
+        expect(prefs[flag]).toBe(i < 2 ? true : undefined);
+        expect(prefs[other]).toBe(7);
+      }
+    },
+  );
+
   it("a single unchanged write still returns an executable, harmless inverse", async () => {
     writeFileSync(file(), SAMPLE);
     const same = await applyProjectOperation(dir, set("test.prefs.flag"));

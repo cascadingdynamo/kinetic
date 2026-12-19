@@ -1235,6 +1235,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
+    const step = meta.step ?? "change";
     // an undo step or an outside edit's document only as main handed it out (#205); checked
     // again in the write's turn, where the count is used up, so the same undo sent twice at once
     // runs once
@@ -1275,7 +1276,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
-          flip: meta.step === "undo" || meta.step === "redo" || meta.retry === true,
+          step,
+          flip: step !== "change" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
           // may have read them before this write, so its own read finds nothing new
           unheard:
@@ -1329,7 +1331,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       }
       if (current) snaps?.edited();
       const by = meta.authors ? meta.authors.join("+") : meta.by;
-      services.diagnostics?.recordOperation(operationRecord(calls, by, meta.step ?? "change"));
+      services.diagnostics?.recordOperation(operationRecord(calls, by, step));
       // numbered by the session it was written for (see ProjectPayload.writes)
       return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
     });
