@@ -812,6 +812,90 @@ describe("a window's minimum never passes its display (review m6)", () => {
   const laptop = { id: 1, workArea: { x: 0, y: 0, width: 1366, height: 740 } };
   const wide = { id: 2, workArea: { x: 1366, y: 0, width: 1920, height: 1040 } };
 
+  it.each([
+    ["maximized", "unmaximize"],
+    ["minimized", "restore"],
+    ["fullscreen", "leave-full-screen"],
+  ] as const)("a window zoomed while %s grows only once it returns to normal", (state, event) => {
+    const { host, main } = setup();
+    main.bounds = { x: 500, y: 200, ...MAIN_MIN };
+    main[state] = true;
+    host.setZoom(2);
+    expect(main.min).toEqual([1680, 960]);
+    expect(main.bounds).toEqual({ x: 500, y: 200, ...MAIN_MIN });
+    main[state] = false;
+    main.emit(event);
+    expect(main.bounds).toEqual({ x: 240, y: 80, width: 1680, height: 960 });
+    main.emit(event);
+    expect(main.setBounds).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["move", "moved"])("%s grows after a cross-display drag settles", (event) => {
+    vi.useFakeTimers();
+    const { host, main, open, deps } = setup({
+      displays: () => [laptop, wide],
+      displayOf: (r) => (r.x >= wide.workArea.x ? wide.id : laptop.id),
+    });
+    host.prepare({ ...SPEC, remember: "state", min: { width: 560, height: 420 } });
+    const child = open("settings");
+    main.bounds = child.bounds = { ...laptop.workArea };
+    host.setZoom(2);
+    for (const w of [main, child]) {
+      w.setSize.mockImplementation((width, height) => {
+        w.emit("move"); // a system echo before the new bounds are observable
+        w.bounds = { ...w.bounds, width, height };
+        w.emit("resize");
+      });
+      w.bounds = { ...w.bounds, x: wide.workArea.x };
+      w.emit(event);
+      expect(w.setSize).not.toHaveBeenCalled();
+      expect(w.setBounds).not.toHaveBeenCalled();
+    }
+    expect(main.min).toEqual([1680, 960]);
+    expect(child.min).toEqual([1120, 840]);
+    vi.runAllTimers();
+    expect(main.getSize()).toEqual([1680, 960]);
+    expect(child.getSize()).toEqual([1366, 840]);
+    expect(deps.savePlace).toHaveBeenLastCalledWith(
+      "settings",
+      expect.objectContaining({ x: wide.workArea.x, width: 1366, height: 840 }),
+    );
+    for (const w of [main, child]) expect(w.setSize).toHaveBeenCalledTimes(1);
+  });
+
+  it("a system move echoed before the new size takes effect cannot start a resize loop", () => {
+    vi.useFakeTimers();
+    const { host, main } = setup({
+      displays: () => [laptop, wide],
+      displayOf: (r) => (r.x >= wide.workArea.x ? wide.id : laptop.id),
+    });
+    main.bounds = { ...laptop.workArea };
+    host.setZoom(2);
+    main.bounds.x = wide.workArea.x;
+    main.setSize.mockImplementation(() => main.emit("move"));
+    main.emit("move");
+    vi.advanceTimersByTime(2000);
+    expect(main.setSize).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the final work area and leaves placement to the system when required", () => {
+    vi.useFakeTimers();
+    let display = laptop;
+    const { main, host } = setup({ displays: () => [display], placement: () => "system" });
+    main.bounds = { ...laptop.workArea };
+    host.setZoom(2);
+    display = wide;
+    main.emit("move");
+    display = laptop;
+    main.emit("move");
+    vi.runAllTimers();
+    expect(main.setSize).not.toHaveBeenCalled();
+    display = wide;
+    host.displaysChanged();
+    expect(main.getSize()).toEqual([1680, 960]);
+    expect(main.setBounds).not.toHaveBeenCalled();
+  });
+
   it.each(["move", "moved", "restore", "unmaximize", "leave-full-screen"])(
     "%s updates both windows on a smaller connected display without repeated resizes",
     (event) => {

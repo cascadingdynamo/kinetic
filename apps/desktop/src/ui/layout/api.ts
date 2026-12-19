@@ -11,7 +11,12 @@ import { formatShortcut } from "../commands/keys.js";
 import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
 import { TABBABLE } from "../look/kit/Dialog.js";
-import { isParkedFocus, keepFocusAcross, lastModality } from "../look/kit/focus-modality.js";
+import {
+  insideMenu,
+  isParkedFocus,
+  keepFocusAcross,
+  lastModality,
+} from "../look/kit/focus-modality.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
@@ -99,10 +104,8 @@ function coveringPanel(): string | null {
 }
 let coveringBody: HTMLElement | null = null;
 
-/** Chromium visits the page itself when Tab wraps. In a covering panel wrap to the other
-    visible end instead. Ordinary Tab moves and menus and dialogs keep their own behavior. */
-function coveringStops(body: HTMLElement): HTMLElement[] {
-  return [...body.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+function visibleStops(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(
     (el) =>
       el.tabIndex >= 0 &&
       !el.closest("[inert]") &&
@@ -111,10 +114,14 @@ function coveringStops(body: HTMLElement): HTMLElement[] {
   );
 }
 
+/** Chromium visits the page itself when Tab wraps. Wrap at the window's visible ends instead.
+    The covered shell is inert, but notifications above the panel still take input. */
 function wrapTab(e: KeyboardEvent): void {
   if (!coveringBody || e.key !== "Tab" || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
     return;
-  const stops = coveringStops(coveringBody);
+  const doc = coveringBody.ownerDocument;
+  if (insideMenu(e.target) || doc.querySelector("dialog:modal")) return;
+  const stops = visibleStops(doc);
   const from = e.shiftKey ? stops[0] : stops.at(-1);
   const to = e.shiftKey ? stops.at(-1) : stops[0];
   if (e.target !== from || !to) return;
@@ -876,7 +883,7 @@ export const layout = {
       opened it is gone. */
   focusActivePanel(): boolean {
     if (coveringPanel() !== null) {
-      const first = coveringBody && coveringStops(coveringBody)[0];
+      const first = coveringBody && visibleStops(coveringBody)[0];
       first?.focus({ preventScroll: true });
       return !!first && first.ownerDocument.activeElement === first;
     }
@@ -947,9 +954,9 @@ export const layout = {
   mountCoveringBody(body: HTMLElement | null) {
     if (!body) return;
     coveringBody = body;
-    body.addEventListener("keydown", wrapTab);
+    body.ownerDocument.addEventListener("keydown", wrapTab);
     return () => {
-      body.removeEventListener("keydown", wrapTab);
+      body.ownerDocument.removeEventListener("keydown", wrapTab);
       if (coveringBody === body) coveringBody = null;
     };
   },

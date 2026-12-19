@@ -34,6 +34,9 @@ export const WINDOW_URL = "kinetic-ui://app/window.html";
 /** How long after a window's last move or resize its place is saved. */
 export const PLACE_DEBOUNCE_MS = 300;
 
+/** Wait for a quiet move stream before growing a window, ahead of saving its place. */
+const MOVE_SETTLE_MS = 180;
+
 /** How long the page has to say it heard a close request (`closeHeard`): an X after that, with
     the request still unheard, closes the window (the page is hung, or knows no such window). */
 export const CLOSE_ANSWER_MS = 2000;
@@ -340,11 +343,24 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     };
   }
 
+  /** A native size change can emit move before the new size can be read. Its echo must not
+      trigger another size change. Other windows and the place tracker still see their events. */
+  const sizing = new WeakSet<HostWindowLike>();
+  function applySize(win: HostWindowLike, change: () => void): void {
+    sizing.add(win);
+    try {
+      change();
+    } finally {
+      sizing.delete(win);
+    }
+  }
+
   /** A window's minimum for the display it is on now (after a move or a zoom). */
   function fitMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">, bounds: Rect) {
     const fit = minFor(spec, bounds);
     const [w, h] = win.getMinimumSize();
-    if (w !== fit.width || h !== fit.height) win.setMinimumSize(fit.width, fit.height);
+    if (w !== fit.width || h !== fit.height)
+      applySize(win, () => win.setMinimumSize(fit.width, fit.height));
     return fit;
   }
 
@@ -352,20 +368,24 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       apply a new minimum to a window already open (kwin often doesn't). Only as far as required:
       a window is never shrunk back when the size goes down (the user may have sized it). Never
       past its display's work area (review m6), and moved as far as it must to stay on it, where
-      main places windows itself. */
-  function growToMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
+      main places windows itself. A window stranded off screen has a new target place: fit and
+      grow it there in the same move. */
+  function growToMin(win: HostWindowLike, spec: Pick<WindowSpec, "min">, target?: Rect): void {
     if (win.isDestroyed()) return;
-    const b = win.getNormalBounds();
+    const b = target ?? win.getNormalBounds();
     const { width: w, height: h, area } = fitMin(win, spec, b);
-    const [nowW = 0, nowH = 0] = win.getSize();
-    if (win.isMaximized() || (nowW >= w && nowH >= h)) return;
+    if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
+    const [nowW = 0, nowH = 0] = target ? [target.width, target.height] : win.getSize();
+    if (!target && nowW >= w && nowH >= h) return;
     const width = Math.max(nowW, w);
     const height = Math.max(nowH, h);
     const x = area ? Math.max(area.x, Math.min(b.x, area.x + area.width - width)) : b.x;
     const y = area ? Math.max(area.y, Math.min(b.y, area.y + area.height - height)) : b.y;
-    if (deps.placement() === "app" && (x !== b.x || y !== b.y))
-      win.setBounds({ x, y, width, height });
-    else win.setSize(width, height);
+    applySize(win, () => {
+      if (deps.placement() === "app" && (target || x !== b.x || y !== b.y))
+        win.setBounds({ x, y, width, height });
+      else win.setSize(width, height);
+    });
   }
 
   /** Moves `win` onto a connected display when no user can reach it (see `displaysChanged`). */
@@ -373,38 +393,36 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     if (win.isDestroyed()) return;
     const b = win.getNormalBounds();
     const displays = deps.displays();
-    if (
-      deps.placement() !== "app" ||
-      win.isMaximized() ||
-      win.isFullScreen() ||
-      win.isMinimized() ||
-      !displays.length ||
-      reachable(b, displays)
-    ) {
-      fitMin(win, spec, b);
+    if (deps.placement() !== "app" || !displays.length || reachable(b, displays)) {
+      growToMin(win, spec);
       return;
     }
     const p = placeOf(b, displays, deps.primaryId(), "app");
-    const target = {
+    growToMin(win, spec, {
       x: p.x ?? b.x,
       y: p.y ?? b.y,
       width: p.width ?? b.width,
       height: p.height ?? b.height,
-    };
-    // The old minimum could prevent the window from fitting on the remaining display.
-    fitMin(win, spec, target);
-    win.setBounds(target);
+    });
   }
 
   /** A window leaving full screen, maximized or minimized is checked as on a display change. */
   function watchStates(win: HostWindowLike, spec: Pick<WindowSpec, "min">): void {
     for (const ev of LEAVING_STATES) win.on(ev, () => bringBack(win, spec));
-    // A drag can cross displays. Never move the window back during the drag.
+    // The minimum follows the display during a drag. Wait before moving the window itself:
+    // Linux has only move, and on macOS moved is an alias for move.
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const refit = () => {
-      if (!win.isDestroyed()) fitMin(win, spec, win.getNormalBounds());
+      if (win.isDestroyed() || sizing.has(win)) return;
+      clearTimeout(settle);
+      const b = win.getNormalBounds();
+      const { width, height } = fitMin(win, spec, b);
+      if (b.width < width || b.height < height)
+        settle = setTimeout(() => growToMin(win, spec), MOVE_SETTLE_MS);
     };
     win.on("move", refit);
     win.on("moved", refit);
+    win.on("closed", () => clearTimeout(settle));
   }
 
   const host: WindowHost = {

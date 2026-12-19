@@ -47,14 +47,6 @@ type Now = { id: string; open: number; shown: boolean };
 const FULL = "!!document.querySelector('body > .k-preview--full')";
 
 let a: AppHarness;
-beforeAll(async () => {
-  a = await launchApp({ size: [1400, 900], folder: EXAMPLE_PROJECT });
-  await a.whenSettled();
-  await a.ui(ID);
-});
-afterAll(async () => {
-  await a?.quit("cleanup");
-});
 
 const now = async () => (await a.ui(NOW)) as Now;
 /** Waits until the rebuild is drawn and the focus has had its frames to follow. */
@@ -70,6 +62,15 @@ async function tabTo(selector: string) {
 }
 
 describe("a rebuild keeps the keyboard on its control (#78)", () => {
+  beforeAll(async () => {
+    a = await launchApp({ size: [1400, 900], folder: EXAMPLE_PROJECT });
+    await a.whenSettled();
+    await a.ui(ID);
+  });
+  afterAll(async () => {
+    await a?.quit("cleanup");
+  });
+
   it.each(["playback.toggle", "playback.stepForward", "view.previewFullscreen"])(
     "Ctrl+B on and off keeps it on %s",
     async (command) => {
@@ -327,4 +328,35 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     }
     expect(await now()).toEqual(viewport);
   });
+});
+
+it("Tab reaches the Compact suggestion above Full Screen Preview in both directions", async () => {
+  const narrow = await launchApp({ size: [1000, 700], folder: EXAMPLE_PROJECT });
+  try {
+    await narrow.whenSettled();
+    await narrow.waitFor("!!document.querySelector('.k-toast-actions')");
+    await tabInto(narrow, '[data-panel-body="preview"] [data-viewport]');
+    press(narrow, "F");
+    const viewport = "document.activeElement.matches('[data-preview-full] [data-viewport]')";
+    await narrow.waitFor(viewport);
+    await narrow.waitFor(ANIMATIONS_DONE);
+    const step = async (back: boolean) => {
+      press(narrow, "Tab", back ? ["shift"] : []);
+      await narrow.settle();
+      return narrow.ui(`(() => {
+        const e = document.activeElement;
+        if (!e.checkVisibility({ visibilityProperty: true }) || e.closest('[inert]')) return 'hidden';
+        if (e.closest('.k-toasts')) return e.innerText || e.getAttribute('aria-label');
+        return e.closest('[data-preview-full]') ? 'Preview' : e.tagName;
+      })()`);
+    };
+    const actions = ["Use Compact", "Don't Ask Again", "Close"];
+    for (const name of [...actions].reverse()) expect(await step(true)).toBe(name);
+    expect(await step(true)).toBe("Preview");
+    for (const name of actions) expect(await step(false)).toBe(name);
+    expect(await step(false)).toBe("Preview");
+    expect(await narrow.ui(viewport)).toBe(true);
+  } finally {
+    await narrow.quit("cleanup");
+  }
 });
