@@ -118,8 +118,23 @@ async function durableWriteNew(path: string, data: string | Uint8Array): Promise
     await fh.writeFile(data);
     await fh.sync();
   } catch (e) {
+    // Keep the handle open so its identity cannot be reused. Another writer
+    // may already have replaced this name, even with a file of the same size.
+    try {
+      const made = await fh.stat({ bigint: true });
+      const now = await fsp.lstat(path, { bigint: true });
+      if (
+        made.ino > 0n &&
+        made.dev !== undefined &&
+        now.dev === made.dev &&
+        now.ino === made.ino &&
+        now.isFile()
+      )
+        await fsp.unlink(path);
+    } catch {
+      // Unknown identity or failed cleanup: keep the original write error.
+    }
     await fh.close().catch(() => {});
-    await fsp.rm(path, { force: true });
     throw e;
   }
   await fh.close();

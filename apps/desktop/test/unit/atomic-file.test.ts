@@ -5,14 +5,16 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, open, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   copyToFreeSync,
   type FileIo,
@@ -31,6 +33,67 @@ import {
   writeJsonSync,
   writeTextAtomic,
 } from "../../src/main/atomic-file.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, open: vi.fn(real.open), lstat: vi.fn(real.lstat), unlink: vi.fn(real.unlink) };
+});
+
+describe("exclusive file creation", () => {
+  let dir: string;
+  let path: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "kinetic-new-"));
+    path = join(dir, "settings.json.pending");
+  });
+  afterEach(() => {
+    vi.mocked(open).mockRestore();
+    vi.mocked(lstat).mockRestore();
+    vi.mocked(unlink).mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes a free name once and refuses to overwrite it", async () => {
+    await REAL_IO.writeNew(path, "first");
+    await expect(REAL_IO.writeNew(path, "second")).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readFileSync(path, "utf8")).toBe("first");
+  });
+
+  it.each([
+    ["writeFile", "ours"],
+    ["sync", "ours"],
+    ["writeFile", "replaced"],
+    ["sync", "replaced"],
+    ["sync", "unknown identity"],
+    ["sync", "stat failed"],
+    ["sync", "cleanup failed"],
+  ] as const)("a failed %s only cleans up the file it created (%s)", async (step, situation) => {
+    const failure = Object.assign(new Error("full"), { code: "ENOSPC" });
+    const handle = await open(path, "wx");
+    vi.mocked(open).mockResolvedValueOnce(handle);
+    vi.spyOn(handle, step).mockImplementationOnce(async () => {
+      if (step === "writeFile") await handle.write("part");
+      if (situation === "replaced") {
+        renameSync(path, join(dir, "first"));
+        writeFileSync(path, "next", { flag: "wx" });
+      } else if (situation === "unknown identity") {
+        const unknown = await handle.stat({ bigint: true });
+        unknown.ino = 0n;
+        vi.spyOn(handle, "stat").mockResolvedValueOnce(unknown);
+        vi.mocked(lstat).mockResolvedValueOnce(unknown);
+      } else if (situation === "stat failed") {
+        vi.spyOn(handle, "stat").mockRejectedValueOnce(new Error("stat failed"));
+      } else if (situation === "cleanup failed") {
+        vi.mocked(unlink).mockRejectedValueOnce(new Error("unlink failed"));
+      }
+      throw failure;
+    });
+    await expect(REAL_IO.writeNew(path, "mine")).rejects.toBe(failure);
+    expect(handle.fd).toBe(-1);
+    if (situation === "ours") expect(existsSync(path)).toBe(false);
+    else expect(readFileSync(path, "utf8")).toBe(situation === "replaced" ? "next" : "mine");
+  });
+});
 
 describe("slowIo", () => {
   it("waits the given time before the real call, then passes the arguments on once", async () => {
