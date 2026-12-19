@@ -40,9 +40,9 @@ import { readAgentNotes } from "../agent-write.js";
 import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-apply.js";
 import { writeDocumentOf } from "../project-write.js";
 import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
-import { MAX_UNSEEN } from "./budgets.js";
+import { MAX_COMPARISON_BYTES, MAX_COMPARISONS, MAX_UNSEEN } from "./budgets.js";
 import { quote } from "./quote.js";
-import type { Chain, Reads } from "./tool.js";
+import type { Chain, ExportComparison, Reads } from "./tool.js";
 import { type FindInput, shownBy } from "./tools/find.js";
 
 type Refused = Refusal & { fix: Sentence };
@@ -107,6 +107,11 @@ export class ProjectReads implements Reads {
 
   has(id: string): boolean {
     return this.chains.has(id);
+  }
+
+  comparison(id: string) {
+    const saved = this.all.comparisons.get(this.dir);
+    return saved?.id === id ? saved : undefined;
   }
 
   inputsAt(readId: string) {
@@ -470,11 +475,24 @@ export class ProjectReads implements Reads {
 /** The records of a server's projects. */
 export class SeenProjects {
   private readonly projects = new Map<string, ProjectReads>();
+  /** Separate from read chains. A picture never gives permission to replace a project value. */
+  readonly comparisons = new Map<string, ExportComparison & { id: string }>();
   /** Tells this server's ids and cursors from an older one's. */
   readonly mark = randomBytes(4).toString("hex");
 
   /** `several`: more than one project can be reached, so a call has to name its own. */
   constructor(readonly several = false) {}
+
+  keepComparison(dir: string, picture: ExportComparison): string | null {
+    if (!picture.png.byteLength || picture.png.buffer.byteLength > MAX_COMPARISON_BYTES)
+      return null;
+    const id = `cmp_${randomBytes(16).toString("hex")}`;
+    this.comparisons.delete(dir);
+    this.comparisons.set(dir, { ...picture, id });
+    if (this.comparisons.size > MAX_COMPARISONS)
+      this.comparisons.delete(this.comparisons.keys().next().value as string);
+    return id;
+  }
 
   of(dir: string): ProjectReads {
     let reads = this.projects.get(dir);

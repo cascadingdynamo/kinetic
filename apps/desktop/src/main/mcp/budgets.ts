@@ -13,6 +13,9 @@ export const MAX_OLD_VALUE = MAX_ANSWER.detailed - 2000;
 /** How many values the record of what agents have seen keeps, per project, in its chains of reads and
     again in its list of changes. About 20 MB at most. */
 export const MAX_UNSEEN = 200_000;
+/** One labelled strip per project, at most 32 MiB of pictures per server. */
+export const MAX_COMPARISONS = 4;
+export const MAX_COMPARISON_BYTES = 8 * 1024 * 1024;
 /** A refusal. Claude Code cuts an error's text above about 11,000 characters. */
 export const MAX_REFUSAL = 8000;
 /** A tool's description: every conversation carries it. */

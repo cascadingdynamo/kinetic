@@ -15,8 +15,8 @@ const OWNER = /^[a-z][a-z0-9-]*$/;
 const BARE_NAME = /^[a-z][a-z0-9_]*$/;
 /** Parameter names that don't say whose or which: `clip_id`, `from_frame` do. */
 const TOO_BARE = ["id", "user", "from"];
-/** Ids of a read or a request: nothing in the project has them, so they have no name. */
-const NAMELESS_IDS = ["read_id", "request_id", "cursor_id"];
+/** Server records have no name in the project. */
+const NAMELESS_IDS = ["read_id", "request_id", "cursor_id", "comparison_id"];
 /** An eval task's name: its file in evals/mcp/tasks/, without ".ts". */
 const EVAL_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
