@@ -1,6 +1,6 @@
 import { p } from "@kinetic/engine";
 import { expect, it } from "vitest";
-import { replayDraft } from "../src/draft-replay.js";
+import { replayDraft, stageDraft } from "../src/draft-replay.js";
 import { applyBatch, exampleProject, type OperationCall, type ProjectDoc } from "../src/index.js";
 import { touchedValues } from "../src/touched.js";
 import { minimal } from "./fixtures.js";
@@ -161,6 +161,106 @@ function add(id?: string): OperationCall {
     },
   };
 }
+
+function stage(...args: Parameters<typeof stageDraft>) {
+  const result = stageDraft(...args);
+  if ("problem" in result) throw new Error(result.problem);
+  return result;
+}
+
+it("records each call's generated ids and appends edits to that same draft in one undo", () => {
+  const base = exampleProject();
+  const ctx = testContext();
+  const split = { type: "splitClip", payload: { clip: "title", at: 45 } };
+  const edit = prop("text", "Second half", "c_4");
+  const first = stage(base, [split, edit], ctx);
+  expect(first.steps).toEqual([{ call: split, ids: ["k_1", "m_2", "m_3", "c_4"] }, { call: edit }]);
+  const earlier = structuredClone(first);
+  const disable = {
+    type: "setModifierEnabled",
+    payload: { clip: "c_4", modifier: "m_3", enabled: false },
+  };
+  const next = stage(first.doc, [disable, add()], ctx);
+  expect(next.steps).toEqual([{ call: disable }, { call: add(), ids: ["c_5"] }]);
+  expect(first).toEqual(earlier);
+  expect(base).toEqual(exampleProject());
+  const batch = replay(base, base, [...first.steps, ...next.steps], noNewIds());
+  expect(batch.doc).toEqual(next.doc);
+  expect(batch.calls).toEqual([split, edit, disable, add()]);
+  expect(batch.ids).toEqual(["k_1", "m_2", "m_3", "c_4", "c_5"]);
+  const undo = run(batch.doc, ...batch.inverse);
+  expect(undo.doc).toEqual(base);
+  expect(run(undo.doc, ...undo.inverse).doc).toEqual(next.doc);
+});
+
+it("records skipped id collisions so the next call still targets the right clip", () => {
+  const base = run(baseProject(), font("fonts/Extra.ttf", "c_1")).doc;
+  const edit = prop("text", "Added title", "c_2");
+  const staged = stage(base, [add(), edit], testContext());
+  expect(staged.steps).toEqual([{ call: add(), ids: ["c_1", "c_2"] }, { call: edit }]);
+  expect(staged.doc).toEqual(run(base, add("c_2"), edit).doc);
+  expect(replay(base, base, staged.steps, noNewIds()).doc).toEqual(staged.doc);
+});
+
+it("leaves nothing to append for an unchanged batch and keeps only real proposals", () => {
+  const base = baseProject();
+  const same = prop("text", "Hello");
+  const edit = prop("text", "New title");
+  for (const calls of [[], [same], [edit, same]]) {
+    expect(stage(base, calls, noNewIds())).toEqual({ doc: base, steps: [] });
+  }
+  expect(stage(base, [same, edit], noNewIds())).toEqual({
+    doc: run(base, edit).doc,
+    steps: [{ call: edit }],
+  });
+});
+
+it("refuses an entire continuation at the failed call without changing the previous proposal", () => {
+  const first = stage(baseProject(), [add()], testContext());
+  const before = structuredClone(first);
+  const calls = [prop("text", "New", "c_1"), prop("size", "invalid")];
+  const batch = applyBatch(first.doc, calls, noNewIds());
+  if (!("problem" in batch)) throw new Error("expected invalid size");
+  const refused = stageDraft(first.doc, calls, noNewIds());
+  expect(refused).toMatchObject({ at: batch.at, refusal: batch.refusal });
+  expect(refused).not.toHaveProperty("doc");
+  expect(refused).not.toHaveProperty("steps");
+  expect(first).toEqual(before);
+});
+
+it("refuses internal operations, extra members, preferences and blocked changes before staging", () => {
+  const base = baseProject();
+  const edit = prop("text", "Draft");
+  const unlock = { type: "setTrackMeta", payload: { track: "locked", locked: false } };
+  for (const call of [
+    ...run(base, edit).inverse,
+    { ...edit, choice: "skip", ids: ["c_fake"] },
+    { type: "setTrackMeta", payload: { track: "main", name: "Titles", choice: "skip" } },
+    { type: "setProjectPref", payload: { id: "example.view.zoom", value: 2 } },
+    unlock,
+  ]) {
+    const result = stageDraft(base, [edit, call], noNewIds());
+    expect(result).toMatchObject({
+      at: { index: 1, reason: expect.any(String) },
+      refusal: { code: expect.any(String), message: expect.any(String) },
+    });
+    expect(result).not.toHaveProperty("steps");
+    expect(result).not.toHaveProperty("doc");
+  }
+  expect(stageDraft(base, [unlock], noNewIds())).toMatchObject({
+    problem: expect.stringMatching(/unlock/i),
+  });
+  expect(stageDraft(base, [unlock, prop("size", "invalid")], noNewIds())).toMatchObject({
+    at: { index: 0, reason: expect.stringMatching(/unlock/i) },
+  });
+  expect(base).toEqual(baseProject());
+});
+
+it("refuses an id that the pinned replay cannot reproduce", () => {
+  const result = stageDraft(baseProject(), [add()], { ...testContext(), newId: () => "wrong" });
+  expect(result).toHaveProperty("problem");
+  expect(result).not.toHaveProperty("steps");
+});
 
 it("pins the ids of selected calls through planning, acceptance and redo", () => {
   const base = baseProject();
