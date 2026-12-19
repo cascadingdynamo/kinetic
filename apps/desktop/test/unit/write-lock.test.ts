@@ -48,6 +48,7 @@ vi.mock("node:fs", async (original) => {
   return {
     ...real,
     writeFileSync: vi.fn(real.writeFileSync),
+    renameSync: vi.fn(real.renameSync),
     unlinkSync: vi.fn(real.unlinkSync),
     rmdirSync: vi.fn(real.rmdirSync),
   };
@@ -207,29 +208,35 @@ describe("withWriteLock", () => {
     expect([result, c.monotonic()]).toEqual(["ran", c.pollMs]);
   });
 
-  it("restarts confirmation of an unfinished lock after a short read on the final check", async () => {
-    putLock("", "tmp");
-    touchLock(Date.now() - 60_000);
-    const file = owner();
-    const c = lease();
-    let checks = 0;
-    const write = withWriteLock(dir, async () => "ran", {
-      ...c,
-      alive: () => true,
-      pollMs: CONFIRM_MS,
-      waitMs: 2 * CONFIRM_MS,
-      io: {
-        readFile: async (path, max) => {
-          if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2)
-            await earlierSize(path, statSync(path).size + 1);
-          return REAL_IO.readFile(path, max);
+  it.each(["a short read", "different bytes"])(
+    "restarts confirmation of an unfinished lock after %s on the final check",
+    async (change) => {
+      const text = change === "a short read" ? "" : '{"pid":1';
+      putLock(text, "tmp");
+      touchLock(Date.now() - 60_000);
+      const file = owner();
+      const c = lease();
+      let checks = 0;
+      const write = withWriteLock(dir, async () => "ran", {
+        ...c,
+        alive: () => true,
+        pollMs: CONFIRM_MS / 2,
+        waitMs: 2 * CONFIRM_MS,
+        io: {
+          readFile: async (path, max) => {
+            if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2) {
+              if (change === "different bytes") return Buffer.from('{"pid":2');
+              await earlierSize(path, statSync(path).size + 1);
+            }
+            return REAL_IO.readFile(path, max);
+          },
         },
-      },
-    });
-    await expect(write).rejects.toBeInstanceOf(WriteLocked);
-    expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
-    expect(readFileSync(file, "utf8")).toBe("");
-  });
+      });
+      await expect(write).rejects.toBeInstanceOf(WriteLocked);
+      expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    },
+  );
 
   it("reports a token read failure without entering or removing the lock", async () => {
     putLock(OTHER);
@@ -467,8 +474,9 @@ describe("withWriteLock", () => {
           return stopped.resolve;
         },
         io: {
-          async readFile(path) {
-            const bytes = await REAL_IO.readFile(path);
+          async readFile(path, max) {
+            const bytes = await REAL_IO.readFile(path, max);
+            if (!beat) return bytes;
             captured.resolve();
             await stopped.promise;
             return bytes;
@@ -651,6 +659,99 @@ describe("withWriteLock", () => {
     }
   });
 
+  it.each(["write", "rename"])("preserves a replacement after a failed %s", async (step) => {
+    const error = Object.assign(new Error("disk error"), { code: "EIO" });
+    const write = vi.fn(async () => {});
+    let replaced = "";
+    const fail = (path: string) => {
+      replaced = path;
+      rmSync(path);
+      writeFileSync(path, "notes");
+      throw error;
+    };
+    await expect(
+      withWriteLock(dir, write, {
+        io: {
+          writeNew: async (path, data) => {
+            await REAL_IO.writeNew(path, data);
+            if (path.endsWith(".tmp") && step === "write") fail(path);
+          },
+          rename: async (path) => fail(path),
+        },
+      }),
+    ).rejects.toHaveProperty("cause", error);
+    expect(write).not.toHaveBeenCalled();
+    expect(readFileSync(replaced, "utf8")).toBe("notes");
+  });
+
+  it.each(["staged", "destination", "published"])(
+    "refuses a replaced %s token before running the write",
+    async (step) => {
+      const write = vi.fn(async () => {});
+      let replaced = "";
+      const replace = (file: string) => {
+        replaced = file;
+        writeFileSync(file, "notes");
+      };
+      await expect(
+        withWriteLock(dir, write, {
+          waitMs: 0,
+          io: {
+            writeNew: async (path, data) => {
+              await REAL_IO.writeNew(path, data);
+              if (!path.endsWith(".tmp")) return;
+              if (step === "staged") replace(path);
+              if (step === "destination") replace(path.replace(/\.tmp$/, ".json"));
+            },
+            rename: async (from, to) => {
+              await REAL_IO.rename(from, to);
+              if (step === "published") replace(to);
+            },
+          },
+        }),
+      ).rejects.toBeInstanceOf(WriteLocked);
+      expect(write).not.toHaveBeenCalled();
+      expect(readFileSync(replaced, "utf8")).toBe("notes");
+    },
+  );
+
+  it.each(["create", "staged", "destination", "published", "release"])(
+    "a shutdown save preserves another file at %s",
+    async (step) => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let replaced = "";
+      const replace = (file: string) => {
+        replaced = file;
+        real.writeFileSync(file, "notes");
+      };
+      const save = vi.fn(() => {
+        if (step === "release") replace(owner());
+        return "saved";
+      });
+      const create = vi.mocked(writeFileSync).mockImplementation((path, data, options) => {
+        const file = String(path);
+        if (file.endsWith(".tmp") && step === "create") replace(file);
+        real.writeFileSync(path, data, options);
+        if (!file.endsWith(".tmp")) return;
+        if (step === "staged") replace(file);
+        if (step === "destination") replace(file.replace(/\.tmp$/, ".json"));
+      });
+      const rename = vi.mocked(renameSync).mockImplementation((from, to) => {
+        real.renameSync(from, to);
+        if (step === "published") replace(String(to));
+      });
+      try {
+        const result = withWriteLockSync(dir, save, 0);
+        expect(result).toEqual(step === "release" ? { value: "saved" } : undefined);
+        expect(save).toHaveBeenCalledTimes(step === "release" ? 1 : 0);
+        expect(readFileSync(replaced, "utf8")).toBe("notes");
+      } finally {
+        create.mockRestore();
+        rename.mockRestore();
+      }
+    },
+  );
+
   it("leaves an older writer's empty token alone even if it fills after the last check", async () => {
     putLock("");
     await expect(
@@ -677,7 +778,7 @@ describe("withWriteLock", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
   });
 
-  it.each(["", '{"pid":', JSON.stringify(OTHER)])(
+  it.each(["", '{"pid":', JSON.stringify(OTHER).slice(0, -5), JSON.stringify(OTHER)])(
     "recovers an abandoned stage after the grace period (%s)",
     async (bytes) => {
       putLock(bytes, "tmp");
@@ -688,6 +789,17 @@ describe("withWriteLock", () => {
       await withWriteLock(dir, async () => {}, { ...c, alive: () => true });
       expect(c.monotonic()).toBe(CONFIRM_MS);
       expect(existsSync(lock())).toBe(false);
+    },
+  );
+
+  it.each(['{"pid":1}', '{"pid":1,"token":"1234', '{"pid":1,"other":true}', '{"pid":oops'])(
+    "leaves an old temporary file that cannot be this writer's token (%s)",
+    async (text) => {
+      putLock(text, "tmp");
+      touchLock(Date.now() - 60_000);
+      const file = owner();
+      await expect(withWriteLock(dir, async () => {}, lease())).rejects.toThrow(WriteLocked);
+      expect(readFileSync(file, "utf8")).toBe(text);
     },
   );
 
@@ -780,7 +892,7 @@ describe("withWriteLock", () => {
     expect(existsSync(lock())).toBe(false);
   });
 
-  it.each(["notes.txt", "1234567890abcdef.json"])(
+  it.each(["notes.txt", "1234567890abcdef.json", "1234567890abcdef.tmp"])(
     "leaves unexpected contents at %s untouched",
     async (name) => {
       mkdirSync(lock(), { recursive: true });
@@ -1149,6 +1261,17 @@ describe("withWriteLock", () => {
     expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
+  it("a matching token alone cannot authorize shutdown or release", async () => {
+    const save = vi.fn(() => "saved");
+    await withWriteLock(dir, async () => {
+      const body = JSON.parse(readFileSync(owner(), "utf8"));
+      writeFileSync(owner(), JSON.stringify({ ...body, pid: OTHER_PID }));
+      withWriteLockSync(dir, save, 0);
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(owner(), "utf8")).pid).toBe(OTHER_PID);
+  });
+
   it.each(["read", "close"])("releases its owner file if the claim fails at %s", async (step) => {
     const error = Object.assign(new Error("claim failed"), { code: "EIO" });
     await expect(
@@ -1227,6 +1350,40 @@ describe("withWriteLock", () => {
       expect(withWriteLockSync(dir, () => "saved")).toEqual({ value: "saved" });
       expect(existsSync(lock())).toBe(false);
     });
+
+    it.each(["shutdown", "release", "reap", "stage"])(
+      "checks ownership again if %s removal is denied",
+      async (step) => {
+        let replaced = "";
+        const denied = (file: string) => {
+          replaced = file;
+          writeFileSync(file, "notes");
+          throw Object.assign(new Error("denied"), { code: "EPERM" });
+        };
+        if (step === "shutdown") {
+          const { unlinkSync } = await import("node:fs");
+          vi.mocked(unlinkSync).mockImplementationOnce((file) => denied(String(file)));
+          expect(withWriteLockSync(dir, () => "saved")).toEqual({ value: "saved" });
+        } else {
+          if (step === "reap") putLock(OTHER);
+          const write = withWriteLock(dir, async () => "saved", {
+            waitMs: 0,
+            alive: () => false,
+            io: {
+              rename: async (from, to) => {
+                if (step === "stage") throw new Error("rename failed");
+                await REAL_IO.rename(from, to);
+              },
+              unlink: async (file) => (replaced ? REAL_IO.unlink(file) : denied(file)),
+            },
+          });
+          if (step === "stage") await expect(write).rejects.toThrow("rename failed");
+          else if (step === "reap") await expect(write).rejects.toBeInstanceOf(WriteLocked);
+          else await expect(write).resolves.toBe("saved");
+        }
+        expect(readFileSync(replaced, "utf8")).toBe("notes");
+      },
+    );
     /** Denies the lock's folder `times` times, on a clock that only a wait moves on. */
     const denying = (code: string, times: number) => {
       let mono = 0;
