@@ -34,6 +34,8 @@ const PROJECT_WRITERS: Record<string, string> = {
   "main/snapshot-restore.ts": "puts a whole snapshot back, after taking one of what was there",
   "main/snapshots.ts": "copies project.json into .kinetic/snapshots, never onto it",
   "main/code-files.ts": "replaces component code only: its paths are all inside components/",
+  "main/safe-zone-files.ts":
+    "only replaces an opened set in the Safe Zones library and always exports to a new file",
   "main/cli.ts": "writes a rendered picture; names project.json only in what it prints",
   "main/templates/make-generated.ts": "makes a new project's first project.json",
   "main/templates/make-resource.ts": "makes a new project's first project.json from a template",
