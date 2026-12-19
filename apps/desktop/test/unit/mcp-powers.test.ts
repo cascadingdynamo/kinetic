@@ -17,7 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { say } from "@kinetic/engine";
-import { createOperationContext, type Refusal } from "@kinetic/project";
+import { createOperationContext, type Refusal, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { exportFile } from "../../src/main/mcp/export-file.js";
@@ -358,6 +358,55 @@ describe("the file an export may write", () => {
     expect(await save("out/a-3.mp4")).toEqual(SAVED);
     expect(read("out/a-3.mp4")).toBe(String(VIDEO));
     expect(read("out/a.mp4")).toBe("the user's");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "skips a name reserved through an asset link when suggesting a free name",
+    async () => {
+      put("out.mp4");
+      put(".kinetic/out.mp4");
+      symlinkSync("out-2.mp4", join(project, "reference.mp4"));
+      uses("reference.mp4");
+      for (const [name, code] of [
+        ["out.mp4", "export.exists"],
+        [".kinetic/out.mp4", "export.inUse"],
+      ] as const) {
+        expect(await save(name)).toMatchObject({ code, accepted: ["out-3.mp4"] });
+      }
+      expect(await save("out-3.mp4")).toEqual(SAVED);
+      expect(existsSync(join(project, "out-2.mp4"))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "checks the suggestion beside the name given",
+    async () => {
+      put("other/movie.mp4");
+      symlinkSync("other/movie.mp4", join(project, "out.mp4"));
+      put("out-2.mp4");
+      expect(await save("out.mp4")).toMatchObject({
+        code: "export.exists",
+        accepted: ["out-3.mp4"],
+      });
+      expect(await save("out-3.mp4")).toEqual(SAVED);
+    },
+  );
+
+  it("stops looking for alternatives when the numbered names are taken", async () => {
+    put("out.mp4");
+    put(".kinetic/out.mp4");
+    for (let n = 2; n <= 100; n++) put(`out-${n}.mp4`);
+    for (const [name, overwrite, code] of [
+      ["out.mp4", false, "export.exists"],
+      ["out.mp4", true, "export.notYours"],
+      [".kinetic/out.mp4", false, "export.inUse"],
+    ] as const) {
+      const r = (await save(name, { overwrite })) as Refusal;
+      expect(r.code).toBe(code);
+      expect(r).not.toHaveProperty("accepted");
+      expect(r).not.toHaveProperty("fix", expect.stringContaining("listed"));
+      expect(refusalLint(r, ["out_file"])).toEqual({ hard: [], defaults: [] });
+    }
   });
 
   it("with overwrite only one this server made and nobody changed since", async () => {

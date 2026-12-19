@@ -10,7 +10,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
-import { outputProblem } from "../output-guard.js";
+import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
 
@@ -19,7 +19,9 @@ type Refused = Refusal & { fix: Sentence };
 /** The videos this server made: each file as it left it. */
 export type Made = Map<string, BigIntStats>;
 
-const statsOf = (file: string) => lstat(file, { bigint: true }).catch(() => null);
+/** Only null means missing. An unreadable entry gives no evidence of availability or ownership. */
+const noStats = (error: unknown) => (isAbsent(error) ? null : undefined);
+const statsOf = (file: string) => lstat(file, { bigint: true }).catch(noStats);
 /** The changed time too: a program can put the size and the modified time back. */
 const unchanged = (a: BigIntStats, b: BigIntStats) =>
   (["dev", "ino", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const).every(
@@ -56,18 +58,35 @@ const realOf = (path: string) =>
     join(await realpath(dirname(path)).catch(() => dirname(path)), basename(path)),
   );
 
-/** `given` with another number, for a file that isn't there yet. `file`: where `given` leads. */
-async function freeName(given: string, file: string): Promise<string> {
+/** Check a few names beside the one given, which may itself link to a different folder. */
+async function freeName(
+  given: string,
+  dir: string,
+  json: unknown,
+): Promise<{ accepted?: string[] }> {
+  const parent = await realpath(dirname(resolve(dir, given))).catch(() => null);
+  if (!parent) return {};
   // as it was written: on Windows `join` would turn its slashes round
   const folder = given.slice(0, given.lastIndexOf(basename(given)));
   const stem = basename(given, extname(given));
-  for (let n = 2; ; n++) {
+  for (let n = 2; n <= 10; n++) {
     const name = `${stem}-${n}.mp4`;
-    if (!(await statsOf(join(dirname(file), name)))) return folder + name;
+    const file = join(parent, name);
+    if ((await statsOf(file)) !== null) continue;
+    const problem = await outputProblem(file, { dir, json });
+    if (!problem) return { accepted: [folder + name] };
+    if (problem.retry) break;
   }
+  return {};
 }
 
 const field = "out_file";
+const cannotCheck = (why: Sentence): Refused => ({
+  code: "export.cannotWrite",
+  message: say`${why}. This check must pass before Kinetic can save the video.`,
+  field,
+  fix: say`${CHECK_OUTPUT_FOLDERS} If that fails, tell the user.`,
+});
 
 /** Why `given` can't be a video's name, told without a look at the disk; else null. */
 export function badName(given: string, platform: NodeJS.Platform): Refused | null {
@@ -119,7 +138,9 @@ export async function exportFile(
     // links followed as far as they lead: the checks below are of the file itself
     file = await realOf(resolve(project, given));
   }
-  if (!(await stat(dirname(file)).catch(() => null))?.isDirectory())
+  const folder = await stat(dirname(file)).catch(noStats);
+  if (folder === undefined) return cannotCheck(say`Kinetic cannot check the output folder`);
+  if (!folder?.isDirectory())
     return {
       code: "export.noFolder",
       message: say`There is no folder for ${quote(given, 200)}.`,
@@ -128,46 +149,43 @@ export async function exportFile(
       fix: say`Give \`${field}\` in a folder that is there${isAbsolute(given) ? "" : ", or only a name: the video is then saved in the project folder"}.`,
     };
   // a link to nothing is refused below, as a file that isn't this server's
-  const problem = (await statsOf(file))?.isSymbolicLink()
+  const before = await statsOf(file);
+  if (before === undefined) return cannotCheck(say`Kinetic cannot check the output file`);
+  const problem = before?.isSymbolicLink()
     ? null
     : await outputProblem(file, { dir: project, json: o.json });
-  if (problem?.retry)
-    return {
-      code: "export.cannotWrite",
-      message: say`${problem.why}. This check must pass before Kinetic can save the video.`,
-      field,
-      fix: say`${problem.retry} If that fails, tell the user.`,
-    };
+  if (problem?.retry) return cannotCheck(problem.why);
   if (problem)
     return {
       code: "export.inUse",
-      message: say`The project or Kinetic needs ${quote(given, 200)} itself: a video is never saved there.`,
+      message: say`The project or Kinetic needs ${quote(given, 200)}. The video must have another name.`,
       field,
       // not beside it: that may be a folder of Kinetic's own
-      accepted: [await freeName(basename(given), join(project, basename(given)))],
+      ...(await freeName(basename(given), project, o.json)),
       fix: say`Give \`${field}\` another name.`,
     };
   // only now: the check above takes a while, and a change made during it is the user's
   const there = await statsOf(file);
+  if (there === undefined) return cannotCheck(say`Kinetic cannot check the output file`);
   if (there === null) return { file, as: "new" };
-  const accepted = [await freeName(given, file)];
   const made = o.made.get(file);
   const own = made !== undefined && unchanged(made, there);
   if (own && o.overwrite) return { file, as: "replace" };
+  const suggestion = await freeName(given, project, o.json);
   if (!own && o.overwrite)
     return {
       code: "export.notYours",
-      message: say`${quote(given, 200)} is no video this server made, or was changed since: it is never replaced.`,
+      message: say`Only an unchanged video this server made can be replaced. ${quote(given, 200)} is not one.`,
       field,
-      accepted,
-      fix: say`Give \`${field}\` another name, such as the one listed. Only the user replaces this file.`,
+      ...suggestion,
+      fix: say`Give \`${field}\` another name. Only the user replaces this file.`,
     };
   return {
     code: "export.exists",
-    message: say`${quote(given, 200)} is there already.`,
+    message: say`${quote(given, 200)} is there already. Use another name for a new video.`,
     field,
-    accepted,
-    fix: say`Give \`${field}\` another name, such as the one listed${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
+    ...suggestion,
+    fix: say`Give \`${field}\` another name${own ? ", or `overwrite`: true to replace this server's own video" : ""}.`,
   };
 }
 

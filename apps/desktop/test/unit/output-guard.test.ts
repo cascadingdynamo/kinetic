@@ -19,15 +19,18 @@ import { exportFile } from "../../src/main/mcp/export-file.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 
 type Step = "stat" | "lstat" | "readlink" | "readFile" | "readdir" | "realpath";
-let fault: { step: Step; path: string } | undefined;
+let fault: { step: Step; path: string; skip?: number } | undefined;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   const read =
     (step: Step) =>
     async (...args: unknown[]) => {
       if (fault?.step === step && fault.path === args[0]) {
-        fault = undefined;
-        throw Object.assign(new Error("unavailable"), { code: "EIO" });
+        if (fault.skip) fault.skip--;
+        else {
+          fault = undefined;
+          throw Object.assign(new Error("unavailable"), { code: "EIO" });
+        }
       }
       return (real[step] as (...args: unknown[]) => Promise<unknown>)(...args);
     };
@@ -163,13 +166,21 @@ it("can use the same name once the project folder can be checked", async () => {
   await interrupted("realpath", dir, join(dir, "new.png"));
 });
 
-it.each(["readFile", "readlink"] as const)(
-  "offers no other name to an agent when %s fails during the output check",
-  async (step) => {
+it.each([
+  ["readFile", "project.json", 0],
+  ["readlink", "project.json", 0],
+  ["stat", ".", 0],
+  ["lstat", "out.mp4", 0],
+  ["lstat", "out.mp4", 1],
+] as const)(
+  "an agent can retry when %s of %s fails after %i successful reads",
+  async (step, path, skip) => {
     const project = realpathSync(dir);
+    const occupied = step === "stat" || step === "lstat";
+    if (occupied) write(join(project, "out.mp4"));
     const check = () =>
-      exportFile(project, "new.mp4", { json, made: new Map(), outside: false, overwrite: false });
-    fault = { step, path: join(project, "project.json") };
+      exportFile(project, "out.mp4", { json, made: new Map(), outside: false, overwrite: false });
+    fault = { step, path: join(project, path), skip };
     const stopped = await check();
     expect(fault).toBeUndefined();
     expect(stopped).toMatchObject({
@@ -179,9 +190,25 @@ it.each(["readFile", "readlink"] as const)(
     });
     expect(stopped).not.toHaveProperty("accepted");
     expect(JSON.stringify(stopped)).not.toMatch(/another name|kinetic-guard-/);
-    expect(await check()).toEqual({ file: join(project, "new.mp4"), as: "new" });
+    expect(await check()).toMatchObject(
+      occupied ? { code: "export.exists", accepted: ["out-2.mp4"] } : { as: "new" },
+    );
   },
 );
+
+it("skips an alternate name when it cannot check whether the file exists", async () => {
+  const project = realpathSync(dir);
+  write(join(project, "out.mp4"));
+  write(join(project, "out-2.mp4"));
+  fault = { step: "lstat", path: join(project, "out-2.mp4") };
+  const options = { json, made: new Map(), outside: false, overwrite: false };
+  expect(await exportFile(project, "out.mp4", options)).toMatchObject({
+    code: "export.exists",
+    accepted: ["out-3.mp4"],
+  });
+  expect(fault).toBeUndefined();
+  expect(await exportFile(project, "out-3.mp4", options)).toHaveProperty("as", "new");
+});
 
 it("still protects the local folder when the output parent cannot be checked", async () => {
   await interrupted("stat", join(dir, ".kinetic"), join(dir, ".kinetic/new.png"));

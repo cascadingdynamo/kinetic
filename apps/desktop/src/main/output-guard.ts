@@ -29,10 +29,12 @@ class Unverified extends Error {
 function unavailable(): never {
   throw new Unverified(say`Kinetic cannot check whether the project needs this file`);
 }
-function absent(error: unknown): null {
+export function isAbsent(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  if (code === "ENOENT" || code === "ENOTDIR") return null;
-  return unavailable();
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+function absent(error: unknown): null {
+  return isAbsent(error) ? null : unavailable();
 }
 
 interface Place {
@@ -99,11 +101,13 @@ async function ownFiles(project: Project): Promise<string[]> {
   ];
 }
 
+export const CHECK_OUTPUT_FOLDERS = say`Check the project and output folders, then try again.`;
+
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
   const problem = await outputProblem(file, project);
   if (!problem) return null;
-  const fix = problem.retry ?? say`Choose another name for the output.`;
+  const fix = problem.retry ? CHECK_OUTPUT_FOLDERS : say`Choose another name for the output.`;
   return say`cannot write ${fileNamed(file)}: ${problem.why}. ${fix}`;
 }
 
@@ -111,16 +115,16 @@ export async function whyNotWrite(file: string, project: Project): Promise<Sente
 export async function outputProblem(
   file: string,
   project: Project,
-): Promise<{ why: Sentence; retry: Sentence | null } | null> {
+): Promise<{ why: Sentence; retry: boolean } | null> {
   try {
     const why = await outputConflict(file, project);
-    return why === null ? null : { why, retry: null };
+    return why === null ? null : { why, retry: false };
   } catch (error) {
     let why: Sentence;
     if (error instanceof LinkReadError) why = say`Kinetic cannot check a project link`;
     else if (error instanceof Unverified) why = error.why;
     else throw error;
-    return { why, retry: say`Check the project and output folders, then try again.` };
+    return { why, retry: true };
   }
 }
 
