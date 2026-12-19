@@ -6,7 +6,7 @@ A place to keep ideas for making wrong behaviour easier to detect, observe, repr
 
 Checked against the code and the open issues on 2026-12-16, at `81319b1b` (after v0.34.1, with the MCP server still being built). Anything on an unmerged branch counts as planned.
 
-Updated the friction report in section 7 and agent evaluations in section 16 on 2026-12-18.
+Updated the friction report in section 7, agent evaluations in section 16 and release integrity in section 17 on 2026-12-18.
 
 ## How to use this page
 - **Designing a milestone:** read the rows with that home. Their smallest steps are approved, so plan them with the features they touch. Anything larger is a candidate, and adding it is the owner's decision.
@@ -39,7 +39,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | 14 | [Plugin conformance](#14-plugin-conformance) | Partial | M5 or afterward | M / M | #218 and #226, then faulty test plugins |
 | 15 | [Stable and experimental APIs](#15-stable-and-experimental-apis) | Established for one API | After API 1.0 | S / M | Nothing until 1.0 |
 | 16 | [Agent evaluations over time](#16-agent-evaluations-over-time) | Partial | MCP–M7 | M / M | Keep each run's results with its versions |
-| 17 | [Release integrity](#17-release-integrity) | Partial | Incrementally or afterward | S / S | Correct the licence list, then a scheduled check for known vulnerabilities |
+| 17 | [Release integrity](#17-release-integrity) | Partial | Incrementally or afterward | S / S | A scheduled check for known vulnerabilities |
 
 **What not to build** is gathered [at the end](#not-worth-building).
 
@@ -281,7 +281,7 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 | Practice | Status | Build when |
 |---|---|---|
 | Vulnerability check of dependencies | Missing | Any time. A scheduled run that reports; blocking would stop work on harmless findings |
-| Licence audit | Partial: `THIRD_PARTY_NOTICES.md` ships, but nothing checks it against the lockfile, and it is out of date (the CodeMirror packages are missing) | Now: correct it, then add a small check. M4's AAC encoder (#435) is the next licence to look at |
+| Licence audit | A unit test compares the production package names, versions and licences in `THIRD_PARTY_NOTICES.md` with the lockfile | Check bundled code outside the lockfile when updating dependencies. Review M4's AAC encoder (#435) when adding it |
 | Signing | Planned for Windows (#30); Mac has no issue | Others download Kinetic |
 | Testing upgrades and rollbacks | Missing; belongs in the updater's design (#27) | The updater is designed. Include opening a newer project after going back |
 | Proof of where a build came from | Missing | Before the updater installs anything by itself. GitHub's own attestations are the small version |

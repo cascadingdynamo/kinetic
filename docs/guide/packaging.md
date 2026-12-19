@@ -142,5 +142,10 @@ GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app 
 Why the release works this way: [decision 0008](../decisions/0008-packaging-and-release.md).
 
 ## Update files
+
+For [#27](https://github.com/cascadingdynamo/kinetic/issues/27), `scripts/package/release-manifest.mjs` compares package measurements offline. It checks the stable tag, tested commit, file name, platform, architecture, byte count and SHA-256. Both Ubuntu runs must match both Linux packages. The Windows run must match the installer. The Mac build and smoke test are compared separately against the same tag and commit.
+
+The result is unsigned. The release workflows and editor do not use it yet.
+
 <!-- docs-check: ignore-next-line -->
 Each release also carries `latest.yml` (for Windows) and `latest-linux.yml` (for the AppImage). They name the newest version and its file, size and checksum. Nothing reads them yet: they are there so a future built-in updater ([issue #27](https://github.com/cascadingdynamo/kinetic/issues/27)) can update from every release made from now on.

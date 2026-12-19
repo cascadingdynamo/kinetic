@@ -56,11 +56,12 @@ export class HeartbeatMonitor {
   }
 
   /**
-   * The host has drawn a frame, so the GPU process is up: the normal limit applies from now on,
-   * for every later page too (a new page does not restart the GPU process).
+   * Every frame is a sign of life. The first shows the GPU process is up, so the normal silence
+   * limit applies from then on, even across page restarts (the GPU process outlives the page).
    */
   warm(): void {
     this.warmed = true;
+    this.beat();
   }
 
   /**
