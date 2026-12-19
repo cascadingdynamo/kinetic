@@ -21,6 +21,7 @@ export function session(initial: Draft) {
   let busy = false;
   let failed = false;
   let pending: Promise<boolean> | undefined;
+  let drag: { abort: (() => void) | undefined; dirty: boolean } | undefined;
   const draft = () => edits.live ?? edits.now;
   function snapshot() {
     const { set } = draft();
@@ -28,7 +29,9 @@ export function session(initial: Draft) {
       edits,
       busy,
       failed,
-      dirty: !closed && (typing !== null || JSON.stringify(set) !== baseline),
+      // A preview back at the original position still has a committed edit to protect.
+      dirty:
+        !closed && (typing !== null || drag?.dirty === true || JSON.stringify(set) !== baseline),
       invalidNumber: typing !== null && parseNumber(typing) === undefined,
       checked: writeZoneSetFile(set, DEVICES),
     };
@@ -39,12 +42,29 @@ export function session(initial: Draft) {
     for (const listener of listeners) listener();
   }
 
+  function update(next: Parameters<typeof step>[1], mode?: "preview") {
+    failed = false;
+    edits = step(edits, next, mode);
+    publish();
+  }
+
+  // Invalidate callbacks before giving up capture. Only a pointer release can keep a drag.
+  function cancelDrag() {
+    if (!drag) return;
+    const { abort } = drag;
+    drag = undefined;
+    abort?.();
+    if (edits.live) update("cancel");
+  }
+
   type Host = EditorHost & { discard: () => Promise<boolean> };
 
   type Request = "save" | "export" | "close";
   async function performRequest(action: Request, host: Host) {
     if (busy || closed) return false;
-    const { checked, dirty } = current;
+    const { dirty } = current;
+    cancelDrag();
+    const { checked } = current;
     if (action !== "close" && (!checked.ok || typing !== null)) return false;
     busy = true;
     failed = false;
@@ -80,9 +100,23 @@ export function session(initial: Draft) {
     },
     change(next: Parameters<typeof step>[1], mode?: "preview") {
       if (busy || closed) return;
-      failed = false;
-      edits = step(edits, next, mode);
-      publish();
+      cancelDrag();
+      update(next, mode);
+    },
+    cancelDrag,
+    get dragging() {
+      return !!drag;
+    },
+    beginDrag(abort?: () => void) {
+      if (busy || closed || drag) return;
+      if (edits.live) update("commit");
+      const owner = { abort, dirty: current.dirty };
+      drag = owner;
+      return (next: Draft | "commit" | "cancel") => {
+        if (drag !== owner) return;
+        if (typeof next === "string") drag = undefined;
+        update(next, typeof next === "string" ? undefined : "preview");
+      };
     },
     typing(active: string | null) {
       // The discard question takes focus. A kit number field can revert invalid text on that blur.
@@ -96,6 +130,7 @@ export function session(initial: Draft) {
       return pending;
     },
     async flush() {
+      cancelDrag();
       await pending;
     },
   };

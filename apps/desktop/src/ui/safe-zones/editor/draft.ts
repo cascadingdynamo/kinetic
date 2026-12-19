@@ -142,7 +142,7 @@ export function removeArea(d: Draft): Draft {
 }
 
 /** 1:1 screen coordinates include the bars and areas outside the fitted video. */
-export function screenAreas(set: ZoneSet, screen: Device) {
+export function screenAreas(set: Pick<ZoneSet, "regions">, screen: Device) {
   return worstCase({ fit: "contain", regions: set.regions }, [screen], screen).rects;
 }
 
@@ -156,19 +156,21 @@ function span<E extends Horizontal | Vertical>(
   insets: Device["insets"],
   from: E,
   to: E,
-  preferred?: E,
-  mode: "gesture" | "fixed" = "gesture",
+  previous?: { edge: E; near: number; far: number } | null,
+  pinned?: E,
 ) {
-  if (!preferred && start === 0 && end === length) return null;
-  // A nudge through a system bar must not stretch the box. Only a deliberate anchor choice wins.
+  if (!pinned && start === 0 && end === length) return null;
   const exactFrom = start > insets[from] || (start === 0 && end >= insets[from]);
   const exactTo = length - end > insets[to] || (end === length && length - start >= insets[to]);
   const edge =
-    mode === "fixed" || exactFrom === exactTo
-      ? (preferred ?? (start <= length - end ? from : to))
+    pinned ??
+    (exactFrom === exactTo
+      ? (previous?.edge ?? (start <= length - end ? from : to))
       : exactFrom
         ? from
-        : to;
+        : to);
+  // A new drawing can snap to a bar. Never stretch an existing area to reach one.
+  if (previous !== undefined && !(edge === from ? exactFrom : exactTo)) return previous;
   const inset = insets[edge];
   return {
     edge,
@@ -178,24 +180,24 @@ function span<E extends Horizontal | Vertical>(
 }
 
 export function anchor(d: Draft, edge: Anchor): Draft {
+  const old = areaOf(d);
+  if (!old || old.h?.edge === edge || old.v?.edge === edge) return d;
   if (edge === "width") return editArea(d, { h: null });
   if (edge === "height") return editArea(d, { v: null });
   const screen = screenOf(d);
-  const box = screenAreas(d.set, screen).find((a) => a.id === d.selected);
+  // Project only this axis. The other one can be entirely off the current screen.
+  const horizontal = edge === "left" || edge === "right";
+  const [box] = screenAreas({ regions: [{ ...old, [horizontal ? "v" : "h"]: null }] }, screen);
   if (!box) {
     // No visible box to preserve here. Keep its distances from the chosen edge.
-    const old = areaOf(d);
-    if (!old) return d;
-    if ((edge === "left" || edge === "right") && old.h)
-      return editArea(d, { h: { ...old.h, edge } });
-    if ((edge === "top" || edge === "bottom") && old.v)
-      return editArea(d, { v: { ...old.v, edge } });
+    if (horizontal && old.h) return editArea(d, { h: { ...old.h, edge } });
+    if (!horizontal && old.v) return editArea(d, { v: { ...old.v, edge } });
     return d;
   }
   const { w, h, insets } = screen;
-  return edge === "left" || edge === "right"
-    ? editArea(d, { h: span(box.x0, box.x1, w, insets, "left", "right", edge, "fixed") })
-    : editArea(d, { v: span(box.y0, box.y1, h, insets, "top", "bottom", edge, "fixed") });
+  return horizontal
+    ? editArea(d, { h: span(box.x0, box.x1, w, insets, "left", "right", old.h, edge) })
+    : editArea(d, { v: span(box.y0, box.y1, h, insets, "top", "bottom", old.v, edge) });
 }
 
 export function addArea(d: Draft, a?: Point, b?: Point): Draft {
@@ -245,13 +247,7 @@ export function moveArea(d: Draft, handle: Handle, dx: number, dy: number): Draf
     if (handle.includes("s")) y1 = clamp(y1 + Math.round(dy), Math.min(h, y0 + 1), h);
   }
   return editArea(d, {
-    h:
-      x0 === box.x0 && x1 === box.x1
-        ? area.h
-        : span(x0, x1, w, insets, "left", "right", area.h?.edge),
-    v:
-      y0 === box.y0 && y1 === box.y1
-        ? area.v
-        : span(y0, y1, h, insets, "top", "bottom", area.v?.edge),
+    h: x0 === box.x0 && x1 === box.x1 ? area.h : span(x0, x1, w, insets, "left", "right", area.h),
+    v: y0 === box.y0 && y1 === box.y1 ? area.v : span(y0, y1, h, insets, "top", "bottom", area.v),
   });
 }

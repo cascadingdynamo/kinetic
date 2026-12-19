@@ -1,5 +1,5 @@
 import type { VideoSize, ZoneRect } from "@kinetic/project";
-import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, useEffect, useState } from "react";
 import { t } from "../../../shared/strings/index.js";
 import {
   AlertIcon,
@@ -109,21 +109,19 @@ export function Stage({
     max: 32,
   });
   const host = useHostWindow();
-  const drag = useRef<(() => void) | null>(null);
   useEffect(() => {
-    const stop = () => drag.current?.();
-    host.addEventListener("blur", stop);
+    host.addEventListener("blur", editor.cancelDrag);
     return () => {
-      host.removeEventListener("blur", stop);
-      stop();
+      host.removeEventListener("blur", editor.cancelDrag);
+      editor.cancelDrag();
     };
-  }, [host]);
+  }, [host, editor]);
 
   function press(e: PointerEvent<HTMLDivElement>) {
     if (
       !showing ||
       !valid ||
-      drag.current ||
+      editor.dragging ||
       e.button !== 0 ||
       !e.isPrimary ||
       !isHTMLElement(e.target)
@@ -136,12 +134,15 @@ export function Stage({
       : e.target.closest<HTMLElement>("[data-zone-area]")?.dataset.zoneArea;
     if (!selected && full) return;
     const handle = (e.target.dataset.zoneHandle ?? "move") as Handle;
+    e.preventDefault();
+    e.currentTarget.focus({ preventScroll: true });
+    // Blur can commit new dimensions. Wait for a fresh hit on the re-fitted screen in that case.
+    if (editor.draft() !== d) return;
     const bounds = hit.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    e.preventDefault();
-    // Let blur settle the active name or number before the drag takes its starting snapshot.
-    e.currentTarget.focus({ preventScroll: true });
     if (selected) editor.change({ ...editor.draft(), selected });
+    const drag = editor.beginDrag(() => abort());
+    if (!drag) return;
     const base = editor.draft();
     const { clientX, clientY, pointerId } = e;
     const point = (x: number, y: number) => ({
@@ -151,7 +152,7 @@ export function Stage({
     const first = point(clientX, clientY);
     if (selected) activate();
     let started = false;
-    drag.current = wireScrub({
+    const abort = wireScrub({
       target: e.currentTarget,
       pointerId,
       scrub: {
@@ -162,23 +163,18 @@ export function Stage({
           if (!started && Math.hypot(x - clientX, y - clientY) < BOX_SCRUB_PX) return;
           started = true;
           const end = point(x, y);
-          editor.change(
+          drag(
             selected
               ? moveArea(base, handle, end.x - first.x, end.y - first.y)
               : addArea(base, first, end),
-            "preview",
           );
         },
         end() {
-          drag.current = null;
-          if (started) {
-            editor.change("commit");
-            activate();
-          }
+          drag("commit");
+          if (started) activate();
         },
         cancel() {
-          drag.current = null;
-          if (started) editor.change("cancel");
+          drag("cancel");
           setDraw(false);
         },
       },

@@ -40,7 +40,7 @@ export function NameField({
   edit: (d: Draft, text: string) => Draft;
   disabled?: boolean;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const commit = () => editor.change("commit");
   return (
     <TextField
       label={label}
@@ -48,12 +48,11 @@ export function NameField({
       prefix={label}
       value={value}
       disabled={disabled}
-      inputRef={input}
       maxLength={ZONE_LIMITS.name}
       error={!value.trim() || zoneText(value) !== value ? t("zoneEditor.invalidName") : undefined}
       onChange={(name) => editor.change(edit(editor.draft(), name), "preview")}
-      onEnter={() => input.current?.blur()}
-      onBlur={() => editor.change("commit")}
+      onEnter={commit}
+      onBlur={commit}
     />
   );
 }
@@ -75,6 +74,7 @@ function Points({
   disabled?: boolean;
   edit: (d: Draft, value: number) => Draft;
 }) {
+  const scrub = useRef<ReturnType<EditorSession["beginDrag"]>>(undefined);
   return (
     <InlineNumber
       name={label}
@@ -88,11 +88,15 @@ function Points({
       format={String}
       disabled={disabled}
       error={{ what: t("zoneEditor.number"), fix: t("zoneEditor.range", { min, max }) }}
-      onGestureStart={() => editor.change("commit")}
-      onCommit={(n, via) =>
-        editor.change(edit(editor.draft(), n), via === "scrub" ? "preview" : undefined)
-      }
-      onGestureEnd={(keep) => editor.change(keep ? "commit" : "cancel")}
+      onGestureStart={() => {
+        scrub.current = editor.beginDrag();
+      }}
+      onCommit={(n, via) => {
+        const next = edit(editor.draft(), n);
+        if (via === "scrub") scrub.current?.(next);
+        else editor.change(next);
+      }}
+      onGestureEnd={(keep) => scrub.current?.(keep ? "commit" : "cancel")}
       onEditingChange={(editing) => {
         if (!editing) editor.typing(null);
       }}
@@ -115,6 +119,13 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
     if (!current) return d;
     return editArea(d, { [axis]: { ...current, near, far: near + size } });
   }
+  function edge(value: NonNullable<typeof a>["edge"], title: UiText<"label">) {
+    const disabled =
+      a?.edge !== value && areaOf(anchor(editor.draft(), value))?.[axis]?.edge !== value;
+    return disabled
+      ? { value, title, disabled, disabledReason: t("zoneEditor.anchorInset") }
+      : { value, title };
+  }
   return (
     <div className="k-zone-axis">
       <SegmentedControl
@@ -123,14 +134,14 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
         options={
           horizontal
             ? [
-                { value: "left", title: t("zoneEditor.left") },
+                edge("left", t("zoneEditor.left")),
                 { value: "width", title: t("zoneEditor.full") },
-                { value: "right", title: t("zoneEditor.right") },
+                edge("right", t("zoneEditor.right")),
               ]
             : [
-                { value: "top", title: t("zoneEditor.top") },
+                edge("top", t("zoneEditor.top")),
                 { value: "height", title: t("zoneEditor.full") },
-                { value: "bottom", title: t("zoneEditor.bottom") },
+                edge("bottom", t("zoneEditor.bottom")),
               ]
         }
         onChange={(edge) => editor.change(anchor(editor.draft(), edge))}

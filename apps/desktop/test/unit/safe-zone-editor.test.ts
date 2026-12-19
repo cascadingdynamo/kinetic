@@ -6,11 +6,15 @@ import {
   ZONE_LIMITS,
   type ZoneSet,
 } from "@kinetic/project";
-import { createElement as h } from "react";
+import { createElement as h, type PointerEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { t } from "../../src/shared/strings/index.js";
 import { registerCommand } from "../../src/ui/commands/registry.js";
 import { hostWindowContext } from "../../src/ui/look/kit/host-window.js";
+import * as numbers from "../../src/ui/look/kit/InlineNumber.js";
+import * as textField from "../../src/ui/look/kit/TextField.js";
+import * as viewport from "../../src/ui/look/kit/Viewport.js";
 import {
   addArea,
   addScreen,
@@ -23,10 +27,11 @@ import {
   removeScreen,
   screenOf,
 } from "../../src/ui/safe-zones/editor/draft.js";
-import { Screens } from "../../src/ui/safe-zones/editor/Fields.js";
+import { Areas, NameField, Screens } from "../../src/ui/safe-zones/editor/Fields.js";
 import { history, keyAction, step } from "../../src/ui/safe-zones/editor/history.js";
 import { composition, coverage, preview } from "../../src/ui/safe-zones/editor/preview.js";
-import { session } from "../../src/ui/safe-zones/editor/session.js";
+import { Stage } from "../../src/ui/safe-zones/editor/Stage.js";
+import { type EditorSession, session } from "../../src/ui/safe-zones/editor/session.js";
 import { ZoneEditor } from "../../src/ui/safe-zones/editor/ZoneEditor.js";
 
 function itemAt<T>(items: readonly T[], index = 0): T {
@@ -152,6 +157,43 @@ describe("Safe Zones editor drafts", () => {
       y1: 20,
     });
   });
+  it("retains an axis when neither edge can express a nudge between the bars", () => {
+    const d = editArea(openDraft(fixture, size), { v: { edge: "top", near: 0, far: 88 } });
+    const moved = moveArea(d, "move", 1, 1);
+    expect(preview(moved, size, true).areas[0]).toMatchObject({ x0: 151, y0: 0, y1: 98 });
+    expect(moved.set.regions[0]?.v).toEqual(d.set.regions[0]?.v);
+  });
+  it("does not stretch a clipped region to match an unrepresentable anchor", () => {
+    const d = editArea(openDraft(fixture, size), { v: { edge: "bottom", near: 90, far: 110 } });
+    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 0, y1: 5 });
+    const choices = renderToStaticMarkup(h(Areas, { editor: session(d), activate: vi.fn() }));
+    expect(choices.match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).toContain(
+      'aria-disabled="true"',
+    );
+    expect(choices.match(/<button[^>]+data-value="bottom"[^>]*>/)?.[0]).not.toContain(
+      "aria-disabled",
+    );
+  });
+  it("changes the vertical anchor even when the horizontal span is off screen", () => {
+    const h = { edge: "left" as const, near: 250, far: 270 };
+    const d = editArea(openDraft(fixture, size), { h, v: null });
+    expect(anchor(d, "top").set.regions[0]).toMatchObject({
+      h,
+      v: { edge: "top", near: 0, far: 90 },
+    });
+    expect(anchor(d, "bottom").set.regions[0]).toMatchObject({
+      h,
+      v: { edge: "bottom", near: 0, far: 95 },
+    });
+  });
+  it("restores a responsive full axis after shrinking and resizing back to the edge", () => {
+    const d = anchor(openDraft(fixture, size), "height");
+    const smaller = moveArea(d, "s", 0, -20);
+    expect(preview(smaller, size, true).areas[0]?.y1).toBe(80);
+    const back = moveArea(smaller, "s", 0, 20);
+    expect(back.set.regions[0]?.v).toBeNull();
+    expect(preview(editScreen(back, { h: 180 }), size, true).areas[0]?.y1).toBe(180);
+  });
   it("disables built-in screen edits that would exceed the device limit, keeping local edits", () => {
     const devices = [
       screen,
@@ -245,6 +287,174 @@ function host() {
     onClose: vi.fn(),
   };
 }
+
+/** Exercise the real stage press, capture listeners and draft, without an app window. */
+function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
+  const view = vi.spyOn(viewport, "Viewport");
+  try {
+    renderToStaticMarkup(
+      h(
+        hostWindowContext.Provider,
+        { value: { devicePixelRatio: 1 } as Window },
+        h(Stage, {
+          editor,
+          video: size,
+          area: { ...size, x: 0, y: 0 },
+          full: false,
+          draw: false,
+          showing: true,
+          show: vi.fn(),
+          setDraw: vi.fn(),
+          activate: vi.fn(),
+        }),
+      ),
+    );
+    const { onPress } = itemAt(view.mock.calls)[0];
+    const port = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: { defaultView: new EventTarget() },
+      focus,
+    });
+    const selected = editor.draft().selected;
+    const target = {
+      nodeType: 1,
+      namespaceURI: "http://www.w3.org/1999/xhtml",
+      dataset: { zoneArea: selected },
+      closest: (selector: string) =>
+        selector === "[data-zone-screen]" || selected ? target : null,
+      getBoundingClientRect: () => ({ width: 200, height: 100, left: 0, top: 0 }),
+    };
+    const point = { pointerId: 1, clientX: selected ? 160 : 50, clientY: 10, buttons: 1 };
+    onPress?.({
+      ...point,
+      currentTarget: port,
+      target,
+      isPrimary: true,
+      button: 0,
+      preventDefault: vi.fn(),
+    } as unknown as PointerEvent<HTMLDivElement>);
+    return (type: string, clientX = 170, clientY = 10) =>
+      port.dispatchEvent(Object.assign(new Event(type), { ...point, clientX, clientY }));
+  } finally {
+    view.mockRestore();
+  }
+}
+
+describe("editor input and pointer capture", () => {
+  it("never resurrects a deletion made before the drag threshold", () => {
+    const s = session(openDraft(fixture, size));
+    const send = pressStage(s);
+    s.change(removeArea(s.draft()));
+    send("pointermove");
+    send("pointerup");
+    expect(s.draft().set.regions).toEqual([]);
+    s.change("undo");
+    expect(s.draft().set).toEqual(fixture);
+  });
+  it("drops the in-flight position when dismissal takes capture, even after declining", async () => {
+    const s = session(openDraft(fixture, size));
+    const h = host();
+    const decision = Promise.withResolvers<boolean>();
+    h.discard.mockReturnValueOnce(decision.promise);
+    const send = pressStage(s);
+    send("pointermove");
+    expect(s.draft().set.regions[0]?.h?.near).toBe(10);
+    const closing = s.run("close", h);
+    send("lostpointercapture");
+    decision.resolve(false);
+    expect(await closing).toBe(false);
+    expect(h.discard).toHaveBeenCalledOnce();
+    await s.run("save", h);
+    expect(h.onSave.mock.calls[0]?.[0].regions).toEqual(fixture.regions);
+    expect(s.read().edits.live).toBeUndefined();
+  });
+  it("drops numeric scrub previews on the same interrupted dismissal", async () => {
+    const editor = session(openDraft(fixture, size));
+    const field = vi.spyOn(numbers, "InlineNumber");
+    try {
+      renderToStaticMarkup(h(Screens, { editor }));
+      const width = itemAt(field.mock.calls)[0];
+      if (width.name === undefined) throw new Error("Expected an editable screen width");
+      width.onGestureStart?.();
+      width.onCommit(240, "scrub");
+      expect(screenOf(editor.draft()).w).toBe(240);
+      const close = editor.run("close", host());
+      width.onCommit(200, "scrub");
+      width.onGestureEnd?.(false);
+      expect(await close).toBe(false);
+      expect(editor.read().edits.live).toBeUndefined();
+      expect(screenOf(editor.draft()).w).toBe(200);
+    } finally {
+      field.mockRestore();
+    }
+  });
+  it("protects a committed move when a drag previews the original position at dismissal", async () => {
+    const editor = session(openDraft(fixture, size));
+    const h = host();
+    editor.change(moveArea(editor.draft(), "move", -10, 0));
+    const send = pressStage(editor);
+    send("pointermove");
+    expect(editor.draft().set).toEqual(fixture);
+    expect(editor.read().dirty).toBe(true);
+    expect(await editor.run("close", h)).toBe(false);
+    expect(h.discard).toHaveBeenCalledOnce();
+    expect(editor.draft().set.regions[0]?.h?.near).toBe(30);
+    editor.change("undo");
+    expect(editor.draft().set).toEqual(fixture);
+  });
+  it("commits a released drag once, with the previous position available to Undo", () => {
+    const editor = session(openDraft(fixture, size));
+    const send = pressStage(editor);
+    send("pointermove", 168);
+    send("pointermove", 170);
+    send("pointerup");
+    send("lostpointercapture");
+    expect(editor.draft().set.regions[0]?.h?.near).toBe(10);
+    expect(editor.read().edits.past).toHaveLength(1);
+    editor.change("undo");
+    expect(editor.draft().set).toEqual(fixture);
+  });
+  it("never draws using stale dimensions after a number commits on focus change", () => {
+    const s = session(openDraft(null, size));
+    const first = pressStage(
+      s,
+      vi.fn(() => s.change(editScreen(s.draft(), { w: 400 }))),
+    );
+    first("pointermove", 150, 60);
+    first("pointerup");
+    expect(s.draft().set.regions).toEqual([]);
+    const next = pressStage(s);
+    next("pointermove", 150, 60);
+    next("pointerup");
+    expect(preview(s.draft(), size, true).areas[0]).toMatchObject({ x0: 100, x1: 300 });
+  });
+  it("commits a name on Enter while keeping keyboard focus in the field", () => {
+    const editor = session(openDraft(fixture, size));
+    const field = vi.spyOn(textField, "TextField");
+    try {
+      renderToStaticMarkup(
+        h(NameField, {
+          editor,
+          label: t("zoneEditor.setName"),
+          value: fixture.name,
+          edit: (d, name) => ({ ...d, set: { ...d.set, name } }),
+        }),
+      );
+      const props = itemAt(field.mock.calls)[0];
+      const blur = vi.fn(props.onBlur);
+      if (props.inputRef && typeof props.inputRef === "object")
+        props.inputRef.current = { blur } as unknown as HTMLInputElement;
+      props.onChange("Revised");
+      props.onEnter?.();
+      expect(blur).not.toHaveBeenCalled();
+      expect(editor.read().edits.now.set.name).toBe("Revised");
+      props.onBlur?.();
+      expect(editor.read().edits.past).toHaveLength(1);
+    } finally {
+      field.mockRestore();
+    }
+  });
+});
 
 describe("the editor's boundary with the library", () => {
   it("keeps an invalid name in the draft, asks before discarding it and never writes it", async () => {

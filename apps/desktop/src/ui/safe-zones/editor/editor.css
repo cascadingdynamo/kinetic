@@ -90,8 +90,23 @@
 }
 .k-zone-area[data-selected="true"] {
   z-index: var(--k-z-raise);
-  outline-color: var(--k-accent);
   outline-width: var(--k-line-w-strong);
+}
+.k-zone-area[data-selected="true"][data-optional="false"] {
+  outline-color: var(--k-accent);
+}
+/* Optional edges can lie on both clear and covered video. Pair the dashed strokes. */
+.k-zone-area[data-optional="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  outline: inherit;
+  outline-color: var(--k-bg);
+  outline-offset: calc(-1 * var(--k-line-w) - var(--k-line-w-strong));
+}
+.k-zone-area[data-optional="true"][data-selected="false"]::before {
+  outline-offset: calc(-2 * var(--k-line-w));
 }
 .k-zone-screen[data-visible="true"],
 .k-zone-screen[data-draw="true"] .k-zone-area {
