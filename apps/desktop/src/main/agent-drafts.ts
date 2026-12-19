@@ -42,7 +42,7 @@ interface Version {
   interrupted?: z.infer<typeof interruption>;
 }
 
-interface Key {
+export interface DraftKey {
   agent: string;
   /** The same scoped request id as in the ledger. */
   id: string;
@@ -61,6 +61,7 @@ export class DraftError extends Error {
       | "oversize"
       | "missing"
       | "changed"
+      | "denied"
       | "full"
       | "interrupted",
   ) {
@@ -68,7 +69,7 @@ export class DraftError extends Error {
   }
 }
 
-function nameOf({ agent, id }: Key) {
+function nameOf({ agent, id }: DraftKey) {
   if (!validRequest(agent, id)) throw new DraftError("invalid");
   return `${hashOf(Buffer.from(JSON.stringify([agent, id])))}.json`;
 }
@@ -117,7 +118,7 @@ function decode(bytes: Buffer, name: string) {
 }
 
 function encode(
-  { agent, id }: Key,
+  { agent, id }: DraftKey,
   name: string,
   draft: Draft,
   interrupted?: Version["interrupted"],
@@ -207,7 +208,7 @@ async function open(folder: string, name: string, io: FileIo) {
 }
 
 /** Also usable while the project writer already holds the lock for review. */
-export async function readDraft(dir: string, key: Key, io: Partial<FileIo> = {}) {
+export async function readDraft(dir: string, key: DraftKey, io: Partial<FileIo> = {}) {
   const d = await open(folderOf(dir), nameOf(key), ioOf(io));
   return d && { draft: d.draft, ...d.version };
 }
@@ -215,7 +216,7 @@ export async function readDraft(dir: string, key: Key, io: Partial<FileIo> = {})
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   const io = ioOf(part);
   const folder = folderOf(dir);
-  const list: ((Key & Version) | { problem: DraftError["code"] })[] = [];
+  const list: ((DraftKey & Version) | { problem: DraftError["code"] })[] = [];
   if (!(await available(folder, io))) return list;
   for (const name of await names(folder, io)) {
     try {
@@ -229,20 +230,31 @@ export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   return list;
 }
 
+/** A dry run must still fit the same on-disk record as an actual save. */
+export function validateDraftRecord(key: DraftKey, draft: Draft) {
+  encode(key, nameOf(key), draft);
+}
+
 export async function saveDraft(
   dir: string,
-  key: Key,
+  key: DraftKey,
   draft: Draft,
   expected: string | null,
   part: Partial<FileIo> = {},
+  recheck?: () => Promise<void>,
 ): Promise<string> {
   const name = nameOf(key);
   const bytes = encode(key, name, draft);
-  await change(dir, name, expected, bytes, ioOf(part));
+  await change(dir, name, expected, bytes, ioOf(part), recheck);
   return hashOf(bytes);
 }
 
-export function discardDraft(dir: string, key: Key, expected: string, part: Partial<FileIo> = {}) {
+export function discardDraft(
+  dir: string,
+  key: DraftKey,
+  expected: string,
+  part: Partial<FileIo> = {},
+) {
   return change(dir, nameOf(key), expected, null, ioOf(part));
 }
 
@@ -252,6 +264,7 @@ async function change(
   expected: string | null,
   next: Buffer | null,
   io: FileIo,
+  recheck?: () => Promise<void>,
 ) {
   const folder = folderOf(dir);
   const file = join(folder, name);
@@ -264,18 +277,20 @@ async function change(
         const current = await open(folder, name, io);
         if (!current && expected !== null) throw new DraftError("missing");
         if (current && current.version.revision !== expected) throw new DraftError("changed");
+        await recheck?.();
         if (!current) {
           if (!next) throw new DraftError("missing");
           await ensurePlainFolder(io, folder);
           const room = async () => {
             await requireFolder(folder, io);
             if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+            await recheck?.();
           };
           await room();
           return createStagedFile(file, next, stagedIo(folder, io), room);
         }
         if (next && current.version.interrupted) throw new DraftError("interrupted");
-        return revise(file, current, next, io);
+        return revise(file, current, next, io, recheck);
       },
       { io },
     );
@@ -294,15 +309,27 @@ async function revise(
   checkProject?: () => Promise<void>,
 ) {
   const folder = dirname(file);
+  let refused: { error: unknown } | undefined;
   const reread = async () => {
-    await checkProject?.();
+    try {
+      await checkProject?.();
+    } catch (error) {
+      // The atomic writer retries failed reads. Revoked access or a changed
+      // project must end this attempt, so report different bytes immediately.
+      refused = { error };
+      return Buffer.alloc(0); // A valid draft cannot be empty.
+    }
     const found = await inspect(file, io);
     if (!found) throw new TargetChanged();
     // A matching revision may still be a different file. Changed bytes stop busy retries.
     if (found.bytes.equals(current.bytes)) await current.check(file);
     return found.bytes;
   };
-  if (next) return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread);
+  if (next) {
+    return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread).catch((e) => {
+      throw refused?.error ?? e;
+    });
+  }
   await unlinkWithRetry(io, file, async (path) => {
     if (!(await reread()).equals(current.bytes)) throw new TargetChanged();
     await io.unlink(path);
@@ -317,7 +344,7 @@ async function revise(
  */
 export async function stageDraftAcceptance(
   dir: string,
-  key: Key,
+  key: DraftKey,
   review: { revision: string; project: Buffer; reviewedInterruption?: true },
   next: Buffer,
   part: Partial<FileIo> = {},

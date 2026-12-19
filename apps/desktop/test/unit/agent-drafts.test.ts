@@ -247,6 +247,34 @@ describe("pending agent drafts", () => {
     expect(readFileSync(path, "utf8")).toBe("Changed outside");
   });
 
+  it("checks permission again on a busy retry, without claiming the replacement", async () => {
+    const dir = project();
+    const revision = await saveDraft(dir, key, draft(), null);
+    const file = onlyFile(dir);
+    let busy = false;
+    const recheck = async () => {
+      if (busy) throw new Error("Permission withdrawn");
+    };
+    await expect(
+      saveDraft(
+        dir,
+        key,
+        draft("Replacement"),
+        revision,
+        {
+          async rename(from, to) {
+            if (to !== file || busy) return REAL_IO.rename(from, to);
+            busy = true;
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          },
+        },
+        recheck,
+      ),
+    ).rejects.toThrow("Permission withdrawn");
+    expect(busy).toBe(true);
+    expect((await readDraft(dir, key))?.revision).toBe(revision);
+  });
+
   it("reads only bounded bytes and rejects malformed UTF-8 without losing the original", async () => {
     const dir = project();
     const revision = await saveDraft(dir, key, draft(), null);

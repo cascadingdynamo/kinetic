@@ -1,0 +1,296 @@
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  applyBatch,
+  createOperationContext,
+  exampleProject,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import {
+  MAX_DRAFT_BYTES,
+  readDraft,
+  saveDraft,
+  stageDraftAcceptance,
+} from "../../src/main/agent-drafts.js";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
+import { readDraftView, reviewDraft } from "../../src/main/draft-view.js";
+import { LOCAL_DIR } from "../../src/main/local-folder.js";
+import { planWrite, writeDocumentOf } from "../../src/main/project-write.js";
+import { hashOf } from "../../src/main/revision-of.js";
+import { WRITE_LOCK, withWriteLock } from "../../src/main/write-lock.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const key = { agent: "Agent", id: "request" };
+const access = { allowed: async () => true };
+const ctx = createOperationContext();
+const bytes = Buffer.from(JSON.stringify(exampleProject()));
+const title = (value: string, clip = "title") => ({
+  type: "setProp",
+  payload: { clip, path: ["props", "text"], value },
+});
+const width = { type: "setProp", payload: { clip: "box", path: ["props", "w"], value: 340 } };
+const edit = title("Proposal");
+let dir: string;
+let project: string;
+beforeEach(() => {
+  dir = realTempDir("kinetic-draft-view-");
+  project = join(dir, "project.json");
+  writeFileSync(project, bytes);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const view = (revision: string | null, io: Partial<FileIo> = {}) =>
+  readDraftView(dir, key, revision, ctx, io);
+async function append(revision: string | null, ...calls: OperationCall[]) {
+  const result = await (await view(revision)).stage(calls, access);
+  if ("problem" in result) throw new Error(result.problem);
+  if (!result.staged || !result.revision) throw new Error("No draft staged");
+  return result;
+}
+
+it("continues a split using the stored ids and offers one reversible batch", async () => {
+  const first = await append(null, { type: "splitClip", payload: { clip: "title", at: 45 } });
+  const kept = await readDraft(dir, key);
+  const clip = kept?.draft.steps[0]?.ids?.at(-1);
+  if (!clip?.startsWith("c_")) throw new Error("Missing second half");
+  expect((await view(first.revision)).doc).toEqual(first.doc);
+  const next = await append(first.revision, title("Second half", clip));
+  expect(next.revision).not.toBe(first.revision);
+  const review = await reviewDraft(dir, key, next.revision, ctx);
+  expect(review.project).toEqual(bytes);
+  expect(review.doc).toEqual(next.doc);
+  expect(review.calls).toHaveLength(2);
+  const plan = planWrite(bytes, review.calls, seededContext(ctx, review.ids));
+  expect(plan).toMatchObject({ docs: { after: next.doc } });
+  expect(applyBatch(review.doc, review.inverse, ctx)).toMatchObject({ doc: exampleProject() });
+  expect(readFileSync(project)).toEqual(bytes);
+  expect(readdirSync(join(dir, LOCAL_DIR)).sort()).toEqual([".gitignore", "drafts"]);
+});
+
+it("reviews on current values, keeps the author view and remembers an intervening edit", async () => {
+  const first = await append(null, edit);
+  const current = Buffer.from(bytes.toString().replace('"Hello"', '"Creator"'));
+  writeFileSync(project, current);
+  const author = await view(first.revision);
+  expect(author.doc).toEqual(first.doc);
+  expect(author.projectRevision).toBe(hashOf(current));
+  const next = await append(first.revision, width);
+  const review = await reviewDraft(dir, key, next.revision, ctx);
+  expect(review.calls).toEqual([width]);
+  const conflict = review.changes[0];
+  if (conflict?.status !== "conflict") throw new Error("Missing conflict");
+  expect(conflict.field).toMatchObject({ current: "Creator", proposed: "Proposal" });
+  expect(planWrite(current, [width], ctx)).toMatchObject({ docs: { after: review.doc } });
+  const choices = [conflict.field];
+  const pending = reviewDraft(dir, key, next.revision, ctx, { choices });
+  choices.length = 0;
+  const selected = await pending;
+  expect(selected.calls).toEqual([edit, width]);
+  writeFileSync(project, bytes);
+  const reverted = await reviewDraft(dir, key, next.revision, ctx, { choices: [conflict.field] });
+  expect(reverted.calls).toEqual([width]);
+  expect(reverted.changes[0]).toMatchObject({ status: "conflict", field: { current: "Hello" } });
+});
+
+it("does not save a dry run, refusal, blocked call or unchanged batch", async () => {
+  const a = await view(null);
+  expect(await a.stage([edit], { ...access, dryRun: true })).toMatchObject({
+    staged: false,
+    revision: null,
+  });
+  expect(await a.stage([edit, title("Hello")], access)).toMatchObject({
+    staged: false,
+    revision: null,
+  });
+  expect(await a.stage([edit, title("Missing", "gone")], access)).toHaveProperty("refusal");
+  expect(
+    await a.stage([{ type: "setProjectPref", payload: { id: "a.b", value: 1 } }], access),
+  ).toHaveProperty("refusal");
+  await expect(a.stage([edit], { allowed: async () => false })).rejects.toMatchObject({
+    code: "denied",
+  });
+  expect(existsSync(join(dir, LOCAL_DIR))).toBe(false);
+  const first = await append(null, edit);
+  const b = await view(first.revision);
+  for (const calls of [[], [edit], [width, title("Missing", "gone")]]) {
+    await b.stage(calls, access);
+    expect((await readDraft(dir, key))?.revision).toBe(first.revision);
+  }
+  expect(readFileSync(project)).toEqual(bytes);
+});
+
+it("enforces the draft size limit even on a dry run without touching disk", async () => {
+  writeFileSync(
+    project,
+    JSON.stringify({ ...exampleProject(), extra: "x".repeat(MAX_DRAFT_BYTES) }),
+  );
+  const a = await view(null);
+  for (const dryRun of [false, true]) {
+    await expect(a.stage([edit], { ...access, dryRun })).rejects.toMatchObject({
+      code: "oversize",
+    });
+  }
+  expect(existsSync(join(dir, LOCAL_DIR))).toBe(false);
+});
+
+it("refuses an ambiguous continuation and never loses a second writer's draft", async () => {
+  const newView = await view(null);
+  const first = await append(null, edit);
+  await expect(view(null)).rejects.toMatchObject({ code: "changed" });
+  await expect(newView.stage([width], access)).rejects.toMatchObject({ code: "changed" });
+  const a = await view(first.revision);
+  const next = await append(first.revision, width);
+  for (const dryRun of [false, true]) {
+    await expect(a.stage([edit], { ...access, dryRun })).rejects.toMatchObject({ code: "changed" });
+  }
+  await expect(reviewDraft(dir, key, first.revision, ctx)).rejects.toMatchObject({
+    code: "changed",
+  });
+  expect((await readDraft(dir, key))?.revision).toBe(next.revision);
+  await expect(
+    readDraftView(dir, { ...key, id: "other" }, first.revision, ctx),
+  ).rejects.toMatchObject({ code: "missing" });
+});
+
+it("upgrades the authored document in memory and binds the raw bytes", async () => {
+  const old = readFileSync(join(EXAMPLE_SOURCE, "project.json"));
+  writeFileSync(project, old);
+  const a = await view(null);
+  expect(a.doc).toEqual(writeDocumentOf(old));
+  expect(a.projectRevision).toBe(hashOf(old));
+  writeFileSync(project, Buffer.concat([old, Buffer.from(" ")]));
+  await expect(a.stage([edit], access)).rejects.toMatchObject({ code: "changed" });
+  expect(await readDraft(dir, key)).toBeNull();
+  writeFileSync(project, old);
+  const result = await append(null, { type: "updateSettings", payload: { fps: 60 } });
+  expect((await readDraft(dir, key))?.draft.base).toEqual(writeDocumentOf(old));
+  expect(result.doc).not.toEqual(writeDocumentOf(old));
+  expect(readFileSync(project)).toEqual(old);
+  expect(readdirSync(dir).sort()).toEqual([LOCAL_DIR, "project.json"]);
+});
+
+it("preserves the sign of zero through append and review", async () => {
+  const original = Buffer.from(bytes.toString().replace('"frame":0', '"frame":-0'));
+  writeFileSync(project, original);
+  const first = await append(null, edit);
+  const next = await append(first.revision, width);
+  expect((await readDraft(dir, key))?.draft.base).toEqual(writeDocumentOf(original));
+  const review = await reviewDraft(dir, key, next.revision, ctx);
+  expect(planWrite(original, review.calls, ctx)).toMatchObject({ docs: { after: review.doc } });
+});
+
+it("retains an interrupted proposal for review only", async () => {
+  const first = await append(null, edit);
+  await withWriteLock(dir, () =>
+    stageDraftAcceptance(
+      dir,
+      key,
+      { revision: first.revision, project: bytes },
+      Buffer.from("next"),
+    ),
+  );
+  const saved = await readDraft(dir, key);
+  if (!saved?.interrupted) throw new Error("Missing interruption");
+  await expect(view(saved.revision)).rejects.toMatchObject({ code: "interrupted" });
+  expect(await reviewDraft(dir, key, saved.revision, ctx)).toMatchObject({
+    interrupted: saved.interrupted,
+    revision: saved.revision,
+    project: bytes,
+  });
+  expect(await readDraft(dir, key)).toEqual(saved);
+});
+
+it("pins the request, calls and dry-run flag across asynchronous checks", async () => {
+  const request = { ...key };
+  const a = await readDraftView(dir, request, null, ctx);
+  request.id = "later";
+  const original = title("Original");
+  const options = {
+    dryRun: true,
+    async allowed() {
+      options.dryRun = false;
+      original.payload.value = "Later";
+      return true;
+    },
+  };
+  const dry = await a.stage([original], options);
+  const applied = applyBatch(exampleProject(), [title("Original")], ctx);
+  if ("problem" in applied) throw new Error(applied.problem);
+  expect(dry).toMatchObject({ staged: false, revision: null, doc: applied.doc });
+  await a.stage([edit], access);
+  expect(await readDraft(dir, request)).toBeNull();
+  expect((await readDraft(dir, key))?.draft.steps).toEqual([{ call: edit }]);
+});
+
+it("rechecks authorization under the writer lock even on the very first stage", async () => {
+  const a = await view(null);
+  const lock = join(dir, LOCAL_DIR, WRITE_LOCK);
+  await expect(a.stage([edit], { allowed: async () => !existsSync(lock) })).rejects.toMatchObject({
+    code: "denied",
+  });
+  expect(await readDraft(dir, key)).toBeNull();
+  expect(readFileSync(project)).toEqual(bytes);
+});
+
+it("rechecks authorization before the exclusive-create fallback", async () => {
+  let allowed = true;
+  const a = await view(null, {
+    async link(from, to) {
+      if (!to.endsWith(".json")) return REAL_IO.link(from, to);
+      allowed = false;
+      throw Object.assign(new Error("no links"), { code: "ENOTSUP" });
+    },
+  });
+  await expect(a.stage([edit], { allowed: async () => allowed })).rejects.toMatchObject({
+    code: "denied",
+  });
+  expect(await readDraft(dir, key)).toBeNull();
+});
+
+it("leaves the previous draft when the project changes during a busy rename", async () => {
+  const first = await append(null, edit);
+  const outside = Buffer.from(bytes.toString().replace("Hello", "Other"));
+  let busy = false;
+  const a = await view(first.revision, {
+    async rename(from, to) {
+      if (!to.endsWith(".json") || busy) return REAL_IO.rename(from, to);
+      writeFileSync(project, outside);
+      busy = true;
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    },
+  });
+  await expect(a.stage([width], access)).rejects.toMatchObject({ code: "changed" });
+  expect(readFileSync(project)).toEqual(outside);
+  expect((await readDraft(dir, key))?.revision).toBe(first.revision);
+});
+
+it("holds back an edit after an observed change that was put back", async () => {
+  const a = await view(null);
+  const observed = [{ clip: "title", path: ["props", "text"] }];
+  const staged = await a.stage([edit, width], { ...access, observed });
+  if ("problem" in staged || !staged.revision) throw new Error("Expected draft");
+  const next = await append(staged.revision, title("Again"));
+  expect((await readDraft(dir, key))?.draft.observed).toEqual(observed);
+  const review = await reviewDraft(dir, key, next.revision, ctx);
+  expect(review.calls).toEqual([width]);
+  expect(review.changes[0]?.status).toBe("conflict");
+});
+
+it("refuses a stored operation whose generated ids cannot be replayed", async () => {
+  const revision = await saveDraft(
+    dir,
+    key,
+    {
+      base: exampleProject(),
+      observed: [],
+      steps: [{ call: { type: "splitClip", payload: { clip: "title", at: 45 } } }],
+    },
+    null,
+  );
+  await expect(view(revision)).rejects.toMatchObject({ code: "invalid" });
+  await expect(reviewDraft(dir, key, revision, ctx)).rejects.toMatchObject({ code: "invalid" });
+  expect((await readDraft(dir, key))?.revision).toBe(revision);
+});
