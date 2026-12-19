@@ -4,7 +4,9 @@
  * Timeline clip, the Preview, a panel's empty space), and Space after that click must play, not
  * act on the control. The real window: `test/integration/app-space-after-click.test.ts`.
  */
+import { getEventListeners } from "node:events";
 import { describe, expect, it } from "vitest";
+import { layout } from "../../src/ui/layout/api.js";
 import {
   focusedByKeyboard,
   keepFocusAcross,
@@ -98,6 +100,18 @@ function delayedReplacement() {
 }
 
 describe("focus during a delayed redraw", () => {
+  it("unmounting the old Full Screen Preview keeps the new one's Tab handler", () => {
+    const ownerDocument = new EventTarget() as Document;
+    const mount = () => layout.mountCoveringBody({ ownerDocument } as HTMLElement);
+    const old = mount();
+    const current = mount();
+    old?.();
+    const remaining = getEventListeners(ownerDocument, "keydown");
+    current?.();
+    expect(remaining).toHaveLength(1);
+    expect(getEventListeners(ownerDocument, "keydown")).toHaveLength(0);
+  });
+
   it("a blur while the original control can still take focus cancels a pending redraw", () => {
     const { doc, old, frame } = delayedReplacement();
     old.isConnected = true; // focus left it before the replacement

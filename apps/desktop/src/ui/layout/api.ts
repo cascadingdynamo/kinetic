@@ -271,11 +271,9 @@ function focusPanel(id: string): void {
   attempt(30);
 }
 
-/** Puts the keyboard in a panel's host: its first `[data-autofocus]`, else the host itself (made
-    focusable with tabIndex -1). Returns whether it took the focus. */
+/** Puts the keyboard on the first `[data-autofocus]`, else the panel host itself. */
 function focusHost(host: HTMLElement): boolean {
   const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
-  if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
   target.focus({ preventScroll: true });
   return document.activeElement === target;
 }
@@ -286,7 +284,9 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
   hosts.set(panelId, el);
   // names whose UI a press lands in (an extension's own: extension-host/user-action.ts)
   el.dataset.panelHost = panelId;
-  // focusHost can put the keyboard here. Without a name Chromium reads the entire panel.
+  // A rebuild restores focus directly to the new host, without going through focusHost.
+  el.tabIndex = -1;
+  // Without a name Chromium reads the entire panel.
   el.setAttribute("role", "group");
   el.setAttribute("aria-label", def.title);
   const root = createRoot(el);
@@ -956,8 +956,10 @@ export const layout = {
     coveringBody = body;
     body.ownerDocument.addEventListener("keydown", wrapTab);
     return () => {
-      body.ownerDocument.removeEventListener("keydown", wrapTab);
       if (coveringBody === body) coveringBody = null;
+      // A replacement may already be using the same document listener.
+      if (coveringBody?.ownerDocument === body.ownerDocument) return;
+      body.ownerDocument.removeEventListener("keydown", wrapTab);
     };
   },
 

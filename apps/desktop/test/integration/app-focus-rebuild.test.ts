@@ -147,6 +147,18 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     }
   });
 
+  it("keeps the keyboard on the Timeline panel itself when switching to Compact", async () => {
+    const onHost = "document.activeElement.matches('[data-panel-host=timeline]')";
+    await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
+    await a.waitFor(onHost);
+    expect(await a.ui("window.__kineticLayout.applyPreset('Compact')")).toBe(true);
+    await calm();
+    const after = await a.ui(onHost);
+    await a.ui("window.__kineticLayout.applyPreset('Edit')");
+    await calm();
+    expect(after).toBe(true);
+  });
+
   it.each([
     ["Enter", "view.previewFullscreen"],
     ["F", "playback.loop"],
@@ -202,6 +214,30 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     await a.waitFor(`!${FULL}`);
     await calm();
     expect(await now()).toEqual(loop);
+  });
+
+  it("Tab wraps both ways when Ctrl+B redraws Full Screen Preview as it opens", async () => {
+    await tabTo('[data-panel-body="preview"] [data-viewport]');
+    press(a, "F");
+    press(a, "b", [MOD]);
+    await a.waitFor(`${FULL} && window.__kineticLayout.inFocusMode()`);
+    await calm();
+    const viewport = "document.activeElement.matches('[data-preview-full] [data-viewport]')";
+    expect(await a.ui(viewport)).toBe(true);
+    press(a, "Tab", ["shift"]);
+    await a.settle();
+    const last = await a.ui(
+      `document.activeElement.matches('[data-preview-full] [data-command="view.previewFullscreen"]')`,
+    );
+    press(a, "Tab");
+    await a.settle();
+    const first = await a.ui(viewport);
+    press(a, "Escape");
+    await a.waitFor(`!${FULL}`);
+    press(a, "b", [MOD]);
+    await calm();
+    expect(last).toBe(true);
+    expect(first).toBe(true);
   });
 
   it("Tab stays in Full Screen Preview and a palette takes precedence", async () => {
