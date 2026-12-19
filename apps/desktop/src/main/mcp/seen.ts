@@ -51,8 +51,8 @@ type Refused = Refusal & { fix: Sentence };
 const NO_STATE = "0".repeat(16);
 /** `rd_<revision>_`, then its server's mark and a random part. */
 const READ_ID = /^rd_([0-9a-f]{16})_([0-9a-f]{8})[0-9a-f]{8}$/;
-/** A read id or a find's cursor: the mark in it. */
-const MARKED = /^(?:rd_[0-9a-f]{16}|cur)_([0-9a-f]{8})[0-9a-f]+$/;
+/** The server's mark in a read id, a find's cursor or an export comparison id. */
+const MARKED = /^(?:rd_[0-9a-f]{16}|cur|cmp)_([0-9a-f]{8})[0-9a-f]+$/;
 /** A cursor of `learn`: it names a text of any server, and nothing that was seen of a project. */
 const OF_LEARN = /^cur_[0-9a-f]{16}_\d+$/;
 
@@ -486,7 +486,7 @@ export class SeenProjects {
   keepComparison(dir: string, picture: ExportComparison): string | null {
     if (!picture.png.byteLength || picture.png.buffer.byteLength > MAX_COMPARISON_BYTES)
       return null;
-    const id = `cmp_${randomBytes(16).toString("hex")}`;
+    const id = `cmp_${this.mark}${randomBytes(16).toString("hex")}`;
     this.comparisons.delete(dir);
     this.comparisons.set(dir, { ...picture, id });
     if (this.comparisons.size > MAX_COMPARISONS)
@@ -511,12 +511,12 @@ export class SeenProjects {
    */
   hear(given: unknown, projects: readonly string[]): (dir: string) => ProjectReads {
     const reads = (dir: string) => this.of(dir);
-    const { project, read_id, cursor, before } = Object(given) as Record<string, unknown>;
-    const ids = [read_id, cursor, before].filter(
+    const input = Object(given) as Record<string, unknown>;
+    const ids = [input.read_id, input.cursor, input.before, input.comparison_id].filter(
       (id): id is string => typeof id === "string" && id !== "",
     );
     if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark || OF_LEARN.test(id))) return reads;
-    const named = projects.filter((p) => p === project);
+    const named = projects.filter((p) => p === input.project);
     for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;
     return reads;
   }

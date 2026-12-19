@@ -6,7 +6,7 @@ import { NO_SOUND_YET, say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { MAX_CELLS } from "../../frame-strip.js";
-import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { exportFileFits, MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence, quote } from "../quote.js";
 import { defineTool } from "../tool.js";
 
@@ -70,8 +70,8 @@ export const exportTool = defineTool({
   also: {
     category: "outsideFiles",
     when: async ({ project, out_file }, context) => {
-      // no path at all: refused as such (exportFile)
-      if (out_file.includes("\0")) return false;
+      // badName refuses these before an export can use the path.
+      if (out_file.includes("\0") || !exportFileFits(out_file)) return false;
       const dir = await context.project(project);
       return typeof dir === "string" && (await context.isOutside(dir, out_file));
     },

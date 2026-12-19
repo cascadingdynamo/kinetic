@@ -7,7 +7,13 @@ import { quoted, type Sentence, say } from "@kinetic/engine";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
-import { MAX_ANSWER, MAX_COMPARISON_BYTES, MAX_COMPARISONS } from "../../src/main/mcp/budgets.js";
+import {
+  MAX_ANSWER,
+  MAX_COMPARISON_BYTES,
+  MAX_COMPARISONS,
+  MAX_EXPORT_FILE,
+  sizeOf,
+} from "../../src/main/mcp/budgets.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { resolveProject } from "../../src/main/mcp/projects.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
@@ -18,6 +24,7 @@ import { revisionOf } from "../../src/main/revision-of.js";
 import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { McpAgent } from "./helpers/mcp-agent.js";
 
 let base: string;
 let dir: string;
@@ -35,8 +42,11 @@ beforeEach(() => {
   exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
 
-function context(stored: Record<string, string> = {}, projects = [dir]): CallContext {
-  const seen = new SeenProjects(projects.length > 1);
+function context(
+  stored: Record<string, string> = {},
+  projects = [dir],
+  seen = new SeenProjects(projects.length > 1),
+): CallContext {
   const powers = powersOf(projects, async () => ({ exportMp4 }), seen, NO_SETTINGS);
   return {
     project: (given) => resolveProject(projects, given),
@@ -115,10 +125,46 @@ it("keeps the export answer and shows the captured frames even when the project 
   expect(exportMp4).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ["look.comparisonGone", {}],
+  ["look.comparisonAlone", { frames: [0] }],
+  ["arguments.unknown", { unknown: true }],
+] as const)("hears an earlier server's comparison before refusing %s", async (code, more) => {
+  const agent = new McpAgent(dir);
+  await agent.find({ item: "title", response_format: "detailed" });
+  exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
+  const input = { out_file: "a.mp4", compare_frames: [0] };
+  const saved = await runTool(exportTool, input, context({}, [dir], agent.seen));
+  const comparison_id = saved.structuredContent?.comparison_id;
+  expect.assert(typeof comparison_id === "string");
+  const change = {
+    type: "setProp",
+    payload: { clip: "title", path: ["props", "text"], value: "agent" },
+  };
+  expect(await agent.refused(comparison_id, change)).toMatchObject({ code: "read.expired" });
+  agent.save((doc) => {
+    doc.tracks[1].clips[0].props.text = "changed";
+  });
+  agent.restart();
+  const prior = await agent.find({ kind: "track" });
+  const given = { comparison_id, ...more };
+  const answer = await runTool(look, given, {
+    ...context({}, [dir], agent.seen),
+    reads: agent.seen.hear(given, [dir]),
+  });
+  expect(answer.content[0]).toMatchObject({ text: expect.stringContaining(code) });
+  for (const id of [prior, await agent.find({ kind: "track" })])
+    expect(await agent.refused(id, change)).toMatchObject({ code: "read.refresh" });
+  const shown = await agent.find({ item: "title", response_format: "detailed" });
+  expect(await agent.edit(shown, change)).toMatchObject({ ok: true, written: true });
+});
+
 it("refuses an expired comparison, a different project, or a mix of captured and live frames", async () => {
   const other = join(base, "other");
   mkdirSync(other);
-  const server = context({}, [dir, other]);
+  const projects = [dir, other];
+  const seen = new SeenProjects(true);
+  const server = context({}, projects, seen);
   exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
   const given = { project: dir, out_file: "a.mp4", compare_frames: [2] };
   const save = async () =>
@@ -134,13 +180,20 @@ it("refuses an expired comparison, a different project, or a mix of captured and
   ]) {
     expect((await runTool(look, { ...input, ...more }, server)).isError).toBe(true);
   }
-  expect((await runTool(look, { comparison_id, project: other }, server)).isError).toBe(true);
+  const wrong = { comparison_id, project: other };
+  const view = (args: object) =>
+    runTool(look, args, { ...server, reads: seen.hear(args, projects) });
+  expect((await view(wrong)).isError).toBe(true);
   expect((await runTool(look, { comparison_id }, server)).isError).toBe(true);
   expect((await runTool(look, input, context())).isError).toBe(true);
   expect((await runTool(look, input, server)).content[0]?.type).toBe("image");
   const next = await save();
   expect(next).not.toEqual(comparison_id);
-  expect((await runTool(look, input, server)).isError).toBe(true);
+  expect((await view(input)).isError).toBe(true);
+  expect(projects.map((p) => seen.of(p).doubted)).toEqual([false, false]);
+  const fresh = new SeenProjects(true);
+  fresh.hear(input, projects);
+  expect(projects.map((p) => fresh.of(p).doubted)).toEqual([true, false]);
   expect((await runTool(look, { ...input, comparison_id: next }, server)).content[0]?.type).toBe(
     "image",
   );
@@ -198,6 +251,55 @@ it("asks for a file outside the project beside the export itself, in one refusal
 
 it("refuses a name with a NUL for what it is, and asks for nothing outside", async () => {
   expect((await call({ out_file: "a\0.mp4" })).text).toContain("export.badName");
+});
+
+it("refuses a name too long to report before checking the path or saving a video", async () => {
+  exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
+  const out_file = `${"./".repeat(3900)}a.mp4`;
+  const answer = await call({ out_file, compare_frames: [0] });
+  expect(answer.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  expect(answer.text).toContain("export.badName");
+  const isOutside = vi.fn(async () => true);
+  const plain = await call({ out_file: `../${out_file}` }, {}, { isOutside });
+  expect(plain.text).toContain("export.badName");
+  expect(isOutside).not.toHaveBeenCalled();
+  expect(exportMp4).not.toHaveBeenCalled();
+});
+
+it("counts the escaped file name and leaves room for the comparison and omitted errors", async () => {
+  const message = say`Could not draw.`;
+  exportMp4.mockResolvedValue({
+    comparison: Uint8Array.of(1),
+    problems: Array.from({ length: 100 }, () => ({
+      severity: "warning",
+      code: "odd-size",
+      message,
+      path: [],
+    })),
+    clipErrors: Array.from({ length: 100 }, () => ({
+      clipId: "title",
+      component: "Text",
+      frame: 0,
+      kind: "draw-threw",
+      message,
+    })),
+  });
+  const name = "a\u0085\u2028\u2029.mp4";
+  const out_file = "".padEnd(MAX_EXPORT_FILE - sizeOf(name), "./") + name;
+  expect(sizeOf(out_file)).toBe(MAX_EXPORT_FILE);
+  const saved = await call({ out_file, compare_frames: [0] });
+  expect(saved.data).toMatchObject({
+    file: out_file,
+    comparison_id: expect.any(String),
+    note: expect.stringContaining("look"),
+    warnings: [expect.stringContaining("audio")],
+    left_out: { problems: 100, clip_errors: expect.any(Number) },
+  });
+  expect(saved.text.length).toBe(sizeOf(saved.data));
+  expect(saved.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  const longer = await call({ out_file: out_file.replace(".mp4", "a.mp4"), compare_frames: [0] });
+  expect(longer.text).toContain("export.badName");
+  expect(exportMp4).toHaveBeenCalledTimes(1);
 });
 
 it("passes on how far it is to a client that asked", async () => {
