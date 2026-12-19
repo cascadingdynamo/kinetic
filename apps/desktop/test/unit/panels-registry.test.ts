@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAIN_MIN } from "../../src/main/window-host.js";
-import { type DockTree, groupMin } from "../../src/ui/layout/dock-tree.js";
+import { floorsFor, groupMin, layoutRects, leavesOf } from "../../src/ui/layout/dock-tree.js";
 import { BUILT_IN_PRESETS, presetTree } from "../../src/ui/layout/presets.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import {
@@ -12,6 +12,7 @@ import {
   registerPanel,
   subscribePanels,
 } from "../../src/ui/panels/registry.js";
+import { tokenPx } from "./look-scan.js";
 
 describe("panel registry", () => {
   it("the built-in panels appear in the registry with their default places", () => {
@@ -109,31 +110,24 @@ describe("panel registry: minimum sizes", () => {
   });
 });
 
-describe("the main window's minimum (#78 U3)", () => {
-  /** The least room `t` takes: its groups' minimums side by side or stacked, `gap` between. */
-  const floor = (t: DockTree, gap: number): { width: number; height: number } => {
-    if (t.t === "leaf") return groupMin(t, minOf);
-    const kids = t.kids.map((k) => floor(k, gap));
-    const along = (k: "width" | "height") =>
-      kids.reduce((s, f) => s + f[k], 0) + gap * (kids.length - 1);
-    const across = (k: "width" | "height") => Math.max(...kids.map((f) => f[k]));
-    return t.dir === "row"
-      ? { width: along("width"), height: across("height") }
-      : { width: across("width"), height: along("height") };
-  };
-
+describe("the main window's minimum (#78)", () => {
   it("holds every built-in layout's floor, with the shell's bars and the dock's gutter", () => {
     registerBuiltInPanels();
     const known = getPanels().map((p) => p.id);
-    // --k-dock-gap, --k-bar-h and --k-status-h (look/tokens.css), with room to spare
-    const gap = 4;
-    const bars = 32 + 24;
+    const gap = tokenPx("--k-dock-gap");
+    const bars = tokenPx("--k-bar-h") + tokenPx("--k-status-h");
+    const area = { x: 0, y: 0, w: MAIN_MIN.width - 2 * gap, h: MAIN_MIN.height - 2 * gap - bars };
     for (const name of BUILT_IN_PRESETS) {
       const t = presetTree(name, known);
       if (!t) throw new Error(name);
-      const f = floor(t, gap);
-      expect(MAIN_MIN.width, name).toBeGreaterThanOrEqual(f.width + 2 * gap);
-      expect(MAIN_MIN.height, name).toBeGreaterThanOrEqual(f.height + 2 * gap + bars);
+      const boxes = layoutRects(t, area, gap, floorsFor(t, minOf, gap));
+      for (const group of leavesOf(t)) {
+        const box = boxes.get(group.id);
+        const min = groupMin(group, minOf);
+        const label = `${name} group ${group.id}`;
+        expect(box?.w, label).toBeGreaterThanOrEqual(min.width);
+        expect(box?.h, label).toBeGreaterThanOrEqual(min.height);
+      }
     }
   });
 });

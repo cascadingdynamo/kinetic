@@ -1,5 +1,5 @@
 /**
- * A rebuild keeps the keyboard where it was (#78, U1 and U2): a layout load (Ctrl+B's Focus Mode,
+ * A rebuild keeps the keyboard where it was (#78). A layout load (Ctrl+B's Focus Mode,
  * a preset) draws every panel anew and the preview's full screen moves its body out of the dock;
  * the focus follows the same control in its new form (`keepFocusAcross`,
  * look/kit/focus-modality.ts), else goes to the window's fallback, never the page's body.
@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   press,
@@ -68,32 +69,89 @@ async function tabTo(selector: string) {
 }
 
 describe("a rebuild keeps the keyboard on its control (#78)", () => {
-  it("Ctrl+B on and off keeps it on Play", async () => {
-    const play = '[data-command="playback.toggle"]';
-    await tabTo(play);
+  it.each(["playback.toggle", "playback.stepForward", "view.previewFullscreen"])(
+    "Ctrl+B on and off keeps it on %s",
+    async (command) => {
+      await tabTo(`[data-command="${command}"]`);
+      const control = await now();
+      expect(control.shown).toBe(true);
+      for (const on of [true, false]) {
+        press(a, "b", [MOD]);
+        await calm();
+        expect(await a.ui("window.__kineticLayout.inFocusMode()")).toBe(on);
+        expect(await now()).toEqual(control);
+      }
+    },
+  );
+
+  it("Ctrl+B parks focus in Preview and returns it to the Timeline control", async () => {
+    await tabTo("[data-panel-body='timeline']");
+    const before = await now();
     press(a, "b", [MOD]);
     await calm();
-    expect(await a.ui("window.__kineticLayout.inFocusMode()")).toBe(true);
-    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(play)})`)).toBe(true);
+    const parked = await a.ui("!!document.activeElement?.closest('[data-panel-host=preview]')");
     press(a, "b", [MOD]);
     await calm();
-    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(play)})`)).toBe(true);
+    expect(parked).toBe(true);
+    expect(await now()).toEqual(before);
   });
 
-  it("Ctrl+B from a panel Focus Mode leaves out puts it in the window's fallback, not the body", async () => {
+  it("leaves the page alone when Tab wraps or a control was blurred before Ctrl+B", async () => {
+    await tabTo("[data-panel-body='timeline']");
+    await a.ui("document.activeElement.blur()");
+    expect((await now()).id).toBe("BODY");
+    for (const on of [true, false]) {
+      press(a, "b", [MOD]);
+      await calm();
+      expect(await a.ui("window.__kineticLayout.inFocusMode()")).toBe(on);
+      expect((await now()).id).toBe("BODY");
+    }
+  });
+
+  it("respects a new focus while a panel is absent", async () => {
     await tabTo("[data-panel-body='timeline']");
     press(a, "b", [MOD]);
     await calm();
-    expect((await now()).shown).toBe(true);
+    await tabInto(a, '[data-command="playback.toggle"]');
+    const play = await now();
     press(a, "b", [MOD]);
     await calm();
-    expect((await now()).shown).toBe(true);
+    expect(await now()).toEqual(play);
   });
 
-  it("Full Screen Preview by Enter, then Escape: on its button in full screen and back", async () => {
-    const button = '[data-command="view.previewFullscreen"]';
+  it("leaves the keyboard in an open dialog when the missing panel returns", async () => {
+    await tabTo("[data-panel-body='timeline']");
+    press(a, "b", [MOD]);
+    await calm();
+    press(a, "k", [MOD]);
+    await a.waitFor("document.activeElement?.matches('[data-palette] input')");
+    const field = await now();
+    await a.ui("window.__kineticLayout.toggleFocus()");
+    await calm();
+    const after = await now();
+    press(a, "Escape");
+    await calm();
+    expect(after).toEqual(field);
+    expect((await now()).open).toBe(0);
+  });
+
+  it("keeps Play through a preset change", async () => {
+    await tabTo('[data-command="playback.toggle"]');
+    const play = await now();
+    for (const name of ["Compact", "Edit"]) {
+      expect(await a.ui(`window.__kineticLayout.applyPreset('${name}')`)).toBe(true);
+      await calm();
+      expect(await now()).toEqual(play);
+    }
+  });
+
+  it.each([
+    ["Enter", "view.previewFullscreen"],
+    ["F", "playback.loop"],
+  ])("Full Screen Preview by %s, then Escape, keeps focus on %s", async (key, command) => {
+    const button = `[data-command="${command}"]`;
     await tabTo(button);
-    press(a, "Enter");
+    press(a, key);
     await a.waitFor(FULL, { label: "the preview is full screen" });
     await calm();
     expect(await a.ui(`document.activeElement?.matches('body > .k-preview--full ${button}')`)).toBe(
@@ -140,7 +198,13 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
       const tabs = 1 + Math.floor(r() * 46);
       for (let i = 0; i < tabs; i++) press(a, "Tab");
       await a.settle();
+      // Chromium visits the page itself when Tab wraps. Continue to the next control.
+      if ((await now()).id === "BODY") {
+        press(a, "Tab");
+        await a.settle();
+      }
       const before = await now();
+      expect(before.shown, `seed ${SEED}, run ${run}, ${tabs} Tabs`).toBe(true);
       const act = names[Math.floor(r() * names.length)] as string;
       await actions[act]?.();
       await calm();
@@ -154,5 +218,26 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
       }
     }
     expect(bad, `seed ${SEED}: replay with KINETIC_FOCUS_SEED=${SEED}`).toEqual([]);
+  });
+
+  it("keeps pointer focus without a keyboard ring on the fallback or on return", async () => {
+    // Timeline takes focus from Preview when the user clicks from one viewport to the other.
+    for (const panel of ["preview", "timeline"]) {
+      const target = `[data-panel-body=${panel}] [data-viewport]`;
+      await clickOn(a, target);
+      await a.waitFor(`document.activeElement.matches('${target}')`);
+    }
+    const ring = `[document.activeElement.matches(':focus-visible'),
+      getComputedStyle(document.activeElement).outlineStyle]`;
+    const viewport = await now();
+    expect(await a.ui(ring), "clicked viewport").toEqual([false, "none"]);
+    for (const on of [true, false]) {
+      await a.ui("window.__kineticLayout.toggleFocus()");
+      await calm();
+      expect(await a.ui("window.__kineticLayout.inFocusMode()")).toBe(on);
+      expect((await now()).shown).toBe(true);
+      expect(await a.ui(ring), on ? "fallback" : "restored viewport").toEqual([false, "none"]);
+    }
+    expect(await now()).toEqual(viewport);
   });
 });

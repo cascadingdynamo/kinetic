@@ -8,6 +8,7 @@
  * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
  * reached before, so a control reached with the mouse still lets Space play.
  */
+import { isOnScreen } from "../../panels/on-screen.js";
 import { uiWindowKey, windowDocument } from "../../window-scope.js";
 import {
   hostDocument,
@@ -26,6 +27,8 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsL
 let last: Modality = "pointer";
 const focusedBy = new WeakMap<object, Modality>();
 const tracked = new WeakSet<object>();
+/** A new focus, pointer press or rebuild supersedes any pending redraw in that window. */
+const following = new WeakMap<Document, object>();
 
 /** Records how `el` got its focus (the focusin listener; tests call it directly). */
 export function noteFocus(el: unknown, how: Modality): void {
@@ -50,12 +53,21 @@ export function trackFocusModality(win: Window): void {
     "pointerdown",
     () => {
       last = "pointer";
+      following.delete(win.document);
       const at = win.document?.activeElement;
       if (at) focusedBy.set(at, "pointer");
+      if (parked && parked.at === at) parked.returnTo = null;
     },
     true,
   );
-  win.addEventListener("focusin", (e) => noteFocus(e.target, last), true);
+  win.addEventListener(
+    "focusin",
+    (e) => {
+      following.delete(win.document);
+      noteFocus(e.target, last);
+    },
+    true,
+  );
 }
 
 /** The kind of input the user gave last. */
@@ -126,21 +138,31 @@ function backIn(el: unknown): Document | undefined {
  */
 export function giveFocusBack(el: unknown, how?: Modality): boolean {
   if (restoreFocus(el, how) || restoreFocus(drawnAgain(el), how ?? focusModality(el))) {
-    unwatchParked();
-    unwatchParked = () => {};
+    parked?.stop();
     parked = null;
     return true;
   }
-  const doc = backIn(el);
+  return parkFocus(backIn(el));
+}
+
+/** A rebuild can hide a whole panel. Remember its control only while focus stays parked. */
+function parkFocus(
+  doc: Document | undefined,
+  returnTo: Mark | null = null,
+  how?: Modality,
+): boolean {
   const took = fallbacks.get(doc)?.() ?? false;
   const at = took && doc ? (doc.activeElement ?? null) : null;
-  unwatchParked();
-  parked = at;
+  parked?.stop();
+  parked = null;
   // parked only while it keeps the focus (the window going away and back keeps it)
-  if (at)
-    unwatchParked = whenFocusMovesOn(at, () => {
-      if (parked === at) parked = null;
+  if (at) {
+    if (how) noteFocus(at, how);
+    const stop = whenFocusMovesOn(at, () => {
+      if (parked?.at === at) parked = null;
     });
+    parked = { at, returnTo, stop };
+  }
   return took;
 }
 
@@ -214,37 +236,47 @@ function drawnAgain(el: unknown): HTMLElement | null {
 /**
  * Runs `rebuild`, which may take the control holding the keyboard out of the page and draw it
  * anew (a layout load, the preview's full screen). The keyboard follows it: to the same control
- * once it is drawn (`Mark`), else, after about half a second, to the window's fallback
- * (`giveFocusBack`), so a rebuild never leaves it on the body. Nothing moves when the control
- * stays in the page, or when something else takes the focus meanwhile (the user, a dialog).
+ * once it is drawn (`Mark`). If its panel is absent, park focus immediately. A rebuild that
+ * brings the panel back can then restore its control unless the user or a dialog moved on.
  */
 export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocument()): void {
   const was = doc.activeElement;
+  const token = {};
+  following.set(doc, token);
   if (!isHTMLElement(was) || was === doc.body) {
     rebuild();
     return;
   }
   const how = focusModality(was);
-  const mark = markOf(was);
+  const mark = parked?.at === was && parked.returnTo ? parked.returnTo : markOf(was);
   rebuild();
   let tries = 30;
   const attempt = () => {
+    if (following.get(doc) !== token) return;
     const now = doc.activeElement;
-    if (was.isConnected ? now !== was : now && now !== doc.body) return; // stayed, or moved on
+    if (was.isConnected ? now !== was : now && now !== doc.body) return;
     if (!was.isConnected) {
+      // A removed element need not fire focusout.
+      if (parked?.at === was) {
+        parked.stop();
+        parked = null;
+      }
       const back = mark && findMark(mark, doc);
       if (back && restoreFocus(back, how)) return;
+      // A visible panel may still be mounting or measuring its controls (Preview's transport).
+      if (!mark?.body || !isOnScreen(mark.body) || !tries) {
+        parkFocus(doc, mark, how);
+        return;
+      }
     }
+    // Full Screen Preview may move the old body in a later React commit.
     if (tries-- > 0) hostWindow(doc.body).requestAnimationFrame(attempt);
-    else if (!was.isConnected) giveFocusBack(was, how);
   };
   attempt();
 }
 
 /** Where the fallback last put the focus. */
-let parked: Element | null = null;
-/** Stops watching the last parked focus. */
-let unwatchParked = () => {};
+let parked: { at: Element; returnTo: Mark | null; stop(): void } | null = null;
 
 /**
  * Calls `moved` once, when the focus has moved on from `el` to somewhere else in the page; returns
@@ -285,7 +317,7 @@ export function whenFocusMovesOn(el: Element, moved: () => void): () => void {
  * place for it (the tab strip's shown tab, once its list of hidden tabs empties) may move it on.
  */
 export function isParkedFocus(el: unknown): boolean {
-  return el !== null && el === parked;
+  return parked !== null && el === parked.at;
 }
 
 // the main window's own; WindowFrame starts it in each extra window

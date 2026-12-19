@@ -240,7 +240,7 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
     expect(w.setSize).toHaveBeenCalledTimes(1);
   });
 
-  it("the main window has a minimum too, the shell's width, scaled and grown the same way (#78 U3)", () => {
+  it("the main window grows to the shell's scaled minimum (#78)", () => {
     const { host, main } = setup();
     main.bounds = { ...main.bounds, width: 400, height: 300 };
     host.setZoom(1); // what main does at start
@@ -811,11 +811,14 @@ describe("a window's minimum never passes its display (review m6)", () => {
   const laptop = { id: 1, workArea: { x: 0, y: 0, width: 1366, height: 740 } };
 
   it("at 200% the scaled minimum and the grow stop at the work area of the window's display", () => {
-    const { host, open } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    const { host, open, main } = setup({ displays: () => [laptop], displayOf: () => 1 });
     host.prepare({ ...SPEC, min: { width: 560, height: 420 } });
     const s = open("settings");
     s.bounds = { x: 0, y: 100, width: 760, height: 560 };
+    main.bounds = { x: 20, y: 30, width: 900, height: 620 };
     host.setZoom(2);
+    expect(main.min).toEqual([laptop.workArea.width, laptop.workArea.height]);
+    expect(main.bounds).toEqual(laptop.workArea);
     expect(s.min).toEqual([1120, 740]);
     expect(s.bounds.width).toBe(1120);
     expect(s.bounds.height).toBe(740);

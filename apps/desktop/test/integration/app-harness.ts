@@ -787,7 +787,7 @@ export async function launchApp(o: {
       return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
-    minimumSize: () => driver.call<[number, number]>({ cmd: "minimumSize" }),
+    minimumSize: () => order.readOther(() => driver.call<[number, number]>({ cmd: "minimumSize" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });

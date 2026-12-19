@@ -5,7 +5,11 @@
  * act on the control. The real window: `test/integration/app-space-after-click.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { focusedByKeyboard, trackFocusModality } from "../../src/ui/look/kit/focus-modality.js";
+import {
+  focusedByKeyboard,
+  keepFocusAcross,
+  trackFocusModality,
+} from "../../src/ui/look/kit/focus-modality.js";
 
 type Listener = (e: { key?: string; target?: unknown }) => void;
 
@@ -50,4 +54,64 @@ describe("a pointer press and the focus it leaves in place", () => {
     fire("focusin", { target: field });
     expect(focusedByKeyboard(field)).toBe(true);
   });
+});
+
+/** A control replaced in a later frame, as Full Screen Preview can do. */
+function delayedReplacement() {
+  const { win, document, fire } = fakeWindow();
+  const frames: Array<() => void> = [];
+  const buttons: object[] = [];
+  const doc = Object.assign(document, {
+    body: { ownerDocument: document },
+    defaultView: { requestAnimationFrame: (f: () => void) => frames.push(f) },
+    querySelectorAll: () => buttons,
+  });
+  const button = () => ({
+    nodeType: 1,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    tagName: "BUTTON",
+    id: "loop",
+    isConnected: true,
+    ownerDocument: doc,
+    closest: () => null,
+    getAttribute: () => null,
+    getRootNode: () => doc,
+    focus() {
+      doc.activeElement = this;
+      fire("focusin", { target: this });
+    },
+  });
+  trackFocusModality(win as unknown as Window);
+  const old = button();
+  buttons.push(old);
+  fire("pointerdown");
+  old.focus();
+  fire("keydown", { key: "f" });
+  keepFocusAcross(() => {}, doc as unknown as Document);
+  const frame = () => frames.shift()?.();
+  frame(); // still the old button
+  const next = button();
+  old.isConnected = false;
+  doc.activeElement = doc.body;
+  buttons[0] = next;
+  return { doc, next, fire, frame };
+}
+
+describe("focus during a delayed redraw", () => {
+  it("follows the control when it finally moves and keeps its pointer modality", () => {
+    const { doc, next, frame } = delayedReplacement();
+    frame();
+    expect(doc.activeElement).toBe(next);
+    expect(focusedByKeyboard(next)).toBe(false);
+  });
+
+  it.each(["pointerdown", "focusin"])(
+    "a later %s cancels even if focus ends on the page",
+    (event) => {
+      const { doc, fire, frame } = delayedReplacement();
+      fire(event, { target: {} });
+      frame();
+      expect(doc.activeElement).toBe(doc.body);
+    },
+  );
 });
