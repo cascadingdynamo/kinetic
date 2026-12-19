@@ -50,14 +50,20 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
-const isTouched = (t: unknown): t is Touched =>
+export const isTouched = (t: unknown): t is Touched =>
   isObj(t) &&
   (typeof t.file === "string" ||
     (isStrings(t.path) && (t.clip === undefined || typeof t.clip === "string")));
 
+export const validRequest = (agent: string, id: string) =>
+  typeof agent === "string" &&
+  typeof id === "string" &&
+  AGENT_NAME.test(agent) &&
+  AGENT_NAME.test(id);
+
 /** The ledger's folder and file; throws for an agent or id that isn't one (`AGENT_NAME`). */
 function placeOf(dir: string, agent: string, id: string) {
-  if (!AGENT_NAME.test(agent) || !AGENT_NAME.test(id))
+  if (!validRequest(agent, id))
     throw new Error(`not an agent name and request id: ${JSON.stringify([agent, id])}`);
   const local = join(dir, LOCAL_DIR);
   const requests = join(local, REQUESTS_DIR);
