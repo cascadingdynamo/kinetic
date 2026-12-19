@@ -8,7 +8,9 @@ How to write one is in [generated/guides.md](../generated/guides.md#guidecompone
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
 - A clip with modifiers (Shadow, Blur...) is drawn on its own transparent layer first, so `ctx.globalCompositeOperation` inside `draw` mixes only with what the same clip drew, not with the clips below; the finished clip then lands on the frame normally. Without modifiers it mixes with the frame as usual.
 
-The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary (no Node, no network, a watchdog for frozen draws: see [rendering](rendering.md)).
+The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time. The worker limits access to Node and the network, and a watchdog stops a frozen draw. It still shares a process with the page that started it.
+
+If that process dies during an identified draw, Kinetic reports a `crashed` clip error. All clips of that component in the project get placeholders and export stops. Change the component code or use the retry action in Live Checks. Editing the clip's props alone leaves it disabled. See [renderer crash recovery](rendering.md#crashes).
 
 WebGL is allowed as an experiment (owner, #496): what agents are told about its hardware and its pixels is in [`guide:limits`](../generated/guides.md#guidelimits).
 

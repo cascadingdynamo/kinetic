@@ -18,6 +18,7 @@ export type ProblemCode =
   | "asset-kind-mismatch"
   | "asset-not-set"
   | "component-build"
+  | "crashed"
   | "unreadable-asset-file"
   | "missing-asset-file"
   | "project-folder-gone"

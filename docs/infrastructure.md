@@ -284,7 +284,7 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 | Licence audit | A unit test compares the production package names, versions and licences in `THIRD_PARTY_NOTICES.md` with the lockfile | Check bundled code outside the lockfile when updating dependencies. Review M4's AAC encoder (#435) when adding it |
 | Signing | Planned for Windows (#30); Mac has no issue | Others download Kinetic |
 | Testing upgrades and rollbacks | Missing; belongs in the updater's design (#27) | The updater is designed. Include opening a newer project after going back |
-| Proof of where a build came from | Missing | Before the updater installs anything by itself. GitHub's own attestations are the small version |
+| Proof of where a build came from | The [offline verifier](../apps/desktop/src/main/update-proof.ts) checks one release or Mac manifest against a pinned Sigstore trust root, its GitHub workflow on main and the commit behind the release tag | Test with real release proofs before connecting the updater. On Mac require both proofs for the same release |
 | List of everything inside (SBOM) | Missing | Someone asks for one. It can be generated from the lockfile |
 | Fixed build environment | Partial: pinned versions on GitHub's images | A build breaks because an image changed |
 | Byte-identical builds | Unnecessary | Signing and packaging tools add dates, and nobody here would compare the results |

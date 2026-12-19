@@ -276,6 +276,12 @@ describe("the project's length (#273)", () => {
     });
     expect(s().project?.length).toBe(60);
   });
+  it("keeps the whole previous document if an optimistic edit has unusable timing", () => {
+    s().applyPayload(fit([{ from: 1, duration: 2 }]));
+    const previous = s().project;
+    s().showDocument(fit([{ from: 1, duration: Number.MAX_SAFE_INTEGER }]).load?.project);
+    expect(s().project).toBe(previous);
+  });
   it("playing, looping, when the length drops to 0 (an agent removes every clip): it pauses (r3 I2)", () => {
     s().applyPayload(fit([{ from: 0, duration: 40 }]));
     s().setLoop(true);

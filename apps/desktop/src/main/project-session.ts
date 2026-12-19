@@ -27,7 +27,7 @@ import { type AgentNote, agentSteps, readAgentNotes } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents, type OpeningSources } from "./bundle-components.js";
 import { readWithRetry } from "./keyed-file.js";
-import { buildLoadPayload } from "./load-payload.js";
+import { buildEditorLoad } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import {
   isGoodProject,
@@ -539,7 +539,7 @@ export class ProjectSession {
       const { bytes, writes } = await this.readProject(changed);
       if (this.closed) return;
       const loaded = await this.load(bytes);
-      const load = await buildLoadPayload(loaded);
+      const load = await buildEditorLoad(loaded);
       const waveSources = load ? await this.waves.refresh(audioFilesOf(loaded)) : undefined;
       if (this.closed || this.gone) return;
       this.remember(loaded);
@@ -589,10 +589,10 @@ export class ProjectSession {
       throw new ProjectError("No project.json in this folder", "noProjectJson");
     }
     let loaded: LoadedProject;
-    let load: Awaited<ReturnType<typeof buildLoadPayload>>;
+    let load: Awaited<ReturnType<typeof buildEditorLoad>>;
     try {
       loaded = await session.load(undefined, seam.opening);
-      load = await buildLoadPayload(loaded);
+      load = await buildEditorLoad(loaded);
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
     }
@@ -613,6 +613,11 @@ export class ProjectSession {
       writes: 0,
     });
     return session;
+  }
+
+  /** A reload that started before this write can finish after it, while bundling components. */
+  get latestWrite(): number {
+    return this.writes;
   }
 
   /**

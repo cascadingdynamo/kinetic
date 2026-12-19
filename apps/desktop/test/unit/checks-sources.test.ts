@@ -1,11 +1,14 @@
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError, say } from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, type Problem, validateProject } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, createElement, createRef, type Ref, useImperativeHandle } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
 import { codeLocation } from "../../src/ui/checks/code-location.js";
 import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
+import { useRefocus } from "../../src/ui/panels/Checks.js";
 import { useStore } from "../../src/ui/store.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
 
@@ -159,6 +162,139 @@ describe("built-in check sources", () => {
     off?.();
     off = undefined;
     expect(listChecks()).toEqual([]);
+  });
+});
+
+function FocusProbe(props: {
+  panel: { current: HTMLDivElement };
+  keys: () => string[];
+  actions: Ref<ReturnType<typeof useRefocus>>;
+}) {
+  const actions = useRefocus(props.panel, props.keys(), null);
+  useImperativeHandle(props.actions, () => actions);
+  return null;
+}
+
+describe("Live Checks focus when a save arrives before layout", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["same save", "filter"],
+    ["remaining row", "remaining"],
+    ["source removes the row later", "remaining"],
+    ["worker gap", "remaining"],
+    ["worker gap after layout", "remaining"],
+    ["filter during the gap", "filter"],
+    ["status during the gap", "status"],
+    ["moved away", "status"],
+    ["changed", "body"],
+    ["reopened", "body"],
+    ["other files", "body"],
+    ["another reload", "body"],
+    ["retry recovery", "filter"],
+    ["retry followed by save", "body"],
+  ])("%s leaves focus on %s", async (scenario, expected) => {
+    // React runs the real hook. Only the panel's focus targets and the empty host are fake.
+    const body = { id: "body" };
+    const doc = { body, activeElement: body, addEventListener() {} };
+    const target = (id: string) => ({
+      id,
+      ownerDocument: doc,
+      contains: () => false,
+      focus() {
+        doc.activeElement = this;
+      },
+    });
+    const filter = target("filter");
+    const remaining = target("remaining");
+    const row = {
+      dataset: { rowKey: "remaining" },
+      querySelector: () => remaining,
+      contains: (el: unknown) => el === remaining,
+    };
+    const gap = scenario.includes("gap");
+    const afterLayout = scenario === "worker gap after layout";
+    const delayed = scenario === "source removes the row later";
+    const neighbour = gap || delayed || scenario === "remaining row";
+    let keys = neighbour ? ["remaining", "idle"] : ["idle"];
+    const panel = {
+      ownerDocument: doc,
+      contains: (el: unknown) => el === filter || el === remaining,
+      querySelector: () => filter,
+      querySelectorAll: () =>
+        keys.map((rowKey) => (rowKey === "remaining" ? row : { dataset: { rowKey } })),
+    } as unknown as HTMLDivElement;
+    const load = (id: number) =>
+      useStore.getState().applyPayload({
+        dir: "/p",
+        name: "project",
+        reason: id === 1 || scenario === "reopened" ? "open" : "reload",
+        changed: scenario === "other files" ? ["project.json", "component.ts"] : ["project.json"],
+        problems: [],
+        load: {
+          project: {
+            settings: { fps: 30, durationFrames: id > 1 && scenario === "changed" ? 2 : 1 },
+          },
+          componentCode: "",
+          assets: [],
+          previewId: id,
+        },
+      });
+    load(1);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("window", { document: doc, HTMLIFrameElement: class {} });
+    const root = createRoot({
+      nodeType: 1,
+      tagName: "DIV",
+      ownerDocument: doc,
+      addEventListener() {},
+    } as unknown as HTMLDivElement);
+    const actions = createRef<ReturnType<typeof useRefocus>>();
+    try {
+      await act(async () =>
+        root.render(
+          createElement(FocusProbe, { panel: { current: panel }, keys: () => keys, actions }),
+        ),
+      );
+      const focus = actions.current;
+      if (!focus) throw new Error("No focus actions");
+      await act(async () => {
+        if (scenario.startsWith("retry")) focus.afterRetry("idle", "c1");
+        else {
+          focus.refocus("idle", Promise.resolve(true));
+          await Promise.resolve(); // Unmute resolved. Its layout effect hasn't run yet.
+        }
+        if (scenario === "moved away") target("status").focus();
+        if (!delayed) keys = neighbour ? ["remaining"] : [];
+        if (afterLayout) return;
+        if (scenario === "retry recovery") useStore.getState().setRenderState(1, undefined);
+        else load(2);
+        if (gap) keys = []; // a reload clears the worker findings until its reply
+        if (scenario === "another reload") load(3);
+      });
+      if (afterLayout) {
+        expect(doc.activeElement).toBe(remaining);
+        await act(async () => {
+          load(2);
+          keys = [];
+          doc.activeElement = body; // React unmounted the focused warning
+        });
+      }
+      if (gap || delayed) {
+        expect(doc.activeElement).toBe(body);
+        await act(async () => {
+          if (scenario === "filter during the gap") filter.focus();
+          if (scenario === "status during the gap") target("status").focus();
+          keys = ["remaining"];
+          useStore.setState({ workerProblems: [font] });
+        });
+      }
+      expect(doc.activeElement.id).toBe(expected);
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 });
 

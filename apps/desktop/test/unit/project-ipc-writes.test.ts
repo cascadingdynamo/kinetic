@@ -9,13 +9,17 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { say } from "@kinetic/engine";
+import { applyBatchToText, createOperationContext } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { SnapshotSession } from "../../src/main/snapshot-session.js";
 import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/snapshots.js";
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
+import type { ProjectPayload, SnapshotPreview } from "../../src/shared/bridge.js";
 import { copyExample } from "../helpers/example.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -39,6 +43,7 @@ vi.mock("electron", () => ({
 
 /** Where the open session tells of another program's save (`tellOutside` in a test). */
 let watcher: (data: unknown) => void = () => {};
+let openingLoad: ProjectPayload["load"] | undefined;
 let tellOutside: (c: unknown) => void = () => {};
 /** A folder that can't be opened. */
 const MISSING = "/no/such/folder";
@@ -49,6 +54,9 @@ let reload: Promise<void> | undefined;
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     private writes = 0;
+    get latestWrite() {
+      return this.writes;
+    }
     constructor(readonly dir: string) {}
     static async open(
       dir: string,
@@ -56,7 +64,15 @@ vi.mock("../../src/main/project-session.js", () => {
       o: { onOutside?: (c: unknown) => void } = {},
     ) {
       if (dir === MISSING) throw new Error("no such folder");
-      send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      send({
+        dir,
+        name: "p",
+        load: openingLoad ?? {},
+        problems: [],
+        changed: [],
+        reason: "open",
+        writes: 0,
+      });
       watcher = send;
       const s = new FakeSession(dir);
       tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
@@ -143,13 +159,16 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
-/** Resolves once the snapshots asked for so far have ended. */
+/** Resolves once the installed project's snapshots have ended. */
 let snapshotsTaken: () => Promise<void>;
 let finishSnapshots: () => Promise<void>;
+let rendererGone: (close: boolean) => Promise<string | undefined>;
 let creates: CreatesInFlight;
 let stalled = false;
 let closeWaitMs: number | undefined;
 let holdCopy: (() => Promise<void>) | undefined;
+let holdState: (() => Promise<void>) | undefined;
+let drainFixtureWrites: () => Promise<void>;
 /** Main's own open request (launch folder, second launch, last project). */
 let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
@@ -182,6 +201,7 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  openingLoad = undefined;
   listeners.clear();
   tables.length = 0;
   contexts.length = 0;
@@ -197,10 +217,19 @@ beforeEach(async () => {
   sent.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
-  const service = new SettingsService(await SettingsStores.load(home, {}));
+  const service = new SettingsService(
+    await SettingsStores.load(home, {
+      async writeFile(path, data) {
+        if (path.includes("state.json")) await holdState?.();
+        await REAL_IO.writeFile(path, data);
+      },
+    }),
+  );
   creates = new CreatesInFlight();
   const h = registerBridgeHandlers({
     creates,
+    recovery: new RenderRecovery(home),
+    lastSession: { crashed: true, lastProject: project },
     settings: service,
     get snapshotWaitMs() {
       return stalled ? 0 : (closeWaitMs ?? FLUSH_WAIT_MS);
@@ -222,15 +251,531 @@ beforeEach(async () => {
   dispose = () => h.dispose();
   snapshotsTaken = () => h.whenSnapshotsTaken();
   finishSnapshots = h.finishSnapshots;
+  drainFixtureWrites = async () => {
+    // A refused switch can still be copying its candidate. A launch sends the payload
+    // before its state write finishes. Both can still write into the temporary home.
+    await h.finishSnapshots();
+    await service.whenWritten();
+  };
+  rendererGone = h.rendererGone;
   openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
-  // a snapshot still running writes into the folder removed below
-  await snapshotsTaken();
+  await drainFixtureWrites();
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
+});
+
+function heldFixtureWrite() {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  return {
+    hold() {
+      started.resolve();
+      return release.promise;
+    },
+    started: started.promise,
+    release: release.resolve,
+    async expectTeardownToWait() {
+      const drained = vi.fn();
+      const ending = drainFixtureWrites().then(drained);
+      await turn();
+      expect(drained).not.toHaveBeenCalled();
+      release.resolve();
+      await ending;
+    },
+  };
+}
+
+describe("renderer recovery belongs to the open project", () => {
+  const draw = { clipId: "box", component: "Rect", frame: 1 };
+  const doc = {
+    schemaVersion: 3,
+    settings: { width: 16, height: 16, fps: 30, durationFrames: 3, background: "#000000" },
+    assets: [],
+    tracks: [
+      {
+        id: "t",
+        kind: "visual",
+        name: "T",
+        clips: [{ id: "box", component: "Rect", from: 1, duration: 2, props: { w: 1, h: 1 } }],
+      },
+    ],
+  };
+  function latest() {
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data as ProjectPayload;
+    if (!p?.load) throw new Error("missing project payload");
+    return p.load;
+  }
+  function listener(channel: string) {
+    const send = listeners.get(channel);
+    if (!send) throw new Error(`no listener ${channel}`);
+    return send;
+  }
+  async function opened() {
+    await call("project:open", project);
+    watcher({
+      dir: project,
+      name: "p",
+      load: { project: doc, componentCode: "v1", assets: [] },
+      problems: [],
+      changed: [],
+      reason: "reload",
+    });
+    const id = latest().previewId;
+    expect(await call("project:beginPreview", id)).toBe(true);
+    return id;
+  }
+
+  it.each([
+    ["zero fps", 0, 3, 2],
+    ["non-finite fps", "overflow", 3, 2],
+    ["fractional fps", 0.5, 3, 2],
+    ["unsafe duration", 30, 1e17, 2],
+    ["fractional fit", 30, "fit", 2.5],
+    ["overflowing fit", 30, "fit", Number.MAX_SAFE_INTEGER],
+  ] as const)(
+    "refuses %s before replacing the session or preview",
+    async (_, fps, durationFrames, duration) => {
+      const id = await opened();
+      const other = join(home, "other");
+      mkdirSync(other);
+      writeFileSync(
+        join(other, "project.json"),
+        JSON.stringify({
+          ...doc,
+          settings: { ...doc.settings, fps, durationFrames },
+          tracks: doc.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => ({ ...c, duration })),
+          })),
+        }).replace('"overflow"', "1e999"),
+      );
+      const { ProjectSession } = await import("../../src/main/project-session.js");
+      const actual = await vi.importActual<typeof import("../../src/main/project-session.js")>(
+        "../../src/main/project-session.js",
+      );
+      const open = vi.spyOn(ProjectSession, "open").mockImplementationOnce((dir, send) =>
+        actual.ProjectSession.open(dir, send, {
+          watch: fakeWatch().watch,
+          bundle: async () => ({ code: "other", files: [], problems: [] }),
+        }),
+      );
+      try {
+        const before = sent.filter((m) => m.channel === "project:payload").length;
+        expect(await call("project:open", other)).toMatchObject({ ok: false, cause: "errors" });
+        expect(sent.filter((m) => m.channel === "project:payload")).toHaveLength(before);
+        expect(latest().previewId).toBe(id);
+        expect(await call("project:retryRender", id, undefined, { timedOut: "box" })).toBe(true);
+      } finally {
+        open.mockRestore();
+      }
+    },
+  );
+
+  async function savedCopy() {
+    await snapshotsTaken();
+    writeFileSync(join(project, "project.json"), JSON.stringify(doc));
+    const store = new ProjectSnapshots(project, { kept: () => 4 });
+    const saved = await store.take("open");
+    if (!saved.ok) throw new Error(saved.reason);
+    return async () => {
+      const result = (await call("project:previewSnapshot", saved.name)) as SnapshotPreview;
+      if ("refusal" in result || !result.load) throw new Error("missing snapshot");
+      return result.load;
+    };
+  }
+
+  it("attributes a lost snapshot draw to its own build and leaves live retry with the editor", async () => {
+    const id = await opened();
+    const select = await savedCopy();
+    const copy = await select();
+    const disk = new RenderRecovery(home);
+    const key = recoveryFile(project, copy.componentCode);
+    const live = recoveryFile(project, "v1");
+    expect(key).not.toBe(live);
+    expect(copy.previewId).toBeDefined();
+    expect(copy.previewId).not.toBe(id);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    expect(await call("project:beginPreview", copy.previewId)).toBe(false);
+    expect(await call("project:retryRender", copy.previewId, undefined, { timedOut: "box" })).toBe(
+      false,
+    );
+    listener("project:slowDraw")(ui, copy.previewId, draw);
+    listener("project:slowDraw")(ui, id, null);
+    expect(disk.read(key)).toBeUndefined();
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    expect(disk.read(live)).toBeUndefined();
+    expect(latest().recovery).toBeUndefined();
+    expect((await select()).recovery?.crashes).toEqual([draw]);
+    expect(await call("project:retryRender", copy.previewId, disk.read(key)?.revision, "box")).toBe(
+      false,
+    );
+    expect(disk.read(key)?.crashes).toEqual([draw]);
+  });
+
+  it("remembers a snapshot load loss during recovery with no live project", async () => {
+    const { ProjectSession } = await import("../../src/main/project-session.js");
+    const open = vi.spyOn(ProjectSession, "open").mockRejectedValueOnce(new Error("broken"));
+    try {
+      expect(await call("project:open", project)).toMatchObject({ ok: false });
+    } finally {
+      open.mockRestore();
+    }
+    const select = await savedCopy();
+    const copy = await select();
+    expect(copy.previewId).toBeDefined();
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    const paused = await select();
+    expect(paused.recovery).toMatchObject({ unknown: 2, crashes: [] });
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+  });
+
+  it.each(["pending", "finished", "replaced", "closed"])(
+    "ignores a %s snapshot and late notices without masking the live draw",
+    async (when) => {
+      const id = await opened();
+      const select = await savedCopy();
+      const copy = await select();
+      const disk = new RenderRecovery(home);
+      listener("project:slowDraw")(ui, id, draw);
+      if (when !== "pending") {
+        expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+        if (when === "finished") listener("project:endSnapshot")(ui, copy.previewId);
+        if (when === "replaced") await select();
+        if (when === "closed") await call("project:close");
+        expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+      }
+      listener("project:slowDraw")(ui, copy.previewId, draw);
+      await rendererGone(false);
+      expect(disk.read(recoveryFile(project, copy.componentCode))).toBeUndefined();
+      expect(disk.read(recoveryFile(project, "v1"))?.crashes).toEqual(
+        when === "closed" ? undefined : [draw],
+      );
+    },
+  );
+
+  it("ignores a stale end, subframes and draws for another snapshot frame", async () => {
+    await opened();
+    const select = await savedCopy();
+    const old = await select();
+    expect(await call("project:beginSnapshot", old.previewId, 1)).toBe(true);
+    const copy = await select();
+    expect(await call("project:beginSnapshot", copy.previewId, 3)).toBe(false);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(true);
+    expect(await call("project:beginSnapshot", copy.previewId, 1)).toBe(false);
+    const subframe = { sender: wc, senderFrame: {} };
+    listener("project:endSnapshot")(ui, old.previewId);
+    listener("project:endSnapshot")(subframe, copy.previewId);
+    listener("project:slowDraw")(ui, old.previewId, draw);
+    listener("project:slowDraw")(ui, copy.previewId, { ...draw, frame: 2 });
+    listener("project:slowDraw")(subframe, copy.previewId, draw);
+    await rendererGone(false);
+    expect((await select()).recovery).toMatchObject({ unknown: 2, crashes: [] });
+  });
+
+  it("requires a loss and the same draw, editor, open and revision to record or retry", async () => {
+    const id = await opened();
+    const key = recoveryFile(project, "v1");
+    const disk = new RenderRecovery(home);
+    const subframe = { sender: wc, senderFrame: {} };
+    listener("project:slowDraw")(ui, id, draw);
+    expect(disk.read(key)).toBeUndefined();
+    listener("project:listening")(subframe);
+    expect(latest().previewId).toBe(id);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    const { previewId, recovery } = latest();
+    expect(previewId).not.toBe(id);
+    expect(recovery?.crashes).toEqual([draw]);
+    const retry = (id: unknown, clip = "box") =>
+      call("project:retryRender", id, recovery?.revision, clip);
+    const handler = handlers.get("project:retryRender");
+    if (!handler) throw new Error("no retry handler");
+    expect(() => handler(subframe, previewId, recovery?.revision, "box")).toThrow(/window/);
+    expect(await retry(id)).toBe(false);
+    expect(await retry(previewId, "other")).toBe(false);
+    expect(disk.read(key)?.crashes).toEqual([draw]);
+    expect(await retry(previewId)).toBe(true);
+    expect(await retry(previewId)).toBe(false);
+    expect(await call("project:beginPreview", previewId, recovery?.revision)).toBe(false);
+    expect(await call("project:beginPreview", previewId, disk.read(key)?.revision)).toBe(true);
+    expect(disk.read(key)?.crashes).toEqual([]);
+  });
+
+  it.each(["invalid", "older than a write"])(
+    "reopens the drawable project after a reload that was %s",
+    async (reason) => {
+      const id = await opened();
+      listener("project:slowDraw")(ui, id, draw);
+      if (reason === "older than a write") tellOutside({ inverse: [], touched: [] });
+      const json = reason === "invalid" ? { ...doc, settings: { ...doc.settings, fps: 0 } } : doc;
+      watcher({
+        dir: project,
+        name: "p",
+        reason: "reload",
+        writes: 0,
+        changed: ["components/Box.ts"],
+        problems: [],
+        load: { project: json, componentCode: "v2", assets: [] },
+      });
+      // File observers still see a reload, even if the history filter drops the payload.
+      expect(sent.at(-1)?.data).toMatchObject({ reason: "reload", changed: ["components/Box.ts"] });
+      await rendererGone(false);
+      listener("project:listening")(ui);
+      expect(latest()).toMatchObject({ componentCode: "v1", recovery: { crashes: [draw] } });
+    },
+  );
+
+  describe("the page that owns a write answer", () => {
+    const initial = {
+      ...doc,
+      settings: { ...doc.settings, durationFrames: 100 },
+      tracks: doc.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, from: 0 })) })),
+    };
+    const load = { project: initial, componentCode: "v1", assets: [] };
+    const move = (from: number) => ({ type: "moveClip", payload: { clip: "box", from } });
+    const invalid = (payload: ProjectPayload) =>
+      watcher({
+        ...payload,
+        load: null,
+        problems: [{ severity: "error", code: "schema", path: [], message: say`invalid` }],
+      });
+    const observed = vi.fn();
+
+    async function openPage() {
+      const listen = () => () => {};
+      const applyBatch = vi.fn();
+      vi.stubGlobal("window", {
+        kinetic: {
+          project: {
+            onError: listen,
+            onOutside: listen,
+            onPayload: (receive: (p: ProjectPayload) => void) => {
+              const port = vi.spyOn(wc, "send").mockImplementation((channel, data) => {
+                sent.push({ channel, data });
+                if (channel === "project:payload") receive(data as ProjectPayload);
+              });
+              listener("project:listening")(ui);
+              return () => port.mockRestore();
+            },
+            applyBatch,
+          },
+          window: { setTitle: async () => {} },
+          output: { append: async () => {} },
+        },
+      });
+      const { connectProject, onProjectReload } = await import("../../src/ui/project.js");
+      const history = await import("../../src/ui/history.js");
+      const { useStore } = await import("../../src/ui/store.js");
+      const state = useStore.getState;
+      const previous = state();
+      const shown = () => state().project?.load;
+      observed.mockClear();
+      const off = onProjectReload(observed);
+      let disconnect = connectProject();
+      openingLoad = load;
+      await call("project:open", project);
+      let file = JSON.stringify(initial);
+      let release = () => {};
+      return {
+        history,
+        state,
+        shown,
+        async replace(version = 0) {
+          const id = shown()?.previewId;
+          expect(await call("project:beginPreview", id)).toBe(true);
+          listener("project:slowDraw")(ui, id, { ...draw, frame: version ? 50 : 1 });
+          disconnect();
+          await rendererGone(false);
+          useStore.setState(previous, true);
+          disconnect = connectProject();
+          const open = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+          expect(open).toMatchObject({ reason: "open", writes: version });
+          expect(shown()?.previewId).not.toBe(id);
+          expect(shown()?.previewId).toBeDefined();
+        },
+        // Hold the file write and its reply separately. A dead page never answers the new one.
+        async edit(from: number) {
+          const op = move(from);
+          const saved = applyBatchToText(file, [op], createOperationContext(null));
+          if ("problem" in saved) throw new Error(saved.problem);
+          file = saved.text;
+          const n = writes.length + 1;
+          answers.push({ inverse: saved.inverse, touched: saved.touched, exact: EXACT });
+          const written = Promise.withResolvers<void>();
+          const answer = Promise.withResolvers<void>();
+          applyBatch.mockImplementationOnce(async (...args) => {
+            const result = await call("project:applyBatch", ...args);
+            written.resolve();
+            await answer.promise;
+            return result;
+          });
+          const done = history.applyBatch([op], { by: "you" });
+          await writeStarted(n);
+          let finish = writes[n - 1]?.finish;
+          const save = () => {
+            finish?.();
+            finish = undefined;
+            return written.promise;
+          };
+          const respond = () => {
+            void save();
+            answer.resolve();
+            return done;
+          };
+          release = respond;
+          const payload: ProjectPayload = {
+            dir: project,
+            name: "p",
+            reason: "reload",
+            changed: ["project.json"],
+            writes: n,
+            problems: [],
+            load: { ...load, project: saved.after },
+          };
+          return { payload, save, answer: respond };
+        },
+        async close() {
+          release();
+          await history.changesAnswered();
+          disconnect();
+          off();
+          history.clearHistory();
+          useStore.setState(previous, true);
+          vi.unstubAllGlobals();
+        },
+      };
+    }
+
+    let page: Awaited<ReturnType<typeof openPage>>;
+    beforeEach(async () => {
+      page = await openPage();
+    });
+    afterEach(async () => {
+      await page.close();
+    });
+
+    it.each(["answered", "unanswered", "writing", "releasing the lock"])(
+      "accepts the saved edit after replacing the page (%s)",
+      async (when) => {
+        const edit = await page.edit(50);
+        if (when === "answered") await edit.answer();
+        if (when === "unanswered") await edit.save();
+        await page.replace();
+        if (when === "writing") await edit.save();
+        if (when === "releasing the lock") void edit.save();
+        watcher(edit.payload);
+        expect(observed).toHaveBeenCalledTimes(1);
+        expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        const { previewId, recovery } = latest();
+        expect(page.shown()?.previewId).toBe(previewId);
+        expect(await call("project:beginPreview", previewId, recovery?.revision)).toBe(true);
+        invalid(edit.payload);
+        expect(page.state().problems).toMatchObject([{ code: "schema" }]);
+        expect(page.state().toasts.filter((t) => t.tone === "bad")).toHaveLength(1);
+        await edit.answer();
+        expect(page.shown()?.previewId).toBe(previewId);
+        expect(page.history.canUndo()).toBe(false);
+      },
+    );
+
+    it("replays a drag on the replacement page and accepts its first genuine error", async () => {
+      const edit = await page.edit(50);
+      await page.replace();
+      await edit.save();
+      invalid(edit.payload);
+      expect(page.state().problems).toMatchObject([{ code: "schema" }]);
+      expect(page.shown()?.project).toEqual(initial);
+      const drag = page.history.beginGesture();
+      page.history.previewGesture(drag, [move(75)]);
+      watcher(edit.payload);
+      expect(page.shown()?.project).toMatchObject({ tracks: [{ clips: [{ from: 75 }] }] });
+      page.history.cancelGesture(drag);
+      expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+    });
+
+    it.each(["same page", "already reloaded", "late reload"])(
+      "holds this page's own reload until answered (%s)",
+      async (when) => {
+        const first = when === "same page" ? undefined : await page.edit(50);
+        if (first) {
+          await first.answer();
+          if (when === "already reloaded") watcher(first.payload);
+          await page.replace(when === "already reloaded" ? 1 : 0);
+          if (when === "already reloaded")
+            expect(page.shown()?.project).toEqual(first.payload.load?.project);
+        }
+        const edit = await page.edit(75);
+        if (first && when === "late reload") {
+          const before = page.shown()?.previewId;
+          watcher({ ...first.payload, writes: 0, load, changed: ["components/Box.ts"] });
+          expect(observed).toHaveBeenCalledTimes(1);
+          expect(page.shown()?.previewId).toBe(before);
+          expect(page.state().toasts).toEqual([]);
+          watcher(first.payload);
+          expect(page.shown()?.previewId).toBe(latest().previewId);
+          expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        }
+        const id = page.shown()?.previewId;
+        await edit.save();
+        watcher(edit.payload);
+        expect(page.shown()?.previewId).toBe(id);
+        await edit.answer();
+        expect(page.shown()?.previewId).toBe(latest().previewId);
+        expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        expect(page.history.canUndo()).toBe(true);
+      },
+    );
+  });
+
+  it("a watchdog-only palette action needs a current editor, a real clip and the exact record", async () => {
+    const old = await opened();
+    const id = await opened();
+    const handler = handlers.get("project:retryRender");
+    if (!handler) throw new Error("no retry handler");
+    const timeout = { timedOut: "box" };
+    expect(() => handler({ sender: wc, senderFrame: {} }, id, undefined, timeout)).toThrow(
+      /window/,
+    );
+    expect(await call("project:retryRender", old, undefined, timeout)).toBe(false);
+    expect(await call("project:retryRender", id, undefined, { timedOut: "other" })).toBe(false);
+    expect(await call("project:retryRender", id, undefined, undefined)).toBe(false);
+    const disk = new RenderRecovery(home);
+    const key = recoveryFile(project, "v1");
+    expect(disk.read(key)).toBeUndefined();
+    expect(await call("project:retryRender", id, undefined, timeout)).toBe(true);
+    const record = disk.read(key);
+    expect(await call("project:retryRender", id, undefined, timeout)).toBe(false);
+    disk.lost(key, draw);
+    expect(await call("project:retryRender", id, record?.revision, timeout)).toBe(false);
+    expect(await call("project:retryRender", id, disk.read(key)?.revision, timeout)).toBe(false);
+    expect(disk.read(key)?.crashes).toEqual([draw]);
+  });
+
+  it("a stale draw or a subframe cannot name a clip after a switch", async () => {
+    const old = await opened();
+    const current = await opened();
+    const begin = handlers.get("project:beginPreview");
+    if (!begin) throw new Error("no preview handler");
+    expect(() => begin({ sender: wc, senderFrame: {} }, current)).toThrow(/window/);
+    expect(await call("project:beginPreview", old)).toBe(false);
+    const slow = listener("project:slowDraw");
+    slow(ui, old, draw);
+    slow({ sender: wc, senderFrame: {} }, current, draw);
+    await rendererGone(false);
+    listener("project:listening")(ui);
+    expect(latest().recovery).toMatchObject({ crashes: [], unknown: 2 });
+    expect(await rendererGone(true)).toBe("p");
+    sent.length = 0;
+    listener("project:listening")(ui);
+    expect(sent.find((m) => m.channel === "project:payload")).toBeUndefined();
+  });
 });
 
 describe("waveform work belongs to one project open (#340)", () => {
@@ -937,6 +1482,25 @@ describe("snapshots of the open project (plan Task 21)", () => {
     expect(await listSnapshots(project)).toHaveLength(1);
   });
 
+  it("teardown waits for a refused switch's opening copy in the temporary home (#420)", async () => {
+    const releaseProject = await openHeld();
+    const candidate = heldFixtureWrite();
+    holdCopy = candidate.hold;
+    try {
+      stalled = true;
+      expect(await call("project:open", home)).toMatchObject({ ok: false, cause: "stillSaving" });
+      await candidate.started;
+      releaseProject();
+      await snapshotsTaken();
+      await candidate.expectTeardownToWait();
+      expect(await listSnapshots(home)).toHaveLength(1);
+    } finally {
+      stalled = false;
+      releaseProject();
+      candidate.release();
+    }
+  });
+
   it.each(["opened", "refused"])(
     "a switch that waits for the old project copies the new one as it was read (%s, #283)",
     async (how) => {
@@ -1260,7 +1824,7 @@ describe("snapshots of the open project (plan Task 21)", () => {
 describe("an open main is asked for while the page runs (a second launch, Task 20 review)", () => {
   it("goes to the page, which opens it as its own Open does (asking about unsaved changes)", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
-    listeners.get("project:listening")?.({ sender: wc });
+    listeners.get("project:listening")?.(ui);
     sent.length = 0;
     openFolder("/somewhere/else");
     await turn();
@@ -1276,7 +1840,7 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     const first = vi.spyOn(ProjectSession, "open").mockReturnValueOnce(delayed);
     try {
       openFolder(project, { restore: true });
-      listeners.get("project:listening")?.({ sender: wc });
+      listeners.get("project:listening")?.(ui);
       expect(first).toHaveBeenCalledTimes(1);
       await call("project:open", project);
       reject(new Error("late restore failure"));
@@ -1291,7 +1855,24 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     openFolder(project);
     await turn();
     expect(sent.filter((m) => m.channel === "project:openRequested")).toEqual([]);
-    listeners.get("project:listening")?.({ sender: wc });
+    listeners.get("project:listening")?.(ui);
     await vi.waitFor(() => expect(sent.some((m) => m.channel === "project:payload")).toBe(true));
+  });
+
+  it("teardown waits for the launch's pending state write after the payload (#420)", async () => {
+    const state = heldFixtureWrite();
+    holdState = state.hold;
+    try {
+      openFolder(project);
+      listeners.get("project:listening")?.(ui);
+      await state.started;
+      expect(sent.some((m) => m.channel === "project:payload")).toBe(true);
+      await finishSnapshots();
+      await state.expectTeardownToWait();
+      expect(JSON.parse(readFileSync(join(home, "state.json"), "utf8")).lastProject).toBe(project);
+    } finally {
+      holdState = undefined;
+      state.release();
+    }
   });
 });

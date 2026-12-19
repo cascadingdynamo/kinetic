@@ -68,13 +68,14 @@ import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { readCache, writeCache } from "./project-cache.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
-import { missingRecentFolders, ProjectSession } from "./project-session.js";
+import { missingRecentFolders, ProjectSession, watchFolder } from "./project-session.js";
 import {
   applyProjectBatch,
   forgetProjectBytes,
   type OutsideChange,
   outsideExact,
 } from "./project-write.js";
+import { PreviewRecovery, type RenderRecovery } from "./render-recovery.js";
 import {
   addRecent,
   checkPlainJson,
@@ -107,6 +108,7 @@ import { readNewProjectRequest } from "./templates/request.js";
 import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
+  recovery?: RenderRecovery;
   settings: SettingsService;
   /** The notices from loading settings, handed to the UI one at a time (each a toast). Later
       notices (`queueNotice`) join the same queue. */
@@ -229,6 +231,8 @@ export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDial
 }
 
 export interface BridgeHandlers {
+  /** The UI process died. Return the project's name when it had to close. */
+  rendererGone(close: boolean): Promise<string | undefined>;
   /**
    * Opens a project the app was asked to open (command line, second launch, last project).
    * Until the page listens, the newest request waits. A failure is sent to the page, which
@@ -633,6 +637,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   /** Code file changes run one at a time too, each on the files the last one left. */
   let codeWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
+  /** The previous page's project writes, including any still finishing when it left. */
+  let previousPage: { through?: number } | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
@@ -690,9 +696,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
           // Later payloads are the watcher's (reload, gone): straight to the page.
           if (session !== next || wc.isDestroyed()) return;
-          // A page reload gets the last good project again, as an open.
-          if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
-          wc.send("project:payload", p);
+          const message = preview?.attach(p, next.latestWrite) ?? p;
+          // A page reload gets the last drawable project again, as an open.
+          if (message.load) lastPayload = { ...p, changed: [], reason: "open" };
+          // Until that queue drains, no write from the new page can have started.
+          const through = previousPage && (previousPage.through ?? next.latestWrite);
+          wc.send(
+            "project:payload",
+            through && p.writes === through ? { ...message, previousPageWrite: true } : message,
+          );
         },
         {
           ...(services.io ? { io: services.io } : {}),
@@ -778,6 +790,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     issued.clear(); // and no undo handed out before belongs to it
     outsideSaves.length = 0;
     session = next;
+    previousPage = undefined;
     components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
@@ -785,10 +798,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // its opening copy is never waited for: the project is open whether or not it can be taken
     snapshots = snaps;
     if (copyFailed) snapshotFailed(...copyFailed);
-    browser = new SnapshotSession(next.dir, snaps, next, services.io);
+    browser?.discardPreview();
+    browser = new SnapshotSession(next.dir, snaps, next, services.io, preview);
     lastPayload = payload;
     wc.send("project:payload", {
-      ...payload,
+      ...(preview?.attach(payload) ?? payload),
       localPrefs: { ...loaded.prefs.values() },
     });
     for (const c of early.splice(0)) publishOutside(c, wc);
@@ -824,6 +838,34 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
+  const preview =
+    services.recovery &&
+    new PreviewRecovery(services.recovery, (id, state) =>
+      uiContents()?.send("project:renderState", id, state),
+    );
+  let unwatchRecovery: (() => void) | undefined;
+  if (services.recovery && preview) {
+    try {
+      const watcher = watchFolder(services.recovery.userData, false, (name) =>
+        preview.refresh(name),
+      );
+      watcher.onError(() => watcher.close());
+      unwatchRecovery = () => watcher.close();
+    } catch {
+      // The next project load still picks up another process's crashes.
+    }
+  }
+  handle("project:beginPreview", (e, id: unknown, revision: unknown) => {
+    requireUi(e, "project:beginPreview");
+    return preview?.beginPreview(id, revision) ?? false;
+  });
+  listen("project:slowDraw", (e, id: unknown, draw: unknown) => {
+    if (fromUi(e)) preview?.slow(id, draw);
+  });
+  handle("project:retryRender", (e, id: unknown, revision: unknown, clip: unknown) => {
+    requireUi(e, "project:retryRender");
+    return preview?.retry(id, revision, clip) ?? false;
+  });
   /** A toast now, or when the page next starts if it isn't listening yet. */
   const notifyUi = (notice: Notice) => {
     const wc = uiContents();
@@ -858,6 +900,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   }
 
   listen("project:listening", (e) => {
+    // Reattaching gives the page a new load id. A subframe cannot invalidate an active draw.
+    if (preview && !fromUi(e)) return;
+    browser?.discardPreview();
     listening = true;
     if (pending) {
       const { dir, restore } = pending;
@@ -865,10 +910,18 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
       // The page was reloaded: it starts empty, so it gets the open project again, with its
-      // project-local prefs as they are now.
+      // project-local prefs as they are now. Keep the cached read's own version. Replies
+      // for writes already queued belong to the old page, even if they land after this open.
+      const active = session;
+      const boundary: { through?: number } = {};
+      previousPage = boundary;
+      void projectWrites.then(() => {
+        boundary.through = active.latestWrite;
+      });
+      const reopened = preview?.attach(lastPayload) ?? lastPayload;
       e.sender.send(
         "project:payload",
-        localNow ? { ...lastPayload, localPrefs: { ...localNow.values() } } : lastPayload,
+        localNow ? { ...reopened, localPrefs: { ...localNow.values() } } : reopened,
       );
     }
   });
@@ -924,7 +977,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (typeof replaceRecent !== "string") throw new Error("project:open expects an old folder");
     }
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    if (!session) browser = undefined;
+    if (!session) {
+      browser?.discardPreview();
+      browser = undefined;
+    }
     const opening = openProject(dir, e.sender, replaceRecent);
     const mine = latest;
     const answer = await opening;
@@ -937,7 +993,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           kept: () => snapshotsKeptOf(local.prefs.values()),
           ...(services.io ? { io: services.io } : {}),
         });
-        browser = new SnapshotSession(dir, recovery, undefined, services.io);
+        browser = new SnapshotSession(dir, recovery, undefined, services.io, preview);
       }
     }
     return answer;
@@ -1037,13 +1093,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  handle("project:close", async () => {
+  handle("project:close", closeProject);
+  async function closeProject() {
     const mine = ++latest;
     if (!(await releaseSnapshots())) throw new ProjectError(stillSaving);
     if (mine !== latest) return null;
     const closed = lastPayload?.sessionId ?? null;
     const old = session;
     old?.close();
+    browser?.discardPreview();
+    preview?.clear();
     forgetProjectBytes(); // no Undo can reach them now
     issued.clear();
     outsideSaves.length = 0;
@@ -1058,7 +1117,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // a reload under way may hold the folder's files, or its write lock (a move would keep it)
     if (old) await inTime(old.whenRead());
     return closed;
-  });
+  }
   handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
   });
@@ -1283,6 +1342,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const result = await active?.preview(name);
     return active === browser && result ? result : snapshotExpired();
   });
+  handle("project:beginSnapshot", (e, id: unknown, frame: unknown) => {
+    requireUi(e, "project:beginSnapshot");
+    return preview?.beginSnapshot(id, frame) ?? false;
+  });
+  listen("project:endSnapshot", (e, id: unknown) => {
+    if (fromUi(e)) preview?.endSnapshot(id);
+  });
   handle("project:restoreSnapshot", (e, request: unknown) => {
     requireUi(e, "project:restoreSnapshot");
     refuseWhileRestarting("project:restoreSnapshot");
@@ -1342,6 +1408,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   return {
+    async rendererGone(close) {
+      listening = false;
+      preview?.lost();
+      browser?.discardPreview();
+      if (!close || !lastPayload) return;
+      const name = lastPayload.name;
+      if ((await closeProject()) !== null) return name;
+    },
     queueNotice(notice) {
       queue(notice);
     },
@@ -1369,6 +1443,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     finishSnapshots,
     dispose() {
+      browser?.discardPreview();
+      preview?.clear();
+      unwatchRecovery?.();
       offChanged();
       offNotice();
       for (const c of handled.splice(0)) ipcMain.removeHandler(c);
