@@ -6,13 +6,15 @@ import {
   ZONE_LIMITS,
   type ZoneSet,
 } from "@kinetic/project";
-import { createElement as h, type PointerEvent } from "react";
+import { createElement as h, type MouseEvent, type PointerEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { t } from "../../src/shared/strings/index.js";
 import { registerCommand } from "../../src/ui/commands/registry.js";
 import { hostWindowContext } from "../../src/ui/look/kit/host-window.js";
 import * as numbers from "../../src/ui/look/kit/InlineNumber.js";
+import * as rows from "../../src/ui/look/kit/RowButton.js";
+import * as segments from "../../src/ui/look/kit/SegmentedControl.js";
 import * as textField from "../../src/ui/look/kit/TextField.js";
 import * as viewport from "../../src/ui/look/kit/Viewport.js";
 import {
@@ -144,6 +146,25 @@ describe("Safe Zones editor drafts", () => {
     const fractional = editArea(d, { h: { edge: "right", near: 1.25, far: 350.5 } });
     expect(fields(moveArea(fractional, "s", 0, 12)).h).toEqual(fields(fractional).h);
   });
+  it.each(["nw", "ne", "sw", "se"] as const)(
+    "keeps the untouched axis of a fractional or clipped area when resizing from %s",
+    (handle) => {
+      const base = addArea(openDraft(null, size), { x: 20, y: 20 }, { x: 50, y: 50 });
+      for (const [near, far] of [
+        [10, 10.5],
+        [199.5, 220],
+      ] as const) {
+        const h = { edge: "left", near, far } as const;
+        const v = { edge: "top", near: near / 2, far: far / 2 } as const;
+        const vertical = moveArea(editArea(base, { h }), handle, 0, 5);
+        const horizontal = moveArea(editArea(base, { v }), handle, 5, 0);
+        expect(itemAt(vertical.set.regions).h).toEqual(h);
+        expect(itemAt(horizontal.set.regions).v).toEqual(v);
+        expect(itemAt(vertical.set.regions).v).not.toEqual(itemAt(base.set.regions).v);
+        expect(itemAt(horizontal.set.regions).h).not.toEqual(itemAt(base.set.regions).h);
+      }
+    },
+  );
   it("nudges an area through a system inset without stretching it", () => {
     const d = openDraft(fixture, size);
     const down = moveArea(d, "move", 0, 1);
@@ -255,8 +276,8 @@ describe("preserving a draft through edge cases", () => {
 
   it("adding then removing the same screen doesn't leave a spurious unsaved change", () => {
     const s = session(openDraft(fixture, size));
-    s.change(addScreen(s.draft()));
-    s.change(removeScreen(s.draft()));
+    s.change(addScreen);
+    s.change(removeScreen);
     expect(s.read().dirty).toBe(false);
   });
 
@@ -340,11 +361,119 @@ function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
   }
 }
 
+function areaControls(editor: EditorSession) {
+  const row = vi.spyOn(rows, "RowButton");
+  const name = vi.spyOn(textField, "TextField");
+  const field = vi.spyOn(numbers, "InlineNumber");
+  try {
+    renderToStaticMarkup(h(Areas, { editor, activate: vi.fn() }));
+    const offset = itemAt(field.mock.calls)[0];
+    const width = itemAt(field.mock.calls, 1)[0];
+    if (offset.name === undefined || width.name === undefined)
+      throw new Error("Expected editable points");
+    return { row: itemAt(row.mock.calls)[0], label: itemAt(name.mock.calls)[0], offset, width };
+  } finally {
+    field.mockRestore();
+    row.mockRestore();
+    name.mockRestore();
+  }
+}
+
 describe("editor input and pointer capture", () => {
+  it("saves a new fit without a held canvas move when switching by keyboard", async () => {
+    const editor = session(openDraft(fixture, size));
+    const controls = vi.spyOn(segments, "SegmentedControl");
+    try {
+      const send = pressStage(editor);
+      send("pointermove");
+      itemAt(controls.mock.calls)[0].onChange("cover");
+      send("pointercancel");
+      const library = host();
+      await editor.run("save", library);
+      expect(library.onSave.mock.calls[0]?.[0]).toMatchObject({
+        fit: "cover",
+        regions: fixture.regions,
+      });
+      expect(editor.read().edits.past).toHaveLength(1);
+    } finally {
+      controls.mockRestore();
+    }
+  });
+  it("selects a row during a held move without adding an Undo entry", () => {
+    const initial = addArea(openDraft(fixture, size));
+    const editor = session(initial);
+    const send = pressStage(editor);
+    send("pointermove");
+    areaControls(editor).row.onClick({} as MouseEvent<HTMLButtonElement>);
+    send("pointerup");
+    expect(editor.draft().selected).toBe("controls");
+    expect(editor.draft().set).toEqual(initial.set);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("cannot apply a provisional area's label to the previous area", () => {
+    const original = openDraft(fixture, size);
+    const editor = session(original);
+    const drag = editor.beginDrag();
+    drag?.(addArea(original));
+    const { label } = areaControls(editor);
+    label.onChange("Provisional");
+    label.onEnter?.();
+    drag?.("cancel");
+    expect(editor.draft()).toEqual(original);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("keeps just the name if typing interrupts a width scrub", () => {
+    const editor = session(openDraft(fixture, size));
+    const { label, width } = areaControls(editor);
+    const cancel = vi.fn();
+    width.onGestureStart?.(cancel);
+    width.onCommit(55, "scrub");
+    label.onChange("New name");
+    expect(cancel).toHaveBeenCalledOnce();
+    label.onEnter?.();
+    width.onCommit(width.value, "scrub");
+    width.onGestureEnd?.(false);
+    expect(editor.draft().set.regions).toEqual([{ ...fixture.regions[0], label: "New name" }]);
+    expect(editor.read().edits.past).toHaveLength(1);
+    editor.change("undo");
+    expect(editor.draft().set).toEqual(fixture);
+  });
+  it("does not apply a provisional area's numeric entry to the previous area", () => {
+    const original = openDraft(fixture, size);
+    const editor = session(original);
+    const drag = editor.beginDrag();
+    drag?.(addArea(original));
+    const { width } = areaControls(editor);
+    width.onDraftChange?.("75");
+    width.onCommit(75, "typed");
+    width.onDraftChange?.(null);
+    drag?.("cancel");
+    expect(editor.draft()).toEqual(original);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("keeps the committed width when a step on the same axis interrupts its scrub", () => {
+    const editor = session(openDraft(fixture, size));
+    const { width } = areaControls(editor);
+    width.onGestureStart?.(vi.fn());
+    width.onCommit(55, "scrub");
+    areaControls(editor).offset.onCommit(21, "step");
+    width.onGestureEnd?.(true);
+    expect(itemAt(editor.draft().set.regions).h).toEqual({ edge: "right", near: 21, far: 51 });
+    expect(editor.read().edits.past).toHaveLength(1);
+  });
+  it("tracks what the number field still has pending when the focus stays put", () => {
+    const editor = session(openDraft(fixture, size));
+    const { offset } = areaControls(editor);
+    offset.onDraftChange?.("invalid");
+    expect(editor.read().invalidNumber).toBe(true);
+    offset.onDraftChange?.(null);
+    expect(editor.read().invalidNumber).toBe(false);
+    expect(editor.read().dirty).toBe(false);
+  });
   it("never resurrects a deletion made before the drag threshold", () => {
     const s = session(openDraft(fixture, size));
     const send = pressStage(s);
-    s.change(removeArea(s.draft()));
+    s.change(removeArea);
     send("pointermove");
     send("pointerup");
     expect(s.draft().set.regions).toEqual([]);
@@ -375,7 +504,7 @@ describe("editor input and pointer capture", () => {
       renderToStaticMarkup(h(Screens, { editor }));
       const width = itemAt(field.mock.calls)[0];
       if (width.name === undefined) throw new Error("Expected an editable screen width");
-      width.onGestureStart?.();
+      width.onGestureStart?.(vi.fn());
       width.onCommit(240, "scrub");
       expect(screenOf(editor.draft()).w).toBe(240);
       const close = editor.run("close", host());
@@ -391,7 +520,7 @@ describe("editor input and pointer capture", () => {
   it("protects a committed move when a drag previews the original position at dismissal", async () => {
     const editor = session(openDraft(fixture, size));
     const h = host();
-    editor.change(moveArea(editor.draft(), "move", -10, 0));
+    editor.change((d) => moveArea(d, "move", -10, 0));
     const send = pressStage(editor);
     send("pointermove");
     expect(editor.draft().set).toEqual(fixture);
@@ -418,7 +547,7 @@ describe("editor input and pointer capture", () => {
     const s = session(openDraft(null, size));
     const first = pressStage(
       s,
-      vi.fn(() => s.change(editScreen(s.draft(), { w: 400 }))),
+      vi.fn(() => s.change((d) => editScreen(d, { w: 400 }))),
     );
     first("pointermove", 150, 60);
     first("pointerup");
@@ -460,7 +589,7 @@ describe("the editor's boundary with the library", () => {
   it("keeps an invalid name in the draft, asks before discarding it and never writes it", async () => {
     const h = host();
     const s = session(openDraft(fixture, size));
-    s.change({ ...s.draft(), set: { ...fixture, name: " " } }, "preview");
+    s.change((d) => ({ ...d, set: { ...fixture, name: " " } }), "preview");
     expect(s.read().dirty).toBe(true);
     await s.run("save", h);
     await s.run("export", h);
@@ -482,7 +611,7 @@ describe("the editor's boundary with the library", () => {
     expect(s.read().dirty).toBe(true);
     expect(await s.run("close", h)).toBe(false);
     s.typing(null);
-    s.change(editArea(s.draft(), { label: "  Revised  " }));
+    s.change((d) => editArea(d, { label: "  Revised  " }));
     await s.run("export", h);
     expect(h.onExport.mock.calls[0]?.[0].regions[0]?.label).toBe("Revised");
     h.onSave.mockResolvedValueOnce(false);
@@ -501,7 +630,7 @@ describe("the editor's boundary with the library", () => {
     const gate = Promise.withResolvers<boolean>();
     h.onSave.mockReturnValueOnce(gate.promise);
     const s = session(openDraft(fixture, size));
-    s.change(editArea(s.draft(), { label: "Changed" }));
+    s.change((d) => editArea(d, { label: "Changed" }));
     const saved = s.run("save", h);
     expect(s.read().busy).toBe(true);
     expect(await s.run("save", h)).toBe(false);

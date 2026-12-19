@@ -10,6 +10,7 @@ export interface EditorHost {
 }
 
 export type EditorSession = ReturnType<typeof session>;
+type Change = Exclude<Parameters<typeof step>[1], Draft> | ((current: Draft) => Draft);
 
 /** One mounted dialog. Synchronous reads let a press see the change a field just committed on blur. */
 export function session(initial: Draft) {
@@ -98,10 +99,13 @@ export function session(initial: Draft) {
         listeners.delete(listener);
       };
     },
-    change(next: Parameters<typeof step>[1], mode?: "preview") {
+    change(next: Change, mode?: "preview") {
       if (busy || closed) return;
+      // Derive a competing edit only after dropping the preview. A newly drawn area has no target yet.
+      const drawing = drag && draft().selected !== edits.now.selected;
       cancelDrag();
-      update(next, mode);
+      if (drawing && typeof next === "function") return;
+      update(typeof next === "function" ? next(draft()) : next, mode);
     },
     cancelDrag,
     get dragging() {
@@ -121,6 +125,7 @@ export function session(initial: Draft) {
     typing(active: string | null) {
       // The discard question takes focus. A kit number field can revert invalid text on that blur.
       if ((busy && active !== null) || closed || typing === active) return;
+      if (active !== null) cancelDrag();
       typing = active;
       publish();
     },

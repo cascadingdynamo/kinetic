@@ -1,5 +1,5 @@
 import { DEVICES, type Device, screensOf, ZONE_LIMITS, zoneText } from "@kinetic/project";
-import { useId, useLayoutEffect, useRef } from "react";
+import { Fragment, useId, useLayoutEffect, useRef } from "react";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import { CheckIcon, CloseIcon, PlusIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
@@ -50,7 +50,7 @@ export function NameField({
       disabled={disabled}
       maxLength={ZONE_LIMITS.name}
       error={!value.trim() || zoneText(value) !== value ? t("zoneEditor.invalidName") : undefined}
-      onChange={(name) => editor.change(edit(editor.draft(), name), "preview")}
+      onChange={(name) => editor.change((d) => edit(d, name), "preview")}
       onEnter={commit}
       onBlur={commit}
     />
@@ -88,18 +88,16 @@ function Points({
       format={String}
       disabled={disabled}
       error={{ what: t("zoneEditor.number"), fix: t("zoneEditor.range", { min, max }) }}
-      onGestureStart={() => {
-        scrub.current = editor.beginDrag();
+      onDraftChange={editor.typing}
+      onGestureStart={(cancel) => {
+        scrub.current = editor.beginDrag(cancel);
+        if (!scrub.current) cancel();
       }}
       onCommit={(n, via) => {
-        const next = edit(editor.draft(), n);
-        if (via === "scrub") scrub.current?.(next);
-        else editor.change(next);
+        if (via === "scrub") scrub.current?.(edit(editor.draft(), n));
+        else editor.change((d) => edit(d, n));
       }}
       onGestureEnd={(keep) => scrub.current?.(keep ? "commit" : "cancel")}
-      onEditingChange={(editing) => {
-        if (!editing) editor.typing(null);
-      }}
     />
   );
 }
@@ -114,9 +112,11 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
       ? screenOf(editor.draft()).w
       : screenOf(editor.draft()).h;
 
-  function change(d: Draft, near: number, size: number) {
+  function change(d: Draft, field: "offset" | "length", value: number) {
     const current = areaOf(d)?.[axis];
-    if (!current) return d;
+    if (!current || d.selected !== area.id) return d;
+    const near = field === "offset" ? value : current.near;
+    const size = field === "length" ? value : current.far - current.near;
     return editArea(d, { [axis]: { ...current, near, far: near + size } });
   }
   function edge(value: NonNullable<typeof a>["edge"], title: UiText<"label">) {
@@ -144,7 +144,7 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
                 edge("bottom", t("zoneEditor.bottom")),
               ]
         }
-        onChange={(edge) => editor.change(anchor(editor.draft(), edge))}
+        onChange={(edge) => editor.change((d) => anchor(d, edge))}
       />
       <Points
         editor={editor}
@@ -152,7 +152,7 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
         value={offset}
         max={ZONE_LIMITS.points - length}
         disabled={!a}
-        edit={(d, n) => change(d, n, length)}
+        edit={(d, n) => change(d, "offset", n)}
       />
       <Points
         editor={editor}
@@ -160,7 +160,7 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
         value={length}
         max={ZONE_LIMITS.points - offset}
         disabled={!a}
-        edit={(d, n) => change(d, offset, n)}
+        edit={(d, n) => change(d, "length", n)}
       />
     </div>
   );
@@ -191,7 +191,7 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
           icon={<PlusIcon />}
           disabled={regions.length >= ZONE_LIMITS.regions}
           onClick={() => {
-            editor.change(addArea(editor.draft()));
+            editor.change(addArea);
             activate();
           }}
         >
@@ -203,7 +203,7 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
           icon={<CloseIcon />}
           disabled={!area}
           onClick={() => {
-            editor.change(removeArea(editor.draft()));
+            editor.change(removeArea);
             activate();
           }}
         >
@@ -222,7 +222,7 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
                 label={name}
                 title={userText(a.label)}
                 onClick={() => {
-                  editor.change({ ...editor.draft(), selected: a.id });
+                  editor.change((d) => ({ ...d, selected: a.id }));
                   activate();
                 }}
               >
@@ -238,9 +238,8 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
         {!area && <EmptyState title={t("zoneEditor.empty")} />}
       </div>
       {area && (
-        <>
+        <Fragment key={area.id}>
           <NameField
-            key={area.id}
             editor={editor}
             label={t("zoneEditor.areaLabel")}
             value={area.label}
@@ -257,14 +256,12 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
                 { value: "always", title: t("zoneEditor.always") },
                 { value: "sometimes", title: t("zoneEditor.sometimes") },
               ]}
-              onChange={(v) =>
-                editor.change(editArea(editor.draft(), { sometimes: v === "sometimes" }))
-              }
+              onChange={(v) => editor.change((d) => editArea(d, { sometimes: v === "sometimes" }))}
             />
           </div>
           <Axis editor={editor} axis="h" area={area} />
           <Axis editor={editor} axis="v" area={area} />
-        </>
+        </Fragment>
       )}
     </>
   );
@@ -281,7 +278,7 @@ export function ScreenChoice({ editor }: Editable) {
         labelledBy={label}
         value={screen}
         options={screensOf(set, DEVICES).map((d) => ({ value: d.id, label: userText(d.name) }))}
-        onChange={(id) => editor.change({ ...editor.draft(), screen: id })}
+        onChange={(id) => editor.change((d) => ({ ...d, screen: id }))}
       />
     </div>
   );
@@ -305,7 +302,7 @@ export function Screens({ editor }: Editable) {
           size="row"
           icon={<PlusIcon />}
           disabled={!add}
-          onClick={() => editor.change(addScreen(editor.draft()))}
+          onClick={() => editor.change(addScreen)}
         >
           {t("zoneEditor.addScreen")}
         </Button>
@@ -313,7 +310,7 @@ export function Screens({ editor }: Editable) {
           label={t("zoneEditor.deleteScreen")}
           icon={<CloseIcon />}
           disabled={d.set.screens.length === 1}
-          onClick={() => editor.change(removeScreen(editor.draft()))}
+          onClick={() => editor.change(removeScreen)}
         />
       </div>
       <NameField

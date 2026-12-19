@@ -241,10 +241,12 @@ export function moveArea(d: Draft, handle: Handle, dx: number, dy: number): Draf
     y0 += y;
     y1 += y;
   } else {
-    if (handle.includes("w")) x0 = clamp(x0 + Math.round(dx), 0, x1 - Math.min(x1, 1));
-    if (handle.includes("e")) x1 = clamp(x1 + Math.round(dx), Math.min(w, x0 + 1), w);
-    if (handle.includes("n")) y0 = clamp(y0 + Math.round(dy), 0, y1 - Math.min(y1, 1));
-    if (handle.includes("s")) y1 = clamp(y1 + Math.round(dy), Math.min(h, y0 + 1), h);
+    const x = Math.round(dx);
+    const y = Math.round(dy);
+    if (x && handle.includes("w")) x0 = clamp(x0 + x, 0, x1 - Math.min(x1, 1));
+    if (x && handle.includes("e")) x1 = clamp(x1 + x, Math.min(w, x0 + 1), w);
+    if (y && handle.includes("n")) y0 = clamp(y0 + y, 0, y1 - Math.min(y1, 1));
+    if (y && handle.includes("s")) y1 = clamp(y1 + y, Math.min(h, y0 + 1), h);
   }
   return editArea(d, {
     h: x0 === box.x0 && x1 === box.x1 ? area.h : span(x0, x1, w, insets, "left", "right", area.h),

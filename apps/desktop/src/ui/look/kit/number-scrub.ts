@@ -206,6 +206,7 @@ export function startScrub(o: ScrubStart, on: ScrubEvents): Scrub {
         if (dx === 0 || dx < o.threshold) return;
         started = true;
         on.onStart();
+        if (done) return; // The owner can refuse a competing gesture.
       }
       raw = clampNumber(
         raw + ((x - last) / SCRUB_PX_PER_STEP) * o.step * stepMultiplier(keys),
@@ -243,6 +244,8 @@ export interface ScrubWiring {
   scrub: Scrub;
   /** Released before the scrub started: a click (on the box, it starts typing). */
   onClick?: (() => void) | undefined;
+  /** Capture ended, including a press that never crossed its threshold. */
+  onFinish?: () => void;
   /** The pressing pointer: captured by `target` here and given back however the scrub ends. */
   pointerId?: number;
 }
@@ -323,6 +326,7 @@ export function wireScrub(w: ScrubWiring): () => void {
     // after the listeners are off: giving it back fires lostpointercapture, heard by no one now
     const id = w.pointerId;
     if (id !== undefined && target.hasPointerCapture?.(id)) target.releasePointerCapture?.(id);
+    w.onFinish?.();
   }
   target.addEventListener("pointermove", move);
   target.addEventListener("pointerup", up);

@@ -150,18 +150,19 @@ export function ZoneEditor({
     e.stopPropagation();
     // The project behind the dialog must never receive the editor's Undo or Redo.
     if (busy || edits.live) return;
-    const current = editor.draft();
     if (action === "undo" || action === "redo") {
       editor.change(action);
       setDraw(false);
       return;
     }
-    const focused = row ? { ...current, selected: row } : current;
     if (action === "remove" && e.repeat) return;
     restore.current = !!row && action === "remove";
-    editor.change(
-      action === "remove" ? removeArea(focused) : moveArea(focused, "move", action.dx, action.dy),
-    );
+    editor.change((current) => {
+      const focused = row ? { ...current, selected: row } : current;
+      return action === "remove"
+        ? removeArea(focused)
+        : moveArea(focused, "move", action.dx, action.dy);
+    });
     activate();
   }
 
@@ -173,23 +174,7 @@ export function ZoneEditor({
   const canWrite = !busy && !invalidNumber && checked.ok;
 
   return (
-    <section
-      aria-label={t("zoneEditor.title")}
-      ref={root}
-      onKeyDown={keys}
-      onInputCapture={(e) => {
-        if (isHTMLElement(e.target) && e.target.matches("[role=spinbutton]") && "value" in e.target)
-          editor.typing(String(e.target.value));
-      }}
-      onKeyDownCapture={(e) => {
-        if (
-          (e.key === "Escape" || (e.key === "Enter" && !invalidNumber)) &&
-          isHTMLElement(e.target) &&
-          e.target.matches("[role=spinbutton]")
-        )
-          editor.typing(null);
-      }}
-    >
+    <section aria-label={t("zoneEditor.title")} ref={root} onKeyDown={keys}>
       <Dialog
         open
         size="settings"

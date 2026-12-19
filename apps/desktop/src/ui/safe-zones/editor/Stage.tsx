@@ -140,7 +140,7 @@ export function Stage({
     if (editor.draft() !== d) return;
     const bounds = hit.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    if (selected) editor.change({ ...editor.draft(), selected });
+    if (selected) editor.change((d) => ({ ...d, selected }));
     const drag = editor.beginDrag(() => abort());
     if (!drag) return;
     const base = editor.draft();
@@ -217,8 +217,7 @@ export function Stage({
             { value: "height", title: t("zoneEditor.height") },
           ]}
           onChange={(fit) => {
-            const now = editor.draft();
-            editor.change({ ...now, set: { ...now.set, fit } });
+            editor.change((now) => ({ ...now, set: { ...now.set, fit } }));
             port.fit();
           }}
         />
