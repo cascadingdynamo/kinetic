@@ -6,9 +6,9 @@
  * Every kind once by default; `KINETIC_FUZZ=large` runs seeded combinations of them.
  */
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** What the fs seam fails with, by the start of a path's file name (none: the real call). */
 const fail = vi.hoisted(() => ({ write: new Map<string, string>(), renameBusy: 0 }));
@@ -63,7 +63,7 @@ const needsModes = (k: Kind) => k.endsWith("read-only");
 let root: string;
 const saved = process.env.KINETIC_DIAGNOSTICS_DIR;
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "kinetic-unwritable-")));
+  root = realTempDir("kinetic-unwritable-");
   process.env.KINETIC_DIAGNOSTICS_DIR = join(root, "diagnostics");
   fail.write.clear();
   fail.renameBusy = 0;
