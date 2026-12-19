@@ -8,7 +8,7 @@ import {
   seededContext,
   touchedValues,
 } from "@kinetic/project";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   listDrafts,
   MAX_DRAFT_BYTES,
@@ -20,6 +20,7 @@ import {
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { readDraftView, reviewDraft } from "../../src/main/draft-view.js";
 import { LOCAL_DIR } from "../../src/main/local-folder.js";
+import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
 import { planWrite, writeDocumentOf } from "../../src/main/project-write.js";
 import { hashOf } from "../../src/main/revision-of.js";
 import { WRITE_LOCK, withWriteLock } from "../../src/main/write-lock.js";
@@ -252,8 +253,8 @@ it("refuses an ambiguous continuation and never loses a second writer's draft", 
   ).rejects.toMatchObject({ code: "missing" });
 });
 
+const old = readFileSync(join(EXAMPLE_SOURCE, "project.json"));
 it("upgrades the authored document in memory and binds the raw bytes", async () => {
-  const old = readFileSync(join(EXAMPLE_SOURCE, "project.json"));
   writeFileSync(project, old);
   const a = await view(null);
   expect(a.doc).toEqual(writeDocumentOf(old));
@@ -268,6 +269,49 @@ it("upgrades the authored document in memory and binds the raw bytes", async () 
   expect(readFileSync(project)).toEqual(old);
   expect(readdirSync(dir).sort()).toEqual([LOCAL_DIR, "project.json"]);
 });
+
+it.each([
+  {
+    type: "setKeyframe",
+    payload: {
+      clip: "bg",
+      path: ["props", "angle"],
+      key: keyframeIdsFor(JSON.parse(old.toString()))(),
+      frame: 0,
+      value: 173,
+    },
+  },
+  { type: "updateSettings", payload: { fps: 60 } },
+  { type: "splitClip", payload: { clip: "bg", at: 45 } },
+])(
+  "reopens a v1 $type draft after restart, writes the reviewed result and undoes it",
+  async (call) => {
+    writeFileSync(project, old);
+    const base = (await view(null)).doc;
+    const staged = await append(null, call);
+    vi.resetModules();
+    const restarted = await import("../../src/main/draft-view.js");
+    const review = await restarted.reviewDraft(dir, key, staged.revision, ctx);
+    expect(review.changes.map((c) => c.status)).toEqual(["selected"]);
+    expect(review.calls).toEqual([call]);
+    expect(review.doc).toEqual(staged.doc);
+    expect(readFileSync(project)).toEqual(old);
+    const { applyProjectBatch } = await import("../../src/main/project-write.js");
+    const saved = await applyProjectBatch(
+      dir,
+      review.calls,
+      {},
+      undefined,
+      undefined,
+      seededContext(ctx, review.ids),
+    );
+    if ("problem" in saved) throw new Error(saved.reason);
+    expect(JSON.parse(readFileSync(project, "utf8"))).toEqual(staged.doc);
+    expect(saved.inverse).toEqual(review.inverse);
+    expect(await applyProjectBatch(dir, saved.inverse)).toHaveProperty("inverse");
+    expect(JSON.parse(readFileSync(project, "utf8"))).toEqual(base);
+  },
+);
 
 it("preserves the sign of zero through append and review", async () => {
   const original = Buffer.from(bytes.toString().replace('"frame":0', '"frame":-0'));
