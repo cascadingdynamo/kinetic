@@ -66,6 +66,7 @@ import {
   prefCallOf,
   problemKey,
   type Refusal,
+  sameDocument,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -408,6 +409,27 @@ function prefIdOf(calls: readonly OperationCall[]): string {
   return "";
 }
 
+/** A direct inverse of the whole batch can put back a pref as part of a larger value or
+    just one of its fields. Check the original, complete pref at its first effective write. */
+function netPrefInverses(
+  calls: readonly OperationCall[],
+  after: ProjectDoc,
+  origins: ReadonlyMap<OperationCall, number>,
+): OperationCall[] {
+  const prefs = isObject(after.prefs) ? after.prefs : {};
+  const seen = new Set<string>();
+  const checks: OperationCall[] = [];
+  for (const [inv, index] of origins) {
+    const pref = prefCallOf(inv);
+    const call = calls[index];
+    if (!pref || !call || seen.has(pref.id)) continue;
+    if (sameDocument(pref.value, prefCallOf(call)?.value)) continue;
+    seen.add(pref.id);
+    if (!sameDocument(pref.value, prefs[pref.id])) checks.push(inv);
+  }
+  return checks;
+}
+
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
     Bounded by count and by total size (oldest dropped first), and forgotten when the project
     closes; an undo whose bytes are gone runs the operation instead. */
@@ -734,12 +756,16 @@ function changeOf(
       refusal: { code: "project.write.addsError", message: reason },
     };
   }
+  if (!checkInverse) return { base, r };
   let undo: Sentence | null = null;
   // No-ops and changes cancelled inside the batch may have no inverse.
   let undoOf: number | undefined;
   try {
-    for (const inv of r.inverse) {
-      undo = checkInverse?.(inv) ?? null;
+    const checks = r.inverse.some((inv) => !inverseOrigins.has(inv))
+      ? [...r.inverse, ...netPrefInverses(calls, r.after, inverseOrigins)]
+      : r.inverse;
+    for (const inv of checks) {
+      undo = checkInverse(inv);
       if (undo !== null) {
         undoOf = inverseOrigins.get(inv);
         break;

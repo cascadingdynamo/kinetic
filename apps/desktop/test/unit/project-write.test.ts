@@ -23,7 +23,9 @@ import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/eng
 import {
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
+  MAX_PREF_BYTES,
   migrateText,
+  prefCallOf,
   validateProject,
   versionProblem,
 } from "@kinetic/project";
@@ -176,6 +178,91 @@ describe("applyProjectOperation", () => {
       expect(read()).toBe(text);
     },
   );
+
+  describe("a single value inverse for a mixed batch", () => {
+    const track = { id: "t2", name: "Before", kind: "visual", clips: [] };
+    const rename = [
+      { type: "removeTrack", payload: { track: track.id } },
+      { type: "addTrack", payload: { track: { ...track, name: "After" } } },
+    ];
+    const big = "test.prefs.big";
+    const flag = "test.prefs.flag";
+    const project = (prefs: Record<string, unknown>) =>
+      JSON.stringify({ ...JSON.parse(SAMPLE), tracks: [track], prefs });
+    const oversized = "x".repeat(MAX_PREF_BYTES + 1);
+    const half = "x".repeat(MAX_PREF_BYTES / 2);
+
+    it.each([
+      ["a replacement", oversized, [set(big, 5)]],
+      ["removal of the last pref", oversized, [set(big)]],
+      ["repeated writes", oversized, [set(big, 5), set(big, 6)]],
+      ["a nested edit", { a: half, b: half }, [set(big, { a: half, b: 5 })]],
+    ] as const)("checks the original pref before %s", async (_name, original, edits) => {
+      const text = project({ [big]: original });
+      writeFileSync(file(), text);
+      const calls = [...rename, ...edits];
+      const plan = planWrite(
+        Buffer.from(text),
+        calls,
+        createOperationContext(),
+        projectPrefProblem,
+      );
+      const result = await applyProjectBatch(dir, calls, {}, projectPrefProblem);
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: big },
+        at: { index: rename.length },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(plan).toEqual(result);
+      expect(read()).toBe(text);
+    });
+
+    it("attributes a refused removal to the first write after an absent pref's no-op", async () => {
+      const text = project({ [big]: oversized });
+      writeFileSync(file(), text);
+      const calls = [...rename, set(flag), set(flag, 1), set(flag, 2)];
+      const result = await applyProjectBatch(dir, calls, {}, (inv) =>
+        prefCallOf(inv)?.id === flag ? say`no` : projectPrefProblem(inv),
+      );
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: flag },
+        at: { index: rename.length + 1 },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(read()).toBe(text);
+    });
+
+    it("leaves an oversized sibling, no-op and cancelled pref alone through Undo and Redo", async () => {
+      const other = "test.prefs.other";
+      const original = { on: true };
+      const text = project({ [big]: oversized, [other]: original, [flag]: 1 });
+      writeFileSync(file(), text);
+      const calls = [
+        ...rename,
+        set(other, original),
+        set(other, 2),
+        set(other, original),
+        set(flag, 3),
+      ];
+      const result = await applyProjectBatch(dir, calls, {}, (inv) =>
+        prefCallOf(inv)?.id === other ? say`no` : projectPrefProblem(inv),
+      );
+      if ("problem" in result) throw new Error(result.reason);
+      expect(result.inverse.map((c) => c.type)).toEqual(["restoreValues"]);
+      const changed = read();
+      expect(JSON.parse(changed).prefs).toEqual({ [big]: oversized, [other]: original, [flag]: 3 });
+      const flip = (inverse: typeof result.inverse, step: "undo" | "redo") =>
+        applyProjectBatch(dir, inverse, {}, projectPrefProblem, undefined, undefined, undefined, {
+          step,
+          flip: true,
+        });
+      const back = await flip(result.inverse, "undo");
+      if ("problem" in back) throw new Error(back.reason);
+      expect(read()).toBe(text);
+      expect(await flip(back.inverse, "redo")).toHaveProperty("inverse");
+      expect(read()).toBe(changed);
+    });
+  });
 
   it("keeps fitted ends in range through a dry run, save, Undo and rebased Redo", async () => {
     const doc = JSON.parse(SAMPLE);
