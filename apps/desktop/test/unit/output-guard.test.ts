@@ -4,19 +4,17 @@ import {
   chmodSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportFile } from "../../src/main/mcp/export-file.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 type Step = "stat" | "lstat" | "readlink" | "readFile" | "readdir" | "realpath";
 let fault: { step: Step; path: string; skip?: number } | undefined;
@@ -67,7 +65,7 @@ async function interrupted(step: Step, path: string, file: string, given: unknow
 }
 
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), "kinetic-guard-"));
+  base = realTempDir("kinetic-guard-");
   dir = join(base, "project");
   write(join(dir, "project.json"), JSON.stringify(json));
   for (const file of [
@@ -175,12 +173,11 @@ it.each([
 ] as const)(
   "an agent can retry when %s of %s fails after %i successful reads",
   async (step, path, skip) => {
-    const project = realpathSync(dir);
     const occupied = step === "stat" || step === "lstat";
-    if (occupied) write(join(project, "out.mp4"));
+    if (occupied) write(join(dir, "out.mp4"));
     const check = () =>
-      exportFile(project, "out.mp4", { json, made: new Map(), outside: false, overwrite: false });
-    fault = { step, path: join(project, path), skip };
+      exportFile(dir, "out.mp4", { json, made: new Map(), outside: false, overwrite: false });
+    fault = { step, path: join(dir, path), skip };
     const stopped = await check();
     expect(fault).toBeUndefined();
     expect(stopped).toMatchObject({
@@ -197,17 +194,16 @@ it.each([
 );
 
 it("skips an alternate name when it cannot check whether the file exists", async () => {
-  const project = realpathSync(dir);
-  write(join(project, "out.mp4"));
-  write(join(project, "out-2.mp4"));
-  fault = { step: "lstat", path: join(project, "out-2.mp4") };
+  write(join(dir, "out.mp4"));
+  write(join(dir, "out-2.mp4"));
+  fault = { step: "lstat", path: join(dir, "out-2.mp4") };
   const options = { json, made: new Map(), outside: false, overwrite: false };
-  expect(await exportFile(project, "out.mp4", options)).toMatchObject({
+  expect(await exportFile(dir, "out.mp4", options)).toMatchObject({
     code: "export.exists",
     accepted: ["out-3.mp4"],
   });
   expect(fault).toBeUndefined();
-  expect(await exportFile(project, "out-3.mp4", options)).toHaveProperty("as", "new");
+  expect(await exportFile(dir, "out-3.mp4", options)).toHaveProperty("as", "new");
 });
 
 it("still protects the local folder when the output parent cannot be checked", async () => {
@@ -314,7 +310,7 @@ describe.skipIf(process.platform === "win32")("with links", () => {
 
   it("reserves a missing asset's name while its link or parent cannot be read", async () => {
     const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
-    const reference = join(realpathSync(dir), "media/ref.png");
+    const reference = join(dir, "media/ref.png");
     symlinkSync("new.png", reference);
     const output = join(dir, "media/new.png");
     expect(await why(output, asset)).not.toBeNull();
@@ -354,7 +350,6 @@ describe.skipIf(process.platform === "win32")("with links", () => {
   it("refuses the project's own files when a link names its folder in another way", async () => {
     const other = join(base, "other");
     symlinkSync(dir, other);
-    const folder = realpathSync(dir);
     write(join(dir, "pics", "a.png"));
     write(join(dir, "pics", "b.png"));
     symlinkSync("b.png", join(dir, "pics", "c.png"));
@@ -365,10 +360,9 @@ describe.skipIf(process.platform === "win32")("with links", () => {
     const json = {
       assets: ["media/far/a.png", "out/d.png"].map((path) => ({ id: path, type: "image", path })),
     };
-    const said = (file: string) => whyNotWrite(file, { dir: folder, json });
     for (const file of ["pics/a.png", "pics/b.png", "../Movies/d.png"])
-      expect(await said(join(folder, file)), file).not.toBeNull();
-    expect(await said(join(folder, "pics/new.png"))).toBeNull();
+      expect(await why(join(dir, file), json), file).not.toBeNull();
+    expect(await why(join(dir, "pics/new.png"), json)).toBeNull();
   });
 
   it("doesn't go round in folders that link to each other", async () => {
