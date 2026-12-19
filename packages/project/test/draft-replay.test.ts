@@ -1,7 +1,13 @@
 import { p } from "@kinetic/engine";
 import { expect, it } from "vitest";
 import { replayDraft, stageDraft } from "../src/draft-replay.js";
-import { applyBatch, exampleProject, type OperationCall, type ProjectDoc } from "../src/index.js";
+import {
+  applyBatch,
+  applyBatchToText,
+  exampleProject,
+  type OperationCall,
+  type ProjectDoc,
+} from "../src/index.js";
 import { touchedValues } from "../src/touched.js";
 import { minimal } from "./fixtures.js";
 import { noNewIds, testContext } from "./operation-kit.js";
@@ -212,6 +218,46 @@ it("leaves nothing to append for an unchanged batch and keeps only real proposal
   expect(stage(base, [same, edit], noNewIds())).toEqual({
     doc: run(base, edit).doc,
     steps: [{ call: edit }],
+  });
+});
+
+it("saves the reviewed change from frame -0 to 0 and restores the exact text on undo", () => {
+  const expected = JSON.stringify(exampleProject());
+  const text = expected.replace('"frame":0', '"frame":-0');
+  const base = JSON.parse(text) as ProjectDoc;
+  const calls = [1, 0].map((frame) => ({
+    type: "setKeyframe",
+    payload: { clip: "title", path: ["props", "size"], key: "k_in", frame, value: 48 },
+  }));
+  const staged = stage(base, calls, noNewIds());
+  const accepted = replay(base, base, staged.steps, noNewIds());
+  expect(accepted.calls).toEqual(calls);
+  const saved = applyBatchToText(text, accepted.calls, noNewIds());
+  if ("problem" in saved) throw new Error(saved.problem);
+  expect(saved.text).toBe(expected);
+  expect(JSON.parse(saved.text)).toEqual(accepted.doc);
+  const undo = applyBatchToText(saved.text, accepted.inverse, noNewIds());
+  if ("problem" in undo) throw new Error(undo.problem);
+  expect(undo.text).toBe(text);
+  expect(applyBatchToText(undo.text, undo.inverse, noNewIds())).toMatchObject({ text: expected });
+});
+
+it("stages a change from -0 to 0 before a rename and detects a concurrent sign change", () => {
+  const x = (value: number) => ({
+    type: "setProp",
+    payload: { clip: "title", path: ["transform", "x"], value },
+  });
+  const current = run(exampleProject(), x(0)).doc;
+  const base = JSON.parse(JSON.stringify(current).replace('"x":0', '"x":-0')) as ProjectDoc;
+  const rename = { type: "setTrackMeta", payload: { track: "main", name: "Titles" } };
+  const staged = stage(base, [x(0), rename], noNewIds());
+  expect(staged.steps).toEqual([{ call: x(0) }, { call: rename }]);
+  expect(stage(current, [x(0), rename], noNewIds()).steps).toEqual([{ call: rename }]);
+  const result = replay(base, current, [{ call: x(1) }], noNewIds());
+  expect(result.calls).toEqual([]);
+  expect(result.changes[0]).toMatchObject({
+    status: "conflict",
+    field: { current: 0, proposed: 1 },
   });
 });
 
