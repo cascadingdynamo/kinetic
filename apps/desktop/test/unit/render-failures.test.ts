@@ -485,13 +485,14 @@ async function failedExport(
 const progress = (jobId: number) => page.says({ type: "progress", jobId, done: 1, total: 1 });
 const done = (jobId: number) => page.says({ type: "done", jobId, frames: 1, clipErrors: [] });
 
+const forExport = () => ({ ...project, dir: page.profile });
 it.each([[], [0, 0], [1], [-1], [0.5], [Number.NaN]].map((frames) => ({ frames })))(
   "refuses an invalid export selection before writing ($frames)",
   async ({ frames }) => {
     const out = join(page.profile, "out.mp4");
     page.run = vi.fn((jobId) => page.says({ type: "fatal", jobId, message: "Started an export" }));
     await expect(
-      host.exportMp4(project, out, undefined, undefined, undefined, frames),
+      host.exportMp4(forExport(), out, undefined, undefined, undefined, frames),
     ).rejects.toThrow();
     expect(page.run).not.toHaveBeenCalled();
     expect(existsSync(`${out}.partial`)).toBe(false);
@@ -540,7 +541,7 @@ it("gives only the checked video range to a separate comparison job before the f
   });
   const frames = [0];
   const exporting = host.exportMp4(
-    project,
+    forExport(),
     out,
     undefined,
     undefined,
@@ -582,7 +583,7 @@ it.each(["bad pixels", "marker", "short picture", "decoder error", "no read"])(
         });
     });
     comparisonPage(compare, fault === "bad pixels" ? drawn.subarray(1) : drawn);
-    const result = await host.exportMp4(project, out, undefined, undefined, undefined, [0]);
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
     expect(result.comparison).toBeNull();
     expect(compare).toHaveBeenCalledTimes(fault === "bad pixels" ? 0 : 1);
     expect(readFileSync(out, "utf8")).toBe("video");
@@ -593,9 +594,9 @@ it("never starts decoding a malformed export", async () => {
   const out = join(page.profile, "out.mp4");
   const compare = vi.fn(async () => {});
   comparisonPage(compare);
-  await expect(host.exportMp4(project, out, undefined, undefined, undefined, [0])).rejects.toThrow(
-    /failed its own check/,
-  );
+  await expect(
+    host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]),
+  ).rejects.toThrow(/failed its own check/);
   expect(compare).not.toHaveBeenCalled();
   expect(existsSync(out)).toBe(false);
 });
@@ -605,7 +606,7 @@ it("does not let comparison pixels displace an otherwise valid completion reply"
   vi.spyOn(mp4, "checkMp4").mockResolvedValue();
   const compare = vi.fn(async () => {});
   comparisonPage(compare, new Uint8Array(MAX_REPLY_BYTES));
-  const result = await host.exportMp4(project, out, undefined, undefined, undefined, [0]);
+  const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
   expect(result.comparison).toBeNull();
   expect(compare).not.toHaveBeenCalled();
   expect(readFileSync(out, "utf8")).toBe("video");
@@ -618,7 +619,7 @@ it("always releases the sample grant when decoding times out", async () => {
   comparisonPage(async ({ jobId }) => entered.resolve(jobId));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    const exporting = host.exportMp4(project, out, undefined, undefined, undefined, [0]);
+    const exporting = host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
     const id = await entered.promise;
     expect((await fakeTimeIo().run(exporting, 60_000)).comparison).toBeNull();
     expect(await page.sample(id, 0, 1)).toBeNull();
@@ -638,7 +639,7 @@ it("refuses a strip that races a failed read after a good read", async () => {
     await invalid;
   });
   expect(
-    (await host.exportMp4(project, out, undefined, undefined, undefined, [0])).comparison,
+    (await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0])).comparison,
   ).toBeNull();
   expect(readFileSync(out, "utf8")).toBe("video");
 });
@@ -654,7 +655,7 @@ it("revokes a read immediately if canceled at the start of comparison", async ()
     page.says({ type: "strip", jobId, png: stripBytes() });
   });
   await expect(
-    host.exportMp4(project, out, undefined, ac.signal, undefined, [0]),
+    host.exportMp4(forExport(), out, undefined, ac.signal, undefined, [0]),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(await reply.promise).toBeNull();
   expect(existsSync(out)).toBe(false);
@@ -680,7 +681,7 @@ it("keeps the handle until an interrupted range read settles and discards an ear
     await pending;
   });
   const result = await host.exportMp4(
-    project,
+    forExport(),
     out,
     undefined,
     undefined,
@@ -704,7 +705,7 @@ it("cancels publication while comparing even when a picture arrives late", async
     page.says({ type: "strip", jobId, png: stripBytes() });
   });
   await expect(
-    host.exportMp4(project, out, undefined, ac.signal, undefined, [0]),
+    host.exportMp4(forExport(), out, undefined, ac.signal, undefined, [0]),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(existsSync(out)).toBe(false);
   expect(existsSync(`${out}.partial`)).toBe(false);

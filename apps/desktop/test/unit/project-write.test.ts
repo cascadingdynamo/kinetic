@@ -26,8 +26,8 @@ import {
   migrateText,
   validateProject,
 } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
@@ -42,6 +42,7 @@ import {
   rememberBytes,
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
+import { withWriteLock } from "../../src/main/write-lock.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -70,6 +71,10 @@ afterEach(() => {
 
 const file = () => join(dir, "project.json");
 const read = () => readFileSync(file(), "utf8");
+// The same IO also renames the write lock's token before the project is read.
+function projectRename(rename: FileIo["rename"]): FileIo["rename"] {
+  return (from, to) => (to === file() ? rename(from, to) : realRename(from, to));
+}
 const set = (id: string, value?: unknown) => ({
   type: "setProjectPref",
   payload: value === undefined ? { id } : { id, value },
@@ -381,6 +386,44 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
   });
 
+  it("applyProjectBatch waits for the lock before reading project.json (#458)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const polled = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const sleep = () => {
+      polled.resolve();
+      return released.promise;
+    };
+    const doc = JSON.parse(SAMPLE);
+    doc.settings.durationFrames += 1;
+    const edited = `${JSON.stringify(doc, null, 2)}\n`;
+    expect(edited).not.toBe(SAMPLE);
+    const readFile = vi.fn(REAL_IO.readFile);
+    const readProject = () => readFile.mock.calls.some(([path]) => path === file());
+    // A nested contender reaches the disk lock directly, without waiting in the local queue.
+    const { batch, readEarly } = await withWriteLock(dir, async () => {
+      const batch = applyProjectBatch(
+        dir,
+        [set("test.prefs.flag", true)],
+        { readFile },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { lock: { sleep } },
+      );
+      await Promise.race([polled.promise, batch]); // also finish if the batch skipped the lock
+      writeFileSync(file(), edited);
+      return { batch, readEarly: readProject() };
+    });
+    released.resolve();
+    expect(await batch).toHaveProperty("inverse");
+    expect(readEarly).toBe(false);
+    expect(readProject()).toBe(true);
+    expect(withoutPrefs(read())).toBe(edited);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
   it("keeps an edit made on disk after the app loaded the project, and adds the pref", async () => {
     writeFileSync(file(), SAMPLE);
     // the user's editor saved a change before this call: the file is read fresh
@@ -434,9 +477,9 @@ describe("applyProjectOperation", () => {
   it("a failed rename leaves the old file whole and no temp file behind", async () => {
     writeFileSync(file(), SAMPLE);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
-      rename: async () => {
+      rename: projectRename(async () => {
         throw Object.assign(new Error("no space"), { code: "ENOSPC" });
-      },
+      }),
     });
     expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
     expect(read()).toBe(SAMPLE);
@@ -447,11 +490,12 @@ describe("applyProjectOperation", () => {
     writeFileSync(file(), SAMPLE);
     let tries = 0;
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
-      rename: async (from, to) => {
+      rename: projectRename(async (from, to) => {
         if (tries++ < 2) throw Object.assign(new Error("busy"), { code: "EBUSY" });
         await realRename(from, to);
-      },
+      }),
     });
+    expect(tries).toBeGreaterThanOrEqual(3);
     expect("inverse" in r).toBe(true);
     expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
   });
@@ -471,14 +515,14 @@ describe("applyProjectOperation", () => {
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        rename: async (from, to) => {
+        rename: projectRename(async (from, to) => {
           seen.push("rename");
           if (!failed) {
             failed = true;
             throw Object.assign(new Error("busy"), { code: "EBUSY" });
           }
           await real.rename(from, to);
-        },
+        }),
         realpath: spy("realpath", real.realpath),
         readFile: spy("readFile", real.readFile),
         stat: spy("stat", real.stat),
@@ -501,9 +545,9 @@ describe("applyProjectOperation", () => {
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        rename: async () => {
+        rename: projectRename(async () => {
           throw new Error("nope");
-        },
+        }),
         rm: async (p) => {
           removed.push(p);
           await real.rm(p);
@@ -537,7 +581,7 @@ describe("applyProjectOperation", () => {
   );
 
   // Task 20: each disk error has its own problem and its code (the page keeps the change unsaved)
-  const failing = (step: "writeFile" | "rename" | "access", code: string) =>
+  const failing = (step: "writeFile" | "access", code: string) =>
     ioOf({
       [step]: async () => {
         throw Object.assign(new Error(code), { code });
@@ -564,10 +608,10 @@ describe("applyProjectOperation", () => {
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        rename: async () => {
+        rename: projectRename(async () => {
           tries++;
           throw Object.assign(new Error("busy"), { code: "EBUSY" });
-        },
+        }),
       }),
     );
     expect(r).toMatchObject({ problem: { key: "project.write.busy" }, code: "EBUSY" });
@@ -584,7 +628,7 @@ describe("applyProjectOperation", () => {
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        rename: async (from, to) => {
+        rename: projectRename(async (from, to) => {
           renames++;
           if (renames === 1) {
             // the editor holds the file while it saves: busy, and its new bytes land meanwhile
@@ -592,7 +636,7 @@ describe("applyProjectOperation", () => {
             throw Object.assign(new Error("busy"), { code: "EBUSY" });
           }
           await realRename(from, to);
-        },
+        }),
       }),
     );
     expect("inverse" in r).toBe(true);
@@ -617,9 +661,9 @@ describe("applyProjectOperation", () => {
       dir,
       set("test.prefs.flag", true),
       ioOf({
-        rename: async () => {
+        rename: projectRename(async () => {
           throw new Error("nope");
-        },
+        }),
       }),
     );
     expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
@@ -951,9 +995,9 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
   it("a refused change tried again makes no second backup (the same bytes reuse it)", async () => {
     writeFileSync(file(), V1);
     const failRename = ioOf({
-      rename: async () => {
+      rename: projectRename(async () => {
         throw Object.assign(new Error("i/o"), { code: "EIO" });
-      },
+      }),
     });
     for (let i = 0; i < 2; i++) {
       const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failRename);

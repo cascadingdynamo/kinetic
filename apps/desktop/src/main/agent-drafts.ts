@@ -1,0 +1,374 @@
+/** Pending proposals (#401) live apart from the pruned request ledgers and revisions.
+ * A project can supply these bytes. They never confer permission or carry review choices. */
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { jsonBytes } from "@kinetic/engine";
+import {
+  isWritableJson,
+  type OperationCall,
+  type ProjectDoc,
+  prefCallOf,
+  projectSchema,
+  setMemberAt,
+  type Touched,
+} from "@kinetic/project";
+import { z } from "zod";
+import { isTouched, validRequest } from "./agent-requests.js";
+import {
+  entryGuard,
+  type FileIo,
+  ioOf,
+  parseJsonText,
+  syncFolder,
+  TargetChanged,
+  unlinkWithRetry,
+} from "./atomic-file.js";
+import { readCalls } from "./cli-apply.js";
+import { ensurePlainFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
+import { hashOf } from "./revision-of.js";
+import { createStagedFile, replaceStagedFile, singleFile } from "./staged-file.js";
+import { withWriteLock } from "./write-lock.js";
+
+/** Space for the original document and edits, at most 64 MiB of pending work per project. */
+export const MAX_DRAFTS = 8;
+export const MAX_DRAFT_BYTES = 8 * 1024 * 1024;
+
+// The proposal may already fill its slot. Allow only the exact extra bytes of two hashes.
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const interruption = z.strictObject({ before: digest, after: digest });
+const MARK_BYTES = Buffer.byteLength(',"interrupted":{"before":"","after":""}') + 2 * 64;
+interface Version {
+  revision: string;
+  interrupted?: z.infer<typeof interruption>;
+}
+
+interface Key {
+  agent: string;
+  /** The same scoped request id as in the ledger. */
+  id: string;
+}
+export interface Draft {
+  base: ProjectDoc;
+  steps: readonly { call: OperationCall; ids?: readonly string[] }[];
+  observed: readonly Touched[];
+}
+
+export class DraftError extends Error {
+  constructor(
+    readonly code:
+      | "invalid"
+      | "unreadable"
+      | "oversize"
+      | "missing"
+      | "changed"
+      | "full"
+      | "interrupted",
+  ) {
+    super(`Draft ${code}`);
+  }
+}
+
+function nameOf({ agent, id }: Key) {
+  if (!validRequest(agent, id)) throw new DraftError("invalid");
+  return `${hashOf(Buffer.from(JSON.stringify([agent, id])))}.json`;
+}
+
+// Stop at the first malformed member. A compact file can hold millions of bad entries.
+const step = z.strictObject({
+  call: z.strictObject({ type: z.string(), payload: z.unknown() }),
+  ids: z.custom((v) => Array.isArray(v) && v.every((id) => typeof id === "string")).optional(),
+});
+const record = z.strictObject({
+  version: z.literal(1),
+  // A discarded request recreated with identical proposals is still a different review.
+  generation: z.uuid(),
+  agent: z.string(),
+  id: z.string(),
+  interrupted: interruption.optional(),
+  draft: z.strictObject({
+    base: z.custom<ProjectDoc>((v) => projectSchema.safeParse(v).success),
+    steps: z.custom<Draft["steps"]>(
+      (v) => Array.isArray(v) && v.length !== 0 && v.every((s) => step.safeParse(s).success),
+    ),
+    observed: z.custom<Draft["observed"]>(
+      (v) =>
+        Array.isArray(v) &&
+        v.every(
+          (t) =>
+            isTouched(t) &&
+            Object.keys(t).every((k) =>
+              "file" in t ? k === "file" : k === "clip" || k === "path",
+            ),
+        ),
+    ),
+  }),
+});
+
+/** Validate shape and public payloads here. Replay checks ids and meaning against the project. */
+function decode(bytes: Buffer, name: string) {
+  const raw = parseJsonText(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const { agent, id, draft, interrupted } = record.parse(raw);
+  if (!interrupted && bytes.length > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  if (nameOf({ agent, id }) !== name || !isWritableJson(raw)) throw new DraftError("invalid");
+  const calls = readCalls(draft.steps.map(({ call }) => call));
+  if ("refusal" in calls || calls.calls.some(prefCallOf)) throw new DraftError("invalid");
+  const version: Version = { revision: hashOf(bytes), ...(interrupted && { interrupted }) };
+  return { agent, id, draft, version };
+}
+
+function encode(
+  { agent, id }: Key,
+  name: string,
+  draft: Draft,
+  interrupted?: Version["interrupted"],
+) {
+  if (jsonBytes(draft, MAX_DRAFT_BYTES) > MAX_DRAFT_BYTES) throw new DraftError("oversize");
+  // The project writer preserves negative zero even in an operation's payload.
+  const head = JSON.stringify({ version: 1, generation: randomUUID(), agent, id, interrupted });
+  const result = setMemberAt(head, ["draft"], draft);
+  if ("problem" in result) throw new DraftError("invalid");
+  const bytes = Buffer.from(result.text);
+  if (bytes.length > MAX_DRAFT_BYTES + (interrupted ? MARK_BYTES : 0))
+    throw new DraftError("oversize");
+  try {
+    decode(bytes, name);
+  } catch {
+    throw new DraftError("invalid");
+  }
+  return bytes;
+}
+
+const folderOf = (dir: string) => join(dir, LOCAL_DIR, "drafts");
+
+async function available(folder: string, io: FileIo) {
+  const local = dirname(folder);
+  for (const path of [dirname(local), local, folder]) {
+    const kind = await kindOf(io, path);
+    if (kind === "missing") return false;
+    if (kind !== "dir") throw new DraftError("unreadable");
+  }
+  return true;
+}
+
+async function requireFolder(folder: string, io: FileIo) {
+  if (!(await available(folder, io))) throw new TargetChanged();
+}
+
+async function names(folder: string, io: FileIo) {
+  const files = (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s));
+  if (files.length > MAX_DRAFTS) throw new DraftError("full");
+  return files.sort();
+}
+
+// The shared writer guards the file itself. Check the project folders too, including
+// on retries and cleanup, since a folder can become a link while a draft is staged.
+function stagedIo(folder: string, io: FileIo): FileIo {
+  return {
+    ...io,
+    async writeNew(path, bytes) {
+      await requireFolder(folder, io);
+      return io.writeNew(path, bytes);
+    },
+    async lstat(path) {
+      await requireFolder(folder, io);
+      return io.lstat(path);
+    },
+  };
+}
+
+async function inspect(path: string, io: FileIo) {
+  const folder = dirname(path);
+  if (!(await available(folder, io))) return null;
+  const file = await singleFile(io, path).catch((e) => {
+    if (e?.code !== "ENOENT") throw e;
+    return null;
+  });
+  if (!file) return null;
+  const limit = MAX_DRAFT_BYTES + (file.entry.size > MAX_DRAFT_BYTES ? MARK_BYTES : 0);
+  if (file.entry.size > limit) throw new DraftError("oversize");
+  const bytes = await io.readFile(path, limit);
+  if (bytes.length > limit) throw new DraftError("oversize");
+  await requireFolder(folder, io);
+  await file.check(path);
+  return { bytes, check: file.check };
+}
+
+async function open(folder: string, name: string, io: FileIo) {
+  let file: Awaited<ReturnType<typeof inspect>> | undefined;
+  try {
+    file = await inspect(join(folder, name), io);
+    return file && { ...decode(file.bytes, name), ...file };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "EFBIG" || code === "oversize" || (file && file.bytes.length > MAX_DRAFT_BYTES))
+      throw new DraftError("oversize");
+    throw new DraftError("unreadable");
+  }
+}
+
+/** Also usable while the project writer already holds the lock for review. */
+export async function readDraft(dir: string, key: Key, io: Partial<FileIo> = {}) {
+  const d = await open(folderOf(dir), nameOf(key), ioOf(io));
+  return d && { draft: d.draft, ...d.version };
+}
+
+export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  const list: ((Key & Version) | { problem: DraftError["code"] })[] = [];
+  if (!(await available(folder, io))) return list;
+  for (const name of await names(folder, io)) {
+    try {
+      const d = await open(folder, name, io);
+      if (d) list.push({ agent: d.agent, id: d.id, ...d.version });
+    } catch (e) {
+      if (!(e instanceof DraftError)) throw e;
+      list.push({ problem: e.code });
+    }
+  }
+  return list;
+}
+
+export async function saveDraft(
+  dir: string,
+  key: Key,
+  draft: Draft,
+  expected: string | null,
+  part: Partial<FileIo> = {},
+): Promise<string> {
+  const name = nameOf(key);
+  const bytes = encode(key, name, draft);
+  await change(dir, name, expected, bytes, ioOf(part));
+  return hashOf(bytes);
+}
+
+export function discardDraft(dir: string, key: Key, expected: string, part: Partial<FileIo> = {}) {
+  return change(dir, nameOf(key), expected, null, ioOf(part));
+}
+
+async function change(
+  dir: string,
+  name: string,
+  expected: string | null,
+  next: Buffer | null,
+  io: FileIo,
+) {
+  const folder = folderOf(dir);
+  const file = join(folder, name);
+  try {
+    // A link at the project root must stop us before the lock makes its own files.
+    await available(folder, io);
+    await withWriteLock(
+      dir,
+      async () => {
+        const current = await open(folder, name, io);
+        if (!current && expected !== null) throw new DraftError("missing");
+        if (current && current.version.revision !== expected) throw new DraftError("changed");
+        if (!current) {
+          if (!next) throw new DraftError("missing");
+          await ensurePlainFolder(io, folder);
+          const room = async () => {
+            await requireFolder(folder, io);
+            if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+          };
+          await room();
+          return createStagedFile(file, next, stagedIo(folder, io), room);
+        }
+        if (next && current.version.interrupted) throw new DraftError("interrupted");
+        return revise(file, current, next, io);
+      },
+      { io },
+    );
+  } catch (e) {
+    if (e instanceof TargetChanged || (e as NodeJS.ErrnoException)?.code === "EEXIST")
+      throw new DraftError("changed");
+    throw e;
+  }
+}
+
+async function revise(
+  file: string,
+  current: NonNullable<Awaited<ReturnType<typeof inspect>>>,
+  next: Buffer | null,
+  io: FileIo,
+  checkProject?: () => Promise<void>,
+) {
+  const folder = dirname(file);
+  const reread = async () => {
+    await checkProject?.();
+    const found = await inspect(file, io);
+    if (!found) throw new TargetChanged();
+    // A matching revision may still be a different file. Changed bytes stop busy retries.
+    if (found.bytes.equals(current.bytes)) await current.check(file);
+    return found.bytes;
+  };
+  if (next) return replaceStagedFile(file, current.bytes, next, stagedIo(folder, io), reread);
+  await unlinkWithRetry(io, file, async (path) => {
+    if (!(await reread()).equals(current.bytes)) throw new TargetChanged();
+    await io.unlink(path);
+  });
+  return syncFolder(folder);
+}
+
+/**
+ * Use as trackWrite, under the writer's lock, after checking the creator's review and access.
+ * Each attempt has its own generation. The hashes are evidence for comparing with disk only.
+ * A crash or failed cleanup keeps the proposal marked until explicit review or discard.
+ */
+export async function stageDraftAcceptance(
+  dir: string,
+  key: Key,
+  review: { revision: string; project: Buffer; reviewedInterruption?: true },
+  next: Buffer,
+  part: Partial<FileIo> = {},
+) {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  const name = nameOf(key);
+  const file = join(folder, name);
+  const current = await open(folder, name, io);
+  if (!current) throw new DraftError("missing");
+  if (current.version.revision !== review.revision) throw new DraftError("changed");
+  if (current.version.interrupted && review.reviewedInterruption !== true)
+    throw new DraftError("interrupted");
+
+  const project = join(dir, "project.json");
+  const original = await singleFile(io, project);
+  const evidence = { before: hashOf(review.project), after: hashOf(next) };
+  const unchanged = async () => {
+    await requireFolder(folder, io);
+    await original.check(project);
+    const bytes = await io.readFile(project, review.project.length);
+    await original.check(project);
+    if (hashOf(bytes) !== evidence.before) throw new TargetChanged();
+  };
+  // The post-rename read must still name our own file, even if a copy has the same bytes.
+  const marked = encode(key, name, current.draft, evidence);
+  let ours: ReturnType<typeof entryGuard> | undefined;
+  await revise(
+    file,
+    current,
+    marked,
+    {
+      ...io,
+      async writeNew(path, bytes) {
+        await io.writeNew(path, bytes);
+        await requireFolder(folder, io);
+        ours = entryGuard(io, await io.lstat(path));
+      },
+    },
+    unchanged,
+  );
+  const pending = await inspect(file, io);
+  if (!ours || !pending?.bytes.equals(marked)) throw new TargetChanged();
+  await ours(file);
+  let settled = false;
+  return async (written: boolean) => {
+    if (settled) throw new TargetChanged();
+    settled = true;
+    // A failed rename can leave the outcome unknown. Restore the exact old review only
+    // while the original project and our own marked file are both still in place.
+    if (written) await revise(file, pending, null, io);
+    else await revise(file, pending, current.bytes, io, unchanged);
+  };
+}
