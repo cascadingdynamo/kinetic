@@ -17,7 +17,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { bundleComponents } from "../../src/main/bundle-components.js";
@@ -535,40 +535,42 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     expect(readdirSync(snapDir(dir))).toEqual([]);
   });
 
-  it("components too many to copy: none taken, one line saying so", async () => {
-    const dir = project();
-    mkdirSync(join(dir, "components", "many"));
-    for (let i = 0; i < MAX_SNAPSHOT_FILES; i++)
-      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
-    const { s, failures } = snapshots(dir);
-    expect(await s.take("open")).toEqual({
-      ok: false,
-      reason: expect.stringContaining("too many or too large to copy"),
-    });
-    expect(failures).toHaveLength(1);
-    expect(await listSnapshots(dir)).toEqual([]);
-    // thousands of files: 0.2 s alone, over the default 5 s when every test file uses the disk
-  }, 30_000);
-
-  it("the cap is counted while reading: past it, no more files are read", async () => {
-    const dir = project();
-    mkdirSync(join(dir, "components", "many"));
-    for (let i = 0; i < MAX_SNAPSHOT_FILES + 200; i++)
-      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
-    let reads = 0;
-    const { s } = snapshots(dir, {
-      io: {
-        readFile: async (path: string) => {
-          reads++;
-          return readFileSync(path);
+  it.each([MAX_SNAPSHOT_FILES, MAX_SNAPSHOT_FILES + 200])(
+    "components too many to copy: stop at the cap with %i components and report once",
+    async (count) => {
+      const dir = project();
+      const components = join(dir, "components");
+      const names = Array.from({ length: count }, (_, i) => `f${i}.ts`);
+      const real = ioOf();
+      const data = Buffer.from("x");
+      const file = {
+        size: data.length,
+        isFile: () => true,
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+      };
+      let reads = 0;
+      const { s, failures } = snapshots(dir, {
+        io: {
+          readdir: async (path) => (path === components ? names : real.readdir(path)),
+          lstat: async (path) => (dirname(path) === components ? file : real.lstat(path)),
+          readFile: async (path) => {
+            if (dirname(path) !== components) return real.readFile(path);
+            reads++;
+            return data;
+          },
         },
-      },
-    });
-    expect(await s.take("open")).toMatchObject({ ok: false });
-    // project.json and the components up to one past the cap, never all of them
-    expect(reads).toBeLessThanOrEqual(MAX_SNAPSHOT_FILES + 2);
-    // as many files as above
-  }, 30_000);
+      });
+      expect(await s.take("open")).toEqual({
+        ok: false,
+        reason: expect.stringContaining("too many or too large to copy"),
+      });
+      // project.json takes the first slot. The first component beyond the cap is never read.
+      expect(reads).toBe(MAX_SNAPSHOT_FILES - 1);
+      expect(failures).toHaveLength(1);
+      expect(await listSnapshots(dir)).toEqual([]);
+    },
+  );
 
   it("…and by size: a file that would pass the byte cap is never read", async () => {
     const dir = project();
