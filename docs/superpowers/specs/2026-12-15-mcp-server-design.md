@@ -329,8 +329,8 @@ Frames 324–338 (0:10.8–0:11.3), cropped. No clip errors. Component code 91bc
 - The command line gets the same strip as `kinetic contact-sheet` (#233).
 - **In the release after** (D12): the same frames before and after an edit, a crop that follows a clip,
   that crop with the full frame inset, and showing or hiding chosen clips without changing the project.
-  "Before" will cover project.json only: component code and assets are drawn as they are now, and the
-  answer says so. Revisions that cover them too are **open**.
+  "Before" covers project.json only. Both sides use today's component code and asset files.
+  The answer reports changed inputs and gaps in the comparison with the earlier find (#417).
 - **Not planned here:** a loop that plays at normal speed, other frame sizes side by side, contact
   points, audio analysis. They stay in #233, #2 and #14.
 
@@ -788,7 +788,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Moon Mail: normal-speed loop | **Open**, #233 |
 | Moon Mail: declared relationships, layer order across frames | **Open**, needs #2 |
 | Moon Mail: sizes and shots side by side | **Open**, #233 |
-| Moon Mail: pin reads to project, components and assets | **Partly open**, #417: project.json is pinned, component code only identified, assets neither |
+| Moon Mail: pin reads to project, components and assets | #417 pins project.json and [compares the bundle and asset metadata](../../guide/ax.md#agent-tools) in memory. A difference warns the agent. Only project.json participates in conflict checks. |
 | Moon Mail: expected revision, what changed, nearest free frame, no old render | §3, existing refusals, `look` |
 | Moon Mail: temporary visibility | Next release |
 | Moon Mail: CLI and MCP use the same material | `kinetic learn`, `kinetic contact-sheet`. `find`'s filters are MCP only |

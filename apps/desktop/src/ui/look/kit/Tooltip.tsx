@@ -22,7 +22,7 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/strings/index.js";
-import { hostDocument } from "./host-window.js";
+import { hostDocument, isElement } from "./host-window.js";
 import { ariaKey } from "./key-names.js";
 import type { Text } from "./text.js";
 import { anchoredStyle, useAnchored } from "./use-anchored.js";
@@ -40,10 +40,32 @@ export function ariaKeyShortcuts(shortcut: string): string {
   return shortcut.replace(/[^+]+/g, ariaKey);
 }
 
-/** The name a screen reader gives `el`: its aria-label, else its text. */
-function accessibleName(el: Element): string {
-  return (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+/** A badge or key cap can show text the control deliberately leaves out of its name. */
+function labelText(el: Element): string {
+  const walker = el.ownerDocument.createTreeWalker(
+    el,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    (node) => {
+      if (!isElement(node)) return NodeFilter.FILTER_ACCEPT;
+      return node.matches("[aria-hidden=true], [hidden]")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_SKIP;
+    },
+  );
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) text += node.textContent;
+  return text;
 }
+
+/** The kit's three sources of a name, in priority order. */
+function accessibleName(el: Element): string {
+  const labels = el.ariaLabelledByElements
+    ?.reduce((all, label) => `${all} ${labelText(label)}`, "")
+    .trim();
+  return labels || el.getAttribute("aria-label")?.trim() || labelText(el);
+}
+
+const words = (s: string) => s.trim().replace(/\s+/g, " ");
 
 /**
  * True when a tooltip's `title` says nothing the control's accessible `name` doesn't: the same
@@ -51,9 +73,19 @@ function accessibleName(el: Element): string {
  * with the tip "Safe Zones"). Such a title is not read again as a description.
  */
 export function titleRepeatsName(name: string, title: string): boolean {
-  const n = name.trim();
-  const t = title.trim();
+  const n = words(name);
+  const t = words(title);
   return n === t || (t !== "" && n.startsWith(`${t}:`));
+}
+
+/** Keep the extra information in a tip like "Clip on: drawn and heard" on the Clip switch. */
+export function tooltipDescription(name: string, title: string): string {
+  if (titleRepeatsName(name, title)) return "";
+  const n = words(name);
+  const tip = words(title);
+  return n && (tip.startsWith(`${n} `) || tip.startsWith(`${n}:`))
+    ? tip.slice(n.length + 1).trim()
+    : title;
 }
 
 /** `ids` (a space-separated list) with `id` added or taken out. */
@@ -163,7 +195,7 @@ export function Tooltip({
   // only repeats the control's name. Re-checked on every render here and whenever the wrapped
   // content changes on its own (a control that re-renders and rewrites aria-describedby).
   const descId = `${id}-desc`;
-  const [repeatsName, setRepeatsName] = useState(false);
+  const [description, setDescription] = useState<string>(title);
   const said = useRef({ title, shortcut, keys: null as string | null });
   said.current.title = title;
   said.current.shortcut = shortcut;
@@ -171,12 +203,18 @@ export function Tooltip({
   describes.current = describe;
   const sync = useRef(() => {});
   sync.current = () => {
-    const el = anchor.current?.querySelector(FOCUSABLE) ?? anchor.current?.firstElementChild;
-    if (!el) return;
+    const el = anchor.current?.querySelector(FOCUSABLE);
+    if (!el) {
+      setDescription("");
+      return;
+    }
     const { title: words, shortcut: keys } = said.current;
-    const repeats = !describes.current || titleRepeatsName(accessibleName(el), words);
+    const hint =
+      describes.current && !el.matches(":disabled, [aria-hidden=true], [hidden]")
+        ? tooltipDescription(accessibleName(el), words)
+        : "";
     const ids = el.getAttribute("aria-describedby") ?? "";
-    const next = withId(ids, descId, !repeats);
+    const next = withId(ids, descId, hint !== "");
     if (next !== ids) {
       if (next === "") el.removeAttribute("aria-describedby");
       else el.setAttribute("aria-describedby", next);
@@ -189,7 +227,7 @@ export function Tooltip({
       else if (own !== want) el.setAttribute("aria-keyshortcuts", want);
       said.current.keys = want;
     }
-    setRepeatsName(repeats);
+    setDescription(hint);
   };
   useLayoutEffect(() => sync.current());
   useLayoutEffect(() => {
@@ -201,7 +239,15 @@ export function Tooltip({
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["aria-describedby", "aria-label", "aria-keyshortcuts"],
+      attributeFilter: [
+        "aria-describedby",
+        "aria-label",
+        "aria-labelledby",
+        "aria-keyshortcuts",
+        "aria-hidden",
+        "hidden",
+        "disabled",
+      ],
     });
     return () => watch.disconnect();
   }, []);
@@ -233,10 +279,10 @@ export function Tooltip({
       }}
     >
       {children}
-      {describe && !repeatsName && (
+      {describe && description && (
         // Read only through the control's aria-describedby, never as page text of its own.
         <span id={descId} className="k-visually-hidden" aria-hidden="true">
-          {tooltipText(title, shortcut)}
+          {description}
         </span>
       )}
       {open &&

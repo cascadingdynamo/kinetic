@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { say } from "@kinetic/engine";
 import { exampleProject, refusalLint } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -163,10 +163,31 @@ describe("each scope", () => {
 
 describe("each access level", () => {
   it("every setting of the registry: allowed is written, ask only read, blocked neither", async () => {
-    for (const def of o.settings) {
-      const get = await getSetting(def.id, o);
-      const set = await setSetting(def.id, def.default, o);
-      const reset = await resetSetting(def.id, o);
+    // Share the user file so the real writer can fold each round of changes.
+    const load = KeyedFile.load;
+    let user: ReturnType<typeof load> | undefined;
+    const spy = vi.spyOn(KeyedFile, "load").mockImplementation((dir, name, ...args) => {
+      if (dir !== o.userDataDir || name !== "settings.json") return load(dir, name, ...args);
+      user ??= load(dir, name, ...args);
+      return user;
+    });
+    onTestFinished(() => spy.mockRestore());
+    const rows = await Promise.all(
+      o.settings.map(async (def) => ({
+        def,
+        get: await getSetting(def.id, o),
+        set: await setSetting(def.id, def.default, o),
+      })),
+    );
+    const allowed = o.settings.filter((d) => d.scope === "user" && agentAccessOf(d) === "allowed");
+    expect(json(appFile()).values).toEqual(
+      Object.fromEntries(allowed.map((d) => [d.id, d.default])),
+    );
+    const results = await Promise.all(
+      rows.map(async (row) => ({ ...row, reset: await resetSetting(row.def.id, o) })),
+    );
+    expect(json(appFile()).values).toEqual({});
+    for (const { def, get, set, reset } of results) {
       const access = agentAccessOf(def);
       expect([def.id, get.ok, set.ok, reset.ok]).toEqual([
         def.id,
@@ -174,8 +195,13 @@ describe("each access level", () => {
         access === "allowed",
         access === "allowed",
       ]);
-      if (access === "allowed") continue;
+      if (access === "allowed") {
+        expect(set).toMatchObject({ written: true });
+        expect(reset).toMatchObject({ written: true, before: { stored: true } });
+        continue;
+      }
       const code = access === "ask" ? "setting.askFirst" : "setting.blocked";
+      if (access === "blocked") expect(refusal(get).code).toBe(code);
       expect([refusal(set).code, refusal(reset).code]).toEqual([code, code]);
     }
   });

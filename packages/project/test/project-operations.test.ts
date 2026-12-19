@@ -24,7 +24,7 @@ import {
   updateSettings,
   validateProject,
 } from "../src/index.js";
-import { clip, editingDoc as doc, registry } from "./fixtures.js";
+import { clip, editingDoc as doc, minimal, registry } from "./fixtures.js";
 import { describeOperation, testContext } from "./operation-kit.js";
 
 type Obj = Record<string, unknown>;
@@ -36,6 +36,22 @@ const withoutChecks = (): ProjectDoc => {
   delete d.checks;
   return d;
 };
+
+it.each(["touched", "document"] as const)(
+  "refuses a move or a switch to fit beyond the frame range (%s checks)",
+  (checkScope) => {
+    const ctx = { ...testContext(), checkScope };
+    const start = minimal();
+    const move = { type: "moveClip", payload: { clip: "c1", from: Number.MAX_SAFE_INTEGER } };
+    const fit = { type: "updateSettings", payload: { durationFrames: "fit" } };
+    const moved = applyOperation(start, move, ctx);
+    const fitted = applyOperation(start, fit, ctx);
+    if ("problem" in moved || "problem" in fitted) throw new Error("valid edit refused");
+    const refused = { problem: expect.stringMatching(/frame range/) };
+    expect(applyOperation(fitted.doc, move, ctx)).toMatchObject(refused);
+    expect(applyOperation(moved.doc, fit, ctx)).toMatchObject(refused);
+  },
+);
 
 describeOperation(addAsset, {
   applies: [

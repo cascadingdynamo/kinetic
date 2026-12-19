@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
+import { KeyedFile } from "../../src/main/keyed-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import {
   CONFIRM_MS,
@@ -42,6 +43,17 @@ import { PROJECT_WRITE_STEPS } from "../helpers/test-timeouts.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 import { OTHER_PID } from "./helpers/other-pid.js";
 
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  return {
+    ...real,
+    writeFileSync: vi.fn(real.writeFileSync),
+    renameSync: vi.fn(real.renameSync),
+    unlinkSync: vi.fn(real.unlinkSync),
+    rmdirSync: vi.fn(real.rmdirSync),
+  };
+});
+
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return { ...real, open: vi.fn(real.open) };
@@ -52,10 +64,10 @@ const lock = () => join(dir, ".kinetic", "write.lock");
 const owner = () =>
   statSync(lock()).isDirectory() ? join(lock(), readdirSync(lock())[0] as string) : lock();
 const OTHER = { pid: OTHER_PID, token: "abcdef1234567890" };
-const putLock = (body: unknown) => {
+const putLock = (body: unknown, extension = "json") => {
   mkdirSync(lock(), { recursive: true });
   writeFileSync(
-    join(lock(), `${OTHER.token}.json`),
+    join(lock(), `${OTHER.token}.${extension}`),
     typeof body === "string" ? body : JSON.stringify(body),
   );
 };
@@ -196,29 +208,37 @@ describe("withWriteLock", () => {
     expect([result, c.monotonic()]).toEqual(["ran", c.pollMs]);
   });
 
-  it("restarts stale confirmation after a short read on the final check", async () => {
-    putLock(OTHER);
-    touchLock(Date.now() - 60_000);
-    const file = owner();
-    const c = lease();
-    let checks = 0;
-    const write = withWriteLock(dir, async () => "ran", {
-      ...c,
-      alive: () => true,
-      pollMs: CONFIRM_MS,
-      waitMs: 2 * CONFIRM_MS,
-      io: {
-        readFile: async (path, max) => {
-          if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2)
-            await earlierSize(path, statSync(path).size + 1);
-          return REAL_IO.readFile(path, max);
+  it.each(["a short read", "different bytes", "a busy read"])(
+    "restarts confirmation of an unfinished lock after %s on the final check",
+    async (change) => {
+      const text = change === "a short read" ? "" : '{"pid":1';
+      putLock(text, "tmp");
+      touchLock(Date.now() - 60_000);
+      const file = owner();
+      const c = lease();
+      let checks = 0;
+      const write = withWriteLock(dir, async () => "ran", {
+        ...c,
+        alive: () => true,
+        pollMs: CONFIRM_MS / 2,
+        waitMs: 2 * CONFIRM_MS,
+        io: {
+          readFile: async (path, max) => {
+            if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2) {
+              if (change === "different bytes") return Buffer.from('{"pid":2');
+              if (change === "a busy read")
+                throw Object.assign(new Error("busy"), { code: "EBUSY" });
+              await earlierSize(path, statSync(path).size + 1);
+            }
+            return REAL_IO.readFile(path, max);
+          },
         },
-      },
-    });
-    await expect(write).rejects.toBeInstanceOf(WriteLocked);
-    expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
-  });
+      });
+      await expect(write).rejects.toBeInstanceOf(WriteLocked);
+      expect([checks, c.monotonic()]).toEqual([2, 2 * CONFIRM_MS]);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    },
+  );
 
   it("reports a token read failure without entering or removing the lock", async () => {
     putLock(OTHER);
@@ -289,36 +309,42 @@ describe("withWriteLock", () => {
     ).rejects.toThrow(WriteLocked);
   });
 
-  it("no start time to read (Windows): a live reused pid's untouched lock is left over, once watched", async () => {
+  it("without a start time, both writers respect an untouched lock until its process exits", async () => {
     putLock(OTHER);
-    touchLock(Date.now() - 60_000); // not touched for a minute: its holder is gone
+    touchLock(Date.now() - 60_000);
     const c = lease();
-    let ran = false;
-    await withWriteLock(
-      dir,
-      async () => {
-        ran = true;
-      },
-      { alive: () => true, startOf: () => undefined, bootId: () => undefined, ...c },
+    const write = vi.fn(() => "saved");
+    expect(withWriteLockSync(dir, write, 0)).toBeUndefined();
+    await expect(
+      withWriteLock(dir, async () => write(), {
+        ...c,
+        alive: () => true,
+        startOf: () => undefined,
+        bootId: () => undefined,
+      }),
+    ).rejects.toMatchObject({ holder: OTHER_PID, legacy: false });
+    expect(c.monotonic()).toBe(WAIT_MS);
+    expect(write).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+    expect(await withWriteLock(dir, async () => write(), { alive: () => false, waitMs: 0 })).toBe(
+      "saved",
     );
-    // removed only after it stayed exactly as it was for CONFIRM_MS of the monotonic clock
-    expect([ran, c.monotonic()]).toEqual([true, CONFIRM_MS]);
     expect(existsSync(lock())).toBe(false);
   });
 
-  it("a lock not touched since before the system started is left over", async () => {
-    putLock(OTHER);
-    touchLock(Date.now() - 120_000);
-    const c = lease();
-    await withWriteLock(dir, async () => {}, {
-      alive: () => true,
-      startOf: () => undefined,
-      bootId: () => undefined,
-      uptime: () => 60, // up for a minute: the lock is from before
-      leaseMs: 3_600_000,
-      ...c,
-    });
-    expect(existsSync(lock())).toBe(false);
+  it("a timestamp before system startup cannot prove a live pid was reused", async () => {
+    const body = { ...OTHER, boot: "same", ticks: 10 };
+    putLock(body);
+    touchLock(1_000);
+    await expect(
+      withWriteLock(dir, async () => "ran", {
+        ...lease(),
+        alive: () => true,
+        bootId: () => "same",
+        startOf: () => undefined,
+      }),
+    ).rejects.toThrow(WriteLocked);
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(body);
   });
 
   it("a live holder that keeps touching its lock is never taken, however old it looked", async () => {
@@ -357,7 +383,6 @@ describe("withWriteLock", () => {
       alive: () => true,
       startOf: () => 10,
       bootId: () => "boot-1",
-      uptime: () => 600,
       waitMs: 30_000,
       ...c,
     });
@@ -451,8 +476,9 @@ describe("withWriteLock", () => {
           return stopped.resolve;
         },
         io: {
-          async readFile(path) {
-            const bytes = await REAL_IO.readFile(path);
+          async readFile(path, max) {
+            const bytes = await REAL_IO.readFile(path, max);
+            if (!beat) return bytes;
             captured.resolve();
             await stopped.promise;
             return bytes;
@@ -545,14 +571,327 @@ describe("withWriteLock", () => {
     expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
-  it("an empty lock is one being written: waited for, unless it is old", async () => {
+  it("a cleaner paused before unlink cannot remove a writer that has since entered", async () => {
+    const cleaning = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const c = lease();
+    c.offset = 60_000;
+    let other: Promise<unknown> | undefined;
+    const intruder = vi.fn(async () => {});
+    await withWriteLock(
+      dir,
+      async () => {
+        entered.resolve();
+        await expect(other).resolves.toBeInstanceOf(WriteLocked);
+        expect(intruder).not.toHaveBeenCalled();
+        expect(JSON.parse(readFileSync(owner(), "utf8")).pid).toBe(process.pid);
+      },
+      {
+        io: {
+          writeNew: async (path, data) => {
+            if (path.endsWith(".gitignore")) return REAL_IO.writeNew(path, data);
+            const file = await open(path, "wx");
+            try {
+              other = withWriteLock(dir, intruder, {
+                ...c,
+                pid: OTHER_PID,
+                alive: () => true,
+                io: {
+                  unlink: async (name) => {
+                    cleaning.resolve();
+                    await entered.promise;
+                    await REAL_IO.unlink(name);
+                  },
+                },
+              }).catch((error) => error);
+              await Promise.race([cleaning.promise, other]);
+              expect(c.monotonic()).toBe(CONFIRM_MS);
+              await file.writeFile(data);
+            } finally {
+              await file.close();
+            }
+          },
+        },
+      },
+    );
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it("a writer whose temporary file was removed cannot publish or enter", async () => {
+    const save = vi.fn(async () => {});
+    let lost = false;
+    await expect(
+      withWriteLock(dir, save, {
+        waitMs: 0,
+        io: {
+          rename: async (from, to) => {
+            rmSync(from);
+            putLock(OTHER);
+            lost = true;
+            await REAL_IO.rename(from, to);
+          },
+        },
+      }),
+    ).rejects.toThrow(WriteLocked);
+    expect(lost).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+  });
+
+  it("a shutdown save cannot enter if cleanup replaced its unfinished lock", async () => {
+    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const save = vi.fn(() => "saved");
+    let unfinished = "";
+    const spy = vi.mocked(writeFileSync).mockImplementation((path, data, options) => {
+      real.writeFileSync(path, data, options);
+      if (String(path).startsWith(lock())) {
+        unfinished = String(path);
+        spy.mockRestore();
+        rmSync(lock(), { recursive: true });
+        putLock(OTHER);
+      }
+    });
+    try {
+      expect(withWriteLockSync(dir, save, 0)).toBeUndefined();
+      expect(unfinished).toMatch(/\.tmp$/);
+      expect(save).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(["write", "rename"])("preserves a replacement after a failed %s", async (step) => {
+    const error = Object.assign(new Error("disk error"), { code: "EIO" });
+    const write = vi.fn(async () => {});
+    let replaced = "";
+    const fail = (path: string) => {
+      replaced = path;
+      rmSync(path);
+      writeFileSync(path, "notes");
+      throw error;
+    };
+    await expect(
+      withWriteLock(dir, write, {
+        io: {
+          writeNew: async (path, data) => {
+            await REAL_IO.writeNew(path, data);
+            if (path.endsWith(".tmp") && step === "write") fail(path);
+          },
+          rename: async (path) => fail(path),
+        },
+      }),
+    ).rejects.toHaveProperty("cause", error);
+    expect(write).not.toHaveBeenCalled();
+    expect(readFileSync(replaced, "utf8")).toBe("notes");
+  });
+
+  it.each(["staged", "destination", "published"])(
+    "refuses a replaced %s token before running the write",
+    async (step) => {
+      const write = vi.fn(async () => {});
+      let replaced = "";
+      const replace = (file: string) => {
+        replaced = file;
+        writeFileSync(file, "notes");
+      };
+      await expect(
+        withWriteLock(dir, write, {
+          waitMs: 0,
+          io: {
+            writeNew: async (path, data) => {
+              await REAL_IO.writeNew(path, data);
+              if (!path.endsWith(".tmp")) return;
+              if (step === "staged") replace(path);
+              if (step === "destination") replace(path.replace(/\.tmp$/, ".json"));
+            },
+            rename: async (from, to) => {
+              await REAL_IO.rename(from, to);
+              if (step === "published") replace(to);
+            },
+          },
+        }),
+      ).rejects.toBeInstanceOf(WriteLocked);
+      expect(write).not.toHaveBeenCalled();
+      expect(readFileSync(replaced, "utf8")).toBe("notes");
+    },
+  );
+
+  it.each(["create", "staged", "destination", "published", "release"])(
+    "a shutdown save preserves another file at %s",
+    async (step) => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let replaced = "";
+      const replace = (file: string) => {
+        replaced = file;
+        real.writeFileSync(file, "notes");
+      };
+      const save = vi.fn(() => {
+        if (step === "release") replace(owner());
+        return "saved";
+      });
+      const create = vi.mocked(writeFileSync).mockImplementation((path, data, options) => {
+        const file = String(path);
+        if (file.endsWith(".tmp") && step === "create") replace(file);
+        real.writeFileSync(path, data, options);
+        if (!file.endsWith(".tmp")) return;
+        if (step === "staged") replace(file);
+        if (step === "destination") replace(file.replace(/\.tmp$/, ".json"));
+      });
+      const rename = vi.mocked(renameSync).mockImplementation((from, to) => {
+        real.renameSync(from, to);
+        if (step === "published") replace(String(to));
+      });
+      try {
+        const result = withWriteLockSync(dir, save, 0);
+        expect(result).toEqual(step === "release" ? { value: "saved" } : undefined);
+        expect(save).toHaveBeenCalledTimes(step === "release" ? 1 : 0);
+        expect(readFileSync(replaced, "utf8")).toBe("notes");
+      } finally {
+        create.mockRestore();
+        rename.mockRestore();
+      }
+    },
+  );
+
+  it("leaves an older writer's empty token alone even if it fills after the last check", async () => {
     putLock("");
     await expect(
       withWriteLock(dir, async () => {}, { waitMs: 0, alive: () => true }),
     ).rejects.toThrow("another Kinetic is writing this project");
     touchLock(Date.now() - 60_000);
-    await withWriteLock(dir, async () => {}, { ...lease() });
+    const c = lease();
+    const file = owner();
+    let checks = 0;
+    const write = vi.fn(async () => {});
+    const result = withWriteLock(dir, write, {
+      ...c,
+      io: {
+        stat: async (path) => {
+          const st = await REAL_IO.stat(path);
+          if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2)
+            writeFileSync(file, JSON.stringify(OTHER));
+          return st;
+        },
+      },
+    });
+    await expect(result).rejects.toMatchObject({ legacy: true });
+    expect(write).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
+  });
+
+  const boot = "30666fe0-8101-479b-955d-735fbe11ed92";
+  const staged = JSON.stringify({ ...OTHER, boot, ticks: 12345 });
+  it.each([
+    "",
+    '{"pid":',
+    JSON.stringify(OTHER).slice(0, -5),
+    JSON.stringify(OTHER),
+    JSON.stringify({ ...OTHER, ticks: 0 }),
+    JSON.stringify({ ...OTHER, boot }),
+    staged.slice(0, staged.indexOf(boot) + 21),
+    staged.slice(0, -8),
+    staged.slice(0, -3),
+    staged,
+  ])("recovers an abandoned stage after the grace period (%s)", async (bytes) => {
+    putLock(bytes, "tmp");
+    const file = owner();
+    await expect(withWriteLock(dir, async () => {}, { waitMs: 0 })).rejects.toThrow(WriteLocked);
+    utimesSync(file, 1, 1);
+    const c = lease();
+    await withWriteLock(dir, async () => {}, { ...c, alive: () => true });
+    expect(c.monotonic()).toBe(CONFIRM_MS);
     expect(existsSync(lock())).toBe(false);
+  });
+
+  it.each([
+    '{"pid":1}',
+    '{"pid":1,"token":"1234',
+    '{"pid":1,"other":true}',
+    '{"pid":oops',
+    `${JSON.stringify(OTHER).slice(0, -1)}nonsense`,
+    JSON.stringify({ ...OTHER, unrelated: true }),
+    JSON.stringify({ ...OTHER, pid: -1 }),
+    JSON.stringify({ ...OTHER, pid: 0 }),
+    JSON.stringify({ ...OTHER, pid: 2 ** 32 }),
+    JSON.stringify({ ...OTHER, ticks: -1 }),
+    JSON.stringify({ ...OTHER, ticks: Number.MAX_SAFE_INTEGER + 1 }),
+    JSON.stringify({ ...OTHER, boot: 1 }),
+    JSON.stringify({ ...OTHER, boot: "malformed" }),
+    JSON.stringify({ ...OTHER, ticks: 3, boot }),
+    `${staged}\n`,
+    `${staged.slice(0, -2)}x`,
+  ])("leaves an old temporary file that cannot be this writer's token (%s)", async (text) => {
+    putLock(text, "tmp");
+    touchLock(Date.now() - 60_000);
+    const file = owner();
+    await expect(
+      withWriteLock(dir, async () => {}, { ...lease(), pollMs: CONFIRM_MS }),
+    ).rejects.toThrow(WriteLocked);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it.each(["name", "contents", "age", "read error", "file type", "replacement"])(
+    "needs continuous confirmation when the unfinished claim changes (%s)",
+    async (step) => {
+      putLock('{"pid":', "tmp");
+      const file = owner();
+      utimesSync(file, 1, 1);
+      let changed = false;
+      const c = lease((ms) => {
+        if (ms === 1000) changed = true;
+        if (ms === 4000) changed = false;
+      });
+      await withWriteLock(dir, async () => {}, {
+        ...c,
+        pollMs: 1000,
+        io: {
+          readdir: async (path) => (step === "name" && changed ? ["notes"] : REAL_IO.readdir(path)),
+          lstat: async (path) => {
+            if (path === file && changed) {
+              if (step === "file type") return REAL_IO.lstat(lock());
+              if (step === "replacement") {
+                const st = await REAL_IO.lstat(path);
+                st.ino = st.ino === 1 ? 2 : 1;
+                return st;
+              }
+            }
+            return REAL_IO.lstat(path);
+          },
+          readFile: async (path, max) => {
+            if (path === file && changed) {
+              if (step === "contents") return Buffer.from("notes");
+              if (step === "read error") throw Object.assign(new Error("busy"), { code: "EBUSY" });
+            }
+            return REAL_IO.readFile(path, max);
+          },
+          stat: async (path) => {
+            const st = await REAL_IO.stat(path);
+            if (step === "age" && changed) st.mtimeMs = c.now();
+            return st;
+          },
+        },
+      });
+      expect(c.monotonic()).toBe(4000 + CONFIRM_MS);
+    },
+  );
+
+  it("distinguishes an empty lock directory from an empty legacy file during confirmation", async () => {
+    mkdirSync(lock(), { recursive: true });
+    utimesSync(lock(), 1, 1);
+    const original = join(dir, "original");
+    const c = lease((ms) => {
+      if (ms === 1000) {
+        renameSync(lock(), original);
+        writeFileSync(lock(), "");
+        utimesSync(lock(), 1, 1);
+      } else if (ms === 4000) {
+        rmSync(lock());
+        renameSync(original, lock());
+      }
+    });
+    await withWriteLock(dir, async () => {}, { ...c, pollMs: 1000 });
+    expect(c.monotonic()).toBe(4000 + CONFIRM_MS);
   });
 
   it("a legacy exclusive file create cannot enter while a new owner writes", async () => {
@@ -578,6 +917,65 @@ describe("withWriteLock", () => {
     ).rejects.toThrow(WriteLocked);
   });
 
+  it.each(["settings.json", "project.json"] as const)(
+    "a pause at the last rename of %s cannot lose another writer's save (#410)",
+    async (name) => {
+      const file = join(dir, name);
+      const project = name === "project.json";
+      writeFileSync(file, JSON.stringify(project ? exampleProject() : { version: 2, values: {} }));
+      // The second process sees a minute without a heartbeat and cannot check the start time.
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      let attempts = 0;
+      let saved = false;
+      const rename = async (from: string, to: string) => {
+        if (to === file) {
+          if (++attempts === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          const c = lease();
+          c.offset = 60_000;
+          await withWriteLock(
+            dir,
+            async () => {
+              const other = JSON.parse(readFileSync(file, "utf8"));
+              other.arrived = true;
+              writeFileSync(file, JSON.stringify(other));
+              saved = true;
+            },
+            {
+              ...c,
+              pid: OTHER_PID,
+              alive: () => true,
+              bootId: () => undefined,
+              startOf: () => undefined,
+            },
+          ).catch((error) => {
+            if (!(error instanceof WriteLocked)) throw error;
+          });
+        }
+        return REAL_IO.rename(from, to);
+      };
+      try {
+        if (project) {
+          const result = await applyProjectBatch(
+            dir,
+            [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+            { rename },
+          );
+          expect(result).not.toHaveProperty("problem");
+        } else {
+          const app = await KeyedFile.load(dir, name, { rename });
+          await app.file.set("a.b.app", 1);
+        }
+        expect(attempts).toBe(2);
+        const disk = JSON.parse(readFileSync(file, "utf8"));
+        expect({ saved, arrived: !!disk.arrived }).toEqual({ saved: false, arrived: false });
+        if (project) expect(disk.tracks[1].clips[1].from).toBe(150);
+        else expect(disk.values["a.b.app"]).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("recovers an abandoned empty lock after the grace period", async () => {
     mkdirSync(lock(), { recursive: true });
     utimesSync(lock(), 1, 1);
@@ -585,7 +983,7 @@ describe("withWriteLock", () => {
     expect(existsSync(lock())).toBe(false);
   });
 
-  it.each(["notes.txt", "1234567890abcdef.json"])(
+  it.each(["notes.txt", "1234567890abcdef.json", "1234567890abcdef.tmp"])(
     "leaves unexpected contents at %s untouched",
     async (name) => {
       mkdirSync(lock(), { recursive: true });
@@ -836,7 +1234,7 @@ describe("withWriteLock", () => {
     }
   });
 
-  it("a synchronous write knows this process's own lock at each of its steps", async () => {
+  it("a shutdown save shares only this process's active lock", async () => {
     const seen: string[] = [];
     const sync = (step: string) => {
       if (existsSync(lock()) && withWriteLockSync(dir, () => "ran", 0)?.value === "ran")
@@ -848,26 +1246,30 @@ describe("withWriteLock", () => {
           await REAL_IO.mkdir(path, recursive);
           sync("made, not named");
         },
+        writeNew: async (path, data) => {
+          await REAL_IO.writeNew(path, data);
+          sync("staged");
+        },
         unlink: async (path) => {
+          sync("releasing");
           await REAL_IO.unlink(path);
           sync("name gone");
         },
       },
     });
-    expect(seen).toEqual(["made, not named", "held", "name gone"]);
+    expect(seen).toEqual(["held"]);
     putLock({ ...OTHER, pid: process.pid });
     expect(withWriteLockSync(dir, () => "ran", 0)).toBeUndefined();
     rmSync(join(lock(), `${OTHER.token}.json`));
     expect(withWriteLockSync(dir, () => "ran", 0)).toBeUndefined(); // another's, not named yet
   });
 
-  it("reserves this process’s token before the lease is visible on disk", async () => {
+  it("reserves this process's token before publishing the lock", async () => {
     let checked = false;
     await withWriteLock(dir, async () => {}, {
       io: {
-        writeNew: async (path, data) => {
-          await REAL_IO.writeNew(path, data);
-          if (path.endsWith(".gitignore")) return;
+        rename: async (from, to) => {
+          await REAL_IO.rename(from, to);
           await expect(withWriteLock(dir, async () => {}, { waitMs: 0 })).rejects.toThrow(
             WriteLocked,
           );
@@ -950,6 +1352,17 @@ describe("withWriteLock", () => {
     expect(JSON.parse(readFileSync(owner(), "utf8"))).toEqual(OTHER);
   });
 
+  it("a matching token alone cannot authorize shutdown or release", async () => {
+    const save = vi.fn(() => "saved");
+    await withWriteLock(dir, async () => {
+      const body = JSON.parse(readFileSync(owner(), "utf8"));
+      writeFileSync(owner(), JSON.stringify({ ...body, pid: OTHER_PID }));
+      withWriteLockSync(dir, save, 0);
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(owner(), "utf8")).pid).toBe(OTHER_PID);
+  });
+
   it.each(["read", "close"])("releases its owner file if the claim fails at %s", async (step) => {
     const error = Object.assign(new Error("claim failed"), { code: "EIO" });
     await expect(
@@ -997,6 +1410,71 @@ describe("withWriteLock", () => {
     const real = process.platform;
     beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
     afterEach(() => Object.defineProperty(process, "platform", { value: real }));
+    it("cleans up after failed publication when the folder is briefly denied", async () => {
+      const failure = Object.assign(new Error("cannot publish"), { code: "EIO" });
+      let denied = false;
+      await expect(
+        withWriteLock(dir, async () => {}, {
+          io: {
+            rename: () => Promise.reject(failure),
+            rmdir: async (path) => {
+              if (!denied) {
+                denied = true;
+                throw Object.assign(new Error("denied"), { code: "EPERM" });
+              }
+              await REAL_IO.rmdir(path);
+            },
+          },
+        }),
+      ).rejects.toHaveProperty("cause", failure);
+      expect(denied).toBe(true);
+      expect(existsSync(lock())).toBe(false);
+    });
+
+    it("retries brief denials while releasing a shutdown save", async () => {
+      const { unlinkSync, rmdirSync } = await import("node:fs");
+      const denied = () => {
+        throw Object.assign(new Error("denied"), { code: "EPERM" });
+      };
+      vi.mocked(unlinkSync).mockImplementationOnce(denied);
+      vi.mocked(rmdirSync).mockImplementationOnce(denied);
+      expect(withWriteLockSync(dir, () => "saved")).toEqual({ value: "saved" });
+      expect(existsSync(lock())).toBe(false);
+    });
+
+    it.each(["shutdown", "release", "reap", "stage"])(
+      "checks ownership again if %s removal is denied",
+      async (step) => {
+        let replaced = "";
+        const denied = (file: string) => {
+          replaced = file;
+          writeFileSync(file, "notes");
+          throw Object.assign(new Error("denied"), { code: "EPERM" });
+        };
+        if (step === "shutdown") {
+          const { unlinkSync } = await import("node:fs");
+          vi.mocked(unlinkSync).mockImplementationOnce((file) => denied(String(file)));
+          expect(withWriteLockSync(dir, () => "saved")).toEqual({ value: "saved" });
+        } else {
+          if (step === "reap") putLock(OTHER);
+          const write = withWriteLock(dir, async () => "saved", {
+            waitMs: 0,
+            alive: () => false,
+            io: {
+              rename: async (from, to) => {
+                if (step === "stage") throw new Error("rename failed");
+                await REAL_IO.rename(from, to);
+              },
+              unlink: async (file) => (replaced ? REAL_IO.unlink(file) : denied(file)),
+            },
+          });
+          if (step === "stage") await expect(write).rejects.toThrow("rename failed");
+          else if (step === "reap") await expect(write).rejects.toBeInstanceOf(WriteLocked);
+          else await expect(write).resolves.toBe("saved");
+        }
+        expect(readFileSync(replaced, "utf8")).toBe("notes");
+      },
+    );
     /** Denies the lock's folder `times` times, on a clock that only a wait moves on. */
     const denying = (code: string, times: number) => {
       let mono = 0;
