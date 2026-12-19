@@ -148,7 +148,7 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
-/** Resolves once the snapshots asked for so far have ended. */
+/** Resolves once the installed project's snapshots have ended. */
 let snapshotsTaken: () => Promise<void>;
 let finishSnapshots: () => Promise<void>;
 let rendererGone: (close: boolean) => Promise<string | undefined>;
@@ -156,6 +156,8 @@ let creates: CreatesInFlight;
 let stalled = false;
 let closeWaitMs: number | undefined;
 let holdCopy: (() => Promise<void>) | undefined;
+let holdState: (() => Promise<void>) | undefined;
+let drainFixtureWrites: () => Promise<void>;
 /** Main's own open request (launch folder, second launch, last project). */
 let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
@@ -203,7 +205,14 @@ beforeEach(async () => {
   sent.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
-  const service = new SettingsService(await SettingsStores.load(home, {}));
+  const service = new SettingsService(
+    await SettingsStores.load(home, {
+      async writeFile(path, data) {
+        if (path.includes("state.json")) await holdState?.();
+        await REAL_IO.writeFile(path, data);
+      },
+    }),
+  );
   creates = new CreatesInFlight();
   const h = registerBridgeHandlers({
     creates,
@@ -230,17 +239,43 @@ beforeEach(async () => {
   dispose = () => h.dispose();
   snapshotsTaken = () => h.whenSnapshotsTaken();
   finishSnapshots = h.finishSnapshots;
+  drainFixtureWrites = async () => {
+    // A refused switch can still be copying its candidate. A launch sends the payload
+    // before its state write finishes. Both can still write into the temporary home.
+    await h.finishSnapshots();
+    await service.whenWritten();
+  };
   rendererGone = h.rendererGone;
   openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
-  // a snapshot still running writes into the folder removed below
-  await snapshotsTaken();
+  await drainFixtureWrites();
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });
+
+function heldFixtureWrite() {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  return {
+    hold() {
+      started.resolve();
+      return release.promise;
+    },
+    started: started.promise,
+    release: release.resolve,
+    async expectTeardownToWait() {
+      const drained = vi.fn();
+      const ending = drainFixtureWrites().then(drained);
+      await turn();
+      expect(drained).not.toHaveBeenCalled();
+      release.resolve();
+      await ending;
+    },
+  };
+}
 
 describe("renderer recovery belongs to the open project", () => {
   const draw = { clipId: "box", component: "Rect", frame: 1 };
@@ -1233,6 +1268,25 @@ describe("snapshots of the open project (plan Task 21)", () => {
     expect(await listSnapshots(project)).toHaveLength(1);
   });
 
+  it("teardown waits for a refused switch's opening copy in the temporary home (#420)", async () => {
+    const releaseProject = await openHeld();
+    const candidate = heldFixtureWrite();
+    holdCopy = candidate.hold;
+    try {
+      stalled = true;
+      expect(await call("project:open", home)).toMatchObject({ ok: false, cause: "stillSaving" });
+      await candidate.started;
+      releaseProject();
+      await snapshotsTaken();
+      await candidate.expectTeardownToWait();
+      expect(await listSnapshots(home)).toHaveLength(1);
+    } finally {
+      stalled = false;
+      releaseProject();
+      candidate.release();
+    }
+  });
+
   it.each(["opened", "refused"])(
     "a switch that waits for the old project copies the new one as it was read (%s, #283)",
     async (how) => {
@@ -1589,5 +1643,22 @@ describe("an open main is asked for while the page runs (a second launch, Task 2
     expect(sent.filter((m) => m.channel === "project:openRequested")).toEqual([]);
     listeners.get("project:listening")?.(ui);
     await vi.waitFor(() => expect(sent.some((m) => m.channel === "project:payload")).toBe(true));
+  });
+
+  it("teardown waits for the launch's pending state write after the payload (#420)", async () => {
+    const state = heldFixtureWrite();
+    holdState = state.hold;
+    try {
+      openFolder(project);
+      listeners.get("project:listening")?.(ui);
+      await state.started;
+      expect(sent.some((m) => m.channel === "project:payload")).toBe(true);
+      await finishSnapshots();
+      await state.expectTeardownToWait();
+      expect(JSON.parse(readFileSync(join(home, "state.json"), "utf8")).lastProject).toBe(project);
+    } finally {
+      holdState = undefined;
+      state.release();
+    }
   });
 });
