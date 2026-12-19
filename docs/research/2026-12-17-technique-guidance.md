@@ -2,6 +2,8 @@
 
 Research record, 2026-12-17. Part of [#415](https://github.com/cascadingdynamo/kinetic/issues/415). It records what was tried and what it showed. It approves nothing.
 
+> **[Later decision](../../ROADMAP.md#next-in-this-order).** The trial is complete. Kinetic will keep the existing technique listing in `learn` without expanding it. Separate issues track the follow-up work.
+
 ## Summary
 
 Kinetic can list "technique folders": written guidance in a project that an agent may find and read. Two small experiments asked whether such guidance helps.

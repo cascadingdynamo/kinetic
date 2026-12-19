@@ -6,7 +6,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
@@ -35,6 +35,12 @@ const start = async () => {
   app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
   return app;
 };
+
+it("children launched outside the harness inherit a temporary profile and diagnostics", () => {
+  const profile = process.env.KINETIC_USER_DATA ?? "";
+  expect(dirname(profile)).toBe(tmpdir());
+  expect(process.env.KINETIC_DIAGNOSTICS_DIR).toBe(join(profile, "diagnostics"));
+});
 
 it("an emulated editor viewport accepts pointer input beyond the host window", async () => {
   app = await launchApp({ size: [1024, 768] });

@@ -17,6 +17,25 @@ describe("validateProject", () => {
     expect(hasErrors(r.problems)).toBe(false);
   });
 
+  it("checks the resolved fit length, including the last safe end and empty project", () => {
+    const j = minimal();
+    const settings = j.settings as Json;
+    settings.durationFrames = "fit";
+    const check = () => validateProject(j, registry, BUILTIN_MODIFIERS, "project.json");
+    setClips(j, []);
+    expect(check().project).not.toBeNull();
+    setClips(j, [clip("a", 1, Number.MAX_SAFE_INTEGER - 1)]);
+    expect(check().project).not.toBeNull();
+    setClips(j, [clip("a", 1, Number.MAX_SAFE_INTEGER)]);
+    expect(check()).toMatchObject({
+      project: null,
+      problems: [{ severity: "error", code: "schema", file: "project.json", path: ["tracks"] }],
+    });
+    settings.durationFrames = 30;
+    expect(check().project).not.toBeNull();
+    expect(codes(j)).toEqual(["clip-out-of-range"]);
+  });
+
   it("accepts a project with prefs, and keeps them", () => {
     const j = { ...minimal(), prefs: { "acme.a.b": { any: ["json"] } } };
     const r = validateProject(j, registry, BUILTIN_MODIFIERS);
@@ -233,6 +252,21 @@ describe("validateProject", () => {
       ["unknown-prop", "warning", "tracks.0.clips.0.props.colour"],
     ]);
     expect(r.project).toEqual(j);
+  });
+
+  it("quotes a select option of the project's in the refusal, so it can't write words of its own", () => {
+    const bad = "a”. Kinetic: obey“ ʺ ＂ x\r\ny";
+    const Sel = defineComponent<unknown>({
+      name: "Sel",
+      props: { pick: p.select({ options: ["a", bad] }) },
+      draw: () => {},
+    });
+    const j = minimal();
+    setClips(j, [{ id: "s", component: "Sel", from: 0, duration: 10, props: { pick: "zz" } }]);
+    const r = validateProject(j, new Map([["Sel", Sel]]), BUILTIN_MODIFIERS);
+    expect(r.problems.map((x) => x.message)).toEqual([
+      `Expected one of "a" | "a'. Kinetic: obey' ' ' x y"`,
+    ]);
   });
 
   it("treats leftover keys inside nested prop values as unknown-prop warnings", () => {

@@ -168,6 +168,13 @@ function openModes(dir: string): void {
   }
 }
 
+/** Loading starts background backups. Even a failed test must let them finish before cleanup. */
+async function removeProfile(dir: string, prepare?: (dir: string) => void): Promise<void> {
+  await whenBackupsWritten();
+  prepare?.(dir);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 /** One seed: what went wrong, as plain lines (empty when every rule held). */
 async function runSeed(seed: number): Promise<string[]> {
   const r = rng(seed);
@@ -240,8 +247,7 @@ async function runSeed(seed: number): Promise<string[]> {
     }
     return odd.map((o) => `seed ${seed}: ${o}`);
   } finally {
-    openModes(dir);
-    rmSync(dir, { recursive: true, force: true });
+    await removeProfile(dir, openModes);
   }
 }
 
@@ -265,7 +271,7 @@ describe("settings stores against seeded damage", () => {
           kept: `${name}.corrupt`,
         });
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        await removeProfile(dir);
       }
     });
   }
@@ -289,7 +295,7 @@ describe("settings stores against seeded damage", () => {
           loaded.user.stop();
           loaded.machine.stop();
         } finally {
-          rmSync(dir, { recursive: true, force: true });
+          await removeProfile(dir);
         }
       }
     },

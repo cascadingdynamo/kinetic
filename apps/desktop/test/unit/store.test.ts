@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
@@ -28,13 +29,13 @@ describe("worker problems", () => {
   const schema: Problem = {
     severity: "error",
     code: "schema",
-    message: "durationFrames must be at least 1",
+    message: say`durationFrames must be at least 1`,
     path: ["tracks", 0, "clips", 0, "duration"],
   };
   const asset: Problem = {
     severity: "warning",
     code: "missing-asset-file",
-    message: "a",
+    message: say`a`,
     path: [],
   };
 
@@ -102,11 +103,30 @@ describe("worker problems", () => {
     expect(s().checksSettled).toBe(false);
   });
 
-  it("a project from a newer Kinetic is never drawn, so its checks are settled at open", () => {
-    const p = payload();
-    s().applyPayload({ ...p, load: p.load ? { ...p.load, readOnly: "newer-version" } : null });
-    expect(s().checksSettled).toBe(true);
-  });
+  it.each(["open", "reload"] as const)(
+    "a newer project needs no readable settings or worker check on %s",
+    (reason) => {
+      if (reason === "reload") {
+        s().applyPayload(payload());
+        s().setFrame(35);
+        s().play();
+      }
+      const load = {
+        project: { schemaVersion: 99 },
+        componentCode: "",
+        assets: [],
+        readOnly: "newer-version" as const,
+      };
+      s().applyPayload(payload({ reason, load }));
+      expect(s().project?.load).toBe(load);
+      expect(s().project?.length).toBe(0);
+      expect(s().playback).toMatchObject({ frame: 0, playing: false });
+      expect(s().problems).toEqual([]);
+      expect(s().checksSettled).toBe(true);
+      s().showDocument({ prefs: { flag: true } });
+      expect(s().project?.load).toBe(load);
+    },
+  );
 
   it("a late answer for an older load settles nothing", () => {
     s().applyPayload(payload());
@@ -136,7 +156,7 @@ describe("store", () => {
 
   it("applyPayload with load null keeps last good project, replaces problems", () => {
     s().applyPayload(payload());
-    const bad: Problem = { severity: "error", code: "json-syntax", message: "x", path: [] };
+    const bad: Problem = { severity: "error", code: "json-syntax", message: say`x`, path: [] };
     s().applyPayload(payload({ load: null, problems: [bad], reason: "reload" }));
     expect(s().project?.name).toBe("p");
     expect(s().problems).toEqual([bad]);
@@ -255,6 +275,12 @@ describe("the project's length (#273)", () => {
       tracks: [{ clips: [{ from: 10, duration: 50 }] }],
     });
     expect(s().project?.length).toBe(60);
+  });
+  it("keeps the whole previous document if an optimistic edit has unusable timing", () => {
+    s().applyPayload(fit([{ from: 1, duration: 2 }]));
+    const previous = s().project;
+    s().showDocument(fit([{ from: 1, duration: Number.MAX_SAFE_INTEGER }]).load?.project);
+    expect(s().project).toBe(previous);
   });
   it("playing, looping, when the length drops to 0 (an agent removes every clip): it pauses (r3 I2)", () => {
     s().applyPayload(fit([{ from: 0, duration: 40 }]));

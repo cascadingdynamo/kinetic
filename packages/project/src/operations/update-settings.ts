@@ -1,4 +1,4 @@
-import { FIT_TO_CLIPS, type LengthSetting, p as props } from "@kinetic/engine";
+import { FIT_TO_CLIPS, joined, type LengthSetting, named, p as props, say } from "@kinetic/engine";
 import { z } from "zod";
 import { rescaleFrames } from "../frame-values.js";
 import { projectSchema } from "../schema.js";
@@ -116,10 +116,11 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
   }) as z.ZodType<UpdateSettingsPayload>,
 
   validate(doc, p, ctx) {
-    if (changes(p).length === 0) return `Give at least one setting to change (${NAMES.join(", ")})`;
+    if (changes(p).length === 0)
+      return say`Give at least one setting to change (${joined(NAMES.map(named), ", ")})`;
     const s = doc.settings;
     if (typeof s !== "object" || s === null || Array.isArray(s))
-      return "settings in project.json is not an object";
+      return say`settings in project.json is not an object`;
     const r = rescaled(doc, p, ctx);
     return "problem" in r ? r.problem : null;
   },

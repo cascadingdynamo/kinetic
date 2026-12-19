@@ -16,12 +16,22 @@ export const safeZones = {
   "command.safeZones.crop": {
     text: "Safe Zones: Crop Marks",
     slot: "menu",
-    note: "Ctrl+K on/off command with a check: marks where taller phones crop the video's sides.",
+    note: "Ctrl+K on/off command with a check: marks where screens crop the video.",
   },
   "command.safeZones.optional": {
     text: "Safe Zones: Optional Areas",
     slot: "menu",
     note: "Ctrl+K on/off command with a check: the same as Show Optional Areas in the Safe Zones menu.",
+  },
+  "command.safeZones.edit": {
+    text: "Edit Safe Zones…",
+    slot: "menu",
+    note: "Preview menu and palette action that opens the Safe Zones editor.",
+  },
+  "command.safeZones.edit.does": {
+    text: "Creates, edits or imports a set of safe zones",
+    slot: "description",
+    note: "Palette action line for the Safe Zones editor.",
   },
   "command.safeZones.showFolder": {
     text: "Show Safe Zones Folder",
@@ -36,7 +46,7 @@ export const safeZones = {
   "safeZones.crop": {
     text: "Crop Marks",
     slot: "menu",
-    note: "On/off item of the Safe Zones menu: marks where taller phones crop the video's sides.",
+    note: "On/off item of the Safe Zones menu: marks where screens crop the video.",
   },
   "safeZones.optional": {
     text: "Show Optional Areas",
@@ -44,7 +54,7 @@ export const safeZones = {
     note: "On/off item of the Safe Zones menu: also hatches the areas an app covers only sometimes (the same setting as the Settings row).",
   },
   "safeZones.crop.hint": {
-    text: "Mark where taller phones crop the sides.",
+    text: "Mark where screens crop the video.",
     slot: "description",
     note: "Tooltip beside the Crop Marks item of the Safe Zones menu.",
   },

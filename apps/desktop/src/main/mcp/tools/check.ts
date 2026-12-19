@@ -3,7 +3,13 @@
  * those frames and gives the clips that fail. It says whether Kinetic can draw the project, never
  * how smoothly it plays or whether it looks right.
  */
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import {
   hasErrors,
   lastFrame,
@@ -16,8 +22,9 @@ import {
 import { z } from "zod";
 import type { DrawCost } from "../../../worker/protocol.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER } from "../budgets.js";
+import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cut } from "../items.js";
+import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 
@@ -107,6 +114,7 @@ const output = z.strictObject({
 
 /** What to do about a clip that fails to draw. */
 const FIXES: Readonly<Record<ClipError["kind"], string>> = {
+  crashed: "Correct the component's code or ask the user to choose Try Again in Live Checks.",
   "unknown-component": `Use a component that find lists, or correct or write the component's file. ${WRITE_COMPONENT}`,
   "draw-threw": "Correct the component's code, or the props that this clip gives it.",
   "missing-asset":
@@ -144,7 +152,7 @@ interface Range {
 export function rangeOf(
   { from_frame, to_frame }: { from_frame?: number | undefined; to_frame?: number | undefined },
   json: unknown,
-): Range | null | (Refusal & { fix: string }) {
+): Range | null | (Refusal & { fix: Sentence }) {
   if (from_frame === undefined && to_frame === undefined) return null;
   const end = lastFrame(json);
   const [first, last] = [from_frame ?? 0, to_frame ?? end];
@@ -152,9 +160,9 @@ export function rangeOf(
   const field = first > end || (first > last && to_frame !== undefined) ? "from_frame" : "to_frame";
   return {
     code: "check.badRange",
-    message: `Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
+    message: say`Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
     field,
-    fix: `Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
+    fix: say`Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
   };
 }
 
@@ -180,8 +188,8 @@ async function inspected(
         unfinished: {
           severity: "error",
           code: "load-unfinished",
-          message: `The project didn't finish loading in the ${SECONDS} s a call has, so this doesn't say whether it can be drawn.`,
-          fix: "Check again. If it stops here again, look for slow code outside draw in the components, or large assets.",
+          message: say`The project didn't finish loading in the ${SECONDS} s a call has, so this doesn't say whether it can be drawn.`,
+          fix: say`Check again. If it stops here again, look for slow code outside draw in the components, or large assets.`,
         },
       };
     // by name: this file may not import the render window's
@@ -227,15 +235,15 @@ async function draw(
       component: "",
       frame: next,
       kind: "timed-out" as const,
-      message: "draw() took too long and was stopped",
+      message: say`draw() took too long and was stopped`,
     }));
     failed = failuresOf(stopped, clip, faults);
     const unfinished: Found = {
       severity: "error",
       code: "frame-unfinished",
-      message: `Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
+      message: say`Frame ${next} took too long to finish: its other clips weren't drawn, so they may fail too.`,
       at_frame: next,
-      fix: `Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
+      fix: say`Correct the clips named here, or go on with from_frame ${next}. If it stops there again, make the components on that frame draw or load faster.`,
     };
     return { failed, next, costs, unfinished };
   }
@@ -314,7 +322,7 @@ export function failuresOf(
       failed.set(key, {
         severity: "error",
         code: e.kind,
-        message: cut(e.message, 500),
+        message: cutSentence(e.message, 500),
         clip: clip(e.clipId),
         at_frame: e.frame,
         failed_frames: 1,
@@ -329,13 +337,21 @@ export function failuresOf(
 const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   severity: p.severity,
   code: p.code,
-  message: cut(p.message, 500),
+  message: cutSentence(p.message, 500),
   ...(p.clipId === undefined ? {} : { clip: clip(p.clipId) }),
   ...(p.path.length === 0 ? {} : { path: cut(p.path.join(".")) }),
   ...place(p),
   ...(p.code === "unknown-component" ? { fix: FIXES[p.code] } : {}),
+  ...(p.code === "crashed"
+    ? {
+        fix:
+          p.clipId === undefined
+            ? say`Change the component code or ask the user to choose Try Again in Preview.`
+            : FIXES.crashed,
+      }
+    : {}),
   ...(p.code === "component-build"
-    ? { fix: `Correct the component's file. ${WRITE_COMPONENT}` }
+    ? { fix: say`Correct the component's file. ${WRITE_COMPONENT}` }
     : {}),
   ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
 });
@@ -378,7 +394,7 @@ interface Last {
 }
 const lastOf = new Map<string, Last>();
 
-const size = (v: unknown) => JSON.stringify(v).length + 1;
+const size = (v: unknown) => sizeOf(v) + 1;
 const MORE = ' Not everything fitted: {"more":true} gives the rest.';
 
 /** The next answer of `last`: as many of the problems left as fit, the places of one in part if

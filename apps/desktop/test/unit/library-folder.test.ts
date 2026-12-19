@@ -1,7 +1,7 @@
 /**
- * "Show Safe Zones Folder" in main (`main/library-folder.ts`): the library code's one write. It
- * makes the fixed folder (empty) if it is missing and opens it; it never writes a file. Everything
- * runs in a temp folder, with a fake file manager.
+ * "Show Safe Zones Folder" in main (`main/library-folder.ts`).
+ * It makes the fixed folder (empty) if it is missing and opens it. It never writes a file.
+ * Everything runs in a temp folder with a fake file manager.
  */
 import {
   chmodSync,

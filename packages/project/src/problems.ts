@@ -1,3 +1,5 @@
+import { joined, type Sentence, say } from "@kinetic/engine";
+
 export type ProblemCode =
   | "json-syntax"
   | "json-too-deep"
@@ -16,6 +18,7 @@ export type ProblemCode =
   | "asset-kind-mismatch"
   | "asset-not-set"
   | "component-build"
+  | "crashed"
   | "unreadable-asset-file"
   | "missing-asset-file"
   | "project-folder-gone"
@@ -33,7 +36,8 @@ export interface Problem {
   /** A suggestion is advice (the "make it a prop" hint): it never fails a command or a write. */
   severity: "error" | "warning" | "suggestion";
   code: ProblemCode;
-  message: string;
+  /** Kinetic's words: project text in it only `quoted`. */
+  message: Sentence;
   path: (string | number)[];
   clipId?: string;
   file?: string;
@@ -53,11 +57,11 @@ export interface Problem {
 export const MAX_NAMED_PLACES = 3;
 
 /** The first few of `places` in words, and how many more there are. */
-export function firstPlaces(places: readonly string[]): string {
+export function firstPlaces(places: readonly Sentence[]): Sentence {
   const named = places.slice(0, MAX_NAMED_PLACES);
   const more = places.length - named.length;
-  const last = more > 0 ? `${more} more` : named.length > 1 ? named.pop() : undefined;
-  return last === undefined ? named.join(", ") : `${named.join(", ")} and ${last}`;
+  const last = more > 0 ? say`${more} more` : named.length > 1 ? named.pop() : undefined;
+  return last === undefined ? joined(named, ", ") : say`${joined(named, ", ")} and ${last}`;
 }
 
 export function hasErrors(problems: Problem[]): boolean {

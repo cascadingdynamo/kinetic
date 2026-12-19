@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, beforeAll, expect } from "vitest";
 import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
+import type { auditNames } from "../helpers/accessible-names.js";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { slowWritesMs } from "../helpers/test-timeouts.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
@@ -376,6 +377,7 @@ export interface WindowDriver {
   zoom(): Promise<number>;
   /** As the harness's `axNode`, in this window's accessibility tree. */
   axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+  axNames(): Promise<ReturnType<typeof auditNames>>;
   /** As the harness's `ime`, to this window's focused element. */
   ime(step: { compose: string } | { commit: string }): Promise<void>;
   /** As the harness's `editCommand`, in this window. */
@@ -467,6 +469,8 @@ export interface AppHarness {
   /** The first element matching `selector` in Chromium's accessibility tree: whether it is
       ignored (and why: "inertElement" behind a modal dialog, say) and its name; null if none. */
   axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+  /** Focusable names and findings from the whole Chromium accessibility tree. */
+  axNames(): Promise<ReturnType<typeof auditNames>>;
   /** An input method's step at the focused element, through the DevTools protocol: `compose`
       opens or updates a composition with that text, `commit` ends it with its text (an IME's or
       a dictation tool's). Resolves once sent; `settle()` before reading its effect. */
@@ -842,6 +846,8 @@ export async function launchApp(o: {
     async axNode(selector) {
       return await driver.call({ cmd: "axNode", selector });
     },
+    axNames: () =>
+      order.readOther(() => driver.call<ReturnType<typeof auditNames>>({ cmd: "axNames" })),
     async ime(step) {
       await driver.call({ cmd: "ime", ...step });
     },
@@ -914,6 +920,7 @@ export async function launchApp(o: {
         prefs: () => step({ op: "prefs" }),
         zoom: () => step({ op: "zoom" }),
         axNode: (selector) => step({ op: "axNode", selector }),
+        axNames: () => step({ op: "axNames" }),
         ime: async (s) => void (await step({ op: "ime", ...s })),
         editCommand: (what) => step({ op: "edit", what }),
       };

@@ -4,16 +4,25 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, ProjectDoc, Refusal, Touched } from "@kinetic/project";
+import type {
+  OperationCall,
+  Problem,
+  ProjectDoc,
+  Refusal,
+  Touched,
+  ZoneSet,
+} from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
+import type { RenderState } from "./render-recovery.js";
+import type { SafeZoneResult, SafeZoneSource } from "./safe-zone-files.js";
 import type {
   ImportPlan,
   ImportResult,
@@ -102,9 +111,15 @@ export interface SnapshotInfo {
   edits: number | null;
 }
 
-export type SnapshotPreview = { token: string; load: LoadPayload | null } | { refusal: Refusal };
+/** A refusal the user reads in the window: its words may be the window's own (`t`), with the user's
+    data in them. It never goes to an agent, which gets `Refusal`, in Kinetic's sentences. */
+export type ShownRefusal = Omit<Refusal, "message"> & { message: string };
+
+export type SnapshotPreview =
+  | { token: string; load: LoadPayload | null }
+  | { refusal: ShownRefusal };
 export type SnapshotAnswer =
-  | { refusal: Refusal }
+  | { refusal: ShownRefusal }
   | {
       ok: true;
       undo?: string;
@@ -125,8 +140,10 @@ export interface ProjectPayload {
   sessionId?: number;
   dir: string;
   name: string;
-  /** null when the project can't be rendered (see `problems`) */
+  /** null when the project can't be rendered (see `problems`) or the read was superseded. */
   load: LoadPayload | null;
+  /** Main finished a newer write while this read was bundling. Only file observers need it. */
+  superseded?: true;
   problems: Problem[];
   changed: string[];
   reason: "open" | "reload" | "gone";
@@ -141,6 +158,8 @@ export interface ProjectPayload {
       used. Main asks for a reload after every write and tries a failed one once more; if that
       fails too, the next change to the files reloads. Absent on a payload that read nothing. */
   writes?: number;
+  /** This read includes the previous page's writes. Their answers cannot reach this page. */
+  previousPageWrite?: true;
   /** The project-local prefs (`.kinetic/prefs.json`, unknown ids kept), on an open payload only:
       main reads them before it sends the open, so the page's first frame of the project has them
       ({} when there are none or the file can't be used). */
@@ -364,6 +383,18 @@ export interface KineticBridge {
         name order. A missing folder gives an empty list. Rejects, with a message fit to show,
         when the folder can't be listed. */
     safeZones(): Promise<SafeZoneFile[]>;
+    /** Open a listed name for editing. Its revision belongs to this file only. */
+    openSafeZoneSet(
+      file: string,
+    ): Promise<SafeZoneResult<{ set: ZoneSet; source: SafeZoneSource }>>;
+    /** A null source creates a new set. Only an unchanged source can be replaced. */
+    saveSafeZoneSet(
+      set: ZoneSet,
+      source: SafeZoneSource | null,
+    ): Promise<SafeZoneResult<{ file: string }>>;
+    /** Main picks both paths. Import opens a draft, Export makes a new file. Null means cancelled. */
+    importSafeZoneSet(): Promise<SafeZoneResult<{ set: ZoneSet }> | null>;
+    exportSafeZoneSet(set: ZoneSet): Promise<SafeZoneResult | null>;
     /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
         missing. Takes no path. Resolves to null when it opened, else to why not and what to do
         (both fit to show). */
@@ -455,12 +486,26 @@ export interface KineticBridge {
       components: Record<string, ComponentInfo> | null,
       complete: boolean,
     ): void;
+    /** Confirm a live document before drawing its first frame. */
+    beginPreview(previewId: number, revision: string | undefined): Promise<boolean>;
+    slowDraw(previewId: number, draw: DrawNotice | null): void;
+    /** A clip id retries its component, null resumes Preview. The palette omits the clip
+        for recorded crashes or names a Preview timeout if there was no crash. */
+    retryRender(
+      previewId: number,
+      revision: string | undefined,
+      clip?: string | null | { timedOut: string },
+    ): Promise<boolean>;
+    onRenderState(cb: (previewId: number, state: RenderState | undefined) => void): () => void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
     listSnapshots(): Promise<SnapshotInfo[]>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
+    /** Bracket the one-frame worker, independently of the token for Restore. */
+    beginSnapshot(previewId: number, frame: number): Promise<boolean>;
+    endSnapshot(previewId: number): void;
     restoreSnapshot(request: { token: string }): Promise<SnapshotAnswer>;
 
     /** The content hash, before the page asks for audio bytes. */

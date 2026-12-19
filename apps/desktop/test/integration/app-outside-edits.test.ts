@@ -310,7 +310,7 @@ describe("outside edits", () => {
         return runCli(["apply", project, batch, ...as], { cwd: dir, env });
       }),
     );
-    for (const r of done) expect(r.code, r.stderr).toBe(0);
+    for (const r of done) expect(r.code, r.stdout + r.stderr).toBe(0);
     await a.waitFor(`${ENTRIES}.length === 2`, { label: "both steps" });
     await a.whenSettled();
     expect(((await a.ui(ENTRIES)) as Seen[]).map((e) => [e.by, e.request])).toEqual([

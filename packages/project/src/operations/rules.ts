@@ -4,6 +4,8 @@
  * path Kinetic writes stays inside the project folder, and a change adds no validation error the
  * document didn't have.
  */
+
+import { pathText, type Sentence, say } from "@kinetic/engine";
 import { assetPathProblem } from "../asset-path.js";
 import { validateProject } from "../validate.js";
 import { cachedCheck } from "./check-cache.js";
@@ -84,15 +86,15 @@ export function documentResultProblem(
   before: ProjectDoc,
   after: ProjectDoc,
   ctx: OperationContext,
-): string | null {
+): Sentence | null {
   const now = errorsOf(after, ctx);
   if (now.length === 0) return null;
   const key = (x: { code: string; message: string }) => `${x.code}\0${x.message}`;
   const had = new Set(errorsOf(before, ctx).map(key));
   const added = now.find((x) => !had.has(key(x)));
   if (!added) return null;
-  const where = added.path.join(".");
-  return `${added.message}${where ? ` (at ${where})` : ""}`;
+  const where = pathText(added.path);
+  return say`${added.message}${where ? say` (at ${where})` : ""}`;
 }
 
 const NO_CLIPS: ReadonlySet<string> = new Set();
@@ -108,7 +110,7 @@ export function outsideClipsResultProblem(
   before: ProjectDoc,
   after: ProjectDoc,
   ctx: OperationContext,
-): string | null {
+): Sentence | null {
   if (ctx.checkScope === "document") return documentResultProblem(before, after, ctx);
   return documentResultProblem(
     withOnlyClips(before, NO_CLIPS),

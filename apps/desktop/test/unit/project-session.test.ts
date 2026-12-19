@@ -14,7 +14,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { type BundleComponents, loadProjectFolder } from "../../src/main/project-folder.js";
-import { ProjectSession, projectFsError } from "../../src/main/project-session.js";
+import {
+  ProjectSession,
+  projectFsError,
+  RELOAD_DEBOUNCE_MS,
+} from "../../src/main/project-session.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { ipcMessage, isProjectError } from "../../src/shared/project-error.js";
 import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -62,6 +67,40 @@ describe("projectFsError: file-system errors on the user's own folder are projec
 });
 
 describe("ProjectSession", () => {
+  it("sends only the version of a newer project to the page, without preferences or media", async () => {
+    const dir = temp();
+    const file = join(dir, "project.json");
+    const bytes = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 99,
+        settings: { fps: [24, 1] },
+        tracks: [null, { clips: [null, { name: { text: "Title" } }] }],
+        prefs: { changed: { future: true } },
+        assets: [null, { id: "music", type: "audio", path: "music.wav" }],
+      }),
+    );
+    writeFileSync(file, bytes);
+    writeFileSync(join(dir, "music.wav"), "audio");
+    const got: ProjectPayload[] = [];
+    const session = await ProjectSession.open(dir, (p) => got.push(p), {
+      watch: fakeWatch().watch,
+    });
+    try {
+      expect(got[0]?.load).toEqual({
+        project: { schemaVersion: 99 },
+        readOnly: "newer-version",
+        componentCode: "",
+        assets: [],
+      });
+      expect(got[0]?.prefs).toEqual({});
+      expect(got[0]?.waveSources).toEqual({});
+      expect(got[0]?.problems).toEqual([]);
+      expect(readFileSync(file)).toEqual(bytes);
+    } finally {
+      session.close();
+    }
+  });
+
   it.skipIf(!canChmod)(
     "reports inaccessible audio without authorizing the unchecked file",
     async () => {
@@ -195,7 +234,8 @@ describe("ProjectSession watching", () => {
   const bundle: BundleComponents = async (dir) => {
     await onBundle.shift()?.();
     const names = await ft.io.readdir(join(dir, "components")).catch(() => [] as string[]);
-    return { code: names.sort().join("\n"), problems: [] };
+    names.sort();
+    return { code: names.join("\n"), files: names.map((f) => `components/${f}`), problems: [] };
   };
 
   beforeEach(() => {
@@ -236,6 +276,76 @@ describe("ProjectSession watching", () => {
     return vi.getTimerCount() === 0;
   }
   const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
+
+  it.each(["opening", "refreshing"])(
+    "does not offer invalid timeline settings while %s a candidate for Open",
+    async (when) => {
+      const dir = temp();
+      cpSync(fx("ok"), dir, { recursive: true });
+      const path = join(dir, "project.json");
+      const doc = JSON.parse(readFileSync(path, "utf8"));
+      doc.settings.fps = 0;
+      if (when === "opening") writeFileSync(path, JSON.stringify(doc));
+      const { got } = await openAt(dir);
+      if (when === "refreshing") {
+        expect(got[0]?.load).not.toBeNull();
+        writeFileSync(path, JSON.stringify(doc));
+        changed(dir, "project.json");
+        await until("invalid settings", () => got.length === 2);
+      }
+      expect(got.at(-1)?.load).toBeNull();
+      expect(got.at(-1)?.problems).toContainEqual(
+        expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+      );
+    },
+  );
+
+  it("reports unsafe fitted lengths even when the clip fields pass separately", async () => {
+    const dir = temp();
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    Object.assign(doc.tracks[0].clips[0], { from: 1, duration: Number.MAX_SAFE_INTEGER });
+    doc.assets = [{ id: "gone", type: "image", path: "gone.png" }];
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).toBeNull();
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ severity: "error", code: "schema", file: "project.json" }),
+    );
+    expect(got[0]?.problems).toContainEqual(
+      expect.objectContaining({ code: "missing-asset-file", path: ["assets", 0, "path"] }),
+    );
+  });
+
+  it("keeps a rejected fit reload out of History and counts the next valid change once", async () => {
+    const dir = temp();
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(join(fx("ok"), "project.json"), "utf8"));
+    doc.settings.durationFrames = "fit";
+    const clip = doc.tracks[0].clips[0];
+    Object.assign(clip, { from: 1, duration: 2, component: "Rect", props: {} });
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    for (const duration of [Number.MAX_SAFE_INTEGER, 3]) {
+      clip.duration = duration;
+      writeFileSync(path, JSON.stringify(doc));
+      changed(dir, "project.json");
+      await until("timeline reload", () => got.length === (duration === 3 ? 3 : 2));
+    }
+    expect(got[1]).toMatchObject({ load: null, writes: 0 });
+    expect(got[2]).toMatchObject({ load: expect.any(Object), writes: 1 });
+  });
+
+  it("still opens a project whose clip needs repair (#259)", async () => {
+    const dir = temp();
+    cpSync(fx("ok"), dir, { recursive: true });
+    const path = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(path, "utf8"));
+    doc.tracks[0].clips[0].duration = -1;
+    writeFileSync(path, JSON.stringify(doc));
+    const { got } = await openAt(dir);
+    expect(got[0]?.load).not.toBeNull();
+  });
 
   it("10 writes within 100 ms → exactly one reload", async () => {
     const { dir, got } = await openCopy();
@@ -386,6 +496,37 @@ describe("ProjectSession watching", () => {
     expect(reloads(got)).toHaveLength(1);
     expect(reloads(got)[0]?.writes).toBe(2);
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
+  });
+
+  it("the app waits for a reload to finish reading project.json before writing (#458)", async () => {
+    const { dir, got, s } = await openCopy();
+    const read = ft.hold("readFile");
+    changed(dir, "project.json");
+    await ft.advanceWhileHeld(RELOAD_DEBOUNCE_MS);
+    expect(read.waiting()).toBe(1);
+
+    const id = "test.prefs.flag";
+    const set = { type: "setProjectPref", payload: { id, value: true } };
+    const write = applyProjectBatch(
+      dir,
+      [set],
+      ft.io,
+      undefined,
+      undefined,
+      undefined,
+      s.writeWatch(),
+    );
+    await ft.settle();
+    const waiting = read.waiting();
+    read.release();
+    const result = await ft.run(write);
+    expect(waiting).toBe(1); // only the reload reached the read
+    expect(result).toHaveProperty("inverse");
+    await until("both reloads", () => reloads(got).length >= 2);
+    expect(reloads(got).map((p) => [p.writes, p.prefs])).toEqual([
+      [0, {}],
+      [1, { [id]: true }],
+    ]);
   });
 
   it("a write that ends while a reload reads: that payload counts as older, and another reload follows", async () => {

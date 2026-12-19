@@ -270,7 +270,7 @@ describe("built-in modifiers", () => {
       },
     });
     const { errors, calls } = draw([item([{ type: "Bad", props: {} }])], new Map([["Bad", bad]]));
-    expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", "no margin"]]);
+    expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", '"no margin"']]);
     expect(ops(calls, "fillRect").at(-1)?.fillStyle).toBe(ERROR_PLACEHOLDER_COLOR);
   });
 
@@ -400,7 +400,7 @@ describe("built-in modifiers", () => {
       },
     });
     const { errors, calls } = draw([item([{ type: "Bad", props: {} }])], new Map([["Bad", bad]]));
-    expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", "nope"]]);
+    expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", '"nope"']]);
     expect(ops(calls, "fillRect").at(-1)?.fillStyle).toBe(ERROR_PLACEHOLDER_COLOR);
   });
 

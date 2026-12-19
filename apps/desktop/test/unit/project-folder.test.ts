@@ -1,8 +1,18 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { validateProject } from "@kinetic/project";
+import { describe, expect, it, vi } from "vitest";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
@@ -23,10 +33,66 @@ function snapshot(dir: string): Record<string, number> {
 describe("loadProjectFolder", () => {
   it("loads the ok fixture", async () => {
     const r = await loadProjectFolder(fx("ok"));
+    expect(r.componentFiles).toEqual(["components/Badge.ts"]);
     expect(r.problems).toEqual([]);
     expect(r.json).not.toBeNull();
     expect(r.componentCode).not.toBeNull();
     expect(r.projectFile).toBe(join(fx("ok"), "project.json"));
+  });
+
+  it("keeps a newer file intact for refusal without building code or resolving assets", async () => {
+    const bytes = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 99,
+        settings: null,
+        assets: [{ id: "logo", type: "image", path: "missing.png" }],
+      }),
+    );
+    const bundle = vi.fn(async () => ({ code: "unused", files: [], problems: [] }));
+    const loaded = await loadProjectFolder(fx("ok"), { bytes, bundle });
+    expect(bundle).not.toHaveBeenCalled();
+    expect(loaded.bytes).toBe(bytes);
+    expect(loaded.componentFiles).toEqual([]);
+    expect(loaded.assetFiles.size).toBe(0);
+    expect(loaded.problems).toEqual([]);
+    // CLI and agent validation still see the actual version, not an empty current project.
+    const read = validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    expect(read.project).toBeNull();
+    expect(read.problems).toMatchObject([
+      { code: "newer-version", message: expect.stringContaining("99") },
+    ]);
+  });
+
+  it("only records file details when asked and notices a same-size replacement (#417)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-stamp-"));
+    try {
+      const file = join(dir, "cover.png");
+      const other = join(dir, "next.png");
+      for (const [path, text] of [
+        [file, "old"],
+        [other, "new"],
+      ] as const) {
+        writeFileSync(path, text);
+        utimesSync(path, 10, 10);
+      }
+      const bytes = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 3,
+          assets: [{ id: "a", type: "image", path: "cover.png" }],
+        }),
+      );
+      const bundle = async () => ({ code: "", files: [], problems: [] });
+      const read = async () =>
+        (await loadProjectFolder(dir, { bytes, bundle, trackAssets: true })).assetStamp;
+      expect((await loadProjectFolder(dir, { bytes, bundle })).assetStamp).toBeUndefined();
+      const first = await read();
+      expect(first).toEqual({ hash: expect.stringMatching(/^[a-f0-9]{64}$/), incomplete: false });
+      expect(await read()).toEqual(first);
+      renameSync(other, file);
+      expect(await read()).not.toEqual(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("reports a missing asset file with the asset id", async () => {
@@ -38,7 +104,8 @@ describe("loadProjectFolder", () => {
   });
 
   it("rejects asset paths that escape the project folder", async () => {
-    const r = await loadProjectFolder(fx("escape-asset"));
+    const r = await loadProjectFolder(fx("escape-asset"), { trackAssets: true });
+    expect(r.assetStamp?.incomplete).toBe(true);
     const escapes = r.problems.filter((x) => x.code === "schema");
     expect(escapes).toHaveLength(2);
     for (const e of escapes) {

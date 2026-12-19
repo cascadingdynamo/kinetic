@@ -2,6 +2,16 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: The start screen, dropping a folder, the crash dialog and report viewer. Merged with the other areas in ./index.ts. */
 export const startCrash = {
+  "app.notice.crashClosed": {
+    text: "Kinetic closed {project} after repeated crashes",
+    slot: "toast",
+    note: "On the start screen when the editor could not safely reopen the folder named project.",
+  },
+  "app.restartFailed": {
+    text: "The window kept crashing. Restart Kinetic to try again.",
+    slot: "errorFix",
+    note: "The start screen itself repeatedly failed to load, even with the project closed.",
+  },
   // The start screen and dropping a folder (shell/StartScreen.tsx, shell/FileDropOverlay.tsx)
   "start.title": {
     text: "Open a Project",

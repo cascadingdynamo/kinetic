@@ -18,11 +18,11 @@ import { join } from "node:path";
 import { refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { storedUserSettings } from "../../src/main/agent-access.js";
-import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
-import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { type FileIo, MAX_SETTINGS_FILE_BYTES, REAL_IO } from "../../src/main/atomic-file.js";
+import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { PendingLock, whenLockChecksDone } from "../../src/main/pending-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
-import { agentAccess } from "../../src/shared/agent-access.js";
+import { agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
 import { noticeText } from "../../src/shared/notices.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -118,6 +118,29 @@ describe("agents stay refused after a repair, until the user chooses again", () 
     expect(await agents()).toEqual(["blocked", "blocked"]);
     expect(stored()).toEqual(all);
     expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
+  });
+
+  it("uses the backup in memory when the repair of an unreadable file would be too large", async () => {
+    mkdirSync(join(dir, "settings.json"));
+    const saved = JSON.stringify(v2({ [SCALE]: 1.5, [EDITING]: "allowed" }));
+    put("settings.json.backup", saved);
+    // Shared references push just the repair over the size limit without a large file.
+    const block = { text: "x".repeat(MAX_SETTINGS_FILE_BYTES / 1024) };
+    const disk = { ...io, writeNew: vi.fn(io.writeNew) };
+    const { file, notice } = await run(
+      KeyedFile.load(dir, "settings.json", disk, {
+        backup: true,
+        standIn: (values) => ({ ...chooseAgain(values), extra: Array(1024).fill(block) }),
+      }),
+    );
+    expect(file.isMemoryOnly).toBe(true);
+    expect(file.values()[SCALE]).toBe(1.5);
+    expect(file.values()[EDITING]).toBe("choose again");
+    expect(notice).toEqual({ key: "settings.notice.backupUnsaved" });
+    expect(disk.writeNew).not.toHaveBeenCalled();
+    expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+    expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe(saved);
+    expect(await agents()).toEqual(REFUSED);
   });
 
   it.skipIf(noChmod)("an unreadable file with an older backup", async () => {

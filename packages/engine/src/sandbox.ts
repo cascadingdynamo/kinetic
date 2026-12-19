@@ -4,6 +4,8 @@
  * (e.g. `const now = Date.now`), Intl/toLocale* date formatting of the current time, and any host API
  * not on the banned list.
  */
+import { type Quoted, type Sentence, say } from "./quote.js";
+
 let hits = 0;
 let lastHit: ImpureCallError | undefined;
 
@@ -15,9 +17,33 @@ export function lastImpureError(): ImpureCallError | undefined {
   return lastHit;
 }
 
+/** What a clip is told whose draw calls `callName`, which isn't allowed there. */
+export const impureCallText = (callName: Sentence | Quoted): Sentence =>
+  say`${callName} is not allowed in draw(); use time.random(seed) / time.frame`;
+
+/** The calls draw() may not make, as the sandbox names them. */
+export const IMPURE_CALLS = [
+  "Date()",
+  "new Date()",
+  "Date",
+  "Date.now",
+  "Math.random",
+  "performance.now",
+  "setTimeout",
+  "setInterval",
+  "requestAnimationFrame",
+  "fetch",
+  "XMLHttpRequest",
+  "WebSocket",
+  "importScripts",
+  "crypto.getRandomValues",
+  "crypto.randomUUID",
+] as const;
+export type ImpureCall = (typeof IMPURE_CALLS)[number];
+
 export class ImpureCallError extends Error {
-  constructor(readonly callName: string) {
-    super(`${callName} is not allowed in draw(); use time.random(seed) / time.frame`);
+  constructor(readonly callName: ImpureCall) {
+    super(impureCallText(say`${callName}`));
     this.name = "ImpureCallError";
     hits++;
     lastHit = this;
@@ -27,7 +53,7 @@ export class ImpureCallError extends Error {
 type Bag = Record<string, unknown>;
 const G = globalThis as unknown as Bag;
 
-const blocked = (name: string) =>
+const blocked = (name: ImpureCall) =>
   // A plain function so `new` also reaches the throw.
   function blockedCall(): never {
     throw new ImpureCallError(name);
@@ -62,7 +88,7 @@ interface Patch {
 }
 
 // Original descriptors are captured once, at module load.
-const specs: Array<[Bag | undefined, string, string, unknown?]> = [
+const specs: Array<[Bag | undefined, string, ImpureCall, unknown?]> = [
   [Math as unknown as Bag, "random", "Math.random"],
   [G, "Date", "Date", SandboxDate],
   [G.performance as Bag | undefined, "now", "performance.now"],

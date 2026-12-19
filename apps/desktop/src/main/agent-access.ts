@@ -4,7 +4,9 @@
  * broken file, falls back on its backup and upgrades an old one, and a gate must do none of that.
  * What the app would fall back from is a `problem` here, so the gate fails closed.
  */
+
 import { join } from "node:path";
+import { dotted, type Sentence, say } from "@kinetic/engine";
 import { chooseAgain, type StoredSettings } from "../shared/agent-access.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import {
@@ -29,10 +31,10 @@ import { planMigration, readV1 } from "./settings-migrate.js";
 /** A file that is there and can't be used; its message is the `problem`. `busy`: only for now. */
 class Unusable extends Error {
   constructor(
-    message: string,
+    readonly said: Sentence,
     readonly busy = false,
   ) {
-    super(message);
+    super(said);
   }
 }
 
@@ -49,7 +51,7 @@ async function readIfThere<T>(
   } catch (e) {
     const { code } = e as NodeJS.ErrnoException;
     if (code === "ENOENT") return undefined;
-    throw new Unusable(`${name} can't be read (${reasonOf(e)})`, passes(code));
+    throw new Unusable(say`${dotted(name)} can't be read (${reasonOf(e)})`, passes(code));
   }
   let value: T | undefined;
   try {
@@ -57,7 +59,7 @@ async function readIfThere<T>(
   } catch {
     // not JSON: below
   }
-  if (value === undefined) throw new Unusable(`${name} is damaged`);
+  if (value === undefined) throw new Unusable(say`${dotted(name)} is damaged`);
   return value;
 }
 
@@ -113,7 +115,7 @@ export async function storedUserSettings(
     const under = pending.lost ? chooseAgain(content.values) : content.values;
     return { values: applyPending(under, pending.changes) };
   } catch (e) {
-    if (!(e instanceof Unusable)) return { problem: `settings.json: ${reasonOf(e)}` };
-    return { problem: e.message, ...(e.busy ? { busy: true } : {}) };
+    if (!(e instanceof Unusable)) return { problem: say`settings.json: ${reasonOf(e)}` };
+    return { problem: e.said, ...(e.busy ? { busy: true } : {}) };
   }
 }

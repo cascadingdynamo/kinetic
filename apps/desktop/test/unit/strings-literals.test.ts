@@ -89,7 +89,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
-  'history.ts: message: "No project is open, so nothing was changed",':
+  "history.ts: message: say`No project is open, so nothing was changed`,":
     "a Refusal's message: English for the extension or agent that asked (ax.md), never shown to the user",
   "history.ts: message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,":
     "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",
@@ -113,6 +113,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     CLASS_LIST,
   'look/kit/Menu.tsx: aria-description={words.length > 0 ? words.join(" ") : undefined}':
     CALLER_WORDS,
+  'look/kit/Menu.tsx: aria-keyshortcuts={keys.size ? [...keys].join(" ") : undefined}':
+    "joins DOM key names with spaces for aria-keyshortcuts",
   'look/kit/Menu.tsx: title={shownTip((cut ? [item.label, ...words] : words).join("\\n"))}':
     CALLER_WORDS,
   'layout/dock-tree.ts: n.t === "leaf" ? `[${n.tabs.join(",")}]` : `${n.dir}(${n.kids.map(shape).join("|")})`;':
@@ -139,7 +141,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     CLASS_LIST,
   'look/kit/RowButton.tsx: const cls = ["k-rowbtn", className].filter(Boolean).join(" ");':
     CLASS_LIST,
-  'look/kit/Kbd.tsx: <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>':
+  'look/kit/Kbd.tsx: className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}':
     CLASS_LIST,
   'look/kit/MenuRow.tsx: .join(" ")}': { reason: CLASS_LIST, count: 2 },
   'look/kit/MenuRow.tsx: return [cut ? title : "", tip ?? ""].filter(Boolean).join("\\n");':

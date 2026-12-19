@@ -103,12 +103,13 @@ function damage(kinds: readonly Kind[], profile: string): void {
 }
 
 /** Runs the start-up steps against the damage: each must return, saying what failed. */
-function start(kinds: readonly Kind[]) {
+async function start(kinds: readonly Kind[]) {
   const profile = join(root, "profile");
   fs.mkdirSync(profile);
   damage(kinds, profile);
   const diag = initDiagnostics({ proc: "app", appVersion: "1.0.0", capture: false });
   diag.log("info", "still logs in memory");
+  await diag.flush(); // Neither teardown nor the next seed may race the log append.
   const before = lastSession(profile, []);
   const marked = markRunning(profile);
   markFatalCrash(profile);
@@ -132,9 +133,15 @@ const unwritableMarker = (k: Kind) =>
 
 describe("start-up with a profile that can't be written", () => {
   for (const kind of KINDS) {
-    it.skipIf(needsModes(kind) && !MODES)(`${kind}: nothing throws, the failure is told`, () => {
-      const r = start([kind]);
+    const skip = needsModes(kind) && !MODES;
+    it.skipIf(skip)(`${kind}: nothing throws, the failure is told`, async () => {
+      const r = await start([kind]);
       expect(r.diag.problem !== undefined).toBe(unwritableLog(kind));
+      if (r.diag.problem === undefined) {
+        const logs = join(root, "diagnostics", "logs");
+        const [file = ""] = fs.readdirSync(logs);
+        expect(fs.readFileSync(join(logs, file), "utf8")).toContain("still logs in memory");
+      }
       expect(r.marked).toBe(!unwritableMarker(kind));
       expect(r.temps).toEqual([]);
       // a dismissal ends the dialog: nothing left says the last run crashed
@@ -145,7 +152,7 @@ describe("start-up with a profile that can't be written", () => {
 
   it.runIf(LARGE)(
     "seeded combinations: nothing throws, no temp file is left",
-    () => {
+    async () => {
       let s = 78;
       const r = () => {
         s = (s * 1664525 + 1013904223) >>> 0;
@@ -153,7 +160,7 @@ describe("start-up with a profile that can't be written", () => {
       };
       for (let i = 0; i < 300; i++) {
         const kinds = KINDS.filter((k) => r() < 0.3 && (MODES || !needsModes(k)));
-        const out = start(kinds);
+        const out = await start(kinds);
         expect(out.temps, `seed ${i}: ${kinds.join(",")}`).toEqual([]);
         fail.write.clear();
         fail.renameBusy = 0;

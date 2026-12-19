@@ -357,41 +357,62 @@ export async function startDriver(
     ownedDirs?: string[];
   } = {},
 ): Promise<Driver> {
-  // no Electron window on the real screen, however the test was started (issue #154)
-  assertTestDisplay();
-  buildOnce();
-  const electron = createRequire(import.meta.url)("electron") as unknown as string;
-  // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
-  const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
-  const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
-  // this test file's own display (own-display.ts): no other file's app takes the focus from it
-  const env = envWith(process.env, {
-    ...(await ownDisplay()),
-    ...o.env,
-    KINETIC_DIAGNOSTICS_DIR: diagDir,
-  });
-  // A diagnostics folder the driver made goes with the app (`tearDown`), however it ended.
-  const owned = [
-    ...(o.ownedDirs ?? []),
-    ...(!given && !process.env.KEEP_TEST_DIAGNOSTICS ? [diagDir] : []),
-  ];
-  const hold = gpuHoldMs(process.env, o.gpuHoldMs);
-  const child: ChildProcess = spawn(
-    electron,
-    [
-      ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
-      ...(o.args ?? []),
-      join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
-    ],
-    { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
-  );
-  if (hold > 0) {
-    const stop = holdGpu({
-      holdMs: hold,
-      release: () => releaseGpu(child.pid ?? -1),
-      log: (line) => process.stderr.write(`${line}\n`),
+  const owned = [...(o.ownedDirs ?? [])];
+  const temporary = (prefix: string, keep = false) => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    if (!keep) owned.push(dir);
+    return dir;
+  };
+  let knownPids: number[] = [];
+  let torn: Promise<string[]> | undefined;
+  /** End once, even when a test and a failed launch both ask for cleanup. */
+  const end = (stop: TeardownSteps["stop"]) => {
+    torn ??= tearDown({
+      stop,
+      pids: () => knownPids,
+      gone: (pids) => processesGone(pids, PROCESSES_GONE_MS),
+      remove: removeTestDir,
+      dirs: owned,
     });
-    child.once("exit", stop);
+    return torn;
+  };
+  // The child never started or has already exited. Finish cleanup before the test can end.
+  const failedLaunch = async (error: unknown) => {
+    const notes = await end(async () => undefined);
+    return withNotes(error instanceof Error ? error : new Error(String(error)), notes);
+  };
+  let child: ChildProcess;
+  let env: Record<string, string>;
+  let hold: number;
+  let began: number;
+  let diagDir: string;
+  try {
+    assertTestDisplay();
+    buildOnce();
+    const electron = createRequire(import.meta.url)("electron") as unknown as string;
+    hold = gpuHoldMs(process.env, o.gpuHoldMs);
+    const display = await ownDisplay();
+    diagDir =
+      o.env?.KINETIC_DIAGNOSTICS_DIR ||
+      temporary("kinetic-diag-", !!process.env.KEEP_TEST_DIAGNOSTICS);
+    env = envWith(process.env, {
+      ...display,
+      ...o.env,
+      KINETIC_USER_DATA: o.env?.KINETIC_USER_DATA || temporary("kinetic-driver-profile-"),
+      KINETIC_DIAGNOSTICS_DIR: diagDir,
+    });
+    began = performance.now();
+    child = spawn(
+      electron,
+      [
+        ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
+        ...(o.args ?? []),
+        join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
+      ],
+      { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
+    );
+  } catch (error) {
+    throw await failedLaunch(error);
   }
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
@@ -401,26 +422,12 @@ export async function startDriver(
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 1;
   let started = false;
-  // The app's processes as it last reported them (each message from the driver carries them).
-  let knownPids: number[] = [];
   const exited = new Promise<void>((r) => child.once("exit", () => r()));
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   /** Kills the browser process (unless it has exited) and waits for its exit. */
   const killNow = async () => {
     if (!ended()) child.kill("SIGKILL");
     await exited;
-  };
-  let torn: Promise<string[]> | undefined;
-  /** Ends the app once, by `stop`, through `tearDown`; a second call gets the first's notes. */
-  const end = (stop: () => Promise<number[] | undefined>) => {
-    torn ??= tearDown({
-      stop,
-      pids: () => knownPids,
-      gone: (pids) => processesGone(pids, PROCESSES_GONE_MS),
-      remove: removeTestDir,
-      dirs: owned,
-    });
-    return torn;
   };
   /** Ends the app; for a test's own quit or kill, a cleanup that failed fails it. */
   const endOrThrow = async (stop: () => Promise<number[] | undefined>) => {
@@ -444,18 +451,39 @@ export async function startDriver(
     });
   };
   await new Promise<void>((resolve, reject) => {
-    // A launch that fails is ended, and rejects only once Electron has exited and its diagnostics
-    // folder is gone: rejected at once, the test file could end (and its worker with it) before
-    // the exit, leaving the folder behind.
     let failed: string | undefined;
+    let last = "no spawn event";
+    const observed = (stage: string) => {
+      last = `${stage} at ${Math.round(performance.now() - began)} ms`;
+    };
     const t = setTimeout(() => {
-      failed = `driver did not start:\n${err}`;
+      failed = `driver did not start: no ready signal in ${DRIVER_START_MS} ms. Last observed ${last}.`;
       child.kill("SIGKILL");
     }, DRIVER_START_MS);
+    // A failed spawn emits error without exit. A queued ready must lose to either failure.
+    const fail = (error: Error) => {
+      clearTimeout(t);
+      failed = error.message;
+      if (!started) void failedLaunch(error).then(reject);
+    };
+    child.once("error", fail);
+    child.once("spawn", () => {
+      child.off("error", fail);
+      observed("Electron spawned");
+      if (hold > 0) {
+        const stop = holdGpu({
+          holdMs: hold,
+          release: () => releaseGpu(child.pid ?? -1),
+          log: (line) => process.stderr.write(`${line}\n`),
+        });
+        child.once("exit", stop);
+      }
+    });
     child.on(
       "message",
       (m: {
         ready?: boolean;
+        startStage?: string;
         startError?: string;
         pids?: number[];
         id?: number;
@@ -464,9 +492,11 @@ export async function startDriver(
       }) => {
         // every message from the driver carries the app's processes as they are then
         if (m.pids) knownPids = m.pids;
+        if (failed !== undefined) return; // A ready message can race the kill.
+        if (m.startStage) observed(m.startStage);
         if (m.startError !== undefined && !started) {
           clearTimeout(t);
-          failed = `driver did not start: ${m.startError}\n${err}`;
+          failed = `driver did not start: ${m.startError}`;
           child.kill("SIGKILL");
           return;
         }
@@ -483,24 +513,17 @@ export async function startDriver(
         else w.resolve(m.result);
       },
     );
-    child.on("exit", (code) => {
-      clearTimeout(t);
+    child.once("exit", (code) => {
       // the dist note at exit: a rebuild mid-launch is the likeliest cause of either failure
       const e =
         failed !== undefined
-          ? new Error(`${failed}${distChangedNote(desktopDir)}`)
+          ? new Error(`${failed}\n${err}${distChangedNote(desktopDir)}`)
           : new Error(
               `electron exited (${code}):\n${err}${displayHint(err, env)}${distChangedNote(desktopDir)}`,
             );
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();
-      if (started) {
-        reject(e);
-        return;
-      }
-      // a launch that failed: its processes end and its folders go before it rejects, and a
-      // cleanup that fails is a note after the launch's own error, never in its place
-      void end(async () => undefined).then((notes) => reject(withNotes(e, notes)));
+      fail(e);
     });
   });
   const driver: Driver = {

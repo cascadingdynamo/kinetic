@@ -4,6 +4,7 @@
  * An edit does both once more under the write lock, an export right before its video gets its name.
  * Under Ask First the `Action` they hand over says exactly what they are about to do (run-tool.ts asks).
  */
+
 import { createHash, randomUUID } from "node:crypto";
 import { readlink } from "node:fs/promises";
 import path, { basename, relative } from "node:path";
@@ -12,6 +13,9 @@ import {
   BUILTIN_MODIFIERS,
   exportWarnings,
   projectLength,
+  quoted,
+  type Sentence,
+  say,
 } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -38,7 +42,7 @@ import type { RenderHost } from "../render-host.js";
 import { hashOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
 import { wayOut } from "../way-out.js";
-import { MAX_OLD_VALUE } from "./budgets.js";
+import { MAX_OLD_VALUE, sizeOf } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import {
   badName,
@@ -67,17 +71,17 @@ export const settingsReader = (profile: Profile): SettingsReader => {
   return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
 };
 
-const isLong = (value: unknown) => JSON.stringify(value).length > MAX_OLD_VALUE;
+const isLong = (value: unknown) => sizeOf(value) > MAX_OLD_VALUE;
 const VALUE_TOO_LONG = {
   code: "setting.valueTooLong",
-  message: `The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
+  message: say`The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
   field: "value",
-  fix: "Nothing was changed. Give a shorter value.",
+  fix: say`Nothing was changed. Give a shorter value.`,
 };
 const oldValueTooLong = (id: string) => ({
   code: "setting.oldValueTooLong",
-  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change "${id}".`,
-  fix: "Nothing was changed. Ask the user to change it in Kinetic.",
+  message: say`The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change ${quoted(id)}.`,
+  fix: say`Nothing was changed. Ask the user to change it in Kinetic.`,
 });
 
 /** Stops an export right before its video gets its name. */
@@ -87,14 +91,14 @@ class NotAllowed extends Error {
   }
 }
 
-const OUTDATED: Refusal & { fix: string } = {
+const OUTDATED: Refusal & { fix: Sentence } = {
   code: "approval.outdated",
-  message: "The project changed after Kinetic's question was answered. Nothing was changed.",
-  fix: "Call `find` again. If the edit still fits, make it again: Kinetic asks once more.",
+  message: say`The project changed after Kinetic's question was answered. Nothing was changed.`,
+  fix: say`Call \`find\` again. If the edit still fits, make it again: Kinetic asks once more.`,
 };
 
 /** Ends the question about an edit that changes nothing: its answer is ready. */
-const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes nothing." };
+const NOTHING: Refusal = { code: "approval.nothing", message: say`The edit changes nothing.` };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
@@ -259,7 +263,7 @@ export function powersOf(
           const why = [...(valid.project ? [] : valid.problems), ...problems].find(
             (p) => p.severity === "error",
           );
-          return blocked(why?.message ?? "It has errors.");
+          return blocked(why?.message ?? say`It has errors.`);
         }
         if (projectLength(json) === 0) return NOTHING_TO_EXPORT;
         const over = as === "replace" ? " and replace the video this server made there" : "";
@@ -277,7 +281,7 @@ export function powersOf(
       // the file outside the project that a question was about, as far as it was known then
       let asked: Target | undefined;
       /** The project and the file as they are now, and whether the call may still do this. */
-      const look = async (): Promise<(Refusal & { fix?: string }) | Target> => {
+      const look = async (): Promise<(Refusal & { fix?: Sentence }) | Target> => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
         const loaded = await loadProjectFolder(project);
@@ -287,8 +291,8 @@ export function powersOf(
         if (json === null)
           return {
             code: "export.blocked",
-            message: "project.json can't be read, so nothing can be exported.",
-            fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
+            message: say`project.json can't be read, so nothing can be exported.`,
+            fix: say`Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.`,
           };
         const bad = badName(outFile, platform);
         if (bad) return bad;
@@ -340,7 +344,7 @@ export function powersOf(
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
         return {
           seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as never),
+          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
           ...r,
         };
       } catch (error) {
@@ -439,7 +443,11 @@ export function powersOf(
           done = r;
           return r.change as ApplyResult;
         });
-      return r.ok ? (done as SettingWritten) : r.refusal;
+      if (!r.ok) return r.refusal;
+      const written = done as SettingWritten;
+      const note =
+        "This setting uses project.json only. Kinetic didn't check component code or asset files.";
+      return { ...written, note: written.note ? `${written.note} ${note}` : note };
     },
   });
 }

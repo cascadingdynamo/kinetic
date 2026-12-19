@@ -249,6 +249,9 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
   hosts.set(panelId, el);
   // names whose UI a press lands in (an extension's own: extension-host/user-action.ts)
   el.dataset.panelHost = panelId;
+  // focusHost can put the keyboard here. Without a name Chromium reads the entire panel.
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", def.title);
   const root = createRoot(el);
   root.render(
     createElement(

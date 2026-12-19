@@ -2,26 +2,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll } from "vitest";
-
-// Every temp repo goes when the test file that made it ends.
-const made: string[] = [];
-afterAll(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
-});
+import { onTestFinished } from "vitest";
 
 export function tempRepo(files: Record<string, string>, git = false): string {
   const root = mkdtempSync(join(tmpdir(), "docs-test-"));
-  made.push(root);
-  writeFiles(root, files);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   if (git) {
-    sh(root, "init", "-q", "-b", "main");
-    sh(root, "config", "user.email", "t@example.invalid");
-    sh(root, "config", "user.name", "t");
-    sh(root, "config", "commit.gpgsign", "false");
-    sh(root, "add", "-A");
-    sh(root, "commit", "-q", "-m", "init");
-  }
+    sh(root, "init", "--template=", "-q", "-b", "main");
+    commit(root, files, "init");
+  } else writeFiles(root, files);
   return root;
 }
 
@@ -49,7 +38,8 @@ export function sh(root: string, ...args: string[]): string {
 export function commit(root: string, files: Record<string, string>, message: string): void {
   writeFiles(root, files);
   sh(root, "add", "-A");
-  sh(root, "commit", "-q", "-m", message);
+  const user = ["-c", "user.email=t@example.invalid", "-c", "user.name=t"];
+  sh(root, ...user, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
 }
 
 export const DOC_MAP = JSON.stringify({

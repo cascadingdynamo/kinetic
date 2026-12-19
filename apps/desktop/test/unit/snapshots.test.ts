@@ -17,14 +17,16 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
+import { bundleComponents } from "../../src/main/bundle-components.js";
 import {
   listSnapshots,
   MAX_SNAPSHOT_BYTES,
   MAX_SNAPSHOT_FILES,
   MAX_TEXT_BYTES,
+  OpeningComponents,
   ProjectSnapshots,
   SNAPSHOT_EVERY_MS,
   type SnapshotSeam,
@@ -102,6 +104,162 @@ describe("taking a snapshot", () => {
     // nothing half-made is left beside it
     expect(readdirSync(snapDir(dir))).toEqual([snapshotName(1, T0)]);
     expect(failures).toEqual([]);
+  });
+
+  it("the first copy keeps the opening limits and omission policy, and later copies use disk", async () => {
+    const dir = project();
+    const opening = new OpeningComponents();
+    const entry = "components/TitleSlam.ts";
+    const seen = Buffer.from("opened");
+    opening.read(entry, seen);
+    opening.read("components/lib/invalid.txt", Buffer.from([0xff]));
+    opening.read("components/large.ts", Buffer.alloc(MAX_TEXT_BYTES + 1, 65));
+    opening.read("components/binary.bin", Buffer.from([0]));
+    opening.read("assets/data.txt", seen);
+    opening.read("components/../outside.ts", seen);
+    opening.read("components/TitleSlam.ts.42.a12345678.tmp", seen);
+    const { s } = snapshots(dir);
+    const result = await s.take("open", bytesOf(dir), opening);
+    if (!result.ok) throw new Error(result.reason);
+    const files = await s.read(result.name);
+    expect(files.get(entry)).toEqual(seen);
+    expect([...files.keys()].sort()).toEqual([
+      "components/BarChart.ts",
+      "components/TitleSlam.ts",
+      "components/lib/easing.ts",
+      "project.json",
+    ]);
+    expect(
+      JSON.parse(readFileSync(join(snapDir(dir), result.name, ".snapshot.json"), "utf8")).skipped,
+    ).toEqual(["components/binary.bin", "components/large.ts", "components/lib/invalid.txt"]);
+    expect(opening.inputs().size).toBe(0);
+    const later = await s.take("edit");
+    if (!later.ok) throw new Error(later.reason);
+    expect((await s.read(later.name)).get(entry)).toEqual(readFileSync(join(dir, entry)));
+  });
+
+  it("a large directory listing alone never rejects a small opening copy", async () => {
+    const dir = project();
+    const opening = new OpeningComponents();
+    const unrelated = Array.from({ length: MAX_SNAPSHOT_FILES * 2 + 1 }, (_, i) =>
+      i % 2 ? `empty-${i}` : `held.${i}.a12345678.tmp`,
+    );
+    opening.listed([...unrelated, ...readdirSync(join(dir, "components"))]);
+    const file = "components/BarChart.ts";
+    const original = readFileSync(join(dir, file));
+    opening.read(file, original);
+    writeFileSync(join(dir, file), "replaced");
+    const { s } = snapshots(dir);
+    const result = await s.take("open", undefined, opening);
+    if (!result.ok) throw new Error(result.reason);
+    const files = await s.read(result.name);
+    expect(files.get(file)).toEqual(original);
+    expect(files.has("components/lib/easing.ts")).toBe(true);
+  });
+
+  it.each([
+    ["easing.ts", "Easing.ts"],
+    ["é.ts", "e\u0301.ts"],
+  ])(
+    "preserves the spelling of a nested input when the disk aliases %s and %s",
+    async (before, after) => {
+      const dir = project();
+      const lib = join(dir, "components/lib");
+      const original = join(lib, before);
+      const renamed = join(lib, after);
+      const opening = new OpeningComponents();
+      const file = `components/lib/${before}`;
+      opening.read(file, Buffer.from("opened"));
+      const real = ioOf({});
+      // Only one entry exists. Both spellings reach it, even on a case-sensitive runner.
+      const { s } = snapshots(dir, {
+        io: {
+          readdir: (path) => (path === lib ? Promise.resolve([after]) : real.readdir(path)),
+          lstat: (path) =>
+            real.lstat(path === original || path === renamed ? join(lib, "easing.ts") : path),
+          readFile: (path) => real.readFile(path === renamed ? join(lib, "easing.ts") : path),
+        },
+      });
+      const result = await s.take("open", undefined, opening);
+      if (!result.ok) throw new Error(result.reason);
+      const files = await s.read(result.name);
+      expect(files.get(file)?.toString()).toBe("opened");
+      expect(files.has(`components/lib/${after}`)).toBe(false);
+    },
+  );
+
+  it("keeps distinct nested inputs when their names differ only by case", async ({ skip }) => {
+    const dir = project();
+    const first = "components/lib/easing.ts";
+    const second = "components/lib/Easing.ts";
+    if (existsSync(join(dir, second))) skip("The test disk aliases these names");
+    writeFileSync(join(dir, second), "other");
+    const opening = new OpeningComponents();
+    opening.read(first, Buffer.from("opened"));
+    const { s } = snapshots(dir);
+    const result = await s.take("open", undefined, opening);
+    if (!result.ok) throw new Error(result.reason);
+    const files = await s.read(result.name);
+    expect(files.get(first)?.toString()).toBe("opened");
+    expect(files.get(second)?.toString()).toBe("other");
+  });
+
+  it("keeps the original tree when an imported file's parent is replaced with a file", async () => {
+    const dir = project();
+    const opening = new OpeningComponents();
+    const file = "components/lib/easing.ts";
+    const old = readFileSync(join(dir, file));
+    opening.read(file, old);
+    rmSync(join(dir, "components/lib"), { recursive: true });
+    writeFileSync(join(dir, "components/lib"), "replacement");
+    const { s } = snapshots(dir);
+    const result = await s.take("open", undefined, opening);
+    if (!result.ok) throw new Error(result.reason);
+    expect((await s.read(result.name)).get(file)).toEqual(old);
+  });
+
+  it("collecting opening inputs keeps the build unchanged and leaves linked sources out", async () => {
+    const dir = project();
+    const root = join(dir, "components");
+    mkdirSync(join(dir, "shared"));
+    writeFileSync(join(dir, "shared/word.ts"), 'export default "linked";');
+    symlinkSync(join(dir, "shared"), join(root, "alias"), "junction");
+    writeFileSync(join(root, "style.css"), "x { color: red; }");
+    writeFileSync(join(root, "tints.json"), '{"warm": true}');
+    writeFileSync(join(root, "picture.bin"), Buffer.from([0, 1, 2]));
+    const entry = [
+      'import word from "./alias/word";',
+      'import text from "./style.css" with { type: "text" };',
+      'import tints from "./tints.json" with { type: "json" };',
+      'import data from "./picture.bin" with { type: "bytes" };',
+      "export default {word, text, tints, data};",
+      "//# sourceMappingURL=old.map",
+    ].join("\n");
+    writeFileSync(join(root, "Extra.ts"), entry);
+    const opening = new OpeningComponents();
+    const built = await bundleComponents(dir, undefined, opening);
+    expect(built.code).not.toBeNull();
+    expect(built).toEqual(await bundleComponents(dir));
+    expect(opening.inputs().get("components/Extra.ts")?.toString()).toBe(entry);
+    expect(opening.inputs().get("components/style.css")?.toString()).toBe("x { color: red; }");
+    expect(opening.inputs().get("components/tints.json")?.toString()).toBe('{"warm": true}');
+    expect(opening.inputs().get("components/picture.bin")).toBeNull();
+    expect(opening.inputs().has("components/alias/word.ts")).toBe(false);
+    expect(opening.inputs().has("shared/word.ts")).toBe(false);
+  });
+
+  it("a failed opening copy lets go of all inputs and leaves the next copy independent", async () => {
+    const dir = project();
+    const opening = new OpeningComponents();
+    const chunk = Buffer.alloc(MAX_TEXT_BYTES, 65);
+    for (let i = 0; i < MAX_SNAPSHOT_BYTES / MAX_TEXT_BYTES; i++)
+      opening.read(`components/module-${i}.ts`, chunk);
+    const { s, failures } = snapshots(dir);
+    expect(await s.take("open", undefined, opening)).toMatchObject({ ok: false });
+    expect(failures).toHaveLength(1);
+    expect(opening.inputs().size).toBe(0);
+    expect(await listSnapshots(dir)).toEqual([]);
+    expect(await s.take("edit")).toMatchObject({ ok: true });
   });
 
   it("names a snapshot by its number, then its time: in the order taken, safe on every OS", () => {
@@ -377,40 +535,42 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     expect(readdirSync(snapDir(dir))).toEqual([]);
   });
 
-  it("components too many to copy: none taken, one line saying so", async () => {
-    const dir = project();
-    mkdirSync(join(dir, "components", "many"));
-    for (let i = 0; i < MAX_SNAPSHOT_FILES; i++)
-      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
-    const { s, failures } = snapshots(dir);
-    expect(await s.take("open")).toEqual({
-      ok: false,
-      reason: expect.stringContaining("too many or too large to copy"),
-    });
-    expect(failures).toHaveLength(1);
-    expect(await listSnapshots(dir)).toEqual([]);
-    // thousands of files: 0.2 s alone, over the default 5 s when every test file uses the disk
-  }, 30_000);
-
-  it("the cap is counted while reading: past it, no more files are read", async () => {
-    const dir = project();
-    mkdirSync(join(dir, "components", "many"));
-    for (let i = 0; i < MAX_SNAPSHOT_FILES + 200; i++)
-      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
-    let reads = 0;
-    const { s } = snapshots(dir, {
-      io: {
-        readFile: async (path: string) => {
-          reads++;
-          return readFileSync(path);
+  it.each([MAX_SNAPSHOT_FILES, MAX_SNAPSHOT_FILES + 200])(
+    "components too many to copy: stop at the cap with %i components and report once",
+    async (count) => {
+      const dir = project();
+      const components = join(dir, "components");
+      const names = Array.from({ length: count }, (_, i) => `f${i}.ts`);
+      const real = ioOf();
+      const data = Buffer.from("x");
+      const file = {
+        size: data.length,
+        isFile: () => true,
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+      };
+      let reads = 0;
+      const { s, failures } = snapshots(dir, {
+        io: {
+          readdir: async (path) => (path === components ? names : real.readdir(path)),
+          lstat: async (path) => (dirname(path) === components ? file : real.lstat(path)),
+          readFile: async (path) => {
+            if (dirname(path) !== components) return real.readFile(path);
+            reads++;
+            return data;
+          },
         },
-      },
-    });
-    expect(await s.take("open")).toMatchObject({ ok: false });
-    // project.json and the components up to one past the cap, never all of them
-    expect(reads).toBeLessThanOrEqual(MAX_SNAPSHOT_FILES + 2);
-    // as many files as above
-  }, 30_000);
+      });
+      expect(await s.take("open")).toEqual({
+        ok: false,
+        reason: expect.stringContaining("too many or too large to copy"),
+      });
+      // project.json takes the first slot. The first component beyond the cap is never read.
+      expect(reads).toBe(MAX_SNAPSHOT_FILES - 1);
+      expect(failures).toHaveLength(1);
+      expect(await listSnapshots(dir)).toEqual([]);
+    },
+  );
 
   it("…and by size: a file that would pass the byte cap is never read", async () => {
     const dir = project();

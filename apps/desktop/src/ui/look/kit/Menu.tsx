@@ -62,7 +62,7 @@ import { endHeldKeystrokes } from "./keystroke.js";
 import { TYPEAHEAD_MS, typeAheadIndex } from "./menu-typeahead.js";
 import { SearchField } from "./SearchField.js";
 import { TextField, type TextFieldProps } from "./TextField.js";
-import { Tooltip } from "./Tooltip.js";
+import { ariaKeyShortcuts, Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 import { Announce } from "./VisuallyHidden.js";
 
@@ -512,6 +512,9 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
     setCut(!!t && t.scrollWidth > t.clientWidth);
   };
   const words = [item.hint, item.badge?.label].filter((w): w is Text<"tooltip"> => !!w);
+  const keys = new Set<string>();
+  if (item.shortcut) keys.add(ariaKeyShortcuts(item.shortcut));
+  if (item.remove) keys.add("Delete").add("Backspace");
   const role =
     item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio";
   const button = (
@@ -525,7 +528,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       aria-haspopup={item.submenu ? "menu" : undefined}
       aria-expanded={item.submenu ? false : undefined}
       aria-description={words.length > 0 ? words.join(" ") : undefined}
-      aria-keyshortcuts={item.remove ? "Delete Backspace" : undefined}
+      aria-keyshortcuts={keys.size ? [...keys].join(" ") : undefined}
       title={cut && words.length === 0 ? item.label : undefined}
       tabIndex={-1}
       // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
@@ -564,7 +567,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
           <IconSizeProvider size="sm">{item.badge.icon}</IconSizeProvider>
         </span>
       )}
-      {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
+      {item.shortcut && <Kbd inControl>{item.shortcut}</Kbd>}
     </button>
   );
   // The tooltip: the cut label's full words first, then the hint and the badge's words.

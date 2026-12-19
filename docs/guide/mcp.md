@@ -182,7 +182,9 @@ An agent can't undo through Kinetic. It can only make another change. If it trie
 These settings guide agents. They don't lock them out. Keep a copy of work you can't lose.
 
 ## Give agents your own how-to notes
-A `techniques` folder in your project can hold notes that agents read before they work: one folder per note, with a file named SKILL.md in it. This is a trial. The format can change, or go away.
+Agents can use `learn` to find and read notes in your project's `techniques` folder. Give each note its own folder with a file named SKILL.md. Start the file with a line of three dashes (`---`), put `name:` and `description:` on separate lines with their values, then add another `---` line and write your note below it.
+
+The [trial](../research/2026-12-17-technique-guidance.md) is complete. The listing in `learn` stays as it is. The folder format is provisional and may change or go away.
 
 ## If it doesn't work
 In Claude Code, **/mcp** shows whether Kinetic is connected.
@@ -197,7 +199,9 @@ In Claude Code, **/mcp** shows whether Kinetic is connected.
 The setup says which screen Kinetic uses to draw frames, and on some systems that changes with each login. If it stopped connecting after a login, make the setup file again and restart your AI app.
 
 ### The agent says it was refused
-The refusal names the row in **Settings > Agents**. Change it there if you want to let the agent go on. If it says that Kinetic can't tell what you chose, choose again in every row that shows no choice.
+If the refusal names a row in **Settings > Agents**, change it there if you want to let the agent go on. If Kinetic can't tell what you chose, choose again in every row that shows no choice.
+
+If a video name is taken, Kinetic checks a few numbered alternatives and suggests one if it can confirm the name is free. If Kinetic can't check the requested file or folder, make sure it can read the project folder and write to the output folder, then try the same name again.
 
 ### Windows: a command ends without a word
 Kinetic's commands can end without any message on Windows when a value has a colon in it, such as `--as my:agent` ([#460](https://github.com/cascadingdynamo/kinetic/issues/460)). Use a value without a colon. Paths such as `C:\videos` are fine, and the server for AI apps isn't affected.

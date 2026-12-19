@@ -2,7 +2,7 @@
 
 Kinetic is licensed under the GNU General Public License v3.0 or later; see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo.
 
-This list covers the production dependencies of the desktop app (`apps/desktop`) and its workspace packages (`packages/engine`, `packages/project`), with versions resolved from `package-lock.json`, plus the Inter font bundled with the example project. The last column says which of them end up in the packaged app; the others are only used while building it and are listed for completeness. Each component remains under its own license; the full license text is reproduced for each one (or linked, where noted).
+This list covers the desktop app's production dependencies in `package-lock.json`, including those of its workspace packages. It also includes code copied into the MCP SDK and the example project's Inter font. The last column identifies what ships in the packaged app. Each component remains under its own license, reproduced or linked below.
 
 ## Summary
 
@@ -12,7 +12,9 @@ This list covers the production dependencies of the desktop app (`apps/desktop`)
 | @codemirror/commands | 6.11.2 | MIT | https://code.haverbeke.berlin/codemirror/commands | yes |
 | @codemirror/lang-javascript | 6.2.5 | MIT | https://github.com/codemirror/lang-javascript | yes |
 | @codemirror/language | 6.13.1 | MIT | https://code.haverbeke.berlin/codemirror/language | yes |
+| @codemirror/lint | 6.9.8 | MIT | https://code.haverbeke.berlin/codemirror/lint | no (unused in the editor bundle) |
 | @codemirror/state | 6.7.6 | MIT | https://code.haverbeke.berlin/codemirror/state | yes |
+| @codemirror/streamparser | 6.0.0 | MIT | https://code.haverbeke.berlin/codemirror/streamparser | no (unused in the editor bundle) |
 | @codemirror/view | 6.44.2 | MIT | https://code.haverbeke.berlin/codemirror/view | yes |
 | @electron-internal/extract-zip | 1.0.10 | MIT | https://github.com/electron/extract-zip | no (installed with the `electron` npm package; build time only) |
 | @electron/get | 5.1.0 | MIT | https://github.com/electron/get | no (installed with the `electron` npm package; build time only) |
@@ -27,15 +29,22 @@ This list covers the production dependencies of the desktop app (`apps/desktop`)
 | @modelcontextprotocol/core | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @modelcontextprotocol/server | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @opentelemetry/api | 1.9.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-js | yes |
+| @sigstore/bundle | 5.0.1 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
+| @sigstore/core | 4.0.2 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
+| @sigstore/protobuf-specs | 0.5.2 | Apache-2.0 | https://github.com/sigstore/protobuf-specs | no (updater not connected) |
+| @sigstore/verify | 4.1.5 | Apache-2.0 | https://github.com/sigstore/sigstore-js | no (updater not connected) |
 | @types/dom-mediacapture-transform | 0.1.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
 | @types/dom-webcodecs | 0.1.13 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
 | @types/node | 24.19.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (installed with the `electron` npm package; build time only) |
+| @types/react | 19.3.3 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions, build time only) |
 | ajv | 8.18.0 | MIT | https://github.com/ajv-validator/ajv | yes |
 | ajv-formats | 3.0.1 | MIT | https://github.com/ajv-validator/ajv-formats | yes |
 | content-type | 1.0.5 | MIT | https://github.com/jshttp/content-type | yes |
+| crelt | 1.0.7 | MIT | https://code.haverbeke.berlin/marijn/crelt | no (unused in the editor bundle) |
+| csstype | 3.2.4 | MIT | https://github.com/frenic/csstype | no (type definitions, build time only) |
 | debug | 4.4.3 | MIT | https://github.com/debug-js/debug | no (installed with the `electron` npm package; build time only) |
 | dockview-core | 8.11.0 | MIT | https://github.com/dockview/dockview | yes |
-| electron | 45.5.0 | MIT | https://github.com/electron/electron | yes (runtime, added by the packager) |
+| electron | 45.6.0 | MIT | https://github.com/electron/electron | yes (runtime, added by the packager) |
 | env-paths | 3.0.0 | MIT | https://github.com/sindresorhus/env-paths | no (installed with the `electron` npm package; build time only) |
 | esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
 | fast-deep-equal | 3.1.3 | MIT | https://github.com/epoberezkin/fast-deep-equal | yes |
@@ -56,8 +65,8 @@ This list covers the production dependencies of the desktop app (`apps/desktop`)
 | w3c-keyname | 2.2.8 | MIT | https://github.com/marijnh/w3c-keyname | yes |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod | yes |
 | zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand | yes |
-| @esbuild/* platform binary (one per OS/CPU) | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
-| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | no (example project only) |
+| @esbuild/* | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes (one binary per OS and CPU) |
+| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | yes (bundled example project) |
 
 ## Electron, Chromium and FFmpeg
 
@@ -65,7 +74,7 @@ Kinetic runs on [Electron](https://github.com/electron/electron) (MIT). Electron
 
 ## mediabunny
 
-[mediabunny](https://github.com/Vanilagy/mediabunny) is licensed under the Mozilla Public License 2.0 (MPL-2.0). Kinetic uses mediabunny as published on npm and does not modify it. Its source code is available at its upstream repository, https://github.com/Vanilagy/mediabunny (version 1.66.5 is the one Kinetic ships). The full MPL-2.0 text is reproduced below with the other licenses.
+[mediabunny](https://github.com/Vanilagy/mediabunny) is licensed under the Mozilla Public License 2.0 (MPL-2.0). Kinetic uses the version in the summary as published on npm and does not modify it. Its source code is available at https://github.com/Vanilagy/mediabunny. The full MPL-2.0 text is reproduced below with the other licenses.
 
 ## Inter font
 
@@ -73,8 +82,7 @@ The example project bundles the Inter typeface (Inter-Bold.ttf), Copyright (c) 2
 
 ## esbuild platform binaries
 
-esbuild installs exactly one optional platform package matching the host (for example `@esbuild/linux-x64` or `@esbuild/win32-x64`), version 0.28.2. These packages carry esbuild's native binary and are under the same MIT license as esbuild, reproduced in the esbuild section below. Full list in `package-lock.json`: aix-ppc64, android-arm, android-arm64, android-x64, darwin-arm64, darwin-x64, freebsd-arm64, freebsd-x64, linux-arm, linux-arm64, linux-ia32, linux-loong64, linux-mips64el, linux-ppc64, linux-riscv64, linux-s390x, linux-x64, netbsd-arm64, netbsd-x64, openbsd-arm64, openbsd-x64, openharmony-arm64, sunos-x64, win32-arm64, win32-ia32, win32-x64.
-
+esbuild's optional dependencies in `package-lock.json` list the supported platforms. Each packaged app includes the native binary for its target (for example `@esbuild/linux-x64` or `@esbuild/win32-x64`). These packages use the same MIT license as esbuild, reproduced in the esbuild section below.
 
 ## License texts
 
@@ -198,6 +206,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
+### @codemirror/lint 6.9.8
+
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/lint
+- Role: Dependency of `@codemirror/lang-javascript`.
+
+[License text](https://unpkg.com/@codemirror/lint@6.9.8/LICENSE)
+
 ### @codemirror/state 6.7.6
 
 - License: MIT
@@ -227,6 +243,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
+
+### @codemirror/streamparser 6.0.0
+
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/streamparser
+- Role: Dependency of `@codemirror/language`.
+
+[License text](https://unpkg.com/@codemirror/streamparser@6.0.0/LICENSE)
 
 ### @codemirror/view 6.44.2
 
@@ -1212,6 +1236,32 @@ Apache License
    limitations under the License.
 ````
 
+### @sigstore/bundle 5.0.1
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Reads Sigstore attestation bundles.
+
+### @sigstore/core 4.0.2
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Supports certificate and signature verification.
+
+### @sigstore/protobuf-specs 0.5.2
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/protobuf-specs
+- Role: Decodes the Sigstore trust root and bundle messages.
+
+### @sigstore/verify 4.1.5
+
+- License: Apache-2.0
+- Source: https://github.com/sigstore/sigstore-js
+- Role: Verifies release attestations offline.
+
+The Sigstore packages and the unmodified [public trust root](https://github.com/sigstore/root-signing/blob/c9bda74ad2221f938f7d2e0295ca3aad2da710a8/targets/trusted_root.json) are from the Sigstore Authors. The Apache License 2.0 text above applies to all five.
+
 ### @types/dom-mediacapture-transform 0.1.12
 
 - License: MIT
@@ -1301,6 +1351,14 @@ Apache License
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
 ````
+
+### @types/react 19.3.3
+
+- License: MIT
+- Source: https://github.com/DefinitelyTyped/DefinitelyTyped
+- Role: React type definitions, an optional peer dependency of `zustand`.
+
+[License text](https://unpkg.com/@types/react@19.3.3/LICENSE)
 
 ### ajv 8.18.0
 
@@ -1393,6 +1451,22 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
+### crelt 1.0.7
+
+- License: MIT
+- Source: https://code.haverbeke.berlin/marijn/crelt
+- Role: Dependency of `@codemirror/view` and `@codemirror/lint`.
+
+[License text](https://unpkg.com/crelt@1.0.7/LICENSE)
+
+### csstype 3.2.4
+
+- License: MIT
+- Source: https://github.com/frenic/csstype
+- Role: CSS type definitions used by `@types/react`.
+
+[License text](https://unpkg.com/csstype@3.2.4/LICENSE)
+
 ### debug 4.4.3
 
 - License: MIT
@@ -1451,11 +1525,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### electron 45.5.0
+### electron 45.6.0
 
 - License: MIT
 - Source: https://github.com/electron/electron
-- Role: Application runtime (see the Electron section below).
+- Role: Application runtime (see the Electron section above).
 
 ````text
 Copyright (c) Electron contributors

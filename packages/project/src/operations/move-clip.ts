@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipResultProblem,
@@ -69,7 +70,7 @@ export const moveClip: Operation<MoveClipPayload> = {
 
   validate(doc, p) {
     if (p.from === undefined && p.track === undefined)
-      return "Give the clip a new start (from), a new track, or both";
+      return say`Give the clip a new start (from), a new track, or both`;
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     const target = p.track === undefined ? at : findTrack(doc, p.track);
