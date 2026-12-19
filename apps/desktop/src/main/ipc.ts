@@ -637,6 +637,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   /** Code file changes run one at a time too, each on the files the last one left. */
   let codeWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
+  /** The previous page's project writes, including any still finishing when it left. */
+  let previousPage: { through?: number } | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
@@ -697,7 +699,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           const message = preview?.attach(p, next.latestWrite) ?? p;
           // A page reload gets the last drawable project again, as an open.
           if (message.load) lastPayload = { ...p, changed: [], reason: "open" };
-          wc.send("project:payload", message);
+          // Until that queue drains, no write from the new page can have started.
+          const through = previousPage && (previousPage.through ?? next.latestWrite);
+          wc.send(
+            "project:payload",
+            through && p.writes === through ? { ...message, previousPageWrite: true } : message,
+          );
         },
         {
           ...(services.io ? { io: services.io } : {}),
@@ -783,6 +790,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     issued.clear(); // and no undo handed out before belongs to it
     outsideSaves.length = 0;
     session = next;
+    previousPage = undefined;
     components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
@@ -902,7 +910,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
       // The page was reloaded: it starts empty, so it gets the open project again, with its
-      // project-local prefs as they are now.
+      // project-local prefs as they are now. Keep the cached read's own version. Replies
+      // for writes already queued belong to the old page, even if they land after this open.
+      const active = session;
+      const boundary: { through?: number } = {};
+      previousPage = boundary;
+      void projectWrites.then(() => {
+        boundary.through = active.latestWrite;
+      });
       const reopened = preview?.attach(lastPayload) ?? lastPayload;
       e.sender.send(
         "project:payload",

@@ -9,6 +9,8 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { say } from "@kinetic/engine";
+import { applyBatchToText, createOperationContext } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
@@ -41,6 +43,7 @@ vi.mock("electron", () => ({
 
 /** Where the open session tells of another program's save (`tellOutside` in a test). */
 let watcher: (data: unknown) => void = () => {};
+let openingLoad: ProjectPayload["load"] | undefined;
 let tellOutside: (c: unknown) => void = () => {};
 /** A folder that can't be opened. */
 const MISSING = "/no/such/folder";
@@ -61,7 +64,15 @@ vi.mock("../../src/main/project-session.js", () => {
       o: { onOutside?: (c: unknown) => void } = {},
     ) {
       if (dir === MISSING) throw new Error("no such folder");
-      send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      send({
+        dir,
+        name: "p",
+        load: openingLoad ?? {},
+        problems: [],
+        changed: [],
+        reason: "open",
+        writes: 0,
+      });
       watcher = send;
       const s = new FakeSession(dir);
       tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
@@ -190,6 +201,7 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  openingLoad = undefined;
   listeners.clear();
   tables.length = 0;
   contexts.length = 0;
@@ -519,6 +531,208 @@ describe("renderer recovery belongs to the open project", () => {
       expect(latest()).toMatchObject({ componentCode: "v1", recovery: { crashes: [draw] } });
     },
   );
+
+  describe("the page that owns a write answer", () => {
+    const initial = {
+      ...doc,
+      settings: { ...doc.settings, durationFrames: 100 },
+      tracks: doc.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, from: 0 })) })),
+    };
+    const load = { project: initial, componentCode: "v1", assets: [] };
+    const move = (from: number) => ({ type: "moveClip", payload: { clip: "box", from } });
+    const invalid = (payload: ProjectPayload) =>
+      watcher({
+        ...payload,
+        load: null,
+        problems: [{ severity: "error", code: "schema", path: [], message: say`invalid` }],
+      });
+    const observed = vi.fn();
+
+    async function openPage() {
+      const listen = () => () => {};
+      const applyBatch = vi.fn();
+      vi.stubGlobal("window", {
+        kinetic: {
+          project: {
+            onError: listen,
+            onOutside: listen,
+            onPayload: (receive: (p: ProjectPayload) => void) => {
+              const port = vi.spyOn(wc, "send").mockImplementation((channel, data) => {
+                sent.push({ channel, data });
+                if (channel === "project:payload") receive(data as ProjectPayload);
+              });
+              listener("project:listening")(ui);
+              return () => port.mockRestore();
+            },
+            applyBatch,
+          },
+          window: { setTitle: async () => {} },
+          output: { append: async () => {} },
+        },
+      });
+      const { connectProject, onProjectReload } = await import("../../src/ui/project.js");
+      const history = await import("../../src/ui/history.js");
+      const { useStore } = await import("../../src/ui/store.js");
+      const state = useStore.getState;
+      const previous = state();
+      const shown = () => state().project?.load;
+      observed.mockClear();
+      const off = onProjectReload(observed);
+      let disconnect = connectProject();
+      openingLoad = load;
+      await call("project:open", project);
+      let file = JSON.stringify(initial);
+      let release = () => {};
+      return {
+        history,
+        state,
+        shown,
+        async replace(version = 0) {
+          const id = shown()?.previewId;
+          expect(await call("project:beginPreview", id)).toBe(true);
+          listener("project:slowDraw")(ui, id, { ...draw, frame: version ? 50 : 1 });
+          disconnect();
+          await rendererGone(false);
+          useStore.setState(previous, true);
+          disconnect = connectProject();
+          const open = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+          expect(open).toMatchObject({ reason: "open", writes: version });
+          expect(shown()?.previewId).not.toBe(id);
+          expect(shown()?.previewId).toBeDefined();
+        },
+        // Hold the file write and its reply separately. A dead page never answers the new one.
+        async edit(from: number) {
+          const op = move(from);
+          const saved = applyBatchToText(file, [op], createOperationContext(null));
+          if ("problem" in saved) throw new Error(saved.problem);
+          file = saved.text;
+          const n = writes.length + 1;
+          answers.push({ inverse: saved.inverse, touched: saved.touched, exact: EXACT });
+          const written = Promise.withResolvers<void>();
+          const answer = Promise.withResolvers<void>();
+          applyBatch.mockImplementationOnce(async (...args) => {
+            const result = await call("project:applyBatch", ...args);
+            written.resolve();
+            await answer.promise;
+            return result;
+          });
+          const done = history.applyBatch([op], { by: "you" });
+          await writeStarted(n);
+          let finish = writes[n - 1]?.finish;
+          const save = () => {
+            finish?.();
+            finish = undefined;
+            return written.promise;
+          };
+          const respond = () => {
+            void save();
+            answer.resolve();
+            return done;
+          };
+          release = respond;
+          const payload: ProjectPayload = {
+            dir: project,
+            name: "p",
+            reason: "reload",
+            changed: ["project.json"],
+            writes: n,
+            problems: [],
+            load: { ...load, project: saved.after },
+          };
+          return { payload, save, answer: respond };
+        },
+        async close() {
+          release();
+          await history.changesAnswered();
+          disconnect();
+          off();
+          history.clearHistory();
+          useStore.setState(previous, true);
+          vi.unstubAllGlobals();
+        },
+      };
+    }
+
+    let page: Awaited<ReturnType<typeof openPage>>;
+    beforeEach(async () => {
+      page = await openPage();
+    });
+    afterEach(async () => {
+      await page.close();
+    });
+
+    it.each(["answered", "unanswered", "writing", "releasing the lock"])(
+      "accepts the saved edit after replacing the page (%s)",
+      async (when) => {
+        const edit = await page.edit(50);
+        if (when === "answered") await edit.answer();
+        if (when === "unanswered") await edit.save();
+        await page.replace();
+        if (when === "writing") await edit.save();
+        if (when === "releasing the lock") void edit.save();
+        watcher(edit.payload);
+        expect(observed).toHaveBeenCalledTimes(1);
+        expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        const { previewId, recovery } = latest();
+        expect(page.shown()?.previewId).toBe(previewId);
+        expect(await call("project:beginPreview", previewId, recovery?.revision)).toBe(true);
+        invalid(edit.payload);
+        expect(page.state().problems).toMatchObject([{ code: "schema" }]);
+        expect(page.state().toasts.filter((t) => t.tone === "bad")).toHaveLength(1);
+        await edit.answer();
+        expect(page.shown()?.previewId).toBe(previewId);
+        expect(page.history.canUndo()).toBe(false);
+      },
+    );
+
+    it("replays a drag on the replacement page and accepts its first genuine error", async () => {
+      const edit = await page.edit(50);
+      await page.replace();
+      await edit.save();
+      invalid(edit.payload);
+      expect(page.state().problems).toMatchObject([{ code: "schema" }]);
+      expect(page.shown()?.project).toEqual(initial);
+      const drag = page.history.beginGesture();
+      page.history.previewGesture(drag, [move(75)]);
+      watcher(edit.payload);
+      expect(page.shown()?.project).toMatchObject({ tracks: [{ clips: [{ from: 75 }] }] });
+      page.history.cancelGesture(drag);
+      expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+    });
+
+    it.each(["same page", "already reloaded", "late reload"])(
+      "holds this page's own reload until answered (%s)",
+      async (when) => {
+        const first = when === "same page" ? undefined : await page.edit(50);
+        if (first) {
+          await first.answer();
+          if (when === "already reloaded") watcher(first.payload);
+          await page.replace(when === "already reloaded" ? 1 : 0);
+          if (when === "already reloaded")
+            expect(page.shown()?.project).toEqual(first.payload.load?.project);
+        }
+        const edit = await page.edit(75);
+        if (first && when === "late reload") {
+          const before = page.shown()?.previewId;
+          watcher({ ...first.payload, writes: 0, load, changed: ["components/Box.ts"] });
+          expect(observed).toHaveBeenCalledTimes(1);
+          expect(page.shown()?.previewId).toBe(before);
+          expect(page.state().toasts).toEqual([]);
+          watcher(first.payload);
+          expect(page.shown()?.previewId).toBe(latest().previewId);
+          expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        }
+        const id = page.shown()?.previewId;
+        await edit.save();
+        watcher(edit.payload);
+        expect(page.shown()?.previewId).toBe(id);
+        await edit.answer();
+        expect(page.shown()?.previewId).toBe(latest().previewId);
+        expect(page.shown()?.project).toEqual(edit.payload.load?.project);
+        expect(page.history.canUndo()).toBe(true);
+      },
+    );
+  });
 
   it("a watchdog-only palette action needs a current editor, a real clip and the exact record", async () => {
     const old = await opened();

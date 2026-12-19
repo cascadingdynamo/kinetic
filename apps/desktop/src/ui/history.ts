@@ -3744,6 +3744,11 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
     return;
   }
   if (readBeforeLatestWrite(p.writes)) return;
+  if (p.previousPageWrite) {
+    // The old page owned the reply. Replay only this page's edits on the new base.
+    latestWrite = p.writes;
+    clock = Math.max(clock, p.writes);
+  }
   if (p.writes > latestWrite) {
     if (!p.load && held?.p.load) held.failure = { p, deliver };
     else held = { p, deliver };
