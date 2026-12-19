@@ -140,6 +140,9 @@
   --k-safe-line: color-mix(in oklab, var(--k-text) 42%, transparent); /* the Safe outline */
   --k-safe-line-faint: color-mix(in oklab, var(--k-text) 20%, transparent); /* Safest */
   --k-safe-crop: color-mix(in oklab, var(--k-text) 55%, transparent); /* crop marks */
+  /* The editor paints covered rectangles opaquely, so overlaps never read as a third state. */
+  --k-zone-clear: color-mix(in oklab, var(--k-text) 66%, var(--k-panel));
+  --k-zone-covered: color-mix(in oklab, var(--k-text) 17%, var(--k-panel));
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);

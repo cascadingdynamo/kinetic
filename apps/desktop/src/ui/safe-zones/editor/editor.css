@@ -1,0 +1,185 @@
+.k-zone-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  min-height: 0;
+  flex: 1;
+  font-size: var(--k-text-sm);
+}
+.k-zone-reverse {
+  display: flex;
+  transform: scaleX(-1);
+}
+.k-zone-set {
+  width: 40%;
+}
+.k-zone-workspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--k-panel);
+}
+.k-zone-toolbar,
+.k-zone-status,
+.k-zone-choice,
+.k-zone-actions {
+  display: flex;
+  gap: var(--k-space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.k-zone-toolbar,
+.k-zone-status,
+.k-zone-choice {
+  padding: var(--k-space-2) var(--k-space-3);
+}
+.k-zone-toolbar > :last-child,
+.k-zone-choice > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.k-zone-choice {
+  padding-top: 0;
+  color: var(--k-dim);
+}
+.k-zone-bed {
+  background: var(--k-bg);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.k-zone-scene {
+  position: relative;
+  width: calc(var(--zone-scene-w) * var(--k-geom-px));
+  height: calc(var(--zone-scene-h) * var(--k-geom-px));
+  user-select: none;
+}
+.k-zone-box {
+  position: absolute;
+  left: calc(var(--zone-x) * 100%);
+  top: calc(var(--zone-y) * 100%);
+  width: calc(var(--zone-w) * 100%);
+  height: calc(var(--zone-h) * 100%);
+}
+.k-zone-device {
+  background: var(--k-panel-2);
+}
+.k-zone-video {
+  background: var(--k-zone-clear);
+  outline: var(--k-line-w) solid var(--k-safe-line);
+  overflow: clip;
+}
+.k-zone-cover {
+  background: var(--k-zone-covered);
+}
+.k-zone-screen {
+  outline: var(--k-line-w-strong) solid var(--k-text);
+}
+.k-zone-area,
+.k-zone-key {
+  outline: var(--k-line-w) solid var(--k-text);
+}
+.k-zone-area {
+  cursor: move;
+  outline-offset: calc(-1 * var(--k-line-w));
+}
+.k-zone-area[data-optional="true"],
+.k-zone-key[data-optional="true"] {
+  outline-style: dashed;
+}
+.k-zone-area[data-selected="true"] {
+  z-index: var(--k-z-raise);
+  outline-color: var(--k-accent);
+  outline-width: var(--k-line-w-strong);
+}
+.k-zone-screen[data-visible="true"],
+.k-zone-screen[data-draw="true"] .k-zone-area {
+  cursor: crosshair;
+}
+.k-zone-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--k-space-2);
+  height: var(--k-space-2);
+  transform: translate(-50%, -50%);
+  background: var(--k-text);
+  outline: var(--k-line-w) solid var(--k-bg);
+}
+.k-zone-handle::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--k-space-1));
+}
+.k-zone-handle[data-zone-handle^="n"] {
+  top: 0;
+}
+.k-zone-handle[data-zone-handle^="s"] {
+  top: 100%;
+}
+.k-zone-handle[data-zone-handle$="w"] {
+  left: 0;
+}
+.k-zone-handle[data-zone-handle$="e"] {
+  left: 100%;
+}
+.k-zone-screen[data-draw="true"] .k-zone-handle {
+  visibility: hidden;
+}
+.k-zone-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--k-space-2);
+  min-width: 0;
+}
+.k-zone-list {
+  position: relative;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--k-bg);
+  border-radius: var(--k-radius);
+  min-height: calc(3 * var(--k-status-h));
+  flex: 1;
+}
+.k-zone-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: var(--k-icon-sm) minmax(0, 1fr) var(--k-icon);
+  gap: var(--k-space-2);
+  align-items: center;
+  min-height: var(--k-status-h);
+  padding: var(--k-space-1) var(--k-space-2);
+}
+.k-zone-item[data-chosen="true"] {
+  background: var(--k-accent-fill);
+}
+.k-zone-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-zone-key {
+  width: var(--k-space-3);
+  height: var(--k-space-2);
+  background: var(--k-zone-covered);
+}
+.k-zone-frequency {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.k-zone-axis {
+  display: grid;
+  gap: var(--k-space-1);
+  padding-top: var(--k-space-1);
+}
+.k-zone-heading {
+  margin: var(--k-space-3) 0 var(--k-space-1);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}

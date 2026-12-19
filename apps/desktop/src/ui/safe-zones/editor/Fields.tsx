@@ -1,0 +1,345 @@
+import { DEVICES, type Device, screensOf, ZONE_LIMITS, zoneText } from "@kinetic/project";
+import { useId, useLayoutEffect, useRef } from "react";
+import { t, type UiText, userText } from "../../../shared/strings/index.js";
+import { CheckIcon, CloseIcon, PlusIcon } from "../../look/icons.js";
+import { Button } from "../../look/kit/Button.js";
+import { EmptyState } from "../../look/kit/EmptyState.js";
+import { IconButton } from "../../look/kit/IconButton.js";
+import { InlineNumber } from "../../look/kit/InlineNumber.js";
+import { RowButton } from "../../look/kit/RowButton.js";
+import { SegmentedControl } from "../../look/kit/SegmentedControl.js";
+import { Select } from "../../look/kit/Select.js";
+import { TextField } from "../../look/kit/TextField.js";
+import {
+  type Area,
+  addArea,
+  addScreen,
+  anchor,
+  areaOf,
+  type Draft,
+  editArea,
+  editScreen,
+  removeArea,
+  removeScreen,
+  screenActions,
+  screenOf,
+} from "./draft.js";
+import type { EditorSession } from "./session.js";
+
+type Editable = { editor: EditorSession };
+
+export function NameField({
+  editor,
+  label,
+  value,
+  edit,
+  disabled = false,
+}: Editable & {
+  label: UiText<"label">;
+  value: string;
+  edit: (d: Draft, text: string) => Draft;
+  disabled?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <TextField
+      label={label}
+      reserveError
+      prefix={label}
+      value={value}
+      disabled={disabled}
+      inputRef={input}
+      maxLength={ZONE_LIMITS.name}
+      error={!value.trim() || zoneText(value) !== value ? t("zoneEditor.invalidName") : undefined}
+      onChange={(name) => editor.change(edit(editor.draft(), name), "preview")}
+      onEnter={() => input.current?.blur()}
+      onBlur={() => editor.change("commit")}
+    />
+  );
+}
+
+/** A field scrub previews continuously and commits one undoable change on release. */
+function Points({
+  editor,
+  label,
+  value,
+  min = 0,
+  max = ZONE_LIMITS.points,
+  edit,
+  disabled = false,
+}: Editable & {
+  label: UiText<"label">;
+  value: number;
+  min?: number;
+  max?: number;
+  disabled?: boolean;
+  edit: (d: Draft, value: number) => Draft;
+}) {
+  return (
+    <InlineNumber
+      name={label}
+      unit={t("zoneEditor.pt")}
+      chars={7}
+      value={value}
+      min={min}
+      max={max}
+      decimals={4}
+      scrub
+      format={String}
+      disabled={disabled}
+      error={{ what: t("zoneEditor.number"), fix: t("zoneEditor.range", { min, max }) }}
+      onGestureStart={() => editor.change("commit")}
+      onCommit={(n, via) =>
+        editor.change(edit(editor.draft(), n), via === "scrub" ? "preview" : undefined)
+      }
+      onGestureEnd={(keep) => editor.change(keep ? "commit" : "cancel")}
+      onEditingChange={(editing) => {
+        if (!editing) editor.typing(null);
+      }}
+    />
+  );
+}
+
+function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }) {
+  const horizontal = axis === "h";
+  const a = area[axis];
+  const offset = a?.near ?? 0;
+  const length = a
+    ? a.far - offset
+    : horizontal
+      ? screenOf(editor.draft()).w
+      : screenOf(editor.draft()).h;
+
+  function change(d: Draft, near: number, size: number) {
+    const current = areaOf(d)?.[axis];
+    if (!current) return d;
+    return editArea(d, { [axis]: { ...current, near, far: near + size } });
+  }
+  return (
+    <div className="k-zone-axis">
+      <SegmentedControl
+        label={horizontal ? t("zoneEditor.horizontal") : t("zoneEditor.vertical")}
+        value={a?.edge ?? (horizontal ? "width" : "height")}
+        options={
+          horizontal
+            ? [
+                { value: "left", title: t("zoneEditor.left") },
+                { value: "width", title: t("zoneEditor.full") },
+                { value: "right", title: t("zoneEditor.right") },
+              ]
+            : [
+                { value: "top", title: t("zoneEditor.top") },
+                { value: "height", title: t("zoneEditor.full") },
+                { value: "bottom", title: t("zoneEditor.bottom") },
+              ]
+        }
+        onChange={(edge) => editor.change(anchor(editor.draft(), edge))}
+      />
+      <Points
+        editor={editor}
+        label={horizontal ? t("zoneEditor.x") : t("zoneEditor.y")}
+        value={offset}
+        max={ZONE_LIMITS.points - length}
+        disabled={!a}
+        edit={(d, n) => change(d, n, length)}
+      />
+      <Points
+        editor={editor}
+        label={horizontal ? t("zoneEditor.areaWidth") : t("zoneEditor.areaHeight")}
+        value={length}
+        max={ZONE_LIMITS.points - offset}
+        disabled={!a}
+        edit={(d, n) => change(d, offset, n)}
+      />
+    </div>
+  );
+}
+
+export function Areas({ editor, activate }: Editable & { activate: () => void }) {
+  const d = editor.draft();
+  const area = areaOf(d);
+  const covers = useId();
+  const rows = useRef<HTMLDivElement>(null);
+  const { regions } = d.set;
+  useLayoutEffect(() => {
+    const list = rows.current;
+    const item = d.selected ? list?.querySelector<HTMLElement>("[data-chosen=true]") : null;
+    if (!list || !item) return;
+    const top = item.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + item.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = top + item.offsetHeight - list.clientHeight;
+  }, [d.selected]);
+
+  return (
+    <>
+      <div className="k-zone-actions">
+        <Button
+          size="row"
+          variant="ghost"
+          icon={<PlusIcon />}
+          disabled={regions.length >= ZONE_LIMITS.regions}
+          onClick={() => {
+            editor.change(addArea(editor.draft()));
+            activate();
+          }}
+        >
+          {t("zoneEditor.addArea")}
+        </Button>
+        <Button
+          size="row"
+          variant="ghost"
+          icon={<CloseIcon />}
+          disabled={!area}
+          onClick={() => {
+            editor.change(removeArea(editor.draft()));
+            activate();
+          }}
+        >
+          {t("zoneEditor.deleteArea")}
+        </Button>
+      </div>
+      <div ref={rows} className="k-zone-list">
+        {regions.map((a) => {
+          const current = a.id === d.selected;
+          const when = a.sometimes ? t("zoneEditor.sometimes") : t("zoneEditor.always");
+          const values = { name: a.label, when };
+          const name = current ? t("zoneEditor.selectedRow", values) : t("zoneEditor.row", values);
+          return (
+            <div key={a.id} className="k-zone-item" data-zone-row={a.id} data-chosen={current}>
+              <RowButton
+                label={name}
+                title={userText(a.label)}
+                onClick={() => {
+                  editor.change({ ...editor.draft(), selected: a.id });
+                  activate();
+                }}
+              >
+                <span className="k-zone-row">
+                  <span className="k-zone-key" aria-hidden="true" data-optional={!!a.sometimes} />
+                  <span className="k-zone-label">{userText(a.label)}</span>
+                  <span aria-hidden="true">{current && <CheckIcon />}</span>
+                </span>
+              </RowButton>
+            </div>
+          );
+        })}
+        {!area && <EmptyState title={t("zoneEditor.empty")} />}
+      </div>
+      {area && (
+        <>
+          <NameField
+            key={area.id}
+            editor={editor}
+            label={t("zoneEditor.areaLabel")}
+            value={area.label}
+            edit={(draft, label) => editArea(draft, { label })}
+          />
+          <div className="k-zone-frequency">
+            <span id={covers}>{t("zoneEditor.covers")}</span>
+            <SegmentedControl
+              label={t("zoneEditor.covers")}
+              labelledBy={covers}
+              whenCut="select"
+              value={area.sometimes ? "sometimes" : "always"}
+              options={[
+                { value: "always", title: t("zoneEditor.always") },
+                { value: "sometimes", title: t("zoneEditor.sometimes") },
+              ]}
+              onChange={(v) =>
+                editor.change(editArea(editor.draft(), { sometimes: v === "sometimes" }))
+              }
+            />
+          </div>
+          <Axis editor={editor} axis="h" area={area} />
+          <Axis editor={editor} axis="v" area={area} />
+        </>
+      )}
+    </>
+  );
+}
+
+export function ScreenChoice({ editor }: Editable) {
+  const { set, screen } = editor.draft();
+  const label = useId();
+  return (
+    <div className="k-zone-choice">
+      <span id={label}>{t("zoneEditor.screen")}</span>
+      <Select
+        label={t("zoneEditor.screen")}
+        labelledBy={label}
+        value={screen}
+        options={screensOf(set, DEVICES).map((d) => ({ value: d.id, label: userText(d.name) }))}
+        onChange={(id) => editor.change({ ...editor.draft(), screen: id })}
+      />
+    </div>
+  );
+}
+
+export function Screens({ editor }: Editable) {
+  const d = editor.draft();
+  const device = screenOf(d);
+  const { add, edit } = screenActions(d);
+  const sides: [keyof Device["insets"], UiText<"label">][] = [
+    ["top", t("zoneEditor.top")],
+    ["right", t("zoneEditor.right")],
+    ["bottom", t("zoneEditor.bottom")],
+    ["left", t("zoneEditor.left")],
+  ];
+  return (
+    <>
+      <div className="k-zone-actions">
+        <Button
+          variant="ghost"
+          size="row"
+          icon={<PlusIcon />}
+          disabled={!add}
+          onClick={() => editor.change(addScreen(editor.draft()))}
+        >
+          {t("zoneEditor.addScreen")}
+        </Button>
+        <IconButton
+          label={t("zoneEditor.deleteScreen")}
+          icon={<CloseIcon />}
+          disabled={d.set.screens.length === 1}
+          onClick={() => editor.change(removeScreen(editor.draft()))}
+        />
+      </div>
+      <NameField
+        key={device.id}
+        editor={editor}
+        label={t("zoneEditor.deviceName")}
+        disabled={!edit}
+        value={device.name}
+        edit={(d, name) => editScreen(d, { name })}
+      />
+      <Points
+        editor={editor}
+        label={t("zoneEditor.screenWidth")}
+        disabled={!edit}
+        value={device.w}
+        min={1}
+        edit={(d, w) => editScreen(d, { w })}
+      />
+      <Points
+        editor={editor}
+        label={t("zoneEditor.screenHeight")}
+        disabled={!edit}
+        value={device.h}
+        min={1}
+        edit={(d, h) => editScreen(d, { h })}
+      />
+      <h3 className="k-zone-heading">{t("zoneEditor.insets")}</h3>
+      {sides.map(([edge, title]) => (
+        <Points
+          key={edge}
+          editor={editor}
+          label={title}
+          disabled={!edit}
+          value={device.insets[edge]}
+          edit={(d, n) => editScreen(d, { insets: { ...screenOf(d).insets, [edge]: n } })}
+        />
+      ))}
+    </>
+  );
+}
