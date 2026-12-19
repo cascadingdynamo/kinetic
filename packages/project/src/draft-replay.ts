@@ -2,7 +2,6 @@
 import { type Sentence, say } from "@kinetic/engine";
 import { assetUses } from "./asset-uses.js";
 import {
-  addChanged,
   changedSince,
   clashOf,
   followMoves,
@@ -32,6 +31,7 @@ import {
   clashing,
   FPS,
   isShiftMarker,
+  mergeTouched,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -192,9 +192,23 @@ function oneMovePerClip(observed: readonly Touched[]) {
   });
 }
 
-/** Keep moves distinct from hand edits, even after a clip moved away and back. */
-export function draftObservations(previous: readonly Touched[], since: readonly Touched[]) {
-  return oneMovePerClip(addChanged(oneMovePerClip(previous), oneMovePerClip(since)));
+/** Keep each edit separate until its move markers have been checked against hand edits. */
+export function draftObservations(
+  base: ProjectDoc,
+  current: ProjectDoc,
+  previous: readonly Touched[],
+  edits: readonly (readonly Touched[])[] = [],
+) {
+  const live = changedSince(base, current);
+  if (!previous.length && !edits.length) return live;
+  let seen = oneMovePerClip(previous);
+  for (const edit of [...edits, live]) {
+    // Dropping a move marker leaves its start and key frames as individual conflicts.
+    const fields = oneMovePerClip(mergeTouched(seen, edit));
+    // Use an empty diff to deduplicate and cap the retained fields without counting a move twice.
+    seen = changedSince(base, base, fields);
+  }
+  return seen;
 }
 
 /** Invalid drafts fail as a whole. A changed project can block individual selections. */
@@ -265,8 +279,10 @@ function replay(
     // A move back to the original frame still invalidates a placement (#393).
     else if (hasMoves && staleCalls([step.call], seen).length)
       change = { status: "blocked", reason: say`The timing changed.` };
-    else
-      change = plan(step, changedSince(original, candidate, intervening), omitted, candidate, ctx);
+    else {
+      const changed = draftObservations(original, candidate, intervening);
+      change = plan(step, changed, omitted, candidate, ctx);
+    }
     if (change.status === "selected") {
       const { call, doc, ...selected } = change;
       added?.push(step);

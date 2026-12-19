@@ -145,18 +145,58 @@ it("previews an existing draft and no-ops at capacity but refuses a new draft", 
   expect(await listDrafts(dir)).toEqual(saved);
 });
 
+const size = (frame: number, value = 100) => ({
+  type: "setKeyframe",
+  payload: { clip: "title", path: ["props", "size"], key: "k_out", frame, value },
+});
+function move(from: number, ...edits: OperationCall[]) {
+  const change = { type: "moveClip", payload: { clip: "title", from } };
+  const result = applyBatch(exampleProject(), [change, ...edits], ctx);
+  if ("problem" in result) throw new Error(result.problem);
+  writeFileSync(project, JSON.stringify(result.doc));
+  return result.doc;
+}
+
+it.each([{ type: "trimClip", payload: { clip: "title", edge: "end", frame: 80 } }, size(25, 96)])(
+  "an unrelated append keeps title text selectable after move and $type",
+  async (change) => {
+    const first = await append(null, edit, size(10));
+    move(10);
+    const next = await append(first.revision, width);
+    const current = move(10, change);
+    const before = await reviewDraft(dir, key, next.revision, ctx);
+    expect(before.changes.map((c) => c.status)).toEqual(["selected", "blocked", "selected"]);
+    const wider = { ...width, payload: { ...width.payload, value: 360 } };
+    const last = await append(next.revision, wider);
+    const after = await reviewDraft(dir, key, last.revision, ctx);
+    expect(after.changes.slice(0, before.changes.length)).toEqual(before.changes);
+    expect(after.calls).toEqual([edit, width, wider]);
+    expect(applyBatch(after.doc, after.inverse, ctx)).toMatchObject({ doc: current });
+  },
+);
+
+it("remembers a hand-moved key put back after a clip move, through review and append", async () => {
+  const first = await append(null, edit, size(10));
+  const moved = move(10);
+  const manual = move(10, size(25, 96));
+  const current = move(10, size(20, 96));
+  const observed = [
+    touchedValues(exampleProject(), moved),
+    touchedValues(moved, manual),
+    touchedValues(manual, current),
+  ];
+  const before = await reviewDraft(dir, key, first.revision, ctx, { observed });
+  expect(before.changes[1]?.status).toBe("blocked");
+  expect(before.calls).toEqual([edit]);
+  const next = await (await view(first.revision)).stage([width], { ...access, observed });
+  if ("problem" in next || !next.revision) throw new Error("Expected draft");
+  const after = await reviewDraft(dir, key, next.revision, ctx);
+  expect(after.changes[1]?.status).toBe("blocked");
+  expect(after.calls).toEqual([edit, width]);
+  expect(applyBatch(after.doc, after.inverse, ctx)).toMatchObject({ doc: current });
+});
+
 it.each([20, 0])("follows a clip moved from 0 to 10 and then %i across an append", async (from) => {
-  const size = (frame: number) => ({
-    type: "setKeyframe",
-    payload: { clip: "title", path: ["props", "size"], key: "k_out", frame, value: 100 },
-  });
-  const move = (start: number) => {
-    const change = { type: "moveClip", payload: { clip: "title", from: start } };
-    const result = applyBatch(exampleProject(), [change], ctx);
-    if ("problem" in result) throw new Error(result.problem);
-    writeFileSync(project, JSON.stringify(result.doc));
-    return result.doc;
-  };
   const first = await append(null, size(10), edit);
   const middle = move(10);
   const next = await append(first.revision, width);
@@ -165,16 +205,16 @@ it.each([20, 0])("follows a clip moved from 0 to 10 and then %i across an append
   expect(review.calls).toEqual([size(10 + from), edit, width]);
   expect(applyBatch(review.doc, review.inverse, ctx)).toMatchObject({ doc: current });
   const tracked = await reviewDraft(dir, key, next.revision, ctx, {
-    observed: touchedValues(middle, current),
+    observed: [touchedValues(middle, current)],
   });
   expect(tracked.calls).toEqual(review.calls);
   const last = await (await view(next.revision)).stage([title("Again")], {
     ...access,
-    observed: touchedValues(middle, current),
+    observed: [touchedValues(middle, current)],
   });
   if ("problem" in last || !last.revision) throw new Error("Expected draft");
   const manual = await reviewDraft(dir, key, last.revision, ctx, {
-    observed: [{ clip: "title", path: ["props", "size", "keyframes", "k_out", "frame"] }],
+    observed: [[{ clip: "title", path: ["props", "size", "keyframes", "k_out", "frame"] }]],
   });
   expect(manual.changes[0]?.status).toBe("blocked");
 });
@@ -327,7 +367,7 @@ it("leaves the previous draft when the project changes during a busy rename", as
 it("holds back an edit after an observed change that was put back", async () => {
   const a = await view(null);
   const observed = [{ clip: "title", path: ["props", "text"] }];
-  const staged = await a.stage([edit, width], { ...access, observed });
+  const staged = await a.stage([edit, width], { ...access, observed: [observed] });
   if ("problem" in staged || !staged.revision) throw new Error("Expected draft");
   const next = await append(staged.revision, title("Again"));
   expect((await readDraft(dir, key))?.draft.observed).toEqual(observed);

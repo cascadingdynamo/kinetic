@@ -414,6 +414,22 @@ it("follows only the net move and keeps other changes seen along the way", () =>
   expect(run(result.doc, ...result.inverse).doc).toEqual(current);
 });
 
+it("a hand-edited frame stops following a move without invalidating the whole clip", () => {
+  const base = exampleProject();
+  const current = run(base, move).doc;
+  const manual = run(current, { ...key, payload: { ...key.payload, frame: 25, value: 96 } }).doc;
+  const text = prop("text", "Proposal");
+  const result = replay(
+    base,
+    current,
+    [{ call: key }, { call: text }],
+    noNewIds(),
+    touchedValues(manual, current),
+  );
+  expect(result.changes.map((c) => c.status)).toEqual(["blocked", "selected"]);
+  expect(result.calls).toEqual([text]);
+});
+
 it("still blocks a removed and restored clip after a whole move", () => {
   const base = exampleProject();
   const seen = run(base, move).doc;

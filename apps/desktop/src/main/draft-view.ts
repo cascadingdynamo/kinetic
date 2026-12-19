@@ -1,7 +1,6 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
 import { join } from "node:path";
 import {
-  changedSince,
   draftObservations,
   isWritableJson,
   type OperationCall,
@@ -25,6 +24,8 @@ import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
 
 type Choice = Parameters<typeof replayDraft>[2][number]["choice"];
+/** One touchedValues result per live edit, so a later key edit stays distinct from a move. */
+type Observations = readonly (readonly Touched[])[];
 
 async function load(dir: string, key: DraftKey, revision: string | null, io: FileIo) {
   const saved = await readDraft(dir, key, io);
@@ -70,7 +71,7 @@ export async function readDraftView(
       }: {
         allowed(): Promise<boolean>;
         dryRun?: boolean;
-        observed?: readonly Touched[];
+        observed?: Observations;
       },
     ) {
       const batch = structuredClone({ calls, since });
@@ -99,7 +100,7 @@ export async function readDraftView(
       const draft = {
         base,
         steps: proposal,
-        observed: changedSince(base, current, draftObservations(observed, batch.since)),
+        observed: draftObservations(base, current, observed, batch.since),
       };
       if (dryRun) {
         await validateDraftRecord(dir, key, draft, revision, io);
@@ -119,7 +120,7 @@ export async function reviewDraft(
   ctx: OperationContext,
   options: {
     choices?: readonly Choice[];
-    observed?: readonly Touched[];
+    observed?: Observations;
     io?: Partial<FileIo>;
   } = {},
 ) {
@@ -132,7 +133,8 @@ export async function reviewDraft(
     const choice = choices?.[i];
     return choice ? { ...step, choice } : step;
   });
-  const result = replayDraft(base, current, selected, ctx, draftObservations(observed, since));
+  const seen = draftObservations(base, current, observed, since);
+  const result = replayDraft(base, current, selected, ctx, seen);
   if ("problem" in result) throw new DraftError("invalid");
   return { ...result, revision, project, interrupted: saved.interrupted };
 }
