@@ -12,21 +12,33 @@ export async function previewFrame(
   canvas: HTMLCanvasElement,
   signal: AbortSignal,
 ): Promise<PreviewResult | null> {
-  const result = await window.kinetic.project.previewSnapshot(name);
-  if (signal.aborted) return null;
-  if ("refusal" in result) return { error: result.refusal.code };
+  const bridge = window.kinetic.project;
+  const result = await bridge.previewSnapshot(name);
+  if ("refusal" in result) return signal.aborted ? null : { error: result.refusal.code };
   const { load, token } = result;
   const missing = { token, drawn: false };
-  if (!load || load.readOnly || !projectLength(load.project)) return missing;
-  const worker = new PreviewWorker();
-  const dispose = () => worker.dispose();
+  const id = load?.previewId;
+  let worker: PreviewWorker | undefined;
+  const dispose = () => {
+    worker?.dispose();
+    if (id !== undefined) bridge.endSnapshot(id);
+  };
+  if (signal.aborted) {
+    dispose();
+    return null;
+  }
   signal.addEventListener("abort", dispose, { once: true });
   try {
+    if (!load || id === undefined || load.readOnly || load.recovery?.unknown === 2) return missing;
+    const length = projectLength(load.project);
+    if (!length) return missing;
+    const at = clampFrame(frame, length);
+    if (!(await bridge.beginSnapshot(id, at))) return signal.aborted ? null : missing;
+    if (signal.aborted) return null;
+    worker = new PreviewWorker({ snapshotId: id });
     await worker.load(load);
     if (signal.aborted) return null;
-    const { bitmap, clipErrors } = await worker.frame(
-      clampFrame(frame, projectLength(load.project)),
-    );
+    const { bitmap, clipErrors } = await worker.frame(at);
     try {
       if (signal.aborted) return null;
       // Give the canvas ownership, as in Preview. A deferred 2D draw can lose

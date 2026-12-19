@@ -20,7 +20,12 @@ import {
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/engine";
-import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
+import {
+  CURRENT_SCHEMA_VERSION,
+  createOperationContext,
+  migrateText,
+  validateProject,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
@@ -32,6 +37,7 @@ import {
   backupBeforeUpgrade,
   forgetProjectBytes,
   KEEP_TOTAL_BYTES,
+  planWrite,
   projectBytesKept,
   rememberBytes,
 } from "../../src/main/project-write.js";
@@ -92,6 +98,73 @@ function errorsOn(text: string): string[] {
 }
 
 describe("applyProjectOperation", () => {
+  it("keeps fitted ends in range through a dry run, save, Undo and rebased Redo", async () => {
+    const doc = JSON.parse(SAMPLE);
+    doc.settings.durationFrames = "fit";
+    const clip = { id: "box", component: "Rect", from: 0, duration: 1, props: {} };
+    doc.tracks = [{ ...doc.tracks[0], clips: [clip] }];
+    const text = JSON.stringify(doc);
+    writeFileSync(file(), text);
+    const move = (from: number) => ({ type: "moveClip", payload: { clip: clip.id, from } });
+    const beyond = move(Number.MAX_SAFE_INTEGER);
+    const refused = {
+      problem: { key: "project.write.refused" },
+      reason: expect.stringMatching(/frame range/),
+    };
+    expect(planWrite(Buffer.from(text), [beyond], createOperationContext())).toMatchObject(refused);
+    expect(await applyProjectOperation(dir, beyond)).toMatchObject(refused);
+    expect(read()).toBe(text);
+
+    const last = await applyProjectOperation(dir, move(Number.MAX_SAFE_INTEGER - 1));
+    if (!("inverse" in last)) throw new Error(last.reason);
+    const undo = await applyProjectOperation(dir, last.inverse, {}, undefined, last.exact);
+    if (!("inverse" in undo)) throw new Error(undo.reason);
+    expect(read()).toBe(text);
+    clip.duration = 2;
+    writeFileSync(file(), JSON.stringify(doc));
+    expect(await applyProjectOperation(dir, undo.inverse, {}, undefined, undo.exact)).toMatchObject(
+      refused,
+    );
+    expect(read()).toBe(JSON.stringify(doc));
+  });
+
+  it("refuses an unsafe fitted end on disk before it can become an Undo target", async () => {
+    const doc = JSON.parse(SAMPLE);
+    doc.settings.durationFrames = "fit";
+    const clip = {
+      id: "box",
+      component: "Rect",
+      from: 1,
+      duration: Number.MAX_SAFE_INTEGER,
+      props: {},
+    };
+    doc.tracks = [{ ...doc.tracks[0], clips: [clip] }];
+    const broken = JSON.stringify(doc);
+    writeFileSync(file(), broken);
+    const repair = { type: "moveClip", payload: { clip: clip.id, from: 0 } };
+    expect(await applyProjectOperation(dir, repair)).toMatchObject({
+      reason: expect.stringMatching(/frame range.*project\.json/),
+    });
+    expect(read()).toBe(broken);
+
+    clip.from = 0;
+    const good = JSON.stringify(doc);
+    writeFileSync(file(), good);
+    const exact = {
+      before: rememberBytes(Buffer.from(broken)),
+      after: rememberBytes(Buffer.from(good)),
+    };
+    const back = { type: "moveClip", payload: { clip: clip.id, from: 1 } };
+    expect(await applyProjectOperation(dir, back, {}, undefined, exact)).toMatchObject({
+      problem: { key: "project.write.refused" },
+    });
+    // The writer uses the kept bytes verbatim even when the operation would give a safe length.
+    expect(
+      await applyProjectOperation(dir, set("test.prefs.flag", true), {}, undefined, exact),
+    ).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect(read()).toBe(good);
+  });
+
   it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
     writeFileSync(file(), tabs);
