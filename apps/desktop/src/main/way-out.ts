@@ -5,6 +5,17 @@ import path from "node:path";
 import { isInside } from "./library.js";
 
 type Readlink = (p: string) => Promise<string>;
+interface LinkOptions {
+  path?: typeof path.posix;
+  readlink?: Readlink;
+  also?: string;
+  /** File edits and outputs stop on an uncertain link. Loaders diagnose read errors themselves. */
+  rejectUnreadable?: boolean;
+}
+
+/** A strict check failed before the file operation. Keep its errno on the cause so a busy
+    check isn't mistaken for a busy unlink and retried as one. */
+export class LinkReadError extends Error {}
 
 /** `readlink` that asks the disk once for each path: for many files in the same folders. */
 export function readlinkOnce(): Readlink {
@@ -18,42 +29,59 @@ export function readlinkOnce(): Readlink {
 
 /**
  * Where `given` (from `root`, or in full) leaves the project folder `root`, a real path; null when it
- * stays inside. Links that never end give `given` itself, in full. Nothing outside is looked at: only
+ * stays inside. Endless links give `given` itself, in full. With `rejectUnreadable`, an uncertain
+ * disk check throws `LinkReadError`. Only
  * a link's own text is read, and the rest of the path is added to it. `also` is another name of the
  * folder: the path it was opened by.
  * shortcut: a full path by a third name of the folder (through a link above it) counts as outside; to
  * know it, the disk would have to be asked about places outside.
  */
-export async function wayOut(
+export async function wayOut(root: string, given: string, o?: LinkOptions): Promise<string | null> {
+  const reached = await traceLinks(root, given, o);
+  return reached.outside ? reached.path : null;
+}
+
+/** Also give the name reached inside: even a missing asset can be named through links. */
+export async function traceLinks(
   root: string,
   given: string,
-  o: { path?: typeof path.posix; readlink?: Readlink; also?: string } = {},
-): Promise<string | null> {
+  o: LinkOptions = {},
+): Promise<{ path: string; outside: boolean }> {
   const { path: paths = path, readlink: read = readlink, also = root } = o;
   const { isAbsolute, join, relative, resolve, sep } = paths;
   const parts = (p: string) => p.split(sep === "\\" ? /[\\/]/ : sep);
   const full = resolve(root, given);
   const from = [root, also].find((name) => isInside(name, full, paths));
-  if (from === undefined) return full;
+  if (from === undefined) return { path: full, outside: true };
   const rest = parts(relative(from, full));
   let at = root;
   // as many links as Linux follows
   for (let links = 0; rest.length > 0; ) {
     const next = join(at, rest.shift() as string);
-    if (next !== root && !isInside(root, next, paths)) return join(next, ...rest);
-    const to = await read(next).catch(() => null);
-    if (to === null) at = next;
-    else if (++links > 40) return full;
-    else if (!isAbsolute(to)) rest.unshift(...parts(to));
+    if (next !== root && !isInside(root, next, paths))
+      return { path: join(next, ...rest), outside: true };
+    let to: string;
+    try {
+      to = await read(next);
+    } catch (error) {
+      // A plain file or missing path is fine. A disk failure cannot establish that it's safe.
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (o.rejectUnreadable && code !== "EINVAL" && code !== "ENOENT" && code !== "ENOTDIR")
+        throw new LinkReadError("could not check a project link", { cause: error });
+      at = next;
+      continue;
+    }
+    if (++links > 40) return { path: full, outside: true };
+    if (!isAbsolute(to)) rest.unshift(...parts(to));
     else {
       const name = [root, also].find(
         (n) => relative(n, to.slice(0, n.length)) === "" && parts(to.slice(n.length))[0] === "",
       );
-      if (name === undefined) return join(to, ...rest);
+      if (name === undefined) return { path: join(to, ...rest), outside: true };
       // its `..` stay: the disk follows a link before them
       rest.unshift(...parts(to.slice(name.length)).slice(1));
       at = root;
     }
   }
-  return null;
+  return { path: at, outside: false };
 }
