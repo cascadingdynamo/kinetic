@@ -22,6 +22,7 @@ import {
   PublishedWithTemporaryLink,
   replaceStagedFile,
   singleFile,
+  UnverifiedPublication,
 } from "./staged-file.js";
 
 const refuse = (reason: string) => ({ ok: false, reason }) as const;
@@ -30,10 +31,18 @@ const changed = () => refuse("The file changed or was removed. Reopen the set or
 class LibraryProblem extends Error {}
 
 function writeFailure(e: unknown) {
-  if (e instanceof PublishedWithTemporaryLink)
-    return refuse(
-      `Kinetic saved “${basename(e.file)}” but couldn't remove its temporary link “${basename(e.temporary)}”. Check folder permissions or import the saved file to edit a copy.`,
-    );
+  if (e instanceof PublishedWithTemporaryLink || e instanceof UnverifiedPublication) {
+    const file = basename(e.file);
+    const saved = e instanceof PublishedWithTemporaryLink;
+    const reason = saved
+      ? `Kinetic saved “${file}” but couldn't remove its temporary link “${basename(e.temporary)}”. Check folder permissions or import the saved file to edit a copy.`
+      : `Kinetic couldn't verify “${file}”. Check the file before trying again to avoid saving a duplicate.`;
+    return {
+      ok: false,
+      reason,
+      publication: { file, state: saved ? "saved" : "unverified" },
+    } as const;
+  }
   if (e instanceof LibraryProblem) return refuse(e.message);
   const c = code(e);
   if (e instanceof TargetChanged || c === "ENOENT") return changed();

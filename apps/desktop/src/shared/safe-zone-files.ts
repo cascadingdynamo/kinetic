@@ -4,7 +4,7 @@ export interface SafeZoneSource {
   revision: string;
 }
 
-/** A file operation's failure is one plain reason suitable for Output. */
+/** Keep the draft on failure. A new file may already exist, so check it before retrying. */
 export type SafeZoneResult<T extends object = object> =
   | ({ ok: true } & T)
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; publication?: { file: string; state: "saved" | "unverified" } };

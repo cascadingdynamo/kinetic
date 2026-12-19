@@ -55,6 +55,19 @@ export class PublishedWithTemporaryLink extends Error {
   }
 }
 
+/** The destination was created, but its current contents could not be checked. */
+export class UnverifiedPublication extends Error {
+  constructor(
+    readonly file: string,
+    cause: unknown,
+  ) {
+    super("Could not verify the published file", { cause });
+  }
+}
+
+const changed = (e: unknown) =>
+  e instanceof TargetChanged || (e as NodeJS.ErrnoException)?.code === "ENOENT";
+
 async function claim(tmp: string, bytes: Buffer, io: FileIo) {
   await io.writeNew(tmp, bytes);
   const made = await singleFile(io, tmp);
@@ -75,16 +88,25 @@ async function claim(tmp: string, bytes: Buffer, io: FileIo) {
       await check(path, undefined, true);
       await io.unlink(path);
     });
-  async function linked(path: string) {
-    // A failed unlink may also mean someone replaced the temporary name.
+  async function confirm(path: string, cleanupFailed: boolean) {
     try {
-      await check(path, () => entryGuard(io, made.entry)(tmp), true);
-      return true;
-    } catch {
-      return false;
+      if (!cleanupFailed) return await check(path);
+      // A failed unlink can also mean someone replaced the temporary name.
+      const same = entryGuard(io, made.entry);
+      try {
+        await same(tmp);
+      } catch (e) {
+        if (!changed(e)) throw e;
+        return await check(path);
+      }
+      await check(path, () => same(tmp), true);
+    } catch (e) {
+      if (changed(e)) throw new TargetChanged();
+      throw new UnverifiedPublication(path, e);
     }
+    throw new PublishedWithTemporaryLink(path, tmp);
   }
-  return { check, remove, linked };
+  return { check, remove, confirm };
 }
 
 /** Publish the flushed copy in one step on volumes that support hard links. */
@@ -96,32 +118,31 @@ export async function createStagedFile(
 ): Promise<void> {
   const tmp = tempBeside(path, true);
   const stage = await claim(tmp, bytes, io);
-  let linked = false;
+  let fallback = false;
   let cleanupFailed = false;
   try {
     await stage.check(tmp, recheck);
     try {
       await io.link(tmp, path);
-      linked = true;
     } catch (e) {
       // A check followed by rename could replace a file someone just saved.
       const code = (e as NodeJS.ErrnoException)?.code;
       if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) throw e;
-      await recheck?.();
-      await io.writeNew(path, bytes);
+      fallback = true;
     }
   } finally {
-    await stage.remove().catch(() => {
+    await stage.remove().catch((e) => {
+      if (fallback) throw e;
       cleanupFailed = true;
     });
   }
-  await syncFolder(dirname(path));
-  // A cleanup failure can leave a second name, which would prevent a later edit.
-  if (linked) {
-    if (cleanupFailed && (await stage.linked(path)))
-      throw new PublishedWithTemporaryLink(path, tmp);
-    await stage.check(path);
+  if (fallback) {
+    // Finish any cleanup retries before checking capacity and claiming the final name.
+    await recheck?.();
+    await io.writeNew(path, bytes);
   }
+  await syncFolder(dirname(path));
+  if (!fallback) await stage.confirm(path, cleanupFailed);
 }
 
 /** The caller checks the destination's revision. Recheck our source on every rename. */

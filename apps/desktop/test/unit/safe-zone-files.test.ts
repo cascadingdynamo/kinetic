@@ -336,12 +336,55 @@ it.each(["save", "export"])(
     expect(JSON.parse(readFileSync(join(folder, saved), "utf8"))).toEqual(data);
     expect(readFileSync(join(folder, saved))).toEqual(readFileSync(join(folder, link)));
     expect(result.reason).toMatch(/saved/i);
+    expect(result).toMatchObject({ publication: { state: "saved", file: saved } });
     expect(result.reason).toContain(saved);
     expect(result.reason).toContain(link);
     expect(result.reason).toMatch(/permission|import/i);
     expect(result.reason).not.toMatch(/changed|removed the file/i);
     if (kind === "save") expect((await openSafeZoneSet(dir, saved)).ok).toBe(false);
     expect((await importSafeZoneSet(join(folder, saved))).ok).toBe(true);
+  },
+);
+
+it.each([
+  ["save", "EIO", false],
+  ["export", "EIO", false],
+  ["save", "EBUSY", false],
+  ["export", "EBUSY", false],
+  ["save", "EACCES", false],
+  ["export", "EACCES", false],
+  ["save", "EBUSY", true],
+  ["export", "EBUSY", true],
+] as const)(
+  "asks to check the %s before retrying after %s (cleanup denied %s)",
+  async (kind, code, denied) => {
+    const read = REAL_IO.readFile;
+    let checked = false;
+    vi.spyOn(REAL_IO, "readFile").mockImplementation(async (path, limit) => {
+      if (!checked && path.endsWith(".json")) {
+        checked = true;
+        throw Object.assign(new Error(code), { code });
+      }
+      return read(path, limit);
+    });
+    if (denied)
+      vi.spyOn(REAL_IO, "unlink").mockRejectedValue(
+        Object.assign(new Error("denied"), { code: "EACCES" }),
+      );
+    const folder = kind === "save" ? dir : root;
+    const result =
+      kind === "save"
+        ? await saveSafeZoneSet(dir, set, null)
+        : await exportSafeZoneSet(dir, join(root, "studio.json"), set);
+    const saved = readdirSync(folder).find((name) => name.endsWith(".json"));
+    if (!saved || result.ok) throw new Error("An unchecked save needs attention");
+    expect(checked).toBe(true);
+    expect(JSON.parse(readFileSync(join(folder, saved), "utf8"))).toEqual(data);
+    expect(result.reason).toContain(saved);
+    expect(result.reason).toMatch(/check.*before/i);
+    expect(result.reason).not.toMatch(/changed|permission|couldn't be saved/i);
+    expect(result.reason).not.toContain(root);
+    expect(result).toMatchObject({ publication: { state: "unverified", file: saved } });
   },
 );
 
@@ -441,6 +484,73 @@ it("claims an edit's temporary file exclusively and leaves an occupied name alon
 
 const busy = () => Object.assign(new Error("busy"), { code: "EBUSY" });
 
+it.each(["replace", "remove"])(
+  "finishes fallback cleanup before a writer can %s the new file",
+  async (action) => {
+    let file = "";
+    let attempts = 0;
+    const io = ioOf({
+      link: async (_from, to) => {
+        file = to;
+        throw noLinks();
+      },
+      unlink: async (path) => {
+        if (!attempts++) {
+          if (existsSync(file)) {
+            if (action === "replace") replaceStage(file);
+            else unlinkSync(file);
+          }
+          throw busy();
+        }
+        await REAL_IO.unlink(path);
+      },
+    });
+    expect((await saveSafeZoneSet(dir, set, null, io)).ok).toBe(true);
+    expect(attempts).toBe(2);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(data);
+    expect(readdirSync(dir)).toHaveLength(1);
+  },
+);
+
+it("rechecks capacity after a busy fallback cleanup", async () => {
+  for (let i = 1; i < SAFE_ZONES_FILES_MAX; i++) put(`${i}.json`, "{}");
+  let busyOnce = true;
+  const io = ioOf({
+    link: async () => {
+      throw noLinks();
+    },
+    unlink: async (path) => {
+      if (busyOnce) {
+        busyOnce = false;
+        put("last.json");
+        throw busy();
+      }
+      await REAL_IO.unlink(path);
+    },
+  });
+  expect(await saveSafeZoneSet(dir, set, null, io)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining(String(SAFE_ZONES_FILES_MAX)),
+  });
+  expect(readdirSync(dir)).toHaveLength(SAFE_ZONES_FILES_MAX);
+  expect(readFileSync(join(dir, "last.json"), "utf8")).toBe(text);
+});
+
+it("stops before fallback publication if cleanup is denied", async () => {
+  const io = ioOf({
+    link: async () => {
+      throw noLinks();
+    },
+    unlink: async () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    },
+  });
+  const result = await saveSafeZoneSet(dir, set, null, io);
+  expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/permission/i) });
+  expect(result).not.toHaveProperty("publication");
+  expect(readdirSync(dir)).toEqual([expect.stringMatching(/\.tmp$/)]);
+});
+
 // A synchronizer can keep both size and modification time when it imports a file.
 const stamp = (path: string) => utimesSync(path, 1_700_000_000, 1_700_000_000);
 function replaceStage(path: string) {
@@ -450,27 +560,38 @@ function replaceStage(path: string) {
   renameSync(incoming, path);
 }
 
-it("does not claim another writer's file was saved when cleanup fails", async () => {
-  let published = "";
-  let temporary = "";
-  const io = ioOf({
-    link: async (from, to) => {
-      temporary = from;
-      published = to;
-      await REAL_IO.link(from, to);
-    },
-    unlink: async () => {
-      replaceStage(published);
-      throw Object.assign(new Error("read only"), { code: "EROFS" });
-    },
-  });
-  expect(await saveSafeZoneSet(dir, set, null, io)).toMatchObject({
-    ok: false,
-    reason: expect.stringMatching(/changed/i),
-  });
-  expect(readFileSync(published, "utf8")).toMatch(/^A+$/);
-  expect(JSON.parse(readFileSync(temporary, "utf8"))).toEqual(data);
-});
+it.each(["removed", "replaced", "replaced while cleanup fails"])(
+  "reports a confirmed conflict when the linked destination is %s",
+  async (action) => {
+    let published = "";
+    let temporary = "";
+    const io = ioOf({
+      link: async (from, to) => {
+        temporary = from;
+        published = to;
+        await REAL_IO.link(from, to);
+      },
+      unlink: async (path) => {
+        if (action !== "replaced while cleanup fails") await REAL_IO.unlink(path);
+        if (action === "removed") return unlinkSync(published);
+        replaceStage(published);
+        if (action === "replaced while cleanup fails")
+          throw Object.assign(new Error("read only"), { code: "EROFS" });
+      },
+    });
+    const result = await saveSafeZoneSet(dir, set, null, io);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/changed/i),
+    });
+    expect(result).not.toHaveProperty("publication");
+    if (action === "removed") expect(existsSync(published)).toBe(false);
+    else expect(readFileSync(published, "utf8")).toMatch(/^A+$/);
+    if (action === "replaced while cleanup fails")
+      expect(JSON.parse(readFileSync(temporary, "utf8"))).toEqual(data);
+    else expect(existsSync(temporary)).toBe(false);
+  },
+);
 
 it.each(["new", "edit", "busy edit"])(
   "the %s path rechecks its temporary file after the last destination check",
@@ -565,7 +686,8 @@ it.each(["linked", "fallback", "failed"])(
       },
       writeNew: async (path, bytes) => {
         await REAL_IO.writeNew(path, bytes);
-        if (tmp) replaceStage(tmp);
+        // Fallback has released its temporary name before the exclusive write.
+        if (tmp) writeFileSync(tmp, Buffer.alloc(bytes.length, 65), { flag: "wx" });
       },
     });
     const result = await saveSafeZoneSet(dir, set, null, io);
