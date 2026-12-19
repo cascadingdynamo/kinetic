@@ -217,6 +217,48 @@ it("matches the frames drawn for look at the start, middle and end of the finish
   }
 });
 
+it("reads only the chosen pictures across an MP4 key frame", async () => {
+  const selected = [0, 1, 23, 24, 26];
+  const colors = ["#c03030", "#30c030", "#3030c0", "#c0c030", "#30c0c0"];
+  const draw = `
+    function draw(ctx,props,{frame,width,height}){
+      ctx.fillStyle=${JSON.stringify(colors)}[${JSON.stringify(selected)}.indexOf(frame)] ?? "#000000";
+      ctx.fillRect(0,0,width,height);
+    }`;
+  const fixture = await exportFixture(
+    { ...small, width: 128, height: 96, durationFrames: 27 },
+    draw,
+  );
+  const samples = await readVideo<
+    { frame: number; timestamp: number; drawn: number[]; rgb: number[] }[]
+  >(
+    fixture,
+    `
+    import {exportSamples} from "../../src/host/export-comparison.ts";
+    ${draw}
+    const ctx=new OffscreenCanvas(width,height).getContext("2d",{willReadFrequently:true});
+    const pixel=()=>Array.from(ctx.getImageData(width/2,height/2,1,1).data.slice(0,3));
+    const pairs=[];
+    window.result=exportSamples({
+      video:{width,height,fps,total:durationFrames},
+      frames:${JSON.stringify(selected)},
+      size:exported.byteLength,
+      read:async (at,length)=>exported.slice(at,at+length)
+    },(frame,sample)=>{
+      draw(ctx,{}, {frame,width,height});
+      const drawn=pixel();
+      ctx.clearRect(0,0,width,height);
+      sample.draw(ctx,0,0);
+      pairs.push({frame,timestamp:sample.timestamp,drawn,rgb:pixel()});
+    }).then(()=>pairs);`,
+  );
+  expect(samples.map((s) => s.frame)).toEqual(selected);
+  for (const { frame, timestamp, drawn, rgb } of samples) {
+    expect(timestamp * small.fps).toBeCloseTo(frame, 3);
+    expect(drawn.every((v, c) => Math.abs(v - (rgb[c] ?? Number.NaN)) <= 24)).toBe(true);
+  }
+});
+
 // The first quarter must contain enough video to fill a decoder's queue on every platform.
 const stream = { ...small, durationFrames: small.fps * 6 };
 
