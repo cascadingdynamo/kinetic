@@ -437,7 +437,10 @@ function FieldProbe({
   run,
   target,
   ...events
-}: Pick<InlineNumberFieldProps, "onCommit" | "onDraftChange" | "onGestureEnd"> & {
+}: Pick<
+  InlineNumberFieldProps,
+  "onCommit" | "onDraftChange" | "onGestureEnd" | "onGestureStart" | "gestureStart"
+> & {
   run: FieldStep;
   target: EventTarget;
 }) {
@@ -486,6 +489,32 @@ function replayField(...steps: FieldStep[]) {
 }
 
 describe("field input ownership", () => {
+  it.each([false, true])("can cancel a still press before movement or a click (box %s)", (box) => {
+    const target = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: { defaultView: new EventTarget() },
+    });
+    const onGestureStart = vi.fn((cancel: () => void) => cancel());
+    const onGestureEnd = vi.fn();
+    const onCommit = vi.fn();
+    renderToStaticMarkup(
+      h(FieldProbe, {
+        target,
+        gestureStart: "press",
+        onGestureStart,
+        onGestureEnd,
+        onCommit,
+        run: ({ press, send }) => {
+          press(7, box);
+          expect(onGestureStart).toHaveBeenCalledOnce();
+          if (!box) send("pointermove", 7, 4);
+          send("pointerup", 7);
+        },
+      }),
+    );
+    expect(onGestureEnd.mock.calls).toEqual([[false]]);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
   it("does not commit a stray step from the same field while scrubbing", () => {
     const result = replayField(
       (f) => f.type(""),

@@ -89,6 +89,7 @@ function Points({
       disabled={disabled}
       error={{ what: t("zoneEditor.number"), fix: t("zoneEditor.range", { min, max }) }}
       onDraftChange={editor.typing}
+      gestureStart="press"
       onGestureStart={(cancel) => {
         scrub.current = editor.beginDrag(cancel);
         if (!scrub.current) cancel();
@@ -104,13 +105,12 @@ function Points({
 
 function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }) {
   const horizontal = axis === "h";
-  const a = area[axis];
+  // The canvas and scrubbed field draw their own previews. A competing step uses committed bounds.
+  const committed = editor.read().edits.now;
+  const base = committed.selected === area.id ? committed : editor.draft();
+  const a = areaOf(base)?.[axis];
   const offset = a?.near ?? 0;
-  const length = a
-    ? a.far - offset
-    : horizontal
-      ? screenOf(editor.draft()).w
-      : screenOf(editor.draft()).h;
+  const length = a ? a.far - offset : horizontal ? screenOf(base).w : screenOf(base).h;
 
   function change(d: Draft, field: "offset" | "length", value: number) {
     const current = areaOf(d)?.[axis];
@@ -120,8 +120,7 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
     return editArea(d, { [axis]: { ...current, near, far: near + size } });
   }
   function edge(value: NonNullable<typeof a>["edge"], title: UiText<"label">) {
-    const disabled =
-      a?.edge !== value && areaOf(anchor(editor.draft(), value))?.[axis]?.edge !== value;
+    const disabled = a?.edge !== value && areaOf(anchor(base, value))?.[axis]?.edge !== value;
     return disabled
       ? { value, title, disabled, disabledReason: t("zoneEditor.anchorInset") }
       : { value, title };

@@ -187,11 +187,22 @@ describe("Safe Zones editor drafts", () => {
   it("does not stretch a clipped region to match an unrepresentable anchor", () => {
     const d = editArea(openDraft(fixture, size), { v: { edge: "bottom", near: 90, far: 110 } });
     expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 0, y1: 5 });
-    const choices = renderToStaticMarkup(h(Areas, { editor: session(d), activate: vi.fn() }));
+    const editor = session(d);
+    const render = () => renderToStaticMarkup(h(Areas, { editor, activate: vi.fn() }));
+    const choices = render();
     expect(choices.match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).toContain(
       'aria-disabled="true"',
     );
     expect(choices.match(/<button[^>]+data-value="bottom"[^>]*>/)?.[0]).not.toContain(
+      "aria-disabled",
+    );
+    const drag = editor.beginDrag();
+    drag?.(moveArea(d, "move", 0, 18));
+    expect(render().match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).toContain(
+      'aria-disabled="true"',
+    );
+    drag?.("commit");
+    expect(render().match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).not.toContain(
       "aria-disabled",
     );
   });
@@ -379,7 +390,113 @@ function areaControls(editor: EditorSession) {
   }
 }
 
+function FieldPress({
+  field,
+  target,
+}: {
+  field: numbers.InlineNumberFieldProps;
+  target: EventTarget;
+}) {
+  const { type: Field, props } = numbers.InlineNumber(field);
+  const view = Field(props);
+  view.props.children[0].props.onPointerDown({
+    currentTarget: target,
+    button: 0,
+    pointerId: 1,
+    clientX: 0,
+    preventDefault: vi.fn(),
+  });
+  return view;
+}
+
+/** Leave the pointer still until another control has handled its key. */
+function pressNumber(field: numbers.InlineNumberFieldProps) {
+  const target = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    ownerDocument: { defaultView: new EventTarget() },
+  });
+  renderToStaticMarkup(h(FieldPress, { field, target }));
+  return () => {
+    for (const type of ["pointermove", "pointerup"])
+      target.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, clientX: 4 }));
+  };
+}
+
 describe("editor input and pointer capture", () => {
+  it.each(["anchor", "Undo", "typed", "maximum"])(
+    "drops a pending number press across a change to its %s",
+    (change) => {
+      const initial = addArea(openDraft(null, size), { x: 20, y: 20 }, { x: 40, y: 40 });
+      const editor = session(initial);
+      if (change === "Undo") areaControls(editor).width.onCommit(80, "typed");
+      if (change === "maximum")
+        areaControls(editor).width.onCommit(ZONE_LIMITS.points - 21, "typed");
+      const { offset, width } = areaControls(editor);
+      const release = pressNumber(change === "anchor" ? offset : width);
+      switch (change) {
+        case "anchor":
+          editor.change((d) => anchor(d, "right"));
+          break;
+        case "Undo":
+          editor.change("undo");
+          break;
+        case "typed":
+          width.onDraftChange?.("51");
+          width.onCommit(51, "typed");
+          width.onDraftChange?.(null);
+          break;
+        case "maximum":
+          offset.onCommit(21, "step");
+          break;
+      }
+      const kept = editor.read().edits;
+      release();
+      expect(editor.read().edits).toEqual(kept);
+      expect(editor.read().checked.ok).toBe(true);
+      expect(editor.dragging).toBe(false);
+    },
+  );
+  it.each([200, 400])("never moves a pending press to another screen of width %i", (w) => {
+    const a = openDraft(fixture, size);
+    const b = editScreen(addScreen(a), { w });
+    const editor = session({ ...b, screen: a.screen });
+    const field = vi.spyOn(numbers, "InlineNumber");
+    try {
+      renderToStaticMarkup(h(Screens, { editor }));
+      const width = itemAt(field.mock.calls)[0];
+      if (width.name === undefined) throw new Error("Expected a screen width");
+      const release = pressNumber(width);
+      editor.change((d) => ({ ...d, screen: b.screen }));
+      release();
+      expect(editor.draft()).toEqual(b);
+      expect(editor.read().edits.past).toHaveLength(0);
+    } finally {
+      field.mockRestore();
+    }
+  });
+  it.each([-1, 1])("steps to the committed limit when an offset previews a delta of %i", (by) => {
+    const editor = session(openDraft(fixture, size));
+    const { offset } = areaControls(editor);
+    offset.onGestureStart?.(vi.fn());
+    offset.onCommit(20 + by, "scrub");
+    const { width } = areaControls(editor);
+    width.onCommit(width.max ?? 0, "step");
+    offset.onGestureEnd?.(false);
+    expect(itemAt(editor.draft().set.regions).h).toMatchObject({
+      near: 20,
+      far: ZONE_LIMITS.points,
+    });
+    expect(editor.read().checked.ok).toBe(true);
+  });
+  it("does not step from a held move when focus enters the number field", () => {
+    const editor = session(openDraft(fixture, size));
+    const send = pressStage(editor);
+    send("pointermove");
+    const { offset } = areaControls(editor);
+    offset.onCommit(offset.value + 1, "step");
+    send("pointercancel");
+    expect(itemAt(editor.draft().set.regions).h).toMatchObject({ near: 21, far: 51 });
+  });
   it("saves a new fit without a held canvas move when switching by keyboard", async () => {
     const editor = session(openDraft(fixture, size));
     const controls = vi.spyOn(segments, "SegmentedControl");

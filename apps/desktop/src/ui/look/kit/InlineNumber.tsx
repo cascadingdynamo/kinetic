@@ -153,6 +153,8 @@ interface FieldBaseProps extends SharedProps {
   format?: (value: number) => string;
   /** Pending input, or null whenever the field goes back to showing its value. */
   onDraftChange?: (text: string | null) => void;
+  /** Reserve the target at press instead of first movement. A click then ends the gesture with false. */
+  gestureStart?: "press" | "move";
   /** One gesture through `onGestureEnd`. The owner can cancel it before another edit. */
   onGestureStart?: (cancel: () => void) => void;
 }
@@ -465,6 +467,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     compact = false,
     mixed = false,
     onDraftChange,
+    gestureStart = "move",
     onGestureStart,
     onGestureEnd,
     keep: keepProp,
@@ -570,12 +573,15 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     // several values: the scrub counts its distance, unclamped (each value is kept in min..max
     // by the owner), and the dash stays (review R1)
     const start = startedMixed ? distanceScrub(range) : { ...range, value: from };
+    const begin = () => {
+      if (abortScrub.current) onGestureStart?.(abortScrub.current);
+    };
     const g = startScrub(
       { ...start, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
         onStart: () => {
           setScrubbing(true);
-          if (abortScrub.current) onGestureStart?.(abortScrub.current);
+          if (gestureStart === "move") begin();
         },
         onValue: (n) => {
           if (startedMixed) commit.scrub(clampNumber(from + n, min, max), n);
@@ -597,9 +603,11 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       onClick,
       onFinish: () => {
         abortScrub.current = null;
+        if (gestureStart === "press" && !g.started) onGestureEnd?.(false);
       },
       pointerId: e.pointerId,
     });
+    if (gestureStart === "press") begin();
   };
   // Unmounted mid-scrub (the panel closed): the gesture is cancelled, nothing written.
   useEffect(() => () => abortScrub.current?.(), []);
