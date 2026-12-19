@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -52,6 +52,8 @@ const draft = (value = "New title"): Draft => ({
 });
 
 const folder = (dir: string) => join(dir, LOCAL_DIR, "drafts");
+const isDraftTemp = (dir: string, path: string) =>
+  dirname(path) === folder(dir) && path.endsWith(".tmp");
 const onlyFile = (dir: string) => {
   const files = readdirSync(folder(dir));
   expect(files).toHaveLength(1);
@@ -325,7 +327,7 @@ describe("pending agent drafts", () => {
     let busy = true;
     const revision = await saveDraft(dir, key, draft(), null, {
       async unlink(path) {
-        if (path.endsWith(".tmp") && busy) {
+        if (busy && isDraftTemp(dir, path)) {
           busy = false;
           throw Object.assign(new Error("busy"), { code: "EBUSY" });
         }
@@ -387,7 +389,7 @@ describe("pending agent drafts", () => {
       await expect(
         saveDraft(dir, key, draft(), null, {
           async writeNew(path, bytes) {
-            if (!replaced && path.endsWith(".tmp")) writeFileSync(path, "winner");
+            if (!replaced && isDraftTemp(dir, path)) writeFileSync(path, "winner");
             await REAL_IO.writeNew(path, bytes);
           },
           async link(from) {
