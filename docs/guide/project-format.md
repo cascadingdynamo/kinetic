@@ -2,7 +2,9 @@
 
 project.json holds a video's timing, settings and keyframes. Components (the drawing code) live elsewhere; the timeline, inspector and AI all edit this file. `@kinetic/project` is its gatekeeper: parse, validate, serialize.
 
-The safe-zone core in `packages/project/src/safe-zones/` holds the built-in sets, the format and the maths. A user's sets live in a separate [library](app-shell.md#safe-zone-library) outside project.json. Kinetic can load these files but has no in-app safe-zone editor yet.
+You can open a project folder through a symbolic link. On open and reload, Kinetic follows a link at project.json only if every step stays inside that folder.
+
+The safe-zone core in `packages/project/src/safe-zones/` holds the built-in sets, the format and the maths. A user's sets live in a separate [library](app-shell.md#safe-zone-library) outside project.json.
 
 The core converts between sets and file objects without touching disk. The caller supplies `readZoneSetFile` with the set id from the file name. `writeZoneSetFile` leaves that id out and returns a separate version 1 file object. Both check the same fields, screen references and video area. A set's own device takes precedence over a built-in with the same id.
 
