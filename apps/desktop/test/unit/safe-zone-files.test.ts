@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_SETS, type ZoneSet } from "@kinetic/project";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import {
   listSafeZoneSets,
@@ -33,7 +33,10 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "kinetic-zone-files-"));
   dir = safeZonesDir(root);
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+});
 
 const set: ZoneSet = {
   id: "draft",
@@ -125,6 +128,81 @@ it("exports a single shareable file without replacing an existing one", async ()
   expect(readdirSync(root)).toEqual(["my-zones.json"]);
 });
 
+const noLinks = () => Object.assign(new Error("no hard links"), { code: "ENOTSUP" });
+
+it("lets only one of two exports claim the same file without hard links", async () => {
+  const path = join(root, "both.json");
+  vi.spyOn(REAL_IO, "link").mockRejectedValue(noLinks());
+  // Hold the first rename until both writers have seen the name free.
+  const both = Promise.withResolvers<void>();
+  const rename = REAL_IO.rename;
+  let arrivals = 0;
+  vi.spyOn(REAL_IO, "rename").mockImplementation(async (from, to) => {
+    if (++arrivals === 2) both.resolve();
+    await both.promise;
+    await rename(from, to);
+  });
+  const names = ["First", "Second"];
+  const results = await Promise.all(
+    names.map((name) => exportSafeZoneSet(dir, path, { ...set, name })),
+  );
+  expect(results.filter((r) => r.ok)).toHaveLength(1);
+  expect(JSON.parse(readFileSync(path, "utf8")).name).toBe(names[results.findIndex((r) => r.ok)]);
+  expect(readdirSync(root)).toEqual(["both.json"]);
+});
+
+it("keeps another writer's new library file when it wins the name without hard links", async () => {
+  const claim = (path: string) => writeFileSync(path, "theirs", { flag: "wx" });
+  const io = ioOf({
+    link: async () => {
+      throw noLinks();
+    },
+    rename: async (from, to) => {
+      claim(to);
+      await REAL_IO.rename(from, to);
+    },
+    writeNew: async (path, bytes) => {
+      if (path.endsWith(".json")) claim(path);
+      await REAL_IO.writeNew(path, bytes);
+    },
+  });
+  expect((await saveSafeZoneSet(dir, set, null, io)).ok).toBe(false);
+  const files = readdirSync(dir);
+  expect(files).toHaveLength(1);
+  expect(readFileSync(join(dir, files[0] as string), "utf8")).toBe("theirs");
+});
+
+it.each(["EACCES", "EPERM", "ENOSPC"])(
+  "reports %s on publication and allows retry",
+  async (code) => {
+    const path = join(root, "retry.json");
+    vi.spyOn(REAL_IO, "link").mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+    expect((await exportSafeZoneSet(dir, path, set)).ok).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+    expect(await exportSafeZoneSet(dir, path, set)).toEqual({ ok: true });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(data);
+  },
+);
+
+it("cleans up only its staged copy after an exclusive creation failure", async () => {
+  const path = join(root, "copy.json");
+  vi.spyOn(REAL_IO, "link").mockRejectedValue(noLinks());
+  const write = REAL_IO.writeNew;
+  vi.spyOn(REAL_IO, "writeNew").mockImplementation(async (file, bytes) => {
+    if (file.endsWith(".json")) {
+      writeFileSync(file, "theirs", { flag: "wx" });
+      throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+    }
+    await write(file, bytes);
+  });
+  expect(await exportSafeZoneSet(dir, path, set)).toMatchObject({
+    ok: false,
+    reason: expect.stringMatching(/space/i),
+  });
+  expect(readFileSync(path, "utf8")).toBe("theirs");
+  expect(readdirSync(root)).toEqual(["copy.json"]);
+});
+
 it("directs exports into the library to Save and only writes JSON", async () => {
   mkdirSync(dir, { recursive: true });
   expect(await exportSafeZoneSet(dir, join(dir, "inside.json"), set)).toMatchObject({
@@ -200,6 +278,19 @@ it("rechecks the folder limit after writing a copy and before publishing it", as
     writeNew: async (path, bytes) => {
       await REAL_IO.writeNew(path, bytes);
       put("arrived.json");
+    },
+  });
+  expect((await saveSafeZoneSet(dir, set, null, io)).ok).toBe(false);
+  expect(readdirSync(dir)).toHaveLength(SAFE_ZONES_FILES_MAX);
+  expect(readFileSync(join(dir, "arrived.json"), "utf8")).toBe(text);
+});
+
+it("checks the last slot again when a hard link is unavailable", async () => {
+  for (let i = 1; i < SAFE_ZONES_FILES_MAX; i++) put(`${i}.json`, "{}");
+  const io = ioOf({
+    link: async () => {
+      put("arrived.json");
+      throw noLinks();
     },
   });
   expect((await saveSafeZoneSet(dir, set, null, io)).ok).toBe(false);

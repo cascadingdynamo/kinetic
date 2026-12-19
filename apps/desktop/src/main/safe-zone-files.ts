@@ -9,7 +9,6 @@ import type { SafeZoneResult, SafeZoneSource } from "../shared/safe-zone-files.j
 import {
   entryGuard,
   type FileIo,
-  placeAtFree,
   REAL_IO,
   replaceIfUnchanged,
   syncFolder,
@@ -41,7 +40,7 @@ function writeFailure(e: unknown) {
       "Kinetic needs permission to write here. Allow writing or choose another folder.",
     );
   if (c === "ENOSPC" || c === "EDQUOT") return refuse("Free some disk space and try again.");
-  if (c === "EEXIST") return refuse("The file name is in use. Try saving again.");
+  if (c === "EEXIST") return refuse("A file already has this name. Choose another name.");
   return refuse(`The file couldn't be saved (${c ?? "unknown error"}). Try another folder.`);
 }
 
@@ -133,24 +132,29 @@ export async function importSafeZoneSet(path: string): Promise<SafeZoneResult<{ 
   }
 }
 
-/** Publish a complete, flushed file at a free name only. */
+/** Publish the flushed copy in one step on volumes that support hard links. */
 async function create(
   path: string,
   bytes: Buffer,
   io: FileIo,
   recheck?: () => Promise<void>,
-): Promise<SafeZoneResult> {
+): Promise<void> {
   const tmp = tempBeside(path, true);
   await io.writeNew(tmp, bytes);
   try {
     await recheck?.();
-    if ((await placeAtFree(io, tmp, path, { keep: true })) === "taken")
-      return refuse("A file already has this name. Choose another name.");
+    try {
+      await io.link(tmp, path);
+    } catch (e) {
+      // A check followed by rename could replace a file someone just saved.
+      if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code(e) ?? "")) throw e;
+      await recheck?.();
+      await io.writeNew(path, bytes);
+    }
   } finally {
     await io.rm(tmp).catch(() => {});
   }
   await syncFolder(dirname(path));
-  return { ok: true };
 }
 
 // One app instance owns the library. Serialize the count check and each revision check through
@@ -170,8 +174,8 @@ export function saveSafeZoneSet(
       if (source === null) {
         await checkRoom(dir, io, true);
         const file = `set-${randomBytes(8).toString("hex")}.json`;
-        const r = await create(join(dir, file), encoded.bytes, io, () => checkRoom(dir, io, false));
-        return r.ok ? { ok: true, file } : r;
+        await create(join(dir, file), encoded.bytes, io, () => checkRoom(dir, io, false));
+        return { ok: true, file };
       }
       if (!source || typeof source.revision !== "string") return changed();
       const { file, revision } = source;
@@ -229,7 +233,8 @@ export async function exportSafeZoneSet(
     });
     if (library && relative(library, destination) === "")
       return refuse("Use Save to add a set to the safe zones folder.");
-    return await create(join(destination, file), encoded.bytes, REAL_IO);
+    await create(join(destination, file), encoded.bytes, REAL_IO);
+    return { ok: true };
   } catch (e) {
     return writeFailure(e);
   }
