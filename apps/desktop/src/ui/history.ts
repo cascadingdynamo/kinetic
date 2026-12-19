@@ -3729,6 +3729,8 @@ export function gateRenderState(id: number, recovery: RenderState | undefined): 
  * and the gesture's preview on top, so a reload never takes back what the page shows.
  */
 export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => void): void {
+  // Main can already have numbered a newer write whose answer the page is still waiting for.
+  if (p.superseded) return;
   if (p.reason === "open" || p.writes === undefined) {
     // main's count of its writes as this open read the project
     if (p.reason === "open") {

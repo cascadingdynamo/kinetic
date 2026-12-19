@@ -14,10 +14,12 @@ import {
   createOperationContext,
   lockedTrackOfRefusal,
   type OperationCall,
+  type Problem,
   seededContext,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outsideChangeOf } from "../../src/main/project-write.js";
+import { PreviewRecovery, RenderRecovery } from "../../src/main/render-recovery.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
 import type { RenderState } from "../../src/shared/render-recovery.js";
 
@@ -976,6 +978,69 @@ describe("two tracks", () => {
 
 describe("the payload filter (any project data)", () => {
   beforeEach(open);
+
+  it("notifies file observers without reporting a superseded read before the write answer", async () => {
+    file = JSON.stringify({ ...DOC, schemaVersion: 3, assets: [] });
+    const memory = new RenderRecovery("/unused");
+    memory.read = () => undefined;
+    const preview = new PreviewRecovery(memory, () => {});
+    h.gatePayload(preview.attach(payload({ reason: "open" })), deliver);
+    const state = store.useStore.getState;
+    const id = state().project?.load.previewId;
+    expect(id).toBeDefined();
+    const older = payload({ changed: ["project.json", "components/Title.ts"] });
+    let receive!: (p: ProjectPayload) => void;
+    const listen = () => () => {};
+    Object.assign(window.kinetic.project, {
+      onError: listen,
+      onOutside: listen,
+      onPayload: (cb: typeof receive) => {
+        receive = cb;
+        return () => {};
+      },
+      applyBatch: async (batch: OperationCall[], meta: ProjectBatchMeta) => {
+        const result = await main(batch, meta);
+        // The old read finishes bundling while main releases the newer write's lock.
+        receive(preview.attach(older, writes));
+        return result;
+      },
+    });
+    Object.assign(window.kinetic, { window: { setTitle: async () => {} } });
+    const { connectProject, onProjectReload } = await import("../../src/ui/project.js");
+    const observed = vi.fn();
+    const off = onProjectReload(observed);
+    const disconnect = connectProject();
+    const errors = () => state().toasts.filter((t) => t.tone === "bad");
+    try {
+      const workers = state().workerProblems;
+      expect(await h.applyBatch([move("c1", 50)], { by: "you" })).toBe(true);
+      expect(observed).toHaveBeenCalledTimes(1);
+      expect(errors()).toEqual([]);
+      expect(state().workerProblems).toBe(workers);
+      expect(state().project?.load.previewId).toBe(id);
+      expect(clip(shown(), "c1").from).toBe(50);
+
+      receive(preview.attach(payload(), writes));
+      expect(observed).toHaveBeenCalledTimes(2);
+      expect(state().project?.load.previewId).not.toBe(id);
+      expect(clip(shown(), "c1").from).toBe(50);
+      expect(errors()).toEqual([]);
+
+      // A genuine failure must still be reported even if no other write or reload follows.
+      const problem: Problem = {
+        severity: "error",
+        code: "schema",
+        path: [],
+        message: say`invalid`,
+      };
+      receive(preview.attach(payload({ load: null, problems: [problem] }), writes));
+      expect(state().problems).toEqual([problem]);
+      expect(errors()).toHaveLength(1);
+    } finally {
+      disconnect();
+      off();
+    }
+  });
 
   it.each([false, true])(
     "delivers the held preview with its crash state before the first draw (later rejected read %s)",

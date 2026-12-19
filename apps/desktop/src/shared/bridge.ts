@@ -132,8 +132,10 @@ export interface ProjectPayload {
   sessionId?: number;
   dir: string;
   name: string;
-  /** null when the project can't be rendered (see `problems`) */
+  /** null when the project can't be rendered (see `problems`) or the read was superseded. */
   load: LoadPayload | null;
+  /** Main finished a newer write while this read was bundling. Only file observers need it. */
+  superseded?: true;
   problems: Problem[];
   changed: string[];
   reason: "open" | "reload" | "gone";

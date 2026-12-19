@@ -255,7 +255,7 @@ export class PreviewRecovery {
     // screen. Neither can transfer authority over its crash notices or its retry button.
     if (p.reason === "reload") {
       if (p.writes !== undefined && p.writes < Math.max(this.current?.writes ?? 0, latestWrite))
-        return { ...p, load: null };
+        return { ...p, load: null, superseded: true };
       const rejected = rejectedReload(p.load);
       if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
     }
