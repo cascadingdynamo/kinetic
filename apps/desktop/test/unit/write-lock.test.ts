@@ -208,7 +208,7 @@ describe("withWriteLock", () => {
     expect([result, c.monotonic()]).toEqual(["ran", c.pollMs]);
   });
 
-  it.each(["a short read", "different bytes"])(
+  it.each(["a short read", "different bytes", "a busy read"])(
     "restarts confirmation of an unfinished lock after %s on the final check",
     async (change) => {
       const text = change === "a short read" ? "" : '{"pid":1';
@@ -226,6 +226,8 @@ describe("withWriteLock", () => {
           readFile: async (path, max) => {
             if (path === file && c.monotonic() === CONFIRM_MS && ++checks === 2) {
               if (change === "different bytes") return Buffer.from('{"pid":2');
+              if (change === "a busy read")
+                throw Object.assign(new Error("busy"), { code: "EBUSY" });
               await earlierSize(path, statSync(path).size + 1);
             }
             return REAL_IO.readFile(path, max);
@@ -778,30 +780,119 @@ describe("withWriteLock", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(OTHER);
   });
 
-  it.each(["", '{"pid":', JSON.stringify(OTHER).slice(0, -5), JSON.stringify(OTHER)])(
-    "recovers an abandoned stage after the grace period (%s)",
-    async (bytes) => {
-      putLock(bytes, "tmp");
+  const boot = "30666fe0-8101-479b-955d-735fbe11ed92";
+  const staged = JSON.stringify({ ...OTHER, boot, ticks: 12345 });
+  it.each([
+    "",
+    '{"pid":',
+    JSON.stringify(OTHER).slice(0, -5),
+    JSON.stringify(OTHER),
+    JSON.stringify({ ...OTHER, ticks: 0 }),
+    JSON.stringify({ ...OTHER, boot }),
+    staged.slice(0, staged.indexOf(boot) + 21),
+    staged.slice(0, -8),
+    staged.slice(0, -3),
+    staged,
+  ])("recovers an abandoned stage after the grace period (%s)", async (bytes) => {
+    putLock(bytes, "tmp");
+    const file = owner();
+    await expect(withWriteLock(dir, async () => {}, { waitMs: 0 })).rejects.toThrow(WriteLocked);
+    utimesSync(file, 1, 1);
+    const c = lease();
+    await withWriteLock(dir, async () => {}, { ...c, alive: () => true });
+    expect(c.monotonic()).toBe(CONFIRM_MS);
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it.each([
+    '{"pid":1}',
+    '{"pid":1,"token":"1234',
+    '{"pid":1,"other":true}',
+    '{"pid":oops',
+    `${JSON.stringify(OTHER).slice(0, -1)}nonsense`,
+    JSON.stringify({ ...OTHER, unrelated: true }),
+    JSON.stringify({ ...OTHER, pid: -1 }),
+    JSON.stringify({ ...OTHER, pid: 0 }),
+    JSON.stringify({ ...OTHER, pid: 2 ** 32 }),
+    JSON.stringify({ ...OTHER, ticks: -1 }),
+    JSON.stringify({ ...OTHER, ticks: Number.MAX_SAFE_INTEGER + 1 }),
+    JSON.stringify({ ...OTHER, boot: 1 }),
+    JSON.stringify({ ...OTHER, boot: "malformed" }),
+    JSON.stringify({ ...OTHER, ticks: 3, boot }),
+    `${staged}\n`,
+    `${staged.slice(0, -2)}x`,
+  ])("leaves an old temporary file that cannot be this writer's token (%s)", async (text) => {
+    putLock(text, "tmp");
+    touchLock(Date.now() - 60_000);
+    const file = owner();
+    await expect(
+      withWriteLock(dir, async () => {}, { ...lease(), pollMs: CONFIRM_MS }),
+    ).rejects.toThrow(WriteLocked);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it.each(["name", "contents", "age", "read error", "file type", "replacement"])(
+    "needs continuous confirmation when the unfinished claim changes (%s)",
+    async (step) => {
+      putLock('{"pid":', "tmp");
       const file = owner();
-      await expect(withWriteLock(dir, async () => {}, { waitMs: 0 })).rejects.toThrow(WriteLocked);
       utimesSync(file, 1, 1);
-      const c = lease();
-      await withWriteLock(dir, async () => {}, { ...c, alive: () => true });
-      expect(c.monotonic()).toBe(CONFIRM_MS);
-      expect(existsSync(lock())).toBe(false);
+      let changed = false;
+      const c = lease((ms) => {
+        if (ms === 1000) changed = true;
+        if (ms === 4000) changed = false;
+      });
+      await withWriteLock(dir, async () => {}, {
+        ...c,
+        pollMs: 1000,
+        io: {
+          readdir: async (path) => (step === "name" && changed ? ["notes"] : REAL_IO.readdir(path)),
+          lstat: async (path) => {
+            if (path === file && changed) {
+              if (step === "file type") return REAL_IO.lstat(lock());
+              if (step === "replacement") {
+                const st = await REAL_IO.lstat(path);
+                st.ino = st.ino === 1 ? 2 : 1;
+                return st;
+              }
+            }
+            return REAL_IO.lstat(path);
+          },
+          readFile: async (path, max) => {
+            if (path === file && changed) {
+              if (step === "contents") return Buffer.from("notes");
+              if (step === "read error") throw Object.assign(new Error("busy"), { code: "EBUSY" });
+            }
+            return REAL_IO.readFile(path, max);
+          },
+          stat: async (path) => {
+            const st = await REAL_IO.stat(path);
+            if (step === "age" && changed) st.mtimeMs = c.now();
+            return st;
+          },
+        },
+      });
+      expect(c.monotonic()).toBe(4000 + CONFIRM_MS);
     },
   );
 
-  it.each(['{"pid":1}', '{"pid":1,"token":"1234', '{"pid":1,"other":true}', '{"pid":oops'])(
-    "leaves an old temporary file that cannot be this writer's token (%s)",
-    async (text) => {
-      putLock(text, "tmp");
-      touchLock(Date.now() - 60_000);
-      const file = owner();
-      await expect(withWriteLock(dir, async () => {}, lease())).rejects.toThrow(WriteLocked);
-      expect(readFileSync(file, "utf8")).toBe(text);
-    },
-  );
+  it("distinguishes an empty lock directory from an empty legacy file during confirmation", async () => {
+    mkdirSync(lock(), { recursive: true });
+    utimesSync(lock(), 1, 1);
+    const original = join(dir, "original");
+    const c = lease((ms) => {
+      if (ms === 1000) {
+        renameSync(lock(), original);
+        writeFileSync(lock(), "");
+        utimesSync(lock(), 1, 1);
+      } else if (ms === 4000) {
+        rmSync(lock());
+        renameSync(original, lock());
+      }
+    });
+    await withWriteLock(dir, async () => {}, { ...c, pollMs: 1000 });
+    expect(c.monotonic()).toBe(4000 + CONFIRM_MS);
+  });
 
   it("a legacy exclusive file create cannot enter while a new owner writes", async () => {
     await withWriteLock(dir, async () => {

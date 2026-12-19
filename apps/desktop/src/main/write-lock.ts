@@ -196,12 +196,21 @@ function claimText(pid: number, token: string, boot?: string, ticks?: number) {
   return JSON.stringify({ pid, token, boot, ticks });
 }
 
-/** A crash can leave any prefix of our claim, including part of the token itself. */
-function unfinishedClaim(entry: string, bytes: Buffer) {
+/** Complete any partial numbers and Linux boot id, then check every byte against the writer. */
+function stagedClaim(entry: string, bytes: Buffer) {
   const text = bytes.toString("utf8");
-  const pid = Number(/^\{"pid":(\d+)/.exec(text)?.[1] ?? 0);
-  const header = claimText(pid, entry.slice(0, -4)).slice(0, -1);
-  return header.startsWith(text) || text.startsWith(header);
+  const token = entry.slice(0, -4);
+  const pid = Number(/^\{"pid":(\d{1,10})/.exec(text)?.[1] ?? 1);
+  const ticks = Number(/,"ticks":(\d{1,16})/.exec(text)?.[1] ?? 0);
+  if (!pid || pid > 0xffffffff || !Number.isSafeInteger(ticks)) return false;
+  const prefix = /,"boot":"([0-9a-f-]{0,36})/.exec(text)?.[1] ?? "";
+  const boot = prefix + "00000000-0000-4000-8000-000000000000".slice(prefix.length);
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(boot)) return false;
+  return [undefined, boot].some(
+    (id) =>
+      claimText(pid, token, id).startsWith(text) ||
+      claimText(pid, token, id, ticks).startsWith(text),
+  );
 }
 
 function newClaim(path: string, pid: number, boot?: string, ticks?: number) {
@@ -359,30 +368,13 @@ async function takeLock<T>(
       throw e;
     }
   };
-  const plainFile = async (file: string) =>
-    (await plainDirectory()) && (await io.lstat(file)).isFile();
-  const matches = async (file: string, bytes: Buffer) =>
-    (await plainFile(file)) && sameBytes(file, bytes);
-
-  /** Only a published token can identify a holder, even if the temp file looks complete. */
-  let seen: { file: string; bytes: Buffer; mtime: number; since: number } | undefined;
-  const stale = async (file: string, bytes: Buffer, b: LockBody | null): Promise<boolean> => {
-    if (b === null) {
-      const mtime = (await io.stat(file)).mtimeMs;
-      if (now() - mtime <= EMPTY_LOCK_GRACE_MS) return false;
-      if (seen?.file !== file || seen.mtime !== mtime || !seen.bytes.equals(bytes))
-        seen = { file, bytes, mtime, since: monotonic() };
-      return monotonic() - seen.since >= CONFIRM_MS;
-    }
-    if (b.pid === pid) return !held.has(b.token);
-    if (!alive(b.pid)) return true;
-    if (b.boot !== undefined && boot !== undefined) {
-      if (b.boot !== boot) return true;
-      const start = b.ticks === undefined ? undefined : startOf(b.pid);
-      if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
-    }
-    return false;
+  const plainFile = async (file: string) => {
+    if (!(await plainDirectory())) return;
+    const entry = await io.lstat(file);
+    if (entry.isFile()) return entry;
   };
+  const matches = async (file: string, bytes: Buffer) =>
+    !!(await plainFile(file)) && sameBytes(file, bytes);
 
   /** Removes a lock: its token's file `name`, then the folder. Windows can deny either for an
       instant, and still lists a file that is going away; an empty lock left behind would hold up
@@ -491,42 +483,73 @@ async function takeLock<T>(
     }
   };
 
+  type Entry = Awaited<ReturnType<FileIo["lstat"]>>;
+  type Observation = { file: string; entry: Entry; bytes: Buffer; mtime: number; since: number };
+  let seen: Observation | undefined;
   // Return true to retry immediately. A foreign entry is never removed.
-  const reap = async (): Promise<boolean> => {
+  const reap = async (prior: Observation | undefined): Promise<boolean> => {
+    const stale = async (file: string, entry: Entry, bytes: Buffer, b: LockBody | null) => {
+      if (b === null) {
+        const mtime = (await io.stat(file)).mtimeMs;
+        if (now() - mtime <= EMPTY_LOCK_GRACE_MS) return false;
+        const same =
+          prior?.file === file &&
+          prior.entry.dev === entry.dev &&
+          prior.entry.ino === entry.ino &&
+          prior.entry.isDirectory() === entry.isDirectory() &&
+          prior.mtime === mtime &&
+          prior.bytes.equals(bytes);
+        if (same && monotonic() - prior.since >= CONFIRM_MS) return true;
+        seen = same ? prior : { file, entry, bytes, mtime, since: monotonic() };
+        return false;
+      }
+      if (b.pid === pid) return !held.has(b.token);
+      if (!alive(b.pid)) return true;
+      if (b.boot !== undefined && boot !== undefined) {
+        if (b.boot !== boot) return true;
+        const start = b.ticks === undefined ? undefined : startOf(b.pid);
+        if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
+      }
+      return false;
+    };
     const st = await io.lstat(path);
     if (st.isSymbolicLink() || !(await io.lstat(folder)).isDirectory()) return false;
     if (st.isFile()) {
       const bytes = await readStoreFile(io, path);
       const b = bodyOf(bytes);
       holder = b?.pid ?? null;
-      if (await stale(path, bytes, b)) throw new WriteLocked(holder, true);
+      if (await stale(path, st, bytes, b)) throw new WriteLocked(holder, true);
       return false;
     }
     if (!st.isDirectory()) return false;
     const names = await io.readdir(path);
     if (names.length === 0) {
-      if (!(await stale(path, Buffer.alloc(0), null))) return false;
+      if (!(await stale(path, st, Buffer.alloc(0), null))) return false;
       await io.rmdir(path);
     } else {
       const entry = names[0];
       if (!entry || !/^[0-9a-f]{16}\.(?:json|tmp)$/.test(entry)) return false;
       const file = join(path, entry);
-      if (!(await io.lstat(file)).isFile()) return false;
+      const stat = await io.lstat(file);
+      if (!stat.isFile()) return false;
       const bytes = await readStoreFile(io, file);
       const temp = entry.endsWith(".tmp");
-      const body = bodyOf(bytes);
-      if (body && entry !== `${body.token}.${temp ? "tmp" : "json"}`) return false;
-      if (!body && bytes.length && (!temp || !unfinishedClaim(entry, bytes))) return false;
-      const b = temp ? null : body;
+      // Only a published token identifies a holder, even when a stage looks complete.
+      const b = temp ? null : bodyOf(bytes);
+      if (temp ? !stagedClaim(entry, bytes) : bytes.length && (!b || entry !== `${b.token}.json`))
+        return false;
       holder = b?.pid ?? null;
-      if (!(await stale(file, bytes, b))) return false;
+      if (!(await stale(file, stat, bytes, b))) return false;
+      let interrupted = false;
       return remove(entry, async () => {
-        if (!(await matches(file, bytes))) {
-          seen = undefined;
-          return false;
-        }
-        if (!(await stale(file, bytes, b))) return false;
+        // A failed read breaks confirmation even on an immediate Windows retry.
+        if (interrupted) return false;
+        interrupted = b === null;
+        const current = await plainFile(file);
+        if (!current || !(await sameBytes(file, bytes))) return false;
+        if (!(await stale(file, current, bytes, b))) return false;
         if (!temp && !bytes.length) throw new WriteLocked(null, true);
+        interrupted = false;
         return true;
       });
     }
@@ -539,13 +562,15 @@ async function takeLock<T>(
   for (;;) {
     if (signal?.aborted) throw aborted(signal);
     holder = null;
+    // Only a matching observation on this poll can carry confirmation into the next one.
+    const prior = seen;
+    seen = undefined;
     try {
       lease = await claim();
       if (lease) break;
-      const removed = await reap().catch((e) => {
+      const removed = await reap(prior).catch((e) => {
         if (!(e instanceof FileSizeChanged)) throw e;
         // A writer may still be filling the token. Start any stale check over.
-        seen = undefined;
         holder = null;
         return false;
       });
