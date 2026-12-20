@@ -44,7 +44,8 @@ function touchedTracks(doc: ProjectDoc, p: ReplaceClipsPayload): Set<string> {
   return out;
 }
 
-/** The puts by track index, each track's in index order. */
+/** The puts by track index: clips the track holds now first (the others' places count them), then
+    each track's in index order. */
 function putsByTrack(
   doc: ProjectDoc,
   p: ReplaceClipsPayload,
@@ -56,7 +57,9 @@ function putsByTrack(
   }
   // the ones without an index last, in the order given
   const at = (x: ReplaceClipsPayload["put"][0]) =>
-    x.index ?? x.repairIndex ?? Number.POSITIVE_INFINITY;
+    findClip(doc, String(x.clip.id))?.track.id === x.track
+      ? -1
+      : (x.index ?? x.repairIndex ?? Number.POSITIVE_INFINITY);
   for (const list of out.values()) list.sort((a, b) => at(a) - at(b));
   return out;
 }
@@ -66,11 +69,13 @@ function putsByTrack(
 function placeOf(clips: readonly unknown[], kept: readonly unknown[], clip: Obj): number {
   const was = clips.findIndex((c) => isObj(c) && c.id === clip.id);
   if (was < 0) return startOrderIndex(kept as Obj[], Number(clip.from));
-  // by id: a clip this call put back before it is a new object
-  const before = new Set(clips.slice(0, was).map((c) => (isObj(c) ? c.id : c)));
+  // a clip this call put back before it is a new object, known by its id; any other by itself, as
+  // hand-written clips may share an id or have none (#259)
+  const now = new Set(clips);
+  const before = new Set(clips.slice(0, was).flatMap((c) => (isObj(c) ? [c, c.id] : [c])));
   let last = -1;
   kept.forEach((c, i) => {
-    if (before.has(isObj(c) ? c.id : c)) last = i;
+    if (before.has(c) || (isObj(c) && !now.has(c) && before.has(c.id))) last = i;
   });
   return last + 1;
 }

@@ -113,8 +113,10 @@ function removedNeighbour(
     hit.path.at(-2) !== id
   )
     return false;
-  return inverse.some(({ payload }) => {
-    const place = payload as { after?: string; before?: string };
+  return inverse.some(({ type, payload }) => {
+    // a clip with a muted check goes back inside a restoreRemoved
+    const put = type === "restoreRemoved" ? (payload as { call: OperationCall }).call : { payload };
+    const place = put.payload as { after?: string; before?: string };
     return place.after === id || place.before === id;
   });
 }

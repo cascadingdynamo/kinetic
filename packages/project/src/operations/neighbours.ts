@@ -12,8 +12,9 @@
  */
 import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
-import { idField, isObj } from "./clips.js";
+import { findClip, findTrack, idField, isObj } from "./clips.js";
 import type { Refusal } from "./refusal.js";
+import type { OperationCall, ProjectDoc } from "./types.js";
 
 /** The ids of the items right before and after it (null: it was first, or last). */
 export interface Neighbours {
@@ -48,6 +49,42 @@ export function neighboursAt(items: readonly unknown[], i: number): Neighbours {
 /** A clip's place as an undo names it: its track and its neighbours there. */
 export function clipPlace(at: { track: { id: string; clips: readonly unknown[] }; ci: number }) {
   return { track: at.track.id, ...neighboursAt(at.track.clips, at.ci) };
+}
+
+/**
+ * `call`, when it puts back or moves back a clip, track or modifier `doc` had, with the place it
+ * had there: in a batch, the neighbours at the time of one call may be ones the batch moved.
+ */
+export function placedAsIn(doc: ProjectDoc, call: OperationCall): OperationCall {
+  const p = call.payload;
+  if (!isObj(p)) return call;
+  const among = (items: unknown, item: unknown): OperationCall => {
+    const id = isObj(item) ? item.id : item;
+    const list = Array.isArray(items) ? items : [];
+    const i = list.findIndex((x) => isObj(x) && x.id === id);
+    if (i < 0) return call;
+    const { index, after: _a, before: _b, repairIndex: _r, ...rest } = p;
+    // moveModifier needs an index beside its neighbours
+    const kept = call.type === "moveModifier" ? { index } : {};
+    return { ...call, payload: { ...rest, ...kept, ...neighboursAt(list, i) } };
+  };
+  switch (call.type) {
+    case "restoreRemoved":
+      return { ...call, payload: { ...p, call: placedAsIn(doc, p.call as OperationCall) } };
+    case "addTrack":
+      return among(doc.tracks, p.track);
+    case "moveClip":
+      // one that names no neighbours keeps its place
+      if (p.after === undefined && p.before === undefined) return call;
+      return among(findTrack(doc, String(p.track))?.track.clips, p.clip);
+    case "addClip":
+      return among(findTrack(doc, String(p.track))?.track.clips, p.clip);
+    case "addModifier":
+    case "moveModifier":
+      return among(findClip(doc, String(p.clip))?.clip.modifiers, p.modifier);
+    default:
+      return call;
+  }
 }
 
 /**

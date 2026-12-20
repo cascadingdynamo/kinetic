@@ -70,6 +70,62 @@ describe("after and before", () => {
       kind: "visual",
       clips: [],
     }));
+    // Undo, Redo and Undo again, for an edit of "edit" with bad ids on each side of it
+    it.each([
+      ["after", [{ id: "a" }, { id: "edit" }, bad, { id: "z" }]],
+      ["before", [bad, { id: "a" }, { id: "edit" }, { id: "z" }]],
+      ["on both sides", [{ id: "a" }, bad, { id: "edit" }, bad]],
+      ["only", [bad, { id: "edit" }, bad]],
+    ])("every clip edit beside it is undone and redone exactly: %s", (_where, list) => {
+      const d: ProjectDoc = {
+        ...minimal(),
+        tracks: [
+          {
+            ...track,
+            clips: list.map((m, i) => ({
+              ...clips[0],
+              id: undefined,
+              ...m,
+              from: i * 40,
+              duration: 20,
+            })),
+          },
+          target,
+        ].map((t) => JSON.parse(JSON.stringify(t))),
+      };
+      const from = list.findIndex((m) => "id" in m && m.id === "edit") * 40;
+      const edits: [string, object][] = [
+        ["splitClip", { clip: "edit", at: from + 5 }],
+        ["trimClip", { clip: "edit", edge: "start", frame: from - 5 }],
+        ["trimClip", { clip: "edit", edge: "start", frame: from + 5 }],
+        ["trimClip", { clip: "edit", edge: "end", frame: from + 5 }],
+        ["removeClip", { clip: "edit" }],
+        ["addClip", { track: "t1", index: 0, clip: box({ from: 400 }) }],
+        ["moveClip", { clip: "edit", from, index: 0 }],
+        ["moveClip", { clip: "edit", from, track: "t2" }],
+        ["moveClips", { clips: ["edit"], by: 3 }],
+      ];
+      for (const [type, payload] of edits) {
+        const A = run(d, [{ type, payload }]);
+        if ("problem" in A) {
+          // as before #78: an edit that checks the clips' ids refuses an id used twice
+          expect(A.problem, type).toMatch(/^The id "a?" is already used in this project/);
+          continue;
+        }
+        let calls = A.inverse;
+        for (const [from, to] of [
+          [A.doc, d],
+          [d, A.doc],
+          [A.doc, d],
+        ] as const) {
+          const r = applyBatch(from, calls, noNewIds(), { returnsTo: to });
+          if ("problem" in r) throw new Error(`${type}: ${r.problem}`);
+          expect(JSON.stringify(r.doc), type).toBe(JSON.stringify(to));
+          calls = r.inverse;
+        }
+      }
+    });
+
     it.each<[string, unknown, ProjectDoc]>([
       ["removeClip", { clip: "remove" }, { tracks: [track] }],
       ["removeTrack", { track: "remove" }, { tracks }],

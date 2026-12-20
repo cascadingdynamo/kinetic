@@ -28,6 +28,7 @@ import { checkedProjectLength } from "../validate.js";
 import { cachedCheck, withCheckCache } from "./check-cache.js";
 import { tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
+import { placedAsIn } from "./neighbours.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
 import { reorderTracks } from "./reorder-tracks.js";
@@ -369,7 +370,8 @@ interface Step {
  * writes back what that call changed, so a call whose change the batch took back again (one that
  * changed nothing, a reorder and its reverse) would leave an undo that takes back a later change
  * of the same values unseen (#78 P1). Try just the calls that changed only what the batch changed,
- * then all calls that contributed to the result, then a direct inverse of the net change.
+ * then all calls that contributed to the result (each first with items put back beside their
+ * neighbours in `doc`), then a direct inverse of the net change.
  * Each candidate must give back `doc` exactly. If none works, History checks everything the
  * original inverses restore (`undoReach`).
  */
@@ -391,9 +393,14 @@ function netUndo(
     else if (!touchesOverlap(net, changed)) continue;
     kept.push(s.undo);
   }
-  if (within.length === real.length) return all;
-  if (writesWithin(result, doc, within, net, ctx)) return within;
-  if (kept.length !== within.length && writesWithin(result, doc, kept, net, ctx)) return kept;
+  for (const calls of kept.length === within.length ? [within] : [within, kept]) {
+    // first beside the neighbours each item had before the batch, not ones the batch itself
+    // moved, so History asks when one of those is taken out since
+    const placed = calls.map((c) => placedAsIn(doc, c));
+    if (writesWithin(result, doc, placed, net, ctx)) return placed;
+    if (calls.length === real.length && calls === within) return all;
+    if (writesWithin(result, doc, calls, net, ctx)) return calls;
+  }
   // An item restored in the same batch may leave only a reorder or a name change. A value
   // inverse must not reach a whole list, or depend on timing (a move carries future keys).
   const one = sameDocument(net, [{ path: ["tracks", "#order"] }])

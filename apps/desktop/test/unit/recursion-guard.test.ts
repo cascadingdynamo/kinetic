@@ -126,6 +126,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/layout/presets.ts: ids": "the built-in presets' dock trees, made in code",
   "apps/desktop/src/ui/layout/seams.ts: visit": GATED("the dock tree built from a checked layout"),
   "apps/desktop/src/ui/layout/seams.ts: sigOf": GATED("the dock tree built from a checked layout"),
+  "packages/project/src/operations/neighbours.ts: placedAsIn":
+    "the call inside a restoreRemoved, from a payload applyOperation capped (MAX_PAYLOAD_DEPTH)",
   "packages/project/src/operations/about.ts: typesOf":
     "an operation's payload schema, written in code",
   "apps/desktop/src/main/mcp/tool-lint.ts: holdsNumber":
