@@ -26,6 +26,25 @@ function staleness(root: string, doc: string, code: string[]): number {
   }
 }
 
+export const PERSPECTIVE_DOC = "docs/development/perspective-reviews.md";
+
+/** A reminder, not a gate: merges on base since the commit the last Perspective Review read. */
+function perspectiveLine(root: string, base: string): string[] {
+  try {
+    const doc = readText(root, PERSPECTIVE_DOC);
+    const sha = /Last review commit: `([0-9a-f]{7,40})`/.exec(doc)?.[1];
+    if (!sha) return [];
+    const count = git(root, "rev-list", "--count", "--merges", "--first-parent", `${sha}..${base}`);
+    return [
+      `Perspective Reviews: ${Number(count.trim())} merged PRs since the last review ` +
+        `(checkpoint about 20 substantive ones; [status](${PERSPECTIVE_DOC}#status)).`,
+      "",
+    ];
+  } catch {
+    return [];
+  }
+}
+
 /** Informational only: never throws. */
 export function sizeReport(opts: { root: string; base: string }): string {
   const { root, base } = opts;
@@ -78,6 +97,7 @@ export function sizeReport(opts: { root: string; base: string }): string {
       `Stale docs (${STALE_AT}+ commits to their area's code since the doc last changed):`,
       ...(stale.length > 0 ? stale : ["- none"]),
       "",
+      ...perspectiveLine(root, base),
       "_Informational only. Size never blocks a merge._",
     ].join("\n");
   } catch (e) {

@@ -14,14 +14,27 @@ import {
 import { holdsUnwritableNumber } from "../plain-json.js";
 import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
-import { type Touched, touchedValues } from "../touched.js";
+import {
+  changedValues,
+  isKeyFrameLeaf,
+  type Touched,
+  touchedValues,
+  touchesCover,
+  touchesOverlap,
+  undoFootprint,
+  undoReach,
+} from "../touched.js";
 import { checkedProjectLength } from "../validate.js";
 import { cachedCheck, withCheckCache } from "./check-cache.js";
+import { tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
+import { placedAsIn } from "./neighbours.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
+import { reorderTracks } from "./reorder-tracks.js";
+import { valueUndoCall } from "./restore-values.js";
 import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
-import { firstDifference } from "./self-check.js";
+import { firstDifference, sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
@@ -207,16 +220,33 @@ export function applyBatch(
       const invalid = lengthProblem(o.returnsTo) ?? lengthProblem(doc);
       if (invalid) return textProblem("project.invalidLength", invalid);
     }
-    const r = batchOnce(doc, calls, ctx);
-    if (!("problem" in r)) return r;
-    if (o.returnsTo !== undefined) return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
-    if (o.judgedBy !== undefined) return bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
-    return r;
+    let r = batchOnce(doc, calls, ctx);
+    if ("problem" in r) {
+      if (o.returnsTo !== undefined) r = givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+      else if (o.judgedBy !== undefined) r = bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
+    }
+    if ("problem" in r) return r;
+    const perCall = o.step === "undo" || o.step === "redo";
+    for (const [index, step] of r.steps.entries()) {
+      // History slices by input count. A no-op needs an empty inverse in its own slot.
+      if (perCall && sameDocument(step.before, step.after))
+        step.undo = valueUndoCall(step.before, step.after);
+      o.inverseOrigins?.set(step.undo, index);
+    }
+    const inverse = perCall
+      ? r.steps.map((s) => s.undo).reverse()
+      : netUndo(doc, r.doc, r.steps, ctx);
+    return { doc: r.doc, inverse };
   });
 }
 
 /** What a batch may know besides its calls. */
 export interface ApplyBatchOptions {
+  /** Undo and Redo can combine separate History entries whose changes cancel each other. */
+  step?: "change" | "undo" | "redo";
+  /** A writer checking individual inverses can look up the forward call that made each one.
+      A direct inverse of the batch as a whole has no single originating call. */
+  inverseOrigins?: Map<OperationCall, number>;
   /**
    * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
    * kept of the change being undone (never from the page), and only with the very undo calls it
@@ -246,9 +276,9 @@ function givesBack(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   returnsTo: ProjectDoc,
-): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+): { doc: ProjectDoc; steps: Step[] } | null {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   try {
     for (const call of calls) {
       const op = getOperation(call.type);
@@ -257,13 +287,13 @@ function givesBack(
       const next = op.apply(current, parsed.data, ctx);
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
+      steps.push({ before: current, after: next, undo: inv });
       current = next;
-      inverse.unshift(inv);
     }
   } catch {
     return null;
   }
-  return firstDifference(current, returnsTo) === null ? { doc: current, inverse } : null;
+  return firstDifference(current, returnsTo) === null ? { doc: current, steps } : null;
 }
 
 /**
@@ -276,9 +306,9 @@ function bringsBack(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   judgedBy: ProjectDoc,
-): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+): { doc: ProjectDoc; steps: Step[] } | null {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   try {
     for (const call of calls) {
       const op = getOperation(call.type);
@@ -288,8 +318,8 @@ function bringsBack(
       if (sharedProblem(op, current, next) !== null) return null;
       const inv = op.invert(current, parsed.data, next);
       if (undoProblem(current, next, inv, ctx) !== null) return null;
+      steps.push({ before: current, after: next, undo: inv });
       current = next;
-      inverse.unshift(inv);
     }
   } catch {
     return null;
@@ -299,7 +329,7 @@ function bringsBack(
   );
   const result = current;
   return errorsOf(result, ctx).every((p) => had.has(problemKey(result, p)))
-    ? { doc: result, inverse }
+    ? { doc: result, steps }
     : null;
 }
 
@@ -307,9 +337,9 @@ function batchOnce(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,
-): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
+): { doc: ProjectDoc; steps: Step[] } | OperationProblem {
   let current = doc;
-  const inverse: OperationCall[] = [];
+  const steps: Step[] = [];
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i] as OperationCall;
     const r = applyOperation(current, call, ctx);
@@ -321,10 +351,111 @@ function batchOnce(
         at: { index: i, reason: r.problem },
       };
     }
+    steps.push({ before: current, after: r.doc, undo: r.inverse });
     current = r.doc;
-    inverse.unshift(r.inverse);
   }
-  return { doc: current, inverse };
+  return { doc: current, steps };
+}
+
+/** One call of a batch: the document before and after it, and its undo. */
+interface Step {
+  before: ProjectDoc;
+  after: ProjectDoc;
+  undo: OperationCall;
+}
+
+/**
+ * A batch's undo calls, the last call's first. They may write only what the whole batch changed
+ * from `doc` to `result` (and what `undoReach` names, which the history checks too): a call's undo
+ * writes back what that call changed, so a call whose change the batch took back again (one that
+ * changed nothing, a reorder and its reverse) would leave an undo that takes back a later change
+ * of the same values unseen (#78 P1). Try just the calls that changed only what the batch changed,
+ * then all calls that contributed to the result (each first with items put back beside their
+ * neighbours in `doc`), then a direct inverse of the net change.
+ * Each candidate must give back `doc` exactly. If none works, History checks everything the
+ * original inverses restore (`undoReach`).
+ */
+function netUndo(
+  doc: ProjectDoc,
+  result: ProjectDoc,
+  steps: readonly Step[],
+  ctx: OperationContext,
+): OperationCall[] {
+  const real = steps.filter((s) => !sameDocument(s.before, s.after)).reverse();
+  const all = real.map((s) => s.undo);
+  if (real.length < 2) return all;
+  const net = changedValues(doc, result);
+  const within: OperationCall[] = [];
+  const kept: OperationCall[] = [];
+  for (const s of real) {
+    const changed = changedValues(s.before, s.after);
+    if (touchesCover(net, changed)) within.push(s.undo);
+    else if (!touchesOverlap(net, changed)) continue;
+    kept.push(s.undo);
+  }
+  for (const calls of kept.length === within.length ? [within] : [within, kept]) {
+    // first beside the neighbours each item had before the batch, not ones the batch itself
+    // moved, so History asks when one of those is taken out since
+    const placed = calls.map((c) => placedAsIn(doc, c));
+    const moved = placed.some((c, i) => c !== calls[i]);
+    if (moved && writesWithin(result, doc, placed, net, ctx)) return placed;
+    // each call's undo was checked as it was made: no replay, which doubles a long batch's time
+    if (within.length === real.length) return all;
+    if (writesWithin(result, doc, calls, net, ctx)) return calls;
+  }
+  // An item restored in the same batch may leave only a reorder or a name change. A value
+  // inverse must not reach a whole list, or depend on timing (a move carries future keys).
+  const one = sameDocument(net, [{ path: ["tracks", "#order"] }])
+    ? reorderTracks.invert(doc, { order: tracksOf(result).map((t) => t.id) }, result)
+    : valueUndoCall(doc, result);
+  const back = [one];
+  return touchesCover(net, undoFootprint([], back)) && writesWithin(result, doc, back, net, ctx)
+    ? back
+    : all;
+}
+
+/** What `call` wrote absolutely of `wrote`: a move's keys ride its clip, by the move's frames. */
+const absolute = (call: OperationCall, wrote: Touched[]): Touched[] =>
+  call.type !== "moveClip"
+    ? wrote
+    : wrote.filter(
+        (t) =>
+          !(
+            "path" in t &&
+            t.clip === (call.payload as { clip?: unknown }).clip &&
+            isKeyFrameLeaf(t.path)
+          ),
+      );
+
+/** Whether `calls` take `from` back to `to`, each writing only values in `net` or its own
+    `undoReach`. */
+function writesWithin(
+  from: ProjectDoc,
+  to: ProjectDoc,
+  calls: readonly OperationCall[],
+  net: readonly Touched[],
+  ctx: OperationContext,
+): boolean {
+  // an undo carries every id it needs, and the caller's id source (the page's recording) stays as it was
+  const quiet: OperationContext = {
+    ...ctx,
+    newId: () => {
+      throw new Error("An undo makes no ids");
+    },
+  };
+  let d = from;
+  try {
+    for (const c of calls) {
+      const r = applyOperation(d, c, quiet);
+      if ("problem" in r) return false;
+      if (!touchesCover([...net, ...undoReach([c])], absolute(c, changedValues(d, r.doc))))
+        return false;
+      d = r.doc;
+    }
+  } catch {
+    return false;
+  }
+  return firstDifference(d, to) === null;
 }
 
 const textProblem = (code: string, message: Sentence): OperationProblem =>

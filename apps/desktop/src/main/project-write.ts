@@ -2,7 +2,9 @@
  * Writes an operation to the open project's project.json (plan Task 10; hard rules 2 and 3).
  *
  * The file is read fresh at every call, never taken from what the app loaded. A file with errors
- * (invalid JSON, a failing schema, bytes that aren't UTF-8) is refused and never written.
+ * (invalid JSON, bytes that aren't UTF-8, a schemaVersion the reader refuses: `versionProblem`) is
+ * refused and never written; one that only fails the schema may be changed if the change adds no
+ * error (`addedError`, #259).
  * `applyOperationToText` changes only what the operation changed; every other byte stays.
  *
  * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
@@ -50,6 +52,7 @@ import {
   say,
 } from "@kinetic/engine";
 import {
+  type ApplyBatchOptions,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -63,12 +66,14 @@ import {
   prefCallOf,
   problemKey,
   type Refusal,
+  sameDocument,
   type Touched,
   touchedValues,
   touchesOverlap,
   undoFootprint,
   validateProject,
   valueUndoCall,
+  versionProblem,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
@@ -316,14 +321,18 @@ function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem
 }
 
 /**
- * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read. A file
- * with validation errors may be changed: the change is refused only when it adds one
- * (`addedError`).
+ * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read (it
+ * doesn't parse, or the reader refuses its version: `versionProblem`, the reader's own rule; a
+ * newer one is `readOnlyRefusal`'s, asked first). A file with validation errors may be changed:
+ * the change is refused only when it adds one (`addedError`).
  */
 function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
     return refuse({ key: "project.write.hasErrors" }, say`project.json: ${parsed.problem.message}`);
+  const unread = versionProblem(parsed.json);
+  if (unread)
+    return refuse({ key: "project.write.hasErrors" }, say`project.json: ${unread.message}`);
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
   if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(
@@ -398,6 +407,27 @@ function prefIdOf(calls: readonly OperationCall[]): string {
     if (p !== null) return p.id;
   }
   return "";
+}
+
+/** A direct inverse of the whole batch can put back a pref as part of a larger value or
+    just one of its fields. Check the original, complete pref at its first effective write. */
+function netPrefInverses(
+  calls: readonly OperationCall[],
+  after: ProjectDoc,
+  origins: ReadonlyMap<OperationCall, number>,
+): OperationCall[] {
+  const prefs = isObject(after.prefs) ? after.prefs : {};
+  const seen = new Set<string>();
+  const checks: OperationCall[] = [];
+  for (const [inv, index] of origins) {
+    const pref = prefCallOf(inv);
+    const call = calls[index];
+    if (!pref || !call || seen.has(pref.id)) continue;
+    if (sameDocument(pref.value, prefCallOf(call)?.value)) continue;
+    seen.add(pref.id);
+    if (!sameDocument(pref.value, prefs[pref.id])) checks.push(inv);
+  }
+  return checks;
 }
 
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
@@ -535,7 +565,7 @@ type AfterAttempt = (written: boolean) => Promise<void>;
     about to be written and whether the write upgrades an older file. */
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
-interface WriteHooks {
+interface WriteHooks extends Pick<ApplyBatchOptions, "step"> {
   /** A tracked request must prepare successfully before the write. Settle each attempt
       under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
   trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
@@ -586,7 +616,9 @@ export async function applyProjectOperation(
 ): Promise<ProjectWriteResult> {
   const r = await applyProjectBatch(dir, [call], ioPart, checkInverse, exact, ctx);
   if ("problem" in r) return r;
-  const inverse = r.inverse[0] as OperationCall;
+  // A no-op batch has no calls to undo. The single-call API still promises a runnable
+  // inverse, one that cannot reapply the old value over a subsequent edit.
+  const inverse = r.inverse[0] ?? { type: "restoreValues", payload: { values: [] } };
   return r.exact ? { inverse, exact: r.exact } : { inverse };
 }
 
@@ -677,6 +709,7 @@ function changeOf(
   /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
       main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
   judgedBy?: ProjectDoc,
+  step: ApplyBatchOptions["step"] = "change",
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -687,12 +720,12 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(
-    base.text,
-    calls,
-    ctx,
-    returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {},
-  );
+  const inverseOrigins = new Map<OperationCall, number>();
+  const r = applyBatchToText(base.text, calls, ctx, {
+    ...(returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {}),
+    inverseOrigins,
+    step,
+  });
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const locked = lockedTrackOfRefusal(r.refusal);
@@ -723,14 +756,20 @@ function changeOf(
       refusal: { code: "project.write.addsError", message: reason },
     };
   }
+  if (!checkInverse) return { base, r };
   let undo: Sentence | null = null;
-  // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j
-  let undoOf = 0;
+  // No-ops and changes cancelled inside the batch may have no inverse.
+  let undoOf: number | undefined;
   try {
-    for (const [j, inv] of r.inverse.entries()) {
-      undo = checkInverse?.(inv) ?? null;
-      undoOf = Math.max(0, calls.length - 1 - j);
-      if (undo !== null) break;
+    const checks = r.inverse.some((inv) => !inverseOrigins.has(inv))
+      ? [...r.inverse, ...netPrefInverses(calls, r.after, inverseOrigins)]
+      : r.inverse;
+    for (const inv of checks) {
+      undo = checkInverse(inv);
+      if (undo !== null) {
+        undoOf = inverseOrigins.get(inv);
+        break;
+      }
     }
   } catch (e) {
     // a broken check is not the user's problem with this change, and this never throws
@@ -741,11 +780,15 @@ function changeOf(
   }
   if (undo !== null) {
     const reason = say`This change couldn't be undone: ${undo}`;
-    const type = calls[undoOf]?.type ?? "change";
+    const origin = undoOf === undefined ? undefined : calls[undoOf];
+    const type = origin?.type ?? "change";
     // named as the operations name their own (`<type>.undoImpossible`), with its call
     return {
-      ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, reason),
-      ...(calls.length > 1 ? { at: { index: undoOf, reason } } : {}),
+      ...refuse(
+        { key: "project.write.undoImpossible", id: origin ? prefIdOf([origin]) : "" },
+        reason,
+      ),
+      ...(calls.length > 1 && undoOf !== undefined ? { at: { index: undoOf, reason } } : {}),
       refusal: { code: `${type}.undoImpossible`, message: reason },
     };
   }
@@ -893,6 +936,7 @@ async function applyNow(
       checkInverse,
       keptDocument(verbatim),
       verbatim === undefined ? keptDocument(kept) : undefined,
+      hooks.step,
     );
     if ("problem" in planned) return planned;
     const { base, r } = planned;

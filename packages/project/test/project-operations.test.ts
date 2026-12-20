@@ -13,6 +13,7 @@ import {
   getOperation,
   lockedTrackOfRefusal,
   muteCheck,
+  type OperationCall,
   operationTypes,
   type ProjectDoc,
   publicOperationTypes,
@@ -36,6 +37,17 @@ const withoutChecks = (): ProjectDoc => {
   delete d.checks;
   return d;
 };
+
+it("tracks each inverse's input position even when a History call does nothing", () => {
+  const move = (from: number) => ({ type: "moveClip", payload: { clip: "c1", from } });
+  const inverseOrigins = new Map<OperationCall, number>();
+  const r = applyBatch(minimal(), [move(1), move(1), move(0)], testContext(), {
+    step: "undo",
+    inverseOrigins,
+  });
+  if ("problem" in r) throw new Error(r.problem);
+  expect(r.inverse.map((call) => inverseOrigins.get(call))).toEqual([2, 1, 0]);
+});
 
 it.each(["touched", "document"] as const)(
   "refuses a move or a switch to fit beyond the frame range (%s checks)",
@@ -142,7 +154,16 @@ describe("asset paths", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(r.inverse).toEqual({
       type: "restoreAsset",
-      payload: { assets: [{ asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 }] },
+      payload: {
+        assets: [
+          {
+            asset: { id: "abs", type: "image", path: "/tmp/x.png" },
+            index: 3,
+            after: "font",
+            before: null,
+          },
+        ],
+      },
     });
     const undone = applyOperation(r.doc, r.inverse, testContext());
     if ("problem" in undone) throw new Error(undone.problem);
