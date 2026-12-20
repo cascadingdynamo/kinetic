@@ -7,7 +7,16 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, type Session, session } from "electron";
+import {
+  app,
+  BrowserWindow,
+  type ContextMenuParams,
+  clipboard,
+  Menu,
+  type Session,
+  session,
+  type WebContents,
+} from "electron";
 import type { Diagnostics } from "../diagnostics/index.js";
 import { UI_CSP } from "../host/csp.js";
 import { factsArg } from "../shared/machine-facts.js";
@@ -15,6 +24,7 @@ import { reportedAppVersion } from "./launch-args.js";
 import { machineFacts } from "./machine-facts.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
+import { disabledAt, focusedField, opensMenu, textMenuOpener } from "./text-menu.js";
 import { WINDOW_BACKGROUND } from "./window-background.js";
 
 export { UI_CSP, UI_SCHEME };
@@ -57,6 +67,52 @@ function configureSession(ses: Session, diag?: Diagnostics): void {
     cb({ cancel: !allowed });
   });
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  // every window of this session (the main one and those its page opens) gets the text menu
+  app.on("web-contents-created", (_e, wc) => {
+    if (wc.session === ses) attachTextMenu(wc);
+  });
+}
+
+/** The text field's right-click menu (text-menu.ts), by mouse and by Shift+F10 or the menu key. */
+function attachTextMenu(wc: WebContents): void {
+  const show = textMenuOpener(
+    // a field takes only text: no text on the clipboard is nothing to paste
+    async () => !(await clipboard.has("text/plain").catch(() => false)),
+    (items, at, closed) => {
+      if (wc.isDestroyed()) return closed();
+      const window = BrowserWindow.fromWebContents(wc) ?? undefined;
+      Menu.buildFromTemplate(items).popup({
+        ...(window ? { window } : {}),
+        ...at,
+        callback: closed,
+      });
+    },
+    (w) => wc.replaceMisspelling(w),
+  );
+  wc.on("context-menu", (_e, p: ContextMenuParams) => {
+    // from the keyboard (Windows, Linux) at the field, from the mouse at the pointer
+    const at = p.menuSourceType === "keyboard" ? { x: p.x, y: p.y } : undefined;
+    if (p.isEditable) return void show(p, at);
+    // not editable: read-only keeps its menu, disabled gets none (the params can't tell them apart)
+    const zoom = wc.getZoomFactor();
+    void wc
+      .executeJavaScript(`(${disabledAt.toString()})(${p.x / zoom}, ${p.y / zoom})`)
+      .then((disabled: boolean) => show({ ...p, disabled }, at))
+      .catch(() => {});
+  });
+  // macOS: Chromium opens no menu from the keyboard; the field's state is read from the page
+  if (process.platform !== "darwin") return;
+  wc.on("before-input-event", (_e, input) => {
+    if (!opensMenu(input)) return;
+    void wc
+      .executeJavaScript(`(${focusedField.toString()})()`)
+      .then(async (f: ReturnType<typeof focusedField>) => {
+        if (!f || wc.isDestroyed()) return;
+        const zoom = wc.getZoomFactor();
+        await show(f, { x: Math.round(f.x * zoom), y: Math.round(f.y * zoom) });
+      })
+      .catch(() => {});
+  });
 }
 
 export interface UiWindowOptions {

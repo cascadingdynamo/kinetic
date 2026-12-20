@@ -4,7 +4,7 @@
  * between keys; the easing's shape); a click is `keyToggleCalls` (always toward "every clip has a
  * key at the playhead", then off again), the arrows move the playhead to the previous or next
  * key (the keyframe commands' jump, #52), and its context menu (right-click, the menu key) holds
- * Stop Animating. Each edit is one batch: one Undo step.
+ * Stop Animating (the command `keyframe.stopAnimating`, on this row's value). Each edit is one batch: one Undo step.
  *
  * Every row has the cell (`KeySlot`), so a value column lines up down the panel and a value
  * becoming animatable moves nothing; a value that can't be animated leaves it empty.
@@ -12,9 +12,9 @@
 import type { MouseEvent } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { getCommands, shortcutIn } from "../../commands/registry.js";
+import { getCommands, runCommand, shortcutIn } from "../../commands/registry.js";
 import { goToKey } from "../../editing/commands.js";
-import { type EditedClip, keyToggleCalls, stopAnimatingCalls } from "../../editing/edit-value.js";
+import { type EditedClip, keyToggleCalls } from "../../editing/edit-value.js";
 import { keyControl, type ValueInterp, valueIn } from "../../editing/keyframes.js";
 import { KeyButton } from "../../look/kit/KeyButton.js";
 import { Menu } from "../../look/kit/Menu.js";
@@ -95,9 +95,13 @@ export function KeyCell({
           onClose={() => setMenu(null)}
           items={[
             {
-              label: t("inspector.key.stopAnimating"),
+              label: t("command.keyframe.stopAnimating"),
               disabled: !control.animated,
-              onSelect: () => commitCalls(stopAnimatingCalls(clips, path, ctx.playhead())),
+              // the command acts on the focused value: this row's, focused first
+              onSelect: () => {
+                ctx.focus(path);
+                void runCommand("keyframe.stopAnimating");
+              },
             },
           ]}
         />

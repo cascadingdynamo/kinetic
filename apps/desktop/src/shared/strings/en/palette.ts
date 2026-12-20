@@ -297,6 +297,16 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move Tab Right.",
   },
+  "command.layout.closeOthers.does": {
+    text: "Closes the other tabs beside the active panel",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Close Others. The tabs of the active panel's group, the panel itself stays.",
+  },
+  "command.keyframe.stopAnimating.does": {
+    text: "Makes the value you're editing static, keeping what it shows now",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Stop Animating. The value is the one being edited in the Inspector, on every selected clip; its keyframes go and the value at the playhead stays.",
+  },
   "command.layout.reset.does": {
     text: "Puts the panels back in the default layout",
     slot: "description",
