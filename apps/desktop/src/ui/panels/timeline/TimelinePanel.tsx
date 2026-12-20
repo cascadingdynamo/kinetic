@@ -738,6 +738,7 @@ const TrackHead = memo(function TrackHead({
       aria-label={userText(lane.name)}
       aria-describedby={silenced !== "" ? describedBy : undefined}
       data-track={lane.id}
+      data-focus-scope={`track:${lane.id}`}
       data-shown={shown ? undefined : "off"}
       style={{ "--k-tl-y": lane.y } as CSSProperties}
     >

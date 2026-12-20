@@ -9,8 +9,9 @@ import { historyBusy, subscribeHistory } from "../history.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
-import { setFocusFallback } from "../look/kit/focus-modality.js";
+import { keepFocusAcross, setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { subscribeOnScreen } from "../panels/on-screen.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { BlockedScrim, useBlockedContent } from "./BlockedScrim.js";
@@ -37,6 +38,10 @@ export function App({ menuBar, children }: AppProps) {
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const project = useStore((s) => s.project);
+  // The covering panel lives in a portal. Only the chrome and dock behind it become inert:
+  // dialogs and command overlays keep their own focus.
+  const covering = useSyncExternalStore(subscribeOnScreen, layout.coveringPanel);
+  const covered = project !== null && covering !== null;
   // an undo still working out what to take back after 200 ms: the progress cursor (#282)
   const busy = useSyncExternalStore(subscribeHistory, historyBusy);
 
@@ -46,7 +51,23 @@ export function App({ menuBar, children }: AppProps) {
   // gone, or was nothing: a dialog run from the palette, whose field is gone when it closes): the
   // topmost open dialog, the active panel, else the main region.
   useEffect(
-    () => setFocusFallback(() => focusTopDialog() || layout.focusActivePanel() || focusMain()),
+    () =>
+      setFocusFallback(
+        () => focusTopDialog() || layout.focusActivePanel() || focusMain(),
+        undefined,
+        () => {
+          const { project, opens } = useStore.getState();
+          return project ? opens : null;
+        },
+      ),
+    [],
+  );
+  // Opening another project redraws its panels after this store update: follow focus from here.
+  useEffect(
+    () =>
+      useStore.subscribe((s, before) => {
+        if (before.project && s.opens !== before.opens) keepFocusAcross(() => {});
+      }),
     [],
   );
 
@@ -56,12 +77,12 @@ export function App({ menuBar, children }: AppProps) {
   return (
     <>
       <div className="k-app" ref={content} aria-busy={busy || undefined}>
-        <header className="k-menubar">
+        <header className="k-menubar" inert={covered}>
           <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
             {menuBar}
           </nav>
         </header>
-        <main className="k-dock">
+        <main className="k-dock" inert={covered}>
           {kit ? (
             <KitShowcase toast={toast} />
           ) : (
@@ -75,6 +96,7 @@ export function App({ menuBar, children }: AppProps) {
           )}
         </main>
         <StatusBar
+          inert={covered}
           items={!kit}
           left={
             kit ? (

@@ -49,6 +49,7 @@ type Cmd =
   | { id: number; cmd: "closeWindow" }
   | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
+  | { id: number; cmd: "minimumSize" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
@@ -929,6 +930,8 @@ startWindowApp({
         return { open: !app.window.isDestroyed() };
       case "zoom":
         return app.window.webContents.getZoomFactor();
+      case "minimumSize":
+        return app.window.getMinimumSize();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "holdWrites":

@@ -135,12 +135,18 @@ export function ScrubBar() {
   const project = useStore((s) => s.project);
   const format = useTimeFormat();
   const box = useRef<HTMLDivElement>(null);
-  // The setting can turn the ruler off while it has the keyboard: the focus goes to the shell's
-  // fallback (the active panel) instead of the page itself.
+  // The ruler goes while it has the keyboard: the focus goes to the ruler drawn again (the
+  // preview's full screen moves it), else, when the setting turned it off, to the shell's fallback
+  // (the active panel) instead of the page itself.
   useLayoutEffect(() => {
     const el = box.current;
     return () => {
-      if (el?.contains(document.activeElement)) queueMicrotask(() => giveFocusBack(null));
+      const doc = el?.ownerDocument;
+      const at = doc?.activeElement;
+      if (!doc || !el?.contains(at ?? null)) return;
+      queueMicrotask(() => {
+        if (!doc.activeElement || doc.activeElement === doc.body) giveFocusBack(at);
+      });
     };
   }, []);
   const fps = project?.fps ?? 30;
@@ -202,12 +208,10 @@ function FrameReadout({
         : undefined,
     [available],
   );
-  // The accessible name holds still while playing (a name that changes 30 times a second gets
-  // read out on the focused button); it catches up on pause or a seek.
-  const playing = useStore((s) => s.playback.playing);
+  // Keep the spoken frame still during playback, even when a layout change remounts the button.
+  const playStart = useStore((s) => (s.playback.playing ? s.playback.playStart : null));
   // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
-  const named = useRef(frame);
-  if (!playing) named.current = frame;
+  const named = playStart ?? frame;
   // Bounds and error words, read on each render: the Transport re-renders when the project's
   // length changes.
   const field = frameType.field();
@@ -231,7 +235,7 @@ function FrameReadout({
         if (!on) setRequest(null);
         onEditingChange(on);
       }}
-      valueLabel={t("preview.frame.value", { frame: String(named.current) })}
+      valueLabel={t("preview.frame.value", { frame: String(named) })}
       label={request ? editingName(request.title) : t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
       shortcut={goTo ? keyOf(shortcutIn(goTo).shortcut).shortcut : undefined}

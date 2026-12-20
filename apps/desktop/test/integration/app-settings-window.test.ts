@@ -33,6 +33,7 @@ import {
   newProfileDir,
   OPEN_WAIT_MS,
   press,
+  tabInto,
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -95,6 +96,40 @@ async function openProjectCopy(): Promise<{ a: AppHarness; file: string }> {
     return 0; })()`);
   return { a: app, file };
 }
+
+it.each(["keyboard", "pointer"])(
+  "closing Settings from the Kinetic menu leaves focus in main (%s, #72)",
+  async (via) => {
+    app = await launchApp({ size: [900, 650] });
+    const title = ".k-menubar-btn--app";
+    const item = `[...document.querySelectorAll('[role=menu] [role=menuitem]')]
+      .find(b => b.querySelector('.k-menu-label')?.textContent === 'Settings')`;
+    if (via === "keyboard") {
+      await tabInto(app, title);
+      press(app, "Enter");
+      await app.waitFor("document.activeElement?.matches('[role=menuitem]')");
+      press(app, "Down");
+      await app.waitFor(`document.activeElement === ${item}`, { label: "Settings selected" });
+      press(app, "Enter");
+    } else {
+      // No opener on Start. Clicking a menu title deliberately leaves focus where it was.
+      await app.ui("document.activeElement?.blur(); true");
+      await clickOn(app, title);
+      await app.waitFor(`!!${item}`, { label: "Settings item" });
+      await app.waitFor(ANIMATIONS_DONE);
+      await clickOn(app, { js: item });
+    }
+    await app.waitFor(SETTINGS_OPEN, { label: "Settings open" });
+    const s = app.win("settings");
+    await s.waitFor(SHOWN, { label: "Settings drawn" });
+    await s.closeWindow();
+    await app.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
+    await app.settle();
+    expect(await app.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+    const target = via === "keyboard" ? title : "main.k-dock";
+    expect(await app.ui(`document.activeElement?.matches('${target}')`)).toBe(true);
+  },
+);
 
 describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => {
   it("Ctrl+, opens Settings in its own window; again brings that one forward, never docked", async () => {
