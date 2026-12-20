@@ -868,6 +868,46 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(await a.ui(`${L}.openPanels().sort().join()`)).toBe(open);
     });
 
+    it("Close Others in a tab menu runs the command on that tab: its group's other tabs close, it stays", async () => {
+      const a = await start();
+      await a.ui(
+        `void window.__kineticTest.registerPanel({ id: 't.other', title: 'Other', component: () => null, defaultPlacement: 'centre' })`,
+      );
+      // a centre panel opens as a tab beside Preview, and is the active one
+      await a.ui(`${L}.showPanel("t.other")`);
+      await until(a, `${L}.openPanels().includes("t.other")`);
+      await a.settle();
+      await rightClickTab(a, "preview");
+      await clickMenuItem(a, "Close Others");
+      await until(a, `!${L}.openPanels().includes("t.other")`);
+      expect(await a.ui(`${L}.openPanels()`)).toContain("preview");
+    });
+
+    it("Ctrl+K Close Others keeps the active panel; the keyboard on a closed tab goes on to a control, not the page", async () => {
+      const a = await start();
+      await a.ui(
+        `void window.__kineticTest.registerPanel({ id: 't.other', title: 'Other', component: () => null, defaultPlacement: 'centre' })`,
+      );
+      await a.ui(`${L}.showPanel("t.other")`);
+      await until(a, `${L}.openPanels().includes("t.other")`);
+      await a.settle();
+      const tab = `document.querySelector('${tabSelector("preview")}').closest(".dv-tab")`;
+      await a.ui(`(${tab}.focus(), 0)`);
+      expect(await a.ui(`document.activeElement === ${tab}`)).toBe(true);
+      press(a, "K", ["control"]);
+      await until(a, "!!document.querySelector('[data-palette]')");
+      typeText(a, "close others");
+      await until(
+        a,
+        "!!document.querySelector('[data-palette] [role=option][aria-selected=true]')?.textContent.includes('Close Others')",
+      );
+      press(a, "Enter");
+      await until(a, `!${L}.openPanels().includes("preview")`);
+      expect(await a.ui(`${L}.openPanels()`)).toContain("t.other");
+      await until(a, "!document.querySelector('[data-palette]')");
+      await until(a, "document.activeElement !== document.body");
+    });
+
     it("a long menu label ends in an ellipsis: the menu keeps its width and row height, the words stay its name", async () => {
       const a = await start();
       const long = "A panel with a really quite long title for testing the menu";

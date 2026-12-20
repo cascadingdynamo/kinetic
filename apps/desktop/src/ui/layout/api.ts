@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
-import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
+import { commandStatesChanged, isTextEntry, runCommand } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
 import { TABBABLE } from "../look/kit/Dialog.js";
 import {
@@ -620,10 +620,12 @@ function tabMenuItems(
       shortcut: formatShortcut("Delete"),
     },
     {
-      label: t("layout.tab.closeOthers"),
+      label: t("command.layout.closeOthers"),
       enabled: group.panels.length > 1,
+      // the command acts on the active panel: this tab's, made active first
       run: () => {
-        for (const p of [...group.panels]) if (p.id !== panelId) p.api.close();
+        panel.api.setActive();
+        void runCommand("layout.closeOthers");
       },
     },
   ];
@@ -997,6 +999,18 @@ export const layout = {
 
   closePanel(id: string): void {
     need().api.getPanel(id)?.api.close();
+  },
+
+  /** Whether the active panel's group has other tabs for Close Others to close. */
+  canCloseOthers(): boolean {
+    return (dock?.api.activePanel?.group.panels.length ?? 0) > 1;
+  },
+
+  /** Close Others: every other tab of the active panel's group closes; it stays. */
+  closeOthers(): void {
+    const keep = dock?.api.activePanel;
+    if (!keep) return;
+    for (const p of [...keep.group.panels]) if (p !== keep) p.api.close();
   },
 
   maximize(id: string): void {
