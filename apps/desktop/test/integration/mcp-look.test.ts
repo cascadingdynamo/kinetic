@@ -104,6 +104,7 @@ describe("look and contact-sheet", () => {
       file: "a.mp4",
       comparison_id: expect.any(String),
       clip_errors: [],
+      video: { frames: 6, sound_track: false, frames_unlike_drawn: [] },
     });
     rmSync(join(place.project, "a.mp4"));
     writeFileSync(join(place.project, "project.json"), "{");

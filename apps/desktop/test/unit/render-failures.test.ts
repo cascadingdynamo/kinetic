@@ -595,6 +595,23 @@ it("decodes only the chosen frames of a video too long to check every frame", as
   }
 });
 
+it("starts no decode when a video too long to check has no chosen frames", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const compare = vi.fn(async () => {});
+  comparisonPage(compare, undefined, printed);
+  const reads = EXPORT_READS.reads;
+  EXPORT_READS.reads = 1;
+  try {
+    const result = await host.exportMp4(forExport(), out);
+    expect(compare).not.toHaveBeenCalled();
+    expect(result.unlikeFrames).toBeNull();
+    expect(readFileSync(out, "utf8")).toBe("video");
+  } finally {
+    EXPORT_READS.reads = reads;
+  }
+});
+
 it.each(["no prints back", "touched", "decoder error"])(
   "saves the video unchecked on %s",
   async (fault) => {

@@ -1014,7 +1014,8 @@ export class RenderHost {
     else if (size > EXPORT_READS.bytes / 2 || video.total > EXPORT_READS.reads / 2)
       checked = this.noFrameCheck("The video is too large to decode every frame");
     const draws = pairs && drawn && !compared ? { pairs, drawn } : {};
-    if (compared && checked) return { ...compared, ...checked };
+    // nothing left to decode
+    if (checked && !draws.pairs) return { ...compared, ...checked };
     const reader = sampleReader(handle, size);
     const cancel = new AbortController();
     const every = !checked;
