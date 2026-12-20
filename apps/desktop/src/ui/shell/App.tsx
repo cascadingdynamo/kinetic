@@ -51,7 +51,15 @@ export function App({ menuBar, children }: AppProps) {
   // gone, or was nothing: a dialog run from the palette, whose field is gone when it closes): the
   // topmost open dialog, the active panel, else the main region.
   useEffect(
-    () => setFocusFallback(() => focusTopDialog() || layout.focusActivePanel() || focusMain()),
+    () =>
+      setFocusFallback(
+        () => focusTopDialog() || layout.focusActivePanel() || focusMain(),
+        undefined,
+        () => {
+          const { project, opens } = useStore.getState();
+          return project ? opens : null;
+        },
+      ),
     [],
   );
 

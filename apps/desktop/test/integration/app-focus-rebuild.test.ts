@@ -7,6 +7,8 @@
  * and closes something), and the focus must be back on the same control with nothing left open.
  * `KINETIC_FOCUS_RUNS` sets the fuzz's runs (default 20), `KINETIC_FOCUS_SEED` its seed (default 1).
  */
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
@@ -14,6 +16,7 @@ import {
   clickOn,
   EXAMPLE_PROJECT,
   launchApp,
+  OPEN_WAIT_MS,
   press,
   tabInto,
 } from "./app-harness.js";
@@ -394,6 +397,48 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
 
 describe("rebuilding a panel with repeated controls", () => {
   const { project, openTimeline } = timelineWindows();
+
+  it("returns to Lock after a reload but never on another project's matching track", async () => {
+    const first = clipGrid(1, 1);
+    const folder = project(first);
+    const app = await openTimeline(folder);
+    const lock = "[data-track=t0] [data-toggle=lock]";
+    const track = `${STORE}.project.load.project.tracks[0]`;
+    const opens = await app.ui(`${STORE}.opens`);
+    const park = async () => {
+      press(app, "b", [MOD]);
+      await app.waitFor("document.activeElement.matches('[data-panel-host=preview]')");
+    };
+    await tabInto(app, lock);
+    await park();
+    for (const lane of first.tracks) lane.name = "Renamed";
+    writeFileSync(join(folder, "project.json"), JSON.stringify(first));
+    await app.waitFor(`${track}.name === 'Renamed'`, { timeoutMs: OPEN_WAIT_MS });
+    expect(await app.ui(`${STORE}.opens`)).toBe(opens);
+    press(app, "b", [MOD]);
+    await app.waitFor(`document.activeElement.matches('${lock}')`);
+
+    await park();
+    const second = clipGrid(1, 1);
+    for (const lane of second.tracks) lane.name = "Other";
+    await app.launchArrives(project(second));
+    await app.waitFor(`${STORE}.opens > ${opens} && ${track}.name === 'Other'`, {
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    expect(await app.ui("window.__kineticLayout.inFocusMode()")).toBe(true);
+    press(app, "b", [MOD]);
+    await app.waitFor(
+      `!!document.querySelector('${lock}') && document.activeElement !== document.body`,
+    );
+    const fallback = await app.ui(
+      "document.activeElement.matches('[data-panel-host], main.k-dock')",
+    );
+    press(app, "Enter");
+    await app.whenSettled();
+    expect(await app.ui(`!!${track}.locked`)).toBe(false);
+    expect(await app.ui("window.__kineticTest.history.entries().length")).toBe(0);
+    expect(fallback).toBe(true);
+  });
 
   it.each(["lock", "clip"])(
     "restores a Timeline %s only when its row is still drawn",

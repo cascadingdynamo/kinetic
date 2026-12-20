@@ -26,6 +26,8 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsL
 
 let last: Modality = "pointer";
 const focusedBy = new WeakMap<object, Modality>();
+/** A detached opener can outlive its row. Remember the session while the row is still present. */
+const rowSessions = new WeakMap<Element, number | null>();
 const tracked = new WeakSet<object>();
 /** A new focus, pointer press or rebuild supersedes any pending redraw in that window. */
 const following = new WeakMap<Document, { was: HTMLElement }>();
@@ -33,6 +35,10 @@ const following = new WeakMap<Document, { was: HTMLElement }>();
 /** Records how `el` got its focus (the focusin listener; tests call it directly). */
 export function noteFocus(el: unknown, how: Modality): void {
   if (typeof el === "object" && el !== null) focusedBy.set(el, how);
+  if (!isElement(el)) return;
+  const session = fallbacks.get(el.ownerDocument)?.rowSession;
+  if (session && el.closest?.("[data-focus-scope]")) rowSessions.set(el, session());
+  else rowSessions.delete(el);
 }
 
 /** Starts tracking on `win` (capture listeners, so they run before anything else). Idempotent. */
@@ -100,6 +106,7 @@ export function focusModality(el: unknown): Modality | undefined {
  */
 export function restoreFocus(el: unknown, how: Modality | undefined = focusModality(el)): boolean {
   if (!isHTMLElement(el) || !el.isConnected || el === el.ownerDocument.body) return false;
+  if (staleRow(el.ownerDocument, rowSessions.get(el))) return false;
   el.focus();
   if (how !== undefined) focusedBy.set(el, how);
   return el.ownerDocument.activeElement === el;
@@ -107,18 +114,31 @@ export function restoreFocus(el: unknown, how: Modality | undefined = focusModal
 
 /** Where the keyboard goes in each window's document when focus would otherwise land on its body
     (set by the shell for the main window, by `WindowFrame` for the others). */
-const fallbacks = new Map<Document | undefined, () => boolean>();
+const fallbacks = new Map<
+  Document | undefined,
+  { focus: () => boolean; rowSession: (() => number | null) | undefined }
+>();
+
+function staleRow(doc: Document, session: number | null | undefined): boolean {
+  return session !== undefined && session !== fallbacks.get(doc)?.rowSession?.();
+}
 
 /**
  * Sets where the keyboard goes when focus would otherwise land on the body of `doc` (the main
  * window's unless named): the shell puts it in the topmost open dialog, the active panel, else
  * the main region; an extra window in its own top dialog, else its first control. Returns a
- * function that takes it away again (only if it is still the one set).
+ * function that takes it away again (only if it is still the one set). The shell supplies the
+ * session in which row keys are meaningful. Read it at focus and again on each return attempt.
  */
-export function setFocusFallback(f: () => boolean, doc: Document = mainDocument()): () => void {
-  fallbacks.set(doc, f);
+export function setFocusFallback(
+  focus: () => boolean,
+  doc: Document = mainDocument(),
+  rowSession?: () => number | null,
+): () => void {
+  const fallback = { focus, rowSession };
+  fallbacks.set(doc, fallback);
   return () => {
-    if (fallbacks.get(doc) === f) fallbacks.delete(doc);
+    if (fallbacks.get(doc) === fallback) fallbacks.delete(doc);
   };
 }
 
@@ -148,6 +168,7 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
 /** A rebuild can hide a whole panel. Remember its control only while focus stays parked. */
 interface ReturnTarget {
   mark: Mark | null;
+  session: number | null | undefined;
   /** If a covering panel left the original mounted, even an unnamed button can be restored. */
   covered: HTMLElement | null;
 }
@@ -157,7 +178,7 @@ function parkFocus(
   returnTo: ReturnTarget | null = null,
   how?: Modality,
 ): boolean {
-  const took = fallbacks.get(doc)?.() ?? false;
+  const took = fallbacks.get(doc)?.focus() ?? false;
   const at = took && doc ? (doc.activeElement ?? null) : null;
   parked?.stop();
   parked = null;
@@ -233,6 +254,7 @@ function findMark(m: Mark, doc: Document): HTMLElement | null {
 /** `el` drawn again: the control that took its place when a rebuild took it out of the page. */
 function drawnAgain(el: unknown): HTMLElement | null {
   if (!isElement(el) || el.isConnected || typeof el.closest !== "function") return null;
+  if (staleRow(el.ownerDocument, rowSessions.get(el))) return null;
   const m = markOf(el);
   return m && findMark(m, el.ownerDocument);
 }
@@ -263,6 +285,7 @@ export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocumen
   const how = focusModality(was);
   const pending = parked?.at === was ? parked.returnTo : null;
   const mark = pending ? pending.mark : markOf(was);
+  const session = pending ? pending.session : rowSessions.get(was);
   rebuild();
   let tries = 30;
   const attempt = () => {
@@ -273,7 +296,9 @@ export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocumen
       following.delete(doc);
       return;
     }
-    if (missing) {
+    if (missing && staleRow(doc, session)) {
+      if (parkFocus(doc, null, how)) return;
+    } else if (missing) {
       // A removed element need not fire focusout.
       if (parked?.at === was) {
         parked.stop();
@@ -284,7 +309,7 @@ export function keepFocusAcross(rebuild: () => void, doc: Document = mainDocumen
       // A visible panel may still be mounting or measuring its controls (Preview's transport).
       if (!mark?.body || !isOnScreen(mark.body) || !tries) {
         const covered = was.isConnected ? was : null;
-        const target = pending ?? (mark || covered ? { mark, covered } : null);
+        const target = pending ?? (mark || covered ? { mark, covered, session } : null);
         if (parkFocus(doc, target, how)) return;
       }
     }

@@ -5,13 +5,16 @@
  * act on the control. The real window: `test/integration/app-space-after-click.test.ts`.
  */
 import { getEventListeners } from "node:events";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { layout } from "../../src/ui/layout/api.js";
 import {
   focusedByKeyboard,
+  giveFocusBack,
   keepFocusAcross,
+  setFocusFallback,
   trackFocusModality,
 } from "../../src/ui/look/kit/focus-modality.js";
+import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 
 type Listener = (e: { key?: string; target?: unknown }) => void;
 
@@ -58,15 +61,17 @@ describe("a pointer press and the focus it leaves in place", () => {
   });
 });
 
-/** A control replaced in a later frame, as Full Screen Preview can do. */
-function delayedReplacement(duplicates?: "before" | "after") {
+function redrawWindow(scoped = false) {
   const { win, document, fire } = fakeWindow();
   const frames: Array<() => void> = [];
   const buttons: object[] = [];
+  const panel = { getAttribute: () => "timeline", querySelectorAll: () => buttons };
+  const detached = { ...panel, querySelectorAll: () => [] };
+  const row = { getAttribute: () => "track:t0" };
   const doc = Object.assign(document, {
     body: { ownerDocument: document },
     defaultView: { requestAnimationFrame: (f: () => void) => frames.push(f) },
-    querySelectorAll: () => buttons,
+    querySelectorAll: (tag: string) => (tag === "[data-panel-body]" ? [panel] : buttons),
   });
   const button = () => ({
     nodeType: 1,
@@ -74,8 +79,14 @@ function delayedReplacement(duplicates?: "before" | "after") {
     tagName: "BUTTON",
     id: "",
     isConnected: true,
+    inert: false,
     ownerDocument: doc,
-    closest: () => null,
+    closest(selector: string) {
+      if (selector === "[inert]") return this.inert ? panel : null;
+      if (!scoped) return null;
+      if (selector === "[data-focus-scope]") return row;
+      return this.isConnected ? panel : detached;
+    },
     getAttribute: (name: string) => (name === "aria-label" ? "Loop" : null),
     getRootNode: () => doc,
     focus() {
@@ -84,6 +95,12 @@ function delayedReplacement(duplicates?: "before" | "after") {
     },
   });
   trackFocusModality(win as unknown as Window);
+  return { button, buttons, doc, fire, frame: () => frames.shift()?.() };
+}
+
+/** A control replaced in a later frame, as Full Screen Preview can do. */
+function delayedReplacement(duplicates?: "before" | "after") {
+  const { button, buttons, doc, fire, frame } = redrawWindow();
   const old = button();
   buttons.push(old);
   if (duplicates === "before") buttons.push(button());
@@ -91,7 +108,6 @@ function delayedReplacement(duplicates?: "before" | "after") {
   old.focus();
   fire("keydown", { key: "f" });
   keepFocusAcross(() => {}, doc as unknown as Document);
-  const frame = () => frames.shift()?.();
   frame(); // still the old button
   const next = button();
   old.isConnected = false;
@@ -100,6 +116,95 @@ function delayedReplacement(duplicates?: "before" | "after") {
   if (duplicates === "after") buttons.push(button());
   return { doc, old, next, fire, frame };
 }
+
+describe("repeated controls belong to the project that had focus", () => {
+  function focusedRow() {
+    const { button, buttons, doc, fire, frame } = redrawWindow(true);
+    const page = doc as unknown as Document;
+    const host = () => Object.assign(new EventTarget(), button(), { closest: () => null });
+    const fallback = host();
+    const uncovered = host();
+    let session: number | null = 1;
+    onTestFinished(
+      setFocusFallback(
+        () => {
+          const target = fallback.isConnected ? fallback : uncovered;
+          if (target.inert) return false;
+          target.focus();
+          return true;
+        },
+        page,
+        () => session,
+      ),
+    );
+    const first = button();
+    buttons.push(first);
+    fire("keydown", { key: "Tab" });
+    first.focus();
+    const remove = () => {
+      first.isConnected = false;
+      buttons.pop();
+      doc.activeElement = doc.body;
+    };
+    const change = (next: number | null) => {
+      session = next;
+    };
+    return { button, buttons, doc, page, first, fallback, uncovered, frame, remove, change };
+  }
+
+  it("a new project between frames waits for the fallback instead of restoring its row", () => {
+    const { button, buttons, doc, page, fallback, frame, remove, change } = focusedRow();
+    onTestFinished(setOnScreenQuery(() => true));
+    keepFocusAcross(remove, page);
+    expect(doc.activeElement).toBe(doc.body);
+    change(2);
+    buttons.push(button());
+    fallback.inert = true;
+    frame();
+    expect(doc.activeElement).toBe(doc.body);
+    fallback.inert = false;
+    frame();
+    expect(doc.activeElement).toBe(fallback);
+  });
+
+  it.each([1, 2])("checks the session before returning to a covered button in %s", (to) => {
+    const { doc, page, first, fallback, uncovered, change } = focusedRow();
+    keepFocusAcross(() => {
+      first.inert = true;
+      doc.activeElement = doc.body;
+    }, page);
+    expect(doc.activeElement).toBe(fallback);
+    change(to);
+    keepFocusAcross(() => {
+      first.inert = false;
+      fallback.isConnected = false;
+      doc.activeElement = doc.body;
+    }, page);
+    expect(doc.activeElement).toBe(to === 1 ? first : uncovered);
+  });
+
+  it.each([1, 2, null])("checks the detached opener's original session on return to %s", (to) => {
+    const { button, buttons, doc, first, fallback, remove, change } = focusedRow();
+    remove();
+    change(to);
+    const next = button();
+    buttons.push(next);
+    expect(giveFocusBack(first)).toBe(true);
+    expect(doc.activeElement).toBe(to === 1 ? next : fallback);
+  });
+
+  it("a retained opener belongs to the new project only once focused there", () => {
+    const { doc, first, fallback, change } = focusedRow();
+    doc.activeElement = doc.body;
+    change(2);
+    expect(giveFocusBack(first)).toBe(true);
+    expect(doc.activeElement).toBe(fallback);
+    first.focus();
+    doc.activeElement = doc.body;
+    expect(giveFocusBack(first)).toBe(true);
+    expect(doc.activeElement).toBe(first);
+  });
+});
 
 describe("focus during a delayed redraw", () => {
   it.each(["before", "after"] as const)(
