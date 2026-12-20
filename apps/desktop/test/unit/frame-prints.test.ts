@@ -114,12 +114,13 @@ function gaussian(seed = 1) {
   return () => Math.sqrt(-2 * Math.log(next() || 1e-9)) * Math.cos(2 * Math.PI * next());
 }
 /** `drawn` as decoded: frame i shows drawn frame `from(i)` (or black), with noise of `sigma`
-    levels that stays put while the drawn picture does. */
+    levels that stays put while the drawn picture does (unless `fresh`). */
 function decode(
   drawn: Uint8Array,
   total: number,
   sigma: number,
   from = (i: number): number | null => i,
+  fresh = false,
 ) {
   const noise = gaussian();
   const out = new Uint8Array(total * PRINT_BYTES);
@@ -130,7 +131,7 @@ function decode(
       drawn
         .subarray(i * PRINT_BYTES, (i + 1) * PRINT_BYTES)
         .every((v, k) => v === drawn[(i - 1) * PRINT_BYTES + k]);
-    if (!still) held = range(PRINT_BYTES, () => noise() * sigma);
+    if (!still || fresh) held = range(PRINT_BYTES, () => noise() * sigma);
     const f = from(i);
     for (let k = 0; k < PRINT_BYTES; k++)
       out[i * PRINT_BYTES + k] = Math.max(
@@ -189,4 +190,37 @@ it.each(["doubled", "dropped", "broken"])("names a flash %s", (fault) => {
 it("finds nothing in 1200 faithful frames of moving pictures", () => {
   const drawn = moving(1200);
   expect(unlikeFrames(drawn, decode(drawn, 1200, 0.9), 1200)).toEqual([]);
+});
+
+it("accepts keyframe pulsing: a frame 1.5 levels lighter all over every 30 frames, in holds and a cut", () => {
+  const drawn = textured(range(60, (i) => (i < 30 ? 60 : 140)));
+  const clean = decode(drawn, 60, 0.3, undefined, true);
+  const pulsing = clean.map((v, k) => {
+    const i = Math.floor(k / PRINT_BYTES);
+    return i % 30 === 15 ? Math.min(255, v + ((k % 2) + 1)) : v;
+  });
+  expect(unlikeFrames(drawn, pulsing, 60)).toEqual([]);
+});
+
+it("accepts an encoder settling by a level a frame after a fade", () => {
+  // one seeded stream for the texture, then the noise, as in the review that found it
+  let seed = 1;
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const noise = () => Math.sqrt(-2 * Math.log(next() || 1e-9)) * Math.cos(2 * Math.PI * next());
+  const grains = range(PRINT_BYTES, () => next() * 18);
+  const level = (i: number) => (i < 10 ? 20 : i >= 40 ? 110 : 20 + 3 * (i - 10));
+  // 4 levels dark through the fade, then a level lighter each frame until right
+  const lag = (i: number) => (i < 10 ? 0 : i < 40 ? 4 : Math.max(0, 43 - i));
+  const drawn = new Uint8Array(60 * PRINT_BYTES);
+  const shown = new Uint8Array(60 * PRINT_BYTES);
+  for (let i = 0; i < 60; i++)
+    for (let k = 0; k < PRINT_BYTES; k++) {
+      const v = Math.round(level(i) + (grains[k] ?? 0));
+      drawn[i * PRINT_BYTES + k] = v;
+      shown[i * PRINT_BYTES + k] = Math.max(0, Math.round(v - lag(i) + 0.3 * noise()));
+    }
+  expect(unlikeFrames(drawn, shown, 60)).toEqual([]);
 });

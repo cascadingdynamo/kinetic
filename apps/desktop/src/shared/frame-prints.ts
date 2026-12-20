@@ -32,6 +32,9 @@ export function meanDrift(drawn: Uint8Array, decoded: Uint8Array): number {
   return drawn.length ? sum / drawn.length : 0;
 }
 
+/** The least error, in levels, of a broken frame's steps: encoders pulse or settle by a level or
+    two, a frame from elsewhere differs by far more. */
+const BROKEN_LEVELS = 8;
 /** The farthest drawn frame, in frames either way, that a decoded frame is matched to. */
 const REACH = 3;
 
@@ -114,7 +117,7 @@ function align(drawn: Uint8Array, decoded: Uint8Array, total: number, jump: numb
  * one changes there (doubled). A change of match inside a hold shows the same pictures and passes.
  * The frames a missing one shifts, and one shown twice to catch up, aren't listed. A frame is also
  * listed when every step it is part of still differs from the drawn step it matches by more than
- * the video's own noise, and by at least half that drawn step (a broken frame). The noise is three
+ * the video's own noise and BROKEN_LEVELS, and by at least half that drawn step (a broken frame). The noise is three
  * times the median error of the matched steps where the picture changes (of all steps in a still
  * video), at least one level; it is also what a jump costs.
  */
@@ -136,7 +139,7 @@ export function unlikeFrames(drawn: Uint8Array, decoded: Uint8Array, total: numb
     const error = errors[i] ?? 0;
     const step =
       shown[i - 1] === undefined ? 0 : meanDistance(drawn, shown[i - 1] ?? 0, shown[i] ?? 0);
-    return error > noise && error >= step / 2;
+    return error > Math.max(noise, BROKEN_LEVELS) && error >= step / 2;
   };
   const unlike: number[] = [];
   for (let i = 0; i < total; i++) {
