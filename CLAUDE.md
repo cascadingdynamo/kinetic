@@ -2,7 +2,7 @@
 
 Kinetic is an open-source, programmable motion graphics editor built for humans and AI agents. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-15-after-v0.31.0.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-15-after-v0.31.0.md`. Handoffs also state the [Perspective Review](docs/development/perspective-reviews.md#status) checkpoint (merges since the last review, deferrals).
 
 **Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 
