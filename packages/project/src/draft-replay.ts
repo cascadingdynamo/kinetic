@@ -1,10 +1,11 @@
-/** Rebuild a selection from the latest project. Only the final batch produces its inverse. */
+/** Record a proposal and rebuild a selection from the latest project. */
 import { type Sentence, say } from "@kinetic/engine";
 import { assetUses } from "./asset-uses.js";
 import {
   changedSince,
   clashOf,
   followMoves,
+  staleCalls,
   unfollowed,
   type Value,
   valueAt,
@@ -20,13 +21,17 @@ import {
   publicOperationTypes,
   recordingContext,
   seededContext,
+  unknownMember,
 } from "./operations/index.js";
 import { isReason } from "./operations/refusal.js";
 import { sameDocument } from "./operations/self-check.js";
 import { locateValue, valueDef } from "./operations/values.js";
 import {
   clashesWith,
+  clashing,
   FPS,
+  isShiftMarker,
+  mergeTouched,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -34,15 +39,17 @@ import {
 } from "./touched.js";
 
 type Field = Value & { current: unknown; proposed: unknown };
-interface DraftStep {
+interface RecordedStep {
   call: OperationCall;
   ids?: readonly string[];
+}
+interface DraftStep extends RecordedStep {
   /** A conflict is selectable only for the exact comparison the creator saw. */
   choice?: "skip" | Field;
 }
 type Omitted =
   | { status: "unchanged" | "skipped" }
-  | { status: "blocked"; reason: string }
+  | { status: "blocked"; reason: Sentence }
   | { status: "conflict"; field: Field };
 type Selected = { status: "selected"; field?: Field };
 type Change = Omitted | Selected;
@@ -95,11 +102,11 @@ function review(
     !("clip" in field) ||
     !writes.every((v) => touchesOverlap([v], reach))
   )
-    return { status: "blocked", reason: "The operation needs its original inputs." };
+    return { status: "blocked", reason: say`The operation needs its original inputs.` };
   // An id can still validate after its asset was replaced. Both sides of the
   // comparison depend on the referenced assets, including keys and nested values.
   const target = locateValue(after, field.clip, field.path);
-  if (isReason(target)) return { status: "blocked", reason: "The target is not a clip value." };
+  if (isReason(target)) return { status: "blocked", reason: say`The target is not a clip value.` };
   const definition = valueDef(after, target, ctx);
   if (typeof definition === "string") return { status: "blocked", reason: definition };
   const current = valueAt(before, field);
@@ -110,7 +117,7 @@ function review(
     )
     .map(({ id }) => ({ path: ["assets", id] }));
   if (touchesOverlap(changed, references) || touchesOverlap(omitted, references))
-    return { status: "blocked", reason: "A referenced asset changed or was omitted." };
+    return { status: "blocked", reason: say`A referenced asset changed or was omitted.` };
   const planned = withFrameRate(reach, [before, after], ctx);
   // Only a whole move can carry keys across changed clip timing. A trim, even
   // combined with a move, must not leave a key on a different content frame.
@@ -122,7 +129,7 @@ function review(
         touchesOverlap(withFrameRate([t], [before, after], ctx), [FPS]),
     );
     if (clashesWith(timing, changed) || touchesOverlap(timing, omitted))
-      return { status: "blocked", reason: "The clip timing changed." };
+      return { status: "blocked", reason: say`The clip timing changed.` };
   }
   const conflicts = clashOf(changed, planned);
   if (!conflicts.length) return null;
@@ -131,7 +138,7 @@ function review(
     typeof current === "object" ||
     typeof proposed === "object"
   )
-    return { status: "blocked", reason: "The target changed." };
+    return { status: "blocked", reason: say`The target changed.` };
   return { status: "conflict", field: { ...field, current, proposed } };
 }
 
@@ -143,7 +150,7 @@ function plan(
   ctx: OperationContext,
 ): Omitted | (Selected & { call: OperationCall; doc: ProjectDoc }) {
   const next = followMoves([call], changed)?.calls[0];
-  if (!next) return { status: "blocked", reason: "The timing changed." };
+  if (!next) return { status: "blocked", reason: say`The timing changed.` };
   const trial = run(candidate, [next], ids, ctx);
   if ("problem" in trial) return { status: "blocked", reason: trial.problem };
   if (sameDocument(candidate, trial.doc)) return { status: "unchanged" };
@@ -153,15 +160,58 @@ function plan(
       return { status: "selected", field: change.field, call: next, doc: trial.doc };
     return change;
   }
-  if (choice) return { status: "blocked", reason: "The reviewed comparison changed." };
+  if (choice) return { status: "blocked", reason: say`The reviewed comparison changed.` };
   return { status: "selected", call: next, doc: trial.doc };
 }
 
 /**
- * Advance the original draft through every call and the candidate through selected calls
- * only. A missing prerequisite stays missing even if an unrelated object now has its id.
- * Invalid drafts fail as a whole. A changed project can block individual selections.
+ * Supply the exact draft view the author saw, including any prior steps.
+ * Append only the returned steps. An empty result needs no draft write.
  */
+export function stageDraft(
+  view: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+) {
+  const added: RecordedStep[] = [];
+  const steps = calls.map((call) => ({ call }));
+  const result = replay(view, view, steps, ctx, [], added);
+  if ("problem" in result) return result;
+  return { doc: result.doc, steps: result.calls.length ? added : [] };
+}
+
+// Only the live diff moves keys. One marker per clip identifies the values
+// carried by a move even when successive observations add up to zero.
+function oneMovePerClip(observed: readonly Touched[]) {
+  const moved = new Set<string>();
+  return observed.filter((t) => {
+    if (!isShiftMarker(t) || !("clip" in t)) return true;
+    if (moved.has(t.clip)) return false;
+    moved.add(t.clip);
+    return true;
+  });
+}
+
+/** Keep each edit separate until its move markers have been checked against hand edits. */
+export function draftObservations(
+  base: ProjectDoc,
+  current: ProjectDoc,
+  previous: readonly Touched[],
+  edits: readonly (readonly Touched[])[] = [],
+) {
+  const live = changedSince(base, current);
+  if (!previous.length && !edits.length) return live;
+  let seen = oneMovePerClip(previous);
+  for (const edit of [...edits, live]) {
+    // Dropping a move marker leaves its start and key frames as individual conflicts.
+    const fields = oneMovePerClip(mergeTouched(seen, edit));
+    // Use an empty diff to deduplicate and cap the retained fields without counting a move twice.
+    seen = changedSince(base, base, fields);
+  }
+  return seen;
+}
+
+/** Invalid drafts fail as a whole. A changed project can block individual selections. */
 export function replayDraft(
   base: ProjectDoc,
   current: ProjectDoc,
@@ -169,28 +219,49 @@ export function replayDraft(
   ctx: OperationContext,
   observed: readonly Touched[] = [],
 ) {
+  return replay(base, current, steps, ctx, observed);
+}
+
+/**
+ * Advance the original draft through every call and the candidate through selected calls
+ * only. A missing prerequisite stays missing even if an unrelated object now has its id.
+ * Only a new batch can generate ids. Its entire proposal must survive pinned replay.
+ */
+function replay(
+  base: ProjectDoc,
+  current: ProjectDoc,
+  steps: readonly DraftStep[],
+  ctx: OperationContext,
+  observed: readonly Touched[],
+  added?: RecordedStep[],
+) {
   const allowed = new Set(publicOperationTypes());
-  // The live diff already counts moves. Extra observations can invalidate a
-  // target (removed and recreated, for example), never shift a key twice.
-  const net = observed.length ? changedSince(base, current) : [];
-  const intervening = unfollowed(observed.filter((t) => !net.some((v) => sameDocument(t, v))));
+  const seen = oneMovePerClip(observed);
+  const hasMoves = seen.some(isShiftMarker);
+  const intervening = hasMoves ? unfollowed(clashing(seen, seen)) : seen;
   const calls: OperationCall[] = [];
   const ids: string[] = [];
   const changes: Change[] = [];
-  const invalid = (failure: OperationProblem): OperationProblem =>
-    steps.length === 1
-      ? failure
-      : { ...failure, at: { index: changes.length, reason: failure.problem } };
   const omitted: Touched[] = [];
   let original = base;
   let candidate = current;
-  for (const step of steps) {
-    if (!allowed.has(step.call.type))
+  for (const [index, input] of steps.entries()) {
+    const invalid = (failure: OperationProblem): OperationProblem =>
+      steps.length === 1 ? failure : { ...failure, at: { index, reason: failure.problem } };
+    if (!allowed.has(input.call.type))
       return invalid(problem(say`A draft needs public operations.`));
-    if (prefCallOf(step.call))
+    if (prefCallOf(input.call))
       return invalid(problem(say`Project preferences cannot join a draft.`));
-    const staged = run(original, [step.call], step.ids ?? [], ctx);
+    if (Object.keys(input.call).some((k) => k !== "type" && k !== "payload"))
+      return invalid(problem(say`A draft operation takes only type and payload.`));
+    const refusal = unknownMember(input.call);
+    if (refusal) return invalid({ problem: refusal.message, refusal });
+    const recording = added && recordingContext(ctx);
+    const staged = recording
+      ? applyBatch(original, [input.call], recording.ctx)
+      : run(original, [input.call], input.ids ?? [], ctx);
     if ("problem" in staged) return invalid(staged);
+    const step = recording?.ids.length ? { call: input.call, ids: recording.ids } : input;
     const writes = touchedValues(original, staged.doc);
     const unlocks = writes.some(
       (t) =>
@@ -202,13 +273,19 @@ export function replayDraft(
     let change: ReturnType<typeof plan>;
     if (step.choice === "skip") change = { status: "skipped" };
     else if (!writes.length) change = { status: "unchanged" };
-    else if (unlocks) change = { status: "blocked", reason: "A draft cannot unlock a track." };
+    else if (unlocks) change = { status: "blocked", reason: say`A draft cannot unlock a track.` };
     else if (touchesOverlap(omitted, writes))
-      change = { status: "blocked", reason: "A required change was omitted." };
-    else
-      change = plan(step, changedSince(original, candidate, intervening), omitted, candidate, ctx);
+      change = { status: "blocked", reason: say`A required change was omitted.` };
+    // A move back to the original frame still invalidates a placement (#393).
+    else if (hasMoves && staleCalls([step.call], seen).length)
+      change = { status: "blocked", reason: say`The timing changed.` };
+    else {
+      const changed = draftObservations(original, candidate, intervening);
+      change = plan(step, changed, omitted, candidate, ctx);
+    }
     if (change.status === "selected") {
       const { call, doc, ...selected } = change;
+      added?.push(step);
       calls.push(call);
       ids.push(...(step.ids ?? []));
       candidate = doc;
@@ -217,9 +294,12 @@ export function replayDraft(
       if (selected.field) intervening.push(...undoReach(staged.inverse));
       changes.push(selected);
     } else {
+      if (added && change.status === "blocked") return invalid(problem(change.reason));
       omitted.push(...writes);
       changes.push(change);
     }
+    if (added && !sameDocument(staged.doc, candidate))
+      return invalid(problem(say`The proposed draft result changed.`));
     original = staged.doc;
   }
   if (sameDocument(current, candidate))

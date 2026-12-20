@@ -8,9 +8,8 @@
  * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
  *
- * Other things whose saves a disk refused join the same count and the same one question
- * (`registerUnsavedSource`): the Code Editor's typing (plan Task 48). Each names its files so the
- * question can (`files`), and lets go of them when the user chose to go on without (`discard`).
+ * Code Editor files and Safe Zones drafts join the same count and question
+ * through `registerUnsavedSource`.
  */
 import { t, userText } from "../../shared/strings/index.js";
 import { changesAnswered, discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
@@ -21,9 +20,9 @@ import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
-/** Something besides the project's changes that a refused save holds (the Code Editor's typing). */
+/** Work outside project.json that would be lost on quit. */
 export interface UnsavedSource {
-  /** The files whose changes a refused save holds (empty: none). */
+  /** One name per unsaved file or draft. A new draft can use its editor's name. */
   files(): readonly string[];
   /** Finish pending saves before deciding whether the quit needs a question. */
   flush?(): Promise<void>;
@@ -137,13 +136,12 @@ export function holdCloseWhileUnsaved(): () => void {
   };
 }
 
-/** The question's line: the project's changes, the files a source holds, or both. */
+/** The question names one unsaved file or draft and counts several. */
 function body(count: number, files: readonly string[]) {
-  const first = files[0] ?? "";
-  const file = userText(first.slice(first.lastIndexOf("/") + 1));
   if (files.length === 0) return t("project.unsaved.body", { count });
-  if (count === 0) return t("project.unsaved.codeBody", { files: files.length, file });
-  return t("project.unsaved.bothBody", { count, files: files.length, file });
+  const name = userText(files[0]?.split(/[\\/]/).at(-1) ?? "");
+  if (count === 0) return t("project.unsaved.sourceBody", { items: files.length, name });
+  return t("project.unsaved.bothBody", { count, items: files.length, name });
 }
 
 /** How long a close waits for changes still on their way: longer than a write waits for another

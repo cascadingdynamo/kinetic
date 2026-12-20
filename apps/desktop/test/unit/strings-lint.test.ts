@@ -559,6 +559,11 @@ describe("capitals, console quotes, abbreviations and key names", () => {
     expect(rules("label", "Snap Grid (Px)")).toEqual(["case"]);
   });
 
+  it("keeps screen points lower case in labels", () => {
+    expect(lint("label", "pt")).toEqual([]);
+    expect(titleCase("screen width (Pt)")).toBe("Screen Width (pt)");
+  });
+
   it("never asks for typographic quotes in console text (R2)", () => {
     expect(lint("console", 'project.json: "fps" must be a number')).toEqual([]);
   });

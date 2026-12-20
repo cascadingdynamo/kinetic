@@ -40,6 +40,7 @@ import {
   planWrite,
   projectBytesKept,
   rememberBytes,
+  writeDocumentOf,
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
@@ -939,14 +940,22 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
   });
 
-  it("the keyframe ids the page is sent are the same at every read and are the ones written", async () => {
+  it("the keyframe ids the page is sent survive other projects and are the ones written", async () => {
     const proj = join(dir, "hello-short");
     copyExample(proj);
     const first = await buildLoadPayload(await loadProjectFolder(proj));
-    const again = await buildLoadPayload(await loadProjectFolder(proj));
     const seen = keyframeIds(first?.project);
     expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen).size).toBe(seen.length);
     expect(seen.every((id) => /^k_[0-9a-z]{8}$/.test(id))).toBe(true);
+    const other = JSON.parse(V1);
+    for (let i = 0; i < 17; i++) {
+      other.settings.width = 1100 + i * 2;
+      const ids = keyframeIds(writeDocumentOf(Buffer.from(JSON.stringify(other))));
+      expect(ids).toHaveLength(seen.length);
+      expect(ids[0]).not.toBe(seen[0]);
+    }
+    const again = await buildLoadPayload(await loadProjectFolder(proj));
     expect(keyframeIds(again?.project)).toEqual(seen);
     expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(
       CURRENT_SCHEMA_VERSION,
@@ -954,6 +963,25 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
     expect("inverse" in r).toBe(true);
     expect(keyframeIds(JSON.parse(readFileSync(join(proj, "project.json"), "utf8")))).toEqual(seen);
+  });
+
+  it("preserves an explicit keyframe id and refuses an edit by a stale id", async () => {
+    const doc = JSON.parse(V1);
+    const old = keyframeIds(writeDocumentOf(Buffer.from(V1)))[0];
+    doc.tracks[0].clips[0].props.angle.keyframes[0].id = "k_explicit";
+    const text = JSON.stringify(doc);
+    writeFileSync(file(), text);
+    const ids = keyframeIds(writeDocumentOf(Buffer.from(text)));
+    expect(ids[0]).toBe("k_explicit");
+    expect(new Set(ids).size).toBe(ids.length);
+    const edit = {
+      type: "setKeyframe",
+      payload: { clip: "bg", path: ["props", "angle"], key: old, frame: 0, value: 173 },
+    };
+    expect(await applyProjectOperation(dir, edit)).toMatchObject({
+      refusal: { code: "key.notFound" },
+    });
+    expect(read()).toBe(text);
   });
 
   it("the first change: project.json.backup is the original, project.json the upgrade plus the change", async () => {

@@ -5,7 +5,7 @@
  * - the Viewer group, only for a user entry that has more than one viewer, while it is chosen;
  * - the two toggles, greyed out (with a hint saying to choose a set) while None is chosen (their
  *   remembered values stay);
- * - "Show Safe Zones Folder", after a line, at the end.
+ * - the editor and "Show Safe Zones Folder", after a line, at the end.
  * Checks go in the menu's own column (`checked`), never in the label. A set that doesn't fit the
  * video's shape is greyed out, with the reason as its hint. Every item runs its command.
  */
@@ -21,6 +21,7 @@ export const CMD = {
   viewer: (id: string) => `view.safeZones.viewer.${id}`,
   crop: "view.safeZones.crop",
   showOptional: "view.safeZones.showOptional",
+  edit: "view.safeZones.edit",
   showFolder: "view.safeZones.showFolder",
 } as const;
 
@@ -102,6 +103,11 @@ export function safeZonesMenu(o: SafeZonesMenuInput): MenuEntry[] {
       onSelect: () => o.run(CMD.showOptional),
     },
     { separator: true },
+    {
+      id: "edit",
+      label: t("command.safeZones.edit"),
+      onSelect: () => o.run(CMD.edit),
+    },
     {
       id: "folder",
       label: t("command.safeZones.showFolder"),

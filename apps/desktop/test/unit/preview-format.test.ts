@@ -121,6 +121,7 @@ describe("safe-zone commands", () => {
       ["view.safeZones.none", "Safe Zones: None"],
       ["view.safeZones.crop", "Safe Zones: Crop Marks"],
       ["view.safeZones.showOptional", "Safe Zones: Optional Areas"],
+      ["view.safeZones.edit", "Edit Safe Zones…"],
       ["view.safeZones.showFolder", "Show Safe Zones Folder"],
       ["view.safeZones.set.tiktok", "Safe Zones: TikTok"],
       ["view.safeZones.set.shorts", "Safe Zones: Shorts"],

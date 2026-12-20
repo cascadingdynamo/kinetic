@@ -7,9 +7,12 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { jsonBytes } from "@kinetic/engine";
 import {
   createOperationContext,
+  DEVICES,
   type OperationCall,
   seededContext,
   type Touched,
+  writeZoneSetFile,
+  type ZoneSet,
 } from "@kinetic/project";
 import {
   BrowserWindow,
@@ -43,6 +46,7 @@ import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
+import type { SafeZoneSource } from "../shared/safe-zone-files.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
@@ -59,7 +63,7 @@ import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
-import { listSafeZoneSets } from "./library.js";
+import { listSafeZoneSets, SAFE_ZONES_FILE_MAX, SAFE_ZONES_MAX_DEPTH } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
 import { ownSetupBlock } from "./mcp/projects.js";
@@ -77,10 +81,15 @@ import {
 } from "./project-write.js";
 import { PreviewRecovery, type RenderRecovery } from "./render-recovery.js";
 import {
+  exportSafeZoneSet,
+  importSafeZoneSet,
+  openSafeZoneSet,
+  saveSafeZoneSet,
+} from "./safe-zone-files.js";
+import {
   addRecent,
   checkPlainJson,
   checkScopedWrite,
-  MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
   PROJECT_PAYLOAD,
@@ -129,12 +138,12 @@ export interface BridgeServices {
   /** Where the language files are (`localesDirFor`); none means English only. */
   localesDir?: string | undefined;
   /** Where settings export and import ask for their file; the system dialogs when left out. */
-  settingsFiles?: SettingsFileDialogs | undefined;
+  settingsFiles?: JsonFileDialogs | undefined;
   /** This build's version, written into an exported settings file. */
   appVersion?: string | undefined;
-  /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
-      library is empty. */
+  /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
+  safeZoneFiles?: JsonFileDialogs | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -193,20 +202,18 @@ export function isAppPage(
   return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
 }
 
-/** The two file pickers of settings export and import: a path, or null when cancelled. */
-export interface SettingsFileDialogs {
-  /** Where to save; the dialog itself asks before replacing a file. */
-  chooseExport(win: BrowserWindow | undefined): Promise<string | null>;
-  chooseImport(win: BrowserWindow | undefined): Promise<string | null>;
+/** Main supplies the suggested file name. Null means the user cancelled. */
+export interface JsonFileDialogs {
+  chooseExport(win: BrowserWindow | undefined, name: string): Promise<string | null>;
+  chooseImport(win: BrowserWindow | undefined, name: string): Promise<string | null>;
 }
 
-/** The system's save and open dialogs, starting at `defaultPath` (a folder and the file name). */
-export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDialogs {
+export function systemJsonFileDialogs(folder: string): JsonFileDialogs {
   const filters = [{ name: "JSON", extensions: ["json"] }];
   return {
-    async chooseExport(win) {
+    async chooseExport(win, name) {
       const options = {
-        defaultPath,
+        defaultPath: join(folder, name),
         filters,
         // Linux asks before replacing a file only when told to (Windows and macOS always do)
         properties: ["showOverwriteConfirmation" as const, "createDirectory" as const],
@@ -216,9 +223,9 @@ export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDial
         : await dialog.showSaveDialog(options);
       return r.canceled || !r.filePath ? null : r.filePath;
     },
-    async chooseImport(win) {
+    async chooseImport(win, name) {
       const options = {
-        defaultPath,
+        defaultPath: join(folder, name),
         filters,
         properties: ["openFile" as const],
       };
@@ -252,7 +259,7 @@ export interface BridgeHandlers {
   flushProjectPrefs(): boolean;
   /** Resolves once every snapshot of the open project asked for so far has ended (tests). */
   whenSnapshotsTaken(): Promise<void>;
-  /** Leave no project snapshot running at the shared ending's writes deadline. */
+  /** Finish snapshots and file writes before the shared ending's deadline. */
   finishSnapshots(): Promise<void>;
   dispose(): void;
 }
@@ -292,7 +299,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ipcMain.on(channel, fn as (e: IpcMainEvent, ...args: unknown[]) => void);
     listened.push(channel);
   };
-  /** True while a restart saves: settings writes are refused (they would come after the save). */
+  /** Settings and library writes must stop while a restart saves. */
   let restarting = false;
   const refuseWhileRestarting = (call: string) => {
     if (restarting) throw new Error(`${call}: Kinetic is restarting`);
@@ -320,11 +327,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // ---- settings import and export (settings-transfer.ts) ----
   // Both write (a file the user picks, and settings.json), so only our own window may call them.
   const transfer = new SettingsTransfer(services.settings, services.appVersion ?? "0.0.0-dev");
-  const pickers = services.settingsFiles ?? systemSettingsFileDialogs(DEFAULT_EXPORT_NAME);
+  const pickers = services.settingsFiles ?? systemJsonFileDialogs("");
   const winOf = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
   handle("settings:exportTo", async (e) => {
     requireUi(e, "settings:exportTo");
-    const path = await pickers.chooseExport(winOf(e));
+    const path = await pickers.chooseExport(winOf(e), DEFAULT_EXPORT_NAME);
     if (!path) return { cancelled: true };
     const out = transfer.exportText();
     if ("problem" in out) return out;
@@ -340,7 +347,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   handle("settings:importPlan", async (e) => {
     requireUi(e, "settings:importPlan");
-    const path = await pickers.chooseImport(winOf(e));
+    const path = await pickers.chooseImport(winOf(e), DEFAULT_EXPORT_NAME);
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
     const r = "problem" in read ? read : transfer.plan(read.text);
@@ -470,13 +477,63 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   // ---- library ----
-  // Read-only: the page gets each file's name and parsed JSON, never a path, and can't choose
-  // what is read (the folder is fixed here; see main/library.ts for the confinement).
+  // The page can name a library file but never chooses a folder or external path.
   handle("library:safeZones", async (e) => {
     requireUi(e, "library:safeZones");
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
-  // The library code's one write: the folder itself, made empty if missing, at the fixed path.
+  function zoneDirectory(e: IpcMainInvokeEvent, call: string) {
+    requireUi(e, call);
+    refuseWhileRestarting(call);
+    if (!services.safeZonesDir) throw new Error(`${call} is unavailable`);
+    return services.safeZonesDir;
+  }
+  const zoneFileName = "safe-zones.json";
+  function zonePickers(e: IpcMainInvokeEvent, call: string) {
+    zoneDirectory(e, call);
+    if (!services.safeZoneFiles) throw new Error(`${call} is unavailable`);
+    return services.safeZoneFiles;
+  }
+  function checkZoneInput(set: ZoneSet, call: string) {
+    if (!set || typeof set !== "object" || Array.isArray(set))
+      throw new Error(`${call} expects a set`);
+    // Bound shared references before parsing. Allow room for the registry id, absent on disk.
+    checkPlainJson(set, 2 * SAFE_ZONES_FILE_MAX, call, {
+      maxDepth: SAFE_ZONES_MAX_DEPTH,
+      zero: true,
+    });
+  }
+  const zoneWrites = new Set<Promise<unknown>>();
+  function trackZoneWrite<T>(write: Promise<T>) {
+    zoneWrites.add(write);
+    return write.finally(() => zoneWrites.delete(write));
+  }
+  handle("library:openSafeZoneSet", (e, file: string) =>
+    openSafeZoneSet(zoneDirectory(e, "library:openSafeZoneSet"), file),
+  );
+  handle("library:saveSafeZoneSet", (e, set: ZoneSet, source: SafeZoneSource | null) => {
+    const call = "library:saveSafeZoneSet";
+    const dir = zoneDirectory(e, call);
+    checkZoneInput(set, call);
+    return trackZoneWrite(saveSafeZoneSet(dir, set, source));
+  });
+  handle("library:importSafeZoneSet", async (e) => {
+    const call = "library:importSafeZoneSet";
+    const path = await zonePickers(e, call).chooseImport(winOf(e), zoneFileName);
+    // Recheck the page and restart gate after a native picker, just before file access.
+    zoneDirectory(e, call);
+    return path ? importSafeZoneSet(path) : null;
+  });
+  handle("library:exportSafeZoneSet", async (e, set: ZoneSet) => {
+    const call = "library:exportSafeZoneSet";
+    const dialogs = zonePickers(e, call);
+    checkZoneInput(set, call);
+    const checked = writeZoneSetFile(set, DEVICES);
+    if (!checked.ok) return checked;
+    const path = await dialogs.chooseExport(winOf(e), zoneFileName);
+    const dir = zoneDirectory(e, call);
+    return path ? trackZoneWrite(exportSafeZoneSet(dir, path, set)) : null;
+  });
   handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
@@ -596,7 +653,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   /** Every open's copy, also of a project that then wasn't installed. */
   let openCopies: Promise<void> = Promise.resolve();
   async function finishSnapshots(): Promise<void> {
-    await Promise.all([writesDone(snapshots ?? browser?.store), openCopies]);
+    await Promise.all([writesDone(snapshots ?? browser?.store), openCopies, ...zoneWrites]);
   }
   /** True once `work` has ended, false at the bound. */
   async function inTime(work: Promise<unknown>): Promise<boolean> {

@@ -172,6 +172,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.safeZones.viewer.*": needs,
   "view.safeZones.crop": needs,
   "view.safeZones.showOptional": needs,
+  "view.safeZones.edit": needs,
   "view.safeZones.showFolder": free,
   // Layout and Window (layout/commands.ts): the dock sits inert behind the start screen,
   // and it is the main window's

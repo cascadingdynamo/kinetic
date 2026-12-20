@@ -7,6 +7,7 @@ import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENT_WRITE, readAgentNotes } from "../../src/main/agent-write.js";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { bundleComponents } from "../../src/main/bundle-components.js";
 import {
@@ -18,7 +19,9 @@ import {
 import { resolveInProject } from "../../src/main/editor.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { ProjectSession } from "../../src/main/project-session.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { fakeWatch } from "./helpers/fake-watch.js";
 
 /** Every path the disk was asked about, by whatever way. */
 const touched = vi.hoisted(() => [] as string[]);
@@ -72,6 +75,77 @@ function untouched(path: string) {
   expect(followed.filter((p) => p === path)).toEqual([]);
   expect(touched.filter((p) => p.startsWith(join(path, "/")) || p.startsWith(outside))).toEqual([]);
 }
+
+it("checks project.json before opening or resolving it", async () => {
+  const file = join(dir, "project.json");
+  const target = join(outside, "other.json");
+  write(target, '{"schemaVersion":99}');
+  if (FILE_LINKS) symlinkSync(target, file);
+  else link(outside, file);
+  const loaded = await loadProjectFolder(dir);
+  expect(loaded.bytes).toBeNull();
+  expect(loaded.problems[0]?.message).toContain("inside the project folder");
+  await expect(
+    ProjectSession.open(dir, () => {}, { watch: fakeWatch().watch }),
+  ).rejects.toMatchObject({ openCause: "unreadable" });
+  untouched(file);
+});
+
+it("stops when the disk cannot read a project.json link", async () => {
+  const file = join(dir, "project.json");
+  link(outside, file);
+  const io = {
+    async readlink() {
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    },
+  };
+  const loaded = await loadProjectFolder(dir, { io });
+  expect(loaded.problems[0]?.message).toContain("Couldn't read project.json");
+  await expect(
+    ProjectSession.open(dir, () => {}, { io, watch: fakeWatch().watch }),
+  ).rejects.toMatchObject({ openCause: "unreadable" });
+  untouched(file);
+});
+
+it.skipIf(!FILE_LINKS)(
+  "does not follow a link to diagnose a failed read or load a snapshot",
+  async () => {
+    const file = join(dir, "project.json");
+    symlinkSync(join(outside, "gone.json"), file);
+    const snapshot = Buffer.from('{"schemaVersion":99}');
+    expect((await loadProjectFolder(dir, { bytes: snapshot })).bytes).toBe(snapshot);
+    expect(touched).not.toContain(file);
+    const failed = await loadProjectFolder(dir, { bytes: null });
+    expect(failed.problems[0]?.message).toContain("Couldn't read project.json");
+    untouched(file);
+  },
+);
+
+it.skipIf(!FILE_LINKS)(
+  "accepts project.json links under both names of the opened folder",
+  async () => {
+    const alias = join(base, "opened");
+    link(dir, alias);
+    const text = '{"schemaVersion":99}';
+    write(join(dir, "real.json"), text);
+    symlinkSync(join(dir, "real.json"), join(dir, "inner.json"));
+    symlinkSync(join(alias, "inner.json"), join(dir, "project.json"));
+    const session = await ProjectSession.open(alias, () => {}, { watch: fakeWatch().watch });
+    try {
+      expect(session.openedBytes?.toString()).toBe(text);
+    } finally {
+      session.close();
+    }
+  },
+);
+
+it("does not read agent notes through a linked local folder", async () => {
+  const local = join(dir, ".kinetic");
+  link(outside, local);
+  write(join(outside, AGENT_WRITE), "[]");
+  expect(await readAgentNotes(dir)).toEqual([]);
+  untouched(local);
+});
 
 it.each(["components", "components/lib"])(
   "code operations check the link at %s before looking through it",

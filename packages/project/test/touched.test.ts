@@ -14,6 +14,7 @@ import {
   operationTypes,
   type ProjectDoc,
   SHIFT,
+  sameDocument,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -41,6 +42,15 @@ describe("touchedValues", () => {
     const d = doc();
     expect(touchedValues(d, d)).toEqual([]);
     expect(touchedValues(d, structuredClone(d))).toEqual([]);
+  });
+
+  it("distinguishes -0 from 0 in a number and inside a list without ids (#264)", () => {
+    const before = { prefs: { n: -0, list: [{ x: -0 }] } };
+    const after = { prefs: { n: 0, list: [{ x: 0 }] } };
+    const paths = [{ path: ["prefs", "n"] }, { path: ["prefs", "list"] }];
+    expect(touchedValues(before, after)).toEqual(paths);
+    expect(touchedValues(after, before)).toEqual(paths);
+    expect(touchedValues(before, structuredClone(before))).toEqual([]);
   });
 
   it("a prop names its clip and the path inside it", () => {
@@ -150,9 +160,7 @@ describe("touchedValues over random edits", () => {
         const r = applyOperation(d, call, testContext());
         if ("problem" in r) continue;
         const t = touchedValues(d, r.doc);
-        expect(t.length === 0, JSON.stringify(call)).toBe(
-          JSON.stringify(d) === JSON.stringify(r.doc),
-        );
+        expect(t.length === 0, JSON.stringify(call)).toBe(sameDocument(d, r.doc));
         // the undo touches what the change touched (a whole-clip move back the other way)
         const back = applyOperation(r.doc, r.inverse, testContext());
         if ("problem" in back) throw new Error(back.problem);
