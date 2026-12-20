@@ -43,7 +43,7 @@ import {
 } from "../agent-settings.js";
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
-import { readDraftView } from "../draft-view.js";
+import { readDraftView, readViewOf } from "../draft-view.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
@@ -68,7 +68,7 @@ import { isObj, type Obj } from "./items.js";
 import { outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
-import type { Action, Asked, Drafted, Powers, SettingsReader } from "./tool.js";
+import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
 
@@ -223,22 +223,26 @@ export function powersOf(
   const direct = new Set<string>();
   const directKey = (project: string, agent: string, id: string) =>
     JSON.stringify([project, agent, id]);
-  /** How the request `id` (scoped, `requestOf`) runs, with its draft's version; a refusal when
-      that can't be told. An unreadable draft is never taken for none. */
+  /** The draft of the request `id` (scoped, `requestOf`), null when it has none. An unreadable
+      draft is never taken for none. */
+  const draftOf = async (project: string, agent: string, id: string | undefined) => {
+    if (id === undefined) return null;
+    try {
+      return await readDraft(project, { agent, id });
+    } catch (e) {
+      if (e instanceof DraftError) return draftRefusal(e.code);
+      throw e;
+    }
+  };
+  /** How the request `id` runs, with its draft's version; a refusal when that can't be told. */
   const modeOf = async (
     project: string,
     agent: string,
     id: string | undefined,
     asked: WorkMode | undefined,
   ): Promise<{ mode: WorkMode; revision: string | null } | (Refusal & { fix?: Sentence })> => {
-    let saved: Awaited<ReturnType<typeof readDraft>> = null;
-    if (id !== undefined)
-      try {
-        saved = await readDraft(project, { agent, id });
-      } catch (e) {
-        if (e instanceof DraftError) return draftRefusal(e.code);
-        throw e;
-      }
+    const saved = await draftOf(project, agent, id);
+    if (saved && "code" in saved) return saved;
     const bound =
       saved !== null
         ? "draft"
@@ -260,7 +264,26 @@ export function powersOf(
       };
     return { mode: decided.mode, revision: saved?.revision ?? null };
   };
-  return (
+  /** What a read for `request` looks at: the request's draft once it has one, else the project,
+      where a draft would start (#401). The mode itself is the edit's to decide (`modeOf`). */
+  const view = async (
+    agent: `agent:${string}`,
+    dir: string,
+    request: string | undefined,
+  ): Promise<ReadView | (Refusal & { fix?: Sentence })> => {
+    if (request === undefined) return { draft: null };
+    const project = await resolveProject(projects, dir);
+    if (typeof project !== "string") return project;
+    const key = { agent: agentOf(agent) as string, id: requestOf(request) };
+    try {
+      const draft = await readViewOf(project, key);
+      return { draft: draft && { key, ...draft } };
+    } catch (e) {
+      if (e instanceof DraftError) return draftRefusal(e.code);
+      throw e;
+    }
+  };
+  const forAgent = (
     agent: `agent:${string}`,
     { categories, allowed, signal, setting: own }: Asked,
     turn?: Turn,
@@ -281,7 +304,14 @@ export function powersOf(
       if (isRefusal(decided)) return refused(decided);
       if (decided.mode === "draft") {
         const key = { agent: own.agent, id: own.request as string };
-        const noRead = await seen.of(project).readRefusal(readId, calls, operations);
+        const reads = seen.of(project);
+        const noRead = await reads.draftReadRefusal(
+          readId,
+          key,
+          decided.revision,
+          calls,
+          operations,
+        );
         if (noRead) return refused(noRead);
         const viewOf = (ctx: typeof operations) =>
           readDraftView(project, key, decided.revision, ctx);
@@ -340,6 +370,8 @@ export function powersOf(
           });
           if ("problem" in r) return refused(r.refusal);
           const revision = dryRun ? null : r.revision;
+          // its own edit is seen: the read goes on in the draft
+          if (readId !== undefined && revision !== null) reads.draftSeen(readId, key, revision);
           return {
             ok: true,
             draft: { revision, staged: r.staged, ...clipChanges(view.doc, r.doc) },
@@ -654,4 +686,5 @@ export function powersOf(
       return { ...written, note: written.note ? `${written.note} ${note}` : note };
     },
   });
+  return Object.assign(forAgent, { view });
 }

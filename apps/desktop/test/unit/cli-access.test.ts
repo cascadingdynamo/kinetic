@@ -326,7 +326,7 @@ describe("the creator's Prepare Draft default (#401)", () => {
     const before = readdirSync(at.dir);
     expect(await run(c, "--json")).toBe(1);
     expect(JSON.parse(printed).refused).toMatchObject({
-      code: "workMode.noDraftHere",
+      code: "workMode.noRequest",
       fix: expect.any(String),
     });
     expect(readdirSync(at.dir)).toEqual(before);

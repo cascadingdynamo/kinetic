@@ -101,13 +101,14 @@ export const CLI_COMMANDS: CliCommand[] = [
   {
     name: "inspect",
     usage:
-      "inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]",
+      "inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--request <id> [--as <name>]] [--json]",
     summary: "Summarize a project: settings, tracks, clips and every component's props.",
     notes: [
       "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. Each track shows its toggles: `locked` (its clips refuse every change), and `hidden` on a visual track or `muted` on an audio one (not drawn or heard, in the Preview and the export); setTrackMeta changes them. Solo is the app's view on one computer and never shows here. JSON fields: `settings`, `tracks`, `components`.",
       "The first line, `Revision: <revision>` (JSON: `revision`), names this read of project.json: 16 hex digits of a hash of its bytes, then `-` and 15 hex digits of this read's own, so two reads of the same bytes differ; null when it could not be read. Give it whole as `--base`. Kinetic keeps a copy of the newest 32 revisions in the revisions folder of the project's local .kinetic folder, so a later write can be checked against what you read.",
       "`--clip` gives the values one clip is drawn with instead, frame by frame: every prop and transform value after keyframes and easing, worked out by the code that draws, so a script never needs that maths. Without `--frames` or a range it is every frame the clip is drawn at, at most 10,000 in one run. A frame outside the clip or past the video's end is refused (exit 1). A disabled clip or one on a hidden track has values too, and `not_on_screen` says why it isn't seen. **Motion written inside a component's code isn't in them**: they are what the code is given.",
       "JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.",
+      "`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A request without a draft shows the project.",
     ],
     positionals: [DIR],
     options: [
@@ -116,6 +117,16 @@ export const CLI_COMMANDS: CliCommand[] = [
       { name: "from", value: "n", description: "With --clip: the first frame of a range." },
       { name: "to", value: "n", description: "With --clip: the range's last frame, included." },
       { name: "every", value: "n", description: "With --clip: every n-th frame of the range." },
+      {
+        name: "request",
+        value: "id",
+        description: "Show this request's draft, once it has one, instead of the project.",
+      },
+      {
+        name: "as",
+        value: "name",
+        description: "The agent of that request, as apply had it (default: kinetic apply).",
+      },
       JSON_OPTION,
     ],
     exitCodes: [
@@ -264,7 +275,7 @@ export const CLI_COMMANDS: CliCommand[] = [
   {
     name: "apply",
     usage:
-      "apply <dir> <batch.json> [--base <revision>] [--request <id>] [--dry-run] [--as <name>] [--json]",
+      "apply <dir> <batch.json> [--base <revision>] [--request <id> [--draft]] [--dry-run] [--as <name>] [--json]",
     summary: "Change a project: run a batch of operations on project.json, all or nothing.",
     notes: [
       'The batch file is a JSON list of operation calls, each `{ "type": <operation>, "payload": { ... } }`, run in order, or a labelled batch `{ "label": <text>, "calls": [ ... ] }` (the label names the change in the app\'s History); every operation, its payload and its refusals are in the [operations reference](operations.md). A refused call refuses the whole batch and nothing is written: the message names the call (`Change 2 of 3 (moveClip)`), where in the file (`[1].payload.from`), why, and what would be accepted (an example call, the clips or tracks there are, the nearest free frame). Internal operations (the app\'s own undo steps) are refused.',
@@ -274,7 +285,8 @@ export const CLI_COMMANDS: CliCommand[] = [
       "`--dry-run` works the change out as the write would (the same checks and refusals) and never changes project.json or takes a snapshot. In a request under way, the read you give it and its refusal are kept as a real write's are (in the request's record in `.kinetic`, under the write lock). The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.",
       'JSON fields: first `written` (false when the batch changed nothing, and in a dry run), and with `--dry-run` also `dryRun` and `wouldWrite`. Then the change (with `--dry-run`, the one the write would make): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project", "why", "ranges" }` when every frame can change (`ranges`, the frames known to, only when there are any) or `{ "kind": "read" }`), `warnings` (validation warnings it added, a move it followed, what others changed); then `label`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), `revision` (project.json after the write, or as read when nothing was written, in the form `inspect` gives, when you have seen all of it: the `--base` of a next write, also the text output\'s last line; null when no base was checked or others changed something since your read). A refused command, whatever refuses it, is `type` (`error`), `ok` (false), `error` (the message) and `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
-      'Every apply is an agent\'s, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`). While the user chose Prepare Draft for "Agent Work" there, apply can\'t prepare a draft and is refused too (`workMode.noDraftHere`). The batch is not read then and nothing is written.',
+      "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
+      "`--draft` (with `--request`) puts the batch in the request's draft instead of the project: the user reviews it in Kinetic, and the project stays as it is. So does every apply while the user chose Prepare Draft for Agent Work in Settings > Agents (without `--request` it is refused `workMode.noRequest`), and every later apply of a request that has a draft. Its `--base`, when given, is the draft's version (`inspect --request`, or the last apply's `draft`); another is refused `read.draftChanged`. JSON fields then: `written` (false), `staged` (false when the batch changed nothing, and in a dry run), `draft` (the draft's version; null after a dry run) and `note`.",
     ],
     access: [{ category: "editing" }],
     positionals: [
@@ -296,6 +308,10 @@ export const CLI_COMMANDS: CliCommand[] = [
         value: "id",
         description:
           "The request this write is one step of: later steps are checked against its base.",
+      },
+      {
+        name: "draft",
+        description: "With --request: put the change in the request's draft, not the project.",
       },
       {
         name: "dry-run",

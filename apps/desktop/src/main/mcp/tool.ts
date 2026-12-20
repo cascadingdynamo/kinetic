@@ -8,6 +8,7 @@ import type { Sentence } from "@kinetic/engine";
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { DraftKey } from "../agent-drafts.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
@@ -172,7 +173,15 @@ export interface Reads {
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
+  /** A new id for a find of `key`'s draft at `revision`, which counts for that draft alone. */
+  draftFound(key: DraftKey, revision: string): string;
 }
+
+/** What a read for one request looks at (#401): its draft once it has one, as the author sees it
+    (`bytes`, a project.json), else the project, where its draft would start. */
+export type ReadView =
+  | { draft: null }
+  | { draft: { key: DraftKey; revision: string; bytes: Buffer } };
 
 /** What a handler gets beside its input. */
 export interface ToolContext {
@@ -183,6 +192,12 @@ export interface ToolContext {
   isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
+  /** What a read for the agent's `request` in `dir` looks at; the project without one. Only the
+      server decides it (powers.ts). */
+  view?(
+    dir: string,
+    request: string | undefined,
+  ): Promise<ReadView | (Refusal & { fix?: Sentence })>;
   settings: SettingsReader;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;

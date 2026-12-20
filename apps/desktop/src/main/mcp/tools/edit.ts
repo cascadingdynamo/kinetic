@@ -104,7 +104,7 @@ function draftAnswerOf({ revision, staged, changed, created }: Drafted, dryRun: 
   const note = dryRun
     ? "Nothing was staged: this was a dry run. To add the edit to the draft, send it again without `dry_run`."
     : staged
-      ? "The project is unchanged: the edit is in a draft that the user reviews in Kinetic. Tell the user it waits for their review."
+      ? "The project is unchanged: the edit is in a draft that the user reviews in Kinetic. To see the draft, give find, check and look this request_id. Tell the user it waits for their review."
       : "Nothing was staged: the draft already is as these calls ask.";
   return {
     saved: false,
@@ -215,7 +215,7 @@ export const edit = defineTool({
     "- `changed` and `created` name what was touched and made, `verify` which frames to look at (with kind `project` any can differ: its `ranges` first, then the whole video), `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
-    '- Leave out `mode` to work as the user chose in Kinetic. Give `"mode": "draft"` when review would help, such as a recut that changes many connected timings: the project stays as it is, and later edits with the same `request_id` add to that draft.',
+    '- Leave out `mode` to work as the user chose in Kinetic. Give `"mode": "draft"` when review would help, such as a recut that changes many connected timings: the project stays as it is, and later edits with the same `request_id` add to that draft. find, look and check with that `request_id` read the draft; once it has edits, edit with the read_id of such a find.',
     "",
     "The operations, each with the members its payload can have:",
     operations(),

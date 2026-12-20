@@ -44,6 +44,7 @@ import { clock } from "../items.js";
 import { quote } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { clipOf, failuresOf, LOAD, MAX_CALL_MS, problem, rangeOf } from "./check.js";
+import { IN_DRAFT, REQUEST_ID, viewOf } from "./find.js";
 
 const frame = z.int().min(0);
 const pixels = z.int().min(0);
@@ -100,6 +101,7 @@ export const input = z.strictObject({
     .enum(BUILTIN_APPS.map((a) => a.id) as [string, ...string[]])
     .optional()
     .describe("Also say which clips this app's own buttons and texts would cover. For 9:16 video."),
+  request_id: REQUEST_ID,
 });
 type Input = z.output<typeof input>;
 
@@ -871,13 +873,16 @@ export const look = defineTool({
         export: { project_revision: projectRevision, clip_errors: clipErrors, problems },
       };
     }
-    const now = await loadProjectFolder(dir);
+    const view = await viewOf(dir, given.request_id, context);
+    if (isRefusal(view)) return view;
+    const { draft } = view;
+    const now = await loadProjectFolder(dir, draft ? { bytes: draft.bytes } : {});
     const earlier =
       given.before === undefined ? undefined : await earlierOf(dir, given.before, now, context);
     if (isRefusal(earlier)) return earlier;
     const seen = await lookAt(now, given, context, earlier);
     if (isRefusal(seen)) return seen;
     context.show(seen.png);
-    return seen.told;
+    return draft ? { ...seen.told, note: sentences([seen.told.note, IN_DRAFT]) } : seen.told;
   },
 });

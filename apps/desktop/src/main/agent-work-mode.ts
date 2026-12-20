@@ -25,11 +25,11 @@ export const SETTING_NOT_IN_DRAFT: AccessRefusal = refuse(
   say`Ask the user to change it in Kinetic.`,
 );
 
-/** For a way in that can't prepare a draft yet: the command line. */
-export const NO_DRAFT_HERE: AccessRefusal = refuse(
-  "noDraftHere",
-  say`The user chose Prepare Draft in Settings > Agents, and the command line can't prepare a draft.`,
-  say`Make the change with the edit tool of Kinetic's MCP server, or ask the user to choose Edit Directly there.`,
+/** For a command line write that would be a draft without a request to keep it under. */
+export const NO_REQUEST: AccessRefusal = refuse(
+  "noRequest",
+  say`The user chose Prepare Draft in Settings > Agents, and a draft needs --request.`,
+  say`Give --request with an id of your own for this request.`,
 );
 
 /** `asked`: the agent's `mode`. `bound`: the mode the request already runs in. */

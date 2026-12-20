@@ -1,6 +1,7 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
 import { join } from "node:path";
 import {
+  createOperationContext,
   draftObservations,
   isWritableJson,
   type OperationCall,
@@ -110,6 +111,15 @@ export async function readDraftView(
       return { staged: true, doc, revision: next } as const;
     },
   };
+}
+
+/** What a read for `key` looks at (#401): its draft as the author sees it, once there is one; null
+    for the project, where its draft would start. Throws `DraftError` as `readDraftView` does. */
+export async function readViewOf(dir: string, key: DraftKey, part: Partial<FileIo> = {}) {
+  const saved = await readDraft(dir, key, ioOf(part));
+  if (!saved) return null;
+  const { doc } = await readDraftView(dir, key, saved.revision, createOperationContext(), part);
+  return { revision: saved.revision, bytes: Buffer.from(JSON.stringify(doc)) };
 }
 
 /** Choices belong to this review only. Keep the exact project bytes for the acceptance check. */

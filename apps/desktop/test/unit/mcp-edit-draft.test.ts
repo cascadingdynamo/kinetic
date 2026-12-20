@@ -14,8 +14,10 @@ import { resolveProject } from "../../src/main/mcp/projects.js";
 import { runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import { check } from "../../src/main/mcp/tools/check.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
-import { findPage } from "../../src/main/mcp/tools/find.js";
+import { find, findPage } from "../../src/main/mcp/tools/find.js";
+import { look as lookTool } from "../../src/main/mcp/tools/look.js";
 import { setSetting } from "../../src/main/mcp/tools/settings.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
@@ -24,6 +26,21 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let root: string;
 let project: string;
+/** The project.json each read drew or inspected. */
+let drawn: { settings: { width: number } }[] = [];
+const host = {
+  inspect: async (loaded: { json: unknown }) => {
+    drawn.push(loaded.json as (typeof drawn)[number]);
+    return { components: {}, problems: [] };
+  },
+  renderFrame: async (loaded: { json: unknown }) => {
+    drawn.push(loaded.json as (typeof drawn)[number]);
+    return { png: new Uint8Array([1]), problems: [], clipErrors: [], bounds: {} };
+  },
+  checkFrames: async () => {},
+  strip: async () => new Uint8Array([1]),
+  componentTable: async () => null,
+} as never;
 let server: ReturnType<typeof serve>;
 beforeEach(() => {
   root = realTempDir("kinetic-mcp-draft-");
@@ -32,6 +49,7 @@ beforeEach(() => {
   mkdirSync(join(root, "profile"));
   writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
   server = serve();
+  drawn = [];
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -61,6 +79,8 @@ function serve() {
   const approvals = new Approvals();
   const powers = powersOf([project], () => Promise.reject(new Error("none")), seen, profile);
   const renderer = () => Promise.reject(new Error("none here"));
+  const view = (dir: string, request: string | undefined) =>
+    powers.view("agent:Test", dir, request);
   const call = async (input: object, asked?: Answer, tool: Tool = edit): Promise<Answer> => {
     const turn = queue.enter();
     const reply = asked && {
@@ -74,7 +94,8 @@ function serve() {
       settings: settingsReader(profile),
       agent: "agent:Test",
       signal: new AbortController().signal,
-      renderer,
+      renderer: tool === edit ? renderer : async () => host,
+      view,
       gate: async (categories) => agentAccess(categories, await storedUserSettings(userDataDir)),
       powers: (asking) => powers("agent:Test", asking, turn),
       report: (e) => {
@@ -88,13 +109,14 @@ function serve() {
       data: (answer.structuredContent ?? {}) as Record<string, unknown>,
     };
   };
-  const look = async () => {
+  const look = async (given: object = {}) => {
     const context = {
       project: async () => project,
       reads: (dir: string) => seen.of(dir),
       renderer,
+      view,
     };
-    const r = await findPage({ response_format: "detailed" }, context);
+    const r = await findPage({ response_format: "detailed", ...given }, context);
     if (isRefusal(r)) throw new Error(r.message);
     return r.answer.read_id as string;
   };
@@ -125,8 +147,10 @@ describe("a request's mode", () => {
     expect(first.data.verify).toBeUndefined();
     expect(projectText()).toBe(before);
     expect(await drafts()).toMatchObject([{ agent: "Test", revision: first.data.draft }]);
-    // the request stays a draft without naming it again
-    const next = await server.call(await editOf(700));
+    // the request stays a draft without naming it again, with a read of its draft
+    const next = await server.call(
+      await editOf(700, { read_id: await server.look({ request_id: "r1" }) }),
+    );
     expect(next.data).toMatchObject({ saved: false, draft: expect.any(String) });
     expect(next.data.draft).not.toBe(first.data.draft);
     expect(projectText()).toBe(before);
@@ -168,6 +192,7 @@ describe("a request's mode", () => {
     writeFileSync(join(folder, name as string), "{");
     const before = projectText();
     expect(code(await server.call(await editOf(650)))).toBe("draft.unreadable");
+    expect(code(await server.call({ request_id: "r1" }, undefined, find))).toBe("draft.unreadable");
     expect(projectText()).toBe(before);
   });
 
@@ -176,6 +201,73 @@ describe("a request's mode", () => {
     const before = projectText();
     expect(code(await server.call(await editOf(640)))).toBe("workMode.unreadable");
     expect(projectText()).toBe(before);
+  });
+});
+
+const START_WIDTH = (exampleProject() as { settings: { width: number } }).settings.width;
+
+describe("reads in a request's draft", () => {
+  const draftOf = async (value: number, request = "r1") =>
+    server.call(await editOf(value, { request_id: request, mode: "draft" }));
+  const read = (input: object, tool: Tool = find) => server.call(input, undefined, tool);
+
+  it("find shows the draft with request_id, and the project without it", async () => {
+    await draftOf(640);
+    const inDraft = await read({ request_id: "r1" });
+    expect(inDraft.data).toMatchObject({ project: { width: 640 } });
+    expect(inDraft.data.note).toMatch(/draft/);
+    expect(inDraft.data.read_id).toMatch(/^drd_/);
+    const live = await read({});
+    expect(live.data).toMatchObject({ project: { width: START_WIDTH } });
+    expect(live.data.read_id).toMatch(/^rd_/);
+  });
+
+  it("a request without a draft reads the project", async () => {
+    const r = await read({ request_id: "r9" });
+    expect(r.data).toMatchObject({ project: { width: START_WIDTH } });
+    expect(r.data.read_id).toMatch(/^rd_/);
+  });
+
+  it("check and look read the draft", async () => {
+    await draftOf(640);
+    expect((await read({ request_id: "r1" }, check)).isError).toBeUndefined();
+    expect(drawn.map((d) => d.settings.width)).toEqual([640]);
+    drawn = [];
+    expect((await read({ request_id: "r1", frames: [0] }, lookTool)).isError).toBeUndefined();
+    expect(drawn.map((d) => d.settings.width)).toEqual([640]);
+    drawn = [];
+    await read({ frames: [0] }, lookTool);
+    expect(drawn.map((d) => d.settings.width)).toEqual([START_WIDTH]);
+  });
+
+  it("an edit of a draft with edits needs a read of that draft, as it is now", async () => {
+    await draftOf(640);
+    // a read of the project
+    expect(code(await server.call(await editOf(700)))).toBe("read.draft");
+    const seen = (await read({ request_id: "r1" })).data.read_id as string;
+    const older = (await read({ request_id: "r1" })).data.read_id as string;
+    expect((await server.call(await editOf(700, { read_id: seen }))).data).toMatchObject({
+      saved: false,
+    });
+    // its own edit is seen: the read goes on
+    expect((await server.call(await editOf(710, { read_id: seen }))).data).toMatchObject({
+      saved: false,
+    });
+    expect(code(await server.call(await editOf(720, { read_id: older })))).toBe(
+      "read.draftChanged",
+    );
+    await draftOf(500, "r2");
+    const other = (await read({ request_id: "r2" })).data.read_id as string;
+    expect(code(await server.call(await editOf(730, { read_id: other })))).toBe("read.otherDraft");
+  });
+
+  it("a read of a draft counts for nothing in the project", async () => {
+    await draftOf(640);
+    const inDraft = (await read({ request_id: "r1" })).data.read_id as string;
+    const direct = await editOf(650, { request_id: "r5", read_id: inDraft });
+    expect(code(await server.call(direct))).toBe("read.draftView");
+    expect(code(await read({ read_id: inDraft }))).toBe("read.draftView");
+    expect(width()).toBe(START_WIDTH);
   });
 });
 

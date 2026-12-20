@@ -1,0 +1,120 @@
+/** `kinetic apply` and `inspect` in a request's draft (#401): the same view as the MCP server's
+    reads and edits. The drafts themselves: draft-view.test.ts. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exampleProject } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Diagnostics } from "../../src/diagnostics/index.js";
+import { listDrafts } from "../../src/main/agent-drafts.js";
+
+const at = vi.hoisted(() => ({ dir: "" }));
+vi.mock("electron", () => ({ app: { getPath: () => at.dir } }));
+vi.mock("../../src/main/render-host.js", () => ({
+  RenderHost: {
+    start: async () => ({
+      inspect: async () => ({ problems: [], components: {} }),
+      componentTable: () => null,
+      close: async () => {},
+    }),
+  },
+  RenderBlockedError: class extends Error {},
+  NothingToExportError: class extends Error {},
+}));
+const { runCli } = await import("../../src/main/cli.js");
+
+const WIDTH = (exampleProject() as { settings: { width: number } }).settings.width;
+let printed = "";
+let project = "";
+beforeEach(() => {
+  at.dir = mkdtempSync(join(tmpdir(), "kinetic-cli-draft-"));
+  project = join(at.dir, "project");
+  mkdirSync(project);
+  writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+  writeFileSync(
+    join(at.dir, "batch.json"),
+    JSON.stringify([{ type: "updateSettings", payload: { width: 640 } }]),
+  );
+  printed = "";
+  const keep = (text: unknown, done?: unknown) => {
+    printed += String(text);
+    if (typeof done === "function") done();
+    return true;
+  };
+  vi.spyOn(process.stdout, "write").mockImplementation(keep as typeof process.stdout.write);
+  vi.spyOn(process.stderr, "write").mockImplementation(keep as typeof process.stderr.write);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(at.dir, { recursive: true, force: true });
+});
+
+const diag = {
+  log: () => {},
+  reportCrash: async () => undefined,
+  listReports: async () => [],
+} as unknown as Diagnostics;
+const run = async (...args: string[]) => {
+  printed = "";
+  const code = await runCli([...args, "--json"], diag);
+  return { code, out: JSON.parse(printed) as Record<string, unknown> };
+};
+const apply = (...more: string[]) => run("apply", project, join(at.dir, "batch.json"), ...more);
+const width = () => JSON.parse(readFileSync(join(project, "project.json"), "utf8")).settings.width;
+const prepareDraft = () =>
+  writeFileSync(
+    join(at.dir, "settings.json"),
+    JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
+  );
+
+describe("apply in a draft", () => {
+  it("stages the batch with --draft, and leaves the project alone", async () => {
+    const r = await apply("--draft", "--request", "r1");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatchObject({ ok: true, written: false, draft: expect.any(String) });
+    expect(width()).toBe(WIDTH);
+    expect(await listDrafts(project)).toMatchObject([{ agent: "kinetic apply" }]);
+  });
+
+  it("needs a request", async () => {
+    expect((await apply("--draft")).code).toBe(2);
+    prepareDraft();
+    const r = await apply();
+    expect(r.code).toBe(1);
+    expect(r.out.refused).toMatchObject({ code: "workMode.noRequest", fix: expect.any(String) });
+    expect(await listDrafts(project)).toEqual([]);
+  });
+
+  it("follows the creator's Prepare Draft default, and a request keeps its draft", async () => {
+    prepareDraft();
+    expect((await apply("--request", "r1")).out).toMatchObject({ written: false });
+    writeFileSync(join(at.dir, "settings.json"), JSON.stringify({ version: 2, values: {} }));
+    expect((await apply("--request", "r1")).out).toMatchObject({ written: false });
+    expect(width()).toBe(WIDTH);
+  });
+
+  it("checks --base against the draft's own version", async () => {
+    const first = await apply("--draft", "--request", "r1");
+    const old = first.out.draft as string;
+    writeFileSync(
+      join(at.dir, "batch.json"),
+      JSON.stringify([{ type: "updateSettings", payload: { width: 700 } }]),
+    );
+    const next = await apply("--request", "r1", "--base", old);
+    expect(next.out).toMatchObject({ written: false, staged: true });
+    const stale = await apply("--request", "r1", "--base", old);
+    expect(stale.out.refused).toMatchObject({ code: "read.draftChanged" });
+  });
+});
+
+describe("inspect --request", () => {
+  it("shows the request's draft with its version, and the project without", async () => {
+    const staged = await apply("--draft", "--request", "r1");
+    const inDraft = await run("inspect", project, "--request", "r1");
+    expect(inDraft.out).toMatchObject({ settings: { width: 640 }, revision: staged.out.draft });
+    expect((await run("inspect", project)).out).toMatchObject({ settings: { width: WIDTH } });
+    expect((await run("inspect", project, "--request", "r2")).out).toMatchObject({
+      settings: { width: WIDTH },
+    });
+  });
+});
