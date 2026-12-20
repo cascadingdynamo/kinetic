@@ -440,6 +440,21 @@ describe("rebuilding a panel with repeated controls", () => {
     expect(fallback).toBe(true);
   });
 
+  it("opening another project parks focus instead of leaving it on the page", async () => {
+    const app = await openTimeline(project(clipGrid(1, 1)));
+    const opens = await app.ui(`${STORE}.opens`);
+    await tabInto(app, "[data-track=t0] [data-toggle=lock]");
+    await app.launchArrives(project(clipGrid(1, 1)));
+    await app.waitFor(`${STORE}.opens > ${opens}`, { timeoutMs: OPEN_WAIT_MS });
+    await app.waitFor("document.activeElement.matches('[data-panel-host], main.k-dock')", {
+      label: "focus parked in the new project",
+    });
+    press(app, "Enter");
+    await app.whenSettled();
+    expect(await app.ui(`!!${STORE}.project.load.project.tracks[0].locked`)).toBe(false);
+    expect(await app.ui("window.__kineticTest.history.entries().length")).toBe(0);
+  });
+
   it.each(["lock", "clip"])(
     "restores a Timeline %s only when its row is still drawn",
     async (kind) => {

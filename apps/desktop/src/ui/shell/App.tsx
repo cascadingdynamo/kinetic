@@ -9,7 +9,7 @@ import { historyBusy, subscribeHistory } from "../history.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
-import { setFocusFallback } from "../look/kit/focus-modality.js";
+import { keepFocusAcross, setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { subscribeOnScreen } from "../panels/on-screen.js";
 import { useStore } from "../store.js";
@@ -60,6 +60,14 @@ export function App({ menuBar, children }: AppProps) {
           return project ? opens : null;
         },
       ),
+    [],
+  );
+  // Opening another project redraws its panels after this store update: follow focus from here.
+  useEffect(
+    () =>
+      useStore.subscribe((s, before) => {
+        if (before.project && s.opens !== before.opens) keepFocusAcross(() => {});
+      }),
     [],
   );
 
