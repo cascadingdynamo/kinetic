@@ -36,6 +36,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - `research/` records what each experiment tried, what it showed and what it can't show. The records approve no work.
   - [Technique guidance](research/2026-12-17-technique-guidance.md) asks whether written guidance helps an agent animate and review better.
   - [Fast flicker](research/2026-12-18-flicker.md) tests whether comparing nearby frames can locate a brief change.
+  - [Creative identity](research/2026-12-20-creative-identity.md) collects research on why agent-made work can look generic and on checking motion, with possible later experiments.
 - `generated/`: files written by `npm run docs:gen`. Never edit by hand.
 - `archive/`: docs for shipped releases, see [archive/README.md](archive/README.md).
 - `superpowers/`: working specs and plans for the current milestone.
