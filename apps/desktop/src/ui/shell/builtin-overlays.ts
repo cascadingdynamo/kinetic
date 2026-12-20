@@ -3,6 +3,7 @@
  * (`commands/overlay-registry.ts`). Called once at startup, before the shell mounts.
  */
 import { registerShortcutListOverlay } from "../commands/ShortcutList.js";
+import { registerDraftReviewOverlay } from "../drafts/DraftReviewDialog.js";
 import { registerNewProjectOverlay } from "../new-project/NewProjectDialog.js";
 import { registerPaletteOverlay } from "../palette/Palette.js";
 import { registerStartPanelOverlay } from "../panels/StartPanel.js";
@@ -18,6 +19,7 @@ export function registerBuiltInOverlays(): () => void {
     registerShortcutListOverlay(),
     registerNewProjectOverlay(),
     registerSnapshotsOverlay(),
+    registerDraftReviewOverlay(),
     registerZoneEditorOverlay(),
     registerRecentRecovery(),
   ];

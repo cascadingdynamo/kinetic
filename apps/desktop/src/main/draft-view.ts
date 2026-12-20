@@ -146,5 +146,6 @@ export async function reviewDraft(
   const seen = draftObservations(base, current, observed, since);
   const result = replayDraft(base, current, selected, ctx, seen);
   if ("problem" in result) throw new DraftError("invalid");
-  return { ...result, revision, project, interrupted: saved.interrupted };
+  const proposed = steps.map((s) => s.call);
+  return { ...result, steps: proposed, revision, project, interrupted: saved.interrupted };
 }

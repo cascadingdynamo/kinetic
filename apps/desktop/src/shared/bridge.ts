@@ -65,6 +65,49 @@ export interface ProjectBatchMeta {
       undo or redo is refused (`changedOutside`) when another program saved the same values
       after it, so the page records that save first and asks. */
   heard?: number;
+  /** An agent's draft the creator accepts (#401): main checks it again under the write lock. */
+  draft?: DraftAcceptance;
+}
+
+/** The creator's answer for one change of a draft under review (#401): null keeps the default (a
+    clean change goes in, a conflict keeps the current value), "skip" leaves it out, and a
+    conflict's `field` as review showed it takes the proposed value. */
+export type DraftChoice = null | "skip" | DraftField;
+export interface DraftField {
+  clip?: string;
+  path: (string | number)[];
+  current: unknown;
+  proposed: unknown;
+}
+/** Which draft the creator accepts, with what they reviewed: main writes it only while the draft
+    and project.json are still as reviewed (`ProjectBatchMeta.draft`). */
+export interface DraftAcceptance {
+  agent: string;
+  id: string;
+  /** The draft's version and project.json's hash the review was made on. */
+  revision: string;
+  project: string;
+  choices: DraftChoice[];
+  /** The review showed that an earlier acceptance was interrupted. */
+  interrupted?: true;
+}
+/** A pending draft of the open project, or one Kinetic can't read. */
+export type DraftSummary = { agent: string; id: string; revision: string } | { problem: string };
+export type DraftChange =
+  | { status: "selected"; field?: DraftField }
+  | { status: "unchanged" | "skipped" }
+  | { status: "blocked"; reason: string }
+  | { status: "conflict"; field: DraftField };
+/** A draft replayed on the project as it is now, with the creator's choices. */
+export interface DraftReview {
+  revision: string;
+  project: string;
+  interrupted: boolean;
+  /** Each call the agent proposed, in order, and what review makes of it. */
+  steps: { call: OperationCall; change: DraftChange }[];
+  /** What accepting writes, as one batch, and the ids it makes. */
+  calls: OperationCall[];
+  ids: string[];
 }
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
@@ -502,6 +545,21 @@ export interface KineticBridge {
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
     listSnapshots(): Promise<SnapshotInfo[]>;
+    /** The open project's pending agent drafts (#401); none with no project open. */
+    drafts(): Promise<DraftSummary[]>;
+    /** A draft replayed on the project as it is now, with the creator's choices. */
+    reviewDraft(
+      agent: string,
+      id: string,
+      revision: string,
+      choices: DraftChoice[],
+    ): Promise<DraftReview | { refusal: ShownRefusal }>;
+    /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
+    discardDraft(
+      agent: string,
+      id: string,
+      revision: string,
+    ): Promise<{ ok: true } | { refusal: ShownRefusal }>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
     /** Bracket the one-frame worker, independently of the token for Restore. */
     beginSnapshot(previewId: number, frame: number): Promise<boolean>;

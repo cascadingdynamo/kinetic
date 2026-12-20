@@ -1,0 +1,109 @@
+/** Reviewing an agent's draft in the real window (#401): accepted as one History entry on the
+    others track, taken back by Undo Agent Change; or discarded, with the project left alone. */
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createOperationContext } from "@kinetic/project";
+import { expect, it } from "vitest";
+import { readDraftView } from "../../src/main/draft-view.js";
+import { copyExample } from "../helpers/example.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
+import { type AppHarness, clickOn, launchApp } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
+
+const rows = "[data-drafts] .k-drafts-row";
+const entries = "window.__kineticTest.history.entries()";
+const run = (app: AppHarness, id: string) =>
+  app.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(()=>0)`);
+
+async function staged(dir: string, id = "r1") {
+  const key = { agent: "Test", id };
+  const ctx = createOperationContext();
+  const first = await readDraftView(dir, key, null, ctx);
+  const a = await first.stage([{ type: "updateSettings", payload: { width: 640 } }], {
+    allowed: async () => true,
+  });
+  if ("problem" in a || !a.revision) throw new Error("not staged");
+  const next = await readDraftView(dir, key, a.revision, ctx);
+  const b = await next.stage([{ type: "updateSettings", payload: { height: 360 } }], {
+    allowed: async () => true,
+  });
+  if ("problem" in b) throw new Error(b.problem);
+}
+
+const settings = (dir: string) =>
+  JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).settings;
+const draftFiles = (dir: string) =>
+  readdirSync(join(dir, ".kinetic", "drafts")).filter((f) => f.endsWith(".json"));
+
+it("accepts a draft as one agent entry, and Undo Agent Change takes it back whole", {
+  timeout: INTEGRATION_TIMEOUT_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    const before = settings(dir);
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await run(a, "edit.reviewDrafts");
+    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    expect(settings(dir)).toEqual(before);
+    expect(await a.ui(`[...document.querySelectorAll('${rows} input')].every(i=>i.checked)`)).toBe(
+      true,
+    );
+    await clickOn(a, "[data-draft-accept]");
+    await a.waitFor(`${entries}.length===1 && !document.querySelector('${rows}')`);
+    await a.whenSettled();
+    expect(settings(dir)).toMatchObject({ width: 640, height: 360 });
+    expect(await a.ui(`${entries}[0].by`)).toBe("agent:Test");
+    expect(draftFiles(dir)).toEqual([]);
+    await run(a, "history.undoOthers");
+    await a.waitFor(`${entries}[0].done===false`);
+    await a.whenSettled();
+    expect(settings(dir)).toEqual(before);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
+it("accepts only the changes left on, after asking, and discards another draft untouched", {
+  timeout: INTEGRATION_TIMEOUT_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    const before = settings(dir);
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await run(a, "edit.reviewDrafts");
+    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    await clickOn(a, `${rows}:first-child input`);
+    await a.waitFor(`!document.querySelector('${rows}:first-child input').checked`);
+    await clickOn(a, "[data-draft-accept]");
+    await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
+    await clickOn(a, "[data-confirm-ok]");
+    await a.waitFor(`${entries}.length===1`);
+    await a.whenSettled();
+    expect(settings(dir)).toMatchObject({ width: before.width, height: 360 });
+    expect(draftFiles(dir)).toEqual([]);
+
+    await staged(dir, "r2");
+    const now = settings(dir);
+    await run(a, "edit.reviewDrafts");
+    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    await clickOn(a, "[data-draft-discard]");
+    await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
+    await clickOn(a, "[data-confirm-ok]");
+    await a.waitFor(`!document.querySelector('${rows}')`);
+    expect(settings(dir)).toEqual(now);
+    expect(await a.ui(`${entries}.length`)).toBe(1);
+    expect(draftFiles(dir)).toEqual([]);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});

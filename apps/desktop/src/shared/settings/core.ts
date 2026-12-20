@@ -18,7 +18,7 @@ export const CORE_SECTIONS: SectionDef[] = [
     title: "settings.section.agents",
     tab: "app",
     order: 37,
-    actions: ["app.copyAiSetup"],
+    actions: ["app.copyAiSetup", "edit.reviewDrafts"],
   },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },

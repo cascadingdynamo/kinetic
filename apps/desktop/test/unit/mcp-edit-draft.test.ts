@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storedUserSettings } from "../../src/main/agent-access.js";
 import { listDrafts } from "../../src/main/agent-drafts.js";
 import { WORK_MODE_ID } from "../../src/main/agent-work-mode.js";
+import { discardForCreator } from "../../src/main/draft-review.js";
 import { ALLOW_ONCE, Approvals } from "../../src/main/mcp/approval.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
@@ -215,6 +216,20 @@ describe("a request's mode", () => {
     expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
     expect(projectText()).toBe(before);
     expect(await drafts()).toHaveLength(1);
+  });
+
+  it("tells the agent once the user accepted or discarded the request's draft", async () => {
+    const r = await server.call(await editOf(640, { mode: "draft" }));
+    const [saved] = await drafts();
+    if (!saved || "problem" in saved) throw new Error("no draft");
+    await discardForCreator(project, saved, r.data.draft as string);
+    const before = projectText();
+    expect(code(await server.call(await editOf(650)))).toBe("draft.discarded");
+    expect(code(await server.call({ request_id: "r1" }, undefined, find))).toBe("draft.discarded");
+    expect(projectText()).toBe(before);
+    expect((await server.call(await editOf(650, { request_id: "r2" }))).data).toMatchObject({
+      saved: true,
+    });
   });
 
   it("refuses when the saved default can't be used", async () => {

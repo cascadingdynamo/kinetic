@@ -934,6 +934,10 @@ const NAME_OPT_OUTS: Record<string, OptOut> = {
     "names a scrollable report region",
   'shell/StartScreen.tsx: <section className="k-start-recent" aria-labelledby="k-start-recent-title">':
     "the recent projects region takes its heading",
+  "drafts/DraftReviewDialog.tsx: aria-labelledby={draft ? sectionTabId(panel, keyOf(draft)) : undefined}":
+    "the draft's changes take its selected tab's name",
+  'drafts/DraftReviewDialog.tsx: <ul className="k-drafts-list" aria-label={t("drafts.changes")}>':
+    "names the list of a draft's changes",
   "snapshots/SnapshotsDialog.tsx: aria-labelledby={name ? sectionTabId(panel, name) : undefined}":
     "the snapshot pane takes its selected tab's name",
   'snapshots/SnapshotsDialog.tsx: aria-label={t("snapshots.preview")}':

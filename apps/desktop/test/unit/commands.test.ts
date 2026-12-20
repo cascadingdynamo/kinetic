@@ -645,6 +645,7 @@ describe("the two Undo tracks (plan Task 18)", () => {
         "app.redo",
         "history.undoOthers",
         "history.redoOthers",
+        "edit.reviewDrafts",
       ]);
     } finally {
       vi.unstubAllGlobals();

@@ -1,0 +1,205 @@
+/** The creator's review of an agent's draft (#401): accepted as one batch through the project
+    writer, or discarded; either ends the request for the agent. Replay and staging: draft-view.test.ts. */
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  createOperationContext,
+  exampleProject,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { endDraft, listDrafts, MAX_ENDED, readDraft } from "../../src/main/agent-drafts.js";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
+import {
+  acceptanceHooks,
+  discardForCreator,
+  draftAcceptanceOf,
+  reviewForCreator,
+} from "../../src/main/draft-review.js";
+import { readDraftView } from "../../src/main/draft-view.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
+import type { StoredSettings } from "../../src/shared/agent-access.js";
+import type { DraftChoice } from "../../src/shared/bridge.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const key = { agent: "Agent", id: "request" };
+const ctx = createOperationContext();
+const bytes = Buffer.from(JSON.stringify(exampleProject()));
+const title = (value: string) => ({
+  type: "setProp",
+  payload: { clip: "title", path: ["props", "text"], value },
+});
+const width = { type: "setProp", payload: { clip: "box", path: ["props", "w"], value: 340 } };
+const allowed = async (): Promise<StoredSettings> => ({ values: {} }) as StoredSettings;
+let dir: string;
+let project: string;
+beforeEach(() => {
+  dir = realTempDir("kinetic-draft-review-");
+  project = join(dir, "project.json");
+  writeFileSync(project, bytes);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const doc = () => JSON.parse(readFileSync(project, "utf8"));
+type Clip = { id: string; props: Record<string, unknown> };
+const clip = (d: { tracks: { clips: Clip[] }[] }, id: string) =>
+  d.tracks.flatMap((t) => t.clips).find((c) => c.id === id) as Clip;
+const textOf = (d = doc()) => clip(d, "title").props.text as string;
+const widthOf = (d = doc()) => clip(d, "box").props.w as number;
+
+async function stage(revision: string | null, ...calls: OperationCall[]) {
+  const view = await readDraftView(dir, key, revision, ctx);
+  const r = await view.stage(calls, { allowed: async () => true });
+  if ("problem" in r || !r.revision) throw new Error("not staged");
+  return r.revision;
+}
+
+/** What the page does: review, then send the reviewed calls with the acceptance. */
+async function accept(
+  revision: string,
+  choices: DraftChoice[] = [],
+  o: { stored?: () => Promise<StoredSettings>; io?: Partial<FileIo>; between?: () => void } = {},
+) {
+  const review = await reviewForCreator(dir, key, revision, choices, ctx);
+  o.between?.();
+  const acceptance = { ...key, revision, project: review.project, choices };
+  return applyProjectBatch(
+    dir,
+    review.calls,
+    o.io ?? {},
+    undefined,
+    undefined,
+    seededContext(ctx, review.ids),
+    undefined,
+    acceptanceHooks(dir, acceptance, review.calls, review.ids, ctx, o.stored ?? allowed, o.io),
+  );
+}
+
+it("accepts the reviewed draft as one batch, ends the request and undoes whole", async () => {
+  const revision = await stage(await stage(null, title("Proposal")), width);
+  const r = await accept(revision);
+  if ("problem" in r) throw new Error(r.reason);
+  expect([textOf(), widthOf()]).toEqual(["Proposal", 340]);
+  expect(await listDrafts(dir)).toEqual([]);
+  await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "accepted" });
+  await expect(readDraftView(dir, key, null, ctx)).rejects.toMatchObject({ code: "accepted" });
+  expect(await applyProjectBatch(dir, r.inverse)).toHaveProperty("inverse");
+  expect(readFileSync(project)).toEqual(bytes);
+});
+
+it("keeps the creator's title and accepts the size alone, also through Undo", async () => {
+  const revision = await stage(await stage(null, title("Proposal")), width);
+  writeFileSync(project, Buffer.from(bytes.toString().replace('"Hello"', '"Creator"')));
+  const review = await reviewForCreator(dir, key, revision, [], ctx);
+  expect(review.steps.map((s) => s.change.status)).toEqual(["conflict", "selected"]);
+  expect(review.steps[0]?.call).toEqual(title("Proposal"));
+  const r = await accept(revision);
+  if ("problem" in r) throw new Error(r.reason);
+  expect([textOf(), widthOf()]).toEqual(["Creator", 340]);
+  await applyProjectBatch(dir, r.inverse);
+  expect(textOf()).toBe("Creator");
+  expect(widthOf()).toBe(widthOf(exampleProject()));
+});
+
+it("takes the proposed value of a conflict only when the creator chose it", async () => {
+  const revision = await stage(null, title("Proposal"));
+  writeFileSync(project, Buffer.from(bytes.toString().replace('"Hello"', '"Creator"')));
+  const review = await reviewForCreator(dir, key, revision, [], ctx);
+  const change = review.steps[0]?.change;
+  if (change?.status !== "conflict") throw new Error("no conflict");
+  const r = await accept(revision, [change.field]);
+  if ("problem" in r) throw new Error(r.reason);
+  expect(textOf()).toBe("Proposal");
+});
+
+it("leaves out a change the creator skipped", async () => {
+  const revision = await stage(await stage(null, title("Proposal")), width);
+  const r = await accept(revision, ["skip"]);
+  if ("problem" in r) throw new Error(r.reason);
+  expect([textOf(), widthOf()]).toEqual(["Hello", 340]);
+});
+
+it("refuses after the project changed since the review, and keeps the draft", async () => {
+  const revision = await stage(null, width);
+  const later = Buffer.from(bytes.toString().replace('"Hello"', '"Later"'));
+  const r = await accept(revision, [], { between: () => writeFileSync(project, later) });
+  expect(r).toMatchObject({ problem: {}, refusal: { code: "draft.reviewChanged" } });
+  expect(readFileSync(project)).toEqual(later);
+  expect(await readDraft(dir, key)).toMatchObject({ revision });
+});
+
+it("refuses a draft that changed since the review", async () => {
+  const first = await stage(null, title("Proposal"));
+  const review = await reviewForCreator(dir, key, first, [], ctx);
+  await stage(first, width);
+  const acceptance = { ...key, revision: first, project: review.project, choices: [] };
+  const r = await applyProjectBatch(dir, review.calls, {}, undefined, undefined, ctx, undefined, {
+    ...acceptanceHooks(dir, acceptance, review.calls, review.ids, ctx, allowed),
+  });
+  expect(r).toMatchObject({ refusal: { code: "draft.changed" } });
+  expect(readFileSync(project)).toEqual(bytes);
+});
+
+it("refuses while the creator blocks agent edits", async () => {
+  const revision = await stage(null, width);
+  const stored = async () =>
+    ({ values: { "kinetic.agents.editing": "blocked" } }) as StoredSettings;
+  const r = await accept(revision, [], { stored });
+  expect(r).toMatchObject({ refusal: { code: "agentAccess.blocked" } });
+  expect(readFileSync(project)).toEqual(bytes);
+  expect(await readDraft(dir, key)).toMatchObject({ revision });
+});
+
+it("keeps the draft for another try when the save fails", async () => {
+  const revision = await stage(null, width);
+  const io: Partial<FileIo> = {
+    ...REAL_IO,
+    rename: async (from, to) => {
+      if (to.endsWith("project.json")) throw Object.assign(new Error("held"), { code: "EACCES" });
+      return REAL_IO.rename(from, to);
+    },
+  };
+  const failed = await accept(revision, [], { io });
+  expect(failed).toHaveProperty("problem");
+  expect(readFileSync(project)).toEqual(bytes);
+  expect(await readDraft(dir, key)).toMatchObject({ revision });
+  expect((await readDraft(dir, key))?.interrupted).toBeUndefined();
+  const r = await accept(revision);
+  if ("problem" in r) throw new Error(r.reason);
+  expect(widthOf()).toBe(340);
+});
+
+it("discards without touching the project, and the agent is told", async () => {
+  const revision = await stage(null, width);
+  await discardForCreator(dir, key, revision);
+  expect(readFileSync(project)).toEqual(bytes);
+  expect(await listDrafts(dir)).toEqual([]);
+  await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
+});
+
+it("keeps a discarded draft that changed since the review, for the agent too", async () => {
+  const first = await stage(null, width);
+  const next = await stage(first, title("Proposal"));
+  await expect(discardForCreator(dir, key, first)).rejects.toMatchObject({ code: "changed" });
+  expect(await readDraft(dir, key)).toMatchObject({ revision: next });
+});
+
+it("remembers at most MAX_ENDED ended requests", async () => {
+  await stage(null, width);
+  for (let i = 0; i <= MAX_ENDED; i++)
+    await endDraft(dir, { agent: "Agent", id: `r${i}` }, "discarded");
+  expect(await listDrafts(dir)).toHaveLength(1);
+  const files = await REAL_IO.readdir(join(dir, ".kinetic", "drafts"));
+  expect(files.filter((f) => f.endsWith(".discarded"))).toHaveLength(MAX_ENDED);
+});
+
+it("reads the acceptance the page sends, and nothing else", () => {
+  const hash = "a".repeat(64);
+  const good = { ...key, revision: hash, project: hash, choices: [null, "skip"] };
+  expect(draftAcceptanceOf(good)).toEqual(good);
+  expect(draftAcceptanceOf(undefined)).toBeUndefined();
+  expect(() => draftAcceptanceOf({ ...good, revision: "x" })).toThrow();
+  expect(() => draftAcceptanceOf({ ...good, agent: "../x" })).toThrow();
+  expect(() => draftAcceptanceOf({ ...good, extra: 1 })).toThrow();
+});

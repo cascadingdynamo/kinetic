@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import type { DraftReview } from "../../src/shared/bridge.js";
+import { choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+
+const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
+const call = { type: "setProp", payload: {} };
+const review = (...changes: DraftReview["steps"][number]["change"][]): DraftReview => ({
+  revision: "r",
+  project: "p",
+  interrupted: false,
+  steps: changes.map((change) => ({ call, change })),
+  calls: [],
+  ids: [],
+});
+
+describe("the draft review's rows", () => {
+  const r = review(
+    { status: "selected" },
+    { status: "conflict", field },
+    { status: "blocked", reason: "The timing changed." },
+    { status: "unchanged" },
+  );
+
+  it("takes clean changes, keeps your value where both changed, and offers no blocked one", () => {
+    expect(rowsOf(r).map((row) => [row.kind, row.on])).toEqual([
+      ["take", true],
+      ["both", false],
+      ["blocked", false],
+      ["unchanged", false],
+    ]);
+    expect(countsOf(rowsOf(r))).toEqual({ kept: 1, dropped: 2, both: 1 });
+  });
+
+  it("skips a change, and takes the agent's value only as review showed it", () => {
+    expect(choose(r, [], 0, false)).toEqual(["skip", null, null, null]);
+    expect(choose(r, ["skip"], 0, true)).toEqual([null, null, null, null]);
+    expect(choose(r, [], 1, true)).toEqual([null, field, null, null]);
+    const taken = review({ status: "selected", field });
+    expect(rowsOf(taken)[0]).toMatchObject({ kind: "both", on: true });
+    expect(choose(taken, [field], 0, false)).toEqual([null]);
+  });
+});

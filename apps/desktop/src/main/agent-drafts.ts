@@ -63,7 +63,8 @@ export class DraftError extends Error {
       | "changed"
       | "denied"
       | "full"
-      | "interrupted",
+      | "interrupted"
+      | Ending,
   ) {
     super(`Draft ${code}`);
   }
@@ -101,6 +102,14 @@ export function draftRefusal(code: DraftError["code"]): {
     interrupted: [
       say`Accepting this draft was interrupted: only the user can review it now.`,
       say`Tell the user. Use a new request_id for more changes.`,
+    ],
+    accepted: [
+      say`The user accepted this request's draft, all or in part: the request has ended.`,
+      say`Call find without request_id to see the project. Use a new request_id for more changes.`,
+    ],
+    discarded: [
+      say`The user discarded this request's draft: the request has ended.`,
+      say`Ask the user what to change before you use a new request_id.`,
     ],
   } satisfies Record<DraftError["code"], [Sentence, Sentence]>;
   const [message, fix] = said[code];
@@ -249,10 +258,69 @@ async function open(folder: string, name: string, io: FileIo) {
   }
 }
 
-/** Also usable while the project writer already holds the lock for review. */
+/** Also usable while the project writer already holds the lock for review. A request whose
+    draft the creator accepted or discarded is refused with that, so it never starts again. */
 export async function readDraft(dir: string, key: DraftKey, io: Partial<FileIo> = {}) {
-  const d = await open(folderOf(dir), nameOf(key), ioOf(io));
+  const folder = folderOf(dir);
+  const name = nameOf(key);
+  const d = await open(folder, name, ioOf(io));
+  if (!d) {
+    const ended = await endingOf(folder, name, ioOf(io));
+    if (ended) throw new DraftError(ended);
+  }
   return d && { draft: d.draft, ...d.version };
+}
+
+/** How the creator ended a request's draft (#401). */
+export type Ending = "accepted" | "discarded";
+const ENDINGS: readonly Ending[] = ["accepted", "discarded"];
+/** Ended requests remembered per project. shortcut: an older one is forgotten, and its id could
+    start a new draft or a direct edit; upgrade to a ledger if agents reuse ids that long. */
+export const MAX_ENDED = 64;
+const endingName = (name: string, ending: Ending) => `${name.slice(0, -".json".length)}.${ending}`;
+
+async function endingOf(folder: string, name: string, io: FileIo): Promise<Ending | null> {
+  if (!(await available(folder, io))) return null;
+  for (const ending of ENDINGS) {
+    const found = await io.lstat(join(folder, endingName(name, ending))).catch((e) => {
+      if (e?.code === "ENOENT") return null;
+      throw new DraftError("unreadable");
+    });
+    if (found?.isFile()) return ending;
+    if (found) throw new DraftError("unreadable");
+  }
+  return null;
+}
+
+/** Marks `key`'s request as ended (an empty file beside its draft), or clears that with null.
+    Written before the draft goes, so a crash in between never frees the request id. */
+export async function endDraft(
+  dir: string,
+  key: DraftKey,
+  ending: Ending | null,
+  part: Partial<FileIo> = {},
+) {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  const name = nameOf(key);
+  if (ending) await ensurePlainFolder(io, folder);
+  else if (!(await available(folder, io))) return;
+  await requireFolder(folder, io);
+  for (const other of ENDINGS)
+    if (other !== ending) await io.rm(join(folder, endingName(name, other)));
+  if (!ending) return;
+  await io.writeNew(join(folder, endingName(name, ending)), "").catch((e) => {
+    if (e?.code !== "EEXIST") throw e;
+  });
+  const ended = (await io.readdir(folder)).filter((s) =>
+    /^[a-f0-9]{64}\.(accepted|discarded)$/.test(s),
+  );
+  if (ended.length <= MAX_ENDED) return;
+  const aged = await Promise.all(
+    ended.map(async (s) => ({ s, at: (await io.stat(join(folder, s))).mtimeMs })),
+  );
+  aged.sort((a, b) => a.at - b.at || a.s.localeCompare(b.s));
+  for (const { s } of aged.slice(0, ended.length - MAX_ENDED)) await io.rm(join(folder, s));
 }
 
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {

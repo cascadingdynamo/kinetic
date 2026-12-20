@@ -1,0 +1,42 @@
+.k-drafts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--k-space-3);
+  height: min(54vh, calc(12 * var(--k-control-h)));
+  min-height: 0;
+}
+.k-drafts-pick,
+.k-drafts-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--k-space-1);
+}
+.k-drafts-head {
+  display: flex;
+  justify-content: flex-end;
+}
+.k-drafts-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-drafts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-2);
+  min-height: var(--k-control-h);
+}
+.k-drafts-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

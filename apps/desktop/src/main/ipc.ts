@@ -57,9 +57,18 @@ import {
   type TemplateDef,
 } from "../shared/templates/index.js";
 import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
+import { DraftError, draftRefusal, listDrafts } from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
+import {
+  acceptanceHooks,
+  discardForCreator,
+  draftAcceptanceOf,
+  draftKeyOf,
+  reviewAskOf,
+  reviewForCreator,
+} from "./draft-review.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
@@ -1235,6 +1244,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
+    // an agent's draft the creator accepts (#401), checked again under the write lock
+    const draft = draftAcceptanceOf((metaArg as { draft?: unknown }).draft);
     // an undo step or an outside edit's document only as main handed it out (#205); checked
     // again in the write's turn, where the count is used up, so the same undo sent twice at once
     // runs once
@@ -1275,6 +1286,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
+          ...(draft
+            ? acceptanceHooks(
+                dir,
+                draft,
+                calls,
+                meta.ids ?? [],
+                createOperationContext(table),
+                async () => ({ values: services.settings.all().user }),
+                services.io ?? {},
+              )
+            : {}),
           flip: meta.step === "undo" || meta.step === "redo" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
           // may have read them before this write, so its own read finds nothing new
@@ -1335,6 +1357,40 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     projectWrites = run.catch(() => {});
     return run;
+  });
+  // ---- agents' drafts (#401) ----
+  // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
+  // `draft`, so it is one History entry. A draft Kinetic can't use answers its refusal.
+  const forDraft = async <T>(run: (dir: string) => Promise<T>) => {
+    if (!session) return { refusal: NO_PROJECT_REFUSAL };
+    try {
+      return await run(session.dir);
+    } catch (e) {
+      if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
+      throw e;
+    }
+  };
+  handle("drafts:list", async (e) => {
+    requireUi(e, "drafts:list");
+    return session ? listDrafts(session.dir, services.io ?? {}) : [];
+  });
+  handle("drafts:review", (e, agent: unknown, id: unknown, revision: unknown, choices: unknown) => {
+    requireUi(e, "drafts:review");
+    const key = draftKeyOf(agent, id);
+    const ask = reviewAskOf(revision, choices);
+    const ctx = createOperationContext(components.get());
+    return forDraft((dir) =>
+      reviewForCreator(dir, key, ask.revision, ask.choices, ctx, services.io ?? {}),
+    );
+  });
+  handle("drafts:discard", (e, agent: unknown, id: unknown, revision: unknown) => {
+    requireUi(e, "drafts:discard");
+    const key = draftKeyOf(agent, id);
+    const { revision: seen } = reviewAskOf(revision, []);
+    return forDraft(async (dir) => {
+      await discardForCreator(dir, key, seen, services.io ?? {});
+      return { ok: true as const };
+    });
   });
   // ---- code files (plan Task 48A) ----
   // The open project's files under components/ only (code-files.ts), for the app's own window;

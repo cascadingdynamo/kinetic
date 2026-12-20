@@ -514,6 +514,9 @@ export const BUTTON_VERBS: readonly string[] = [
   "Unmute",
   // "Don't Ask Again", "Don't Save" (copy.md)
   "Don't",
+  // an agent's draft the user reviews (#401)
+  "Accept",
+  "Discard",
 ];
 
 /** Words a button never is, whatever follows. */
