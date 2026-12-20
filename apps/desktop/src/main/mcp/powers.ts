@@ -222,6 +222,11 @@ export function powersOf(
       agent called it. */
   const requestOf = (id: string) =>
     createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
+  /** A request's draft (#401) outlasts the server: a restart must find it, or the request's next
+      edit would go into the project. So no mark of this server: two servers of one agent that
+      give the same id share its draft, which only the creator accepts. Agents stay apart. */
+  const draftIdOf = (id: string) =>
+    createHash("sha256").update(`draft ${id}`).digest("hex").slice(0, 32);
   const refused = (r: Refusal): Extract<ApplyResult, { ok: false }> => ({
     ok: false,
     refusal: { index: null, type: null, at: "", ...r },
@@ -230,7 +235,7 @@ export function powersOf(
   const direct = new Set<string>();
   const directKey = (project: string, agent: string, id: string) =>
     JSON.stringify([project, agent, id]);
-  /** The draft of the request `id` (scoped, `requestOf`), null when it has none. An unreadable
+  /** The draft of the request `id` (`draftIdOf`), null when it has none. An unreadable
       draft is never taken for none. */
   const draftOf = async (project: string, agent: string, id: string | undefined) => {
     if (id === undefined) return null;
@@ -275,7 +280,7 @@ export function powersOf(
     if (request === undefined) return { draft: null };
     const project = await resolveProject(projects, dir);
     if (typeof project !== "string") return project;
-    const key = { agent: agentOf(agent) as string, id: requestOf(request) };
+    const key = { agent: agentOf(agent) as string, id: draftIdOf(request) };
     try {
       const draft = await readViewOf(project, key);
       return { draft: draft && { key, ...draft } };
@@ -301,11 +306,12 @@ export function powersOf(
         ...(label?.trim() ? { label: label.trim() } : {}),
         ...(request === undefined ? {} : { request: requestOf(request) }),
       };
-      const decided = await modeOf(project, own.agent, own.request, mode);
+      const drafted = request === undefined ? undefined : draftIdOf(request);
+      const decided = await modeOf(project, own.agent, drafted, mode);
       if (isRefusal(decided)) return refused(decided);
-      if (decided.mode === "draft" && own.request === undefined) return refused(NO_REQUEST_ID);
+      if (decided.mode === "draft" && drafted === undefined) return refused(NO_REQUEST_ID);
       if (decided.mode === "draft") {
-        const key = { agent: own.agent, id: own.request as string };
+        const key = { agent: own.agent, id: drafted as string };
         const reads = seen.of(project);
         const noRead = await reads.draftReadRefusal(
           readId,
@@ -428,7 +434,7 @@ export function powersOf(
           },
         });
       });
-      if (r.ok && r.written && own.request) direct.add(directKey(project, own.agent, own.request));
+      if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
       return r;
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
@@ -663,7 +669,7 @@ export function powersOf(
         return r.ok ? r : told(r.refusal);
       }
       // a draft holds operations on the project only (#401)
-      const scoped = request === undefined ? undefined : requestOf(request);
+      const scoped = request === undefined ? undefined : draftIdOf(request);
       const decided = await modeOf(project, agentOf(agent) as string, scoped, undefined);
       if (isRefusal(decided)) return decided;
       if (decided.mode === "draft") return SETTING_NOT_IN_DRAFT;

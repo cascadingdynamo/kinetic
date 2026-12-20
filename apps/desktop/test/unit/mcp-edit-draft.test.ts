@@ -199,6 +199,24 @@ describe("a request's mode", () => {
     expect(projectText()).toBe(before);
   });
 
+  it("finds the request's draft after the server starts again, and never edits directly for it", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    const before = projectText();
+    server = serve();
+    // the probe: a project read and no mode, under Edit Directly
+    const probe = await server.call(await editOf(650));
+    expect(probe.data.saved).not.toBe(true);
+    expect(projectText()).toBe(before);
+    const ownRead = { read_id: await server.look({ request_id: "r1" }) };
+    expect(code(await server.call(await editOf(650, { ...ownRead, mode: "direct" })))).toBe(
+      "workMode.bound",
+    );
+    const r = await server.call(await editOf(650, ownRead));
+    expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(projectText()).toBe(before);
+    expect(await drafts()).toHaveLength(1);
+  });
+
   it("refuses when the saved default can't be used", async () => {
     store({ [WORK_MODE_ID]: "live" });
     const before = projectText();
