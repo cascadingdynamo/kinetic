@@ -143,5 +143,10 @@ describe("the ending's hidden window", () => {
       values?: Record<string, unknown>;
     };
     expect(saved.values?.["kinetic.output.runsKept"]).toBe(21);
+    // no restart came: the next start follows When Kinetic Starts
+    const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
+      reopenAtStart?: boolean;
+    };
+    expect(state.reopenAtStart).toBeUndefined();
   });
 });
