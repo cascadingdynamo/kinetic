@@ -45,4 +45,13 @@ describe("the bundler's host", () => {
     expect((await ask(b, "/a")).code).toBe(a);
     expect((await ask(b, "/b")).code).not.toBe(bb);
   });
+
+  it("finishes every build when more projects build at once than workers stay", async () => {
+    const b = guardedWasmBundler(workerFile, { maxWorkers: 2 });
+    const roots = ["/a", "/b", "/c", "/d", "/e"];
+    const all = Promise.all(roots.map((r) => ask(b, r)));
+    const late = new Promise((_, fail) => setTimeout(() => fail(new Error("starved")), 4000));
+    const out = (await Promise.race([all, late])) as { code: string | null }[];
+    expect(out.every((o) => o.code !== null)).toBe(true);
+  });
 });
