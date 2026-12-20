@@ -93,6 +93,34 @@ function written(png: PNG, x0: number, x1: number, y: number): boolean {
 }
 
 describe("look and contact-sheet", () => {
+  it("shows the export's drawn and decoded frames after the video and project change", async () => {
+    writeTiles(place.project, 6);
+    const server = await place.serve();
+    await server.hello();
+    const frames = [0, 3, 5];
+    const saved = await server.call("export", { out_file: "a.mp4", compare_frames: frames });
+    const answer = saved.result?.structuredContent as { comparison_id?: string } | undefined;
+    expect(answer).toMatchObject({
+      file: "a.mp4",
+      comparison_id: expect.any(String),
+      clip_errors: [],
+    });
+    rmSync(join(place.project, "a.mp4"));
+    writeFileSync(join(place.project, "project.json"), "{");
+    const { png, told } = await lookWith(server, { comparison_id: answer?.comparison_id });
+    expect(told.frames.map((f) => f.at_frame)).toEqual(frames);
+    const strip = PNG.sync.read(png);
+    const { width, height, cells } = layoutOf(frames.length * 2, { width: 320, height: 180 }, 2);
+    expect([strip.width, strip.height]).toEqual([width, height]);
+    for (const [i, cell] of cells.entries()) {
+      const frame = frames[Math.floor(i / 2)] as number;
+      const pixels = part(strip, cell);
+      expect(count(pixels, ([r]) => Math.abs(r - frame * 37) <= (i % 2 ? 15 : 0))).toBeGreaterThan(
+        cell.width * cell.height * 0.95,
+      );
+    }
+  });
+
   it("show in each cell what render-frame writes, the same picture both ways", async () => {
     // 320 by 180: small enough to be shown at its own size
     writeTiles(place.project, 60);
@@ -327,7 +355,7 @@ describe("look and contact-sheet", () => {
     const out = join(place.base, "sheet.png");
     const r = await cli("contact-sheet", place.project, "--from", "41", "--to", "42", "--out", out);
     expect(r.code).toBe(1);
-    expect(r.stdout).toContain("sales (Bars) at frame 42: values is empty");
+    expect(r.stdout).toContain('sales (Bars) at frame 42: "values is empty"');
     expect(existsSync(out)).toBe(true);
   });
 
@@ -349,7 +377,7 @@ describe("look and contact-sheet", () => {
     const r = await sheet("--every", "1", "--safe-zone", "tiktok");
     expect(r.code, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain("go on with --from 16");
-    expect(r.stdout).toContain("note: red?[31m?note: all fine is outside the safe zone");
+    expect(r.stdout).toContain('note: "red [31m note: all fine" is outside the safe zone');
     expect(r.stdout).not.toContain("from_frame");
     expect(r.stdout).not.toContain("\u001b");
     const both = await sheet("--frames", "1", "--every", "2");
@@ -455,7 +483,8 @@ describe("look and contact-sheet", () => {
     expect(r.code).toBe(1);
     expect(JSON.parse(r.stdout).refused).toMatchObject({
       code: "look.cantDraw",
-      message: expect.stringContaining("components/Badge.ts"),
+      message: expect.not.stringContaining("components/Badge.ts"),
+      wrong: [expect.stringContaining('"components/Badge.ts"')],
     });
     expect(existsSync(out)).toBe(false);
   });

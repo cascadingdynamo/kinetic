@@ -522,18 +522,28 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     "$width px: at 200% Interface Size in the default window, names stack over their values (R3)",
     async ({ width, height }) => {
       const { a } = await openCopy(withColour, [width, height]);
-      await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`);
-      await a.waitFor("window.innerWidth <= 700", { label: "the 200% zoom" });
+      // The window can grow to its scaled minimum as the page zooms.
+      const base = (await a.ui("window.devicePixelRatio")) as number;
+      const zoom = 2;
+      await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", ${zoom}).then(() => 0)`);
+      await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - ${zoom}) < 0.05`, {
+        label: "the 200% zoom",
+      });
       await a.settle();
+      expect(await a.zoom()).toBeCloseTo(zoom, 6);
       expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
       // a name sits over its value: the box starts on the next line
       const FONT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Font")`;
       await select(a, ["cap1"]);
       await a.waitFor(`!!${FONT}`, { label: "Font" });
       expect(
-        await a.ui(
-          `${FONT}.querySelector("select").getBoundingClientRect().top >= ${FONT}.querySelector(".k-insp-name").getBoundingClientRect().bottom - 0.5`,
-        ),
+        await a.ui(`(() => {
+          const row = ${FONT};
+          const name = row.querySelector(".k-insp-name").getBoundingClientRect();
+          const value = row.querySelector("select").getBoundingClientRect();
+          return name.width > 0 && name.height > 0 && value.width > 0 && value.height > 0 &&
+            value.top >= name.bottom - 0.5;
+        })()`),
       ).toBe(true);
     },
   );

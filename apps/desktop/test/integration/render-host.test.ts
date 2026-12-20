@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +59,7 @@ function pixel(png: PNG, x: number, y: number): string {
 }
 
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-rh-"));
+const profile = join(tmpRoot, "profile");
 let n = 0;
 /** Writes a project folder: 200x200, 30 fps, 30 frames, black background, by default. */
 function makeProject(o: {
@@ -116,7 +119,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as AddressInfo).port;
-  d = await startDriver();
+  d = await startDriver({ env: { KINETIC_USER_DATA: profile } });
 });
 afterAll(async () => {
   await d?.quit();
@@ -267,7 +270,7 @@ export default defineComponent({
     expect(r.error).toEqual({
       name: "RenderBlockedError",
       message: expect.stringMatching(
-        /components\/Frozen\.ts didn't finish loading in 1\.5 s: a loop that never ends, or slow code outside draw/,
+        /"components\/Frozen\.ts" didn't finish loading in 1\.5 s: a loop that never ends, or slow code outside draw/,
       ),
     });
     expect(r.ms).toBeLessThan(10_000);
@@ -309,7 +312,7 @@ throw new Error("no such thing");`,
     const r = await d.call<OwnHost>(call);
     expect(r, r.error?.message).toMatchObject({ ok: true });
     expect(r.problems?.map((p) => p.message)).toContainEqual(
-      expect.stringMatching(/failed to load: no such thing/),
+      expect.stringMatching(/failed to load: "no such thing"/),
     );
   });
 
@@ -374,7 +377,7 @@ throw new Error("no such thing");`,
       expect.objectContaining({
         severity: "error",
         file: "components/Broken.ts",
-        message: expect.stringContaining('prop "title" is not a prop definition'),
+        message: expect.stringContaining("prop 'title' is not a prop definition"),
       }),
     ]);
     expect(r.clipErrors.map((e) => [e.clipId, e.kind])).toEqual([["broken", "unknown-component"]]);
@@ -481,7 +484,8 @@ describe("RenderHost.checkFrames", () => {
       last: 3,
     });
     expect(checked.ok).toBe(false);
-    expect(drawn).toContain(checked.error?.message);
+    expect(checked.error?.message).toContain("The render worker stopped");
+    expect(drawn).toContain(JSON.stringify(checked.error?.message));
   });
 
   it("times the drawing, and names the clips of a frame that takes longer than it has", async () => {
@@ -648,6 +652,25 @@ describe("RenderHost.exportMp4", () => {
     expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
   });
 
+  it("keeps the frames already encoded when a draw times out", async () => {
+    const dir = makeProject({
+      settings: { durationFrames: 7, fps: 24 },
+      clips: [[clip("slow", "Slow", { duration: 7 })]],
+      components: {
+        Slow: component("Slow", "draw(_ctx,_props,time) { if(time.frame===3)while(true){} }"),
+      },
+    });
+    const out = join(mkdtempSync(join(tmpRoot, "out-")), "out.mp4");
+    const r = await d.call<ExportResult>({ cmd: "export", dir, out });
+    expect(r.error).toBeUndefined();
+    expect(r.clipErrors).toMatchObject([{ clipId: "slow", frame: 3, kind: "timed-out" }]);
+    expect(r.progress).toEqual(Array.from({ length: 7 }, (_, i) => [i + 1, 7]));
+    const input = new Input({ source: new BufferSource(readFileSync(out)), formats: ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack();
+    expect(await track?.computePacketStats()).toMatchObject({ packetCount: 7 });
+    input.dispose();
+  });
+
   it("writes one crash report for a rejection repeated on every frame", async () => {
     const dir = makeProject({
       components: {
@@ -706,6 +729,36 @@ describe("RenderHost.exportMp4", () => {
 });
 
 describe("render host crashes", () => {
+  it("draws the unaffected clip and refuses to export over an existing video", async () => {
+    const dir = makeProject({
+      components: { Panel: component("Panel", "draw() {}") },
+      clips: [
+        [clip("panel", "Panel", { transform: { scale: 0.25 } })],
+        [clip("bar", "Rect", { props: { w: 200, h: 40, fill: "#00ff00" }, transform: { y: -80 } })],
+      ],
+    });
+    const { componentCode } = await loadProjectFolder(dir);
+    if (componentCode === null) throw new Error("test component did not build");
+    // A separate process recorded a validated draw. No dangerous component code is necessary.
+    new RenderRecovery(profile).lost(recoveryFile(dir, componentCode), {
+      clipId: "panel",
+      component: "Panel",
+      frame: 3,
+    });
+    const frame = await d.call<RenderResult>({ cmd: "render", dir, frame: 10 });
+    expect(frame.clipErrors).toMatchObject([{ kind: "crashed", clipId: "panel", frame: 10 }]);
+    const picture = decode(frame.png);
+    expect(pixel(picture, 100, 100)).toBe("#ff2d55");
+    expect(pixel(picture, 100, 20)).toBe("#00ff00");
+    const out = join(tmpRoot, "keep.mp4");
+    writeFileSync(out, "keep");
+    const result = await d.call<ExportResult>({ cmd: "export", dir, out });
+    expect(result).toMatchObject({ ok: false, error: { name: "RenderBlockedError" } });
+    expect(result.error?.message).toContain("Panel");
+    expect(readFileSync(out, "utf8")).toBe("keep");
+    expect(existsSync(`${out}.partial`)).toBe(false);
+  });
+
   it("writes a renderer-gone report, rejects the pending job, and recovers", async () => {
     // a frozen draw keeps the job pending (watchdog: 3 s) while the renderer is crashed at 1 s
     const dir = makeProject({

@@ -8,7 +8,9 @@ How to write one is in [generated/guides.md](../generated/guides.md#guidecompone
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
 - A clip with modifiers (Shadow, Blur...) is drawn on its own transparent layer first, so `ctx.globalCompositeOperation` inside `draw` mixes only with what the same clip drew, not with the clips below; the finished clip then lands on the frame normally. Without modifiers it mixes with the frame as usual.
 
-The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary (no Node, no network, a watchdog for frozen draws: see [rendering](rendering.md)).
+The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time. The worker limits access to Node and the network, and a watchdog stops a frozen draw. It still shares a process with the page that started it.
+
+If that process dies during an identified draw, Kinetic reports a `crashed` clip error. All clips of that component in the project get placeholders and export stops. Change the component code or use the retry action in Live Checks. Editing the clip's props alone leaves it disabled. See [renderer crash recovery](rendering.md#crashes).
 
 WebGL is allowed as an experiment (owner, #496): what agents are told about its hardware and its pixels is in [`guide:limits`](../generated/guides.md#guidelimits).
 
@@ -31,4 +33,6 @@ Only top-level TypeScript files in the components folder are entries. Declaratio
 - `"kinetic"` is provided by the renderer, not installed.
 - A component whose definition is rejected (bad name, malformed prop such as `p.text` for `p.text()`) is a `component-build` error naming its file, component and prop. Only that component is left out: its clips draw placeholders, the others render.
 - Bare npm imports resolve only from the project's own `node_modules`, never from the app's. Blocked: `node:*`, every Node built-in and `electron`. A blocked or unresolvable import is a `component-build` problem with file, line and column.
+- Kinetic checks the `main`, `module` and `browser` paths in a package against the same project boundary as a direct import, including links and implied filenames. esbuild still chooses the entry and handles conditional exports. Install packages in `node_modules`. Yarn Plug’n’Play files are unsupported.
+- Use relative imports for shared files. Kinetic accepts compiler options in the project's TypeScript and JavaScript configuration files but refuses `extends`, `baseUrl` and `paths`, even for local targets. Configuration files Kinetic checks must be readable and at most 1 MiB each.
 - Asset paths in the project file are relative to the project folder and must stay inside it.

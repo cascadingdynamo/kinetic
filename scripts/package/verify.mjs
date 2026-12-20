@@ -32,7 +32,7 @@ import { checkVersion, gitVersions } from "./version.mjs";
 const MB = 1024 * 1024;
 
 /** Each package: its kind, the target that builds it, and its file name (the version is $1). */
-const PACKAGES = [
+export const PACKAGES = [
   {
     kind: "win",
     target: "win",

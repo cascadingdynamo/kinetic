@@ -123,7 +123,7 @@ describe("errors from main after IPC (#322)", () => {
   it("a batch that failed in main is refused with main's words, not Electron's wrapper", () => {
     expect(
       batchFailed(acrossIpc(new ProjectError("Folder is gone"), "project:applyBatch")),
-    ).toEqual({ code: "batch.failed", message: "The change failed: Folder is gone" });
+    ).toEqual({ code: "batch.failed", message: 'The change failed: "Folder is gone"' });
   });
 
   it("guard: every error class's name in the source survives the unwrap", () => {

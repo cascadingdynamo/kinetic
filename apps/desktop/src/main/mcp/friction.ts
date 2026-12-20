@@ -7,6 +7,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { quoted } from "@kinetic/engine";
 import { operationTypes } from "@kinetic/project";
 import { z } from "zod";
 import { readPlainFile } from "../bounded-file.js";
@@ -27,12 +28,13 @@ const CODES = new Set(
   approval.unanswered approval.waiting arguments.badValue arguments.missing arguments.unknown
   arguments.wrongType asset.badPath asset.notFound asset.path batch.badLabel batch.empty
   batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
-  clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badName
+  clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badFrames export.badName
   export.blocked export.cannotWrite export.exists export.inUse export.noFolder export.notMp4
   export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
   find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
-  look.beforeGone look.cantDraw look.cantFollow look.noChanges look.noClip look.notAlike
+  look.beforeGone look.cantDraw look.cantFollow look.comparisonAlone look.comparisonGone
+  look.noChanges look.noClip look.notAlike
   look.notThere look.oneCrop look.oneList look.oneWay look.stalled look.tooMany look.zoneNotForSize
   modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
   moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside
@@ -311,7 +313,7 @@ export async function frictionReport(dir: string): Promise<FrictionReport[]> {
 
 function parsed(row: string): unknown {
   try {
-    return JSON.parse(row);
+    return JSON.parse(row) as unknown;
   } catch {
     return undefined;
   }
@@ -369,7 +371,7 @@ export function frictionText(report: readonly FrictionReport[]): string {
         lines.push(
           `    ${r.count} x ${r.code}${r.fields.length > 0 ? ` (${r.fields.join(", ")})` : ""}`,
         );
-      for (const n of t.notes) lines.push(`    ${n.kind}: "${n.note}"`);
+      for (const n of t.notes) lines.push(`    ${n.kind}: ${quoted(n.note)}`);
     }
   }
   return lines.join("\n");

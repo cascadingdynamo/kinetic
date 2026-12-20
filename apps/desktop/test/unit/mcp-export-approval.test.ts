@@ -16,7 +16,7 @@ import {
 import { join, win32 } from "node:path";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimPartial, writeVideo } from "../../src/main/export-partial.js";
+import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
@@ -79,7 +79,7 @@ beforeEach(() => {
     try {
       await drawing();
       signal?.throwIfAborted();
-      await writeVideo(claimed.handle, VIDEO);
+      await writeVideoChunk(claimed.handle, 0, VIDEO, 0);
       await claimed.finish(out);
     } catch (e) {
       await claimed.discard();
@@ -145,6 +145,40 @@ const usesAsset = (path: string) =>
 const A = { out_file: "a.mp4" };
 
 describe("one question for all an export needs", () => {
+  it("refuses invalid comparison frames before a question or a write", async () => {
+    for (const choice of ["ask", "allowed"]) {
+      values = { [EXPORTS]: choice, [OUTSIDE]: choice };
+      for (const compare_frames of [
+        [],
+        [-1],
+        [1.5],
+        [1, 1],
+        [3, 2],
+        [300],
+        Array.from({ length: 9 }, (_, i) => i),
+      ]) {
+        const answer = await call({ out_file: "../Movies/a.mp4", compare_frames });
+        expect(answer.asks).toBeUndefined();
+        expect(answer.isError).toBe(true);
+        expect(text(answer)).toContain("compare_frames");
+      }
+    }
+    expect(exportMp4).not.toHaveBeenCalled();
+    expect(readdirSync(join(base, "Movies"))).toEqual([]);
+  });
+
+  it("approves only the chosen frames and keeps the saved video when there is no picture", async () => {
+    const input = { ...A, compare_frames: [0, 299] };
+    const asked = await call(input);
+    expect(question(asked)).toContain("frames 0, 299");
+    expect((await call({ ...A, compare_frames: [1] }, yes(asked))).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
+    const answer = await call(input, yes(asked));
+    expect(answer.structuredContent).toMatchObject({ file: A.out_file, comparison_id: null });
+    expect(read(A.out_file)).toBe(VIDEO.toString());
+    expect(question(await call({ ...A, overwrite: true }))).toContain("replace");
+  });
+
   it.each([
     ["both rows", { [EXPORTS]: "ask", [OUTSIDE]: "ask" }],
     ["only the row for files outside", { [EXPORTS]: "allowed" }],
@@ -535,6 +569,19 @@ describe("a yes gets past no other check", () => {
     expect((await agreed(A)).isError).toBeUndefined();
     const [drawn] = exportMp4.mock.calls[0] as Parameters<PowerHost["exportMp4"]>;
     expect(JSON.stringify(drawn.json)).not.toContain("#202020");
+  });
+
+  it("checks the file and permission again but compares the video already drawn", async () => {
+    const input = { ...A, compare_frames: [299] };
+    drawing = () => (values[EXPORTS] = "blocked");
+    expect(text(await agreed(input))).toContain("agentAccess.blocked");
+    expect(existsSync(join(dir, A.out_file))).toBe(false);
+    values[EXPORTS] = "ask";
+    drawing = () =>
+      save((doc) => {
+        doc.settings.durationFrames = 12;
+      });
+    expect((await agreed(input)).structuredContent).toMatchObject({ file: A.out_file });
   });
 });
 

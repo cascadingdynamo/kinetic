@@ -7,9 +7,12 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { jsonBytes } from "@kinetic/engine";
 import {
   createOperationContext,
+  DEVICES,
   type OperationCall,
   seededContext,
   type Touched,
+  writeZoneSetFile,
+  type ZoneSet,
 } from "@kinetic/project";
 import {
   BrowserWindow,
@@ -43,6 +46,7 @@ import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
+import type { SafeZoneSource } from "../shared/safe-zone-files.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
@@ -59,7 +63,7 @@ import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
-import { listSafeZoneSets } from "./library.js";
+import { listSafeZoneSets, SAFE_ZONES_FILE_MAX, SAFE_ZONES_MAX_DEPTH } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
 import { ownSetupBlock } from "./mcp/projects.js";
@@ -68,18 +72,24 @@ import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { readCache, writeCache } from "./project-cache.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
-import { missingRecentFolders, ProjectSession } from "./project-session.js";
+import { missingRecentFolders, ProjectSession, watchFolder } from "./project-session.js";
 import {
   applyProjectBatch,
   forgetProjectBytes,
   type OutsideChange,
   outsideExact,
 } from "./project-write.js";
+import { PreviewRecovery, type RenderRecovery } from "./render-recovery.js";
+import {
+  exportSafeZoneSet,
+  importSafeZoneSet,
+  openSafeZoneSet,
+  saveSafeZoneSet,
+} from "./safe-zone-files.js";
 import {
   addRecent,
   checkPlainJson,
   checkScopedWrite,
-  MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
   PROJECT_PAYLOAD,
@@ -94,7 +104,12 @@ import {
   writeExportFile,
 } from "./settings-transfer.js";
 import { SnapshotSession, snapshotExpired } from "./snapshot-session.js";
-import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
+import {
+  listSnapshots,
+  OpeningComponents,
+  ProjectSnapshots,
+  snapshotsKeptOf,
+} from "./snapshots.js";
 import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
@@ -102,6 +117,7 @@ import { readNewProjectRequest } from "./templates/request.js";
 import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
+  recovery?: RenderRecovery;
   settings: SettingsService;
   /** The notices from loading settings, handed to the UI one at a time (each a toast). Later
       notices (`queueNotice`) join the same queue. */
@@ -122,12 +138,12 @@ export interface BridgeServices {
   /** Where the language files are (`localesDirFor`); none means English only. */
   localesDir?: string | undefined;
   /** Where settings export and import ask for their file; the system dialogs when left out. */
-  settingsFiles?: SettingsFileDialogs | undefined;
+  settingsFiles?: JsonFileDialogs | undefined;
   /** This build's version, written into an exported settings file. */
   appVersion?: string | undefined;
-  /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
-      library is empty. */
+  /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
+  safeZoneFiles?: JsonFileDialogs | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -186,20 +202,18 @@ export function isAppPage(
   return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
 }
 
-/** The two file pickers of settings export and import: a path, or null when cancelled. */
-export interface SettingsFileDialogs {
-  /** Where to save; the dialog itself asks before replacing a file. */
-  chooseExport(win: BrowserWindow | undefined): Promise<string | null>;
-  chooseImport(win: BrowserWindow | undefined): Promise<string | null>;
+/** Main supplies the suggested file name. Null means the user cancelled. */
+export interface JsonFileDialogs {
+  chooseExport(win: BrowserWindow | undefined, name: string): Promise<string | null>;
+  chooseImport(win: BrowserWindow | undefined, name: string): Promise<string | null>;
 }
 
-/** The system's save and open dialogs, starting at `defaultPath` (a folder and the file name). */
-export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDialogs {
+export function systemJsonFileDialogs(folder: string): JsonFileDialogs {
   const filters = [{ name: "JSON", extensions: ["json"] }];
   return {
-    async chooseExport(win) {
+    async chooseExport(win, name) {
       const options = {
-        defaultPath,
+        defaultPath: join(folder, name),
         filters,
         // Linux asks before replacing a file only when told to (Windows and macOS always do)
         properties: ["showOverwriteConfirmation" as const, "createDirectory" as const],
@@ -209,9 +223,9 @@ export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDial
         : await dialog.showSaveDialog(options);
       return r.canceled || !r.filePath ? null : r.filePath;
     },
-    async chooseImport(win) {
+    async chooseImport(win, name) {
       const options = {
-        defaultPath,
+        defaultPath: join(folder, name),
         filters,
         properties: ["openFile" as const],
       };
@@ -224,6 +238,8 @@ export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDial
 }
 
 export interface BridgeHandlers {
+  /** The UI process died. Return the project's name when it had to close. */
+  rendererGone(close: boolean): Promise<string | undefined>;
   /**
    * Opens a project the app was asked to open (command line, second launch, last project).
    * Until the page listens, the newest request waits. A failure is sent to the page, which
@@ -243,7 +259,7 @@ export interface BridgeHandlers {
   flushProjectPrefs(): boolean;
   /** Resolves once every snapshot of the open project asked for so far has ended (tests). */
   whenSnapshotsTaken(): Promise<void>;
-  /** Leave no project snapshot running at the shared ending's writes deadline. */
+  /** Finish snapshots and file writes before the shared ending's deadline. */
   finishSnapshots(): Promise<void>;
   dispose(): void;
 }
@@ -283,7 +299,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ipcMain.on(channel, fn as (e: IpcMainEvent, ...args: unknown[]) => void);
     listened.push(channel);
   };
-  /** True while a restart saves: settings writes are refused (they would come after the save). */
+  /** Settings and library writes must stop while a restart saves. */
   let restarting = false;
   const refuseWhileRestarting = (call: string) => {
     if (restarting) throw new Error(`${call}: Kinetic is restarting`);
@@ -311,11 +327,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // ---- settings import and export (settings-transfer.ts) ----
   // Both write (a file the user picks, and settings.json), so only our own window may call them.
   const transfer = new SettingsTransfer(services.settings, services.appVersion ?? "0.0.0-dev");
-  const pickers = services.settingsFiles ?? systemSettingsFileDialogs(DEFAULT_EXPORT_NAME);
+  const pickers = services.settingsFiles ?? systemJsonFileDialogs("");
   const winOf = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
   handle("settings:exportTo", async (e) => {
     requireUi(e, "settings:exportTo");
-    const path = await pickers.chooseExport(winOf(e));
+    const path = await pickers.chooseExport(winOf(e), DEFAULT_EXPORT_NAME);
     if (!path) return { cancelled: true };
     const out = transfer.exportText();
     if ("problem" in out) return out;
@@ -331,7 +347,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   handle("settings:importPlan", async (e) => {
     requireUi(e, "settings:importPlan");
-    const path = await pickers.chooseImport(winOf(e));
+    const path = await pickers.chooseImport(winOf(e), DEFAULT_EXPORT_NAME);
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
     const r = "problem" in read ? read : transfer.plan(read.text);
@@ -461,13 +477,63 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   // ---- library ----
-  // Read-only: the page gets each file's name and parsed JSON, never a path, and can't choose
-  // what is read (the folder is fixed here; see main/library.ts for the confinement).
+  // The page can name a library file but never chooses a folder or external path.
   handle("library:safeZones", async (e) => {
     requireUi(e, "library:safeZones");
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
-  // The library code's one write: the folder itself, made empty if missing, at the fixed path.
+  function zoneDirectory(e: IpcMainInvokeEvent, call: string) {
+    requireUi(e, call);
+    refuseWhileRestarting(call);
+    if (!services.safeZonesDir) throw new Error(`${call} is unavailable`);
+    return services.safeZonesDir;
+  }
+  const zoneFileName = "safe-zones.json";
+  function zonePickers(e: IpcMainInvokeEvent, call: string) {
+    zoneDirectory(e, call);
+    if (!services.safeZoneFiles) throw new Error(`${call} is unavailable`);
+    return services.safeZoneFiles;
+  }
+  function checkZoneInput(set: ZoneSet, call: string) {
+    if (!set || typeof set !== "object" || Array.isArray(set))
+      throw new Error(`${call} expects a set`);
+    // Bound shared references before parsing. Allow room for the registry id, absent on disk.
+    checkPlainJson(set, 2 * SAFE_ZONES_FILE_MAX, call, {
+      maxDepth: SAFE_ZONES_MAX_DEPTH,
+      zero: true,
+    });
+  }
+  const zoneWrites = new Set<Promise<unknown>>();
+  function trackZoneWrite<T>(write: Promise<T>) {
+    zoneWrites.add(write);
+    return write.finally(() => zoneWrites.delete(write));
+  }
+  handle("library:openSafeZoneSet", (e, file: string) =>
+    openSafeZoneSet(zoneDirectory(e, "library:openSafeZoneSet"), file),
+  );
+  handle("library:saveSafeZoneSet", (e, set: ZoneSet, source: SafeZoneSource | null) => {
+    const call = "library:saveSafeZoneSet";
+    const dir = zoneDirectory(e, call);
+    checkZoneInput(set, call);
+    return trackZoneWrite(saveSafeZoneSet(dir, set, source));
+  });
+  handle("library:importSafeZoneSet", async (e) => {
+    const call = "library:importSafeZoneSet";
+    const path = await zonePickers(e, call).chooseImport(winOf(e), zoneFileName);
+    // Recheck the page and restart gate after a native picker, just before file access.
+    zoneDirectory(e, call);
+    return path ? importSafeZoneSet(path) : null;
+  });
+  handle("library:exportSafeZoneSet", async (e, set: ZoneSet) => {
+    const call = "library:exportSafeZoneSet";
+    const dialogs = zonePickers(e, call);
+    checkZoneInput(set, call);
+    const checked = writeZoneSetFile(set, DEVICES);
+    if (!checked.ok) return checked;
+    const path = await dialogs.chooseExport(winOf(e), zoneFileName);
+    const dir = zoneDirectory(e, call);
+    return path ? trackZoneWrite(exportSafeZoneSet(dir, path, set)) : null;
+  });
   handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
@@ -587,7 +653,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   /** Every open's copy, also of a project that then wasn't installed. */
   let openCopies: Promise<void> = Promise.resolve();
   async function finishSnapshots(): Promise<void> {
-    await Promise.all([writesDone(snapshots ?? browser?.store), openCopies]);
+    await Promise.all([writesDone(snapshots ?? browser?.store), openCopies, ...zoneWrites]);
   }
   /** True once `work` has ended, false at the bound. */
   async function inTime(work: Promise<unknown>): Promise<boolean> {
@@ -628,6 +694,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   /** Code file changes run one at a time too, each on the files the last one left. */
   let codeWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
+  /** The previous page's project writes, including any still finishing when it left. */
+  let previousPage: { through?: number } | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
@@ -671,6 +739,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
     let opened = false;
+    const opening = new OpeningComponents();
     /** Outside saves the new session saw before it became the open one: told after its open. */
     const early: OutsideChange[] = [];
     try {
@@ -684,12 +753,19 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
           // Later payloads are the watcher's (reload, gone): straight to the page.
           if (session !== next || wc.isDestroyed()) return;
-          // A page reload gets the last good project again, as an open.
-          if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
-          wc.send("project:payload", p);
+          const message = preview?.attach(p, next.latestWrite) ?? p;
+          // A page reload gets the last drawable project again, as an open.
+          if (message.load) lastPayload = { ...p, changed: [], reason: "open" };
+          // Until that queue drains, no write from the new page can have started.
+          const through = previousPage && (previousPage.through ?? next.latestWrite);
+          wc.send(
+            "project:payload",
+            through && p.writes === through ? { ...message, previousPageWrite: true } : message,
+          );
         },
         {
           ...(services.io ? { io: services.io } : {}),
+          opening,
           onOutside: (c) => {
             if (!opened || session !== next) early.push(c);
             else publishOutside(c, wc);
@@ -747,7 +823,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     // Before the wait for the old project: another program may change this one's components
     // meanwhile. Of the bytes the open read, so a save just after the open is not in it.
-    void snaps.take("open", next.openedBytes ?? undefined);
+    void snaps.take("open", next.openedBytes ?? undefined, opening);
     openCopies = openCopies.then(() => snaps.whenIdle());
     const freed = await releaseSnapshots();
     // Watches start before prefs and the previous project's snapshot have landed.
@@ -771,6 +847,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     issued.clear(); // and no undo handed out before belongs to it
     outsideSaves.length = 0;
     session = next;
+    previousPage = undefined;
     components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
@@ -778,10 +855,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // its opening copy is never waited for: the project is open whether or not it can be taken
     snapshots = snaps;
     if (copyFailed) snapshotFailed(...copyFailed);
-    browser = new SnapshotSession(next.dir, snaps, next, services.io);
+    browser?.discardPreview();
+    browser = new SnapshotSession(next.dir, snaps, next, services.io, preview);
     lastPayload = payload;
     wc.send("project:payload", {
-      ...payload,
+      ...(preview?.attach(payload) ?? payload),
       localPrefs: { ...loaded.prefs.values() },
     });
     for (const c of early.splice(0)) publishOutside(c, wc);
@@ -817,6 +895,34 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
+  const preview =
+    services.recovery &&
+    new PreviewRecovery(services.recovery, (id, state) =>
+      uiContents()?.send("project:renderState", id, state),
+    );
+  let unwatchRecovery: (() => void) | undefined;
+  if (services.recovery && preview) {
+    try {
+      const watcher = watchFolder(services.recovery.userData, false, (name) =>
+        preview.refresh(name),
+      );
+      watcher.onError(() => watcher.close());
+      unwatchRecovery = () => watcher.close();
+    } catch {
+      // The next project load still picks up another process's crashes.
+    }
+  }
+  handle("project:beginPreview", (e, id: unknown, revision: unknown) => {
+    requireUi(e, "project:beginPreview");
+    return preview?.beginPreview(id, revision) ?? false;
+  });
+  listen("project:slowDraw", (e, id: unknown, draw: unknown) => {
+    if (fromUi(e)) preview?.slow(id, draw);
+  });
+  handle("project:retryRender", (e, id: unknown, revision: unknown, clip: unknown) => {
+    requireUi(e, "project:retryRender");
+    return preview?.retry(id, revision, clip) ?? false;
+  });
   /** A toast now, or when the page next starts if it isn't listening yet. */
   const notifyUi = (notice: Notice) => {
     const wc = uiContents();
@@ -851,6 +957,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   }
 
   listen("project:listening", (e) => {
+    // Reattaching gives the page a new load id. A subframe cannot invalidate an active draw.
+    if (preview && !fromUi(e)) return;
+    browser?.discardPreview();
     listening = true;
     if (pending) {
       const { dir, restore } = pending;
@@ -858,10 +967,18 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
       // The page was reloaded: it starts empty, so it gets the open project again, with its
-      // project-local prefs as they are now.
+      // project-local prefs as they are now. Keep the cached read's own version. Replies
+      // for writes already queued belong to the old page, even if they land after this open.
+      const active = session;
+      const boundary: { through?: number } = {};
+      previousPage = boundary;
+      void projectWrites.then(() => {
+        boundary.through = active.latestWrite;
+      });
+      const reopened = preview?.attach(lastPayload) ?? lastPayload;
       e.sender.send(
         "project:payload",
-        localNow ? { ...lastPayload, localPrefs: { ...localNow.values() } } : lastPayload,
+        localNow ? { ...reopened, localPrefs: { ...localNow.values() } } : reopened,
       );
     }
   });
@@ -917,7 +1034,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (typeof replaceRecent !== "string") throw new Error("project:open expects an old folder");
     }
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    if (!session) browser = undefined;
+    if (!session) {
+      browser?.discardPreview();
+      browser = undefined;
+    }
     const opening = openProject(dir, e.sender, replaceRecent);
     const mine = latest;
     const answer = await opening;
@@ -930,7 +1050,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           kept: () => snapshotsKeptOf(local.prefs.values()),
           ...(services.io ? { io: services.io } : {}),
         });
-        browser = new SnapshotSession(dir, recovery, undefined, services.io);
+        browser = new SnapshotSession(dir, recovery, undefined, services.io, preview);
       }
     }
     return answer;
@@ -1030,13 +1150,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       : await dialog.showOpenDialog(options);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  handle("project:close", async () => {
+  handle("project:close", closeProject);
+  async function closeProject() {
     const mine = ++latest;
     if (!(await releaseSnapshots())) throw new ProjectError(stillSaving);
     if (mine !== latest) return null;
     const closed = lastPayload?.sessionId ?? null;
     const old = session;
     old?.close();
+    browser?.discardPreview();
+    preview?.clear();
     forgetProjectBytes(); // no Undo can reach them now
     issued.clear();
     outsideSaves.length = 0;
@@ -1051,7 +1174,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // a reload under way may hold the folder's files, or its write lock (a move would keep it)
     if (old) await inTime(old.whenRead());
     return closed;
-  });
+  }
   handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
   });
@@ -1276,6 +1399,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const result = await active?.preview(name);
     return active === browser && result ? result : snapshotExpired();
   });
+  handle("project:beginSnapshot", (e, id: unknown, frame: unknown) => {
+    requireUi(e, "project:beginSnapshot");
+    return preview?.beginSnapshot(id, frame) ?? false;
+  });
+  listen("project:endSnapshot", (e, id: unknown) => {
+    if (fromUi(e)) preview?.endSnapshot(id);
+  });
   handle("project:restoreSnapshot", (e, request: unknown) => {
     requireUi(e, "project:restoreSnapshot");
     refuseWhileRestarting("project:restoreSnapshot");
@@ -1335,6 +1465,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   return {
+    async rendererGone(close) {
+      listening = false;
+      preview?.lost();
+      browser?.discardPreview();
+      if (!close || !lastPayload) return;
+      const name = lastPayload.name;
+      if ((await closeProject()) !== null) return name;
+    },
     queueNotice(notice) {
       queue(notice);
     },
@@ -1362,6 +1500,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     finishSnapshots,
     dispose() {
+      browser?.discardPreview();
+      preview?.clear();
+      unwatchRecovery?.();
       offChanged();
       offNotice();
       for (const c of handled.splice(0)) ipcMain.removeHandler(c);

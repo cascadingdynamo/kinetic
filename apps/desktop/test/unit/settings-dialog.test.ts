@@ -519,10 +519,14 @@ describe("the window's layout comes from the kit (shared with New Project)", () 
     expect(out).not.toContain("k-dialogfoot-actions");
   });
 
-  it("the line under the header is the kit's HeaderRow: the search filling it, then ⋯", () => {
+  it("the header is one row, the kit's HeaderRow: App | Project, the search filling the rest, then ⋯", () => {
     const out = html();
+    expect(out).not.toContain('class="k-settings-tabs"');
     expect(out).toMatch(
-      /<div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-search"><div class="k-searchfield k-settings-search" data-settings-search="true">/,
+      /^<div class="k-settings-window [^"]*"><div class="k-settings"[^>]*><div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-lead"><div role="radiogroup"[^>]*class="k-seg k-settings-tabs"/,
+    );
+    expect(out).toMatch(
+      /<div class="k-headrow-search"><div class="k-searchfield k-settings-search" data-settings-search="true">/,
     );
     expect(out).toMatch(
       /<span class="k-headrow-more"><span class="k-tip-anchor"><button[^>]*data-settings-more/,

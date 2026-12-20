@@ -83,6 +83,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "project.retrySave": needs, // writes the open project's unsaved changes
   // Playback and the Preview's view (panels/preview/commands.ts): all act on the project's video
   "playback.toggle": needs,
+  "render.retryDisabled": needs,
   "playback.stepBack": needs,
   "playback.stepForward": needs,
   "playback.stepBackSecond": needs,
@@ -171,6 +172,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.safeZones.viewer.*": needs,
   "view.safeZones.crop": needs,
   "view.safeZones.showOptional": needs,
+  "view.safeZones.edit": needs,
   "view.safeZones.showFolder": free,
   // Layout and Window (layout/commands.ts): the dock sits inert behind the start screen,
   // and it is the main window's

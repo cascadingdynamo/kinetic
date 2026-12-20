@@ -3,6 +3,7 @@
  * shared history (one entry per save, on your track), and what the shared history's Undo and
  * Redo change in a file it shows (`createEditorSession`, `ui/code-editor/session.ts`).
  */
+import type { Sentence } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../src/shared/code-files.js";
@@ -20,7 +21,9 @@ function disk(files: Record<string, string>) {
   let refuseNext: Refusal | undefined;
   /** Refuses every write of a file until cleared (a full disk, a lock that stays). */
   let refuseAll: Refusal | undefined;
-  const refused = (code: string): { refusal: Refusal } => ({ refusal: { code, message: code } });
+  const refused = (code: string): { refusal: Refusal } => ({
+    refusal: { code, message: code as Sentence },
+  });
   const deps: SessionDeps = {
     read: async (file): Promise<CodeFile | { refusal: Refusal }> =>
       files[file] === undefined
@@ -103,10 +106,10 @@ function disk(files: Record<string, string>) {
       };
     },
     refuseNext(code: string) {
-      refuseNext = { code, message: `${code} message` };
+      refuseNext = { code, message: `${code} message` as Sentence };
     },
     refuseAll(code: string | null) {
-      refuseAll = code === null ? undefined : { code, message: `${code} message` };
+      refuseAll = code === null ? undefined : { code, message: `${code} message` as Sentence };
     },
     /** Another program saves the file (no history entry, the session isn't told). */
     otherProgram(file: string, text: string) {

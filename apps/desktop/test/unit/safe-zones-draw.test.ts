@@ -205,6 +205,36 @@ describe("the drawing (zoneDrawing)", () => {
     expect(draw(true, false).crop).toBe(null);
   });
 
+  it("marks the missing top and bottom on a wide screen, with ticks pointing out", () => {
+    const video = { w: 1440, h: 1080 };
+    const wide = userSet("user.wide", "Wide", 1920, 1080, { fit: "cover" });
+    const drawSet = (fit: ZoneSet["fit"], crop = true) =>
+      zoneDrawing([{ id: wide.id, name: wide.name, set: { ...wide, fit } }], [], true, crop, video);
+    const on = drawSet("cover");
+    const icon = on.sketches.find((g) => g.kind === "circle");
+    expect(icon?.cy).toBeGreaterThan(135);
+    expect(on.crop?.x).toEqual([]);
+    expect(on.crop?.y).toEqual([135, 945]);
+    expect(on.crop?.ticks).toBe("M22.5 135v-22.5M1417.5 135v-22.5M22.5 945v22.5M1417.5 945v22.5");
+    expect(on.safe).toMatch(/^M9 144H/);
+    expect(drawSet("width").crop).toEqual(on.crop);
+    expect(drawSet("contain").crop).toBeNull();
+    expect(drawSet("cover", false).crop).toBeNull();
+    expect(drawSet("cover", false).sketches).toEqual(on.sketches);
+  });
+
+  it("draws marks on both axes when two screens crop different edges", () => {
+    const video = { w: 1440, h: 1080 };
+    const viewers = [
+      userSet("user.a", "Tall", 1200, 1080, { fit: "cover" }),
+      userSet("user.b", "Wide", 1440, 810, { fit: "cover" }),
+    ].map((s) => ({ id: s.id, name: s.name, set: s }));
+    const marks = zoneDrawing(viewers, [], true, true, video).crop;
+    expect(marks?.x).toEqual([120, 1320]);
+    expect(marks?.y).toEqual([135, 945]);
+    expect(subpaths(marks?.ticks ?? "")).toBe(8);
+  });
+
   it("matches the approved look page's Reels frame", () => {
     const on = draw(true, true);
     // the look page rounded to 0.1 px; compare its numbers
@@ -309,7 +339,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
     calls.length = 0;
   });
 
-  it("None and the apps, your sets, the toggles, then Show Safe Zones Folder", () => {
+  it("None and the apps, your sets, the toggles, then the editor and folder", () => {
     expect(labels(menu({ set: "reels", viewer: null, crop: true }))).toEqual([
       "None",
       "TikTok",
@@ -322,6 +352,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "Crop Marks",
       "Show Optional Areas",
       "---",
+      "Edit Safe Zones…",
       "Show Safe Zones Folder",
     ]);
   });
@@ -349,7 +380,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
   it("the toggles explain themselves; with None they are greyed out: 'Choose a set first.'", () => {
     const on = items(menu({ set: "reels", viewer: null, crop: true }));
     const by = (m: Item[], l: string) => m.find((i) => i.label === l) as Item;
-    expect(by(on, "Crop Marks").hint).toBe("Mark where taller phones crop the sides.");
+    expect(by(on, "Crop Marks").hint).toBe("Mark where screens crop the video.");
     expect(by(on, "Show Optional Areas").hint).toBe(
       "Also hatch areas the chosen app covers only in some states, such as a shop sticker or a taller caption.",
     );
@@ -406,6 +437,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "Crop Marks",
       "Show Optional Areas",
       "---",
+      "Edit Safe Zones…",
       "Show Safe Zones Folder",
     ]);
     const m = items(menu({ set: "user.kit-a", viewer: "user.kit-b", crop: true }));
@@ -429,6 +461,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "view.safeZones.viewer.user.kit-b",
       "view.safeZones.crop",
       "view.safeZones.showOptional",
+      "view.safeZones.edit",
       "view.safeZones.showFolder",
     ]);
   });

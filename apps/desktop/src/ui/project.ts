@@ -19,6 +19,7 @@ import { sendDiag } from "./diagnostics.js";
 import {
   clearHistory,
   gatePayload,
+  gateRenderState,
   recordOutside,
   subscribeHistory,
   unsavedCount,
@@ -435,6 +436,7 @@ export function connectProject(): () => void {
   });
   // another program's save: one entry on the others track (plan Task 19)
   const offOutside = bridge.onOutside(recordOutside);
+  const offRecovery = bridge.onRenderState?.(gateRenderState);
   function show(p: ProjectPayload): void {
     // ... and its own project-local prefs
     if (p.reason === "open") {
@@ -485,6 +487,7 @@ export function connectProject(): () => void {
     offHistory();
     offPayload();
     offOutside();
+    offRecovery?.();
     offError();
     offRequested();
   };

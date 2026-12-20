@@ -2,8 +2,16 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { Bounds, ClipError, Transform } from "@kinetic/engine";
+import {
+  type Bounds,
+  type ClipError,
+  type ClipSaid,
+  type Sentence,
+  say,
+  type Transform,
+} from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import type { DrawNotice, RenderState } from "../shared/render-recovery.js";
 import type { ComponentInfo } from "./describe-components.js";
 
 export type AssetKind = "image" | "font" | "audio";
@@ -38,6 +46,9 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
+  /** Main to editor only. Retries use the newest id. Draw notices use the frame's load id. */
+  previewId?: number;
+  recovery?: RenderState | undefined;
   /** project.json content (parsed JSON; an older file as upgraded in memory, see
       `main/project-upgrade.ts`) */
   project: unknown;
@@ -71,53 +82,137 @@ export type DiagMessage =
       };
     };
 
+/*
+ * Component code runs in the worker and can change anything there, String.prototype included, so
+ * nothing the worker sends is Kinetic's words: it sends facts (codes, names, what code threw) as
+ * plain data, and the page that gets them makes the sentences (`shared/worker-words.ts`).
+ */
+
+/** Includes the form, JSON escapes and quotes around the clip error's facts. */
+export const MAX_ERROR_BYTES = 2048;
+
+/** A clip error as the worker sends it. `disabled`: a clip the watchdog stopped earlier, drawn as a
+    placeholder. */
+export type WorkerClipError = Omit<ClipError, "message" | "said" | "kind"> & {
+  kind: string;
+  said: ClipSaid | { form: "disabled" };
+};
+
+/** A problem the worker finds as it loads the components and assets; project.json is checked
+    against the components where the answer is read. `file`: the component file it is about. */
+export type WorkerProblem = { file?: string } & (
+  | { form: "load-failed"; thrown: string }
+  | { form: "definition-failed"; thrown: string }
+  /** defineComponent's own check refused it, in the words it gave there. */
+  | { form: "definition-refused"; reason: string }
+  | { form: "not-a-definition" }
+  | { form: "bad-bounds"; name: string }
+  | { form: "bad-prop"; name: string; reason: string }
+  | { form: "replaces-export"; name: string; previous: string }
+  | { form: "replaces-builtin"; name: string }
+  | { form: "validation-failed"; thrown: string }
+  /** `index`: the asset's place in project.json's `assets`. */
+  | { form: "asset-failed"; id: string; as: "a font" | "an image"; thrown: string; index: number }
+  | { form: "describe-failed"; thrown: string }
+);
+
 // ---- host page (or the UI window's preview) -> worker ----
 /** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
 export type ToWorker =
   | ({ type: "load" } & LoadPayload)
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
-  /** Preview: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
-  | { type: "bitmap"; frame: number; skip: string[]; frameTimeoutMs: number }
-  | { type: "export"; skip: string[]; frameTimeoutMs: number }
+  /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
+  | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }
   /** Draw these frames only to find their clip errors: no picture is made. */
   | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
+
+export type { DrawNotice };
 
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
       component table for operations). */
-  | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
+  | { type: "loaded"; problems: WorkerProblem[]; components: Record<string, ComponentInfo> }
   /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
-  | { type: "drawing"; clipId: string; component: string; frame: number }
+  | ({ type: "drawing" } & DrawNotice)
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
-  | { type: "frame"; png: Uint8Array; clipErrors: ClipError[]; bounds: ClipBoundsMap }
+  | {
+      type: "frame";
+      frame: number;
+      png: Uint8Array;
+      clipErrors: WorkerClipError[];
+      bounds: ClipBoundsMap;
+    }
   /** Answer to `bitmap`: the worker canvas's own pixels (transferToImageBitmap, transferred). */
   | {
       type: "bitmap";
       frame: number;
       bitmap: ImageBitmap;
-      clipErrors: ClipError[];
+      clipErrors: WorkerClipError[];
       clips: ClipGeometry[];
     }
-  | { type: "progress"; done: number; total: number }
   /** One frame of a `check` is done. */
-  | { type: "checked"; frame: number; clipErrors: ClipError[]; cost?: DrawCost }
-  | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
-  /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
-  | { type: "fatal"; message: string; blocked?: boolean }
+  | { type: "checked"; frame: number; clipErrors: WorkerClipError[]; cost?: DrawCost }
+  | { type: "fatal"; message: string }
   | { type: "diag"; msg: DiagMessage };
 
 // ---- main -> host page ----
+export interface VideoSpec {
+  width: number;
+  height: number;
+  fps: number;
+  total: number;
+}
+
+/** The most cells in one labelled strip, counting both sides of a comparison. */
+export const MAX_CELLS = 16;
+
+/** Keep a private copy so the frame numbers still match the labels after encoding. */
+export function exportFrames(frames: readonly number[], total: number): number[] {
+  if (!Array.isArray(frames) || frames.length < 1 || frames.length > MAX_CELLS / 2)
+    throw new Error("Invalid export selection");
+  const wanted = [...frames];
+  let previous = -1;
+  for (const frame of wanted) {
+    if (!Number.isSafeInteger(frame) || frame <= previous || frame >= total)
+      throw new Error("Expected increasing frame numbers within the export");
+    previous = frame;
+  }
+  return wanted;
+}
+
+/** Each end of the sampling channel enforces the same per-job limits independently. */
+export function exportReadBudget(size: number) {
+  let bytesLeft = 256 * 1024 * 1024;
+  let readsLeft = 8192;
+  return (start: number, length: number) => {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(length) ||
+      start < 0 ||
+      start > size - length ||
+      length <= 0 ||
+      length > 16 * 1024 * 1024 ||
+      length > bytesLeft ||
+      readsLeft === 0
+    )
+      throw new Error("Export sample read outside limits");
+    bytesLeft -= length;
+    readsLeft--;
+  };
+}
 export interface JobLimits {
+  /** The bundle's entry files, for the load watchdog. */
+  files?: string[];
   /** Per-clip draw() budget (watchdog). */
   frameTimeoutMs: number;
   /** Longest time any other phase (loading, encoding, finishing the file) may go without progress. */
   stallTimeoutMs: number;
   /** Longest time one component file's own code, outside draw, may take while it loads. */
   loadTimeoutMs: number;
-  /** Clips disabled by the watchdog earlier, while the code and project.json are unchanged. */
+  /** Clips that timed out or whose component main disabled after a renderer loss. */
   skip: string[];
 }
 /** Finished frames as one picture: what is shown of each, and where. All in pixels. */
@@ -139,9 +234,31 @@ export interface StripPicture {
     inset?: StripPicture["crop"];
   }[];
 }
+/** The left cell of each pair comes from the encoder input and the right from the MP4. */
+export interface ExportPairs {
+  width: number;
+  height: number;
+  frames: number[];
+  cells: StripPicture["crop"][];
+}
+
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
-  | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
+  | ({
+      type: "export";
+      jobId: number;
+      load: LoadPayload;
+      video: VideoSpec;
+      pairs?: ExportPairs;
+    } & JobLimits)
+  | {
+      type: "compare";
+      jobId: number;
+      video: VideoSpec;
+      pairs: ExportPairs;
+      drawn: Uint8Array;
+      size: number;
+    }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -163,6 +280,10 @@ export type HostReply =
   | { type: "ready" }
   /** Sent about every second by the host page's own main thread (main's liveness check). */
   | { type: "heartbeat" }
+  /** The component file the load watchdog is timing. Null after module evaluation. */
+  | { type: "loading"; jobId: number; file: string | null }
+  /** A clip still drawing after 250 ms. Cleared as soon as that draw ends. */
+  | { type: "slow-draw"; jobId: number; draw: DrawNotice | null }
   /** The watchdog disabled this clip; main remembers it until the component code or
       project.json changes. */
   | { type: "skipped"; jobId: number; clipId: string }
@@ -192,12 +313,15 @@ export type HostReply =
       ended: boolean;
       cost?: DrawCost;
     }
-  | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
+  /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in. */
+  | { type: "done"; jobId: number; frames: number; clipErrors: ClipError[]; drawn?: Uint8Array }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";
+export const CHUNK_CHANNEL = "render-host:chunk";
+export const SAMPLE_CHANNEL = "render-host:sample";
 export const REPLY_CHANNEL = "render-host:reply";
 
 /** Diagnostics event as forwarded by the host page to main: tagged with the job it belongs to. */
@@ -206,11 +330,11 @@ export type TaggedDiag = DiagMessage & { jobId?: number };
 export const HEARTBEAT_INTERVAL_MS = 1000;
 
 /** Message text for a clip stopped by the watchdog. */
-export function watchdogMessage(ms: number): string {
-  return `draw() took longer than ${ms} ms and was stopped`;
+export function watchdogMessage(ms: number): Sentence {
+  return say`draw() took longer than ${ms} ms and was stopped`;
 }
 
 /** Message text for a clip that stays disabled after an earlier watchdog stop, `until` then. */
-export function disabledMessage(ms: number, until = "its code changes"): string {
-  return `draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
+export function disabledMessage(ms: number, until: Sentence = say`its code changes`): Sentence {
+  return say`draw() was disabled after taking longer than ${ms} ms; it runs again when ${until}`;
 }

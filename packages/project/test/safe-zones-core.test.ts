@@ -6,6 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { writeZoneSetFile } from "../src/index.js";
 import {
   BUILTIN_SETS,
   DEVICES,
@@ -953,6 +954,12 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
         ] as const) {
           const shape = t[tier];
           if (shape.box) {
+            if (crop) {
+              expect(shape.box.xl).toBeGreaterThanOrEqual(view.crop.x);
+              expect(shape.box.xr).toBeLessThanOrEqual(video.w - view.crop.x);
+              expect(shape.box.y0).toBeGreaterThanOrEqual(view.crop.y);
+              expect(shape.box.y1).toBeLessThanOrEqual(video.h - view.crop.y);
+            }
             expect(pathArea(shape.d), `seed ${seed} ${tier} area`).toBeCloseTo(shape.area, 4);
             expect(outlineFaults(shape.d), `seed ${seed} ${tier} ${shape.d}`).toEqual([]);
           }
@@ -967,6 +974,26 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
 });
 
 describe("tiers", () => {
+  it("a wider screen trims the top and bottom of Safest, and of Safe on that screen", () => {
+    const video = { w: 1440, h: 1080 };
+    const wide = { w: 1920, h: 1080 };
+    const set = { fit: "cover" as const, regions: [] };
+    const screens = [video, wide];
+    const view = mapRegions(set, wide, video);
+    expect(view.crop).toEqual({ x: 0, y: 135 });
+    const same = tiers(set, mapRegions(set, video, video), screens, video, true);
+    expect(same.widest).toBe(true);
+    expect(same.safe.box).toMatchObject({ y0: 16, y1: 1064 });
+    expect(same.safest.box).toMatchObject({ y0: 151, y1: 929 });
+    const on = tiers(set, view, screens, video, true);
+    expect(on.widest).toBe(false);
+    expect(on.safe).toEqual(same.safest);
+    expect(on.safest).toEqual(on.safe);
+    const off = tiers(set, view, screens, video, false);
+    expect(off.safe).toEqual(same.safe);
+    expect(off.safest).toEqual(off.safe);
+  });
+
   for (const { shown, screens, label, view } of views())
     for (const crop of [true, false])
       it(`Safe contains Safest: ${label}, crop marks ${crop ? "on" : "off"}`, () => {
@@ -1023,13 +1050,10 @@ function PLATFORMS_AS_SET(id: string) {
 // ---------------------------------------------------------------------------------------------
 // The format.
 
-/** A built-in as a user would save it: no id (it comes from the file name), plus the version. */
+/** Independent v1 fixture for file comparisons and malformed input tests. */
 const asFile = (id: string): Record<string, unknown> => {
-  const { id: _drop, ...rest } = structuredClone(PLATFORMS_AS_SET(id)) as unknown as Record<
-    string,
-    unknown
-  >;
-  return { kineticSafeZones: 1, ...rest };
+  const { id: _drop, ...rest } = PLATFORMS_AS_SET(id);
+  return structuredClone({ kineticSafeZones: 1, ...rest });
 };
 
 /** A 16:9 TV set with its own screen (issue #8: any aspect ratio, user-made). */
@@ -1089,9 +1113,14 @@ describe("format: built-ins", () => {
     for (const set of BUILTIN_SETS) expect(ZoneSetSchema.safeParse(set).success, set.id).toBe(true);
   });
 
-  it("every built-in also loads as a user file (what an export will write)", () => {
+  it("writes each frozen built-in as a separate v1 file that loads under a new id", () => {
     for (const set of BUILTIN_SETS) {
-      const r = readZoneSetFile(asFile(set.id), `user.${set.id}`, DEVICES);
+      const written = writeZoneSetFile(set, DEVICES);
+      if (!written.ok) throw new Error(written.reason);
+      expect(written.file).toStrictEqual(asFile(set.id));
+      expect(written.file.regions[0]).not.toBe(set.regions[0]);
+      const json = JSON.parse(JSON.stringify(written.file));
+      const r = readZoneSetFile(json, `user.${set.id}`, DEVICES);
       expect(r.ok ? r.set : r.reason, set.id).toEqual({ ...set, id: `user.${set.id}` });
     }
   });
@@ -1121,6 +1150,57 @@ describe("format: built-ins", () => {
     }).toThrow();
     expect(Object.isFrozen(DEVICES[0]?.insets)).toBe(true);
     expect(Object.isFrozen(PLATFORMS.reels.regions)).toBe(true);
+  });
+});
+
+describe("writing a safe-zone file", () => {
+  it.each(["height", "width", "contain", "cover"])(
+    "preserves %s, viewer details, omitted and zero edges and the set's own screen",
+    (fit) => {
+      const tv = tvFile();
+      const file = {
+        ...tv,
+        fit,
+        app: "tv",
+        viewer: "Main feed",
+        screens: ["iphone-15"],
+        // Only the set's wider screen leaves room for this video area.
+        devices: tv.devices.map((d) => ({
+          ...d,
+          id: "iphone-15",
+          insets: { ...d.insets, top: 20, left: 20 },
+        })),
+        videoArea: { top: 0, right: 400 },
+        sources: [{ src: "estimate", note: "Top edge follows the screen inset." }],
+      };
+      const read = readZoneSetFile(file, "user.tv", DEVICES);
+      if (!read.ok) throw new Error(read.reason);
+      const result = writeZoneSetFile(deepFreeze(read.set), DEVICES);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.file).toStrictEqual(file);
+      expect(result.file.devices?.[0]?.insets).not.toBe(read.set.devices?.[0]?.insets);
+    },
+  );
+
+  it("refuses unknown fields, missing screens and empty video areas just like the reader", () => {
+    const set = PLATFORMS_AS_SET("reels");
+    for (const change of [
+      { typo: true },
+      { videoArea: { top: 0, typo: true } },
+      { screens: ["gone"] },
+      { videoArea: { top: 2000 } },
+    ]) {
+      const reason = reasonOf({ ...asFile(set.id), ...change });
+      expect(writeZoneSetFile({ ...set, ...change }, DEVICES)).toEqual({ ok: false, reason });
+    }
+  });
+
+  it("refuses a file version supplied on a registry set", () => {
+    for (const kineticSafeZones of [1, 2]) {
+      const set = { ...PLATFORMS_AS_SET("reels"), kineticSafeZones };
+      const result = writeZoneSetFile(set, DEVICES);
+      expect(!result.ok && result.reason).toContain("kineticSafeZones");
+    }
   });
 });
 

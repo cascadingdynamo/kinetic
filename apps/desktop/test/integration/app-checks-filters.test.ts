@@ -22,9 +22,11 @@ import {
   launchApp,
   OPEN_WAIT_MS,
   press,
+  tabInto,
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { MOD } from "./key-chars.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store";
@@ -182,6 +184,79 @@ describe("Live Checks filters", () => {
 });
 
 describe("muting a check for a clip", () => {
+  const cases = ["immediate", "reload", "moved away", "filter", "later edit"];
+  it.each(cases)("last warning goes away while the dialog is open (%s)", async (scenario) => {
+    const dir = copyFixture();
+    const a = await open(dir, 2);
+    await a.ui(`(window.__off = window.__kineticTest.api.registerCheckSource({
+      id: 'test.transient',
+      get: () => [{ severity: 'warning', code: 'sample', clip: 'c1', message: 'Sample',
+        group: { id: 'sample', title: 'Sample' } }],
+      titleOf: () => 'Sample', subscribe: () => () => {}
+    }), 0)`);
+    await a.waitFor("!!document.querySelector('[data-check=sample] [data-mute]')", {
+      label: "extra warning",
+    });
+    await clickOn(a, "[data-check=sample] [data-mute]");
+    await a.waitFor(
+      "document.activeElement === document.querySelector('[data-mute-check] input')",
+      {
+        label: "reason field focused",
+      },
+    );
+    await a.ui("window.__off()");
+    await a.waitFor("!document.querySelector('[data-check=sample]')", { label: "warning gone" });
+    // Only a reload replaces the assets. Let the local edit through, then hold the worker's
+    // reply so the empty list is guaranteed to render before the warnings come back (#367).
+    if (scenario !== "immediate") {
+      await a.ui(`(() => {
+        const store = ${STORE};
+        const { project: { load: { assets } }, setWorkerProblems } = store.getState();
+        store.setState({ setWorkerProblems(load, problems) {
+          if (load.assets === assets) return setWorkerProblems(load, problems);
+          window.resumeChecks = () => {
+            store.setState({ setWorkerProblems });
+            setWorkerProblems(load, problems);
+          };
+        } });
+      })()`);
+    }
+    typeText(a, "intended");
+    press(a, "Enter");
+    const preceding = "[data-check-clip=c2] [data-mute]";
+    const focused = (selector: string) =>
+      `document.activeElement === document.querySelector('${selector}')`;
+    if (scenario === "immediate") {
+      await a.waitFor(focused(preceding), { label: "focus on the preceding row's button" });
+      return;
+    }
+    await a.waitFor("!!window.resumeChecks && !document.querySelector('[data-check-clip=c2]')", {
+      label: "warnings cleared during reload",
+    });
+    await a.whenSettled();
+    const { check, clip, reason } = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"))
+      .checks.muted[0];
+    expect(reason).toBe("intended");
+    let expected = focused(preceding);
+    if (scenario === "moved away" || scenario === "filter") {
+      const to = scenario === "filter" ? "[data-checks-filter]" : "[data-status=checks] button";
+      await a.ui(`document.querySelector('${to}').focus()`);
+      expected = focused(to);
+    } else if (scenario === "later edit") {
+      const call = { type: "unmuteCheck", payload: { check, clip } };
+      expect(
+        await a.ui(
+          `window.__kineticTest.history.applyBatch([${JSON.stringify(call)}], { by: 'you' })`,
+        ),
+      ).toBe(true);
+      expected = "!document.activeElement?.closest('.k-check')";
+    }
+    await a.ui("window.resumeChecks()");
+    await a.waitFor(`document.querySelectorAll('.k-check').length === 2 && ${expected}`, {
+      label: "warnings restored with focus in the right place",
+    });
+  });
+
   it("asks why, saves it, leaves it out of the counts and the list; Undo and Redo; still muted after a relaunch", async () => {
     const dir = copyFixture();
     const file = join(dir, "project.json");
@@ -212,6 +287,11 @@ describe("muting a check for a clip", () => {
       },
     );
     typeText(a, "flies in later");
+    // A source can refresh the list while the dialog is open. An empty source coming and
+    // going rebuilds the entries while leaving the same two warnings on screen.
+    await a.ui(`window.__kineticTest.api.registerCheckSource({
+      id: 'test.refresh', get: () => [], subscribe: () => () => {}
+    })()`);
     press(a, "Enter");
     await expectRemainingWarning(a);
     // the muted row left: the keyboard is on the row now in its place, not on the page
@@ -347,7 +427,60 @@ describe("idle mutes and the keyboard (release prep)", () => {
     await chooseFilter(a, "Warnings");
     await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
     expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true);
+    await clickOn(a, `${row} [data-unmute]`);
+    await a.waitFor(
+      "!document.querySelector('.k-check') && document.activeElement === document.querySelector('[data-checks-filter]')",
+      { label: "empty list leaves focus on the filter" },
+    );
   });
+
+  it.each(["directly", "behind the palette"])(
+    "opening another project %s takes the keyboard off a row the two share",
+    async (how) => {
+      const first = copyFixture();
+      const second = copyFixture();
+      for (const dir of [first, second]) {
+        const file = join(dir, "project.json");
+        const json = JSON.parse(readFileSync(file, "utf8"));
+        json.checks = { muted: [{ check: "test.twin/sample", clip: "c1", reason: "r" }] };
+        writeFileSync(file, JSON.stringify(json, null, 2));
+      }
+      const a = await open(first, 2);
+      // An extension's check stays listed across the switch; Kinetic's own leave until checked.
+      await a.ui(`(window.__kineticTest.api.registerCheckSource({
+        id: 'test.twin',
+        get: () => [{ severity: 'warning', code: 'sample', clip: 'c1', message: 'Sample' }],
+        titleOf: () => 'Sample', subscribe: () => () => {}
+      }), 0)`);
+      await chooseFilter(a, "Muted Checks");
+      const unmute = "[data-check=sample][data-muted] [data-unmute]";
+      await a.waitFor(`!!document.querySelector('${unmute}')`);
+      await tabInto(a, unmute);
+      const opens = await a.ui(`${STORE}.getState().opens`);
+      const palette = "document.activeElement?.matches('[data-palette] input')";
+      if (how !== "directly") {
+        press(a, "k", [MOD]);
+        await a.waitFor(palette);
+      }
+      await a.launchArrives(second);
+      await a.waitFor(
+        `${STORE}.getState().opens > ${opens} && !!document.querySelector('${unmute}')`,
+        { timeoutMs: OPEN_WAIT_MS },
+      );
+      if (how !== "directly") {
+        press(a, "Escape");
+        await a.waitFor(`!${palette}`);
+      }
+      await a.settle();
+      press(a, "Enter");
+      await a.whenSettled();
+      const state = `${STORE}.getState().project.load.project.checks?.muted?.length`;
+      expect(await a.ui(state)).toBe(1);
+      await a.waitFor("document.activeElement.matches('[data-panel-host], main.k-dock')", {
+        label: "focus parked in the new project",
+      });
+    },
+  );
 
   it("an Unmute that applies after the user went elsewhere leaves the keyboard there (N1)", async () => {
     const dir = copyFixture();

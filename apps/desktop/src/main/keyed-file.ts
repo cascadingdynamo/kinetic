@@ -10,9 +10,11 @@
  * write holds the write lock (`write-lock.ts`) from a fresh read of the file through its rename,
  * and puts only its own changes on what it read: neither process ever writes back an old copy.
  */
+
 import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { named, type Sentence, say } from "@kinetic/engine";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -25,10 +27,9 @@ import {
   REAL_IO,
   RENAME_RETRY_MS,
   readStoreFile,
-  readSync,
-  renameWithRetry,
+  readStoreSync,
+  StoreWriter,
   writeJsonAtomic,
-  writeJsonSync,
   writeNewFile,
   writeTextAtomic,
 } from "./atomic-file.js";
@@ -38,7 +39,6 @@ import {
   applyPending,
   besideStale,
   type FileStamp,
-  isStale,
   lockedNotice,
   markLost,
   newRecord,
@@ -102,18 +102,18 @@ export function unreadableNotice(e: unknown): Notice {
 }
 
 /** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
-export function reasonOf(e: unknown): string {
+export function reasonOf(e: unknown): Sentence {
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (code === "EACCES" || code === "EPERM") return "permission denied";
-  if (code === "ENOSPC") return "the disk is full";
-  if (code === "EROFS") return "the disk is read-only";
-  if (code === "EISDIR") return "it is a folder";
-  if (code === "ENOTDIR") return "its folder can't be used";
-  if (code === "EBUSY") return "another program is using it";
-  if (code === "EFBIG") return "it is too large";
-  if (code === "ENOTFILE") return "it is not a regular file";
-  if (code === "ENOENT") return "it or its folder is missing";
-  return code ? `error ${code}` : "unknown error";
+  if (code === "EACCES" || code === "EPERM") return say`permission denied`;
+  if (code === "ENOSPC") return say`the disk is full`;
+  if (code === "EROFS") return say`the disk is read-only`;
+  if (code === "EISDIR") return say`it is a folder`;
+  if (code === "ENOTDIR") return say`its folder can't be used`;
+  if (code === "EBUSY") return say`another program is using it`;
+  if (code === "EFBIG") return say`it is too large`;
+  if (code === "ENOTFILE") return say`it is not a regular file`;
+  if (code === "ENOENT") return say`it or its folder is missing`;
+  return code ? say`error ${named(String(code))}` : say`unknown error`;
 }
 
 /** What reading one JSON file gave: its parsed content, or why there is none. "restored" also
@@ -222,7 +222,7 @@ export async function readJsonFile<T>(
         notice: BACKUP_UNSAVED_NOTICE,
         memoryOnly: true,
       };
-    return replaceUnreadable(file, saved, repairText?.(saved.value), io);
+    return replaceUnreadable(file, saved, repairText, io);
   }
   let value: T | undefined;
   try {
@@ -342,14 +342,14 @@ async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
 /**
  * A file that stays unreadable, with a backup that reads: the file (a symlink's target) is moved
  * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup
- * written in its place (`repair`: that text instead, and `markLost` first, since the file is gone
+ * written in its place (`repairText`: that text instead, and `markLost` first, since the file is gone
  * between the two steps). If a step fails, the backup's values are used in memory only (and a
  * moved file is put back).
  */
 async function replaceUnreadable<T>(
   file: string,
   saved: { value: T; bytes: Buffer },
-  repair: string | undefined,
+  repairText: ((saved: T) => string) | undefined,
   io: FileIo,
 ): Promise<JsonRead<T>> {
   const unsaved = {
@@ -362,6 +362,7 @@ async function replaceUnreadable<T>(
   let aside: string | undefined;
   let unmark: (() => Promise<void>) | undefined;
   try {
+    const repair = repairText?.(saved.value);
     target = await io.realpath(file);
     if (repair !== undefined) unmark = await markLost(file, io);
     aside = await moveToFree(io, target, numberedName(target, ".unreadable", 2));
@@ -473,13 +474,45 @@ export type FoldOutcome<R> = { ok: true; value: R } | { ok: false; error: unknow
  */
 export class FoldedWrites<C, R> {
   private waiting:
-    | { changes: C[]; outcomes: FoldOutcome<R>[]; options: WriteOptions; done: Promise<void> }
+    | {
+        changes: C[];
+        outcomes: FoldOutcome<R>[];
+        options: WriteOptions;
+        done: PromiseWithResolvers<void>;
+      }
     | undefined;
+  private writing: typeof this.waiting;
 
   constructor(
     private readonly queue: WriteQueue,
     private readonly writeAll: (changes: readonly C[], outcomes: FoldOutcome<R>[]) => Promise<void>,
   ) {}
+
+  pending(): C[] {
+    return [...(this.writing?.changes ?? []), ...(this.waiting?.changes ?? [])];
+  }
+
+  /** The store now contains these changes. A flush during notification or lock
+      cleanup starts from that result, even while the queue still owns this turn. */
+  applied(): void {
+    this.writing = undefined;
+  }
+
+  /** A synchronous takeover saved both batches. A cancelled shutdown must neither run
+      them again nor fold a later edit into their completed write. */
+  savedSync(outcomes: readonly FoldOutcome<R>[]): void {
+    let i = 0;
+    for (const batch of [this.writing, this.waiting]) {
+      if (!batch) continue;
+      for (let j = 0; j < batch.changes.length; j++) {
+        const outcome = outcomes[i++];
+        if (outcome) batch.outcomes[j] = outcome;
+      }
+      batch.changes.length = 0;
+      batch.done.resolve();
+    }
+    this.waiting = undefined;
+  }
 
   add(change: C, options: WriteOptions = {}): Promise<R> {
     let batch = this.waiting;
@@ -489,20 +522,27 @@ export class FoldedWrites<C, R> {
         changes: [] as C[],
         outcomes: [] as FoldOutcome<R>[],
         options: { reported: true } as WriteOptions,
-        done: Promise.resolve(),
+        done: Promise.withResolvers<void>(),
       };
-      b.done = this.queue.run(() => {
+      const run = this.queue.run(async () => {
         // from here on a new change waits for the next write
-        if (this.waiting === b) this.waiting = undefined;
-        return this.writeAll(b.changes, b.outcomes);
+        if (this.waiting !== b) return;
+        this.waiting = undefined;
+        this.writing = b;
+        try {
+          await this.writeAll(b.changes, b.outcomes);
+        } finally {
+          this.writing = undefined;
+        }
       }, b.options);
+      run.then(b.done.resolve, b.done.reject);
       this.waiting = batch = b;
     }
     const i = batch.changes.push(change) - 1;
     if (!options.reported) batch.options.reported = false;
     const { outcomes } = batch;
     const own = () => outcomes[i];
-    return batch.done.then(
+    return batch.done.promise.then(
       () => {
         const o = own();
         if (o?.ok) return o.value;
@@ -549,15 +589,16 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
 
 export class KeyedFile {
   private readonly writes = new WriteQueue();
+  private readonly writer = new StoreWriter();
   private readonly folded = new FoldedWrites<PlannedWrite, unknown>(
     this.writes,
     (plans, outcomes) => this.writePlans(plans, outcomes),
   );
-  /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
-  private readonly pending: PlannedWrite[] = [];
   /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
       that reads the file again (`pending-file.ts`). */
   private lock: PendingLock | undefined;
+  /** The freed file is in use, still inside `exclusive` while its pending file goes away. */
+  private cleaningPending = false;
   private log: PendingLog | undefined;
   private beforeWrite: (() => Promise<void>) | undefined;
   private standIn: StandIn = (values) => ({ ...values });
@@ -565,8 +606,8 @@ export class KeyedFile {
   private fromBackup = false;
   /** The app's own file: what can't be written yet waits in its pending file. */
   private keepsPending = false;
-  /** The file was deleted since it was read: the one made next gets the values held here too. */
-  private gone = false;
+  /** Keys held across a deletion until the replacement file supplies them or we save them. */
+  private held = new Set<string>();
   /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
   /** Called once values from outside this process are in use: the locked file read (with the
@@ -696,38 +737,46 @@ export class KeyedFile {
     }
   }
 
-  /** Takes `bytes` as the content when they hold another: true then. Broken bytes are left to
-      the next write, which puts what this process holds in their place. */
-  private adopt(bytes: Buffer): boolean {
+  private heldValues() {
+    return Object.fromEntries(
+      Object.entries(this.content.values).filter(([id]) => this.held.has(id)),
+    );
+  }
+
+  /** True if the values changed, undefined if the bytes were broken. */
+  private adopt(bytes: Buffer): boolean | undefined {
     let read: KeyedContent | undefined;
     try {
       read = parseKeyed(parseJsonText(bytes));
     } catch {
       // not JSON
     }
-    if (read === undefined) return false;
-    if (this.gone) read.values = { ...this.content.values, ...read.values };
-    this.gone = false;
+    if (read === undefined) return;
+    if (this.held.size) {
+      // Once a key appears on disk, a later absence is a reset by another writer.
+      for (const id of Object.keys(read.values)) this.held.delete(id);
+      read.values = { ...this.heldValues(), ...read.values };
+    }
     if (isDeepStrictEqual(read, this.content)) return false;
     this.content = read;
     return true;
   }
 
-  /** Takes what another process wrote to the file since it was read; true when it changed. A
-      file that isn't there, or may not be read, changes nothing (the next save puts what this
-      process holds in its place); one that can't be read for now rejects. */
-  private async takeOutside(): Promise<boolean> {
-    if (this.memoryOnly || this.lock) return false;
+  /** True when the content changed, undefined without a usable file. A temporary read error rejects. */
+  private async takeOutside(): Promise<boolean | undefined> {
+    if (this.memoryOnly || this.lock) return;
+    const before = this.content;
     let bytes: Buffer;
     try {
       bytes = await readWithRetry(this.io, this.path);
     } catch (e) {
+      if (this.content !== before) return;
       const code = (e as NodeJS.ErrnoException).code ?? "";
-      if (code === "ENOENT") this.gone = Object.keys(this.content.values).length > 0;
+      if (code === "ENOENT") this.held = new Set(Object.keys(this.content.values));
       else if (!refused(code)) throw e;
-      return false;
+      return;
     }
-    return this.adopt(bytes);
+    if (this.content === before) return this.adopt(bytes);
   }
 
   private reloaded(): void {
@@ -742,13 +791,12 @@ export class KeyedFile {
       rejects: a file that can't be read is read again by the next write. */
   refresh(): Promise<void> {
     return this.writes.run(async () => {
-      const { gone } = this;
-      if (!(await this.takeOutside().catch(() => false))) return;
-      const held = this.content.values;
-      // the file made in the deleted one's place lacks this process's values
-      if (gone)
-        void this.update((now) => ({ patch: { ...held, ...now }, result: 0 })).catch(() => {});
-      this.reloaded();
+      const changed = await this.takeOutside().catch(() => undefined);
+      if (changed === undefined) return;
+      // Save the merged content without treating held values as explicit edits.
+      if (this.held.size)
+        void this.fold(() => ({ write: this.held.size > 0, result: 0 })).catch(() => {});
+      if (changed) this.reloaded();
     });
   }
 
@@ -822,6 +870,13 @@ export class KeyedFile {
     return undefined;
   }
 
+  /** The writer that holds the lock may still supply some of the missing keys. */
+  private waitForWriter(): void {
+    const record = newRecord(undefined);
+    if (this.held.size) record.changes.fill = this.heldValues();
+    this.holdBeside(record, false);
+  }
+
   /** From now on changes go to the pending file, until the watch finds the file free. */
   private holdBeside(record: PendingRecord, written: boolean): void {
     this.lock = new PendingLock(
@@ -835,6 +890,14 @@ export class KeyedFile {
           () => false,
         ),
       () => this.onLateNotice?.(lockedNotice(this.path)),
+      {
+        standIn: this.standIn,
+        values: () => {
+          const outside = parseKeyed(parseJsonText(readStoreSync(this.path)));
+          if (!outside) throw new Error("Could not read outside choices");
+          return outside.values;
+        },
+      },
     );
   }
 
@@ -863,17 +926,19 @@ export class KeyedFile {
       // not JSON: below
     }
     let next: KeyedContent;
-    let stale: Notice | undefined;
-    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      const values = besideStale(read.values, lock.record, this.standIn);
-      if (!isDeepStrictEqual(values, read.values)) {
-        // before the move, as in `startUp`; a failure tries it all again
-        read = { ...read, values };
-        await writeJsonAtomic(this.dir, this.name, keyedJson(read), this.io);
-      }
-      stale = await setAsideStale(this.path, this.io, this.log);
-      next = read;
-    } else if (read) next = lock.written ? this.withPending(read, lock.record) : read;
+    const outside = read;
+    const stale =
+      outside !== undefined &&
+      (await lock.checkStale({
+        values: outside.values,
+        standIn: this.standIn,
+        save: async (values) => {
+          read = { ...outside, values };
+          await writeJsonAtomic(this.dir, this.name, keyedJson(read), this.io);
+        },
+      }));
+    if (stale === "retry") return false;
+    if (read) next = lock.written && !stale ? this.withPending(read, lock.record) : read;
     else {
       // broken: kept as .corrupt (once); what this session uses (backup and changes) replaces it
       if (bytes) await lock.keepCorrupt(bytes);
@@ -889,13 +954,17 @@ export class KeyedFile {
     }
     const save = () => writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
     if (next !== read && !(await lock.join(save))) return false;
-    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.fromBackup = false;
-    this.gone = false;
+    this.held.clear();
     this.content = next;
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
-    if (stale) this.onLateNotice?.(stale);
+    this.cleaningPending = true;
+    try {
+      const notice = await lock.finish(stale, this.log);
+      if (notice) this.onLateNotice?.(notice);
+    } finally {
+      this.cleaningPending = false;
+    }
     this.reloaded();
     return true;
   }
@@ -948,47 +1017,52 @@ export class KeyedFile {
    * when the write failed or a memory-only file holds changes (a restart would lose them).
    */
   flushSync(later: readonly PlannedWrite[] = []): boolean {
-    const plans = [...this.pending, ...later];
+    const plans = [...this.folded.pending(), ...later];
     if (this.memoryOnly) return !this.unsaved && plans.length === 0;
     if (plans.length === 0) return true;
     if (this.lock) return this.flushPlans(plans);
     const write = () => {
-      const bytes = readSync(this.path);
+      const current = this.writer.readForFlush(this.path);
+      if (!current) return false;
+      const { bytes, landed } = current;
+      if (landed) {
+        // An outside save since our rename wins, even on the same key.
+        this.held.clear();
+        if (!bytes || this.adopt(bytes) === undefined) return false;
+        this.folded.applied();
+        const remaining = [...this.folded.pending(), ...later];
+        return !remaining.length || this.flushPlans(remaining);
+      }
       if (bytes) this.adopt(bytes);
       return this.flushPlans(plans);
     };
+    // Reuse lockFreed's turn even when a file blocks .kinetic. Starting a new pending file
+    // here would put the last save under the very name being moved or deleted.
+    if (this.cleaningPending) return write();
     const done = withWriteLockSync(this.lockDir, write);
     if (done) return done.value;
     // shortcut: what another process writes between this read and rename is lost, which beats
     // surely losing the changes; give a project's prefs a pending file if that ever shows
     if (this.inProject) return write();
-    this.holdBeside(newRecord(undefined), false);
+    this.waitForWriter();
     return this.flushPlans(plans);
   }
 
   private flushPlans(plans: readonly PlannedWrite[]): boolean {
-    let values: Record<string, unknown> = { ...this.content.values };
-    const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
-    for (const plan of plans) {
-      try {
-        const { patch = {}, removed = [] } = plan(values);
-        values = { ...values, ...patch };
-        for (const id of removed) delete values[id];
-        changes.push({ patch, removed });
-      } catch {
-        // the rest is still worth writing
-      }
-    }
+    const outcomes: FoldOutcome<unknown>[] = [];
+    const { values, patch, removed } = this.planChanges(plans, outcomes);
     if (this.lock) {
       // locked: the changes go beside it, as every write does meanwhile
-      if (!this.lock.addSync(this.dir, this.name, changes)) return false;
+      if (!this.lock.addSync(this.dir, this.name, [{ patch, removed }])) return false;
       this.content = { ...this.content, values };
+      this.folded.savedSync(outcomes);
       return true;
     }
     const next = { ...this.content, values };
-    if (!writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
-      return false;
+    if (!this.writer.saveSync(this.dir, this.name, keyedJson(next))) return false;
+    this.held.clear();
     this.content = next;
+    this.folded.savedSync(outcomes);
     return true;
   }
 
@@ -1014,6 +1088,7 @@ export class KeyedFile {
     try {
       await this.exclusive(async () => {
         await this.beforeWrite?.();
+        if (!plans.length) return;
         const outside = await this.takeOutside();
         try {
           await this.runPlans(plans, outcomes);
@@ -1024,7 +1099,8 @@ export class KeyedFile {
     } catch (e) {
       // nothing ran. Another process keeps the lock: the changes wait beside the file
       if (!(e instanceof WriteLocked) || !this.keepsPending) throw e;
-      if (!this.lock) this.holdBeside(newRecord(undefined), false);
+      if (!plans.length) return;
+      if (!this.lock) this.waitForWriter();
       await this.runPlans(plans, outcomes);
     }
   }
@@ -1033,6 +1109,13 @@ export class KeyedFile {
     plans: readonly PlannedWrite[],
     outcomes: FoldOutcome<unknown>[],
   ): Promise<void> {
+    const { patch, removed, force } = this.planChanges(plans, outcomes);
+    if (force || Object.keys(patch).length > 0 || removed.length > 0)
+      await this.write(patch, removed);
+    this.folded.applied();
+  }
+
+  private planChanges(plans: readonly PlannedWrite[], outcomes: FoldOutcome<unknown>[]) {
     let values: Record<string, unknown> = { ...this.content.values };
     const patch: Record<string, unknown> = {};
     const removed = new Set<string>();
@@ -1060,8 +1143,7 @@ export class KeyedFile {
       }
       outcomes.push({ ok: true, value: planned.result });
     }
-    if (force || Object.keys(patch).length > 0 || removed.size > 0)
-      await this.write(patch, [...removed]);
+    return { values, patch, removed: [...removed], force };
   }
 
   /**
@@ -1092,15 +1174,7 @@ export class KeyedFile {
     },
     options?: WriteOptions,
   ): Promise<T> {
-    // kept in `pending` (for `flushSync`) until the write holding it has finished
-    this.pending.push(fn);
-    const done = () => {
-      const i = this.pending.indexOf(fn);
-      if (i >= 0) this.pending.splice(i, 1);
-    };
-    const run = this.folded.add(fn, options) as Promise<T>;
-    run.then(done, done);
-    return run;
+    return this.folded.add(fn, options) as Promise<T>;
   }
 
   private async write(patch: Record<string, unknown>, removed: readonly string[]): Promise<void> {
@@ -1109,15 +1183,10 @@ export class KeyedFile {
     const next = { ...this.content, values };
     if (this.lock) {
       // locked: only this session's changes, beside it; never the file or its backup
-      await this.lock.add(patch, removed);
+      if (!(await this.lock.add(patch, removed))) return;
     } else if (!this.memoryOnly) {
-      await writeJsonAtomic(
-        this.dir,
-        this.name,
-        { version: next.version, values: next.values, ...next.rest },
-        this.io,
-      );
-      this.gone = false;
+      if (!(await this.writer.write(this.path, keyedJson(next), this.io))) return;
+      this.held.clear();
     } else this.unsaved = true;
     this.content = next;
   }

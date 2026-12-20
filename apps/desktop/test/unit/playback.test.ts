@@ -3,7 +3,7 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
-import { type ClipError, defaultTransform } from "@kinetic/engine";
+import { type ClipError, defaultTransform, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
@@ -18,10 +18,20 @@ const pending: Pending[] = [];
 let loadAnswer: () => Promise<unknown> = () => Promise.resolve({ problems: [], components: {} });
 /** What the page published to main: [dir, components]. */
 const published: unknown[][] = [];
+const skips: Set<string>[] = [];
 
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
-  isSuperseded: () => false,
+  isSuperseded: (e: Error) => e.name === "SupersededError",
   PreviewWorker: class {
+    readonly disabled = new Set<string>();
+    constructor() {
+      skips.push(this.disabled);
+    }
+    retry(id?: string) {
+      const retried = [...this.disabled].filter((clip) => id === undefined || clip === id);
+      for (const clip of retried) this.disabled.delete(clip);
+      return retried;
+    }
     load() {
       return loadAnswer();
     }
@@ -45,9 +55,14 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
 
 const { beginGesture, cancelGesture, endGestureFirst } = await import("../../src/ui/history.js");
 const { useStore } = await import("../../src/ui/store.js");
-const { attachCanvas, getPreviewGeometry, startPlayback } = await import(
-  "../../src/ui/panels/preview/playback.js"
-);
+const {
+  attachCanvas,
+  getPreviewGeometry,
+  getPreviewUi,
+  startPlayback,
+  retryPreview,
+  canRetryPreview,
+} = await import("../../src/ui/panels/preview/playback.js");
 
 const transfer = vi.fn();
 let now = 0;
@@ -75,6 +90,7 @@ async function step(ms: number) {
 beforeEach(async () => {
   loadAnswer = () => Promise.resolve({ problems: [], components: {} });
   published.length = 0;
+  skips.length = 0;
   vi.stubGlobal("window", {
     kinetic: { project: { publishComponents: (...a: unknown[]) => published.push(a) } },
   });
@@ -123,6 +139,287 @@ afterEach(() => {
 });
 
 describe("preview playback engine", () => {
+  it("loads no worker while paused and cannot retry twice before main grants a resume", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const load = st().project?.load;
+    if (!load) throw new Error("no project");
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      reason: "open",
+      changed: [],
+      problems: [],
+      load: { ...load, previewId: 1, recovery: { revision: "one", crashes: [], unknown: 2 } },
+    });
+    expect(pending).toEqual([]);
+    expect(st().checksSettled).toBe(true);
+    expect(st().workerProblems).toMatchObject([{ code: "crashed", severity: "error" }]);
+    expect(retryPreview(null)).toBe(true);
+    expect(retryPreview(null)).toBe(false);
+    expect(retryRender).toHaveBeenCalledExactlyOnceWith(1, "one", null);
+    expect(pending).toEqual([]);
+    st().setRenderState(1, { revision: "two", crashes: [], unknown: 0 });
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(canRetryPreview()).toBe(false);
+  });
+  it("retries crashed and timed-out clips together only after main accepts the palette action", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const load = st().project?.load;
+    if (!load) throw new Error("no project");
+    const crash = { clipId: "failed", frame: 0, component: "Boom" };
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      reason: "open",
+      changed: [],
+      problems: [],
+      load: { ...load, previewId: 1, recovery: { revision: "a", crashes: [crash], unknown: 0 } },
+    });
+    await answer();
+    const timedOut = skips.at(-1);
+    if (!timedOut) throw new Error("no worker");
+    timedOut.add("slow");
+    expect(retryPreview()).toBe(true);
+    expect(timedOut.has("slow")).toBe(true);
+    expect(retryPreview()).toBe(false);
+    st().setRenderState(1, { revision: "b", crashes: [], unknown: 0 });
+    await answer();
+    expect(timedOut.has("slow")).toBe(false);
+    expect(retryRender).toHaveBeenCalledOnce();
+  });
+  it("Checks clears watchdog skips on all instances of the retried component only after main accepts", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const crash = { clipId: "box", frame: 0, component: "Box" };
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      reason: "open",
+      changed: [],
+      problems: [],
+      load: {
+        componentCode: "code",
+        assets: [],
+        previewId: 1,
+        recovery: { revision: "a", crashes: [crash], unknown: 0 },
+        project: {
+          schemaVersion: 3,
+          assets: [],
+          settings: {
+            width: 1080,
+            height: 1920,
+            fps: 30,
+            durationFrames: 30,
+            background: "#000000",
+          },
+          tracks: [
+            {
+              id: "t",
+              name: "T",
+              kind: "visual",
+              clips: ["box", "same", "other"].map((id) => ({
+                id,
+                component: id === "other" ? "Label" : "Box",
+                from: 0,
+                duration: 30,
+                props: {},
+              })),
+            },
+          ],
+        },
+      },
+    });
+    await answer();
+    const timedOut = skips.at(-1);
+    if (!timedOut) throw new Error("no worker");
+    for (const id of ["box", "same", "other"]) timedOut.add(id);
+    expect(retryPreview("box")).toBe(true);
+    expect(retryRender).toHaveBeenCalledExactlyOnceWith(1, "a", "box");
+    expect([...timedOut]).toEqual(["box", "same", "other"]);
+    st().setRenderState(2, { revision: "b", crashes: [], unknown: 0 });
+    expect([...timedOut]).toEqual(["box", "same", "other"]);
+    st().setRenderState(1, { revision: "b", crashes: [], unknown: 0 });
+    await answer();
+    expect([...timedOut]).toEqual(["other"]);
+    timedOut.add("box");
+    st().setRenderState(1, { revision: "c", crashes: [crash], unknown: 0 });
+    await answer();
+    retryRender.mockResolvedValueOnce(false);
+    expect(retryPreview("box")).toBe(true);
+    await flush();
+    expect([...timedOut]).toEqual(["other", "box"]);
+    expect(canRetryPreview("box")).toBe(true);
+  });
+
+  it("a human palette retry names a current timed-out clip even after a previous one was deleted", async () => {
+    const retryRender = vi.fn(async () => true);
+    vi.stubGlobal("window", { kinetic: { project: { retryRender, publishComponents: vi.fn() } } });
+    const { registerPlaybackCommands } = await import("../../src/ui/panels/preview/commands.js");
+    const { runCommand } = await import("../../src/ui/commands/registry.js");
+    const off = registerPlaybackCommands();
+    try {
+      const load = st().project?.load;
+      if (!load) throw new Error("missing load");
+      st().applyPayload({
+        dir: "/p",
+        name: "p",
+        reason: "open",
+        changed: [],
+        problems: [],
+        load: {
+          ...load,
+          previewId: 2,
+          project: {
+            schemaVersion: 3,
+            settings: { width: 16, height: 16, fps: 30, durationFrames: 30, background: "#000000" },
+            assets: [],
+            tracks: [
+              {
+                id: "t",
+                name: "T",
+                kind: "visual",
+                clips: [{ id: "box", component: "Box", from: 0, duration: 30, props: {} }],
+              },
+            ],
+          },
+        },
+      });
+      await answer();
+      const timedOut = skips.at(-1);
+      if (!timedOut) throw new Error("missing worker");
+      timedOut.add("deleted");
+      expect(canRetryPreview()).toBe(false);
+      expect(retryPreview()).toBe(false);
+      timedOut.add("box");
+      const id = "render.retryDisabled";
+      await runCommand(id, { by: "agent:test" });
+      await runCommand(id, { by: "extension:test" });
+      expect(retryRender).not.toHaveBeenCalled();
+      await runCommand(id, { via: "palette" });
+      expect(retryRender).toHaveBeenCalledExactlyOnceWith(2, undefined, { timedOut: "box" });
+      expect(timedOut.has("box")).toBe(true);
+      expect(canRetryPreview()).toBe(false);
+      st().setRenderState(2, {
+        revision: "a",
+        crashes: [],
+        unknown: 0,
+        retries: [{ component: null, revision: "a" }],
+      });
+      expect(pending.map((p) => p.frame)).toEqual([0]);
+      await answer();
+      expect(timedOut.has("box")).toBe(false);
+      expect(timedOut.has("deleted")).toBe(false);
+    } finally {
+      off();
+    }
+  });
+
+  it("never carries disabled clips or late frames across opens of the same code", async () => {
+    const project = st().project;
+    if (!project) throw new Error("no project");
+    skips[0]?.add("box");
+    move();
+    await answer();
+    expect(skips).toHaveLength(1);
+    expect(skips[0]?.has("box")).toBe(true);
+    for (const dir of ["/p", "/next"]) {
+      st().setFrame(10);
+      const stale = pending.shift();
+      expect(stale?.frame).toBe(10);
+      transfer.mockClear();
+      st().applyPayload({
+        dir,
+        name: "p",
+        load: project.load,
+        problems: [],
+        changed: [],
+        reason: "open",
+      });
+      expect(skips.at(-1)?.size).toBe(0);
+      expect(pending[0]?.frame).toBe(0);
+      stale?.resolve();
+      await flush();
+      expect(transfer).toHaveBeenCalledExactlyOnceWith(null); // clear only, no previous pixels
+      await answer();
+      expect(getPreviewGeometry()?.frame).toBe(0);
+      skips.at(-1)?.add("box");
+    }
+  });
+
+  it("retries a paused frame once and discards an earlier answer or failure", async () => {
+    const disabled = skips[0] as Set<string>;
+    disabled.add("box");
+    expect(retryPreview("other")).toBe(false);
+    expect(canRetryPreview("box")).toBe(true);
+    expect(retryPreview("box")).toBe(true);
+    expect(retryPreview("box")).toBe(false);
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    for (const n of [1, 2]) {
+      disabled.add("box");
+      st().setFrame(n);
+      const stale = pending.shift();
+      transfer.mockClear();
+      expect(retryPreview()).toBe(true);
+      expect(canRetryPreview()).toBe(false);
+      if (n === 1) stale?.resolve();
+      else stale?.reject(new Error("old frame"));
+      await flush();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(pending.map((p) => p.frame)).toEqual([n]);
+      await answer();
+      expect(transfer).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("only the user can retry disabled clips, even when they are off the current frame", async () => {
+    const { registerPlaybackCommands, retryDisabled } = await import(
+      "../../src/ui/panels/preview/commands.js"
+    );
+    const { availableCommands, runCommand } = await import("../../src/ui/commands/registry.js");
+    const off = registerPlaybackCommands();
+    try {
+      const id = "render.retryDisabled";
+      const offered = () => availableCommands().some((c) => c.id === id);
+      const disabled = skips[0] as Set<string>;
+      expect(offered()).toBe(false);
+      disabled.add("first");
+      disabled.add("second");
+      expect(st().clipErrors).toEqual([]);
+      expect(offered()).toBe(true);
+      await runCommand(id, { by: "agent:test" });
+      await runCommand(id, { by: "extension:test" });
+      expect([...disabled]).toEqual(["first", "second"]);
+      expect(pending).toHaveLength(0);
+      expect(retryDisabled("first")).toBe(true);
+      expect([...disabled]).toEqual(["second"]);
+      await answer();
+      await runCommand(id, { via: "palette" });
+      expect(offered()).toBe(false);
+      expect(pending).toHaveLength(1);
+      await answer();
+    } finally {
+      off();
+    }
+  });
+
+  it("does not offer the same retry again until that frame has answered", async () => {
+    const disabled = skips[0] as Set<string>;
+    disabled.add("box");
+    expect(retryPreview("box")).toBe(true);
+    // The watchdog has stopped the clip again but the replacement worker is still loading.
+    disabled.add("box");
+    expect(canRetryPreview()).toBe(false);
+    expect(retryPreview("box")).toBe(false);
+    expect(retryPreview()).toBe(false);
+    await answer();
+    expect(canRetryPreview("box")).toBe(true);
+    expect(canRetryPreview()).toBe(true);
+  });
+
   it("publishes only the geometry of the bitmap on the paused canvas", async () => {
     st().setFrame(11);
     expect(getPreviewGeometry()?.frame).toBe(0);
@@ -217,7 +514,7 @@ describe("preview playback engine", () => {
       component: "Box",
       frame: 0,
       kind: "draw-threw",
-      message: "failed",
+      message: say`failed`,
       location: { file: "components/Box.ts", line: 2, column: 1 },
     };
     for (let save = 0; save < 2; save++) {
@@ -394,6 +691,19 @@ describe("preview playback engine", () => {
     expect(st().playback.playing).toBe(true);
     expect(st().playback.frame).toBeGreaterThanOrEqual(at);
     expect(st().playback.frame).toBeLessThan(at + 3);
+  });
+
+  it("waits for a newer load when main has already retired the frame's document", async () => {
+    st().setFrame(3);
+    const stale = pending.shift();
+    expect(stale?.frame).toBe(3);
+    stale?.reject(Object.assign(new Error(), { name: "SupersededError" }));
+    await flush();
+    expect(pending).toHaveLength(0);
+    expect(getPreviewUi().error).toBeNull();
+    move();
+    expect(pending.map((p) => p.frame)).toEqual([3]);
+    await answer();
   });
 
   it("one failed frame does not stop drawing during playback", async () => {

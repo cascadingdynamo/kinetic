@@ -7,13 +7,25 @@ import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENT_WRITE, readAgentNotes } from "../../src/main/agent-write.js";
+import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { bundleComponents } from "../../src/main/bundle-components.js";
+import {
+  applyCodeChange,
+  codeVacancy,
+  listCodeFiles,
+  readCodeFile,
+} from "../../src/main/code-files.js";
 import { resolveInProject } from "../../src/main/editor.js";
+import { whyNotWrite } from "../../src/main/output-guard.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { ProjectSession } from "../../src/main/project-session.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { fakeWatch } from "./helpers/fake-watch.js";
 
 /** Every path the disk was asked about, by whatever way. */
 const touched = vi.hoisted(() => [] as string[]);
+const followed = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<Record<string, unknown>>();
   const recorded = Object.fromEntries(
@@ -22,6 +34,7 @@ vi.mock("node:fs/promises", async (original) => {
       typeof value === "function"
         ? (...given: unknown[]) => {
             touched.push(String(given[0]));
+            if (name !== "readlink" && name !== "lstat") followed.push(String(given[0]));
             return value(...given);
           }
         : value,
@@ -42,6 +55,8 @@ beforeEach(() => {
   outside = join(base, "outside");
   mkdirSync(dir);
   mkdirSync(outside);
+  followed.length = 0;
+  touched.length = 0;
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
@@ -56,6 +71,211 @@ const link = (to: string, at: string) => {
 };
 const FILE_LINKS = process.platform !== "win32";
 
+function untouched(path: string) {
+  expect(followed.filter((p) => p === path)).toEqual([]);
+  expect(touched.filter((p) => p.startsWith(join(path, "/")) || p.startsWith(outside))).toEqual([]);
+}
+
+it("checks project.json before opening or resolving it", async () => {
+  const file = join(dir, "project.json");
+  const target = join(outside, "other.json");
+  write(target, '{"schemaVersion":99}');
+  if (FILE_LINKS) symlinkSync(target, file);
+  else link(outside, file);
+  const loaded = await loadProjectFolder(dir);
+  expect(loaded.bytes).toBeNull();
+  expect(loaded.problems[0]?.message).toContain("inside the project folder");
+  await expect(
+    ProjectSession.open(dir, () => {}, { watch: fakeWatch().watch }),
+  ).rejects.toMatchObject({ openCause: "unreadable" });
+  untouched(file);
+});
+
+it("stops when the disk cannot read a project.json link", async () => {
+  const file = join(dir, "project.json");
+  link(outside, file);
+  const io = {
+    async readlink() {
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    },
+  };
+  const loaded = await loadProjectFolder(dir, { io });
+  expect(loaded.problems[0]?.message).toContain("Couldn't read project.json");
+  await expect(
+    ProjectSession.open(dir, () => {}, { io, watch: fakeWatch().watch }),
+  ).rejects.toMatchObject({ openCause: "unreadable" });
+  untouched(file);
+});
+
+it.skipIf(!FILE_LINKS)(
+  "does not follow a link to diagnose a failed read or load a snapshot",
+  async () => {
+    const file = join(dir, "project.json");
+    symlinkSync(join(outside, "gone.json"), file);
+    const snapshot = Buffer.from('{"schemaVersion":99}');
+    expect((await loadProjectFolder(dir, { bytes: snapshot })).bytes).toBe(snapshot);
+    expect(touched).not.toContain(file);
+    const failed = await loadProjectFolder(dir, { bytes: null });
+    expect(failed.problems[0]?.message).toContain("Couldn't read project.json");
+    untouched(file);
+  },
+);
+
+it.skipIf(!FILE_LINKS)(
+  "accepts project.json links under both names of the opened folder",
+  async () => {
+    const alias = join(base, "opened");
+    link(dir, alias);
+    const text = '{"schemaVersion":99}';
+    write(join(dir, "real.json"), text);
+    symlinkSync(join(dir, "real.json"), join(dir, "inner.json"));
+    symlinkSync(join(alias, "inner.json"), join(dir, "project.json"));
+    const session = await ProjectSession.open(alias, () => {}, { watch: fakeWatch().watch });
+    try {
+      expect(session.openedBytes?.toString()).toBe(text);
+    } finally {
+      session.close();
+    }
+  },
+);
+
+it("does not read agent notes through a linked local folder", async () => {
+  const local = join(dir, ".kinetic");
+  link(outside, local);
+  write(join(outside, AGENT_WRITE), "[]");
+  expect(await readAgentNotes(dir)).toEqual([]);
+  untouched(local);
+});
+
+it.each(["components", "components/lib"])(
+  "code operations check the link at %s before looking through it",
+  async (part) => {
+    const path = join(dir, part);
+    link(outside, path);
+    write(join(outside, "X.ts"));
+    const file = `${part}/X.ts`;
+    expect(await listCodeFiles(dir)).toEqual([]);
+    expect(await readCodeFile(dir, file)).toMatchObject({
+      refusal: { code: "code.outsideComponents" },
+    });
+    expect(await codeVacancy(dir, file, REAL_IO)).toMatchObject({
+      refusal: { code: "code.outsideComponents" },
+    });
+    expect(
+      await applyCodeChange(dir, { kind: "create", file: `${part}/Y.ts`, text: "x" }),
+    ).toMatchObject({ refusal: { code: "code.outsideComponents" } });
+    untouched(path);
+  },
+);
+
+it.skipIf(!FILE_LINKS)("checks a code file link before reading or listing it", async () => {
+  write(join(outside, "X.ts"));
+  const path = join(dir, "components/X.ts");
+  mkdirSync(dirname(path));
+  symlinkSync(join(outside, "X.ts"), path);
+  expect(await listCodeFiles(dir)).toEqual([]);
+  expect(await readCodeFile(dir, "components/X.ts")).toMatchObject({
+    refusal: { code: "code.outsideComponents" },
+  });
+  untouched(path);
+});
+
+it("stops when the disk cannot read a code folder link", async () => {
+  const path = join(dir, "components");
+  link(outside, path);
+  const io = ioOf({
+    readlink: async () => {
+      throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    },
+  });
+  expect(await listCodeFiles(dir, io)).toEqual([]);
+  untouched(path);
+});
+
+it("checks a newly made code folder again before resolving it", async () => {
+  const path = join(dir, "components/lib");
+  const io = ioOf({
+    mkdir: async () => {
+      link(outside, path);
+      touched.length = followed.length = 0;
+    },
+  });
+  const change = { kind: "create", file: "components/lib/X.ts", text: "x" };
+  expect(await applyCodeChange(dir, change, io)).toMatchObject({
+    refusal: { code: "code.outsideComponents" },
+  });
+  untouched(path);
+});
+
+it("rechecks the parent before a busy delete retries", async () => {
+  const file = "components/lib/X.ts";
+  const path = dirname(join(dir, file));
+  write(join(dir, file));
+  const saved = await readCodeFile(dir, file);
+  if ("refusal" in saved) throw new Error(saved.refusal.code);
+  const io = ioOf({
+    unlink: async () => {
+      await REAL_IO.rename(path, join(dir, "original"));
+      link(outside, path);
+      touched.length = followed.length = 0;
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    },
+  });
+  const change = { kind: "delete", file, expect: saved.hash };
+  expect(await applyCodeChange(dir, change, io)).toMatchObject({
+    refusal: { code: "code.changed" },
+  });
+  untouched(path);
+});
+
+it("accepts code folder links through the project's opening name", async () => {
+  const alias = join(base, "opened");
+  link(dir, alias);
+  write(join(dir, "components/real/X.ts"));
+  link(join(alias, "components/real"), join(dir, "components/alt"));
+  expect(await readCodeFile(alias, "components/alt/X.ts")).toMatchObject({ text: "x" });
+  const change = { kind: "create", file: "components/alt/Y.ts", text: "y" };
+  expect(await applyCodeChange(alias, change)).toHaveProperty("undo");
+  expect(await readCodeFile(dir, "components/real/Y.ts")).toMatchObject({ text: "y" });
+});
+
+it.each(["components", "techniques", ".kinetic", "media"])(
+  "the output check leaves a linked %s folder alone and still protects existing files",
+  async (part) => {
+    const path = join(dir, part);
+    link(outside, path);
+    write(join(outside, "image.png"));
+    const project = {
+      dir,
+      json: { assets: [{ id: "a", type: "image", path: "media/image.png" }] },
+    };
+    write(join(dir, "old.png"));
+    expect(await whyNotWrite(join(dir, "old.png"), project)).not.toBeNull();
+    expect(await whyNotWrite(join(dir, "new.png"), project)).toBeNull();
+    untouched(path);
+  },
+);
+
+it.skipIf(!FILE_LINKS)(
+  "the output check never reads project data through an outside link",
+  async () => {
+    write(join(outside, "data.json"), "{}");
+    const path = join(dir, "project.json");
+    symlinkSync(join(outside, "data.json"), path);
+    const reason = await whyNotWrite(join(dir, "new.png"), { dir, json: {} });
+    expect(reason).toContain("try again");
+    expect(reason).not.toContain("another name");
+    untouched(path);
+  },
+);
+
+it("refuses an output path that leads out through its project folder", async () => {
+  const path = join(dir, "renders");
+  link(outside, path);
+  expect(await whyNotWrite(join(path, "new.png"), { dir, json: {} })).not.toBeNull();
+  untouched(path);
+});
+
 describe("an asset", () => {
   const load = async (paths: string[], at = dir) => {
     const assets = paths.map((path, i) => ({ id: `a${i}`, type: "image", path }));
@@ -68,7 +288,7 @@ describe("an asset", () => {
     };
   };
   const refused = (path: string, id = "a0") =>
-    `schema: asset path must stay inside the project folder: ${path} (asset "${id}")`;
+    `schema: asset path must stay inside the project folder: "${path}" (asset "${id}")`;
 
   it("is refused for a link that leads outside, and the place isn't looked at", async () => {
     write(join(outside, "there.png"));
@@ -112,7 +332,7 @@ describe("an asset", () => {
       paths.push("round.png", "dangling.png");
     }
     expect((await load(paths)).said).toEqual(
-      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: ${p}`),
+      paths.map((p, i) => `missing-asset-file: Asset "a${i}" file not found: "${p}"`),
     );
   });
 
@@ -148,7 +368,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     write(join(outside, "index.ts"), "export const a = 1;");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -156,7 +376,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     const spec = join(outside, "lib.ts").replaceAll("\\", "/");
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -164,7 +384,7 @@ describe("an import", () => {
     write(join(outside, "lib.ts"), "export const a = 1;");
     link(outside, join(dir, "lib"));
     const { there, gone } = await both('import { a } from "../lib/lib"; a;');
-    expect(there).toEqual([["'../lib/lib' is outside the project folder", "components/X.ts", 1]]);
+    expect(there).toEqual([['"../lib/lib" is outside the project folder', "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -177,7 +397,7 @@ describe("an import", () => {
     mkdirSync(join(dir, "components", "lib"), { recursive: true });
     symlinkSync(join(outside, "lib.ts"), join(dir, at));
     const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-    expect(there).toEqual([[`'${spec}' is outside the project folder`, "components/X.ts", 1]]);
+    expect(there).toEqual([[`"${spec}" is outside the project folder`, "components/X.ts", 1]]);
     expect(gone).toEqual(there);
   });
 
@@ -250,7 +470,7 @@ describe("an import", () => {
     write(join(dir, "components", "s.css"), css);
     expect(await messages('import "./s.css";')).toEqual([
       [
-        'components/s.css is a style sheet, which a component can only import as text: with { type: "text" }',
+        '"components/s.css" is a style sheet, which a component can only import as text: with { type: "text" }',
         "components/X.ts",
         1,
       ],
@@ -277,7 +497,7 @@ describe("an import", () => {
     );
     const [said] = await messages('import "../shared/a.TS";');
     expect(said).toEqual([
-      'No loader is configured for ".TS" files: shared/a.TS',
+      'No loader is configured for ".TS" files: "shared/a.TS"',
       "components/X.ts",
       1,
     ]);
@@ -296,7 +516,7 @@ describe("an import", () => {
     link(at === "node_modules" ? outside : join(outside, "x"), join(dir, at));
     const { there, gone } = await both('import { a } from "../shared/lib"; a;');
     expect(there.map(([m]) => m)).toEqual([
-      `${at} is a link that leads outside the project folder`,
+      `"${at}" is a link that leads outside the project folder`,
     ]);
     expect(gone).toEqual(there);
     // a project without components needs none of them
@@ -304,9 +524,82 @@ describe("an import", () => {
     expect((await bundleComponents(dir)).problems).toEqual([]);
   });
 
+  describe("with project configuration (#514)", () => {
+    it.each(["main", "module", "browser"])(
+      "checks a package's %s before resolution",
+      async (key) => {
+        write(
+          join(dir, "node_modules", "pkg", "package.json"),
+          JSON.stringify({ [key]: "../../../outside/entry.js" }),
+        );
+        write(join(outside, "entry.js"), "export default 1;");
+        const { there, gone } = await both('import "pkg";');
+        expect(there).toEqual([
+          [
+            '"node_modules/pkg/package.json" points outside the project folder',
+            "components/X.ts",
+            1,
+          ],
+        ]);
+        expect(gone).toEqual(there);
+      },
+    );
+
+    it("checks the target of a package entry, including an implied index", async () => {
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"./dist"}');
+      link(outside, join(dir, "node_modules/pkg/dist"));
+      write(join(outside, "index.js"), "export default 1;");
+      const { there, gone } = await both('import "pkg";');
+      expect(there[0]?.[0]).toBe(
+        '"node_modules/pkg/package.json" points outside the project folder',
+      );
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["tsconfig.json", '{"extends":"../outside/options.json"}'],
+      ["components/jsconfig.json", '{"compilerOptions":{"baseUrl":"../../outside"}}'],
+      ["components/tsconfig.json", '{"compilerOptions":{"paths":{"lib":["../../outside/lib"]}}}'],
+      ["tsconfig.json", '{"exte\\u006eds" /* local config */ : "../outside/options.json"}'],
+      [".pnp.data.json", "{}"],
+    ])("checks redirects in %s before loading code", async (name, settings) => {
+      write(join(dir, name), settings);
+      write(join(outside, "options.json"), "{}");
+      const { there, gone } = await both("");
+      expect(there).toHaveLength(1);
+      expect(there[0]?.[0]).toContain(`"${name}"`);
+      expect(gone).toEqual(there);
+    });
+
+    it("accepts compiler options, package entries and conditional exports", async () => {
+      write(join(dir, "tsconfig.json"), '{\n// "paths": {}\n"compilerOptions":{"strict":true,},}');
+      write(join(dir, "node_modules/pkg/package.json"), '{"main":"lib/main.js"}');
+      write(join(dir, "node_modules/pkg/tsconfig.json"), '{"extends":"./build.json"}');
+      write(join(dir, "node_modules/pkg/lib/main.js"), 'export { color } from "@local/palette";');
+      write(
+        join(dir, "node_modules/@local/palette/package.json"),
+        '{"exports":{".":{"browser":"./dist/browser.js","default":"./dist/index.js"}}}',
+      );
+      write(
+        join(dir, "node_modules/@local/palette/dist/browser.js"),
+        'export const color = "sky";',
+      );
+      write(join(dir, "components/X.ts"), 'import { color } from "pkg"; export default color;');
+      const { code, problems } = await bundleComponents(dir);
+      expect(problems).toEqual([]);
+      expect(code).toContain('"sky"');
+    });
+
+    it("refuses configuration it cannot check and names the file", async () => {
+      write(join(dir, "package.json"), "{}".padEnd(1024 * 1024 + 1));
+      const [problem] = await messages("");
+      expect(problem?.[0]).toContain('Could not check "package.json"');
+    });
+  });
+
   describe("with a pattern", () => {
     const refusal = (pattern: string) => [
-      `'${pattern}' is outside the project folder, or a link in there leads outside`,
+      `"${pattern}" is outside the project folder, or a link in there leads outside`,
       "components/X.ts",
       1,
     ];
@@ -360,7 +653,7 @@ describe("an import", () => {
       const { there, gone } = await both(code);
       expect(there).toEqual([
         [
-          "sub/a/tsconfig.json is a link that leads outside the project folder",
+          '"sub/a/tsconfig.json" is a link that leads outside the project folder',
           "components/X.ts",
           1,
         ],
@@ -459,7 +752,7 @@ describe("an import", () => {
       write(file);
       chmodSync(file, 0);
       const [said] = await messages('import { a } from "../shared/lib"; a;');
-      expect(said?.[0]).toMatch(/^Cannot read file ".*lib.ts": permission denied$/);
+      expect(said?.[0]).toMatch(/^"Cannot read file '.*lib.ts': permission denied"$/);
     },
   );
 
@@ -471,7 +764,7 @@ describe("an import", () => {
 
   it("a missing one is still esbuild's to say", async () => {
     const [said] = await messages('import { a } from "./gone"; a;');
-    expect(said?.[0]).toBe('Could not resolve "./gone"');
+    expect(said?.[0]).toBe("\"Could not resolve './gone'\"");
   });
 });
 

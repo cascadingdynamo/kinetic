@@ -6,6 +6,8 @@ A place to keep ideas for making wrong behaviour easier to detect, observe, repr
 
 Checked against the code and the open issues on 2026-12-16, at `81319b1b` (after v0.34.1, with the MCP server still being built). Anything on an unmerged branch counts as planned.
 
+Updated the friction report in section 7, agent evaluations in section 16 and release integrity in section 17 on 2026-12-18.
+
 ## How to use this page
 - **Designing a milestone:** read the rows with that home. Their smallest steps are approved, so plan them with the features they touch. Anything larger is a candidate, and adding it is the owner's decision.
 - **Something went wrong twice:** look here for the small step that fits, before designing something new.
@@ -37,7 +39,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | 14 | [Plugin conformance](#14-plugin-conformance) | Partial | M5 or afterward | M / M | #218 and #226, then faulty test plugins |
 | 15 | [Stable and experimental APIs](#15-stable-and-experimental-apis) | Established for one API | After API 1.0 | S / M | Nothing until 1.0 |
 | 16 | [Agent evaluations over time](#16-agent-evaluations-over-time) | Partial | MCP–M7 | M / M | Keep each run's results with its versions |
-| 17 | [Release integrity](#17-release-integrity) | Partial | Incrementally or afterward | S / S | Correct the licence list, then a scheduled check for known vulnerabilities |
+| 17 | [Release integrity](#17-release-integrity) | Partial | Incrementally or afterward | S / S | A scheduled check for known vulnerabilities |
 
 **What not to build** is gathered [at the end](#not-worth-building).
 
@@ -134,9 +136,9 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 **Verdict.** Future, in M6. Keep it local. OpenTelemetry's naming can be borrowed; its collector and exporters are unnecessary for one app on one computer.
 
 ### 7. Developer diagnostics
-**Today.** Output, Live Checks, the crash report viewer, `kinetic diagnostics`, and a badge when the Preview drops frames. The integration tests already read memory and process figures.
+**Today.** Output, Live Checks, the crash report viewer, `kinetic diagnostics`, and a badge when the Preview drops frames. The integration tests already read memory and process figures. For Kinetic's own tools, `kinetic mcp --dev` records where agents struggle and [`kinetic friction`](generated/cli.md#friction) prints the local report (#74).
 
-**Planned.** A task view: what runs, what it costs, its errors and an off switch (#137). A local report of where agents struggle (#74).
+**Planned.** A task view: what runs, what it costs, its errors and an off switch (#137). Reports for plugins belong to M5 (#74).
 
 **Missing.** Memory, writes still under way and startup times aren't visible in the app (changes that failed to save are).
 
@@ -261,19 +263,15 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 **Verdict.** Premature now.
 
 ### 16. Agent evaluations over time
-**Today.** The design of the evaluations ([MCP spec, section 12](superpowers/specs/2026-12-15-mcp-server-design.md#12-evals)), the tasks, their runner and a first baseline in `evals/mcp/`, the owner's rule for one round before a release that changes agent tools ([Measured](guide/ax.md#measured)), and automatic checks on every refusal and tool description ([ax](guide/ax.md)).
+**Today.** The [evaluations](superpowers/specs/2026-12-15-mcp-server-design.md#12-evals) have tasks, a runner and a baseline in `evals/mcp/`. At least a fifth of the tasks are held out from tuning. [Saved rounds](../evals/mcp/results/) record the Kinetic version, model, AI app and cost. The [automatic checks](guide/ax.md) cover refusals and tool descriptions. The [friction report](#7-developer-diagnostics) (#74) shows where agents struggle.
 
-**Planned.** Signs of friction (#74), whether technique folders help (#415), and whether people can revise what an agent made (#351). A fifth of the tasks is held out from tuning.
+**Technique folders.** The [completed trial](research/2026-12-17-technique-guidance.md) (#415) found no clear gain in how many known faults agents corrected. It did not compare folder formats. The listing in `learn` stays as it is.
 
-**Missing.** Results from more than one release.
+**Open question.** How easily can people revise an agent's work in the editor (#351)? The trial did not test this.
 
-**Cost.** Paid runs, at most $2 a round (owner, 2026-12-17).
+**Cost.** [One round](guide/ax.md#measured) before each release that changes agent tools, at most $2 (owner, 2026-12-17).
 
-**Repeat it** when tools or their texts change in a way agents notice, not on a calendar.
-
-**Small step.** Save each result with the Kinetic version, the model, the AI app and the cost. Without those, later comparisons mean little, because models change too.
-
-**Verdict.** Planned, from MCP to M7.
+**Verdict.** Partial, from MCP to M7.
 
 ## Release
 
@@ -283,10 +281,10 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 | Practice | Status | Build when |
 |---|---|---|
 | Vulnerability check of dependencies | Missing | Any time. A scheduled run that reports; blocking would stop work on harmless findings |
-| Licence audit | Partial: `THIRD_PARTY_NOTICES.md` ships, but nothing checks it against the lockfile, and it is out of date (the CodeMirror packages are missing) | Now: correct it, then add a small check. M4's AAC encoder (#435) is the next licence to look at |
+| Licence audit | A unit test compares the production package names, versions and licences in `THIRD_PARTY_NOTICES.md` with the lockfile | Check bundled code outside the lockfile when updating dependencies. Review M4's AAC encoder (#435) when adding it |
 | Signing | Planned for Windows (#30); Mac has no issue | Others download Kinetic |
 | Testing upgrades and rollbacks | Missing; belongs in the updater's design (#27) | The updater is designed. Include opening a newer project after going back |
-| Proof of where a build came from | Missing | Before the updater installs anything by itself. GitHub's own attestations are the small version |
+| Proof of where a build came from | The [offline verifier](../apps/desktop/src/main/update-proof.ts) checks one release or Mac manifest against a pinned Sigstore trust root, its GitHub workflow on main and the commit behind the release tag | Test with real release proofs before connecting the updater. On Mac require both proofs for the same release |
 | List of everything inside (SBOM) | Missing | Someone asks for one. It can be generated from the lockfile |
 | Fixed build environment | Partial: pinned versions on GitHub's images | A build breaks because an image changed |
 | Byte-identical builds | Unnecessary | Signing and packaging tools add dates, and nobody here would compare the results |

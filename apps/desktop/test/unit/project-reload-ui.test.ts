@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
@@ -11,7 +12,7 @@ import {
 } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 
-const bad: Problem = { severity: "error", code: "json-syntax", message: "x", path: [] };
+const bad: Problem = { severity: "error", code: "json-syntax", message: say`x`, path: [] };
 const load = {
   project: { settings: { fps: 30, durationFrames: 100 } },
   componentCode: "",

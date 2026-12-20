@@ -4,21 +4,43 @@ import {
   chmodSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileNamed } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportFile } from "../../src/main/mcp/export-file.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
+type Step = "stat" | "lstat" | "readlink" | "readFile" | "readdir" | "realpath";
+let fault: { step: Step; path: string; skip?: number } | undefined;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
-  return { ...real, stat: vi.fn(real.stat) };
+  const read =
+    (step: Step) =>
+    async (...args: unknown[]) => {
+      if (fault?.step === step && fault.path === args[0]) {
+        if (fault.skip) fault.skip--;
+        else {
+          fault = undefined;
+          throw Object.assign(new Error("unavailable"), { code: "EIO" });
+        }
+      }
+      return (real[step] as (...args: unknown[]) => Promise<unknown>)(...args);
+    };
+  return {
+    ...real,
+    stat: vi.fn(read("stat")),
+    lstat: read("lstat"),
+    readlink: read("readlink"),
+    readFile: read("readFile"),
+    readdir: read("readdir"),
+    realpath: read("realpath"),
+  };
 });
 
 let base: string;
@@ -30,8 +52,20 @@ const write = (file: string, text = "x") => {
 };
 const why = (file: string, given: unknown = json) => whyNotWrite(file, { dir, json: given });
 
+/** An unreadable path must stop this output check. The next check uses the disk again. */
+async function interrupted(step: Step, path: string, file: string, given: unknown = json) {
+  const before = await why(file, given);
+  fault = { step, path };
+  const stopped = await why(file, given);
+  expect(fault).toBeUndefined();
+  expect(stopped).toContain(`cannot write ${fileNamed(file)}: `);
+  expect(stopped).toContain("try again");
+  expect(stopped).not.toContain("another name");
+  expect(await why(file, given)).toEqual(before);
+}
+
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), "kinetic-guard-"));
+  base = realTempDir("kinetic-guard-");
   dir = join(base, "project");
   write(join(dir, "project.json"), JSON.stringify(json));
   for (const file of [
@@ -48,6 +82,7 @@ beforeEach(() => {
     write(join(dir, file));
 });
 afterEach(() => {
+  fault = undefined;
   vi.mocked(stat).mockRestore();
   rmSync(base, { recursive: true, force: true });
 });
@@ -66,9 +101,10 @@ it.each([
   "shared/colors.ts",
   // not there yet, but Kinetic's own folder
   ".kinetic/new.png",
+  ".kinetic/new cut.png", // forces a quoted path on every platform
 ])("refuses %s", async (file) => {
   const said = await why(join(dir, file));
-  expect(said).toContain(`cannot write ${join(dir, file)}: `);
+  expect(said).toContain(`cannot write ${fileNamed(join(dir, file))}: `);
   expect(said).toContain("Choose another name");
 });
 
@@ -96,6 +132,99 @@ it("refuses a hard link to a file of the project", async () => {
     linkSync(join(dir, own), link);
     expect(await why(link), own).not.toBeNull();
   }
+});
+
+it.each([
+  ["stat", "renders/alias.png", "media/logo.png"],
+  ["readdir", ".", "project.json.backup"],
+  ["readdir", "components", "components/Ok.ts"],
+  ["readdir", "components/lib", "components/lib/noise.png"],
+] as const)("protects a hard link when %s of %s fails", async (step, path, own) => {
+  const file = join(dir, "renders/alias.png");
+  linkSync(join(dir, own), file);
+  expect(await why(file)).not.toBeNull();
+  await interrupted(step, join(dir, path), file);
+});
+
+it("distinguishes an absent optional folder from one it cannot read", async () => {
+  const file = join(dir, "renders/old.png");
+  expect(await why(file)).toBeNull();
+  await interrupted("readdir", join(dir, "techniques"), file);
+  rmSync(join(dir, "techniques"), { recursive: true });
+  expect(await why(file)).toBeNull();
+});
+
+it("requires a verified location for an existing output", async () => {
+  const file = join(dir, "renders/old.png");
+  expect(await why(file)).toBeNull();
+  await interrupted("realpath", file, file);
+});
+
+it("can use the same name once the project folder can be checked", async () => {
+  await interrupted("realpath", dir, join(dir, "new.png"));
+});
+
+it.each([
+  ["readFile", "project.json", 0],
+  ["readlink", "project.json", 0],
+  ["stat", ".", 0],
+  ["lstat", "out.mp4", 0],
+  ["lstat", "out.mp4", 1],
+] as const)(
+  "an agent can retry when %s of %s fails after %i successful reads",
+  async (step, path, skip) => {
+    const occupied = step === "stat" || step === "lstat";
+    if (occupied) write(join(dir, "out.mp4"));
+    const check = () =>
+      exportFile(dir, "out.mp4", { json, made: new Map(), outside: false, overwrite: false });
+    fault = { step, path: join(dir, path), skip };
+    const stopped = await check();
+    expect(fault).toBeUndefined();
+    expect(stopped).toMatchObject({
+      code: "export.cannotWrite",
+      message: expect.stringContaining("cannot check"),
+      fix: expect.stringContaining("try again"),
+    });
+    expect(stopped).not.toHaveProperty("accepted");
+    expect(JSON.stringify(stopped)).not.toMatch(/another name|kinetic-guard-/);
+    expect(await check()).toMatchObject(
+      occupied ? { code: "export.exists", accepted: ["out-2.mp4"] } : { as: "new" },
+    );
+  },
+);
+
+it("skips an alternate name when it cannot check whether the file exists", async () => {
+  write(join(dir, "out.mp4"));
+  write(join(dir, "out-2.mp4"));
+  fault = { step: "lstat", path: join(dir, "out-2.mp4") };
+  const options = { json, made: new Map(), outside: false, overwrite: false };
+  expect(await exportFile(dir, "out.mp4", options)).toMatchObject({
+    code: "export.exists",
+    accepted: ["out-3.mp4"],
+  });
+  expect(fault).toBeUndefined();
+  expect(await exportFile(dir, "out-3.mp4", options)).toHaveProperty("as", "new");
+});
+
+it("still protects the local folder when the output parent cannot be checked", async () => {
+  await interrupted("stat", join(dir, ".kinetic"), join(dir, ".kinetic/new.png"));
+});
+
+it("requires a readable current asset list before writing a new output", async () => {
+  const file = join(dir, "media/new.png");
+  const project = join(dir, "project.json");
+  write(project, JSON.stringify({ assets: [{ id: "a", type: "image", path: "media/new.png" }] }));
+  expect(await why(file, {})).not.toBeNull();
+  await interrupted("readFile", project, file, {});
+});
+
+it("waits for a parseable asset list when project.json is being saved", async () => {
+  const file = join(dir, "media/new.png");
+  const project = join(dir, "project.json");
+  write(project, "{");
+  expect(await why(file, {})).toContain("try again");
+  write(project, "{}");
+  expect(await why(file, {})).toBeNull();
 });
 
 // Windows lets only some users make links
@@ -156,10 +285,71 @@ it("refuses a new file where a missing asset belongs, in any spelling", async ()
 
 // Windows lets only some users make links
 describe.skipIf(process.platform === "win32")("with links", () => {
+  it.each([
+    ["loaded", "stat"],
+    ["saved", "stat"],
+    ["saved", "readFile"],
+  ] as const)("protects a link in the %s asset list when %s fails", async (source, step) => {
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const reference = join(dir, "media/ref.png");
+    const file = join(dir, "media/old.png");
+    write(file);
+    symlinkSync("old.png", reference);
+    const given = source === "loaded" ? asset : {};
+    const project = join(dir, "project.json");
+    if (source === "saved") write(project, JSON.stringify(asset));
+    expect(await why(file, given)).not.toBeNull();
+    await interrupted(step, step === "stat" ? reference : project, file, given);
+  });
+
+  it("refuses a dangling output when its entry cannot be checked", async () => {
+    const file = join(dir, "renders/alias.png");
+    symlinkSync("new.png", file);
+    await interrupted("lstat", file, file);
+  });
+
+  it("reserves a missing asset's name while its link or parent cannot be read", async () => {
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const reference = join(dir, "media/ref.png");
+    symlinkSync("new.png", reference);
+    const output = join(dir, "media/new.png");
+    expect(await why(output, asset)).not.toBeNull();
+    await interrupted("readlink", reference, output, asset);
+    await interrupted("stat", dirname(output), output, asset);
+    expect(await why(join(dir, "media/other.png"), asset)).toBeNull();
+  });
+
+  it("reserves a missing asset's name through links, also when the project changes", async () => {
+    const reference = join(dir, "media/ref.png");
+    const asset = { assets: [{ id: "a", type: "image", path: "media/ref.png" }] };
+    const output = join(dir, "media/new.png");
+    expect(await why(output)).toBeNull();
+    symlinkSync("alias.png", reference);
+    symlinkSync("new.png", join(dir, "media/alias.png"));
+    write(join(dir, "project.json"), JSON.stringify(asset));
+    expect(await why(output)).not.toBeNull();
+    expect(await why(join(dir, "media/other.png"))).toBeNull();
+    rmSync(reference);
+    const external = join(base, "renders/new.png");
+    mkdirSync(dirname(external));
+    symlinkSync(external, reference);
+    expect(await why(external)).not.toBeNull();
+    expect(await why(join(base, "renders/other.png"))).toBeNull();
+  });
+
+  it("checks link identity again for a replacement after a project folder changes", async () => {
+    const file = join(dir, "renders/old.png");
+    expect(await why(file)).toBeNull();
+    const alias = join(base, "alias");
+    linkSync(file, alias);
+    symlinkSync(alias, join(dir, "components/ref.png"));
+    expect(await why(file)).not.toBeNull();
+    expect(await why(join(dir, "renders/other.png"))).toBeNull();
+  });
+
   it("refuses the project's own files when a link names its folder in another way", async () => {
     const other = join(base, "other");
     symlinkSync(dir, other);
-    const folder = realpathSync(dir);
     write(join(dir, "pics", "a.png"));
     write(join(dir, "pics", "b.png"));
     symlinkSync("b.png", join(dir, "pics", "c.png"));
@@ -170,10 +360,9 @@ describe.skipIf(process.platform === "win32")("with links", () => {
     const json = {
       assets: ["media/far/a.png", "out/d.png"].map((path) => ({ id: path, type: "image", path })),
     };
-    const said = (file: string) => whyNotWrite(file, { dir: folder, json });
     for (const file of ["pics/a.png", "pics/b.png", "../Movies/d.png"])
-      expect(await said(join(folder, file)), file).not.toBeNull();
-    expect(await said(join(folder, "pics/new.png"))).toBeNull();
+      expect(await why(join(dir, file), json), file).not.toBeNull();
+    expect(await why(join(dir, "pics/new.png"), json)).toBeNull();
   });
 
   it("doesn't go round in folders that link to each other", async () => {

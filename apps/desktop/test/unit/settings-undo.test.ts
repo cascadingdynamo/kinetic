@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import type { LaterOwn } from "../../src/ui/history.js";
+import { onSettingReplacement } from "../../src/ui/settings/registry.js";
 import {
   canRedoSetting,
   canUndoSetting,
@@ -47,6 +48,55 @@ afterEach(() => {
 });
 
 describe("Settings' undo", () => {
+  it("a new edit while Undo writes the first row supersedes the second and keeps its entry", async () => {
+    const first = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    off = setSettingStore({
+      snap: (id) => ({ value: held.get(id) }),
+      set: async (id, value) => {
+        held.set(id, value);
+        first.resolve();
+        await release.promise;
+      },
+      reset: async () => {},
+    });
+    held.set("a", 2);
+    held.set("b", 2);
+    recordSettingChange(
+      ["a", "b"].map((id) => ({ id, before: { value: 1 }, after: { value: 2 } })),
+    );
+    const undo = undoSetting();
+    await first.promise;
+    held.set("b", 3);
+    const later = recordSettingChange({ id: "b", before: { value: 2 }, after: { value: 3 } });
+    release.resolve();
+    expect((await undo).skipped).toEqual(["b"]);
+    expect(held.get("b")).toBe(3);
+    expect(newestSettingEntry()).toBe(later);
+  });
+
+  it("Undo and Redo replace a retained draft only when their write succeeds", async () => {
+    const id = "kinetic.editing.editorCommand";
+    const saved: boolean[] = [];
+    const stop = onSettingReplacement(id, () => (ok) => saved.push(ok));
+    try {
+      held.set(id, "first {file}");
+      recordSettingChange({
+        id,
+        before: { value: "code {file}" },
+        after: { value: "first {file}" },
+      });
+      fake({ failSet: true });
+      await expect(undoSetting()).rejects.toThrow("disk");
+      fake();
+      await undoSetting();
+      await redoSetting();
+      expect(saved).toEqual([false, true, true]);
+    } finally {
+      stop();
+    }
+  });
+
   it("undo writes `before` back and redo `after`, for user, machine and project settings", async () => {
     fake();
     held.set("kinetic.a.user", 2);

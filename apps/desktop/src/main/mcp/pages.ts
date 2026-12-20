@@ -3,6 +3,7 @@
  * dropped: what doesn't fit one page with its item follows on the next ones, a very long value in
  * parts.
  */
+import { sizeOf } from "./budgets.js";
 import { cut, type Item, type ItemValue } from "./items.js";
 
 /** A value that comes after its item: whole, or one part of its text. */
@@ -29,7 +30,6 @@ export interface Page {
   goesOn?: true;
 }
 
-const sizeOf = (v: unknown) => JSON.stringify(v).length;
 /** What an item's own groups (`props`, `other`…) take, at most. */
 const GROUPS = 120;
 /** The longest a member's own name is beside a value that comes after its item, as JSON. */

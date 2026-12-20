@@ -5,13 +5,15 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { SnapshotAnswer, SnapshotPreview } from "../shared/bridge.js";
+import { editorTiming } from "../shared/editor-timing.js";
 import type { FileIo } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
-import { buildLoadPayload } from "./load-payload.js";
+import { buildEditorLoad } from "./load-payload.js";
 import { loadProjectFolder } from "./project-folder.js";
 import { LOCAL_DIR } from "./project-local.js";
 import type { ProjectSession } from "./project-session.js";
 import { documentOf } from "./project-write.js";
+import type { PreviewRecovery } from "./render-recovery.js";
 import { restoreSnapshot, snapshotDigest } from "./snapshot-restore.js";
 import { MAX_SNAPSHOT_BYTES, type ProjectSnapshots, SNAPSHOTS_DIR } from "./snapshots.js";
 
@@ -24,7 +26,12 @@ const size = (files: Files) => Array.from(files.values()).reduce((n, b) => n + b
 
 export class SnapshotSession {
   private readonly steps = new Map<string, { target: Files; expected: string; written: Buffer }>();
-  private previewed?: { token: string; target: Files; expected: string };
+  private previewed?: {
+    token: string;
+    target: Files;
+    expected: string;
+    previewId: number | undefined;
+  };
   private selection = 0;
 
   constructor(
@@ -32,11 +39,19 @@ export class SnapshotSession {
     readonly store: ProjectSnapshots,
     private readonly live: ProjectSession | undefined,
     private readonly io: Partial<FileIo> = {},
+    private readonly recovery?: PreviewRecovery,
   ) {}
 
-  async preview(name: unknown): Promise<SnapshotPreview> {
-    const selection = ++this.selection;
+  /** Also invalidate reads awaiting the bundle when the page or its session goes away. */
+  discardPreview(): void {
+    this.selection++;
+    this.recovery?.endSnapshot(this.previewed?.previewId);
     delete this.previewed;
+  }
+
+  async preview(name: unknown): Promise<SnapshotPreview> {
+    this.discardPreview();
+    const selection = this.selection;
     if (typeof name !== "string") return snapshotExpired();
     try {
       const target = await this.store.read(name);
@@ -49,16 +64,24 @@ export class SnapshotSession {
         io: this.io,
         bundle: () => bundleComponents(root, this.dir),
       });
-      const load = await buildLoadPayload(loaded);
+      const load = await buildEditorLoad(loaded);
       if (!this.live && (!load || load.readOnly))
         return refuse("invalid", "The saved copy cannot be opened for recovery.");
+      // A live editor can restore broken code for repair. It still needs usable
+      // timing, including when valid clip fields add up to an unsafe length.
+      if (!load && !editorTiming({ project: loaded.json }))
+        return refuse("invalid", "The saved copy has invalid timeline settings.");
       if (selection !== this.selection) return snapshotExpired();
       const verified = await this.store.read(name);
       if (selection !== this.selection || snapshotDigest(verified) !== snapshotDigest(target))
         return snapshotExpired();
+      const selected =
+        load && !load.readOnly && this.recovery
+          ? this.recovery.prepareSnapshot(this.dir, load)
+          : load;
       const token = randomUUID();
-      this.previewed = { token, target, expected };
-      return { token, load };
+      this.previewed = { token, target, expected, previewId: selected?.previewId };
+      return { token, load: selected };
     } catch {
       return refuse("invalid", "The snapshot could not be read.");
     }
@@ -104,8 +127,7 @@ export class SnapshotSession {
     });
     if (!r.ok) return refuse(r.code, r.reason);
     this.steps.delete(token);
-    this.selection++;
-    delete this.previewed;
+    this.discardPreview();
     if ((!r.changed && selected) || !this.live) return { ok: true, touched: [] };
     // Undo still moves history if the last edit already normalized the bytes
     // to our destination. Redo must bring back the exact restored spelling.

@@ -4,6 +4,7 @@
  * a project reaches a handler only as a `Power` in `context.can`, and only once its category is
  * allowed: an arch rule keeps tools from importing those functions themselves.
  */
+import type { Sentence } from "@kinetic/engine";
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
@@ -11,6 +12,7 @@ import type { getSetting, listSettings, SettingChange, SettingWritten } from "..
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
+import type { InputEvidence } from "./input-evidence.js";
 
 /** The one tool whose input decides its access: the setting it changes has a level of its own. */
 export const SET_SETTING = "set_setting";
@@ -70,10 +72,17 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
   exporting(
     dir: string,
     outFile: string,
-    o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
+    o: {
+      overwrite?: boolean;
+      onProgress?: (done: number, total: number) => void;
+      compareFrames?: readonly number[];
+    },
   ): Promise<
     | Refusal
-    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+    | ({ seconds: number; warnings: string[]; comparisonId?: string | null } & Omit<
+        Awaited<ReturnType<RenderHost["exportMp4"]>>,
+        "comparison"
+      >)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
@@ -101,6 +110,8 @@ export interface Chain extends Unseen {
   seq: number;
   /** The revision its reads showed. */
   at: string;
+  /** The bundle and asset metadata observed alongside `at`, only while the read is kept. */
+  inputs?: InputEvidence;
   /** The last revision in which nothing was unseen for it, or `NO_STATE` (seen.ts). */
   state: string;
   /** Started without an id: what it was never shown (`unshown`) counts once the server knows of an
@@ -111,8 +122,20 @@ export interface Chain extends Unseen {
   earlier?: true;
 }
 
+/** A picture of one finished export. The counts cover the whole video. */
+export interface ExportComparison {
+  png: Uint8Array;
+  frames: readonly number[];
+  fps: number;
+  projectRevision: string;
+  componentCode: string | null;
+  clipErrors: number;
+  problems: number;
+}
+
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
 export interface Reads {
+  comparison(id: string): ExportComparison | undefined;
   /** Is in every id and cursor this server gives, and in no other's. */
   readonly mark: string;
   /**
@@ -126,11 +149,12 @@ export interface Reads {
     load: () => Promise<T>,
   ): Promise<
     | { loaded: T; chain: Chain | null; unseen: Unseen; known: boolean; restarted: boolean }
-    | (Refusal & { fix: string })
+    | (Refusal & { fix: Sentence })
   >;
   /** project.json as `readId` last showed it, only for an id this server gave and while those bytes
       are kept. It opens nothing: showing it counts as no read. */
-  seenBy(readId: string): Promise<Buffer | (Refusal & { fix: string })>;
+  seenBy(readId: string): Promise<Buffer | (Refusal & { fix: Sentence })>;
+  inputsAt(readId: string): InputEvidence | undefined;
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
