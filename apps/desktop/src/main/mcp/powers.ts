@@ -109,6 +109,13 @@ const OUTDATED: Refusal & { fix: Sentence } = {
 /** Ends the question about an edit that changes nothing: its answer is ready. */
 const NOTHING: Refusal = { code: "approval.nothing", message: say`The edit changes nothing.` };
 
+/** An edit that would be a draft, without a request to keep it under (#401). */
+const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
+  code: "arguments.missing",
+  message: say`A draft needs a request_id.`,
+  fix: say`Give request_id.`,
+};
+
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
 /** The clips a draft's edit changes and makes, by the names the Timeline gives them. */
@@ -256,12 +263,6 @@ export function powersOf(
       ...(bound ? { bound } : {}),
     });
     if ("code" in decided) return decided;
-    if (decided.mode === "draft" && id === undefined)
-      return {
-        code: "arguments.missing",
-        message: say`A draft needs a request_id.`,
-        fix: say`Give request_id.`,
-      };
     return { mode: decided.mode, revision: saved?.revision ?? null };
   };
   /** What a read for `request` looks at: the request's draft once it has one, else the project,
@@ -302,6 +303,7 @@ export function powersOf(
       };
       const decided = await modeOf(project, own.agent, own.request, mode);
       if (isRefusal(decided)) return refused(decided);
+      if (decided.mode === "draft" && own.request === undefined) return refused(NO_REQUEST_ID);
       if (decided.mode === "draft") {
         const key = { agent: own.agent, id: own.request as string };
         const reads = seen.of(project);

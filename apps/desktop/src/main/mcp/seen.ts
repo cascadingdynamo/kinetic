@@ -251,8 +251,8 @@ export class ProjectReads implements Reads {
             field,
             fix,
           };
-    if (revision === null && !readId?.startsWith(DRAFT_READ))
-      return this.readRefusal(readId, calls, ctx);
+    // an unknown draft read too: the project's check refuses it as one (`rootOf`)
+    if (revision === null) return this.readRefusal(readId, calls, ctx);
     return {
       code: "read.draft",
       message: say`This request's draft has edits, so the read_id must be from a find of that draft.`,

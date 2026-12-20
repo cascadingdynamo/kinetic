@@ -243,6 +243,21 @@ describe("kinetic settings, whose set and reset of a project setting write proje
     }
   });
 
+  it("are left to the user while they chose Prepare Draft (#401)", async () => {
+    const values = Object.fromEntries(
+      Object.values(AGENT_ACCESS_SETTINGS).map((s) => [s.id, "allowed"]),
+    );
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { ...values, "kinetic.agents.workMode": "draft" } }),
+    );
+    for (const args of writes) {
+      expect(await settings(...args)).toBe(1);
+      expect(code()).toBe("workMode.settingNotInDraft");
+    }
+    expect(readFileSync(project(), "utf8")).toBe(TEXT);
+  });
+
   it("list, get and the other scopes are not held to it; a setting's own level still is", async () => {
     store("blocked");
     for (const args of [

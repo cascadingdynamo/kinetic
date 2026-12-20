@@ -166,6 +166,9 @@ describe("a request's mode", () => {
     const r = await server.call(await editOf(640));
     expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
     expect(projectText()).toBe(before);
+    const { request_id: _, ...alone } = await editOf(650);
+    expect(code(await server.call(alone))).toBe("arguments.missing");
+    expect(projectText()).toBe(before);
   });
 
   it("keeps the mode its first edit had", async () => {
@@ -269,6 +272,14 @@ describe("reads in a request's draft", () => {
     expect(code(await read({ read_id: inDraft }))).toBe("read.draftView");
     expect(width()).toBe(START_WIDTH);
   });
+
+  it("a draft's read this server doesn't know is no read of a draft that has edits", async () => {
+    await draftOf(640);
+    const inDraft = (await read({ request_id: "r1" })).data.read_id as string;
+    server = serve();
+    const fresh = await editOf(650, { request_id: "r6", mode: "draft", read_id: inDraft });
+    expect(code(await server.call(fresh))).toBe("read.draftView");
+  });
 });
 
 describe("a setting kept in project.json", () => {
@@ -287,6 +298,7 @@ describe("a setting kept in project.json", () => {
   it("is left to the user while they chose Prepare Draft", async () => {
     store({ [WORK_MODE_ID]: "draft" });
     expect(code(await grain({ request_id: "r3" }))).toBe("workMode.settingNotInDraft");
+    expect(code(await grain())).toBe("workMode.settingNotInDraft");
     expect(JSON.parse(projectText()).prefs).toBeUndefined();
   });
 });
