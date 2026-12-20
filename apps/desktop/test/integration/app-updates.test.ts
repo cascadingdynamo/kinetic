@@ -36,10 +36,9 @@ const toasts = (a: AppHarness) =>
   a.ui("document.querySelector('.k-toasts')?.textContent ?? ''") as Promise<string>;
 const checkNow = (a: AppHarness) =>
   a.ui("window.__kineticTest.api.runCommand('app.checkUpdates').then(() => 0)");
-/** Where every status bar item is, the badge's own slot and empty ones left out. */
+/** Where every status bar item is, empty ones left out (the badge keeps its slot when empty). */
 const layout = (a: AppHarness) =>
   a.ui(`[...document.querySelectorAll('.k-statusbar-left > *, .k-statusbar-right > *')]
-    .filter((el) => el.dataset.statusSlot !== 'updates.notice')
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.width > 0)
     .map((r) => [r.left, r.width, r.top])`);

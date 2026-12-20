@@ -40,7 +40,7 @@ export async function openUpdatePage(): Promise<void> {
   if (result.kind !== "verified") await back(() => say(Promise.resolve(result)));
 }
 
-/** A quiet state badge while there is a verified newer release; no room taken otherwise. */
+/** A quiet state badge while there is a verified newer release; its empty slot otherwise. */
 function UpdateStatus() {
   const [notice, setNotice] = useState<UpdateNotice | null>(null);
   useEffect(() => {
@@ -52,24 +52,23 @@ function UpdateStatus() {
   }, []);
   return (
     <span data-status="update" data-version={notice?.version}>
-      {notice && (
-        <BadgeGroup
-          label={updateBadgeText(notice)}
-          onClick={() => void openUpdatePage()}
-          slots="icon"
-          badges={[<Badge key="update" name="update" tone="ok" icon={<BellIcon />} />]}
-        />
-      )}
+      <BadgeGroup
+        label={notice ? updateBadgeText(notice) : ""}
+        onClick={() => void openUpdatePage()}
+        slots="icon"
+        badges={[notice && <Badge key="update" name="update" tone="ok" icon={<BellIcon />} />]}
+      />
     </span>
   );
 }
 
-/** First on the right side, which grows leftward: its coming and going moves nothing else. */
+/** Right after the restart badge, which comes and goes first on the right side (that side grows
+    leftward): this one keeps its slot, so neither badge's coming moves the other. */
 export function registerUpdateStatus(api: KineticApi): Unregister {
   return api.registerStatusItem({
     id: "updates.notice",
     side: "right",
-    order: -20,
+    order: -5,
     component: UpdateStatus,
   });
 }
