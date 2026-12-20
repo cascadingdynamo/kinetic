@@ -24,6 +24,7 @@ import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
 import { gestureInProgress, subscribeGesture } from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
+import { keepFocusAcross } from "../../look/kit/focus-modality.js";
 import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { subscribeSettings } from "../../settings/registry.js";
@@ -512,10 +513,12 @@ function messageOf(e: unknown): string {
 
 // ---- preview full screen ----
 
-/** Shows the preview alone, filling the screen (F), or puts it back (F again, Esc). */
+/** Shows the preview alone, filling the screen (F), or puts it back (F again, Esc). The panel's
+    body moves between the dock and the window's top layer, drawn anew, so the keyboard follows
+    the control that had it. */
 export async function setPreviewFull(full: boolean): Promise<void> {
   if (full === ui.full) return;
-  setUi({ full });
+  keepFocusAcross(() => setUi({ full }));
   const win = window.kinetic?.window;
   if (!win) return;
   try {

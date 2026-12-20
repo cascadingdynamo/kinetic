@@ -19,6 +19,7 @@ import { createPortal } from "react-dom";
 import { projectWriteText } from "../../../shared/project-write.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { runCommand } from "../../commands/registry.js";
+import { layout } from "../../layout/index.js";
 import { ErrorIcon, FolderIcon, LockIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -103,6 +104,7 @@ function PreviewBody({ full }: { full: boolean }) {
 
   return (
     <div
+      ref={full ? layout.mountCoveringBody : undefined}
       className={full ? "k-panel k-preview k-preview--full" : "k-panel k-preview"}
       data-panel-body="preview"
       {...(full ? { "data-preview-full": "" } : {})}
