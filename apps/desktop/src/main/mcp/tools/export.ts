@@ -5,7 +5,8 @@
 import { NO_SOUND_YET, say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
-import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { MAX_CELLS } from "../../frame-strip.js";
+import { exportFileFits, MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence, quote } from "../quote.js";
 import { defineTool } from "../tool.js";
 
@@ -23,11 +24,21 @@ const input = z.strictObject({
     .boolean()
     .optional()
     .describe("true: replace a video this server made, unless someone changed it since."),
+  compare_frames: z
+    .array(z.int().min(0))
+    .min(1)
+    .max(MAX_CELLS / 2)
+    .optional()
+    .describe(
+      `Compare 1 to ${MAX_CELLS / 2} different frames in increasing order, starting at frame 0 or later.`,
+    ),
 });
 
 const output = z.strictObject({
   file: z.string(),
   seconds: z.number(),
+  comparison_id: z.string().nullable().optional(),
+  note: z.string().optional(),
   warnings: z.array(z.string()),
   problems: z.array(z.string()),
   clip_errors: z.array(
@@ -59,8 +70,8 @@ export const exportTool = defineTool({
   also: {
     category: "outsideFiles",
     when: async ({ project, out_file }, context) => {
-      // no path at all: refused as such (exportFile)
-      if (out_file.includes("\0")) return false;
+      // badName refuses these before an export can use the path.
+      if (out_file.includes("\0") || !exportFileFits(out_file)) return false;
       const dir = await context.project(project);
       return typeof dir === "string" && (await context.isOutside(dir, out_file));
     },
@@ -69,6 +80,7 @@ export const exportTool = defineTool({
     "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
     `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
+    "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
     "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",
@@ -78,19 +90,30 @@ export const exportTool = defineTool({
   hints: { readOnly: false, destructive: true },
   example: { out_file: "draft.mp4" },
   evals: ["export-a-draft"],
-  async run({ project, out_file, overwrite }, context) {
+  async run({ project, out_file, overwrite, compare_frames }, context) {
     const { exporting } = context.can;
     if (!exporting) throw new Error("export was given no power to export");
     const dir = await context.project(project);
     if (isRefusal(dir)) return dir;
     const r = await exporting(dir, out_file, {
       ...(overwrite === undefined ? {} : { overwrite }),
+      ...(compare_frames ? { compareFrames: compare_frames } : {}),
       ...(context.progress ? { onProgress: context.progress } : {}),
     });
     if (isRefusal(r)) return r;
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
+      ...(compare_frames
+        ? {
+            comparison_id: r.comparisonId ?? null,
+            note: r.comparisonId
+              ? "Call look with comparison_id to see the frame pairs. This server keeps only the latest comparison per project and can drop older pictures for space."
+              : r.compareAgain
+                ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
+                : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
+          }
+        : {}),
       warnings: r.warnings,
       problems: r.problems.map((p) => {
         const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";

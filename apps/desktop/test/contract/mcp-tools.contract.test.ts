@@ -37,6 +37,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "learn.cursorGone": { cursor: "cur_nope" },
   },
   look: {
+    "look.comparisonGone": { comparison_id: "cmp_nope" },
+    "look.comparisonAlone": { comparison_id: "cmp_nope", frames: [0] },
     "look.oneWay": { frames: [1], every_frames: 2 },
     "look.badFrame": { frames: [900_000] },
     "look.badRange": { from_frame: 9, to_frame: 3 },
@@ -69,6 +71,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "read.otherProject": { read_id: "<other>" },
   },
   export: {
+    "export.badFrames": { out_file: "draft.mp4", compare_frames: [2, 1] },
     "export.badName": { out_file: "NUL.mp4" },
     "export.notMp4": { out_file: "a.mov" },
     "export.noFolder": { out_file: "nowhere/a.mp4" },

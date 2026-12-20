@@ -3,7 +3,7 @@
  * need reading. The (potentially much larger) mdat and recovery mark stay on disk.
  */
 import type { FileHandle } from "node:fs/promises";
-import type { VideoSpec } from "../worker/protocol.js";
+import { exportReadBudget, type VideoSpec } from "../worker/protocol.js";
 
 function requireThat(ok: boolean, check: string): asserts ok {
   if (!ok)
@@ -18,6 +18,33 @@ async function read(file: FileHandle, at: number, length: number): Promise<Buffe
     i += bytesRead;
   }
   return b;
+}
+
+/** Only for a checked open export. Keep the handle alive while a canceled read finishes. */
+export function sampleReader(file: FileHandle, size: number) {
+  const charge = exportReadBudget(size);
+  const pending = new Set<Promise<Buffer>>();
+  let requested = 0;
+  let completed = 0;
+  return {
+    async range(position: number, length: number) {
+      requested++;
+      charge(position, length);
+      // CustomSource uses at most two concurrent reads. Never queue unbounded extra work.
+      if (pending.size >= 2) throw new Error("Too many simultaneous sample reads");
+      const bytes = read(file, position, length);
+      pending.add(bytes);
+      try {
+        const result = await bytes;
+        completed++;
+        return result;
+      } finally {
+        pending.delete(bytes);
+      }
+    },
+    complete: () => completed > 0 && completed === requested,
+    drain: () => Promise.allSettled(pending),
+  };
 }
 
 /** Direct children only. Unknown boxes are skipped, including their payload. */

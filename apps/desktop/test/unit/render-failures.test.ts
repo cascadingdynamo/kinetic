@@ -2,21 +2,33 @@
  * Failures the render window reports, from its reply to the crash report of a running server (#424).
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
+import { layoutOf } from "../../src/main/frame-strip.js";
+import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
-import { type HostJob, type HostReply, REPLY_CHANNEL } from "../../src/worker/protocol.js";
+import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
+import {
+  CHUNK_CHANNEL,
+  type HostJob,
+  type HostReply,
+  REPLY_CHANNEL,
+  SAMPLE_CHANNEL,
+} from "../../src/worker/protocol.js";
 import { countedShared, SHARED_LEVELS } from "../helpers/shared-refs.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const page = vi.hoisted(() => ({
   says: (_: unknown) => {},
   chunk: async (_job: number, _position: number, _bytes: Uint8Array) => false,
+  sample: async (_job: number, _position: number, _length: number): Promise<Uint8Array | null> =>
+    null,
   run: undefined as
     | ((jobId: number, job: Exclude<HostJob, { type: "cancel" }>) => void)
     | undefined,
@@ -36,10 +48,16 @@ vi.mock("electron", () => {
       isDestroyed: () => false,
       ipc: {
         handle: (
-          _channel: string,
-          f: (e: unknown, id: number, pos: number, b: Uint8Array) => Promise<boolean>,
+          channel: string,
+          f: (e: unknown, id: number, pos: number, b: Uint8Array | number) => Promise<unknown>,
         ) => {
-          page.chunk = (id, pos, b) => f({}, id, pos, b);
+          if (channel === CHUNK_CHANNEL)
+            page.chunk = async (id, pos, b) => (await f({}, id, pos, b)) === true;
+          if (channel === SAMPLE_CHANNEL)
+            page.sample = async (id, pos, length) => {
+              const result = await f({}, id, pos, length);
+              return result instanceof Uint8Array ? result : null;
+            };
         },
         on: (channel: string, f: (e: unknown, msg: unknown) => void) => {
           if (channel === REPLY_CHANNEL) page.says = (msg) => f({}, msg);
@@ -105,12 +123,20 @@ const scene = {
 const reportCrash = vi.fn(async (_: { message: string }) => "crashes/id");
 let host: RenderHost;
 let failed: FailedCalls;
-const start = () => RenderHost.start({ diagnostics: { log: vi.fn(), reportCrash } as never });
+const diagLog = vi.fn();
+const start = () => RenderHost.start({ diagnostics: { log: diagLog, reportCrash } as never });
+/** The video was saved without its comparison, and the log has the cause. */
+function expectNoComparison(result: object, compareAgain: boolean, error: unknown) {
+  expect(result).toMatchObject({ comparison: null, compareAgain });
+  const told = { error, compareAgain };
+  expect(diagLog).toHaveBeenCalledWith("warn", "export comparison unavailable", told);
+}
 beforeEach(async () => {
   page.profile = mkdtempSync(join(tmpdir(), "kinetic-render-profile-"));
   page.extra = {};
   page.run = undefined;
   reportCrash.mockClear();
+  diagLog.mockClear();
   const diagnostics = { log: vi.fn(), reportCrash };
   failed = new FailedCalls(diagnostics);
   host = await start();
@@ -189,7 +215,7 @@ it("keeps a crashed component out of later jobs and exports, even in a new host"
   const input = { ...scene, dir: page.profile };
   const jobs: Array<string[]> = [];
   page.run = (jobId, job) => {
-    if (job.type === "strip") throw new Error("unexpected strip");
+    if (!("skip" in job)) throw new Error("unexpected strip");
     jobs.push(job.skip);
     page.says({ type: "loaded", jobId, components: {}, problems: [] });
     if (jobs.length === 1) {
@@ -466,6 +492,256 @@ async function failedExport(
 }
 const progress = (jobId: number) => page.says({ type: "progress", jobId, done: 1, total: 1 });
 const done = (jobId: number) => page.says({ type: "done", jobId, frames: 1, clipErrors: [] });
+
+const forExport = () => ({ ...project, dir: page.profile });
+it.each([[], [0, 0], [1], [-1], [0.5], [Number.NaN]].map((frames) => ({ frames })))(
+  "refuses an invalid export selection before writing ($frames)",
+  async ({ frames }) => {
+    const out = join(page.profile, "out.mp4");
+    page.run = vi.fn((jobId) => page.says({ type: "fatal", jobId, message: "Started an export" }));
+    await expect(
+      host.exportMp4(forExport(), out, undefined, undefined, undefined, frames),
+    ).rejects.toThrow();
+    expect(page.run).not.toHaveBeenCalled();
+    expect(existsSync(`${out}.partial`)).toBe(false);
+  },
+);
+
+const paired = layoutOf(2, { width: 16, height: 16 }, 2);
+const drawn = new Uint8Array(paired.width * paired.height * 4);
+function stripBytes() {
+  const png = Buffer.alloc(24);
+  png.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+  png.writeUInt32BE(paired.width, 16);
+  png.writeUInt32BE(paired.height, 20);
+  return png;
+}
+
+function comparisonPage(
+  compare: (job: Extract<HostJob, { type: "compare" }>) => Promise<void>,
+  pixels = drawn,
+) {
+  page.run = async (jobId, job) => {
+    if (job.type === "compare") return compare(job);
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    progress(jobId);
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], drawn: pixels });
+  };
+}
+
+it("gives only the checked video range to a separate comparison job before the final approval", async () => {
+  const out = join(page.profile, "out.mp4");
+  const order: string[] = [];
+  vi.spyOn(mp4, "checkMp4").mockImplementation(async () => {
+    order.push("check");
+  });
+  let request: Extract<HostJob, { type: "compare" }> | undefined;
+  let samples: (Uint8Array | null)[] = [];
+  let wrote = true;
+  const png = stripBytes();
+  comparisonPage(async (job) => {
+    request = job;
+    order.push("compare");
+    samples = [await page.sample(job.jobId - 1, 0, 1), await page.sample(job.jobId, 1, 4)];
+    wrote = await page.chunk(job.jobId, 0, Uint8Array.of(0));
+    page.says({ type: "strip", jobId: job.jobId, png });
+  });
+  const frames = [0];
+  const exporting = host.exportMp4(
+    forExport(),
+    out,
+    undefined,
+    undefined,
+    async () => {
+      order.push("approve");
+      return "new";
+    },
+    frames,
+  );
+  frames.push(42);
+  const result = await exporting;
+  expect(order).toEqual(["check", "compare", "approve", "check"]);
+  expect(request).toMatchObject({
+    size: 5,
+    pairs: { frames: [0], width: paired.width, height: paired.height },
+  });
+  expect(request).not.toHaveProperty("load");
+  expect(request).not.toHaveProperty("out");
+  expect(samples.map((s) => s && Array.from(s))).toEqual([null, Array.from(Buffer.from("ideo"))]);
+  expect(wrote).toBe(false);
+  expect(await page.sample(request?.jobId ?? 0, 0, 1)).toBeNull();
+  expect(result.comparison).toEqual(new Uint8Array(png));
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it.each(["bad pixels", "marker", "short picture", "decoder error", "no read"])(
+  "keeps a verified export and reports its unavailable comparison on %s",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+    const compare = vi.fn(async ({ jobId }: Extract<HostJob, { type: "compare" }>) => {
+      if (fault !== "no read") await page.sample(jobId, 0, fault === "marker" ? 6 : 5);
+      if (fault === "decoder error") page.says({ type: "fatal", jobId, message: "failed" });
+      else
+        page.says({
+          type: "strip",
+          jobId,
+          png: fault === "short picture" ? Uint8Array.of(0) : stripBytes(),
+        });
+    });
+    comparisonPage(compare, fault === "bad pixels" ? drawn.subarray(1) : drawn);
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    expectNoComparison(
+      result,
+      false,
+      fault === "decoder error"
+        ? "failed"
+        : expect.stringMatching(/size|unavailable|picture|Incomplete/),
+    );
+    expect(compare).toHaveBeenCalledTimes(fault === "bad pixels" ? 0 : 1);
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
+
+it.each(["touched", "page gone"])(
+  "saves the video and says that another try may help (%s)",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+    comparisonPage(async ({ jobId }) => {
+      await page.sample(jobId, 0, 5);
+      if (fault === "page gone") return page.gone();
+      utimesSync(`${out}.partial`, 1, 1);
+      page.says({ type: "strip", jobId, png: stripBytes() });
+    });
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    expectNoComparison(result, true, expect.stringMatching(/touched|process gone/));
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
+
+it("never starts decoding a malformed export", async () => {
+  const out = join(page.profile, "out.mp4");
+  const compare = vi.fn(async () => {});
+  comparisonPage(compare);
+  await expect(
+    host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]),
+  ).rejects.toThrow(/failed its own check/);
+  expect(compare).not.toHaveBeenCalled();
+  expect(existsSync(out)).toBe(false);
+});
+
+it("does not let comparison pixels displace an otherwise valid completion reply", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const compare = vi.fn(async () => {});
+  comparisonPage(compare, new Uint8Array(MAX_REPLY_BYTES));
+  const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+  expectNoComparison(result, true, "The drawn frames didn't arrive");
+  expect(compare).not.toHaveBeenCalled();
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it("always releases the sample grant when decoding times out", async () => {
+  const entered = Promise.withResolvers<number>();
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  comparisonPage(async ({ jobId }) => entered.resolve(jobId));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const exporting = host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    const id = await entered.promise;
+    const result = await fakeTimeIo().run(exporting, 60_000);
+    expectNoComparison(result, true, "The comparison took too long");
+    expect(await page.sample(id, 0, 1)).toBeNull();
+    expect(readFileSync(out, "utf8")).toBe("video");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refuses a strip that races a failed read after a good read", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  comparisonPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 1);
+    const invalid = page.sample(jobId, 4, 2);
+    page.says({ type: "strip", jobId, png: stripBytes() });
+    await invalid;
+  });
+  expect(
+    (await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0])).comparison,
+  ).toBeNull();
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it("revokes a read immediately if canceled at the start of comparison", async () => {
+  const out = join(page.profile, "out.mp4");
+  const ac = new AbortController();
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const reply = Promise.withResolvers<Uint8Array | null>();
+  comparisonPage(async ({ jobId }) => {
+    ac.abort();
+    reply.resolve(await page.sample(jobId, 0, 1));
+    page.says({ type: "strip", jobId, png: stripBytes() });
+  });
+  await expect(
+    host.exportMp4(forExport(), out, undefined, ac.signal, undefined, [0]),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(await reply.promise).toBeNull();
+  expect(existsSync(out)).toBe(false);
+});
+
+it("keeps the handle until an interrupted range read settles and discards an early strip", async () => {
+  const out = join(page.profile, "out.mp4");
+  const read = Promise.withResolvers<void>();
+  let finished = false;
+  vi.spyOn(mp4, "checkMp4")
+    .mockResolvedValue()
+    .mockImplementationOnce(async (file) => {
+      vi.spyOn(file, "read").mockImplementationOnce(async () => {
+        await read.promise;
+        finished = true;
+        throw new Error("read failed");
+      });
+    });
+  comparisonPage(async ({ jobId }) => {
+    const pending = page.sample(jobId, 0, 1);
+    page.says({ type: "strip", jobId, png: stripBytes() });
+    setImmediate(() => read.resolve());
+    await pending;
+  });
+  const result = await host.exportMp4(
+    forExport(),
+    out,
+    undefined,
+    undefined,
+    async () => {
+      expect(finished).toBe(true);
+      return "new";
+    },
+    [0],
+  );
+  expect(result.comparison).toBeNull();
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it("cancels publication while comparing even when a picture arrives late", async () => {
+  const ac = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  comparisonPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 5);
+    ac.abort();
+    page.says({ type: "strip", jobId, png: stripBytes() });
+  });
+  await expect(
+    host.exportMp4(forExport(), out, undefined, ac.signal, undefined, [0]),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(existsSync(out)).toBe(false);
+  expect(existsSync(`${out}.partial`)).toBe(false);
+});
 
 it("reports the active export frame and discards its partial", async () => {
   await failedExport(

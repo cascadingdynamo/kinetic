@@ -185,12 +185,15 @@ export interface ClaimedPartial {
   /** Open on our file; write the video through it (`writeVideoChunk`), never through the name. */
   handle: FileHandle;
   /** Check the bytes that will be published, excluding the mark, after beforeRename returns.
-      Rename to `out` only if the name still holds our file. */
+      Rename to `out` only if the name still holds our file. False when the file was touched after
+      `sample` began: the video is saved all the same, but what `sample` read may not be it. */
   finish(
     out: string,
     signal?: AbortSignal,
     verify?: (length: number) => Promise<void>,
-  ): Promise<void>;
+    /** Optional slow read while marked, before the last destination check. */
+    sample?: (length: number) => Promise<void>,
+  ): Promise<boolean>;
   /** Closes the file and removes it, only if the name still holds our file. Never throws. */
   discard(): Promise<void>;
 }
@@ -462,25 +465,32 @@ function ownFile(
   return {
     path: partial,
     handle,
-    async finish(out, signal, verify) {
+    async finish(out, signal, verify, sample) {
       // Flush the large write with the recovery mark on, before checking the destination.
       signal?.throwIfAborted();
       await handle.sync();
       signal?.throwIfAborted();
+      const tail = Buffer.from(`\n${markOf(process.pid)}`);
+      const sampled = sample && (await handle.stat({ bigint: true }));
+      if (sample && sampled) {
+        await sample(Number(sampled.size) - tail.length);
+        signal?.throwIfAborted();
+      }
       const as = await beforeRename?.();
       signal?.throwIfAborted();
       const mine = identityOf(await handle.stat({ bigint: true }));
-      const tail = Buffer.from(`\n${markOf(process.pid)}`);
       const checkName = async (size: bigint) => {
         const there = await stats(partial).catch(() => null);
-        if (there && sameId(identityOf(there), { ...mine, size })) return;
+        if (there && sameId(identityOf(there), { ...mine, size })) return there;
         throw new CannotWriteError(
           say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
         );
       };
       const length = Number(mine.size) - tail.length;
       await verify?.(length);
-      await checkName(mine.size);
+      const marked = await checkName(mine.size);
+      const untouched =
+        !sampled || (sameFile(sampled, marked) && sampled.ctimeNs === marked.ctimeNs);
       // The mark comes off only now, so until here our file is recognisable by what it holds
       // (needed on FAT and exFAT, where moving it aside changes its id). The file stays open
       // through the rename (Node opens files so that Windows allows it), so if the rename fails
@@ -511,6 +521,7 @@ function ownFile(
       done = true;
       await close();
       claimedHere.delete(partial);
+      return untouched;
     },
     async discard() {
       if (done) return;

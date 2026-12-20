@@ -72,10 +72,17 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
   exporting(
     dir: string,
     outFile: string,
-    o: { overwrite?: boolean; onProgress?: (done: number, total: number) => void },
+    o: {
+      overwrite?: boolean;
+      onProgress?: (done: number, total: number) => void;
+      compareFrames?: readonly number[];
+    },
   ): Promise<
     | Refusal
-    | ({ seconds: number; warnings: string[] } & Awaited<ReturnType<RenderHost["exportMp4"]>>)
+    | ({ seconds: number; warnings: string[]; comparisonId?: string | null } & Omit<
+        Awaited<ReturnType<RenderHost["exportMp4"]>>,
+        "comparison"
+      >)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
@@ -115,8 +122,20 @@ export interface Chain extends Unseen {
   earlier?: true;
 }
 
+/** A picture of one finished export. The counts cover the whole video. */
+export interface ExportComparison {
+  png: Uint8Array;
+  frames: readonly number[];
+  fps: number;
+  projectRevision: string;
+  componentCode: string | null;
+  clipErrors: number;
+  problems: number;
+}
+
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
 export interface Reads {
+  comparison(id: string): ExportComparison | undefined;
   /** Is in every id and cursor this server gives, and in no other's. */
   readonly mark: string;
   /**
