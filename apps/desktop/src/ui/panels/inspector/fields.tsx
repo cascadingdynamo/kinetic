@@ -109,15 +109,17 @@ function staleWords({ newer, by, undone }: StaleMark) {
 export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | null] {
   const [mark, setMark] = useState<StaleMark | null>(null);
   const since = useRef(0);
+  const asked = useRef(0);
   const target = JSON.stringify([ids, path]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `target` is ids and path
   const watch = useMemo<DraftWatch>(() => {
     const at = ids.map((clip) => ({ clip, path: [...path] }));
-    const last = () => lastChangeAt(at, since.current);
+    const last = () => lastChangeAt(at, since.current, asked.current);
     return {
       target,
       began: () => {
         since.current = historyClock();
+        asked.current = Date.now();
       },
       written: () => last() !== undefined,
       stale: (newer) => {

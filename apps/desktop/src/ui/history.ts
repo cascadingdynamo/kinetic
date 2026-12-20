@@ -3282,15 +3282,20 @@ export function lastChangeTo(
 }
 
 /** `lastChangeTo` for any values (a clip's: `{ clip, path }`); the Inspector names who wrote a
-    value while it was typed by it (#663). */
+    value while it was typed by it (#663). `ownBefore` (ms): a change of yours asked by then and
+    not undone isn't counted, though main answered after `since` (your Enter, then a keystroke). */
 export function lastChangeAt(
   at: readonly Touched[],
   since: number,
+  ownBefore?: number,
 ): { by: ChangeBy; undone: boolean } | undefined {
   let best: { by: ChangeBy; undone: boolean; at: number } | undefined;
   for (const e of known.values()) {
     const when = Math.max(e.seq, e.undoneSeq ?? 0);
     if (when <= since || !touchesOverlap(e.touched, at)) continue;
+    // shortcut: a redo of yours asked before `ownBefore` is skipped too (it keeps its ask time)
+    if (ownBefore !== undefined && e.by === "you" && e.undoneSeq === undefined && e.at <= ownBefore)
+      continue;
     if (!best || when >= best.at) best = { by: e.by, undone: e.undoneSeq !== undefined, at: when };
   }
   return best && { by: best.by, undone: best.undone };
