@@ -600,6 +600,56 @@ describe("an import", () => {
       expect(gone).toEqual(there);
     });
 
+    it.each([
+      ["main", { main: "../sib/lib.js" }],
+      ["browser", { browser: { "./in.js": "../sib/lib.js" }, main: "./in.js" }],
+      ["exports", { exports: "./%2e%2e/sib/lib.js" }],
+    ])("checks %s of a linked package from the link's own place too", async (_, pkg) => {
+      const store = join(dir, "node_modules/.store/a/b/pkg");
+      write(join(store, "package.json"), JSON.stringify(pkg));
+      write(join(store, "in.js"), "export {};");
+      link(store, join(dir, "node_modules/pkg"));
+      link(outside, join(dir, "node_modules/sib"));
+      write(join(outside, "lib.js"), "export {};");
+      const { there, gone } = await both('import "pkg";');
+      expect(there.map(([m]) => m)).toEqual([
+        '"node_modules/pkg/package.json" points outside the project folder',
+      ]);
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["main", '{"main":"./to/lib.js","main":"./in.js"}'],
+      ["exports", '{"exports":"./to/lib.js","\\u0065xports":"./in.js"}'],
+      ["import", '{"exports":{"import":"./to/lib.js","import":"./in.js"}}'],
+    ])("refuses a repeated %s: esbuild may take the other one", async (key, text) => {
+      write(join(dir, "node_modules/pkg/package.json"), text);
+      write(join(dir, "node_modules/pkg/in.js"), "export {};");
+      link(outside, join(dir, "node_modules/pkg/to"));
+      write(join(outside, "lib.js"), "export {};");
+      const { there, gone } = await both('import "pkg";');
+      expect(there.map(([m]) => m)).toEqual([
+        `Remove the repeated "${key}" from "node_modules/pkg/package.json"`,
+      ]);
+      expect(gone).toEqual(there);
+    });
+
+    it("leaves a repeated key alone where it names no place", async () => {
+      const text = '{"scripts":{"a":"1","a":"2"},"main":"./in.js","x":1,"x":2}';
+      write(join(dir, "node_modules/pkg/package.json"), text);
+      write(join(dir, "node_modules/pkg/in.js"), "export {};");
+      expect(await messages('import "pkg";')).toEqual([]);
+    });
+
+    it("refuses an imports name that leads to another one, which could go on forever", async () => {
+      write(join(dir, "package.json"), '{"imports":{"#a/*":"#a/x/*","#b":"pkg"}}');
+      write(join(dir, "node_modules/pkg/index.js"), "export {};");
+      expect(await messages('import "#b";')).toEqual([]);
+      expect((await messages('import "#a/lib";')).map(([m]) => m)).toEqual([
+        '"package.json" leads "#a/lib" to another name with "#". Use a path or a package there',
+      ]);
+    });
+
     it("leaves alone what an import doesn't name, and follows names inside", async () => {
       link(outside, join(dir, "node_modules", "linked"));
       link(outside, join(dir, "node_modules/pkg/to"));

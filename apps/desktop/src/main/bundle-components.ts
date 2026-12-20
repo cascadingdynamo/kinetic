@@ -65,6 +65,26 @@ function compilerRedirect(text: string): string | undefined {
   return undefined;
 }
 
+/** The first key held twice by an object in which `text` (valid JSON) names places. JSON.parse keeps
+    the last of them, esbuild mostly takes the first. */
+function repeatedKey(text: string): string | undefined {
+  const open: Set<string>[] = [];
+  let field = "";
+  for (const [part, name] of text.matchAll(/("(?:[^"\\]|\\.)*")\s*:|"(?:[^"\\]|\\.)*"|[{}]/g)) {
+    if (part === "{") open.push(new Set());
+    else if (part === "}") open.pop();
+    else if (name !== undefined) {
+      const key: string = JSON.parse(name);
+      if (open.length === 1) field = key;
+      if (!/^(main|module|browser|exports|imports)$/.test(field)) continue;
+      const keys = open.at(-1);
+      if (keys?.has(key)) return key;
+      keys?.add(key);
+    }
+  }
+  return undefined;
+}
+
 /** An import by name, not by path. */
 const isBare = (spec: string) =>
   !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
@@ -129,6 +149,8 @@ async function configTargets(path: string, file: string): Promise<Target[] | Sen
     }
     const pkg = parseJsonText(bytes);
     if (!pkg || typeof pkg !== "object") return [];
+    const twice = repeatedKey(bytes.toString("utf8"));
+    if (twice !== undefined) return say`Remove the repeated ${quoted(twice)} from ${quoted(file)}`;
     const targets: Target[] = [];
     for (const [field, value] of Object.entries(pkg)) {
       const map: object | null = value && typeof value === "object" ? value : null;
@@ -207,6 +229,9 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
         for (const target of paths) {
           const to = placeFor(target, spec);
           if (to === null) continue;
+          // esbuild doesn't follow it, and "#a/*": "#a/x/*" has no end
+          if (target.named && target.key !== undefined && to.startsWith("#"))
+            return say`${quoted(file)} leads ${quoted(spec ?? "")} to another name with "#". Use a path or a package there`;
           const refusal = say`${quoted(file)} points outside the project folder`;
           const why =
             (await check(root, resolve(at, to), refusal, spec, seen)) ??
@@ -244,10 +269,12 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
         paths.push(path);
       }
     }
-    // also above the places that links inside lead to
+    // also above the places that links inside lead to: esbuild reads an entry from the link's place
     for (const path of paths) {
-      const why = await settings((await real(path)) ?? path, spec, seen);
-      if (why) return why;
+      for (const folder of new Set([path, (await real(path)) ?? path])) {
+        const why = await settings(folder, spec, seen);
+        if (why) return why;
+      }
     }
     return null;
   };
