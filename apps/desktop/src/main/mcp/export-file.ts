@@ -11,6 +11,7 @@ import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
+import { exportFileFits, MAX_EXPORT_FILE } from "./budgets.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
 
@@ -90,6 +91,14 @@ const cannotCheck = (why: Sentence): Refused => ({
 
 /** Why `given` can't be a video's name, told without a look at the disk; else null. */
 export function badName(given: string, platform: NodeJS.Platform): Refused | null {
+  if (!exportFileFits(given))
+    return {
+      code: "export.badName",
+      message: say`The path in \`out_file\` is longer than ${MAX_EXPORT_FILE} characters as JSON.`,
+      field,
+      accepted: ["draft.mp4"],
+      fix: say`Give a shorter path, relative to the project folder if possible.`,
+    };
   if (given.includes("\0"))
     return {
       code: "export.badName",

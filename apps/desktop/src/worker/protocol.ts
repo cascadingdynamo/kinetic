@@ -165,6 +165,44 @@ export interface VideoSpec {
   fps: number;
   total: number;
 }
+
+/** The most cells in one labelled strip, counting both sides of a comparison. */
+export const MAX_CELLS = 16;
+
+/** Keep a private copy so the frame numbers still match the labels after encoding. */
+export function exportFrames(frames: readonly number[], total: number): number[] {
+  if (!Array.isArray(frames) || frames.length < 1 || frames.length > MAX_CELLS / 2)
+    throw new Error("Invalid export selection");
+  const wanted = [...frames];
+  let previous = -1;
+  for (const frame of wanted) {
+    if (!Number.isSafeInteger(frame) || frame <= previous || frame >= total)
+      throw new Error("Expected increasing frame numbers within the export");
+    previous = frame;
+  }
+  return wanted;
+}
+
+/** Each end of the sampling channel enforces the same per-job limits independently. */
+export function exportReadBudget(size: number) {
+  let bytesLeft = 256 * 1024 * 1024;
+  let readsLeft = 8192;
+  return (start: number, length: number) => {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(length) ||
+      start < 0 ||
+      start > size - length ||
+      length <= 0 ||
+      length > 16 * 1024 * 1024 ||
+      length > bytesLeft ||
+      readsLeft === 0
+    )
+      throw new Error("Export sample read outside limits");
+    bytesLeft -= length;
+    readsLeft--;
+  };
+}
 export interface JobLimits {
   /** The bundle's entry files, for the load watchdog. */
   files?: string[];
@@ -196,9 +234,31 @@ export interface StripPicture {
     inset?: StripPicture["crop"];
   }[];
 }
+/** The left cell of each pair comes from the encoder input and the right from the MP4. */
+export interface ExportPairs {
+  width: number;
+  height: number;
+  frames: number[];
+  cells: StripPicture["crop"][];
+}
+
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
-  | ({ type: "export"; jobId: number; load: LoadPayload; video: VideoSpec } & JobLimits)
+  | ({
+      type: "export";
+      jobId: number;
+      load: LoadPayload;
+      video: VideoSpec;
+      pairs?: ExportPairs;
+    } & JobLimits)
+  | {
+      type: "compare";
+      jobId: number;
+      video: VideoSpec;
+      pairs: ExportPairs;
+      drawn: Uint8Array;
+      size: number;
+    }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -253,13 +313,15 @@ export type HostReply =
       ended: boolean;
       cost?: DrawCost;
     }
-  | { type: "done"; jobId: number; frames: number; clipErrors: ClipError[] }
+  /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in. */
+  | { type: "done"; jobId: number; frames: number; clipErrors: ClipError[]; drawn?: Uint8Array }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";
 export const CHUNK_CHANNEL = "render-host:chunk";
+export const SAMPLE_CHANNEL = "render-host:sample";
 export const REPLY_CHANNEL = "render-host:reply";
 
 /** Diagnostics event as forwarded by the host page to main: tagged with the job it belongs to. */

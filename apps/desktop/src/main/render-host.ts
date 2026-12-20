@@ -3,7 +3,7 @@
  *
  * Containment for AI-written component code (it runs in the host page's worker only):
  * - the window has no Node (sandbox, contextIsolation, no nodeIntegration in page or worker) and
- *   a preload that exposes only `hostApi` (onJob, reply, chunk, diagnostics);
+ *   a preload that exposes only `hostApi` (onJob, reply, chunk, sample, diagnostics);
  * - its own in-memory session serves the page from a custom scheme with a strict CSP
  *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
  *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
@@ -52,6 +52,7 @@ import type {
   ClipBoundsMap,
   DrawCost,
   DrawNotice,
+  ExportPairs,
   HostJob,
   HostReply,
   JobLimits,
@@ -59,7 +60,13 @@ import type {
   StripPicture,
   VideoSpec,
 } from "../worker/protocol.js";
-import { CHUNK_CHANNEL, JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import {
+  CHUNK_CHANNEL,
+  exportFrames,
+  JOB_CHANNEL,
+  REPLY_CHANNEL,
+  SAMPLE_CHANNEL,
+} from "../worker/protocol.js";
 import {
   CannotWriteError,
   type ClaimedPartial,
@@ -67,10 +74,11 @@ import {
   claimPartial,
   writeVideoChunk,
 } from "./export-partial.js";
+import { layoutOf } from "./frame-strip.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
-import { checkMp4 } from "./mp4-check.js";
+import { checkMp4, sampleReader } from "./mp4-check.js";
 import { whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
 import { newerProjectHeader } from "./project-upgrade.js";
@@ -159,6 +167,12 @@ interface ExportStream {
   writing?: Promise<number>;
 }
 
+/** `compareAgain`: without a picture, whether another export may give one. */
+interface Comparison {
+  comparison: Uint8Array | null;
+  compareAgain?: boolean;
+}
+
 interface Pending {
   recovery: string;
   disabled: DisabledClip[];
@@ -166,6 +180,7 @@ interface Pending {
   files: string[];
   loading?: string | null;
   stream?: ExportStream;
+  reader?: ReturnType<typeof sampleReader>;
   /** Only jobs that draw have a range. Its notice stays undefined until the load reply. */
   draw: { frame: number; last: number; notice?: DrawNotice | null } | undefined;
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -341,8 +356,23 @@ export class RenderHost {
     wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
       if (!current()) return;
       if (msg.type !== "heartbeat") this.lastReply = { type: String(msg.type), at: Date.now() };
-      // Measure structured data before walking it. The PNG is checked separately, and video
+      // Measure structured data before walking it. Pictures count their bytes, and video
       // chunks are only accepted on the positional write channel.
+      if (msg.type === "done" && msg.drawn instanceof Uint8Array) {
+        // Optional pixels may use the space left by the clip errors, never displace them.
+        const { drawn, ...done } = msg;
+        const used = jsonBytes(done, MAX_REPLY_BYTES);
+        if (used > MAX_REPLY_BYTES) this.tooLarge(done);
+        else if (drawn.byteLength <= MAX_REPLY_BYTES - used) this.onReply(msg);
+        else {
+          this.diag.log("warn", "export comparison: no room for the drawn frames", {
+            bytes: drawn.byteLength,
+            used,
+          });
+          this.onReply(done);
+        }
+        return;
+      }
       const png =
         (msg.type === "frame" || msg.type === "strip") && msg.png instanceof Uint8Array
           ? msg.png
@@ -357,6 +387,17 @@ export class RenderHost {
       (_e, id: number, position: number, bytes: Uint8Array) =>
         current() && this.chunk(id, position, bytes),
     );
+    wc.ipc.handle(SAMPLE_CHANNEL, async (_e, id: number, position: number, length: number) => {
+      const reader = current() && this.pending.get(id)?.reader;
+      if (!reader) return null;
+      try {
+        const bytes = await reader.range(position, length);
+        return this.pending.has(id) ? bytes : null;
+      } catch {
+        this.stop(id, new Error("The export sample is unavailable"));
+        return null;
+      }
+    });
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
     });
@@ -566,6 +607,10 @@ export class RenderHost {
     }
     const p = this.pending.get(msg.jobId);
     if (!p) return;
+    if (p.reader && msg.type !== "fatal" && (msg.type !== "strip" || !p.reader.complete())) {
+      this.stop(msg.jobId, new Error("Incomplete export comparison"));
+      return;
+    }
     // Any further reply for this job supersedes its previous draw, including a watchdog skip.
     if (p.draw?.notice) p.draw.notice = null;
     switch (msg.type) {
@@ -726,6 +771,7 @@ export class RenderHost {
     signal?: AbortSignal,
     o: JobOptions & {
       stream?: ExportStream;
+      reader?: ReturnType<typeof sampleReader>;
       onProgress?: ((done: number, total: number) => void) | undefined;
       onChecked?: OnChecked;
     } = {},
@@ -759,7 +805,7 @@ export class RenderHost {
     };
     const request = job(jobId, limits);
     const recovery =
-      request.type === "strip"
+      request.type === "strip" || request.type === "compare"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
     const { disabled, retries } = this.checkRecovery(recovery, p.json, !!o.stream);
@@ -788,13 +834,20 @@ export class RenderHost {
         resolve: res,
         reject: rej,
         ...(o.stream ? { stream: o.stream } : {}),
+        ...(o.reader ? { reader: o.reader } : {}),
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
       });
     });
-    this.win.webContents.send(JOB_CHANNEL, request);
     signal?.addEventListener("abort", stop, { once: true });
     result.catch(() => {}).finally(() => signal?.removeEventListener("abort", stop));
+    try {
+      this.win.webContents.send(JOB_CHANNEL, request);
+    } catch (error) {
+      this.finish(jobId)?.reject(
+        error instanceof Error ? error : new Error("Could not start rendering"),
+      );
+    }
     return { result, problems };
   }
 
@@ -905,6 +958,54 @@ export class RenderHost {
     return new Uint8Array(r.png);
   }
 
+  /** The video is saved without its comparison: the cause goes to the log, never to the agent. */
+  private noComparison(error: string, compareAgain: boolean): Comparison {
+    this.diag.log("warn", "export comparison unavailable", { error, compareAgain });
+    return { comparison: null, compareAgain };
+  }
+
+  /** No project code, write channel or paths accompany the read-only comparison job. */
+  private async compareExport(
+    p: LoadedProject,
+    load: LoadPayload,
+    stream: ExportStream,
+    pairs: ExportPairs,
+    drawn: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Comparison> {
+    if (!(drawn instanceof Uint8Array) || drawn.byteLength !== pairs.width * pairs.height * 4)
+      return this.noComparison("The drawn frames have the wrong size", false);
+    const { handle, bytes: size, spec: video } = stream;
+    const reader = sampleReader(handle, size);
+    const cancel = new AbortController();
+    const timer = setTimeout(() => cancel.abort(), this.limits.stallTimeoutMs);
+    const stop = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
+    const { win } = this;
+    try {
+      const { result } = await this.run(
+        p,
+        load,
+        (jobId) => ({ type: "compare", jobId, video, pairs, drawn, size }),
+        stop,
+        { reader },
+      );
+      const reply = await result;
+      if (reply.type === "strip" && validPng(reply.png, pairs))
+        return { comparison: new Uint8Array(reply.png) };
+      return this.noComparison("The comparison came back as an invalid picture", false);
+    } catch (error) {
+      // Failure to decode affects the comparison only. Closing or canceling stops publication.
+      if (signal?.aborted || this.closed) throw error;
+      if (cancel.signal.aborted) return this.noComparison("The comparison took too long", true);
+      // a page that died was replaced, or is about to be; any other failure would come again
+      const died = this.win !== win || this.reopening.pending;
+      return this.noComparison(error instanceof Error ? error.message : String(error), died);
+    } finally {
+      clearTimeout(timer);
+      await reader.drain();
+    }
+  }
+
   async exportMp4(
     p: LoadedProject,
     outPath: string,
@@ -913,7 +1014,8 @@ export class RenderHost {
     /** Runs once the video is written, right before it gets its name (`ClaimOptions`), in place of
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
-  ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    compare?: readonly number[],
+  ): Promise<{ problems: Problem[]; clipErrors: ClipError[] } & Partial<Comparison>> {
     // A newer file has only a version header. Its timeline length is unknown.
     const header = newerProjectHeader(p.json);
     if (header) {
@@ -932,6 +1034,8 @@ export class RenderHost {
     if (total === 0) throw new NothingToExportError();
     const { width, height, fps } = valid.project.settings;
     const video = { width, height, fps, total };
+    const frames = compare === undefined ? undefined : exportFrames(compare, total);
+    const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
@@ -980,21 +1084,45 @@ export class RenderHost {
       const started = await this.run(
         p,
         load,
-        (jobId, limits) => ({ type: "export", jobId, load, video, ...limits }),
+        (jobId, limits) => ({
+          type: "export",
+          jobId,
+          load,
+          video,
+          ...limits,
+          ...(pairs ? { pairs } : {}),
+        }),
         signal,
         { onProgress, stream },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
-      await claimed.finish(out, signal, async (length) => {
+      const verify = async (length: number) => {
         // Another process may have lost this component while we encoded the video.
         this.checkRecovery(recovery, p.json, true);
         if (length !== stream.bytes)
           throw new Error("The video changed during export. Nothing was saved.");
         await checkMp4(claimed.handle, length, video);
-      });
-      return { problems: found(p, started.problems), clipErrors: r.clipErrors };
+      };
+      const drawn = r.drawn;
+      let compared =
+        pairs && !drawn ? this.noComparison("The drawn frames didn't arrive", true) : undefined;
+      const sample =
+        pairs && drawn
+          ? async (length: number) => {
+              await verify(length);
+              compared = await this.compareExport(p, load, stream, pairs, drawn, signal);
+            }
+          : undefined;
+      const untouched = await claimed.finish(out, signal, verify, sample);
+      if (compared?.comparison && !untouched)
+        compared = this.noComparison("The video file was touched after its frames were read", true);
+      return {
+        problems: found(p, started.problems),
+        clipErrors: r.clipErrors,
+        ...compared,
+      };
     } catch (e) {
       // removes <out>.partial only if it is still our file
       await stream.writing?.catch(() => {});

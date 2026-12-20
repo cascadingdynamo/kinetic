@@ -40,9 +40,9 @@ import { readAgentNotes } from "../agent-write.js";
 import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-apply.js";
 import { writeDocumentOf } from "../project-write.js";
 import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
-import { MAX_UNSEEN } from "./budgets.js";
+import { MAX_COMPARISON_BYTES, MAX_COMPARISONS, MAX_UNSEEN } from "./budgets.js";
 import { quote } from "./quote.js";
-import type { Chain, Reads } from "./tool.js";
+import type { Chain, ExportComparison, Reads } from "./tool.js";
 import { type FindInput, shownBy } from "./tools/find.js";
 
 type Refused = Refusal & { fix: Sentence };
@@ -51,8 +51,8 @@ type Refused = Refusal & { fix: Sentence };
 const NO_STATE = "0".repeat(16);
 /** `rd_<revision>_`, then its server's mark and a random part. */
 const READ_ID = /^rd_([0-9a-f]{16})_([0-9a-f]{8})[0-9a-f]{8}$/;
-/** A read id or a find's cursor: the mark in it. */
-const MARKED = /^(?:rd_[0-9a-f]{16}|cur)_([0-9a-f]{8})[0-9a-f]+$/;
+/** The server's mark in a read id, a find's cursor or an export comparison id. */
+const MARKED = /^(?:rd_[0-9a-f]{16}|cur|cmp)_([0-9a-f]{8})[0-9a-f]+$/;
 /** A cursor of `learn`: it names a text of any server, and nothing that was seen of a project. */
 const OF_LEARN = /^cur_[0-9a-f]{16}_\d+$/;
 
@@ -107,6 +107,11 @@ export class ProjectReads implements Reads {
 
   has(id: string): boolean {
     return this.chains.has(id);
+  }
+
+  comparison(id: string) {
+    const saved = this.all.comparisons.get(this.dir);
+    return saved?.id === id ? saved : undefined;
   }
 
   inputsAt(readId: string) {
@@ -470,11 +475,24 @@ export class ProjectReads implements Reads {
 /** The records of a server's projects. */
 export class SeenProjects {
   private readonly projects = new Map<string, ProjectReads>();
+  /** Separate from read chains. A picture never gives permission to replace a project value. */
+  readonly comparisons = new Map<string, ExportComparison & { id: string }>();
   /** Tells this server's ids and cursors from an older one's. */
   readonly mark = randomBytes(4).toString("hex");
 
   /** `several`: more than one project can be reached, so a call has to name its own. */
   constructor(readonly several = false) {}
+
+  keepComparison(dir: string, picture: ExportComparison): string | null {
+    if (!picture.png.byteLength || picture.png.buffer.byteLength > MAX_COMPARISON_BYTES)
+      return null;
+    const id = `cmp_${this.mark}${randomBytes(16).toString("hex")}`;
+    this.comparisons.delete(dir);
+    this.comparisons.set(dir, { ...picture, id });
+    if (this.comparisons.size > MAX_COMPARISONS)
+      this.comparisons.delete(this.comparisons.keys().next().value as string);
+    return id;
+  }
 
   of(dir: string): ProjectReads {
     let reads = this.projects.get(dir);
@@ -493,12 +511,12 @@ export class SeenProjects {
    */
   hear(given: unknown, projects: readonly string[]): (dir: string) => ProjectReads {
     const reads = (dir: string) => this.of(dir);
-    const { project, read_id, cursor, before } = Object(given) as Record<string, unknown>;
-    const ids = [read_id, cursor, before].filter(
+    const input = Object(given) as Record<string, unknown>;
+    const ids = [input.read_id, input.cursor, input.before, input.comparison_id].filter(
       (id): id is string => typeof id === "string" && id !== "",
     );
     if (ids.every((id) => MARKED.exec(id)?.[1] === this.mark || OF_LEARN.test(id))) return reads;
-    const named = projects.filter((p) => p === project);
+    const named = projects.filter((p) => p === input.project);
     for (const dir of named.length > 0 ? named : projects) this.of(dir).doubted = true;
     return reads;
   }
