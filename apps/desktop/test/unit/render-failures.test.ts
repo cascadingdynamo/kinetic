@@ -2,7 +2,7 @@
  * Failures the render window reports, from its reply to the crash report of a running server (#424).
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -123,12 +123,20 @@ const scene = {
 const reportCrash = vi.fn(async (_: { message: string }) => "crashes/id");
 let host: RenderHost;
 let failed: FailedCalls;
-const start = () => RenderHost.start({ diagnostics: { log: vi.fn(), reportCrash } as never });
+const diagLog = vi.fn();
+const start = () => RenderHost.start({ diagnostics: { log: diagLog, reportCrash } as never });
+/** The video was saved without its comparison, and the log has the cause. */
+function expectNoComparison(result: object, compareAgain: boolean, error: unknown) {
+  expect(result).toMatchObject({ comparison: null, compareAgain });
+  const told = { error, compareAgain };
+  expect(diagLog).toHaveBeenCalledWith("warn", "export comparison unavailable", told);
+}
 beforeEach(async () => {
   page.profile = mkdtempSync(join(tmpdir(), "kinetic-render-profile-"));
   page.extra = {};
   page.run = undefined;
   reportCrash.mockClear();
+  diagLog.mockClear();
   const diagnostics = { log: vi.fn(), reportCrash };
   failed = new FailedCalls(diagnostics);
   host = await start();
@@ -584,8 +592,31 @@ it.each(["bad pixels", "marker", "short picture", "decoder error", "no read"])(
     });
     comparisonPage(compare, fault === "bad pixels" ? drawn.subarray(1) : drawn);
     const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
-    expect(result.comparison).toBeNull();
+    expectNoComparison(
+      result,
+      false,
+      fault === "decoder error"
+        ? "failed"
+        : expect.stringMatching(/size|unavailable|picture|Incomplete/),
+    );
     expect(compare).toHaveBeenCalledTimes(fault === "bad pixels" ? 0 : 1);
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
+
+it.each(["touched", "page gone"])(
+  "saves the video and says that another try may help (%s)",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+    comparisonPage(async ({ jobId }) => {
+      await page.sample(jobId, 0, 5);
+      if (fault === "page gone") return page.gone();
+      utimesSync(`${out}.partial`, 1, 1);
+      page.says({ type: "strip", jobId, png: stripBytes() });
+    });
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    expectNoComparison(result, true, expect.stringMatching(/touched|process gone/));
     expect(readFileSync(out, "utf8")).toBe("video");
   },
 );
@@ -607,7 +638,7 @@ it("does not let comparison pixels displace an otherwise valid completion reply"
   const compare = vi.fn(async () => {});
   comparisonPage(compare, new Uint8Array(MAX_REPLY_BYTES));
   const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
-  expect(result.comparison).toBeNull();
+  expectNoComparison(result, true, "The drawn frames didn't arrive");
   expect(compare).not.toHaveBeenCalled();
   expect(readFileSync(out, "utf8")).toBe("video");
 });
@@ -621,7 +652,8 @@ it("always releases the sample grant when decoding times out", async () => {
   try {
     const exporting = host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
     const id = await entered.promise;
-    expect((await fakeTimeIo().run(exporting, 60_000)).comparison).toBeNull();
+    const result = await fakeTimeIo().run(exporting, 60_000);
+    expectNoComparison(result, true, "The comparison took too long");
     expect(await page.sample(id, 0, 1)).toBeNull();
     expect(readFileSync(out, "utf8")).toBe("video");
   } finally {

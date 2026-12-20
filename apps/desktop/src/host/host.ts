@@ -318,13 +318,21 @@ class Run {
     );
   }
 
+  /** A missing comparison never discards an otherwise successful export. */
+  private drawnLost(error: unknown): void {
+    this.drawn = undefined;
+    log(this.job.jobId, "warn", "export comparison: the drawn frames were lost", {
+      error: describe(error).message,
+    });
+  }
+
   private async startEncoder(job: Extract<Job, { type: "export" }>): Promise<void> {
     this.stallGuard("starting the encoder");
     if (job.pairs) {
       try {
         this.drawn = stripContext(job.pairs);
-      } catch {
-        // A missing comparison never discards an otherwise successful export.
+      } catch (error) {
+        this.drawnLost(error);
       }
     }
     this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
@@ -352,8 +360,8 @@ class Run {
         if (cell) {
           try {
             this.drawn.drawImage(m.bitmap, cell.x, cell.y, cell.width, cell.height);
-          } catch {
-            this.drawn = undefined;
+          } catch (error) {
+            this.drawnLost(error);
           }
         }
       }
@@ -379,9 +387,10 @@ class Run {
       if (!this.ended && job.pairs && this.drawn) {
         try {
           const { data } = this.drawn.getImageData(0, 0, job.pairs.width, job.pairs.height);
-          if (!this.drawn.isContextLost()) drawn = new Uint8Array(data.buffer);
-        } catch {
-          // A failed canvas read leaves no usable comparison.
+          if (this.drawn.isContextLost()) throw new Error("The canvas was lost");
+          drawn = new Uint8Array(data.buffer);
+        } catch (error) {
+          this.drawnLost(error);
         }
       }
       this.reply({

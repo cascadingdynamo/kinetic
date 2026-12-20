@@ -15,7 +15,7 @@ import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileNamed } from "@kinetic/engine";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ClaimedPartial,
   claimPartial,
@@ -489,23 +489,33 @@ describe("finishing or discarding the claimed file", () => {
     expect(files()).toEqual(["video.mp4"]);
   });
 
-  it("refuses a same-size change after sampling, including during final approval", async () => {
-    const c: ClaimedPartial = await claimPartial(out, {
-      beforeRename: async () => {
-        await c.handle.write(Uint8Array.of(0), 0, 1, 25);
-        await c.handle.utimes(1, 1);
-        return "new";
-      },
-    });
-    claims.push(c);
+  it("says whether the file was touched after sampling, and saves the video either way", async () => {
+    for (const touch of ["never", "while sampling", "during approval"]) {
+      rmSync(out, { force: true });
+      const c: ClaimedPartial = await claimPartial(out, {
+        beforeRename: async () => {
+          if (touch === "during approval") await c.handle.utimes(1, 1);
+          return "new";
+        },
+      });
+      claims.push(c);
+      await writeVideoChunk(c.handle, 0, video, 0);
+      const sample = vi.fn(async () => {
+        if (touch === "while sampling") await c.handle.utimes(1, 1);
+      });
+      expect(await c.finish(out, undefined, undefined, sample), touch).toBe(touch === "never");
+      expect(sample).toHaveBeenCalledWith(video.length);
+      expect(readFileSync(out)).toEqual(video);
+      expect(files()).toEqual(["video.mp4"]);
+    }
+  });
+
+  it("still refuses a file put in place of ours while sampling", async () => {
+    const c = await claim();
     await writeVideoChunk(c.handle, 0, video, 0);
-    let length = 0;
     await expect(
-      c.finish(out, undefined, undefined, async (n) => {
-        length = n;
-      }),
-    ).rejects.toThrow();
-    expect(length).toBe(video.length);
+      c.finish(out, undefined, undefined, async () => replaceWithOthers()),
+    ).rejects.toThrow("removed or replaced");
     expect(existsSync(out)).toBe(false);
   });
 

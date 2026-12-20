@@ -24,6 +24,7 @@ import {
   touchedValues,
   validateProject,
 } from "@kinetic/project";
+import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentOf } from "../../shared/change-by.js";
 import { clipName } from "../../shared/clip-name.js";
 import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
@@ -178,7 +179,7 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
-  profile: Profile,
+  profile: Profile & { diagnostics?: Pick<Diagnostics, "log"> },
   platform: NodeJS.Platform = process.platform,
 ) {
   const made: Made = new Map();
@@ -377,7 +378,9 @@ export function powersOf(
         const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
         let comparisonId: string | null = null;
-        if (frames && r.comparison && bytes) {
+        if (r.comparison && frames && bytes) {
+          const unkept = (error: string) =>
+            profile.diagnostics?.log("warn", "export comparison not kept", { error });
           try {
             comparisonId = seen.keepComparison(loaded.dir, {
               png: r.comparison,
@@ -388,8 +391,10 @@ export function powersOf(
               clipErrors: r.clipErrors.length,
               problems: r.problems.length,
             });
-          } catch {
+            if (!comparisonId) unkept(`too large: ${r.comparison.byteLength} bytes`);
+          } catch (error) {
             // The video is already saved even if its picture couldn't be kept.
+            unkept(String(error));
           }
         }
         return {
@@ -397,7 +402,7 @@ export function powersOf(
           warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
           problems: r.problems,
           clipErrors: r.clipErrors,
-          ...(frames ? { comparisonId } : {}),
+          ...(frames ? { comparisonId, compareAgain: r.compareAgain ?? false } : {}),
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {

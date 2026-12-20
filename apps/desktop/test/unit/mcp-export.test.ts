@@ -36,9 +36,11 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-const NO_SETTINGS = { userDataDir: "/none", settings: [] };
+const log = vi.fn();
+const NO_SETTINGS = { userDataDir: "/none", settings: [], diagnostics: { log } };
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
 beforeEach(() => {
+  log.mockClear();
   exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });
 
@@ -222,15 +224,23 @@ it("limits both the size and number of pictures one server keeps", async () => {
 });
 
 it("marks a missing or oversized picture as unavailable without losing a successful export", async () => {
-  for (const comparison of [null, new Uint8Array(MAX_COMPARISON_BYTES + 1)]) {
-    exportMp4.mockResolvedValue({ comparison, problems: [], clipErrors: [] });
+  const oversized = new Uint8Array(MAX_COMPARISON_BYTES + 1);
+  for (const [comparison, compareAgain, words] of [
+    [null, true, /unavailable.*may give one/],
+    [null, false, /unavailable.*unlikely/],
+    [oversized, undefined, /unavailable.*unlikely/],
+  ] as const) {
+    const again = compareAgain === undefined ? {} : { compareAgain };
+    exportMp4.mockResolvedValue({ comparison, ...again, problems: [], clipErrors: [] });
     const saved = await call({ out_file: "a.mp4", compare_frames: [0] });
     expect(saved.data).toMatchObject({
       file: "a.mp4",
       comparison_id: null,
-      note: expect.stringContaining("unavailable"),
+      note: expect.stringMatching(words),
     });
   }
+  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith("warn", "export comparison not kept", expect.anything());
 });
 
 it("asks for a file outside the project beside the export itself, in one refusal", async () => {

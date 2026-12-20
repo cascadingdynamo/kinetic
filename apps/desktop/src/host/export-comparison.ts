@@ -53,7 +53,11 @@ export async function exportSamples(
     )
       throw new Error("Unexpected export video track");
     const sink = new VideoSampleSink(track);
-    // Seek inside each frame, then check its start to WebCodecs' microsecond precision.
+    // Seek inside each frame, then check its start to WebCodecs' microsecond precision. That time
+    // isn't the picture's own: Mediabunny gives the decoder's pictures the packets' times in order.
+    // A picture the decoder drops still fails the check: each run of packets it decodes ends at a
+    // wanted frame, which then gets an earlier time (our exports hold their frames in order). A
+    // wrong picture in a frame's place passes: only whoever looks can see that.
     const times = wanted.map((frame) => (frame + 0.5) / fps);
     let index = 0;
     for await (const sample of sink.samplesAtTimestamps(times)) {

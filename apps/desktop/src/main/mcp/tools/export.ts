@@ -109,7 +109,9 @@ export const exportTool = defineTool({
             comparison_id: r.comparisonId ?? null,
             note: r.comparisonId
               ? "Call look with comparison_id to see the frame pairs. This server keeps only the latest comparison per project and can drop older pictures for space."
-              : "The video was saved. The frame comparison is unavailable.",
+              : r.compareAgain
+                ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
+                : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
           }
         : {}),
       warnings: r.warnings,

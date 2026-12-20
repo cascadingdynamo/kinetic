@@ -1,4 +1,15 @@
-import { CustomSource, Input, InputVideoTrack, VideoSample, VideoSampleSink } from "mediabunny";
+import {
+  BufferTarget,
+  CustomSource,
+  EncodedPacket,
+  EncodedVideoPacketSource,
+  Input,
+  InputVideoTrack,
+  Mp4OutputFormat,
+  Output,
+  VideoSample,
+  VideoSampleSink,
+} from "mediabunny";
 import { afterEach, expect, it, vi } from "vitest";
 import { exportSamples } from "../../src/host/export-comparison.js";
 
@@ -42,7 +53,10 @@ function decode(...samples: (VideoSample | null)[]) {
     });
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("seeks only the selected frames and lends each sample until its visitor finishes", async () => {
   const first = picture(0.041666);
@@ -200,4 +214,90 @@ it("rejects a cancellation while the decoder finishes", async () => {
   const job = { ...request(), signal: controller.signal };
   await expect(exportSamples(job, vi.fn())).rejects.toMatchObject({ name: "AbortError" });
   expect(sample.close).toHaveBeenCalledOnce();
+});
+
+/** An MP4 whose packets say which frame they are, with a key frame each second. */
+async function numberedVideo() {
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat(), target });
+  const source = new EncodedVideoPacketSource("avc");
+  output.addVideoTrack(source, { frameRate: video.fps });
+  await output.start();
+  const sps = [0x67, 0x42, 0xc0, 0x0a, 0xda, 0x27, 0x90];
+  const description = Uint8Array.of(
+    1,
+    0x42,
+    0xc0,
+    0x0a,
+    0xff,
+    0xe1,
+    0,
+    7,
+    ...sps,
+    1,
+    0,
+    2,
+    0x68,
+    0,
+  );
+  const decoderConfig = { codec: "avc1.42c00a", codedWidth: 32, codedHeight: 16, description };
+  for (let frame = 0; frame < video.total; frame++) {
+    const key = frame % video.fps === 0;
+    const data = Uint8Array.of(0, 0, 0, 2, key ? 0x65 : 0x41, frame);
+    const times = [frame / video.fps, 1 / video.fps] as const;
+    await source.add(new EncodedPacket(data, key ? "key" : "delta", ...times), { decoderConfig });
+  }
+  await output.finalize();
+  return new Uint8Array(target.buffer as ArrayBuffer);
+}
+
+// Mediabunny hands out the packets' times in order, so a dropped picture shows only as a missing one.
+it("refuses the comparison when the decoder drops any picture", async () => {
+  const bytes = await numberedVideo();
+  let dropped = -1;
+  class Frame {
+    timestamp = 0;
+    duration = 0;
+    codedWidth = video.width;
+    codedHeight = video.height;
+    displayWidth = video.width;
+    displayHeight = video.height;
+    visibleRect = { x: 0, y: 0, width: video.width, height: video.height };
+    format = "I420";
+    colorSpace = {};
+    close() {}
+  }
+  class Decoder extends EventTarget {
+    static isConfigSupported = async () => ({ supported: true });
+    state = "configured";
+    decodeQueueSize = 0;
+    constructor(private readonly on: { output: (frame: Frame) => void }) {
+      super();
+    }
+    configure() {}
+    decode(chunk: Uint8Array) {
+      // never at once: a real decoder calls back later
+      if (chunk.at(-1) !== dropped) queueMicrotask(() => this.on.output(new Frame()));
+    }
+    async flush() {}
+    close() {}
+  }
+  vi.stubGlobal("VideoFrame", Frame);
+  vi.stubGlobal("VideoDecoder", Decoder);
+  vi.spyOn(EncodedPacket.prototype, "toEncodedVideoChunk").mockImplementation(function (
+    this: EncodedPacket,
+  ) {
+    return this.data as never;
+  });
+  const frames = [1, 30, 40, 47, 119];
+  const run = (visit = vi.fn()) =>
+    exportSamples(
+      { video, frames, size: bytes.length, read: async (at, n) => bytes.slice(at, at + n) },
+      visit,
+    );
+  const visit = vi.fn();
+  await run(visit);
+  expect(visit.mock.calls.map(([frame]) => frame)).toEqual(frames);
+  for (dropped of [0, 1, 24, 30, 35, 47, 96, 119])
+    await expect(run(), `${dropped}`).rejects.toThrow();
 });

@@ -167,6 +167,12 @@ interface ExportStream {
   writing?: Promise<number>;
 }
 
+/** `compareAgain`: without a picture, whether another export may give one. */
+interface Comparison {
+  comparison: Uint8Array | null;
+  compareAgain?: boolean;
+}
+
 interface Pending {
   recovery: string;
   disabled: DisabledClip[];
@@ -357,7 +363,14 @@ export class RenderHost {
         const { drawn, ...done } = msg;
         const used = jsonBytes(done, MAX_REPLY_BYTES);
         if (used > MAX_REPLY_BYTES) this.tooLarge(done);
-        else this.onReply(drawn.byteLength <= MAX_REPLY_BYTES - used ? msg : done);
+        else if (drawn.byteLength <= MAX_REPLY_BYTES - used) this.onReply(msg);
+        else {
+          this.diag.log("warn", "export comparison: no room for the drawn frames", {
+            bytes: drawn.byteLength,
+            used,
+          });
+          this.onReply(done);
+        }
         return;
       }
       const png =
@@ -945,6 +958,12 @@ export class RenderHost {
     return new Uint8Array(r.png);
   }
 
+  /** The video is saved without its comparison: the cause goes to the log, never to the agent. */
+  private noComparison(error: string, compareAgain: boolean): Comparison {
+    this.diag.log("warn", "export comparison unavailable", { error, compareAgain });
+    return { comparison: null, compareAgain };
+  }
+
   /** No project code, write channel or paths accompany the read-only comparison job. */
   private async compareExport(
     p: LoadedProject,
@@ -953,14 +972,15 @@ export class RenderHost {
     pairs: ExportPairs,
     drawn: Uint8Array,
     signal?: AbortSignal,
-  ): Promise<Uint8Array | null> {
+  ): Promise<Comparison> {
     if (!(drawn instanceof Uint8Array) || drawn.byteLength !== pairs.width * pairs.height * 4)
-      return null;
+      return this.noComparison("The drawn frames have the wrong size", false);
     const { handle, bytes: size, spec: video } = stream;
     const reader = sampleReader(handle, size);
     const cancel = new AbortController();
     const timer = setTimeout(() => cancel.abort(), this.limits.stallTimeoutMs);
     const stop = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
+    const { win } = this;
     try {
       const { result } = await this.run(
         p,
@@ -970,15 +990,20 @@ export class RenderHost {
         { reader },
       );
       const reply = await result;
-      if (reply.type === "strip" && validPng(reply.png, pairs)) return new Uint8Array(reply.png);
+      if (reply.type === "strip" && validPng(reply.png, pairs))
+        return { comparison: new Uint8Array(reply.png) };
+      return this.noComparison("The comparison came back as an invalid picture", false);
     } catch (error) {
       // Failure to decode affects the comparison only. Closing or canceling stops publication.
       if (signal?.aborted || this.closed) throw error;
+      if (cancel.signal.aborted) return this.noComparison("The comparison took too long", true);
+      // a page that died was replaced, or is about to be; any other failure would come again
+      const died = this.win !== win || this.reopening.pending;
+      return this.noComparison(error instanceof Error ? error.message : String(error), died);
     } finally {
       clearTimeout(timer);
       await reader.drain();
     }
-    return null;
   }
 
   async exportMp4(
@@ -990,7 +1015,7 @@ export class RenderHost {
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
     compare?: readonly number[],
-  ): Promise<{ problems: Problem[]; clipErrors: ClipError[]; comparison?: Uint8Array | null }> {
+  ): Promise<{ problems: Problem[]; clipErrors: ClipError[] } & Partial<Comparison>> {
     // A newer file has only a version header. Its timeline length is unknown.
     const header = newerProjectHeader(p.json);
     if (header) {
@@ -1080,20 +1105,23 @@ export class RenderHost {
           throw new Error("The video changed during export. Nothing was saved.");
         await checkMp4(claimed.handle, length, video);
       };
-      let comparison: Uint8Array | null = null;
       const drawn = r.drawn;
+      let compared =
+        pairs && !drawn ? this.noComparison("The drawn frames didn't arrive", true) : undefined;
       const sample =
         pairs && drawn
           ? async (length: number) => {
               await verify(length);
-              comparison = await this.compareExport(p, load, stream, pairs, drawn, signal);
+              compared = await this.compareExport(p, load, stream, pairs, drawn, signal);
             }
           : undefined;
-      await claimed.finish(out, signal, verify, sample);
+      const untouched = await claimed.finish(out, signal, verify, sample);
+      if (compared?.comparison && !untouched)
+        compared = this.noComparison("The video file was touched after its frames were read", true);
       return {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
-        ...(pairs ? { comparison } : {}),
+        ...compared,
       };
     } catch (e) {
       // removes <out>.partial only if it is still our file
