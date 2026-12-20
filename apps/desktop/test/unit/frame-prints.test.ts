@@ -79,11 +79,11 @@ it.each([3, 6])("names a doubled frame inside a fade of %i levels a frame", (ste
   expect(unlikeFrames(levels(values), noisy(levels(shown)), 30)).toEqual([12]);
 });
 
-it("names a dropped frame inside a fade, and the last one it doubles", () => {
+it("names a dropped frame inside a fade, not the last one shown twice to catch up", () => {
   const values = fade(30, 4);
   // frame 12 was lost: from there each shows the next one, the last again
   const shown = values.map((_, i) => (values[i < 12 ? i : Math.min(i + 1, 29)] ?? 0) - 3);
-  expect(unlikeFrames(levels(values), noisy(levels(shown)), 30)).toEqual([12, 29]);
+  expect(unlikeFrames(levels(values), noisy(levels(shown)), 30)).toEqual([12]);
 });
 
 it("names a doubled frame in moving pictures", () => {
@@ -103,4 +103,90 @@ it("names a broken frame, also the first and the last", () => {
     expect(unlikeFrames(still, broken, 6)).toEqual([at]);
   }
   expect(() => unlikeFrames(still, still, 5)).toThrow();
+});
+
+/** Seeded noise, the same on every run. */
+function gaussian(seed = 1) {
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  return () => Math.sqrt(-2 * Math.log(next() || 1e-9)) * Math.cos(2 * Math.PI * next());
+}
+/** `drawn` as decoded: frame i shows drawn frame `from(i)` (or black), with noise of `sigma`
+    levels that stays put while the drawn picture does. */
+function decode(
+  drawn: Uint8Array,
+  total: number,
+  sigma: number,
+  from = (i: number): number | null => i,
+) {
+  const noise = gaussian();
+  const out = new Uint8Array(total * PRINT_BYTES);
+  let held: number[] = [];
+  for (let i = 0; i < total; i++) {
+    const still =
+      i > 0 &&
+      drawn
+        .subarray(i * PRINT_BYTES, (i + 1) * PRINT_BYTES)
+        .every((v, k) => v === drawn[(i - 1) * PRINT_BYTES + k]);
+    if (!still) held = range(PRINT_BYTES, () => noise() * sigma);
+    const f = from(i);
+    for (let k = 0; k < PRINT_BYTES; k++)
+      out[i * PRINT_BYTES + k] = Math.max(
+        0,
+        Math.min(
+          255,
+          Math.round((f === null ? 0 : (drawn[f * PRINT_BYTES + k] ?? 0)) + (held[k] ?? 0)),
+        ),
+      );
+  }
+  return out;
+}
+/** A texture under a flat value, so that frames of one brightness still differ inside. */
+const texture = range(PRINT_BYTES, (k) => ((k * 37) % 61) * 0.3);
+const textured = (values: number[]) => {
+  const prints = new Uint8Array(values.length * PRINT_BYTES);
+  values.forEach((v, i) => {
+    for (let k = 0; k < PRINT_BYTES; k++)
+      prints[i * PRINT_BYTES + k] = Math.round(v + (texture[k] ?? 0));
+  });
+  return prints;
+};
+
+it.each([5, 30, 50])("names a frame dropped at %i in moving pictures", (at) => {
+  const drawn = moving(60);
+  const shown = decode(drawn, 60, 0.9, (i) => (i < at ? i : Math.min(i + 1, 59)));
+  expect(unlikeFrames(drawn, shown, 60)).toEqual([at]);
+});
+
+it.each([1, 2])("accepts a fade of %i levels a frame after 500 held frames", (step) => {
+  const values = range(600, (i) => 30 + step * Math.min(Math.max(i - 500, 0), 60 / step));
+  const drawn = textured(values);
+  expect(unlikeFrames(drawn, decode(drawn, 600, 0.9), 600)).toEqual([]);
+  expect(unlikeFrames(drawn, decode(drawn, 600, 1.2), 600)).toEqual([]);
+});
+
+it("names a held frame doubled, dropped or broken inside a fade after 500 held frames", () => {
+  const values = range(600, (i) => 30 + 2 * Math.min(Math.max(i - 500, 0), 40));
+  const drawn = textured(values);
+  const faults = [
+    (i: number) => (i === 520 ? 519 : i),
+    (i: number) => (i < 520 ? i : Math.min(i + 1, 599)),
+    (i: number) => (i === 520 ? null : i),
+  ];
+  for (const fault of faults)
+    expect(unlikeFrames(drawn, decode(drawn, 600, 0.3, fault), 600)).toEqual([520]);
+});
+
+it.each(["doubled", "dropped", "broken"])("names a flash %s", (fault) => {
+  const drawn = textured(range(30, (i) => (i === 15 ? 220 : 40)));
+  const from = (i: number) =>
+    i !== 15 ? i : fault === "doubled" ? 14 : fault === "dropped" ? 16 : null;
+  expect(unlikeFrames(drawn, decode(drawn, 30, 0.9, from), 30)).toEqual([15]);
+});
+
+it("finds nothing in 1200 faithful frames of moving pictures", () => {
+  const drawn = moving(1200);
+  expect(unlikeFrames(drawn, decode(drawn, 1200, 0.9), 1200)).toEqual([]);
 });
