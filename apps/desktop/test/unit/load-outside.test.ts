@@ -17,9 +17,11 @@ import {
   readCodeFile,
 } from "../../src/main/code-files.js";
 import { resolveInProject } from "../../src/main/editor.js";
+import { resolveProject } from "../../src/main/mcp/projects.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
+import { keptRevisions } from "../../src/main/revisions.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -146,6 +148,22 @@ it("does not read agent notes through a linked local folder", async () => {
   expect(await readAgentNotes(dir)).toEqual([]);
   untouched(local);
 });
+
+it("does not list revisions through a linked folder", async () => {
+  const revisions = join(dir, ".kinetic/revisions");
+  link(outside, revisions);
+  expect(await keptRevisions(dir)).toEqual([null]);
+  untouched(revisions);
+});
+
+it.each(["project.json", ".kinetic"])(
+  "an agent's server refuses a linked %s unseen",
+  async (name) => {
+    link(outside, join(dir, name));
+    expect(await resolveProject([dir])).toMatchObject({ code: "project.linksOut" });
+    untouched(join(dir, name));
+  },
+);
 
 it.each(["components", "components/lib"])(
   "code operations check the link at %s before looking through it",
@@ -554,6 +572,112 @@ describe("an import", () => {
         '"node_modules/pkg/package.json" points outside the project folder',
       );
       expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["pkg", "node_modules/pkg", { exports: "./to/lib.js" }],
+      ["pkg", "node_modules/pkg", { exports: { node: "./in.js", default: ["./to/lib.js"] } }],
+      ["pkg/a/lib", "node_modules/pkg", { exports: { "./a/*": "./to/*.js" } }],
+      ["pkg/a/lib.js", "node_modules/pkg", { exports: { "./a/": "./to/" } }],
+      ["pkg", "node_modules/pkg", { exports: "./%2e%2e/%2e%2e/%2e%2e/outside/lib.js" }],
+      ["own/lib", ".", { name: "own", exports: { "./lib": "./to/lib.js" } }],
+      ["#lib", ".", { imports: { "#lib": { default: "./to/lib.js" } } }],
+      ["#lib?x", ".", { imports: { "#lib": "./to/lib.js" } }],
+      ["#in/lib", ".", { imports: { "#in/*": "./to/*.js" } }],
+      ["#lib", ".", { imports: { "#lib": "linked/lib.js" } }],
+      ["other", ".", { browser: { other: "linked" } }],
+      ["../a.js", ".", { browser: { "./a.js": "linked" } }],
+    ])("checks where %s leads by the package.json in %s: %j", async (spec, at, pkg) => {
+      write(join(dir, at, "package.json"), JSON.stringify(pkg));
+      write(join(dir, "a.js"), "export {};");
+      link(outside, join(dir, at, "to"));
+      link(outside, join(dir, "node_modules", "linked"));
+      write(join(outside, "lib.js"), "export {};");
+      write(join(outside, "index.js"), "export {};");
+      const file = join(at, "package.json").replaceAll("\\", "/");
+      const { there, gone } = await both(`import "${spec}";`);
+      expect(there.map(([m]) => m)).toEqual([`"${file}" points outside the project folder`]);
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["main", { main: "../sib/lib.js" }],
+      ["browser", { browser: { "./in.js": "../sib/lib.js" }, main: "./in.js" }],
+      ["exports", { exports: "./%2e%2e/sib/lib.js" }],
+    ])("checks %s of a linked package from the link's own place too", async (_, pkg) => {
+      const store = join(dir, "node_modules/.store/a/b/pkg");
+      write(join(store, "package.json"), JSON.stringify(pkg));
+      write(join(store, "in.js"), "export {};");
+      link(store, join(dir, "node_modules/pkg"));
+      link(outside, join(dir, "node_modules/sib"));
+      write(join(outside, "lib.js"), "export {};");
+      const { there, gone } = await both('import "pkg";');
+      expect(there.map(([m]) => m)).toEqual([
+        '"node_modules/pkg/package.json" points outside the project folder',
+      ]);
+      expect(gone).toEqual(there);
+    });
+
+    it.each([
+      ["main", '{"main":"./to/lib.js","main":"./in.js"}'],
+      ["exports", '{"exports":"./to/lib.js","\\u0065xports":"./in.js"}'],
+      ["import", '{"exports":{"import":"./to/lib.js","import":"./in.js"}}'],
+    ])("refuses a repeated %s: esbuild may take the other one", async (key, text) => {
+      write(join(dir, "node_modules/pkg/package.json"), text);
+      write(join(dir, "node_modules/pkg/in.js"), "export {};");
+      link(outside, join(dir, "node_modules/pkg/to"));
+      write(join(outside, "lib.js"), "export {};");
+      const { there, gone } = await both('import "pkg";');
+      expect(there.map(([m]) => m)).toEqual([
+        `Remove the repeated "${key}" from "node_modules/pkg/package.json"`,
+      ]);
+      expect(gone).toEqual(there);
+    });
+
+    it("leaves a repeated key alone where it names no place", async () => {
+      const text = '{"scripts":{"a":"1","a":"2"},"main":"./in.js","x":1,"x":2}';
+      write(join(dir, "node_modules/pkg/package.json"), text);
+      write(join(dir, "node_modules/pkg/in.js"), "export {};");
+      expect(await messages('import "pkg";')).toEqual([]);
+    });
+
+    it("refuses an imports name that leads to another one, which could go on forever", async () => {
+      write(join(dir, "package.json"), '{"imports":{"#a/*":"#a/x/*","#b":"pkg"}}');
+      write(join(dir, "node_modules/pkg/index.js"), "export {};");
+      expect(await messages('import "#b";')).toEqual([]);
+      expect((await messages('import "#a/lib";')).map(([m]) => m)).toEqual([
+        '"package.json" leads "#a/lib" to another name with "#". Use a path or a package there',
+      ]);
+    });
+
+    it("leaves alone what an import doesn't name, and follows names inside", async () => {
+      link(outside, join(dir, "node_modules", "linked"));
+      link(outside, join(dir, "node_modules/pkg/to"));
+      const value = "export const a = 1;";
+      write(join(dir, "shared/one.js"), value);
+      write(join(dir, "node_modules/pkg/lib/two.js"), value);
+      write(
+        join(dir, "node_modules/pkg/lib/all.js"),
+        'import { a as b } from "#in/two"; import { a as c } from "pkg/two"; export const a = b + c;',
+      );
+      write(
+        join(dir, "package.json"),
+        JSON.stringify({
+          imports: { "#pkg": "pkg/all", "#far": "linked", "#fs": "fs" },
+          browser: { near: "pkg/all" },
+        }),
+      );
+      write(
+        join(dir, "node_modules/pkg/package.json"),
+        JSON.stringify({
+          name: "pkg",
+          exports: { "./*": "./lib/*.js", "./far": "./to/lib.js" },
+          imports: { "#in/*": "./lib/*.js" },
+        }),
+      );
+      const specs = ["#pkg", "near", "pkg/two", "../shared/one"];
+      const source = specs.map((s, i) => `import { a as a${i} } from "${s}"; a${i};`).join("\n");
+      expect(await messages(source)).toEqual([]);
     });
 
     it.each([

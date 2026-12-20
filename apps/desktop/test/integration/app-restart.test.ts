@@ -285,6 +285,8 @@ describe("the restart prompt and badge", () => {
     expect(files.settings.values[RUNS]).toBe(20);
     const state = (files.state.values ?? files.state) as Record<string, unknown>;
     expect(state.lastProject).toBe(EXAMPLE_PROJECT);
+    // reopened by the next start whatever When Kinetic Starts says
+    expect(state.reopenAtStart).toBe(true);
     expect(state.layout).toBeTruthy();
     expect(at?.plan).toMatchObject({ by: "self" });
     expect(steps[1]?.code).toBe(0);

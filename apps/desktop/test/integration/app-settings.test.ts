@@ -325,7 +325,15 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     await shot(s, `app-${w}`);
     const appLayout = (await s.ui(LAYOUT)) as Layout;
     // every section: the same frame, only the rows differ
-    for (const id of ["editing", "codeEditor", "preview", "agents", "output", "appearance"]) {
+    for (const id of [
+      "startup",
+      "editing",
+      "codeEditor",
+      "preview",
+      "agents",
+      "output",
+      "appearance",
+    ]) {
       await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
       await until(s, `document.querySelector('.k-settings-pane')?.dataset.section === '${id}'`);
       expect(((await s.ui(LAYOUT)) as Layout).frame).toEqual(appLayout.frame);
@@ -417,7 +425,7 @@ inWindow("Settings", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await s.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output"]);
+    ).toEqual(["appearance", "startup", "editing", "codeEditor", "preview", "agents", "output"]);
     await clickOn(s, "[data-settings-more]");
     await until(s, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(
