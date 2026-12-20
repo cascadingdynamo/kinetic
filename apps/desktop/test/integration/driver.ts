@@ -18,7 +18,15 @@ type Cmd =
   | { id: number; cmd: "render"; dir: string; frame: number }
   | { id: number; cmd: "render-stopped"; dir: string; frame: number; afterMs: number }
   | { id: number; cmd: "check"; dir: string; first: number; last: number; abortAt?: number }
-  | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number; measure?: boolean }
+  | {
+      id: number;
+      cmd: "export";
+      dir: string;
+      out: string;
+      abortAt?: number;
+      measure?: boolean;
+      compare?: number[];
+    }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | {
@@ -160,12 +168,15 @@ app.whenReady().then(async () => {
               if (c.abortAt !== undefined && done === c.abortAt) ac.abort();
             },
             ac.signal,
+            undefined,
+            c.compare,
           );
           if (c.measure) sample(memory());
           return {
             ok: true,
             progress,
             ...r,
+            ...(r.comparison ? { comparison: Buffer.from(r.comparison).toString("base64") } : {}),
             ...(c.measure ? { peak, initial, samples, firstWrite } : {}),
           };
         } catch (e) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layoutOf } from "../../src/main/frame-strip.js";
 import type { HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
 
 const encoder = vi.hoisted(() => ({
@@ -139,6 +140,70 @@ it("asks for exactly one frame at a time and counts only encoded frames", async 
     { type: "progress", done: 2, total: 2 },
     { type: "done", frames: 2 },
   ]);
+});
+
+it("captures only the selected bitmap before encoding and closing it", async () => {
+  const layout = layoutOf(2, video, 2);
+  const pairs = { ...layout, frames: [1] };
+  const data = new Uint8ClampedArray(layout.width * layout.height * 4);
+  data[0] = 17;
+  const ctx = {
+    fillRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    scale: vi.fn(),
+    measureText: () => ({ width: 60 }),
+    fillText: vi.fn(),
+    drawImage: vi.fn(),
+    getImageData: () => ({ data }),
+    isContextLost: () => false,
+  };
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return ctx;
+      }
+    },
+  );
+  give({ type: "export", jobId: 1, load, video, pairs, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  const picked = w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ctx.drawImage).toHaveBeenCalledOnce();
+  expect(ctx.drawImage.mock.calls[0]?.[0]).toBe(picked);
+  expect(ctx.drawImage.mock.invocationCallOrder[0]).toBeLessThan(
+    encoder.addFrame.mock.invocationCallOrder[1] as number,
+  );
+  expect(ctx.drawImage).toHaveBeenCalledBefore(picked.close);
+  const result = replies.at(-1);
+  expect(result?.type === "done" && result.drawn?.[0]).toBe(17);
+});
+
+it("keeps encoding if the optional comparison surface fails", async () => {
+  const pairs = { ...layoutOf(2, video, 2), frames: [0] };
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return null;
+      }
+    },
+  );
+  give({ type: "export", jobId: 1, load, video, pairs, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toEqual({ type: "done", jobId: 1, frames: 2, clipErrors: [] });
 });
 
 it.each([

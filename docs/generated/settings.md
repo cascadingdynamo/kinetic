@@ -14,6 +14,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live |  | allowed |
 | Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (US) (`en`) | restart | none | allowed |
 
+## Startup (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| When Kinetic Starts | `kinetic.startup.startWith` | user | one of: Start Screen (`startScreen`), Last Project (`lastProject`) | Start Screen (`startScreen`) | live |  | allowed |
+
 ## Editing (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |

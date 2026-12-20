@@ -211,6 +211,7 @@ describe("a palette entry per setting", () => {
         UI_SCALE,
         PALETTE_ROWS,
         LANGUAGE,
+        "kinetic.startup.startWith",
         EDITOR,
         TIME_FORMAT,
         "kinetic.codeEditor.tabPosition",

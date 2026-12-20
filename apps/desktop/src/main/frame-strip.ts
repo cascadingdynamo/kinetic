@@ -29,8 +29,7 @@ import type { StripPicture } from "../worker/protocol.js";
 export const STRIP = { edge: 1568, patches: 1568 };
 /** A font size under this in the picture, in pixels, can't be counted on: T2 read 7, mostly not 5. */
 export const READABLE = 7;
-/** The most frames in one picture. */
-export const MAX_CELLS = 16;
+export { MAX_CELLS } from "../worker/protocol.js";
 
 const PATCH = 28;
 /** The room above a cell for its label, and around it. */

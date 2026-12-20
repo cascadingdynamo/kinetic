@@ -1,7 +1,7 @@
 /** Sandboxed preload: exposes only `hostApi` (see host-api.ts). Bundled to dist/preload.cjs. */
 import { contextBridge, ipcRenderer } from "electron";
 import { DIAGNOSTICS_CHANNEL } from "../diagnostics/channel.js";
-import { CHUNK_CHANNEL, JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { CHUNK_CHANNEL, JOB_CHANNEL, REPLY_CHANNEL, SAMPLE_CHANNEL } from "../worker/protocol.js";
 import type { HostApi } from "./host-api.js";
 
 const api: HostApi = {
@@ -10,6 +10,9 @@ const api: HostApi = {
   },
   chunk(jobId, position, bytes) {
     return ipcRenderer.invoke(CHUNK_CHANNEL, jobId, position, bytes);
+  },
+  sample(jobId, position, length) {
+    return ipcRenderer.invoke(SAMPLE_CHANNEL, jobId, position, length);
   },
   reply(msg) {
     ipcRenderer.send(REPLY_CHANNEL, msg);

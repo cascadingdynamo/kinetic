@@ -575,11 +575,16 @@ describe("tooltips: what a screen reader hears", () => {
   });
 });
 
+const setWidth = (a: AppHarness, n: number) =>
+  a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
+
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
-    const a = await open([520, 700]);
-    // The readout can hide while the dock is resizing and when the clock also disappears.
+    const a = await open();
     await a.whenSettled();
+    // The window minimum and dock layout can leave the transport too wide to fold.
+    await setWidth(a, 330);
+    // The readout can hide while the dock is resizing and when the clock also disappears.
     const { x, y, width, height } = await layoutSettled(
       a,
       `.k-transport-row[data-compact]:not([data-tiny]) ${TIMECODE}`,
@@ -602,7 +607,7 @@ describe("go to frame: a narrow Preview", () => {
     expect(await rect(a, ".k-transport-controls")).toEqual(controls);
     typeText(a, "00:00:01:03");
     await a.waitFor("document.activeElement?.value === '00:00:01:03'", { label: "long timecode" });
-    await a.ui("document.querySelector('[data-transport-bar]').style.width = '120px'");
+    await setWidth(a, 120);
     await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
       label: "tiny while editing",
     });
@@ -693,18 +698,16 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   const more = ".k-transport-tools .k-morebtn";
   const focused = (selector: string) =>
     `document.activeElement?.matches(${JSON.stringify(selector)})`;
-  const setWidth = (n: number) =>
-    a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
   const menu = ".k-transport-tools [role=menu]";
   const asking = "document.activeElement?.matches('[data-palette-ask] input')";
   await a.ui(`${STORE}.setLoop(true); 0`);
-  await setWidth(720);
+  await setWidth(a, 720);
   await tabInto(a, "[data-transport=loop]");
   // With four tools still on the bar, folded jumps have their own menu entries.
   await a.ui(`(() => {const bar=document.querySelector('[data-transport-bar]');
     bar.style.setProperty('--k-text-lg','17px');
     bar.style.setProperty('--k-text-sm','14px');})()`);
-  await setWidth(520);
+  await setWidth(a, 520);
   await a.waitFor(`document.querySelector('${more}')?.checkVisibility({visibilityProperty:true})`, {
     label: "the jumps moved to More",
   });
@@ -719,7 +722,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   press(a, "Escape");
   await a.waitFor(focused(more), { label: "back to More" });
   await a.ui("document.querySelector('[data-transport=loop]').focus()");
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor(focused(more), { label: "Loop folded into More" });
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More is open" });
@@ -751,23 +754,23 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor(`!!document.querySelector('${menu}[aria-label="Zoom"]')`, {
     label: "Zoom via More",
   });
-  await setWidth(520);
+  await setWidth(a, 520);
   await a.waitFor(
     `document.querySelector('[data-transport=loop]').checkVisibility({visibilityProperty:true}) && !document.querySelector('${menu}')`,
     { label: "More no longer owns Zoom" },
   );
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "folded again",
   });
   await tabInto(a, more);
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened from keyboard" });
-  await setWidth(460);
+  await setWidth(a, 460);
   await a.waitFor(`!document.querySelector('${menu}') && ${focused(more)}`, {
     label: "More still fits, menu contents changed",
   });
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "tiny again",
   });
@@ -784,7 +787,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor(`!document.querySelector('[data-palette-ask]')`, { label: "ask closed" });
   await clickOn(a, more);
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened" });
-  await setWidth(720);
+  await setWidth(a, 720);
   await a.waitFor(`!document.querySelector('${menu}')`, {
     label: "no duplicate menu after widening",
   });

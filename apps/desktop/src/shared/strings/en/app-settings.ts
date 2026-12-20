@@ -8,6 +8,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with the interface size and language.",
   },
+  "settings.section.startup": {
+    text: "Startup",
+    slot: "title",
+    note: "Settings window, App tab: section with what Kinetic shows when it starts.",
+  },
   "settings.section.editing": {
     text: "Editing",
     slot: "title",
@@ -73,6 +78,21 @@ export const appSettings = {
     text: "Language",
     slot: "label",
     note: "Settings row label: the language of the interface; applies after a restart.",
+  },
+  "settings.startup.startWith.title": {
+    text: "When Kinetic Starts",
+    slot: "label",
+    note: "Settings row label, Startup: what Kinetic shows when it starts without a project to open. A project given on the command line always opens.",
+  },
+  "settings.startup.startWith.startScreen": {
+    text: "Start Screen",
+    slot: "label",
+    note: "A When Kinetic Starts choice: the screen with New Project, Open Project and the recent projects.",
+  },
+  "settings.startup.startWith.lastProject": {
+    text: "Last Project",
+    slot: "label",
+    note: "A When Kinetic Starts choice: the project that was open last time opens again.",
   },
   "settings.editing.editorCommand.title": {
     text: "Editor Command",

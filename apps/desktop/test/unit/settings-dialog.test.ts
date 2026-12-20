@@ -137,6 +137,7 @@ describe("sections and rows", () => {
     ).map((s) => s.id);
     expect(app).toEqual([
       "appearance",
+      "startup",
       "editing",
       "codeEditor",
       "preview",

@@ -232,6 +232,7 @@ describe("the settings runtime", () => {
     });
     expect(rt.listSections("app").map((s) => s.id)).toEqual([
       "appearance",
+      "startup",
       "acme",
       "editing",
       "codeEditor",

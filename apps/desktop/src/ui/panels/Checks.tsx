@@ -184,6 +184,7 @@ function Row({
       className={muted ? "k-check k-check--muted" : "k-check"}
       data-severity={p.idle ? undefined : p.severity}
       data-row-key={rowKey}
+      data-focus-scope={rowKey}
       {...attrs}
     >
       {p.open ? (
@@ -503,6 +504,11 @@ export function useRefocus(
 }
 
 export function ChecksPanel() {
+  // each opened project gets fresh rows: an extension's check can have the same key in both
+  return <ChecksBody key={useStore((s) => s.opens)} />;
+}
+
+function ChecksBody() {
   const list = useSyncExternalStore(subscribeChecks, listChecks);
   useSyncExternalStore(subscribeGrace, graceVersion);
   const filter = useStore((s) => s.checksFilter);

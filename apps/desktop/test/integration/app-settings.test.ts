@@ -326,6 +326,7 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     const appLayout = (await s.ui(LAYOUT)) as Layout;
     // every section: the same frame, only the rows differ
     for (const id of [
+      "startup",
       "editing",
       "codeEditor",
       "preview",
@@ -425,7 +426,16 @@ inWindow("Settings", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await s.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output", "updates"]);
+    ).toEqual([
+      "appearance",
+      "startup",
+      "editing",
+      "codeEditor",
+      "preview",
+      "agents",
+      "output",
+      "updates",
+    ]);
     await clickOn(s, "[data-settings-more]");
     await until(s, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(

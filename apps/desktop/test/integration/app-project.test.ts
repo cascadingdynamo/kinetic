@@ -37,6 +37,11 @@ const temp = (): string => {
 };
 
 const START = "!!document.querySelector('[data-start-screen]')";
+/** When Kinetic Starts: Last Project (the default is the start screen). */
+const startWithLast = (a: AppHarness) =>
+  a.ui(
+    'window.kinetic.settings.set("user", "kinetic.startup.startWith", "lastProject").then(() => 0)',
+  );
 const DROP = "!!document.querySelector('[data-drop-overlay]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
 async function shot(a: AppHarness, name: string) {
@@ -67,7 +72,7 @@ describe("opening a project", () => {
     await shot(app, "task-9-start-screen.png");
   });
 
-  it("opening hello-short → title 'hello-short – Kinetic', recent has it, relaunch reopens it", async () => {
+  it("opening hello-short → title 'hello-short – Kinetic', recent has it; a relaunch shows the start screen, or reopens it with Last Project", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
@@ -86,6 +91,14 @@ describe("opening a project", () => {
       "hello-short",
     );
     await shot(app, "task-9-project-open.png");
+    await app.quit();
+
+    // the default: the start screen, with the project first in Recent
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+    await until(app, "!!document.querySelector('.k-start-recent-item')");
+    expect(await app.title()).toBe("Kinetic");
+    await startWithLast(app);
     await app.quit();
 
     app = await launchApp({ size: [1280, 800], userDataDir });
@@ -110,10 +123,36 @@ describe("opening a project", () => {
     expect(await app.ui(START)).toBe(true);
   });
 
+  it("a restart's mark left by a launch with a folder is cleared: the next plain start shows the start screen", async () => {
+    const userDataDir = temp();
+    // a restart marked the next start, but a launch with a folder came first
+    writeFileSync(
+      join(userDataDir, "state.json"),
+      JSON.stringify({ recent: [example], lastProject: example, reopenAtStart: true }),
+    );
+    const dir = join(temp(), "given");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("given – Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    await app.whenSettled();
+    expect(
+      ((await app.ui("window.kinetic.state.get()")) as { reopenAtStart?: boolean }).reopenAtStart,
+    ).toBeUndefined();
+    await app.quit();
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+    expect(await app.title()).toBe("Kinetic");
+  });
+
   it("Close project returns to the start screen and the next launch starts there", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
     await until(app, `!${START}`);
+    // even with Last Project: a closed project is not the last one
+    await startWithLast(app);
     // the close waits for the opening copy: on the slow disk, longer than the waits below
     await app.snapshotsTaken();
     // Through the File menu, as a user would.
@@ -288,6 +327,7 @@ describe("a project that won't open, with the start screen up", () => {
     cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
     app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
     await until(app, `!${START}`);
+    await startWithLast(app);
     // no settle first: quit() itself waits for the open's last-project write (flushStores); on a
     // slow disk that write was once lost, and the next start had nothing to restore
     await app.quit();
@@ -302,7 +342,8 @@ describe("a project that won't open, with the start screen up", () => {
 describe("quitting saves the last project", () => {
   // The OS asking the app to quit goes through the real before-quit hold, with no settle first:
   // the open's last-project write still lands, and the session ends clean, so the next start
-  // opens the project again (after a crash it waits for "Reopen" instead).
+  // opens the project again with When Kinetic Starts on Last Project (after a crash it waits for
+  // "Reopen" instead).
   // - SIGTERM is the logout path on Linux and macOS. Windows has no SIGTERM to send: a kill
   //   there is always the hard kind (TerminateProcess), which is a crash.
   // - The window's close is the user's quit on every platform, and Windows' graceful one (the
@@ -324,6 +365,7 @@ describe("quitting saves the last project", () => {
         cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
         app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
         await until(app, `!${START}`);
+        await startWithLast(app);
         await q.quit(app);
         app = await launchApp({ size: [1280, 800], userDataDir });
         await until(app, `!${START}`);

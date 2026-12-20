@@ -318,6 +318,7 @@ describe("the core settings", () => {
           "kinetic.agents.exporting": "0.32.0",
           "kinetic.agents.outsideFiles": "0.35.0",
           "kinetic.updates.automatic": "0.55.0",
+          "kinetic.startup.startWith": "0.55.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [
@@ -332,6 +333,7 @@ describe("the core settings", () => {
       ["kinetic.appearance.uiScale", "user", "number", 1, "live", "allowed"],
       ["kinetic.appearance.paletteRows", "user", "number", 8, "live", "allowed"],
       ["kinetic.appearance.language", "user", "enum", "en", "restart", "allowed"],
+      ["kinetic.startup.startWith", "user", "enum", "startScreen", "live", "allowed"],
       ["kinetic.editing.editorCommand", "machine", "string", "", "live", "blocked"],
       ["kinetic.editing.timeFormat", "user", "enum", "seconds", "live", "allowed"],
       ["kinetic.codeEditor.tabPosition", "user", "enum", "top", "live", "allowed"],
@@ -373,6 +375,7 @@ describe("the core settings", () => {
       "kinetic.appearance.uiScale": ["zoom", "scale", "text size"],
       "kinetic.appearance.paletteRows": ["command palette", "results", "rows"],
       "kinetic.appearance.language": ["locale", "translation"],
+      "kinetic.startup.startWith": ["launch", "open", "last project", "recent", "reopen"],
       "kinetic.editing.editorCommand": ["code editor", "vs code", "kate"],
       "kinetic.editing.timeFormat": ["timecode", "frames", "seconds", "ruler", "units"],
       "kinetic.codeEditor.tabPosition": ["file tabs", "vertical", "horizontal"],
@@ -403,6 +406,7 @@ describe("the core settings", () => {
   it("put the sections on their tabs, in order", () => {
     expect(CORE_SECTIONS.map((s) => [s.id, s.tab])).toEqual([
       ["appearance", "app"],
+      ["startup", "app"],
       ["editing", "app"],
       ["codeEditor", "app"],
       ["layout", "app"],

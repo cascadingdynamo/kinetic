@@ -22,9 +22,11 @@ import {
   launchApp,
   OPEN_WAIT_MS,
   press,
+  tabInto,
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { MOD } from "./key-chars.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store";
@@ -431,6 +433,54 @@ describe("idle mutes and the keyboard (release prep)", () => {
       { label: "empty list leaves focus on the filter" },
     );
   });
+
+  it.each(["directly", "behind the palette"])(
+    "opening another project %s takes the keyboard off a row the two share",
+    async (how) => {
+      const first = copyFixture();
+      const second = copyFixture();
+      for (const dir of [first, second]) {
+        const file = join(dir, "project.json");
+        const json = JSON.parse(readFileSync(file, "utf8"));
+        json.checks = { muted: [{ check: "test.twin/sample", clip: "c1", reason: "r" }] };
+        writeFileSync(file, JSON.stringify(json, null, 2));
+      }
+      const a = await open(first, 2);
+      // An extension's check stays listed across the switch; Kinetic's own leave until checked.
+      await a.ui(`(window.__kineticTest.api.registerCheckSource({
+        id: 'test.twin',
+        get: () => [{ severity: 'warning', code: 'sample', clip: 'c1', message: 'Sample' }],
+        titleOf: () => 'Sample', subscribe: () => () => {}
+      }), 0)`);
+      await chooseFilter(a, "Muted Checks");
+      const unmute = "[data-check=sample][data-muted] [data-unmute]";
+      await a.waitFor(`!!document.querySelector('${unmute}')`);
+      await tabInto(a, unmute);
+      const opens = await a.ui(`${STORE}.getState().opens`);
+      const palette = "document.activeElement?.matches('[data-palette] input')";
+      if (how !== "directly") {
+        press(a, "k", [MOD]);
+        await a.waitFor(palette);
+      }
+      await a.launchArrives(second);
+      await a.waitFor(
+        `${STORE}.getState().opens > ${opens} && !!document.querySelector('${unmute}')`,
+        { timeoutMs: OPEN_WAIT_MS },
+      );
+      if (how !== "directly") {
+        press(a, "Escape");
+        await a.waitFor(`!${palette}`);
+      }
+      await a.settle();
+      press(a, "Enter");
+      await a.whenSettled();
+      const state = `${STORE}.getState().project.load.project.checks?.muted?.length`;
+      expect(await a.ui(state)).toBe(1);
+      await a.waitFor("document.activeElement.matches('[data-panel-host], main.k-dock')", {
+        label: "focus parked in the new project",
+      });
+    },
+  );
 
   it("an Unmute that applies after the user went elsewhere leaves the keyboard there (N1)", async () => {
     const dir = copyFixture();

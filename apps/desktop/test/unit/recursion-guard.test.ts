@@ -146,6 +146,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/extension-api/host.ts: registerPanel": NOT_RECURSION,
   "apps/desktop/src/ui/extension-api/host.ts: registerStatusItem": NOT_RECURSION,
   "apps/desktop/src/ui/layout/api.ts: attempt": NOT_RECURSION,
+  "apps/desktop/src/ui/look/kit/focus-modality.ts: attempt": NOT_RECURSION,
   "apps/desktop/src/ui/layout/api.ts: createElement": NOT_RECURSION,
   "apps/desktop/src/ui/layout/api.ts: focusTab": NOT_RECURSION,
   "apps/desktop/src/ui/layout/api.ts: go": NOT_RECURSION,

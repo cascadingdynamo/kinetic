@@ -28,6 +28,7 @@ import {
   watchdogMessage,
 } from "../worker/protocol.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
+import { exportSamples } from "./export-comparison.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -38,7 +39,7 @@ const describe = (e: unknown) =>
     : { message: String(e) };
 
 /** Running jobs by id (insertion order: the last one is the newest). */
-const runs = new Map<number, Run>();
+const runs = new Map<number, Pick<Run, "cancel">>();
 
 /** Host-page events are tagged with the newest running job, so main applies per-job limits. */
 function tag(): { jobId?: number } {
@@ -78,7 +79,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" }>;
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
 const until = say`its code or project.json changes`;
@@ -93,6 +94,7 @@ class Run {
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
+  private drawn: OffscreenCanvasRenderingContext2D | undefined;
   private readonly errors = new Map<string, ClipError>();
   private readonly picture: ReturnType<typeof pictureOf>;
   private readonly files: Set<string>;
@@ -316,8 +318,23 @@ class Run {
     );
   }
 
+  /** A missing comparison never discards an otherwise successful export. */
+  private drawnLost(error: unknown): void {
+    this.drawn = undefined;
+    log(this.job.jobId, "warn", "export comparison: the drawn frames were lost", {
+      error: describe(error).message,
+    });
+  }
+
   private async startEncoder(job: Extract<Job, { type: "export" }>): Promise<void> {
     this.stallGuard("starting the encoder");
+    if (job.pairs) {
+      try {
+        this.drawn = stripContext(job.pairs);
+      } catch (error) {
+        this.drawnLost(error);
+      }
+    }
     this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
       if (this.ended || !(await api.chunk(job.jobId, position, data)))
         throw new Error("The export was stopped");
@@ -338,6 +355,16 @@ class Run {
         const key = `${e.clipId}\0${e.kind}`;
         if (!this.errors.has(key)) this.errors.set(key, e);
       }
+      if (job.pairs && this.drawn) {
+        const cell = job.pairs.cells[2 * job.pairs.frames.indexOf(this.next)];
+        if (cell) {
+          try {
+            this.drawn.drawImage(m.bitmap, cell.x, cell.y, cell.width, cell.height);
+          } catch (error) {
+            this.drawnLost(error);
+          }
+        }
+      }
       await encoder.addFrame(m.bitmap, this.next);
     } catch (error) {
       this.encoderFailed(error);
@@ -356,11 +383,22 @@ class Run {
     try {
       await encoder.finish();
       this.encoder = undefined;
+      let drawn: Uint8Array | undefined;
+      if (!this.ended && job.pairs && this.drawn) {
+        try {
+          const { data } = this.drawn.getImageData(0, 0, job.pairs.width, job.pairs.height);
+          if (this.drawn.isContextLost()) throw new Error("The canvas was lost");
+          drawn = new Uint8Array(data.buffer);
+        } catch (error) {
+          this.drawnLost(error);
+        }
+      }
       this.reply({
         type: "done",
         jobId: job.jobId,
         frames: this.next,
         clipErrors: [...this.errors.values()],
+        ...(drawn ? { drawn } : {}),
       });
       this.end();
     } catch (error) {
@@ -438,8 +476,7 @@ class Run {
   }
 }
 
-/** Draws the labels here and not in the worker, where component code could change them. */
-async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+function stripContext({ width, height }: Pick<StripPicture, "width" | "height">) {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
@@ -448,16 +485,36 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 17px sans-serif";
   ctx.imageSmoothingQuality = "high";
+  return ctx;
+}
+
+/** Only the host page places labels. Project code never draws into this canvas. */
+function labelCell(
+  ctx: OffscreenCanvasRenderingContext2D,
+  cell: StripPicture["crop"],
+  right: StripPicture["crop"] | undefined,
+  label: string,
+) {
+  const room = (right && right.y === cell.y ? right.x : ctx.canvas.width) - cell.x - 8;
+  ctx.save();
+  ctx.translate(cell.x, cell.y - 8);
+  // not fillText's own limit: Chromium then puts some labels beside their place
+  ctx.scale(Math.min(1, room / ctx.measureText(label).width), 1);
+  ctx.fillText(label, 0, 0);
+  ctx.restore();
+}
+
+async function stripPng(ctx: OffscreenCanvasRenderingContext2D) {
+  const blob = await ctx.canvas.convertToBlob({ type: "image/png" });
+  if (ctx.isContextLost()) throw new Error("The strip canvas was lost");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+  const ctx = stripContext({ width, height });
   // one by one: 16 decoded 4K frames would take half a gigabyte
   for (const [i, cell] of cells.entries()) {
-    const right = cells[i + 1];
-    const room = (right && right.y === cell.y ? right.x : width) - cell.x - 8;
-    ctx.save();
-    ctx.translate(cell.x, cell.y - 8);
-    // not fillText's own limit: Chromium then puts some labels beside their place
-    ctx.scale(Math.min(1, room / ctx.measureText(cell.label).width), 1);
-    ctx.fillText(cell.label, 0, 0);
-    ctx.restore();
+    labelCell(ctx, cell, cells[i + 1], cell.label);
     const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
     const { x, y } = cell.crop ?? crop;
     ctx.drawImage(
@@ -478,8 +535,38 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
     }
     frame.close();
   }
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return new Uint8Array(await blob.arrayBuffer());
+  return stripPng(ctx);
+}
+
+async function compareExport(
+  { jobId, pairs, drawn, video, size }: Extract<HostJob, { type: "compare" }>,
+  signal: AbortSignal,
+) {
+  const ctx = stripContext(pairs);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(drawn), pairs.width, pairs.height), 0, 0);
+  await exportSamples(
+    {
+      video,
+      size,
+      frames: pairs.frames,
+      signal,
+      async read(position, length) {
+        const bytes = await api.sample(jobId, position, length);
+        if (!bytes) throw new Error("The export sample is unavailable");
+        return bytes;
+      },
+    },
+    (frame, sample) => {
+      const i = 2 * pairs.frames.indexOf(frame);
+      const left = pairs.cells[i];
+      const right = pairs.cells[i + 1];
+      if (!left || !right) throw new Error("Missing frame pair");
+      labelCell(ctx, left, right, `${frame} drawn`);
+      labelCell(ctx, right, pairs.cells[i + 2], `${frame} MP4`);
+      sample.draw(ctx, right.x, right.y, right.width, right.height);
+    },
+  );
+  return stripPng(ctx);
 }
 
 api.onJob((job) => {
@@ -487,11 +574,23 @@ api.onJob((job) => {
     runs.get(job.jobId)?.cancel();
     return;
   }
-  if (job.type === "strip") {
+  if (job.type === "strip" || job.type === "compare") {
     const { jobId } = job;
-    drawStrip(job.strip).then(
-      (png) => api.reply({ type: "strip", jobId, png }),
-      (e) => api.reply({ type: "fatal", jobId, message: describe(e).message }),
+    const stop = new AbortController();
+    runs.set(jobId, {
+      cancel: () => {
+        runs.delete(jobId);
+        stop.abort();
+      },
+    });
+    const picture = job.type === "strip" ? drawStrip(job.strip) : compareExport(job, stop.signal);
+    picture.then(
+      (png) => {
+        if (runs.delete(jobId)) api.reply({ type: "strip", jobId, png });
+      },
+      (e) => {
+        if (runs.delete(jobId)) api.reply({ type: "fatal", jobId, message: describe(e).message });
+      },
     );
     return;
   }
