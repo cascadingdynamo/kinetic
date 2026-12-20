@@ -62,13 +62,13 @@ function UpdateStatus() {
   );
 }
 
-/** Right after the restart badge, which comes and goes first on the right side (that side grows
-    leftward): this one keeps its slot, so neither badge's coming moves the other. */
+/** A held slot after unsaved (2): the right side grows leftward, so it sits right of every item
+    that comes and goes (restart -10, sandbox 0, solo 0.5 when a project opens) and moves none. */
 export function registerUpdateStatus(api: KineticApi): Unregister {
   return api.registerStatusItem({
     id: "updates.notice",
     side: "right",
-    order: -5,
+    order: 3,
     component: UpdateStatus,
   });
 }
