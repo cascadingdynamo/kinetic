@@ -116,6 +116,8 @@ function membersIfNew(from: ProjectDoc, now: ProjectDoc, t: Touched): Touched[] 
   if ((t.clip === undefined && t.path[0] === "tracks") || t.path.some((p) => p.startsWith("#")))
     return [t];
   if (valueAt(from, t) !== undefined) return [t];
+  // a new item of a list stays one value: a followed move would pass its frame (`clashing`)
+  if (Array.isArray(valueAt(now, { ...t, path: t.path.slice(0, -1) }))) return [t];
   const v = valueAt(now, t);
   const ids = Array.isArray(v) ? v.map((x) => (isObj(x) ? x.id : undefined)) : [];
   const names = isObj(v)

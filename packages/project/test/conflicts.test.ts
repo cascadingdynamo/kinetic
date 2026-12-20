@@ -18,6 +18,7 @@ import {
   type OperationCall,
   type ProjectDoc,
   refusalLint,
+  shiftsOf,
   staleCalls,
   type Touched,
   touchedValues,
@@ -558,6 +559,26 @@ describe("a clip moved and trimmed since the read (#395)", () => {
 });
 
 describe("needless refusals and a missed swap (#404)", () => {
+  it("a key or other item another writer added stays one value, also on a clip they moved", () => {
+    const was = exampleProject();
+    const added = run(was, [
+      {
+        type: "setKeyframe",
+        payload: { clip: "title", path: ["props", "size"], frame: 31, value: 9 },
+      },
+      { type: "moveClip", payload: { clip: "title", from: 10 } },
+    ]);
+    const size = titleOf(added).props.size as { keyframes: { id: string; value: unknown }[] };
+    const k = size.keyframes.find((x) => x.value === 9)?.id as string;
+    expect(shiftsOf(changedSince(was, added)).has("title")).toBe(true);
+    // only its frame, the one member a followed move passes: still a write over the new key
+    const planned: Touched[] = [
+      { clip: "title", path: ["props", "size", "keyframes", k, "frame"] },
+    ];
+    expect(refused(was, added, planned)).toBe("conflict.changedSince");
+    expect(unseenConflicts(changedBetween(was, added) ?? [], planned, added)).not.toEqual([]);
+  });
+
   type Clip = { transform?: Record<string, unknown>; modifiers?: unknown[] };
   const boxOf = (d: ProjectDoc) =>
     (d as unknown as { tracks: { clips: (Clip & { id: string })[] }[] }).tracks[1]?.clips.find(
