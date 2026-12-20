@@ -3278,25 +3278,22 @@ export function lastChangeTo(
   path: readonly string[],
   since: number,
 ): { by: ChangeBy; undone: boolean } | undefined {
+  return lastChangeAt([{ path: [...path] }], since);
+}
+
+/** `lastChangeTo` for any values (a clip's: `{ clip, path }`); the Inspector names who wrote a
+    value while it was typed by it (#663). */
+export function lastChangeAt(
+  at: readonly Touched[],
+  since: number,
+): { by: ChangeBy; undone: boolean } | undefined {
   let best: { by: ChangeBy; undone: boolean; at: number } | undefined;
-  const at = [{ path: [...path] }];
   for (const e of known.values()) {
     const when = Math.max(e.seq, e.undoneSeq ?? 0);
     if (when <= since || !touchesOverlap(e.touched, at)) continue;
     if (!best || when >= best.at) best = { by: e.by, undone: e.undoneSeq !== undefined, at: when };
   }
   return best && { by: best.by, undone: best.undone };
-}
-
-/**
- * Who wrote anything after `since` (the history's clock): each author once, of every change or
- * undo written after it. The Inspector names who changed a value while it was typed only when
- * one author wrote since (#663); it can't tell which of several did.
- */
-export function changersSince(since: number): ChangeBy[] {
-  const by = new Set<ChangeBy>();
-  for (const e of known.values()) if (Math.max(e.seq, e.undoneSeq ?? 0) > since) by.add(e.by);
-  return [...by];
 }
 
 // ---- the History's preview (re-review 3, N3) ----

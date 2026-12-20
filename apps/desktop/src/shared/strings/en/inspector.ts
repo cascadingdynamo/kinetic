@@ -176,7 +176,12 @@ export const inspector = {
   "inspector.field.stale.unknown": {
     text: "Changed to {value} as you typed. Enter keeps yours. Esc takes {value}",
     slot: "status",
-    note: "As inspector.field.stale.agent, when the app can't tell who changed the value (several wrote meanwhile). {value}: the new value, as the field shows it.",
+    note: "As inspector.field.stale.agent, when the change was the user's own, made elsewhere (another window, the History). {value}: the new value, as the field shows it.",
+  },
+  "inspector.field.stale.undo": {
+    text: "An undo set {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "As inspector.field.stale.agent, when the newest change to the value was an undo. {value}: the value it put back, as the field shows it.",
   },
   "inspector.number.what": {
     text: "Not a number.",

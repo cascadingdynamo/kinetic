@@ -295,6 +295,39 @@ describe("the Inspector", () => {
     expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
   });
 
+  it("a held value stays with its clip: selecting another clip drops it and its mark (#663)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    const mark = `(${ROT}).closest(".k-insp-row").querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null`;
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    await a.whenSettled();
+    const before = clipOf(file, "cap2").transform?.rotation;
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    typeText(a, "45");
+    await a.ui(
+      `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ["transform", "rotation"], value: 30 } }], { by: "agent:Helper" }).then(() => 0)`,
+    );
+    await a.whenSettled();
+    press(a, "Enter");
+    await a.waitFor(`${mark} === "stale"`, { label: "the held mark" });
+    // the focus leaves: the held value stays to be seen
+    await a.ui(`(${ROT}.blur(), 0)`);
+    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    // another clip: its own value, no mark; Enter there writes nothing
+    await select(a, ["cap2"]);
+    await a.waitFor(`${ROT}.value !== "45" && ${mark} !== "stale"`, {
+      label: "cap2's own rotation, no mark",
+    });
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "Rotation focused" });
+    press(a, "Enter");
+    await a.whenSettled();
+    expect(clipOf(file, "cap2").transform?.rotation).toBe(before);
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+  });
+
   it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {
     const { a, file } = await openCopy();
     await select(a, ["cap1"]);

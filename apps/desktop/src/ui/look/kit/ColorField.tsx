@@ -101,23 +101,22 @@ export function ColorField({
   const nameEl = useRef<HTMLSpanElement>(null);
   const nameCut = useIsCut(nameEl, [name]);
 
-  const guard = useDraftGuard<string | null>(watch);
-  const shownRgb = mixed ? null : rgbHex(color);
+  const guard = useDraftGuard(watch, () => setHex(HEX_IDLE), hexEl);
   const toHex = (next: HexState) => {
     if (next.draft === null) guard.end();
-    else if (hex.draft === null) guard.begin(shownRgb);
+    else if (hex.draft === null) guard.begin();
     setHex(next);
   };
   const settle = (leaving: boolean) => {
     const r = (leaving ? blurHex : settleHex)(hex, value, mixed, () =>
-      guard.mayWrite(shownRgb, () => rgbHex(color)),
+      guard.mayWrite(() => rgbHex(color)),
     );
     toHex(r.state);
     if (r.commit !== undefined) onChange(r.commit, "rgb");
   };
   // the alpha's mark names the whole colour, as the row shows it
   const alphaWatch: DraftWatch | undefined = watch && {
-    ...(watch.began ? { began: watch.began } : {}),
+    ...watch,
     stale: (newer) => watch.stale(newer === null ? null : value),
   };
 

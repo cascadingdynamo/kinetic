@@ -11,14 +11,14 @@
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
 import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
-import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
 import { interpolationOf } from "../../editing/key-schema.js";
 import { labelName } from "../../editing/label-names.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
-import { type ChangeBy, changersSince, historyClock } from "../../history.js";
+import { type ChangeBy, historyClock, lastChangeAt } from "../../history.js";
 import { agentNameOf } from "../../history-names.js";
 import {
   AgentIcon,
@@ -73,15 +73,24 @@ import type { RowContext } from "./row-context.js";
 
 export type { RowContext } from "./row-context.js";
 
-/** A typed value held over a newer one (#663): its text, and who set it when one author wrote. */
+/** A typed value held over a write made meanwhile (#663): the value's text now, who wrote it, and
+    whether that write was an undo (of `by`'s change). */
 export interface StaleMark {
   newer: string;
   by: ChangeBy | undefined;
+  undone: boolean;
+}
+
+/** What a row's typed field edits: the selected clips' value at `path` in each clip. */
+export interface Edited {
+  ids: readonly string[];
+  path: readonly string[];
 }
 
 /** The words of a held value's mark: who set what, Enter keeps the typed one, Esc the newer. */
-function staleWords({ newer, by }: StaleMark) {
+function staleWords({ newer, by, undone }: StaleMark) {
   const value = userText(newer);
+  if (undone) return t("inspector.field.stale.undo", { value });
   const agent = by === undefined ? undefined : agentNameOf(by);
   if (agent === null) return t("inspector.field.stale.someAgent", { value });
   if (agent !== undefined) return t("inspector.field.stale.agent", { agent, value });
@@ -91,24 +100,32 @@ function staleWords({ newer, by }: StaleMark) {
       extension: by.slice("extension:".length),
       value,
     });
-  // yours from elsewhere (another window, the History), or several wrote: no name to give
+  // yours from elsewhere (another window, the History): no name to give
   return t("inspector.field.stale.unknown", { value });
 }
 
-/** A row's watch for its typed field (the kit's `DraftWatch`) and the mark it shows: who changed
-    the value is read from the history, among the writes since typing began. */
-export function useStaleMark(): [DraftWatch, StaleMark | null] {
+/** A row's watch for its typed field (the kit's `DraftWatch`) and the mark it shows: whether
+    someone wrote the value since typing began, and who, is the history's newest write to it. */
+export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | null] {
   const [mark, setMark] = useState<StaleMark | null>(null);
   const since = useRef(0);
-  const [watch] = useState<DraftWatch>(() => ({
-    began: () => {
-      since.current = historyClock();
-    },
-    stale: (newer) => {
-      const by = newer === null ? [] : changersSince(since.current);
-      setMark(newer === null ? null : { newer, by: by.length === 1 ? by[0] : undefined });
-    },
-  }));
+  const target = JSON.stringify([ids, path]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `target` is ids and path
+  const watch = useMemo<DraftWatch>(() => {
+    const at = ids.map((clip) => ({ clip, path: [...path] }));
+    const last = () => lastChangeAt(at, since.current);
+    return {
+      target,
+      began: () => {
+        since.current = historyClock();
+      },
+      written: () => last() !== undefined,
+      stale: (newer) => {
+        const w = newer === null ? undefined : last();
+        setMark(newer === null ? null : { newer, by: w?.by, undone: w?.undone ?? false });
+      },
+    };
+  }, [target]);
   return [watch, mark];
 }
 
@@ -249,6 +266,7 @@ export function NumberRow({
   bare = false,
   onFocus,
   callsFor,
+  edits,
 }: {
   name: Text<"label">;
   unit?: Text<"label"> | undefined;
@@ -281,6 +299,8 @@ export function NumberRow({
   onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
   callsFor: (next: readonly number[]) => OperationCall[];
+  /** What a typed value writes: a write to it meanwhile holds the typed one (#663). */
+  edits: Edited;
 }) {
   // a typed value sets them all; a step or scrub on several moves each its own (review C1)
   const edit: NumberEdit = useGestureEdit(
@@ -288,7 +308,7 @@ export function NumberRow({
       callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
     merge,
   );
-  const [watch, stale] = useStaleMark();
+  const [watch, stale] = useStaleMark(edits);
   const s = shared(values);
   const value = s.mixed ? (values[0] ?? 0) : (s.value as number);
   const fix =
@@ -337,6 +357,7 @@ export function TextRow({
   bare = false,
   findings,
   callsFor,
+  edits,
 }: {
   name: Text<"label">;
   value: string;
@@ -348,24 +369,26 @@ export function TextRow({
   disabled?: boolean;
   findings: readonly Problem[];
   callsFor: (v: string) => OperationCall[];
+  /** What the typed text writes: a write to it meanwhile holds the typed text (#663). */
+  edits: Edited;
 }) {
   const id = useId();
+  const row = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [watch, stale] = useStaleMark();
-  const guard = useDraftGuard<string | null>(watch);
-  const shown = mixed ? null : value;
+  const [watch, stale] = useStaleMark(edits);
+  const guard = useDraftGuard(watch, () => setDraft(null), row);
   const drop = () => {
     guard.end();
     setDraft(null);
   };
   const write = () => {
-    const w = typedWrite(draft, value, mixed, () => guard.mayWrite(shown, () => value));
+    const w = typedWrite(draft, value, mixed, () => guard.mayWrite(() => value));
     if (w === "held") return;
     if (w === "write" && draft !== null) commitCalls(callsFor(draft));
     drop();
   };
   return (
-    <div className={rowClass(true, bare)}>
+    <div ref={row} className={rowClass(true, bare)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -374,7 +397,7 @@ export function TextRow({
         mixed={mixed}
         disabled={disabled === true}
         onChange={(v) => {
-          if (draft === null) guard.begin(shown);
+          if (draft === null) guard.begin();
           setDraft(v);
         }}
         onEnter={write}
@@ -618,7 +641,8 @@ export function ValueRows({
       callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
-  const [colorWatch, colorStale] = useStaleMark();
+  const edits: Edited = { ids, path: [...prop, ...member] };
+  const [colorWatch, colorStale] = useStaleMark(edits);
 
   // an object's member or a list's item is never keyframed on its own: its rows, indented
   // already, give the keyframe column's room to their names
@@ -690,6 +714,7 @@ export function ValueRows({
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
         }
+        edits={edits}
       />
     );
   }
@@ -704,6 +729,7 @@ export function ValueRows({
         bare={bare}
         findings={findings}
         callsFor={calls}
+        edits={edits}
       />
     );
 

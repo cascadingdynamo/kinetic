@@ -517,11 +517,18 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const [draft, setDraftState] = useState<string | null>(null);
   /** The same, at once: a blur that Enter or Esc causes must see the draft already cleared. */
   const draftNow = useRef<string | null>(null);
-  const guard = useDraftGuard<number | null>(watch);
+  const guard = useDraftGuard(
+    watch,
+    () => {
+      setDraft(null);
+      setInvalid(false);
+    },
+    input,
+  );
   const setDraft = (next: string | null) => {
     if (next === draftNow.current) return;
     if (next === null) guard.end();
-    else if (draftNow.current === null) guard.begin(mixed ? null : value);
+    else if (draftNow.current === null) guard.begin();
     draftNow.current = next;
     setDraftState(next);
     onDraftChange?.(next);
@@ -564,11 +571,8 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   /** The field's props as they are now, for its commits. */
   const now = useRef({ value, mixed, onCommit, formatted });
   now.current = { value, mixed, onCommit, formatted };
-  /** True when a typed value must wait: someone else changed the value since typing began. */
-  const held = () => {
-    const f = now.current;
-    return !guard.mayWrite(f.mixed ? null : f.value, () => f.formatted);
-  };
+  /** True when a typed value must wait: someone else wrote the value since typing began. */
+  const held = () => !guard.mayWrite(() => now.current.formatted);
   const commits = useRef<ReturnType<typeof fieldCommits> | null>(null);
   commits.current ??= fieldCommits(() => now.current, held);
   const commit = commits.current;
