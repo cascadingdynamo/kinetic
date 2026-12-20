@@ -74,6 +74,11 @@ export const menus = {
     slot: "menu",
     note: "Command in the palette's Settings group: saves everything, then closes Kinetic and starts it again with the same project and layout (settings that apply after a restart take effect).",
   },
+  "command.app.checkUpdates": {
+    text: "Check for Updates",
+    slot: "menu",
+    note: "Kinetic menu item and command: looks for a newer verified release now and says what it found. Nothing is downloaded or installed. No ellipsis: it asks nothing first.",
+  },
   "command.app.settings": {
     text: "Settings",
     slot: "menu",

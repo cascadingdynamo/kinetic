@@ -622,6 +622,9 @@ export async function launchApp(o: {
   settingsFile?: string;
   /** The project picker response in tests. An empty string cancels. */
   pickedProject?: string;
+  /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
+      only). */
+  updateCheck?: unknown;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. "hold": that read waits until
       `releaseLibraryReads()`, however long the launch took. */
@@ -663,6 +666,7 @@ export async function launchApp(o: {
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
+      ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },

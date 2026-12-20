@@ -21,11 +21,13 @@ export interface UpdateCheckOptions {
   save(timing: UpdateTiming): Promise<void>;
   /** The badge: a verified newer release, or undefined for none. Must not throw. */
   publish(notice: UpdateNotice | undefined): void;
+  /** Tests: answers in place of the check against GitHub. */
+  look?: (signal: AbortSignal) => Promise<CheckResult>;
 }
 
 /** One per editor. */
 export function createUpdateChecks(installed: Installed, options: UpdateCheckOptions) {
-  const look = createUpdateCheck(installed);
+  const look = options.look ?? createUpdateCheck(installed);
   const { timing, publish } = options;
   const scheduled = timing !== undefined && updateTarget(installed) !== undefined;
   let { automatic } = options;

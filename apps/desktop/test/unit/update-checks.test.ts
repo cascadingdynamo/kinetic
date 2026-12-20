@@ -287,3 +287,13 @@ it("stop ends the check that runs, and nothing starts after it", async () => {
   expect(publish).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("uses a check it is given in place of GitHub's (the integration tests' seam)", async () => {
+  const { options, look } = editor();
+  const given = vi.fn(async () => ({ kind: "current" }) as const);
+  const checks = createUpdateChecks(installed, { ...options, automatic: false, look: given });
+  expect(await checks.check()).toEqual({ kind: "current" });
+  expect(given).toHaveBeenCalledOnce();
+  expect(look).not.toHaveBeenCalled();
+  checks.stop();
+});

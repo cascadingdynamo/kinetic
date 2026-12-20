@@ -32,6 +32,9 @@ export function updateTarget(installed: Installed) {
 /** The address of a file on a release, made here and never taken from GitHub's answer. */
 export const updateFileUrl = (tag: string, name: string) => `${RELEASES}/download/${tag}/${name}`;
 
+/** The page of a release, made the same way: all the update badge ever opens. */
+export const updateReleaseUrl = (tag: string) => `${RELEASES}/tag/${tag}`;
+
 export function updateAsset(metadata: unknown, tag: string, name: string) {
   let match: unknown;
   for (const file of files.safeParse(metadata).data?.assets ?? []) {

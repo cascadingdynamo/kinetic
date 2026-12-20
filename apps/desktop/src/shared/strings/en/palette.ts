@@ -92,6 +92,11 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Retry Save (shown only while a disk error kept changes unsaved).",
   },
+  "command.app.checkUpdates.does": {
+    text: "Looks for a newer verified release of Kinetic",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Check for Updates (a check now; a toast says what it found). Nothing is downloaded or installed.",
+  },
   "command.help.sandboxGuide.does": {
     text: "Opens the guide to running Kinetic with the sandbox on",
     slot: "description",

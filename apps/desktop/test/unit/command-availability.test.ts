@@ -61,6 +61,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.fullscreen": free, // the window, start screen included
   "help.sandboxGuide": { project: "free", requires: ["sandbox:off"] },
   "app.settings": free,
+  "app.checkUpdates": free,
   "app.restart": free,
   "app.settings.export": free,
   "app.settings.import": free,
