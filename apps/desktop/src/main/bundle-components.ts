@@ -65,8 +65,76 @@ function compilerRedirect(text: string): string | undefined {
   return undefined;
 }
 
+/** The first key held twice by an object in which `text` (valid JSON) names places. JSON.parse keeps
+    the last of them, esbuild mostly takes the first. */
+function repeatedKey(text: string): string | undefined {
+  const open: Set<string>[] = [];
+  let field = "";
+  for (const [part, name] of text.matchAll(/("(?:[^"\\]|\\.)*")\s*:|"(?:[^"\\]|\\.)*"|[{}]/g)) {
+    if (part === "{") open.push(new Set());
+    else if (part === "}") open.pop();
+    else if (name !== undefined) {
+      const key: string = JSON.parse(name);
+      if (open.length === 1) field = key;
+      if (!/^(main|module|browser|exports|imports)$/.test(field)) continue;
+      const keys = open.at(-1);
+      if (keys?.has(key)) return key;
+      keys?.add(key);
+    }
+  }
+  return undefined;
+}
+
+/** An import by name, not by path. */
+const isBare = (spec: string) =>
+  !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
+/** "pkg" of "pkg/lib", "@own/pkg" of "@own/pkg/lib". */
+const packageOf = (spec: string) =>
+  spec
+    .split("/")
+    .slice(0, spec.startsWith("@") ? 2 : 1)
+    .join("/");
+
+/** A place a package.json names. `key`: only for the imports that this key of `exports` or
+    `imports` stands for. `named`: it may be a package's name too. */
+interface Target {
+  to: string;
+  key?: string;
+  named?: boolean;
+}
+
+/** Every place in a value of `exports` or `imports`, whatever its condition. */
+function placesIn(value: unknown): string[] {
+  const all = [value];
+  for (const one of all)
+    if (one && typeof one === "object") for (const inner of Object.values(one)) all.push(inner);
+  return all.filter((one) => typeof one === "string");
+}
+
+/** Where `target` leads for the import `spec`; null when it isn't about that import. */
+function placeFor({ to, key }: Target, spec: string | undefined): string | null {
+  if (key === undefined) return to;
+  if (spec === undefined || !isBare(spec)) return null;
+  const asked = key.startsWith("#") ? spec : `.${spec.slice(packageOf(spec).length)}`;
+  let place = to;
+  if (key !== asked) {
+    // "./a/*.js", or the older "./a/"
+    const [start = "", end = ""] = key.split("*");
+    if (!key.includes("*") && !key.endsWith("/")) return null;
+    if (!asked.startsWith(start) || !asked.endsWith(end)) return null;
+    const rest = asked.slice(start.length, asked.length - end.length);
+    place = key.includes("*") ? to.replaceAll("*", () => rest) : to + rest;
+  }
+  if (isBare(place)) return place;
+  try {
+    return decodeURIComponent(place); // as esbuild does
+  } catch {
+    return place;
+  }
+}
+
 /** Only read configuration whose location has already passed the link check. */
-async function configTargets(path: string, file: string): Promise<string[] | Sentence> {
+async function configTargets(path: string, file: string): Promise<Target[] | Sentence> {
   const name = folded(basename(file));
   if (name.startsWith(".pnp."))
     return say`Use a project node_modules folder instead of ${quoted(file)}`;
@@ -81,13 +149,22 @@ async function configTargets(path: string, file: string): Promise<string[] | Sen
     }
     const pkg = parseJsonText(bytes);
     if (!pkg || typeof pkg !== "object") return [];
-    const targets: string[] = [];
-    for (const [key, value] of Object.entries(pkg)) {
-      if (key !== "main" && key !== "module" && key !== "browser") continue;
-      if (typeof value === "string") targets.push(value);
-      else if (key === "browser" && value && typeof value === "object")
-        for (const target of Object.values(value))
-          if (typeof target === "string") targets.push(target);
+    const twice = repeatedKey(bytes.toString("utf8"));
+    if (twice !== undefined) return say`Remove the repeated ${quoted(twice)} from ${quoted(file)}`;
+    const targets: Target[] = [];
+    for (const [field, value] of Object.entries(pkg)) {
+      const map: object | null = value && typeof value === "object" ? value : null;
+      if (field === "main" || field === "module" || field === "browser") {
+        if (typeof value === "string") targets.push({ to: value });
+        else if (field === "browser" && map)
+          for (const to of Object.values(map))
+            if (typeof to === "string") targets.push({ to, named: isBare(to) });
+      } else if (field === "exports" || field === "imports") {
+        const keyed = map && Object.keys(map).some((key) => /^[.#]/.test(key));
+        for (const [key, places] of keyed ? Object.entries(map) : [[".", value] as const])
+          for (const to of placesIn(places))
+            targets.push({ to, key, named: field === "imports" && isBare(to) });
+      }
     }
     return targets;
   } catch {
@@ -126,13 +203,19 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     return configTargets((await real(path)) ?? path, file);
   });
 
-  /** Follow the configuration esbuild reads from `folder` up to the project. An entry can
-      point back to its own package, so share one set of visited folders per check. */
-  const settings = async (folder: string, seen = new Set<string>()): Promise<Sentence | null> => {
+  /** Follow the configuration esbuild reads from `folder` up to the project, for the import
+      `spec` if there is one yet. An entry can point back to its own package, so share one set of
+      visited folders per check. */
+  const settings = async (
+    folder: string,
+    spec?: string,
+    seen = new Set<string>(),
+  ): Promise<Sentence | null> => {
     const root = isInside(dependencyRoot, folder) ? dependencyRoot : projectDir;
     for (let at = folder; at === root || isInside(root, at); at = dirname(at)) {
-      if (seen.has(at)) break;
-      seen.add(at);
+      const visit = JSON.stringify([at, spec]);
+      if (seen.has(visit)) break;
+      seen.add(visit);
       for (const entry of await entries(at)) {
         const name = folded(entry.name);
         if (!SETTINGS.test(name)) continue;
@@ -144,12 +227,15 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
         const paths = await targets(path);
         if (typeof paths === "string") return paths;
         for (const target of paths) {
-          const why = await check(
-            root,
-            resolve(at, target),
-            say`${quoted(file)} points outside the project folder`,
-            seen,
-          );
+          const to = placeFor(target, spec);
+          if (to === null) continue;
+          // esbuild doesn't follow it, and "#a/*": "#a/x/*" has no end
+          if (target.named && target.key !== undefined && to.startsWith("#"))
+            return say`${quoted(file)} leads ${quoted(spec ?? "")} to another name with "#". Use a path or a package there`;
+          const refusal = say`${quoted(file)} points outside the project folder`;
+          const why =
+            (await check(root, resolve(at, to), refusal, spec, seen)) ??
+            (target.named && spec !== undefined ? await byName(to, at, refusal, seen) : null);
           if (why) return why;
         }
       }
@@ -163,6 +249,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     root: string,
     target: string,
     refusal: Sentence,
+    spec: string | undefined,
     seen = new Set<string>(),
   ): Promise<Sentence | null> => {
     if (target !== root && (await leaves(root, target))) return refusal;
@@ -182,10 +269,38 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
         paths.push(path);
       }
     }
-    // also above the places that links inside lead to
+    // also above the places that links inside lead to: esbuild reads an entry from the link's place
     for (const path of paths) {
-      const why = await settings((await real(path)) ?? path, seen);
-      if (why) return why;
+      for (const folder of new Set([path, (await real(path)) ?? path])) {
+        const why = await settings(folder, spec, seen);
+        if (why) return why;
+      }
+    }
+    return null;
+  };
+
+  /** A package, in every folder from the importing file's up in which esbuild may look. */
+  const byName = async (
+    spec: string,
+    from: string,
+    refusal: Sentence,
+    seen = new Set<string>(),
+  ): Promise<Sentence | null> => {
+    // the importing file's own package may stand for the name too
+    const why = await settings(from, spec, seen);
+    if (why) return why;
+    for (let at = from; at === dependencyRoot || isInside(dependencyRoot, at); at = dirname(at)) {
+      for (const path of new Set([packageOf(spec), spec])) {
+        const why = await check(
+          dependencyRoot,
+          join(at, "node_modules", path),
+          refusal,
+          spec,
+          seen,
+        );
+        if (why) return why;
+      }
+      if (at === dependencyRoot) break;
     }
     return null;
   };
@@ -193,21 +308,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
   return {
     settings,
     file: check,
-    /** A package, in every folder from the importing file's up in which esbuild may look. */
-    package: async (spec: string, from: string, refusal: Sentence) => {
-      const name = spec
-        .split("/")
-        .slice(0, spec.startsWith("@") ? 2 : 1)
-        .join("/");
-      for (let at = from; at === dependencyRoot || isInside(dependencyRoot, at); at = dirname(at)) {
-        for (const path of new Set([name, spec])) {
-          const why = await check(dependencyRoot, join(at, "node_modules", path), refusal);
-          if (why) return why;
-        }
-        if (at === dependencyRoot) break;
-      }
-      return null;
-    },
+    package: byName,
     /** Why `pattern` ("../lib/**" + "/*.ts") is refused: it leads outside, or a link in its folder. */
     pattern: async (root: string, from: string, pattern: string) => {
       const folders = [resolve(from, pattern.replace(/[^/\\]*\*.*$/s, "."))];
@@ -218,7 +319,7 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
         const folder = await real(at);
         if (folder === null || seen.has(folder)) continue;
         seen.add(folder);
-        const why = await settings(folder);
+        const why = await settings(folder, pattern);
         if (why) return why;
         for (const e of await entries(at))
           if (e.isDirectory() || e.isSymbolicLink()) folders.push(join(at, e.name));
@@ -305,8 +406,7 @@ function componentsPlugin(
         if (spec === KINETIC) return { path: KINETIC, namespace: VIRTUAL_NS };
         if (spec.startsWith(LOADING)) return { path: spec, namespace: VIRTUAL_NS };
         if (isBlocked(spec)) return refused(say`${quoted(spec)} is not available to components`);
-        const bare =
-          !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
+        const bare = isBare(spec);
         const refusal = bare
           ? say`Could not resolve ${quoted(spec)} from the project folder`
           : say`${quoted(spec)} is outside the project folder`;
@@ -314,10 +414,10 @@ function componentsPlugin(
         const root = byPackage ? dependencyRoot : projectDir;
         let why: Sentence | null = null;
         // a whole name may hold a "?" or a "#", but esbuild also leaves out what follows one
-        for (const path of new Set([spec, spec.replace(/[?#].*$/s, "")]))
+        for (const path of new Set([spec, spec.replace(/(?<=.)[?#].*$/s, "")]))
           why ??= bare
             ? await outside.package(path, args.resolveDir, refusal)
-            : await outside.file(root, resolve(args.resolveDir, path), refusal);
+            : await outside.file(root, resolve(args.resolveDir, path), refusal, path);
         if (why) return refused(why);
         const r = await b.resolve(spec, {
           kind: args.kind,
