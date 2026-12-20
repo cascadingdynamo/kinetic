@@ -12,11 +12,12 @@ import {
 } from "./clips.js";
 import { freshId } from "./context.js";
 import { applyMembers, restoreMembersCall } from "./members.js";
+import { type Neighbours, neighbourFields, neighbourProblem, placeIn } from "./neighbours.js";
 import { notFound } from "./refusal.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
-export interface AddModifierPayload {
+export interface AddModifierPayload extends Neighbours {
   clip: string;
   /** The modifier as it is written: `type` at least. Without an id it gets a new one, and so does each key without one; without props, `{}`. */
   modifier: Obj;
@@ -29,7 +30,8 @@ const listOf = (clip: Obj): Obj[] =>
 
 const placeOf = (doc: ProjectDoc, p: AddModifierPayload): number => {
   const at = findClip(doc, p.clip);
-  return p.index ?? (at ? listOf(at.clip).length : 0);
+  const list = at ? listOf(at.clip) : [];
+  return placeIn(list, p) ?? list.length;
 };
 
 /**
@@ -61,6 +63,7 @@ export const addModifier: Operation<AddModifierPayload> = {
     clip: idField,
     modifier: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<AddModifierPayload>,
 
   validate(doc, p, ctx) {
@@ -90,8 +93,20 @@ export const addModifier: Operation<AddModifierPayload> = {
     if (at.clip.modifiers !== undefined && !Array.isArray(at.clip.modifiers))
       return say`Clip ${quoted(p.clip)} has modifiers that are not a list`;
     const n = listOf(at.clip).length;
-    if (p.index !== undefined && p.index > n)
-      return say`index ${p.index} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${n}`;
+    const where = say` on clip ${quoted(p.clip)}`;
+    const bad = neighbourProblem(
+      "addModifier",
+      listOf(at.clip),
+      p,
+      m.id,
+      takenIds(doc),
+      "modifier",
+      where,
+    );
+    if (bad) return bad;
+    const place = placeIn(listOf(at.clip), p);
+    if (place !== undefined && place > n)
+      return say`index ${place} is past the end of the modifiers of clip ${quoted(p.clip)}: use 0 to ${n}`;
     return null;
   },
 
@@ -135,6 +150,9 @@ export const addModifier: Operation<AddModifierPayload> = {
       return restoreMembersCall(before, [{ target: { clip: p.clip }, names: ["modifiers"] }]);
     const now = findClip(after, p.clip);
     const added = now ? listOf(now.clip)[placeOf(before, p)] : undefined;
-    return { type: "removeModifier", payload: { clip: p.clip, modifier: String(added?.id) } };
+    return {
+      type: "removeModifier",
+      payload: { clip: p.clip, modifier: String(added?.id), keepList: true },
+    };
   },
 };

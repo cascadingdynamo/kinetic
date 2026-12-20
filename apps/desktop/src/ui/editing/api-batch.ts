@@ -10,6 +10,7 @@ import {
   type OperationCall,
   publicOperationTypes,
   type Refusal,
+  unknownMember,
 } from "@kinetic/project";
 import type { ShownRefusal } from "../../shared/bridge.js";
 import { ipcMessage } from "../../shared/project-error.js";
@@ -128,6 +129,9 @@ export function checkedCalls(calls: unknown): OperationCall[] {
         index,
       });
     }
+    // as for agents: a member the operation doesn't have (an undo-only one included) is refused
+    const unknown = unknownMember({ type, payload: copy });
+    if (unknown) throw refusalError({ ...unknown, index });
     return { type, payload: copy };
   });
 }

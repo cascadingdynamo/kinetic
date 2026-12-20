@@ -216,7 +216,8 @@ export const splitClip: Operation<SplitClipPayload> = {
     const newId = String(second?.track.clips[second.ci + 1]?.id);
     return {
       type: "replaceClips",
-      payload: { remove: [newId], put: [{ track: at.track.id, index: at.ci, clip: at.clip }] },
+      // its clip stays on the track: put back where it is (no neighbours, which it doesn't need)
+      payload: { remove: [newId], put: [{ track: at.track.id, clip: at.clip }] },
     };
   },
 };
