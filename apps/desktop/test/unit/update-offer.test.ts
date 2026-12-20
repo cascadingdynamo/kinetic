@@ -136,6 +136,7 @@ it("offers the exact signed package for each install without fetching an install
       tag,
       commit,
       ...expected,
+      url: url(expected.name),
     });
     const files = system === mac ? [...primary, ...apple] : primary;
     expect(request.mock.calls.map(([address]) => address)).toEqual([

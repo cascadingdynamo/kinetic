@@ -276,8 +276,9 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    // windows: the extra windows' places, which main alone keeps (window-host.ts)
-    if (key === "version" || key === "windows" || !Object.hasOwn(StateSchema.shape, key))
+    // main alone keeps the extra windows' places (window-host.ts) and the update checks' times
+    const own = key === "version" || key === "windows" || key === "updateChecks";
+    if (own || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
   checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);

@@ -141,6 +141,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/settled.ts: tick": NOT_RECURSION,
   "packages/engine/src/sandbox.ts: SandboxDate": NOT_RECURSION,
   "apps/desktop/src/main/project-session.ts: onWatchError": NOT_RECURSION,
+  "apps/desktop/src/main/update-checks.ts: schedule": NOT_RECURSION,
   "apps/desktop/src/ui/extension-api/host.ts: registerCheckSource": NOT_RECURSION,
   "apps/desktop/src/ui/extension-api/host.ts: registerPanel": NOT_RECURSION,
   "apps/desktop/src/ui/extension-api/host.ts: registerStatusItem": NOT_RECURSION,

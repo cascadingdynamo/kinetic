@@ -20,6 +20,7 @@ export const CORE_SECTIONS: SectionDef[] = [
     actions: ["app.copyAiSetup"],
   },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
+  { id: "updates", title: "settings.section.updates", tab: "app", order: 50 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },
   { id: "snapshots", title: "settings.section.snapshots", tab: "project", order: 20 },
 ];
@@ -40,6 +41,9 @@ export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
 /** Runs Kept: how many runs of the app keep their Output log (user; read when a run starts). */
 export const RUNS_KEPT_ID = "kinetic.output.runsKept";
+
+/** Automatic Update Checks (machine; agents and imports can't change it). */
+export const AUTOMATIC_UPDATES_ID = "kinetic.updates.automatic";
 
 /** The saved layout presets (user). */
 export const LAYOUT_PRESETS_ID = "kinetic.layout.presets";
@@ -326,6 +330,24 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
   ...Object.values(AGENT_ACCESS_SETTINGS),
+  defineSetting({
+    id: AUTOMATIC_UPDATES_ID,
+    section: "updates",
+    scope: "machine",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "notify", title: "settings.updates.automatic.notify" },
+        { value: "off", title: "settings.updates.automatic.off" },
+      ],
+    },
+    default: "notify",
+    title: "settings.updates.automatic.title",
+    keywords: ["release", "notifications", "background"],
+    applies: "live",
+    agent: "blocked",
+    since: "0.55.0",
+  }),
 ];
 
 /** A core setting by id, narrowed to its kind; throws if there is none of that kind. */

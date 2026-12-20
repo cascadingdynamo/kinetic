@@ -1,23 +1,15 @@
-import { type Installed, updateCandidate, updateTarget } from "./update-candidate.js";
+import type { CheckResult } from "../shared/update-notice.js";
+import {
+  type Installed,
+  updateCandidate,
+  updateFileUrl,
+  updateTarget,
+} from "./update-candidate.js";
 import { UpdateRateLimit, updateSource } from "./update-fetch.js";
 import { UPDATE_PACKAGES, type UpdatePackage } from "./update-package.js";
 import { verifyUpdateProof } from "./update-proof.js";
 
 const CHECK_MS = 15_000;
-
-type CheckResult =
-  | { kind: "unsupported" | "current" | "unavailable" | "cancelled" | "busy" }
-  | { kind: "rate-limited"; retryAt: number }
-  | {
-      kind: "verified";
-      tag: string;
-      commit: string;
-      name: string;
-      bytes: number;
-      sha256: string;
-      platform: string;
-      arch: string;
-    };
 
 async function check(
   installed: Installed,
@@ -50,7 +42,7 @@ async function check(
       p.sha256 === candidate.sha256,
   );
   if (!match) return { kind: "unavailable" };
-  return { kind: "verified", tag, commit, ...match };
+  return { kind: "verified", tag, commit, ...match, url: updateFileUrl(tag, match.name) };
 }
 
 /** One instance per editor. Every request is explicit, including after a retry time (epoch ms). */
@@ -69,7 +61,7 @@ export function createUpdateCheck(installation: Installed) {
 
     busy = true;
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), CHECK_MS);
+    const timer = setTimeout(() => deadline.abort(), CHECK_MS).unref();
     const signal = cancel ? AbortSignal.any([cancel, deadline.signal]) : deadline.signal;
     try {
       const result = await check(installed, target, signal);
