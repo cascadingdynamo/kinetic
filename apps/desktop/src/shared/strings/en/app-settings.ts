@@ -77,7 +77,7 @@ export const appSettings = {
   "settings.startup.startWith.title": {
     text: "When Kinetic Starts",
     slot: "label",
-    note: "Settings row label, Startup: what Kinetic shows when it starts without a project to open. A project opened from a file, the command line or the Dock always opens.",
+    note: "Settings row label, Startup: what Kinetic shows when it starts without a project to open. A project given on the command line always opens.",
   },
   "settings.startup.startWith.startScreen": {
     text: "Start Screen",

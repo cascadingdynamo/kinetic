@@ -342,7 +342,8 @@ describe("a project that won't open, with the start screen up", () => {
 describe("quitting saves the last project", () => {
   // The OS asking the app to quit goes through the real before-quit hold, with no settle first:
   // the open's last-project write still lands, and the session ends clean, so the next start
-  // opens the project again (with When Kinetic Starts on Last Project) (after a crash it waits for "Reopen" instead).
+  // opens the project again with When Kinetic Starts on Last Project (after a crash it waits for
+  // "Reopen" instead).
   // - SIGTERM is the logout path on Linux and macOS. Windows has no SIGTERM to send: a kill
   //   there is always the hard kind (TerminateProcess), which is a crash.
   // - The window's close is the user's quit on every platform, and Windows' graceful one (the

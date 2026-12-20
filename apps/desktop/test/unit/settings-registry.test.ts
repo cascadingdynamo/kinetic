@@ -305,7 +305,7 @@ describe("the core settings", () => {
           "kinetic.agents.editing": "0.32.0",
           "kinetic.agents.exporting": "0.32.0",
           "kinetic.agents.outsideFiles": "0.35.0",
-          "kinetic.startup.startWith": "0.47.0",
+          "kinetic.startup.startWith": "0.55.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [

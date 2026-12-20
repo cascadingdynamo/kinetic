@@ -4,7 +4,7 @@
  */
 
 export interface StartFacts {
-  /** A folder the launch was given (command line, file association, `kinetic`, a Mac open). */
+  /** A folder the launch was given (the command line, `kinetic`). */
   folder?: string;
   /** The setting's value. */
   startWith: string;

@@ -147,7 +147,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     // read at each launch (main/window-app.ts): nothing waits on a restart, so no restart badge
     applies: "live",
     agent: "allowed",
-    since: "0.47.0",
+    since: "0.55.0",
   }),
   defineSetting({
     id: "kinetic.editing.editorCommand",
