@@ -3,6 +3,7 @@
  * projects sit in a parent folder full of settings and packages esbuild would read, and the build's
  * trace lists every path the disk was asked about. Runs on every OS, without Electron.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -119,6 +120,21 @@ describe("the bundler's boundary", () => {
     for (const at of ["far", "share"]) {
       const past = join(proj, "components", at) + sep;
       expect(out.touched?.filter((p) => p.startsWith(past))).toEqual([]);
+    }
+  });
+});
+
+describe("the bundler and special files", () => {
+  it.skipIf(process.platform === "win32")("treats a FIFO in a package as missing", async () => {
+    const pkg = join(proj, "node_modules", "fifo-pkg");
+    mkdirSync(pkg, { recursive: true });
+    execFileSync("mkfifo", [join(pkg, "index.js")]);
+    try {
+      const out = await build('import "fifo-pkg";');
+      expect(out.code).toBeNull();
+      expect(out.errors.map((m) => m.text)).toEqual(['Could not resolve "fifo-pkg"']);
+    } finally {
+      rmSync(pkg, { recursive: true, force: true });
     }
   });
 });

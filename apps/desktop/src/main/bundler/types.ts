@@ -35,6 +35,13 @@ export interface BuildOutcome {
   touched?: string[];
 }
 
+/** A build that ran past the bundler's limit: it was ended. */
+export class BundlerTimeout extends Error {
+  constructor() {
+    super("the build took too long and was stopped");
+  }
+}
+
 export interface Bundler {
   build(request: ComponentBuild): Promise<BuildOutcome>;
 }

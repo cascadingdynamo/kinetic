@@ -1,7 +1,10 @@
-import { constants, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { constants, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { projectFs, withinProject } from "../../src/main/project-boundary.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** A disk made of links only: `links[path]` is a link's text; anything else is a plain entry. */
 function disk(links: Record<string, string>, failing: string[] = []) {
@@ -123,6 +126,57 @@ describe("withinProject, Windows path forms as text", () => {
   });
 });
 
+describe("withinProject, a project on a network share or mapped drive", () => {
+  // a mapped drive's real path is its network path
+  const root = "\\\\host\\share\\proj";
+  const at = (target: string) =>
+    withinProject(root, target, { platform: "win32", readlink: disk({}).readlink });
+
+  it.each([
+    ["\\\\host\\share\\proj", true, "the root"],
+    ["\\\\host\\share\\proj\\components\\A.ts", true, "inside"],
+    ["\\\\host\\share\\proj2\\A.ts", false, "a sibling with the same start"],
+    ["\\\\host\\share\\A.ts", false, "above"],
+    ["\\\\other\\share\\proj\\A.ts", false, "another computer"],
+    ["\\\\HOST\\share\\proj\\A.ts", false, "another spelling of the root"],
+    ["//host/share/proj/A.ts", false, "slashes"],
+    ["\\\\?\\UNC\\host\\share\\proj\\A.ts", false, "a device path, though inside"],
+    ["\\\\host\\share\\proj\\..\\x", false, "a climb"],
+    ["\\\\host\\share\\proj\\A.ts:s", false, "a stream name"],
+    ["\\\\host\\share\\proj\\nul", false, "a device name"],
+    ["\\\\host\\share\\proj\\A.ts.", false, "a trailing dot"],
+    ["C:\\proj\\A.ts", false, "a local drive"],
+  ])("%s: %s (%s)", async (target, ok) => {
+    expect(await at(target)).toBe(ok);
+  });
+
+  it.each([
+    ["..\\packages\\pkg", true, "a relative link inside"],
+    ["\\\\host\\share\\proj\\packages\\pkg\\", true, "a link by the root's own path"],
+    ["\\\\host\\share\\other", false, "a link to a folder beside the project"],
+    ["\\\\elsewhere\\x", false, "a link to another computer"],
+    ["..\\..\\other", false, "a relative link out"],
+    ["C:\\proj\\packages\\pkg", false, "a link to a local drive"],
+  ])("a link whose text is %s: %s (%s)", async (text, ok) => {
+    const { asked, readlink } = disk({ "\\\\host\\share\\proj\\node_modules\\pkg": text });
+    const target = "\\\\host\\share\\proj\\node_modules\\pkg\\index.js";
+    expect(await withinProject(root, target, { platform: "win32", readlink })).toBe(ok);
+    expect(asked.filter((p) => p !== root && !p.startsWith(`${root}\\`))).toEqual([]);
+  });
+
+  it("shows the folders above the project as empty, without asking the disk", async () => {
+    const { calls, fs } = recordingDisk();
+    const g = projectFs(root, { platform: "win32", fs }) as unknown as Record<
+      string,
+      (...a: unknown[]) => void
+    >;
+    expect(await call(g.readdir as never, "\\\\host\\share")).toEqual({ err: null, value: [] });
+    expect((await call(g.stat as never, "\\\\host\\share\\other")).err?.code).toBe("ENOENT");
+    expect((await call(g.open as never, `${root}\\a.ts`, constants.O_RDONLY, 0)).err).toBeNull();
+    expect(calls.filter((c) => !c.includes(`${root}\\`))).toEqual([]);
+  });
+});
+
 /** The file calls of esbuild's Go runtime: the members of its stand-in fs (wasm_exec.js). */
 function goFsMembers(): string[] {
   const file = createRequire(import.meta.url).resolve("esbuild-wasm/wasm_exec.js");
@@ -132,6 +186,7 @@ function goFsMembers(): string[] {
 }
 
 type Callback = (err: NodeJS.ErrnoException | null, value?: unknown) => void;
+const FILE = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
 /** A disk that records each call and answers every one as an empty success. */
 function recordingDisk() {
   const calls: string[] = [];
@@ -141,7 +196,7 @@ function recordingDisk() {
       calls.push(`${name} ${String(args[0])}`);
       const cb = args.at(-1) as Callback;
       if (name === "readlink") return cb(Object.assign(new Error("EINVAL"), { code: "EINVAL" }));
-      cb(null, name === "open" ? 42 : name === "readdir" ? [] : {});
+      cb(null, name === "open" ? 42 : name === "readdir" ? [] : FILE);
     };
   const fs = Object.fromEntries(
     ["open", "stat", "lstat", "readdir", "readlink", "fstat", "close", "read"].map((n) => [
@@ -222,4 +277,26 @@ describe("projectFs", () => {
     expect((await call(g.stat as never, "C:\\")).err?.code ?? null).toBe(code);
     expect(calls).toEqual([]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "treats a special file as missing, without opening it",
+    async () => {
+      const dir = realTempDir("kinetic-special-");
+      try {
+        execFileSync("mkfifo", [join(dir, "pipe.js")]);
+        writeFileSync(join(dir, "a.js"), "ok");
+        const g = projectFs(dir) as unknown as Record<string, (...a: unknown[]) => void>;
+        for (const name of ["stat", "lstat"])
+          expect((await call(g[name] as never, join(dir, "pipe.js"))).err?.code).toBe("ENOENT");
+        const pipe = await call(g.open as never, join(dir, "pipe.js"), constants.O_RDONLY, 0);
+        expect(pipe.err?.code).toBe("ENOENT");
+        const file = await call(g.open as never, join(dir, "a.js"), constants.O_RDONLY, 0);
+        expect(file.err).toBeNull();
+        expect((await call(g.close as never, file.value)).err).toBeNull();
+        expect((await call(g.stat as never, dir)).err).toBeNull();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

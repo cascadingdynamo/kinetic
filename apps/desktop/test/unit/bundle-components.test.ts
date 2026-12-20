@@ -4,12 +4,30 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
+import { BundlerTimeout, bundler, chooseBundler } from "../../src/main/bundler/index.js";
 import { recoveryFile } from "../../src/main/render-recovery.js";
 import { codeLineHash } from "../../src/shared/code-line-hash.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 
 describe("bundleComponents", () => {
+  it.each([
+    [new BundlerTimeout(), "took too long"],
+    [new Error("the bundler stopped"), "the bundler stopped"],
+  ])("gives a build error when the bundler fails: %s", async (failure, words) => {
+    const real = bundler();
+    chooseBundler({ build: () => Promise.reject(failure) });
+    try {
+      const r = await bundleComponents(fx("ok"));
+      expect(r.code).toBeNull();
+      expect(r.problems).toHaveLength(1);
+      expect(r.problems[0]?.code).toBe("component-build");
+      expect(JSON.stringify(r.problems[0]?.message)).toContain(words);
+    } finally {
+      chooseBundler(real);
+    }
+  });
+
   it("bundles the ok fixture into one ESM string", async () => {
     const r = await bundleComponents(fx("ok"));
     expect(r.problems).toEqual([]);

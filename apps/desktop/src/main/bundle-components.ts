@@ -5,7 +5,7 @@ import { componentHints, type Problem } from "@kinetic/project";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
 import { LOADING, type Refusal } from "./bundler/components-plugin.js";
-import { type BuildMessage, bundler } from "./bundler/index.js";
+import { type BuildMessage, type BuildOutcome, BundlerTimeout, bundler } from "./bundler/index.js";
 import { isInside } from "./library.js";
 import { wayOut } from "./way-out.js";
 
@@ -149,12 +149,22 @@ export async function bundleComponents(
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
   const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
 
-  const outcome = await bundler().build({
-    root,
-    projectDir: dir,
-    entry: contents,
-    ...(opening && { openingMaxBytes: opening.maxBytes }),
-  });
+  let outcome: BuildOutcome;
+  try {
+    outcome = await bundler().build({
+      root,
+      projectDir: dir,
+      entry: contents,
+      ...(opening && { openingMaxBytes: opening.maxBytes }),
+    });
+  } catch (e) {
+    // the bundler hung or died (out of memory, a crash); the next build gets a new one
+    return refusedBundle(
+      e instanceof BundlerTimeout
+        ? say`The components took too long to build, so the build was stopped`
+        : say`The component bundler stopped: ${quoted(e instanceof Error ? e.message : String(e))}`,
+    );
+  }
   for (const [file, bytes] of outcome.reads)
     opening?.read(file, bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   if (outcome.errors.length === 0) {

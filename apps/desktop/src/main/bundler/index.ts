@@ -10,6 +10,7 @@ import { guardedWasmBundler } from "./esbuild-wasm-guarded.js";
 import type { Bundler } from "./types.js";
 
 export type { BuildMessage, BuildOutcome, Bundler, ComponentBuild } from "./types.js";
+export { BundlerTimeout } from "./types.js";
 
 let chosen: Bundler | undefined;
 

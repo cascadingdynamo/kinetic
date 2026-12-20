@@ -17,19 +17,17 @@ const pathsOf = (platform: Platform) => (platform === "win32" ? path.win32 : pat
     a device name (with an ending too). */
 const ODD_WINDOWS_PART = /:|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(?:\.|$)/i;
 
-/** A full local path on Windows, spelled one way only: a drive, backslashes, plain names. No UNC or
-    device path, nothing relative to a drive or to its root. */
-function plainWindowsPath(p: string): boolean {
-  if (!/^[A-Za-z]:\\/.test(p) || p.includes("/")) return false;
-  return p
-    .slice(3)
+/** Names below a folder on Windows, spelled one way only: backslashes, plain names. */
+const plainWindowsParts = (rest: string) =>
+  rest
     .split("\\")
     .every((part) => part !== "" && part !== "." && part !== ".." && !ODD_WINDOWS_PART.test(part));
-}
 
-/** Link text that leads, by its text alone, to a place Windows reads the same way. */
-function plainWindowsLink(text: string): boolean {
-  if (/^[A-Za-z]:\\/.test(text)) return plainWindowsPath(text.replace(/\\$/, ""));
+/** Link text that leads, by its text alone, to a place Windows reads the same way: relative plain
+    names, or a full path inside the project by its letters. */
+function plainWindowsLink(text: string, root: string): boolean {
+  if (/^[\\/]{2}|^[A-Za-z]:\\/.test(text))
+    return lexicallyInside(root, text.replace(/(?<=.)\\$/, ""), "win32");
   return (
     !/^[\\/]/.test(text) &&
     text
@@ -43,11 +41,16 @@ function lexicallyInside(root: string, target: string, platform: Platform): bool
   const p = pathsOf(platform);
   if (target.includes("\0") || !p.isAbsolute(target) || p.normalize(target) !== target)
     return false;
-  if (platform === "win32" && !plainWindowsPath(target)) return false;
   const fold = (s: string) => (platform === "win32" ? s.charAt(0).toUpperCase() + s.slice(1) : s);
   const r = fold(root);
   const t = fold(target);
-  return t === r || t.startsWith(r.endsWith(p.sep) ? r : r + p.sep);
+  const base = r.endsWith(p.sep) ? r : r + p.sep;
+  if (t !== r && !t.startsWith(base)) return false;
+  // On Windows the root is the OS's own real path, a drive or a network path (a mapped drive's or a
+  // share's): everything below it must be plain names. Any other form of path counts as outside.
+  return (
+    platform !== "win32" || t === r || (!t.includes("/") && plainWindowsParts(t.slice(base.length)))
+  );
 }
 
 /** Link text the rule refuses outright: absolute and outside any project. */
@@ -70,7 +73,7 @@ export async function withinProject(
     platform === "win32"
       ? async (p) => {
           const text = await readlink(p);
-          return plainWindowsLink(text) ? text : REFUSED_LINK;
+          return plainWindowsLink(text, root) ? text : REFUSED_LINK;
         }
       : readlink;
   try {
@@ -148,6 +151,12 @@ export function projectFs(root: string, o: ProjectFsOptions = {}) {
   let nextEmpty = 1 << 30;
   const { O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_EXCL } = fs.constants;
   const WRITING = O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND | O_EXCL;
+  const NONBLOCK = fs.constants.O_NONBLOCK ?? 0; // none on Windows
+  /** Only files, folders and (for lstat) links: anything else reads as missing. */
+  const plain = (st: nodeFs.Stats, name: "stat" | "lstat") =>
+    st.isFile() || st.isDirectory() || (name === "lstat" && st.isSymbolicLink());
+  const missing = () =>
+    Object.assign(new Error("ENOENT: not a file or folder"), { code: "ENOENT" });
   const later = (cb: Callback, err: NodeJS.ErrnoException | null, value?: unknown) =>
     queueMicrotask(() => cb(err, value));
 
@@ -174,10 +183,20 @@ export function projectFs(root: string, o: ProjectFsOptions = {}) {
           return cb(refusal(above ? "EACCES" : "ENOENT"));
         }
         o.touched?.(p);
+        if (name === "stat" || name === "lstat")
+          return fs[name](p, (err, st) =>
+            err ? cb(err) : plain(st, name) ? cb(null, st) : cb(missing()),
+          );
         if (name !== "open") return (fs[name] as (...a: unknown[]) => void)(p, ...rest);
-        fs.open(p, Number(rest[0]), Number(rest[1]), (err, fd) => {
-          if (!err) fds.add(fd);
-          cb(err, fd);
+        // opening a FIFO or a device could hold one of Node's shared file threads: look first
+        fs.stat(p, (err, st) => {
+          if (err) return cb(err);
+          if (!plain(st, "stat")) return cb(missing());
+          // without waiting, should a special file take its place meanwhile
+          fs.open(p, Number(rest[0]) | NONBLOCK, Number(rest[1]), (err2, fd) => {
+            if (!err2) fds.add(fd);
+            cb(err2, fd);
+          });
         });
       }, cb);
     };
