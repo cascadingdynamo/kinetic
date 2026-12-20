@@ -51,6 +51,7 @@ import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
+import { NO_DRAFT_HERE, workModeOf } from "./agent-work-mode.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -278,8 +279,14 @@ async function accessRefusal(
     if ((!onlyWith || o[onlyWith] !== undefined) && (!when || (await when(pos, o, outside))))
       categories.push(category);
   if (categories.length === 0) return null;
-  const answer = agentAccess(categories, await storedUserSettings(app.getPath("userData")));
-  return answer.access === "allowed" ? null : answer.refusal;
+  const stored = await storedUserSettings(app.getPath("userData"));
+  const answer = agentAccess(categories, stored);
+  if (answer.access !== "allowed") return answer.refusal;
+  if (!categories.includes("editing")) return null;
+  // the command line can't prepare a draft yet (#401): it edits only where the user lets agents
+  const decided = workModeOf({ stored });
+  if ("code" in decided) return decided;
+  return decided.mode === "direct" ? null : NO_DRAFT_HERE;
 }
 
 class Cli {

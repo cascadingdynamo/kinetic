@@ -207,7 +207,7 @@ JSON fields: first `written` (false when the batch changed nothing, and in a dry
 
 Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
 
-Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.
+Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). While the user chose Prepare Draft for "Agent Work" there, apply can't prepare a draft and is refused too (`workMode.noDraftHere`). The batch is not read then and nothing is written.
 
 | Argument | Required | Meaning |
 |---|---|---|

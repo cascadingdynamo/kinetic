@@ -57,6 +57,12 @@ const input = z.strictObject({
     .boolean()
     .optional()
     .describe("true: say what the edit would do, or why it would be refused, and write nothing."),
+  mode: z
+    .enum(["direct", "draft"])
+    .optional()
+    .describe(
+      'Left out: as the user chose in Kinetic, or as this request\'s first edit ran. "draft": the user reviews the change before it reaches the project. "direct" is refused while the user chose Prepare Draft.',
+    ),
 });
 
 const named = z.array(z.strictObject({ id: z.string(), name: z.string() }));
@@ -66,6 +72,8 @@ const output = z.strictObject({
   // first: an app may show no more than the start
   saved: z.boolean(),
   note: z.string().optional(),
+  // the draft's version, when the edit went into one (#401)
+  draft: z.string().optional(),
   applied: z.int().optional(),
   would_apply: z.int().optional(),
   // before the ids: a long list of those can't hide them
@@ -88,7 +96,25 @@ const output = z.strictObject({
     .optional(),
 });
 
-type Done = Extract<Awaited<ReturnType<Powers["editing"]>>, { ok: true }>;
+type Done = Extract<Awaited<ReturnType<Powers["editing"]>>, { ok: true; written: boolean }>;
+type Drafted = Extract<Awaited<ReturnType<Powers["editing"]>>, { draft: unknown }>["draft"];
+
+/** The answer for an edit a draft took: the project is unchanged. */
+function draftAnswerOf({ revision, staged, changed, created }: Drafted, dryRun: boolean) {
+  const note = dryRun
+    ? "Nothing was staged: this was a dry run. To add the edit to the draft, send it again without `dry_run`."
+    : staged
+      ? "The project is unchanged: the edit is in a draft that the user reviews in Kinetic. Tell the user it waits for their review."
+      : "Nothing was staged: the draft already is as these calls ask.";
+  return {
+    saved: false,
+    note,
+    ...(revision ? { draft: revision } : {}),
+    warnings: [],
+    changed,
+    created,
+  };
+}
 
 /** Each operation with the members of its payload. */
 const operations = () =>
@@ -189,6 +215,7 @@ export const edit = defineTool({
     "- `changed` and `created` name what was touched and made, `verify` which frames to look at (with kind `project` any can differ: its `ranges` first, then the whole video), `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
+    '- Leave out `mode` to work as the user chose in Kinetic. Give `"mode": "draft"` when review would help, such as a recut that changes many connected timings: the project stays as it is, and later edits with the same `request_id` add to that draft.',
     "",
     "The operations, each with the members its payload can have:",
     operations(),
@@ -203,7 +230,10 @@ export const edit = defineTool({
     calls: [{ type: "setProp", payload: { clip: "title", path: ["props", "size"], value: 160 } }],
   },
   evals: ["bigger-title"],
-  async run({ project, read_id: readId, request_id: request, label, calls, dry_run }, context) {
+  async run(
+    { project, read_id: readId, request_id: request, label, calls, dry_run, mode },
+    context,
+  ) {
     const { editing } = context.can;
     if (!editing) throw new Error("edit was given no power to edit");
     const dir = await context.project(project);
@@ -215,7 +245,9 @@ export const edit = defineTool({
       request,
       ...(label === undefined ? {} : { label }),
       ...(dry_run === undefined ? {} : { dryRun: dry_run }),
+      ...(mode === undefined ? {} : { mode }),
     });
+    if (r.ok && "draft" in r) return draftAnswerOf(r.draft, dry_run === true);
     if (r.ok) {
       const warnings = [...r.result.warnings];
       if (warnings.some((w) => w.includes("Unknown component ")))

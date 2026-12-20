@@ -2,7 +2,7 @@
  * A project can supply these bytes. They never confer permission or carry review choices. */
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { jsonBytes } from "@kinetic/engine";
+import { jsonBytes, type Sentence, say } from "@kinetic/engine";
 import {
   isWritableJson,
   type OperationCall,
@@ -67,6 +67,44 @@ export class DraftError extends Error {
   ) {
     super(`Draft ${code}`);
   }
+}
+
+/** What an agent is told when its draft can't take an edit. Nothing was changed in any of them. */
+export function draftRefusal(code: DraftError["code"]): {
+  code: string;
+  message: Sentence;
+  fix: Sentence;
+} {
+  const said = {
+    invalid: [
+      say`This request's draft can't be replayed.`,
+      say`Tell the user. Use a new request_id for more changes.`,
+    ],
+    unreadable: [
+      say`This request's draft can't be read, so Kinetic won't edit for it, not even directly.`,
+      say`Tell the user. Use a new request_id for more changes.`,
+    ],
+    oversize: [
+      say`The draft would be larger than ${MAX_DRAFT_BYTES / 1024 / 1024} MiB.`,
+      say`Send fewer or smaller calls, or use a new request_id.`,
+    ],
+    missing: [say`This request's draft is gone.`, say`Call find, then send the edit again.`],
+    changed: [
+      say`The project or this draft changed while the edit was prepared.`,
+      say`Send the edit again.`,
+    ],
+    denied: [say`The user's settings no longer let this edit through.`, say`Tell the user.`],
+    full: [
+      say`This project already has ${MAX_DRAFTS} drafts waiting for the user.`,
+      say`Tell the user. Add to one of your drafts with its request_id instead.`,
+    ],
+    interrupted: [
+      say`Accepting this draft was interrupted: only the user can review it now.`,
+      say`Tell the user. Use a new request_id for more changes.`,
+    ],
+  } satisfies Record<DraftError["code"], [Sentence, Sentence]>;
+  const [message, fix] = said[code];
+  return { code: `draft.${code}`, message, fix };
 }
 
 function nameOf({ agent, id }: DraftKey) {

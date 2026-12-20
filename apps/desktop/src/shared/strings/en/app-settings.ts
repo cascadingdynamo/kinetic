@@ -169,6 +169,26 @@ export const appSettings = {
     slot: "description",
     note: "Tooltip of Files Outside the Project in Settings. It applies beside Agent Exports, and only to what goes through Kinetic. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one file) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's export is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
   },
+  "settings.agents.workMode.title": {
+    text: "Agent Work",
+    slot: "label",
+    note: "Settings row label, Agents: how an AI agent's request runs unless the agent asks for a draft. Its choices are Edit Directly and Prepare Draft.",
+  },
+  "settings.agents.workMode.description": {
+    text: "Whether agents change your project at once or prepare a draft for you to review. An agent can always choose a draft.",
+    slot: "description",
+    note: "Tooltip of Agent Work in Settings. Edit Directly: the agent's changes go into the project as it makes them. Prepare Draft: they wait in a draft until the creator accepts it, and an agent can't switch a request back to direct editing.",
+  },
+  "settings.agents.workMode.direct": {
+    text: "Edit Directly",
+    slot: "label",
+    note: "Choice of Agent Work in Settings: an agent's changes go into the project at once.",
+  },
+  "settings.agents.workMode.draft": {
+    text: "Prepare Draft",
+    slot: "label",
+    note: "Choice of Agent Work in Settings: an agent's changes wait in a draft for the creator's review.",
+  },
   "settings.agents.access.allowed": {
     text: "Allowed",
     slot: "label",

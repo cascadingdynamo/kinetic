@@ -150,6 +150,11 @@ Kinetic's other settings have a level of their own, which you can't change: an a
 
 There is no row for reading: an agent can read everything in the folders you named.
 
+### Drafts instead of direct edits
+**Agent Work** says how an agent's request runs. With **Edit Directly**, where a new installation starts, an agent's changes go into the project as it makes them. With **Prepare Draft** they wait in a draft and the project stays as it is. An agent can choose a draft by itself when review would help, such as for a recut that changes many connected timings. It can't edit directly while you chose Prepare Draft, and a request keeps the way it started. A setting kept in project.json never joins a draft, and `kinetic apply` refuses while you chose Prepare Draft. The rows above count in both ways alike: Blocked stops a draft too, and Ask First asks before a draft takes a change.
+
+A project keeps up to 8 drafts. Reviewing and accepting a draft in Kinetic, as one step you can undo, is still being built ([#401](https://github.com/cascadingdynamo/kinetic/issues/401)): until then a draft only waits.
+
 ### What Ask First shows
 The question says who wants to do what, in Kinetic's words. In Claude Code it looks like this:
 

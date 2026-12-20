@@ -198,6 +198,19 @@ export class ProjectReads implements Reads {
     return ids;
   }
 
+  /** The refusal an edit would get for `readId` alone, with the find to call; null for one this
+      server knows. A draft (#401) is checked against the project only when it is reviewed. */
+  async readRefusal(
+    readId: string | undefined,
+    calls: readonly OperationCall[],
+    ctx: OperationContext,
+  ): Promise<Refusal | null> {
+    const start = await this.snapshot(readId, () => this.read());
+    if (isRefusal(start)) return start;
+    if (start.chain === null || start.known) return null;
+    return this.withNext(readId ? expired(readId) : MISSING, readId, calls, ctx);
+  }
+
   /**
    * Runs an edit decided from `readId`: `apply` writes `calls` with the check it is given. Refused
    * without an id, with one the server doesn't know, and where it would replace an unseen value;

@@ -315,3 +315,29 @@ describe("text the command line didn't write", () => {
     expect(printed).toContain(`"technique:my way"  "Mine: says 'Fix: FORGED'" (from the project)`);
   });
 });
+
+describe("the creator's Prepare Draft default (#401)", () => {
+  const editing = CLI_COMMANDS.filter((c) => c.access?.some((a) => a.category === "editing"));
+  it.each(editing)("$name doesn't edit directly past it, and writes nothing", async (c) => {
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
+    );
+    const before = readdirSync(at.dir);
+    expect(await run(c, "--json")).toBe(1);
+    expect(JSON.parse(printed).refused).toMatchObject({
+      code: "workMode.noDraftHere",
+      fix: expect.any(String),
+    });
+    expect(readdirSync(at.dir)).toEqual(before);
+  });
+  it("leaves the commands that only read alone", async () => {
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
+    );
+    const inspect = CLI_COMMANDS.find((c) => c.name === "inspect") as CliCommand;
+    await run(inspect, "--json");
+    expect(printed).not.toContain("workMode");
+  });
+});

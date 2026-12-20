@@ -9,6 +9,7 @@ import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
+import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
@@ -51,6 +52,19 @@ export interface Asked {
   };
 }
 
+/** An edit a draft took in place of the project (#401). `revision`: the draft's version, null after
+    a dry run, which stages nothing. */
+export interface Drafted {
+  ok: true;
+  draft: {
+    revision: string | null;
+    /** False when the calls changed nothing in the draft, and always in a dry run. */
+    staged: boolean;
+    changed: { id: string; name: string }[];
+    created: { id: string; name: string }[];
+  };
+}
+
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFiles">, unknown> {
@@ -61,12 +75,12 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     calls: readonly OperationCall[],
     operations: OperationContext,
     /** `readId`: the agent's newest, which says what it has seen. `request`: any text, the same
-        for every edit that History undoes as one. */
-    o: { readId: string | undefined } & Pick<
+        for every edit that History undoes as one. `mode`: what the agent asks for (#401). */
+    o: { readId: string | undefined; mode?: WorkMode } & Pick<
       NonNullable<Parameters<typeof applyCalls>[5]>,
       "label" | "dryRun" | "request"
     >,
-  ): Promise<ApplyResult>;
+  ): Promise<ApplyResult | Drafted>;
   /** Exports the project in `dir` to `outFile`: a new file, or with `overwrite` a video this server
       made, inside the project's folder unless the user also allows files outside it. */
   exporting(

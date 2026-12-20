@@ -1,0 +1,230 @@
+/** `edit` with the creator's choice of how a request runs (#401): a draft or a direct edit, under the
+    same gate. Through the server's wrapper, over real files. Replay and storage: draft-view.test.ts. */
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { exampleProject, isRefusal } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { storedUserSettings } from "../../src/main/agent-access.js";
+import { listDrafts } from "../../src/main/agent-drafts.js";
+import { WORK_MODE_ID } from "../../src/main/agent-work-mode.js";
+import { ALLOW_ONCE, Approvals } from "../../src/main/mcp/approval.js";
+import { EditQueue } from "../../src/main/mcp/edit-queue.js";
+import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
+import { resolveProject } from "../../src/main/mcp/projects.js";
+import { runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
+import { SeenProjects } from "../../src/main/mcp/seen.js";
+import type { Tool } from "../../src/main/mcp/tool.js";
+import { edit } from "../../src/main/mcp/tools/edit.js";
+import { findPage } from "../../src/main/mcp/tools/find.js";
+import { setSetting } from "../../src/main/mcp/tools/settings.js";
+import { agentAccess } from "../../src/shared/agent-access.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { defineSetting } from "../../src/shared/settings/define.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+let root: string;
+let project: string;
+let server: ReturnType<typeof serve>;
+beforeEach(() => {
+  root = realTempDir("kinetic-mcp-draft-");
+  project = join(root, "Moon Mail");
+  mkdirSync(project);
+  mkdirSync(join(root, "profile"));
+  writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+  server = serve();
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const store = (values: object) =>
+  writeFileSync(join(root, "profile", "settings.json"), JSON.stringify({ version: 2, values }));
+const projectText = () => readFileSync(join(project, "project.json"), "utf8");
+const width = () => JSON.parse(projectText()).settings.width;
+const drafts = () => listDrafts(project);
+
+type Answer = ToolAnswer & { text: string; data: Record<string, unknown> };
+function serve() {
+  const userDataDir = join(root, "profile");
+  // Kinetic has no setting kept in project.json yet
+  const grain = defineSetting({
+    id: "acme.video.grain",
+    section: "video",
+    scope: "project",
+    kind: { type: "number", min: 0, max: 10, step: 1 },
+    default: 0,
+    title: "Grain",
+    agent: "allowed",
+    since: "0.0.0",
+  });
+  const profile = { userDataDir, settings: [...CORE_SETTINGS, grain] };
+  const seen = new SeenProjects();
+  const queue = new EditQueue();
+  const approvals = new Approvals();
+  const powers = powersOf([project], () => Promise.reject(new Error("none")), seen, profile);
+  const renderer = () => Promise.reject(new Error("none here"));
+  const call = async (input: object, asked?: Answer, tool: Tool = edit): Promise<Answer> => {
+    const turn = queue.enter();
+    const reply = asked && {
+      state: asked.asks?.state,
+      answer: { action: "accept", content: { choice: ALLOW_ONCE } },
+    };
+    const answer = await runTool(tool, input, {
+      project: (given) => resolveProject([project], given),
+      isOutside: async () => false,
+      reads: seen.hear(input, [project]),
+      settings: settingsReader(profile),
+      agent: "agent:Test",
+      signal: new AbortController().signal,
+      renderer,
+      gate: async (categories) => agentAccess(categories, await storedUserSettings(userDataDir)),
+      powers: (asking) => powers("agent:Test", asking, turn),
+      report: (e) => {
+        throw e;
+      },
+      form: { approvals, ...(reply ? { reply } : {}) },
+    }).finally(() => turn.end());
+    return {
+      ...answer,
+      text: answer.content.map((c) => ("text" in c ? c.text : "")).join("\n"),
+      data: (answer.structuredContent ?? {}) as Record<string, unknown>,
+    };
+  };
+  const look = async () => {
+    const context = {
+      project: async () => project,
+      reads: (dir: string) => seen.of(dir),
+      renderer,
+    };
+    const r = await findPage({ response_format: "detailed" }, context);
+    if (isRefusal(r)) throw new Error(r.message);
+    return r.answer.read_id as string;
+  };
+  return { call, look };
+}
+
+const code = (a: Answer) => /^Refused \((\S+)\)/.exec(a.text)?.[1];
+const editOf = async (value: number, more: object = {}) => ({
+  read_id: await server.look(),
+  request_id: "r1",
+  calls: [{ type: "updateSettings", payload: { width: value } }],
+  ...more,
+});
+
+describe("a request's mode", () => {
+  it("edits directly on a new installation", async () => {
+    const r = await server.call(await editOf(640));
+    expect(r.data).toMatchObject({ saved: true });
+    expect(width()).toBe(640);
+    expect(await drafts()).toEqual([]);
+  });
+
+  it("prepares a draft the agent asks for, and leaves the project alone", async () => {
+    const before = projectText();
+    const first = await server.call(await editOf(640, { mode: "draft" }));
+    expect(first.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(first.data.note).toMatch(/draft/);
+    expect(first.data.verify).toBeUndefined();
+    expect(projectText()).toBe(before);
+    expect(await drafts()).toMatchObject([{ agent: "Test", revision: first.data.draft }]);
+    // the request stays a draft without naming it again
+    const next = await server.call(await editOf(700));
+    expect(next.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(next.data.draft).not.toBe(first.data.draft);
+    expect(projectText()).toBe(before);
+    expect(await drafts()).toHaveLength(1);
+  });
+
+  it("follows the creator's Prepare Draft default, and an agent can't edit directly past it", async () => {
+    store({ [WORK_MODE_ID]: "draft" });
+    const before = projectText();
+    const direct = await server.call(await editOf(640, { mode: "direct" }));
+    expect(code(direct)).toBe("workMode.creatorOnly");
+    expect(await drafts()).toEqual([]);
+    const r = await server.call(await editOf(640));
+    expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(projectText()).toBe(before);
+  });
+
+  it("keeps the mode its first edit had", async () => {
+    await server.call(await editOf(640));
+    expect(code(await server.call(await editOf(650, { mode: "draft" })))).toBe("workMode.bound");
+    const other = await editOf(660, { request_id: "r2", mode: "draft" });
+    expect((await server.call(other)).data).toMatchObject({ saved: false });
+    const again = await editOf(670, { request_id: "r2", mode: "direct" });
+    expect(code(await server.call(again))).toBe("workMode.bound");
+    expect(width()).toBe(640);
+  });
+
+  it("stages nothing in a dry run", async () => {
+    const r = await server.call(await editOf(640, { mode: "draft", dry_run: true }));
+    expect(r.data).toMatchObject({ saved: false });
+    expect(r.data.draft).toBeUndefined();
+    expect(await drafts()).toEqual([]);
+  });
+
+  it("never falls back to a direct edit when the request's draft can't be read", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    const folder = join(project, ".kinetic", "drafts");
+    const [name] = readdirSync(folder);
+    writeFileSync(join(folder, name as string), "{");
+    const before = projectText();
+    expect(code(await server.call(await editOf(650)))).toBe("draft.unreadable");
+    expect(projectText()).toBe(before);
+  });
+
+  it("refuses when the saved default can't be used", async () => {
+    store({ [WORK_MODE_ID]: "live" });
+    const before = projectText();
+    expect(code(await server.call(await editOf(640)))).toBe("workMode.unreadable");
+    expect(projectText()).toBe(before);
+  });
+});
+
+describe("a setting kept in project.json", () => {
+  const grain = async (more: object = {}) =>
+    server.call(
+      { setting_id: "acme.video.grain", value: 4, read_id: await server.look(), ...more },
+      undefined,
+      setSetting,
+    );
+  it("can't join a request's draft", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    expect(code(await grain({ request_id: "r1" }))).toBe("workMode.settingNotInDraft");
+    expect(JSON.parse(projectText()).prefs).toBeUndefined();
+    expect((await grain({ request_id: "r2" })).data).toMatchObject({ written: true });
+  });
+  it("is left to the user while they chose Prepare Draft", async () => {
+    store({ [WORK_MODE_ID]: "draft" });
+    expect(code(await grain({ request_id: "r3" }))).toBe("workMode.settingNotInDraft");
+    expect(JSON.parse(projectText()).prefs).toBeUndefined();
+  });
+});
+
+describe("permissions in draft mode", () => {
+  it("are the same: Blocked refuses a draft too", async () => {
+    store({ "kinetic.agents.editing": "blocked" });
+    const r = await server.call(await editOf(640, { mode: "draft" }));
+    expect(code(r)).toBe("agentAccess.blocked");
+    expect(await drafts()).toEqual([]);
+  });
+
+  it("Ask First asks about the draft, and its yes stages it without writing the project", async () => {
+    store({ "kinetic.agents.editing": "ask" });
+    const before = projectText();
+    const input = await editOf(640, { mode: "draft" });
+    const asked = await server.call(input);
+    expect(asked.asks?.question.text).toMatch(/prepare a draft to change/);
+    expect(await drafts()).toEqual([]);
+    const r = await server.call(input, asked);
+    expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(projectText()).toBe(before);
+  });
+
+  it("a yes for a draft is no yes for a direct edit", async () => {
+    store({ "kinetic.agents.editing": "ask" });
+    const draft = await editOf(640, { mode: "draft" });
+    const asked = await server.call(draft);
+    const direct = await server.call({ ...draft, request_id: "r2", mode: "direct" }, asked);
+    expect(direct.asks?.question.text).not.toMatch(/draft/);
+    expect(width()).not.toBe(640);
+  });
+});

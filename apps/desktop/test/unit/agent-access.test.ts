@@ -71,11 +71,12 @@ describe("the categories", () => {
     });
   });
 
-  it("are all the Agents section holds", () => {
+  it("are all the Agents section holds, beside how a request runs (#401)", () => {
     expect(CORE_SECTIONS.find((s) => s.id === "agents")).toMatchObject({ tab: "app" });
-    expect(CORE_SETTINGS.filter((s) => s.section === "agents").map((s) => s.id)).toEqual(
-      AGENT_ACCESS_CATEGORIES.map((c) => `kinetic.agents.${c}`),
-    );
+    expect(CORE_SETTINGS.filter((s) => s.section === "agents").map((s) => s.id)).toEqual([
+      ...AGENT_ACCESS_CATEGORIES.map((c) => `kinetic.agents.${c}`),
+      "kinetic.agents.workMode",
+    ]);
   });
 
   it.each(AGENT_ACCESS_CATEGORIES)("%s has a command it controls, whose help names it", (c) => {

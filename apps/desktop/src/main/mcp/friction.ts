@@ -43,7 +43,9 @@ const CODES = new Set(
   read.otherProject read.refresh setting.cursorGone setting.idAlone setting.oldValueTooLong
   setting.valueOrReset setting.valueTooLong tool.failed track.locked track.notFound
   updateSettings.clipTooShort updateSettings.keysCollide updateSettings.propBelowMin
-  updateSettings.propPastMax values.badFrame values.none`.split(/\s+/),
+  updateSettings.propPastMax values.badFrame values.none workMode.bound workMode.creatorOnly
+  workMode.unreadable workMode.settingNotInDraft draft.invalid draft.unreadable draft.oversize
+  draft.missing draft.changed draft.denied draft.full draft.interrupted`.split(/\s+/),
 );
 /** What every operation can be refused with, after its name and a dot. */
 const OF_OPERATIONS = ["badPayload", "tooDeep", "failed", "undoImpossible", "refused"];
