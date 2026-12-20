@@ -2,6 +2,7 @@ import { p } from "@kinetic/engine";
 import { expect, it } from "vitest";
 import { replayDraft, stageDraft } from "../src/draft-replay.js";
 import {
+  addChanged,
   applyBatch,
   applyBatchToText,
   exampleProject,
@@ -401,6 +402,62 @@ it.each([true, false])(
     expect(run(result.doc, ...result.inverse).doc).toEqual(current);
   },
 );
+
+it("follows only the net move and keeps other changes seen along the way", () => {
+  const base = exampleProject();
+  const seen = run(base, move, prop("text", "Creator")).doc;
+  const current = run(base, { ...move, payload: { ...move.payload, from: 20 } }).doc;
+  const steps = [{ call: key }, { call: prop("text", "Proposal") }];
+  const result = replay(base, current, steps, noNewIds(), touchedValues(base, seen));
+  expect(result.calls).toEqual([{ ...key, payload: { ...key.payload, frame: 30 } }]);
+  expect(result.changes[1]).toMatchObject({ status: "conflict", field: { current: "Hello" } });
+  expect(run(result.doc, ...result.inverse).doc).toEqual(current);
+});
+
+it("a hand-edited frame stops following a move without invalidating the whole clip", () => {
+  const base = exampleProject();
+  const current = run(base, move).doc;
+  const manual = run(current, { ...key, payload: { ...key.payload, frame: 25, value: 96 } }).doc;
+  const text = prop("text", "Proposal");
+  const result = replay(
+    base,
+    current,
+    [{ call: key }, { call: text }],
+    noNewIds(),
+    touchedValues(manual, current),
+  );
+  expect(result.changes.map((c) => c.status)).toEqual(["blocked", "selected"]);
+  expect(result.calls).toEqual([text]);
+});
+
+it("still blocks a removed and restored clip after a whole move", () => {
+  const base = exampleProject();
+  const seen = run(base, move).doc;
+  const removed = run(seen, { type: "removeClip", payload: { clip: "title" } }).doc;
+  const observed = [...touchedValues(base, seen), ...touchedValues(seen, removed)];
+  const steps = [{ call: key }, { call: prop("text", "Proposal") }];
+  const result = replay(base, base, steps, noNewIds(), observed);
+  expect(result.changes.map((c) => c.status)).toEqual(["blocked", "blocked"]);
+});
+
+it("follows a round trip for values but never for a stale move, trim or split", () => {
+  const base = exampleProject();
+  const middle = run(base, move).doc;
+  const out = touchedValues(base, middle);
+  const back = touchedValues(middle, base);
+  for (const observed of [out, addChanged(out, back)]) {
+    const text = prop("text", "Proposal");
+    const values = replay(base, base, [{ call: key }, { call: text }], noNewIds(), observed);
+    expect(values.calls).toEqual([key, text]);
+    const split = { type: "splitClip", payload: { clip: "title", at: 45 } };
+    for (const call of [move, trim, split]) {
+      const staged = stageDraft(base, [call], testContext());
+      if ("problem" in staged) throw new Error(staged.problem);
+      const result = replay(base, base, staged.steps, noNewIds(), observed);
+      expect(result.changes[0]?.status).toBe("blocked");
+    }
+  }
+});
 
 it("does not follow an omitted draft move as if it were the creator's move", () => {
   const base = exampleProject();
