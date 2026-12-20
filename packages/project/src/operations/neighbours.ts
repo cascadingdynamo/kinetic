@@ -54,6 +54,7 @@ export function clipPlace(at: { track: { id: string; clips: readonly unknown[] }
 /**
  * `call`, when it puts back or moves back a clip, track or modifier `doc` had, with the place it
  * had there: in a batch, the neighbours at the time of one call may be ones the batch moved.
+ * The same call when that is its place already.
  */
 export function placedAsIn(doc: ProjectDoc, call: OperationCall): OperationCall {
   const p = call.payload;
@@ -63,14 +64,19 @@ export function placedAsIn(doc: ProjectDoc, call: OperationCall): OperationCall 
     const list = Array.isArray(items) ? items : [];
     const i = list.findIndex((x) => isObj(x) && x.id === id);
     if (i < 0) return call;
-    const { index, after: _a, before: _b, repairIndex: _r, ...rest } = p;
+    const { index, after, before, repairIndex, ...rest } = p;
+    const place = neighboursAt(list, i);
+    if (after === place.after && before === place.before && repairIndex === place.repairIndex)
+      return call;
     // moveModifier needs an index beside its neighbours
     const kept = call.type === "moveModifier" ? { index } : {};
-    return { ...call, payload: { ...rest, ...kept, ...neighboursAt(list, i) } };
+    return { ...call, payload: { ...rest, ...kept, ...place } };
   };
   switch (call.type) {
-    case "restoreRemoved":
-      return { ...call, payload: { ...p, call: placedAsIn(doc, p.call as OperationCall) } };
+    case "restoreRemoved": {
+      const inner = placedAsIn(doc, p.call as OperationCall);
+      return inner === p.call ? call : { ...call, payload: { ...p, call: inner } };
+    }
     case "addTrack":
       return among(doc.tracks, p.track);
     case "moveClip":

@@ -397,8 +397,10 @@ function netUndo(
     // first beside the neighbours each item had before the batch, not ones the batch itself
     // moved, so History asks when one of those is taken out since
     const placed = calls.map((c) => placedAsIn(doc, c));
-    if (writesWithin(result, doc, placed, net, ctx)) return placed;
-    if (calls.length === real.length && calls === within) return all;
+    const moved = placed.some((c, i) => c !== calls[i]);
+    if (moved && writesWithin(result, doc, placed, net, ctx)) return placed;
+    // each call's undo was checked as it was made: no replay, which doubles a long batch's time
+    if (within.length === real.length) return all;
     if (writesWithin(result, doc, calls, net, ctx)) return calls;
   }
   // An item restored in the same batch may leave only a reorder or a name change. A value

@@ -173,6 +173,8 @@ describe("a batch's undo is never worse than main's", () => {
       const bad: unknown[] = [];
       let checked = 0;
       let differ = 0;
+      const excused: number[] = [];
+      const wrapped: number[] = [];
       for (let seed = 1; seed <= SEEDS; seed++) {
         const rnd = seeded(seed);
         let d = editingDoc() as ProjectDoc;
@@ -230,13 +232,20 @@ describe("a batch's undo is never worse than main's", () => {
           mine.doc &&
           mine.lost.length === 0 &&
           removedNeighbour(A.inverse, tA, cb, tB)
-        )
+        ) {
+          excused.push(seed);
+          if (A.inverse.some((c) => c.type === "restoreRemoved")) wrapped.push(seed);
           continue;
+        }
         if (why) bad.push({ seed, batch, later: cb, why, inv: A.inverse });
       }
       expect(checked).toBeGreaterThan(1000);
       expect(differ).toBeGreaterThan(100);
       expect(bad.map((b) => JSON.stringify(b))).toEqual([]);
+      // the allowed extra questions stay as rare as in 400,000 seeds: 25, 3 of them for a clip
+      // with a muted check; none in the default 4000
+      expect(excused.length, `${excused}`).toBeLessThanOrEqual(Math.floor((25 * SEEDS) / 400_000));
+      expect(wrapped.length, `${wrapped}`).toBeLessThanOrEqual(Math.floor((3 * SEEDS) / 400_000));
     },
     300_000,
   );

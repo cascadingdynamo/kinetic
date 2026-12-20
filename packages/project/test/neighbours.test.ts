@@ -3,7 +3,7 @@
  * members, left out of what agents learn, yet checked like any member when a call names them, so
  * an invalid one is refused instead of ignored (#78 review).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyBatch,
   clashesWith,
@@ -290,6 +290,32 @@ describe("after and before", () => {
     const u = run(B.doc, A.inverse, noNewIds());
     expect("problem" in u ? u.problem : t1(u.doc)).toBe("A,B");
   });
+
+  it.each([
+    [
+      "renames",
+      "restoreMembers",
+      ["A", "B", "C"].map((c) => ({ type: "setClipMeta", payload: { clip: c, name: "x" } })),
+    ],
+    [
+      "removals of clips that aren't neighbours",
+      "addClip",
+      ["A", "C"].map((c) => ({ type: "removeClip", payload: { clip: c } })),
+    ],
+  ] as [string, string, OperationCall[]][])(
+    "a batch of %s runs each undo once, to check it: no replay of the whole batch",
+    (_, type, calls) => {
+      const apply = vi.spyOn(getOperation(type) as Operation<unknown>, "apply");
+      try {
+        const r = run(threeClips(), calls);
+        if ("problem" in r) throw new Error(r.problem);
+        expect(r.inverse.map((c) => c.type)).toEqual(calls.map(() => type));
+        expect(apply).toHaveBeenCalledTimes(calls.length);
+      } finally {
+        apply.mockRestore();
+      }
+    },
+  );
 
   it("removing one neighbour of a removed item asks before its undo: undoing that removal next couldn't tell its side", () => {
     // without the question, B goes back after A, and then C's undo (after A, last) can't tell
