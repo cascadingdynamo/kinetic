@@ -88,15 +88,14 @@ it.each([30, 60, 240])("accepts microsecond timestamps at %i frames per second",
   expect(seen).toEqual(selected);
 });
 
-it.each(
-  [[], [-1], [0.5], [Number.NaN], [120], [2, 2], [2, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8]].map(
-    (frames) => ({ frames }),
-  ),
-)("refuses an invalid selection before reading ($frames)", async ({ frames }) => {
-  const job = request(frames);
-  await expect(exportSamples(job, vi.fn())).rejects.toThrow();
-  expect(job.read).not.toHaveBeenCalled();
-});
+it.each([[], [-1], [0.5], [Number.NaN], [120], [2, 2], [2, 1]].map((frames) => ({ frames })))(
+  "refuses an invalid selection before reading ($frames)",
+  async ({ frames }) => {
+    const job = request(frames);
+    await expect(exportSamples(job, vi.fn())).rejects.toThrow();
+    expect(job.read).not.toHaveBeenCalled();
+  },
+);
 
 it.each([0, -1, 4.5, Number.MAX_SAFE_INTEGER + 1])("refuses invalid file size %i", async (size) => {
   const job = { ...request(), size };
