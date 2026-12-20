@@ -52,6 +52,20 @@ describe("a project component named like a built-in", () => {
     expect(problems.filter((x) => x.severity === "error")).toEqual([]);
   });
 
+  it("Live Checks says a built-in's font isn't set, as main's check does", () => {
+    const text = {
+      ...doc({}),
+      tracks: [
+        {
+          ...doc({}).tracks[0],
+          clips: [{ id: "t", component: "Text", from: 0, duration: 10, props: {} }],
+        },
+      ],
+    };
+    const problems = problemsOf([], text, describeComponents(BUILTIN_COMPONENTS));
+    expect(problems.map((x) => x.code)).toContain("asset-not-set");
+  });
+
   it("names a prop in History by the project's title", () => {
     const components = componentTable({ Rect: projectRect });
     expect(String(valueName(["props", "w"], "box", { doc: doc({}), components }))).toBe("Label");
