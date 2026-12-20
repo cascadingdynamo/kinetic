@@ -3,7 +3,12 @@
  * only in a field, every item shown and greyed by the field's state.
  */
 import { describe, expect, it, vi } from "vitest";
-import { type FieldState, opensMenu, textMenuTemplate } from "../../src/main/text-menu.js";
+import {
+  type FieldState,
+  opensMenu,
+  textMenuOpener,
+  textMenuTemplate,
+} from "../../src/main/text-menu.js";
 
 const flags = (on: boolean): FieldState["editFlags"] => ({
   canUndo: on,
@@ -143,6 +148,41 @@ describe("textMenuTemplate", () => {
     expect(items.slice(0, 3).map((i) => i.label ?? i.type)).toEqual(["the", "ten", "separator"]);
     items[0]?.click?.({} as never, undefined, {} as never);
     expect(replace).toHaveBeenCalledWith("the");
+  });
+});
+
+describe("textMenuOpener", () => {
+  const opener = () => {
+    const shown: string[][] = [];
+    let close = () => {};
+    const show = textMenuOpener(
+      async () => false,
+      (items, _at, closed) => {
+        shown.push(items.flatMap((i) => (i.role ? [i.role] : [])));
+        close = closed;
+      },
+      () => {},
+    );
+    return { show, shown, close: () => close() };
+  };
+
+  it("one menu at a time: none while one is open, the next once it is closed", async () => {
+    const o = opener();
+    await Promise.all([o.show(field()), o.show(field())]);
+    await o.show(field());
+    expect(o.shown).toHaveLength(1);
+    o.close();
+    await o.show(field());
+    expect(o.shown).toHaveLength(2);
+  });
+
+  it("a right-click that opens no menu never swallows the next one", async () => {
+    const o = opener();
+    const off = field({ isEditable: false, disabled: true });
+    const ro = field({ isEditable: false, editFlags: { ...flags(false), canCopy: true } });
+    // both arrive before the first one's clipboard read has answered
+    await Promise.all([o.show(off), o.show(ro)]);
+    expect(o.shown).toHaveLength(1);
   });
 });
 

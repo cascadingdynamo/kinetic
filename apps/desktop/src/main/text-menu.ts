@@ -33,6 +33,8 @@ const TEXT_CONTROLS: ReadonlySet<string> = new Set([
   "text-area",
 ]);
 
+type Point = { x: number; y: number };
+
 const SEP: MenuItemConstructorOptions = { type: "separator" };
 
 /** The menu for a right-click at `p`, or null where it is no text field's. Every item is shown;
@@ -69,6 +71,26 @@ export function textMenuTemplate(
     SEP,
     { role: "selectAll", enabled: f.canSelectAll },
   ];
+}
+
+/**
+ * Opens a field's menu, one at a time: `show` reads the clipboard, then pops the menu up (at
+ * `at`, else at the pointer); `popup` calls `closed` once it is dismissed. Wired in ui-window.ts.
+ */
+export function textMenuOpener(
+  clipboardEmpty: () => Promise<boolean>,
+  popup: (items: MenuItemConstructorOptions[], at: Point | undefined, closed: () => void) => void,
+  replace: (word: string) => void,
+): (p: FieldState, at?: Point) => Promise<void> {
+  let open = false;
+  return async (p, at) => {
+    // a right-click that opens no menu (a disabled field, no field) never takes the turn
+    if (open || !textMenuTemplate(p, true, replace)) return;
+    open = true;
+    const items = textMenuTemplate(p, await clipboardEmpty(), replace);
+    if (items) popup(items, at, () => (open = false));
+    else open = false;
+  };
 }
 
 /** Shift+F10 or the context-menu key: the keyboard's way to the menu; a held key's repeats not. */

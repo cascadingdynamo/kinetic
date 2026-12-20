@@ -24,13 +24,7 @@ import { reportedAppVersion } from "./launch-args.js";
 import { machineFacts } from "./machine-facts.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
-import {
-  disabledAt,
-  type FieldState,
-  focusedField,
-  opensMenu,
-  textMenuTemplate,
-} from "./text-menu.js";
+import { disabledAt, focusedField, opensMenu, textMenuOpener } from "./text-menu.js";
 import { WINDOW_BACKGROUND } from "./window-background.js";
 
 export { UI_CSP, UI_SCHEME };
@@ -81,24 +75,20 @@ function configureSession(ses: Session, diag?: Diagnostics): void {
 
 /** The text field's right-click menu (text-menu.ts), by mouse and by Shift+F10 or the menu key. */
 function attachTextMenu(wc: WebContents): void {
-  let open = false; // one menu at a time
-  const show = async (p: FieldState, at?: { x: number; y: number }) => {
-    if (open) return;
-    open = true;
+  const show = textMenuOpener(
     // a field takes only text: no text on the clipboard is nothing to paste
-    const empty = !(await clipboard.has("text/plain").catch(() => false));
-    const items = textMenuTemplate(p, empty, (w) => wc.replaceMisspelling(w));
-    if (!items || wc.isDestroyed()) {
-      open = false;
-      return;
-    }
-    const window = BrowserWindow.fromWebContents(wc) ?? undefined;
-    Menu.buildFromTemplate(items).popup({
-      ...(window ? { window } : {}),
-      ...at,
-      callback: () => (open = false),
-    });
-  };
+    async () => !(await clipboard.has("text/plain").catch(() => false)),
+    (items, at, closed) => {
+      if (wc.isDestroyed()) return closed();
+      const window = BrowserWindow.fromWebContents(wc) ?? undefined;
+      Menu.buildFromTemplate(items).popup({
+        ...(window ? { window } : {}),
+        ...at,
+        callback: closed,
+      });
+    },
+    (w) => wc.replaceMisspelling(w),
+  );
   wc.on("context-menu", (_e, p: ContextMenuParams) => {
     // from the keyboard (Windows, Linux) at the field, from the mouse at the pointer
     const at = p.menuSourceType === "keyboard" ? { x: p.x, y: p.y } : undefined;
