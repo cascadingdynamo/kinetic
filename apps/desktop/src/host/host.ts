@@ -19,6 +19,7 @@ import {
 import { checkLoad, clipErrorsOf } from "../shared/worker-words.js";
 import {
   type DiagMessage,
+  decodesEvery,
   disabledMessage,
   type FromWorker,
   HEARTBEAT_INTERVAL_MS,
@@ -346,10 +347,14 @@ class Run {
         this.drawnLost(error);
       }
     }
-    try {
-      this.prints = { print: printer(), bytes: new Uint8Array(job.video.total * PRINT_BYTES) };
-    } catch (error) {
-      this.printsLost(error);
+    const { total } = job.video;
+    // main checks no longer a video frame by frame: it needs no prints
+    if (decodesEvery(total)) {
+      try {
+        this.prints = { print: printer(), bytes: new Uint8Array(total * PRINT_BYTES) };
+      } catch (error) {
+        this.printsLost(error);
+      }
     }
     this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
       if (this.ended || !(await api.chunk(job.jobId, position, data)))

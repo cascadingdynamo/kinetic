@@ -537,8 +537,8 @@ function comparisonPage(
 const printed = new Uint8Array(PRINT_BYTES).fill(90);
 
 it.each([
+  // the rule itself: frame-prints.test.ts (one frame has no step to compare)
   { decoded: printed, unlike: [] },
-  { decoded: new Uint8Array(PRINT_BYTES), unlike: [0] },
 ])("checks every frame of the file against its print ($unlike)", async ({ decoded, unlike }) => {
   const out = join(page.profile, "out.mp4");
   vi.spyOn(mp4, "checkMp4").mockResolvedValue();
@@ -564,6 +564,7 @@ it.each([
     frames: 1,
     ms: expect.any(Number),
     unlike: unlike.length,
+    drift: 0,
   });
   expect(readFileSync(out, "utf8")).toBe("video");
 });

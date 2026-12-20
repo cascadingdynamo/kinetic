@@ -192,6 +192,11 @@ export function increasingFrames(frames: readonly number[], total: number): numb
 /** The most one job may read of an export, in bytes and in reads. */
 export const EXPORT_READS = { bytes: 256 * 1024 * 1024, reads: 8192 };
 
+/** Whether one job may decode every frame of an export of `total` frames and `size` bytes, with
+    room for the header reads, so that a long video still gets its pairs. */
+export const decodesEvery = (total: number, size = 0) =>
+  total <= EXPORT_READS.reads / 2 && size <= EXPORT_READS.bytes / 2;
+
 /** Each end of the sampling channel enforces the same per-job limits independently. */
 export function exportReadBudget(size: number) {
   let bytesLeft = EXPORT_READS.bytes;

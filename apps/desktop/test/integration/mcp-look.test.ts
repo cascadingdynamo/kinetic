@@ -3,7 +3,15 @@
  * cell is the frame `kinetic render-frame` writes, and a component that hangs stops neither this
  * look nor the next one. Which frames and what is said with them: test/unit/mcp-look.test.ts.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
@@ -120,6 +128,59 @@ describe("look and contact-sheet", () => {
         cell.width * cell.height * 0.95,
       );
     }
+  });
+
+  it("finds every frame of a faded video as drawn, through the real encoder and decoder", async () => {
+    writeFileSync(
+      join(place.project, "components", "Fade.ts"),
+      `import { defineComponent } from "kinetic";
+export default defineComponent({
+  name: "Fade",
+  props: {},
+  draw(ctx, _props, time) {
+    // in over 20 frames, held for 10, out over 20: the steps an encoder may smooth or offset
+    const f = time.frame;
+    const level = Math.round(f < 20 ? f * 12 : f < 30 ? 240 : Math.max(0, 240 - (f - 29) * 12));
+    ctx.fillStyle = "rgb(" + [level, level, level].join() + ")";
+    ctx.fillRect(0, 0, time.width, time.height);
+    ctx.fillStyle = "rgb(" + [255 - level, 64, level].join() + ")";
+    ctx.fillRect(time.width / 4, time.height / 4, time.width / 2, time.height / 2);
+  },
+});
+`,
+    );
+    const settings = {
+      width: 320,
+      height: 180,
+      fps: 30,
+      durationFrames: 50,
+      background: "#000000",
+    };
+    const clip = { id: "c", name: "Fade", component: "Fade", from: 0, duration: 50, props: {} };
+    const tracks = [{ id: "t", name: "Main", kind: "visual", clips: [clip] }];
+    writeFileSync(
+      join(place.project, "project.json"),
+      JSON.stringify({ schemaVersion: 3, settings, assets: [], tracks }),
+    );
+    const server = await place.serve();
+    await server.hello();
+    const saved = await server.call("export", { out_file: "fade.mp4" });
+    expect(saved.result?.structuredContent).toMatchObject({
+      video: { frames: 50, frames_unlike_drawn: [] },
+    });
+    // the encoder's steady offset and the check's time, for whoever tunes the rule
+    const dir = join(place.base, "diagnostics");
+    const logged = (existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf8" }) : [])
+      .map((f) => join(dir, f))
+      .flatMap((f) => {
+        try {
+          return readFileSync(f, "utf8").split("\n");
+        } catch {
+          return [];
+        }
+      })
+      .filter((line) => line.includes("export frame check"));
+    console.log("export frame check:", logged.join("\n") || "not in the log");
   });
 
   it("show in each cell what render-frame writes, the same picture both ways", async () => {

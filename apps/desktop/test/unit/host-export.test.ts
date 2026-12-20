@@ -230,6 +230,35 @@ it("prints every frame before encoding it, for main's check of the file", async 
   expect([done.prints[0], done.prints[PRINT_BYTES]]).toEqual([1, 2]);
 });
 
+it("prints no frame of a video too long for main to check frame by frame", async () => {
+  const print = printContext();
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return print;
+      }
+    },
+  );
+  // the instance host.js got after resetModules
+  const { EXPORT_READS } = await import("../../src/worker/protocol.js");
+  const reads = EXPORT_READS.reads;
+  EXPORT_READS.reads = 2;
+  try {
+    const w = start();
+    w.loaded();
+    await vi.advanceTimersByTimeAsync(0);
+    w.frame(0);
+    await vi.advanceTimersByTimeAsync(0);
+    w.frame(1);
+    await vi.advanceTimersByTimeAsync(0);
+  } finally {
+    EXPORT_READS.reads = reads;
+  }
+  expect(print.drawImage).not.toHaveBeenCalled();
+  expect(replies.at(-1)).toEqual({ type: "done", jobId: 1, frames: 2, clipErrors: [] });
+});
+
 it("keeps encoding if the optional comparison surface fails", async () => {
   const pairs = { ...layoutOf(2, video, 2), frames: [0] };
   vi.stubGlobal(

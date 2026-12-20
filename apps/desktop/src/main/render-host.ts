@@ -40,7 +40,7 @@ import { app, BrowserWindow, powerMonitor, type Session, session } from "electro
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
-import { PRINT_BYTES, unlikeFrames } from "../shared/frame-prints.js";
+import { meanDrift, PRINT_BYTES, unlikeFrames } from "../shared/frame-prints.js";
 import {
   clipRecovery,
   crashProblems,
@@ -63,7 +63,7 @@ import type {
 } from "../worker/protocol.js";
 import {
   CHUNK_CHANNEL,
-  EXPORT_READS,
+  decodesEvery,
   exportFrames,
   JOB_CHANNEL,
   REPLY_CHANNEL,
@@ -174,6 +174,8 @@ interface Comparison {
   comparison: Uint8Array | null;
   compareAgain?: boolean;
 }
+const TOO_LARGE = "The video is too large to decode every frame";
+
 /** The frames of the file unlike the drawn ones (`unlikeFrames`); null: not checked. */
 interface FrameCheck {
   unlikeFrames: number[] | null;
@@ -1008,11 +1010,9 @@ export class RenderHost {
       (!(drawn instanceof Uint8Array) || drawn.byteLength !== pairs.width * pairs.height * 4)
     )
       compared = this.noComparison("The drawn frames have the wrong size", false);
-    if (!(prints instanceof Uint8Array) || prints.byteLength !== video.total * PRINT_BYTES)
+    if (!decodesEvery(video.total, size)) checked = this.noFrameCheck(TOO_LARGE);
+    else if (!(prints instanceof Uint8Array) || prints.byteLength !== video.total * PRINT_BYTES)
       checked = this.noFrameCheck("The prints of the drawn frames didn't arrive");
-    // with room for the header reads, so that a long video still gets its pairs
-    else if (size > EXPORT_READS.bytes / 2 || video.total > EXPORT_READS.reads / 2)
-      checked = this.noFrameCheck("The video is too large to decode every frame");
     const draws = pairs && drawn && !compared ? { pairs, drawn } : {};
     // nothing left to decode
     if (checked && !draws.pairs) return { ...compared, ...checked };
@@ -1041,14 +1041,16 @@ export class RenderHost {
           : this.noComparison("The comparison came back as an invalid picture", false);
       if (!checked && prints) {
         const decoded = reply.prints;
-        checked =
-          decoded instanceof Uint8Array && decoded.byteLength === prints.byteLength
-            ? { unlikeFrames: unlikeFrames(prints, decoded, video.total) }
-            : this.noFrameCheck("The prints of the decoded frames didn't arrive");
+        const fits = decoded instanceof Uint8Array && decoded.byteLength === prints.byteLength;
+        checked = fits
+          ? { unlikeFrames: unlikeFrames(prints, decoded, video.total) }
+          : this.noFrameCheck("The prints of the decoded frames didn't arrive");
         this.diag.log("info", "export frame check", {
           frames: video.total,
           ms: Date.now() - started,
           unlike: checked.unlikeFrames?.length ?? null,
+          // how far this encoder is steadily off, in brightness levels
+          drift: fits ? Math.round(meanDrift(prints, decoded) * 100) / 100 : null,
         });
       }
     } catch (error) {
@@ -1179,7 +1181,11 @@ export class RenderHost {
       const decode = pairs !== undefined || r.prints !== undefined;
       let compared: Partial<Comparison> & FrameCheck = decode
         ? { unlikeFrames: null }
-        : this.noFrameCheck("The prints of the drawn frames didn't arrive");
+        : this.noFrameCheck(
+            decodesEvery(video.total, stream.bytes)
+              ? "The prints of the drawn frames didn't arrive"
+              : TOO_LARGE,
+          );
       const sample = decode
         ? async (length: number) => {
             await verify(length);
