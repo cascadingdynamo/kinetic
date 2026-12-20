@@ -13,9 +13,11 @@ import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
+import { PRINT_BYTES } from "../../src/shared/frame-prints.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
 import {
   CHUNK_CHANNEL,
+  EXPORT_READS,
   type HostJob,
   type HostReply,
   REPLY_CHANNEL,
@@ -519,16 +521,109 @@ function stripBytes() {
 
 function comparisonPage(
   compare: (job: Extract<HostJob, { type: "compare" }>) => Promise<void>,
-  pixels = drawn,
+  pixels: Uint8Array | undefined = drawn,
+  prints?: Uint8Array,
 ) {
   page.run = async (jobId, job) => {
     if (job.type === "compare") return compare(job);
     page.says({ type: "loaded", jobId, components: {}, problems: [] });
     await page.chunk(jobId, 0, Buffer.from("video"));
     progress(jobId);
-    page.says({ type: "done", jobId, frames: 1, clipErrors: [], drawn: pixels });
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], drawn: pixels, prints });
   };
 }
+
+/** The print of the one frame drawn. */
+const printed = new Uint8Array(PRINT_BYTES).fill(90);
+
+it.each([
+  { decoded: printed, unlike: [] },
+  { decoded: new Uint8Array(PRINT_BYTES), unlike: [0] },
+])("checks every frame of the file against its print ($unlike)", async ({ decoded, unlike }) => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  let request: Extract<HostJob, { type: "compare" }> | undefined;
+  comparisonPage(
+    async (job) => {
+      request = job;
+      await page.sample(job.jobId, 0, 5);
+      page.says({ type: "strip", jobId: job.jobId, png: null, prints: decoded });
+    },
+    undefined,
+    printed,
+  );
+  const result = await host.exportMp4(forExport(), out);
+  expect(request).toMatchObject({ every: true });
+  expect(request).not.toHaveProperty("pairs");
+  expect(result).toMatchObject({
+    unlikeFrames: unlike,
+    video: { width: 16, height: 16, fps: 30, total: 1, bytes: 5 },
+  });
+  expect(result).not.toHaveProperty("comparison");
+  expect(diagLog).toHaveBeenCalledWith("info", "export frame check", {
+    frames: 1,
+    ms: expect.any(Number),
+    unlike: unlike.length,
+  });
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it("decodes only the chosen frames of a video too long to check every frame", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  let request: Extract<HostJob, { type: "compare" }> | undefined;
+  comparisonPage(
+    async (job) => {
+      request = job;
+      await page.sample(job.jobId, 0, 5);
+      page.says({ type: "strip", jobId: job.jobId, png: stripBytes() });
+    },
+    drawn,
+    printed,
+  );
+  const reads = EXPORT_READS.reads;
+  EXPORT_READS.reads = 1;
+  try {
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    expect(request).toMatchObject({ every: false, pairs: { frames: [0] } });
+    expect(result).toMatchObject({ comparison: expect.any(Uint8Array), unlikeFrames: null });
+    expect(diagLog).toHaveBeenCalledWith("warn", "export frame check unavailable", {
+      error: expect.stringContaining("too large"),
+    });
+  } finally {
+    EXPORT_READS.reads = reads;
+  }
+});
+
+it.each(["no prints back", "touched", "decoder error"])(
+  "saves the video unchecked on %s",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+    comparisonPage(
+      async ({ jobId }) => {
+        await page.sample(jobId, 0, 5);
+        if (fault === "decoder error")
+          return page.says({ type: "fatal", jobId, message: "failed" });
+        if (fault === "touched") utimesSync(`${out}.partial`, 1, 1);
+        page.says({
+          type: "strip",
+          jobId,
+          png: null,
+          ...(fault === "touched" ? { prints: printed } : {}),
+        });
+      },
+      undefined,
+      printed,
+    );
+    const result = await host.exportMp4(forExport(), out);
+    expect(result.unlikeFrames).toBeNull();
+    expect(diagLog).toHaveBeenCalledWith("warn", "export frame check unavailable", {
+      error: expect.stringMatching(/decoded|touched|failed/),
+    });
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
 
 it("gives only the checked video range to a separate comparison job before the final approval", async () => {
   const out = join(page.profile, "out.mp4");

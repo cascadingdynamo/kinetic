@@ -1,6 +1,22 @@
 import { FPS_RANGE } from "@kinetic/project";
 import { CustomSource, Input, MP4, type VideoSample, VideoSampleSink } from "mediabunny";
-import { exportFrames, exportReadBudget, type VideoSpec } from "../worker/protocol.js";
+import { PRINT_CANVAS, printInto } from "../shared/frame-prints.js";
+import { exportReadBudget, increasingFrames, type VideoSpec } from "../worker/protocol.js";
+
+/** Prints drawn and decoded frames the same way, over black as the encoder flattens them. */
+export function printer() {
+  const ctx = new OffscreenCanvas(PRINT_CANVAS, PRINT_CANVAS).getContext("2d");
+  if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+  ctx.imageSmoothingQuality = "high";
+  return (draw: (ctx: OffscreenCanvasRenderingContext2D) => void, out: Uint8Array, at: number) => {
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, PRINT_CANVAS, PRINT_CANVAS);
+    draw(ctx);
+    const { data } = ctx.getImageData(0, 0, PRINT_CANVAS, PRINT_CANVAS);
+    if (ctx.isContextLost()) throw new Error("The print canvas was lost");
+    printInto(data, out, at);
+  };
+}
 
 interface ExportSelection {
   video: VideoSpec;
@@ -23,7 +39,7 @@ export async function exportSamples(
     fps > FPS_RANGE.max
   )
     throw new Error("Invalid export selection");
-  const wanted = exportFrames(frames, total);
+  const wanted = increasingFrames(frames, total);
 
   const charge = exportReadBudget(size);
   const source = new CustomSource({

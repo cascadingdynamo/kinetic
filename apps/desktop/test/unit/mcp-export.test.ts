@@ -323,6 +323,28 @@ it("passes on how far it is to a client that asked", async () => {
   expect((await call({ out_file: "b.mp4" })).data).toBeDefined();
 });
 
+it("tells what the saved file holds and which frames aren't as drawn", async () => {
+  const video = { width: 1920, height: 1080, fps: 30, total: 600, bytes: 4_000_000 };
+  const unlike = Array.from({ length: 25 }, (_, i) => 100 + i);
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], video, unlikeFrames: unlike });
+  expect((await call({ out_file: "a.mp4" })).data).toMatchObject({
+    video: {
+      bytes: 4_000_000,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      frames: 600,
+      sound_track: false,
+      frames_unlike_drawn: unlike.slice(0, 20),
+    },
+    left_out: { frames_unlike_drawn: 5 },
+  });
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], video, unlikeFrames: null });
+  const unchecked = (await call({ out_file: "b.mp4" })).data;
+  expect(unchecked).toMatchObject({ video: { frames_unlike_drawn: null } });
+  expect(unchecked).not.toHaveProperty("left_out");
+});
+
 it("warns of the sound it leaves out, and only then", async () => {
   // the example has one sound
   expect((await call({ out_file: "a.mp4" })).data).toMatchObject({

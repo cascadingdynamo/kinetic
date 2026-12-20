@@ -171,8 +171,14 @@ export const MAX_CELLS = 16;
 
 /** Keep a private copy so the frame numbers still match the labels after encoding. */
 export function exportFrames(frames: readonly number[], total: number): number[] {
-  if (!Array.isArray(frames) || frames.length < 1 || frames.length > MAX_CELLS / 2)
+  if (!Array.isArray(frames) || frames.length > MAX_CELLS / 2)
     throw new Error("Invalid export selection");
+  return increasingFrames(frames, total);
+}
+
+/** A private copy of `frames`: at least one, in increasing order, all within the export. */
+export function increasingFrames(frames: readonly number[], total: number): number[] {
+  if (!Array.isArray(frames) || frames.length < 1) throw new Error("Invalid export selection");
   const wanted = [...frames];
   let previous = -1;
   for (const frame of wanted) {
@@ -183,10 +189,13 @@ export function exportFrames(frames: readonly number[], total: number): number[]
   return wanted;
 }
 
+/** The most one job may read of an export, in bytes and in reads. */
+export const EXPORT_READS = { bytes: 256 * 1024 * 1024, reads: 8192 };
+
 /** Each end of the sampling channel enforces the same per-job limits independently. */
 export function exportReadBudget(size: number) {
-  let bytesLeft = 256 * 1024 * 1024;
-  let readsLeft = 8192;
+  let bytesLeft = EXPORT_READS.bytes;
+  let readsLeft = EXPORT_READS.reads;
   return (start: number, length: number) => {
     if (
       !Number.isSafeInteger(start) ||
@@ -251,12 +260,15 @@ export type HostJob =
       video: VideoSpec;
       pairs?: ExportPairs;
     } & JobLimits)
+  /** Decodes frames of a checked export: every one for its prints (`every`), else those of
+      `pairs`, which it draws when given. */
   | {
       type: "compare";
       jobId: number;
+      every: boolean;
       video: VideoSpec;
-      pairs: ExportPairs;
-      drawn: Uint8Array;
+      pairs?: ExportPairs;
+      drawn?: Uint8Array;
       size: number;
     }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
@@ -302,7 +314,8 @@ export type HostReply =
       clipErrors: ClipError[];
       bounds: ClipBoundsMap;
     }
-  | { type: "strip"; jobId: number; png: Uint8Array }
+  /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
+  | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
   /** `ended`: the last one of the job. */
   | {
@@ -313,8 +326,16 @@ export type HostReply =
       ended: boolean;
       cost?: DrawCost;
     }
-  /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in. */
-  | { type: "done"; jobId: number; frames: number; clipErrors: ClipError[]; drawn?: Uint8Array }
+  /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in, and the prints of
+      every drawn frame (shared/frame-prints.ts). */
+  | {
+      type: "done";
+      jobId: number;
+      frames: number;
+      clipErrors: ClipError[];
+      drawn?: Uint8Array;
+      prints?: Uint8Array;
+    }
   /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
 

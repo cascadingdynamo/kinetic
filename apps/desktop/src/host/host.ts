@@ -8,6 +8,7 @@
  */
 import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
 import {
   type Expected,
@@ -28,7 +29,7 @@ import {
   watchdogMessage,
 } from "../worker/protocol.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
-import { exportSamples } from "./export-comparison.js";
+import { exportSamples, printer } from "./export-comparison.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -95,6 +96,8 @@ class Run {
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
   private drawn: OffscreenCanvasRenderingContext2D | undefined;
+  /** The prints of the frames drawn so far, for main's check of every frame of the file. */
+  private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
   private readonly errors = new Map<string, ClipError>();
   private readonly picture: ReturnType<typeof pictureOf>;
   private readonly files: Set<string>;
@@ -326,6 +329,14 @@ class Run {
     });
   }
 
+  /** Missing prints never discard an otherwise successful export either. */
+  private printsLost(error: unknown): void {
+    this.prints = undefined;
+    log(this.job.jobId, "warn", "export frame check: the prints were lost", {
+      error: describe(error).message,
+    });
+  }
+
   private async startEncoder(job: Extract<Job, { type: "export" }>): Promise<void> {
     this.stallGuard("starting the encoder");
     if (job.pairs) {
@@ -334,6 +345,11 @@ class Run {
       } catch (error) {
         this.drawnLost(error);
       }
+    }
+    try {
+      this.prints = { print: printer(), bytes: new Uint8Array(job.video.total * PRINT_BYTES) };
+    } catch (error) {
+      this.printsLost(error);
     }
     this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
       if (this.ended || !(await api.chunk(job.jobId, position, data)))
@@ -363,6 +379,16 @@ class Run {
           } catch (error) {
             this.drawnLost(error);
           }
+        }
+      }
+      if (this.prints) {
+        try {
+          const { bitmap } = m;
+          const draw = (c: OffscreenCanvasRenderingContext2D) =>
+            c.drawImage(bitmap, 0, 0, PRINT_CANVAS, PRINT_CANVAS);
+          this.prints.print(draw, this.prints.bytes, this.next * PRINT_BYTES);
+        } catch (error) {
+          this.printsLost(error);
         }
       }
       await encoder.addFrame(m.bitmap, this.next);
@@ -399,6 +425,7 @@ class Run {
         frames: this.next,
         clipErrors: [...this.errors.values()],
         ...(drawn ? { drawn } : {}),
+        ...(this.prints ? { prints: this.prints.bytes } : {}),
       });
       this.end();
     } catch (error) {
@@ -539,16 +566,19 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
 }
 
 async function compareExport(
-  { jobId, pairs, drawn, video, size }: Extract<HostJob, { type: "compare" }>,
+  { jobId, every, pairs, drawn, video, size }: Extract<HostJob, { type: "compare" }>,
   signal: AbortSignal,
 ) {
-  const ctx = stripContext(pairs);
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(drawn), pairs.width, pairs.height), 0, 0);
+  const ctx = pairs && drawn ? stripContext(pairs) : undefined;
+  if (ctx && pairs && drawn)
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(drawn), pairs.width, pairs.height), 0, 0);
+  const print = every ? printer() : undefined;
+  const prints = every ? new Uint8Array(video.total * PRINT_BYTES) : undefined;
   await exportSamples(
     {
       video,
       size,
-      frames: pairs.frames,
+      frames: every ? Array.from({ length: video.total }, (_, i) => i) : (pairs?.frames ?? []),
       signal,
       async read(position, length) {
         const bytes = await api.sample(jobId, position, length);
@@ -557,7 +587,10 @@ async function compareExport(
       },
     },
     (frame, sample) => {
-      const i = 2 * pairs.frames.indexOf(frame);
+      if (print && prints)
+        print((c) => sample.draw(c, 0, 0, PRINT_CANVAS, PRINT_CANVAS), prints, frame * PRINT_BYTES);
+      const i = pairs ? 2 * pairs.frames.indexOf(frame) : -1;
+      if (!ctx || !pairs || i < 0) return;
       const left = pairs.cells[i];
       const right = pairs.cells[i + 1];
       if (!left || !right) throw new Error("Missing frame pair");
@@ -566,7 +599,7 @@ async function compareExport(
       sample.draw(ctx, right.x, right.y, right.width, right.height);
     },
   );
-  return stripPng(ctx);
+  return { png: ctx ? await stripPng(ctx) : null, ...(prints ? { prints } : {}) };
 }
 
 api.onJob((job) => {
@@ -583,10 +616,13 @@ api.onJob((job) => {
         stop.abort();
       },
     });
-    const picture = job.type === "strip" ? drawStrip(job.strip) : compareExport(job, stop.signal);
+    const picture =
+      job.type === "strip"
+        ? drawStrip(job.strip).then((png) => ({ png }))
+        : compareExport(job, stop.signal);
     picture.then(
-      (png) => {
-        if (runs.delete(jobId)) api.reply({ type: "strip", jobId, png });
+      (r) => {
+        if (runs.delete(jobId)) api.reply({ type: "strip", jobId, ...r });
       },
       (e) => {
         if (runs.delete(jobId)) api.reply({ type: "fatal", jobId, message: describe(e).message });
