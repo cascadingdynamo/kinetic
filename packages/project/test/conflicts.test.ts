@@ -7,11 +7,13 @@ import { defineComponent, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
+  changedBetween,
   changedSince,
   conflictRefusal,
   exampleProject,
   followMoves,
   MAX_TOUCHED,
+  migrate,
   movedWarning,
   type OperationCall,
   type ProjectDoc,
@@ -19,6 +21,7 @@ import {
   staleCalls,
   type Touched,
   touchedValues,
+  unseenConflicts,
   unseenWarning,
   withFrameRate,
 } from "../src/index.js";
@@ -489,4 +492,156 @@ it("the warning of followed moves says which frames to use, and stays short", ()
   const many = new Map(Array.from({ length: 50 }, (_, i) => [`${i}${"c".repeat(64)}`, 1000 + i]));
   expect(movedWarning(many)).toMatch(/ and 47 more moved;/);
   expect(movedWarning(many)?.length).toBeLessThan(330);
+});
+
+describe("a clip moved and trimmed since the read (#395)", () => {
+  const base = exampleProject();
+  const move = (from: number): OperationCall => ({
+    type: "moveClip",
+    payload: { clip: "title", from },
+  });
+  const trimStart = (frame: number): OperationCall => ({
+    type: "trimClip",
+    payload: { clip: "title", edge: "start", frame },
+  });
+  const key = (frame: number): OperationCall => ({
+    type: "setKeyframe",
+    payload: { clip: "title", path: ["props", "size"], frame, value: 70 },
+  });
+  const keyFrames = (d: ProjectDoc) =>
+    (titleOf(d).props.size as { keyframes: { frame: number }[] }).keyframes.map((k) => k.frame);
+
+  // the keys moved 10, then 5: the agent's key follows them, also on the MCP server's list
+  it.each([
+    [[move(10), trimStart(15)], 10],
+    [[trimStart(5), move(10)], 5],
+  ])("a key follows the keys' move, in either order (%#)", (calls, by) => {
+    const now = run(base, calls);
+    expect(keyFrames(now)).toEqual(keyFrames(base).map((f) => f + by));
+    for (const changed of [changedSince(base, now), changedBetween(base, now) ?? []]) {
+      const f = followMoves([key(33)], changed);
+      expect(f?.calls[0]?.payload).toMatchObject({ frame: 33 + by });
+      if (!f) continue;
+      expect(f.moved.get("title")).toBe(by);
+      const planned = touchedValues(now, run(now, f.calls));
+      expect(conflictRefusal(changed, planned, now)).toBeNull();
+      expect(unseenConflicts(changed, planned, now)).toEqual([]);
+    }
+  });
+
+  it("a move or trim of that clip still never follows", () => {
+    const changed = changedSince(base, run(base, [move(10), trimStart(15)]));
+    expect(followMoves([trimStart(20)], changed)).toBeNull();
+    expect(followMoves([move(40)], changed)).toBeNull();
+  });
+
+  it("a trim alone moves no key: nothing to follow, nothing refused", () => {
+    const now = run(base, [trimStart(5)]);
+    const changed = changedSince(base, now);
+    expect(staleCalls([key(33)], changed)).toEqual([]);
+    expect(followMoves([key(33)], changed)?.calls[0]?.payload).toMatchObject({ frame: 33 });
+  });
+
+  it("a clip with no keys to tell its move by refuses a frame, not a static value", () => {
+    const keyless = structuredClone(base);
+    titleOf(keyless).props.size = 48;
+    const now = run(keyless, [move(10), trimStart(15)]);
+    const changed = changedSince(keyless, now);
+    expect(staleCalls([key(33)], changed)).toEqual([{ clip: "title", path: ["from"] }]);
+    expect(followMoves([key(33)], changed)).toBeNull();
+    const text: OperationCall = {
+      type: "setProp",
+      payload: { clip: "title", path: ["props", "text"], value: "Bye" },
+    };
+    expect(staleCalls([text], changed)).toEqual([]);
+  });
+});
+
+describe("needless refusals and a missed swap (#404)", () => {
+  type Clip = { transform?: Record<string, unknown>; modifiers?: unknown[] };
+  const boxOf = (d: ProjectDoc) =>
+    (d as unknown as { tracks: { clips: (Clip & { id: string })[] }[] }).tracks[1]?.clips.find(
+      (c) => c.id === "box",
+    ) as Clip;
+  const refused = (was: ProjectDoc, now: ProjectDoc, planned: Touched[]) =>
+    conflictRefusal(changedSince(was, now), planned, now)?.code;
+
+  it("a container another writer made counts by its members", () => {
+    const was = exampleProject();
+    const now = structuredClone(was);
+    boxOf(now).transform = { x: 5 };
+    expect(refused(was, now, [{ clip: "box", path: ["transform", "y"] }])).toBeUndefined();
+    expect(refused(was, now, [{ clip: "box", path: ["transform", "x"] }])).toBe(
+      "conflict.changedSince",
+    );
+    expect(refused(was, now, [{ clip: "box", path: ["transform"] }])).toBe("conflict.changedSince");
+    // the MCP server's list says the same
+    const unseen = changedBetween(was, now) ?? [];
+    expect(unseenConflicts(unseen, [{ clip: "box", path: ["transform", "y"] }], now)).toEqual([]);
+  });
+
+  it("so does a clip's first modifier, and the first project pref", () => {
+    const was = exampleProject();
+    const add = (id: string): OperationCall => ({
+      type: "addModifier",
+      payload: { clip: "box", modifier: { id, type: "Blur" } },
+    });
+    const now = run(was, [add("m1")]);
+    const planned = touchedValues(now, run(now, [add("m2")]));
+    expect(conflictRefusal(changedSince(was, now), planned, now)).toBeNull();
+    expect(refused(was, now, [{ clip: "box", path: ["modifiers", "m1", "props"] }])).toBe(
+      "conflict.changedSince",
+    );
+    const prefs = { ...was, prefs: { a: 1 } };
+    expect(refused(was, prefs, [{ path: ["prefs", "b"] }])).toBeUndefined();
+    expect(refused(was, prefs, [{ path: ["prefs", "a"] }])).toBe("conflict.changedSince");
+  });
+
+  it("a version 1 read upgraded by another process: its keys are matched by place", () => {
+    // version 1: no key ids, and none of the members version 2 gave a meaning
+    const v1 = structuredClone(exampleProject()) as unknown as {
+      schemaVersion: number;
+      checks?: unknown;
+      tracks: {
+        locked?: boolean;
+        clips: { modifiers?: unknown; props?: { size?: { keyframes: { id?: string }[] } } }[];
+      }[];
+    };
+    v1.schemaVersion = 1;
+    delete v1.checks;
+    for (const t of v1.tracks) delete t.locked;
+    for (const k of v1.tracks[1]?.clips[0]?.props?.size?.keyframes ?? []) delete k.id;
+    delete v1.tracks[1]?.clips[0]?.modifiers;
+    const read = v1 as unknown as ProjectDoc;
+    const upgraded = migrate(read);
+    if ("problem" in upgraded || !upgraded.json) throw new Error("not upgraded");
+    // the other process's upgrade: fresh ids of its own
+    const now = upgraded.json as ProjectDoc;
+    expect(changedSince(read, now)).toEqual([]);
+    expect(changedBetween(read, now)).toEqual([]);
+    expect(refused(read, now, [{ clip: "title", path: [] }])).toBeUndefined();
+    // a key another writer moved still counts
+    const moved = structuredClone(now);
+    const k = (titleOf(moved).props.size as { keyframes: { frame: number }[] }).keyframes[1];
+    if (k) k.frame = 20;
+    expect(refused(read, moved, [{ clip: "title", path: [] }])).toBe("conflict.changedSince");
+  });
+
+  it("a component swapped since the read stops a prop edit, in every form of the rule", () => {
+    const was = exampleProject();
+    const now = structuredClone(was);
+    (titleOf(now) as unknown as { component: string }).component = "Caption";
+    const color: OperationCall = {
+      type: "setProp",
+      payload: { clip: "title", path: ["props", "text"], value: "Bye" },
+    };
+    const planned = touchedValues(now, run(now, [color]));
+    expect(conflictRefusal(changedSince(was, now), planned, now)?.code).toBe(
+      "conflict.changedSince",
+    );
+    // at a later step of a request, and on the MCP server's list
+    const step = changedSince(now, now, changedSince(was, now));
+    expect(conflictRefusal(step, planned, now)?.code).toBe("conflict.changedSince");
+    expect(unseenConflicts(changedBetween(was, now) ?? [], planned, now)).not.toEqual([]);
+  });
 });
