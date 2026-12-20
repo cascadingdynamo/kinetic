@@ -100,7 +100,7 @@ export interface FakeTimeIo {
   advance(ms: number): Promise<void>;
   /** As `advance`, stopping once `done()` (at most `ms`); false if it never was. */
   advanceUntil(done: () => boolean, ms: number): Promise<boolean>;
-  /** Runs `p` to its end, moving fake time on (a start's retries, a slowed step) only between file steps. */
+  /** Moves fake time only between file steps. Throws if `p` is still pending after `ms`. */
   run<T>(p: Promise<T>, ms?: number): Promise<T>;
   /**
    * Teardown: lets every held step go, then moves fake time on until `quiet()` (the app's own
@@ -311,7 +311,8 @@ export function fakeTimeIo(
       done = true;
     };
     void p.then(end, end);
-    await advanceUntil(() => done, ms);
+    if (!(await advanceUntil(() => done, ms)))
+      throw new Error(`run: the work had not ended after ${ms} ms of fake time`);
     return p;
   }
 

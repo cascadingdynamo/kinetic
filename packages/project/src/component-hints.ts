@@ -24,6 +24,7 @@
  * A small lexer, not a parser: it never runs or builds the code, so it works on files that don't
  * build too (they get no hints: `bundleComponents` asks only after a clean build).
  */
+import { named, type Quoted, quoted, type Sentence, say } from "@kinetic/engine";
 import { firstPlaces, type Problem } from "./problems.js";
 
 type TokKind = "num" | "str" | "tpl" | "id" | "punct";
@@ -572,13 +573,20 @@ const short = (text: string) =>
     : `${text.slice(0, MAX_LITERAL - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
 /** The one line about a file's fixed values: how many, the first few, and what to do with them. */
+/** A literal of the code as a sentence names it: a number as it is, text in quotes. */
+const literalText = (literal: string): Quoted | number => {
+  if (/^-?\d+(\.\d+)?$/.test(literal)) return Number(literal);
+  const text = /^(["'`]).*\1$/s.test(literal) ? literal.slice(1, -1) : literal;
+  return quoted(short(text));
+};
+
 export function literalHintMessage(
   name: string,
   hints: readonly Pick<LiteralHint, "literal" | "line">[],
-): string {
+): Sentence {
   const one = hints.length === 1;
-  const listed = firstPlaces(hints.map((h) => `${short(h.literal)} (line ${h.line})`));
-  return `${name} has ${hints.length} fixed value${one ? "" : "s"} clips can't change: ${listed}. Make ${one ? "it" : "each"} a prop, or keep it as a named constant at the top of the file`;
+  const listed = firstPlaces(hints.map((h) => say`${literalText(h.literal)} (line ${h.line})`));
+  return say`${named(name)} has ${hints.length} fixed value${one ? "" : "s"} clips can't change: ${listed}. Make ${one ? "it" : "each"} a prop, or keep it as a named constant at the top of the file`;
 }
 
 /**

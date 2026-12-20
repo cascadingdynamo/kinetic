@@ -627,9 +627,13 @@ describe("after a restart", () => {
       (await a.page(input)).answer.note;
 
     it("find does, beside the new read_id, when there is something it hasn't shown", async () => {
+      mkdirSync(join(dir, "assets"));
+      writeFileSync(join(dir, "assets", "logo.png"), "logo");
       const id = await a.find();
       a.restart();
-      expect(await noteOf({ ...only("a"), read_id: id })).toBeUndefined();
+      expect(await noteOf({ ...only("a"), read_id: id })).toBe(
+        "Kinetic can't compare component code or asset files with that read_id.",
+      );
       await passes(await a.find({ ...only("a"), read_id: id }), [set("a", "x"), set("b", "x")]);
       a.restart();
       const { answer } = await a.page({ ...only("d"), read_id: id });
@@ -637,7 +641,9 @@ describe("after a restart", () => {
       // once: the new id is this server's own
       expect(await noteOf({ ...only("d"), read_id: answer.read_id })).toBeUndefined();
       // and not where it is being done
-      expect(await noteOf({ changed_by_others: true, read_id: id })).toBeUndefined();
+      expect(await noteOf({ changed_by_others: true, read_id: id })).toBe(
+        "Kinetic can't compare component code or asset files with that read_id.",
+      );
     });
 
     it.each<[string, Call[], string]>([
@@ -663,7 +669,9 @@ describe("after a restart", () => {
         /earlier run.*nothing counts as seen/,
       );
       // no server gave this one
-      expect(await noteOf({ ...only("a"), read_id: "nonsense" })).toBeUndefined();
+      expect(await noteOf({ ...only("a"), read_id: "nonsense" })).toBe(
+        "Kinetic can't compare component code or asset files with that read_id.",
+      );
     });
 
     it("a new session reads nothing of it, also beside an older one", async () => {
@@ -1263,6 +1271,7 @@ describe("room", () => {
     record().weight = MAX_UNSEEN; // as if others held the rest
     const now = await a.find(only("b"));
     expect(record().chains.has(second)).toBe(false);
+    expect(a.seen.of(dir).inputsAt(second)).toBeUndefined();
     expect(record().chains.has(now)).toBe(true);
     // and no more than it takes
     expect(record().chains.has(first)).toBe(true);
@@ -1274,7 +1283,9 @@ describe("room", () => {
     const old = await a.find(only("a"));
     const other = await a.find(only("a"));
     record().chains.delete(old);
-    await a.find({ ...only("a"), read_id: old });
+    expect((await a.page({ ...only("a"), read_id: old })).answer.note).toContain(
+      "can't compare component code or asset files",
+    );
     await passes(other, set("b", "x"));
   });
 

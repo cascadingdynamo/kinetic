@@ -1,3 +1,4 @@
+import { pathText, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { changedValues, type Touched } from "../touched.js";
 import { isObj, type Obj } from "./clips.js";
@@ -70,8 +71,11 @@ export function withValue(
   return root as ProjectDoc;
 }
 
-export const valueLabel = (v: TimingValue) =>
-  [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.path].join(".");
+export const valueLabel = (v: TimingValue) => {
+  const clip = v.clip ? say`clip ${quoted(v.clip)}` : undefined;
+  if (clip === undefined) return pathText(v.path);
+  return v.path.length ? say`${clip}.${pathText(v.path)}` : clip;
+};
 
 /**
  * Internal (the undo and redo of a frame rate change, #107): puts back each value the rescale
@@ -97,7 +101,7 @@ export const restoreTiming: Operation<RestoreTimingPayload> = {
 
   validate(doc, p) {
     for (const v of p.values)
-      if (locateAt(doc, v) === null) return `${valueLabel(v)} is no longer in project.json`;
+      if (locateAt(doc, v) === null) return say`${valueLabel(v)} is no longer in project.json`;
     return null;
   },
 

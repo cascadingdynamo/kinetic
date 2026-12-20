@@ -78,6 +78,7 @@ export default defineConfig({
             "apps/desktop/test/integration/files-ran.ts",
             "apps/desktop/test/integration/test-gate-setup.ts",
             "apps/desktop/test/integration/lock-gate.ts",
+            "apps/desktop/test/integration/test-profile-setup.ts",
           ],
           // builds the desktop bundles once, before the files run in parallel
           globalSetup: [

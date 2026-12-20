@@ -232,11 +232,6 @@ export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
   },
   {
     file: `${UI}/panels/preview/Transport.tsx`,
-    line: "if (el?.contains(document.activeElement)) queueMicrotask(() => giveFocusBack(null));",
-    reason: PREVIEW,
-  },
-  {
-    file: `${UI}/panels/preview/Transport.tsx`,
     line: "const dpr = window.devicePixelRatio || 1;",
     reason: PREVIEW,
   },

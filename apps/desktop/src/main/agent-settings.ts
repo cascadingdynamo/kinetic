@@ -16,8 +16,10 @@
  * as `kinetic apply`: snapshot, agent name, one undoable entry in History. Nothing here repairs or
  * moves a file: one that can't be used, or that the app has yet to bring up to date, is refused.
  */
+
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { dotted, quoted, say } from "@kinetic/engine";
 import { closest, createOperationContext, parseProjectText } from "@kinetic/project";
 import { z } from "zod";
 import { agentAccess } from "../shared/agent-access.js";
@@ -155,10 +157,10 @@ function find(id: string, o: AgentSettingsOptions): { def: AnySettingDef } | Ref
   if (def) return { def };
   return refuse({
     code: "setting.unknown",
-    message: `There is no setting "${id.slice(0, 100)}". Use one of the ids in \`accepted\`, or list them all.`,
+    message: say`There is no setting ${quoted(id.slice(0, 100))}. Use one of the ids in \`accepted\`, or list them all.`,
     field: "id",
     accepted: nearIds(id, o.settings),
-    fix: "List the settings to see every id, then use one of them.",
+    fix: say`List the settings to see every id, then use one of them.`,
   });
 }
 
@@ -182,9 +184,12 @@ interface Store {
   refuses?(id: string, value: unknown): Promise<SettingsRefusal | null>;
 }
 
+type Intent = "read" | "write";
+
 async function openAppFile(
   name: "settings.json" | "machine.json",
   o: AgentSettingsOptions,
+  intent: Intent,
 ): Promise<Store | Refused> {
   const { userDataDir: dir } = o;
   const io = ioOf(o.io);
@@ -193,22 +198,32 @@ async function openAppFile(
     (await migrationWaits(dir, io))
       ? {
           code: "setting.fileNotReady",
-          message: `${name} waits for Kinetic to bring the settings of an older version up to date.`,
-          fix: "Start Kinetic once, then try again.",
+          message: say`${name} waits for Kinetic to bring the settings of an older version up to date.`,
+          fix: say`Start Kinetic once, then try again.`,
         }
       : null;
   const early = await waits();
   if (early) return refuse(early);
-  /** The app's changes from while the file was held go on top of it at its next start: a write now
-      would be lost under them, or set them aside. */
-  const pends = async (): Promise<SettingsRefusal | null> =>
-    (await io.lstat(join(dir, name + PENDING_SUFFIX)).catch(() => null))
-      ? {
-          code: "setting.busy",
-          message: `Kinetic has changes waiting to be saved to ${name}.`,
-          fix: "Try again in a minute. If they still wait, quit Kinetic and start it again.",
-        }
-      : null;
+  /** Until the app handles pending changes, a read could be stale and a write could be lost. */
+  const pends = async (): Promise<SettingsRefusal | null> => {
+    try {
+      await io.lstat(join(dir, name + PENDING_SUFFIX));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+      return {
+        code: "setting.busy",
+        message: say`Kinetic can't check whether ${name} has changes waiting to be saved.`,
+        fix: say`Try again in a minute. If this continues, ask the user to check access to the settings folder.`,
+      };
+    }
+    return {
+      code: "setting.busy",
+      message: say`Kinetic has changes waiting to be saved to ${name}.`,
+      fix: say`Try again in a minute. If they still wait, quit Kinetic and start it again.`,
+    };
+  };
+  // The app may apply and remove a pending file during the read, or create one.
+  const pending = intent === "read" ? await pends() : null;
   // only reads: a broken file stays where it is for the app, which has its backup
   const { file, read } = await KeyedFile.load(dir, name, io, {
     createDir: false,
@@ -221,9 +236,13 @@ async function openAppFile(
   if (read !== "ok" && read !== "missing")
     return refuse({
       code: "setting.fileUnusable",
-      message: `${name} can't be read.`,
-      fix: "Start Kinetic: it repairs the file from its backup. Then try again.",
+      message: say`${name} can't be read.`,
+      fix: say`Start Kinetic: it repairs the file from its backup. Then try again.`,
     });
+  if (intent === "read") {
+    const busy = pending ?? (await pends());
+    if (busy) return refuse(busy);
+  }
   return {
     values: file.values(),
     refuses: pends,
@@ -248,9 +267,9 @@ async function projectText(dir: string, io: FileIo): Promise<{ text: string } | 
   } catch (e) {
     return refuse({
       code: "setting.notAProject",
-      message: `The project folder has no project.json that can be read (${reasonOf(e)}).`,
+      message: say`The project folder has no project.json that can be read (${reasonOf(e)}).`,
       field: "project",
-      fix: "Give the project folder: the one that holds project.json.",
+      fix: say`Give the project folder: the one that holds project.json.`,
     });
   }
 }
@@ -260,8 +279,8 @@ async function openProjectLocal(dir: string, o: AgentSettingsOptions): Promise<S
   if (notice)
     return refuse({
       code: "setting.prefsUnusable",
-      message: "The project's .kinetic/prefs.json is damaged or can't be read.",
-      fix: "Fix the file, or move it aside to start from the defaults, then try again.",
+      message: say`The project's .kinetic/prefs.json is damaged or can't be read.`,
+      fix: say`Fix the file, or move it aside to start from the defaults, then try again.`,
     });
   return {
     values: prefs.values(),
@@ -289,8 +308,8 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
   if (values === undefined)
     return refuse({
       code: "setting.projectUnusable",
-      message: "project.json can't be read as a project.",
-      fix: `Run \`kinetic validate ${dir}\` to see what is wrong, fix it, then try again.`,
+      message: say`project.json can't be read as a project.`,
+      fix: say`Run \`kinetic validate ${quoted(dir)}\` to see what is wrong, fix it, then try again.`,
     });
   const run = async (
     id: string,
@@ -315,7 +334,7 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
     const { index: _, type: __, at: ___, fix, ...refusal } = r.refusal;
     return refuse({
       ...refusal,
-      fix: fix ?? "Correct what the message names, then try again.",
+      fix: fix ?? say`Correct what the message names, then try again.`,
     });
   };
   return {
@@ -337,15 +356,19 @@ function openProject(dir: string, text: string, o: AgentSettingsOptions): Store 
 }
 
 /** Where `def`'s value is kept, opened. */
-async function open(def: AnySettingDef, o: AgentSettingsOptions): Promise<Store | Refused> {
-  if (def.scope === "user") return openAppFile("settings.json", o);
-  if (def.scope === "machine") return openAppFile("machine.json", o);
+async function open(
+  def: AnySettingDef,
+  o: AgentSettingsOptions,
+  intent: Intent,
+): Promise<Store | Refused> {
+  if (def.scope === "user") return openAppFile("settings.json", o, intent);
+  if (def.scope === "machine") return openAppFile("machine.json", o, intent);
   if (o.projectDir === undefined)
     return refuse({
       code: "setting.needsProject",
-      message: `${def.id} is kept per project: it needs the project folder.`,
+      message: say`${dotted(def.id)} is kept per project: it needs the project folder.`,
       field: "project",
-      fix: "Give the project folder (`--project <dir>` on the command line).",
+      fix: say`Give the project folder (\`--project <dir>\` on the command line).`,
     });
   const read = await projectText(o.projectDir, ioOf(o.io));
   if ("refusal" in read) return read;
@@ -385,7 +408,7 @@ function valueIn(def: AnySettingDef, values: Values): ValueBefore & { bad?: true
   return { value, stored, ...(bad ? { bad } : {}) };
 }
 
-/** Every setting with its value. One whose value can't be given says why (`noValue`); `problems`
+/** Every setting with its value. One whose value can't be given says why (`noValue`); `unreadable`
     has the refusal of each file that can't be read. */
 export async function listSettings(
   o: AgentSettingsOptions,
@@ -397,7 +420,7 @@ export async function listSettings(
       settings.push(entryOf(def, { noValue: "blocked" }));
       continue;
     }
-    const store = stores.get(def.scope) ?? (await open(def, o));
+    const store = stores.get(def.scope) ?? (await open(def, o, "read"));
     stores.set(def.scope, store);
     if ("values" in store) settings.push(entryOf(def, store));
     else
@@ -422,7 +445,7 @@ export async function getSetting(
   const found = find(id, o);
   if ("refusal" in found) return found;
   if (isBlocked(found.def)) return refuse(blocked(found.def));
-  const store = await open(found.def, o);
+  const store = await open(found.def, o, "read");
   return "refusal" in store ? store : { ok: true, setting: entryOf(found.def, store) };
 }
 
@@ -434,10 +457,10 @@ function badValue(def: AnySettingDef, value: unknown, o: AgentSettingsOptions): 
   } catch (e) {
     return refuse({
       code: "setting.badValue",
-      message: `${def.id} can't have that value: ${english((e as Error).message)}.`,
+      message: say`${dotted(def.id)} can't have that value: ${quoted(english((e as Error).message))}.`,
       field: "value",
       accepted: acceptsOf(def),
-      fix: "Give a value that fits `accepted`.",
+      fix: say`Give a value that fits \`accepted\`.`,
     });
   }
 }
@@ -445,9 +468,9 @@ function badValue(def: AnySettingDef, value: unknown, o: AgentSettingsOptions): 
 /** A stored value that can't be shown would be lost unseen. */
 const storedUnusable = (def: AnySettingDef): SettingsRefusal => ({
   code: "setting.storedUnusable",
-  message: `The value stored for ${def.id} can't be used, so its default is in use. Only the user changes it, in Kinetic: a change here would lose what is stored.`,
+  message: say`The value stored for ${dotted(def.id)} can't be used, so its default is in use. Only the user changes it, in Kinetic: a change here would lose what is stored.`,
   field: "id",
-  fix: "Ask the user to change or reset it in Kinetic.",
+  fix: say`Ask the user to change or reset it in Kinetic.`,
 });
 
 /** Why the disk or another Kinetic refused a write; anything else is a bug and is thrown. */
@@ -457,17 +480,17 @@ function writeRefusal(def: AnySettingDef, e: unknown): Refused {
   if (cause instanceof WriteLocked)
     return refuse({
       code: "setting.busy",
-      message: `Another Kinetic is writing the file that holds ${def.id}. Nothing was written.`,
-      fix: "Try again once it has finished.",
+      message: say`Another Kinetic is writing the file that holds ${dotted(def.id)}. Nothing was written.`,
+      fix: say`Try again once it has finished.`,
     });
   const errno = (cause as NodeJS.ErrnoException | undefined)?.code;
   if (errno === undefined && !(e instanceof LocalPrefsError)) throw e;
-  const reason = errno === undefined ? String(cause) : reasonOf(cause);
+  const reason = errno === undefined ? quoted(String(cause)) : reasonOf(cause);
   return refuse({
     code: "setting.writeFailed",
-    message: `${def.id} wasn't saved: ${reason}.`,
+    message: say`${dotted(def.id)} wasn't saved: ${reason}.`,
     ...(errno === undefined ? {} : { errno }),
-    fix: "Fix what the system reported, then try again.",
+    fix: say`Fix what the system reported, then try again.`,
   });
 }
 
@@ -521,7 +544,7 @@ async function ready(
   if (refusal) return refuse(refusal);
   const bad = change && badValue(def, change.value, o);
   if (bad) return bad;
-  const store = await open(def, o);
+  const store = await open(def, o, "write");
   if ("refusal" in store) return store;
   const was = valueIn(def, store.values);
   if (was.bad) return refuse(storedUnusable(def));

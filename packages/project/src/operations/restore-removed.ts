@@ -1,3 +1,4 @@
+import { quoted, type Sentence, say, zodSays } from "@kinetic/engine";
 import { z } from "zod";
 import { addClip } from "./add-clip.js";
 import { addTrack } from "./add-track.js";
@@ -20,11 +21,13 @@ export interface RestoreRemovedPayload {
   checks: { name: string; value?: unknown; index: number }[];
 }
 
-function inner(p: RestoreRemovedPayload): { op: Operation<unknown>; payload: unknown } | string {
+function inner(p: RestoreRemovedPayload): { op: Operation<unknown>; payload: unknown } | Sentence {
   const op = PUTS_BACK.get(p.call.type);
-  if (!op) return `The call must be addClip, addTrack or replaceClips, not "${p.call.type}"`;
+  if (!op)
+    return say`The call must be addClip, addTrack or replaceClips, not ${quoted(p.call.type)}`;
   const parsed = op.schema.safeParse(p.call.payload);
-  if (!parsed.success) return parsed.error.issues[0]?.message ?? "The call has the wrong shape";
+  const issue = parsed.success ? undefined : parsed.error.issues[0];
+  if (!parsed.success) return issue ? zodSays(issue) : say`The call has the wrong shape`;
   return { op, payload: parsed.data };
 }
 
@@ -54,7 +57,7 @@ export const restoreRemoved: Operation<RestoreRemovedPayload> = {
     const i = inner(p);
     if (typeof i === "string") return i;
     if (p.checks.some((m) => m.value !== undefined && !isObj(m.value)))
-      return "checks must be an object";
+      return say`checks must be an object`;
     return i.op.validate(doc, i.payload, ctx);
   },
 

@@ -1,14 +1,20 @@
 import {
   BUILTIN_COMPONENTS,
   isKeyframed,
+  joined,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
   type ModifierRegistry,
   noAssetSet,
   type PropDef,
   p,
+  projectLength,
   propValueSchema,
+  quoted,
+  type Sentence,
+  say,
   TRANSFORM_KEYS,
+  zodSays,
 } from "@kinetic/engine";
 import type { z } from "zod";
 import { assetUses } from "./asset-uses.js";
@@ -33,6 +39,14 @@ const toPath = (path: readonly PropertyKey[]): Path =>
 const numberAnimatable = propValueSchema(p.number());
 
 type Components = ReadonlyMap<string, { props: Record<string, PropDef> }>;
+
+/** Two valid frame fields can add up to an unsafe fitted end. Empty projects end at zero. */
+export function checkedProjectLength(project: unknown): number | Sentence {
+  const length = projectLength(project);
+  return Number.isSafeInteger(length) && length >= 0
+    ? length
+    : say`The project ends outside the supported frame range. Shorten the final clip in project.json.`;
+}
 
 /**
  * `components`: each component's declared props (a `ComponentRegistry`, or the operations' table).
@@ -140,7 +154,7 @@ function salvage(
   fine: boolean,
 ): {
   json: Json;
-  places: ReadonlyMap<string, string>;
+  places: ReadonlyMap<string, Sentence>;
   placeInFile: (path: Path) => Path;
   standsIn: (p: Problem) => boolean;
 } | null {
@@ -191,7 +205,7 @@ function salvage(
   if (!Array.isArray(doc.tracks) || !Array.isArray(doc.assets)) return null;
   // Temporary ids support comparisons inside validation only. Reserve even the ids of
   // muted clips, so a missing clip never appears to exist because of a stand-in.
-  const places = new Map<string, string>();
+  const places = new Map<string, Sentence>();
   const reserved = new Set<unknown>();
   for (const t of doc.tracks)
     if (isJson(t)) {
@@ -204,7 +218,7 @@ function salvage(
   const standIn = (ti: number, ci?: number) => {
     let id = ci === undefined ? `\u0000track ${ti}` : `\u0000clip ${ti} ${ci}`;
     while (reserved.has(id)) id += "_";
-    places.set(id, ci === undefined ? `track ${ti + 1}` : `Track ${ti + 1}, clip ${ci + 1}`);
+    places.set(id, ci === undefined ? say`track ${ti + 1}` : say`Track ${ti + 1}, clip ${ci + 1}`);
     return id;
   };
   const trackAt: number[] = [];
@@ -346,7 +360,7 @@ function validateOnce(
   components: Components,
   modifiers: ModifierRegistry,
   file?: string,
-  places?: ReadonlyMap<string, string>,
+  places?: ReadonlyMap<string, Sentence>,
 ): {
   project: Project | null;
   problems: Problem[];
@@ -358,13 +372,14 @@ function validateOnce(
   const add = (
     severity: Problem["severity"],
     code: ProblemCode,
-    text: string | ((place: string | undefined) => string),
+    text: Sentence | ((place: Sentence | undefined) => Sentence),
     path: Path,
     clipId?: string,
     at?: Problem["places"],
   ): void => {
     const place = clipId !== undefined ? places?.get(clipId) : undefined;
-    const message = typeof text === "function" ? text(place) : place ? `${place}. ${text}` : text;
+    const message =
+      typeof text === "function" ? text(place) : place ? say`${place}. ${text}` : text;
     const pr: Problem = { severity, code, message, path };
     if (clipId !== undefined && !place) pr.clipId = clipId;
     if (file !== undefined) pr.file = file;
@@ -382,7 +397,7 @@ function validateOnce(
   const parsed = projectSchema.safeParse(migrated.json);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
-      add("error", "schema", issue.message, toPath(issue.path));
+      add("error", "schema", zodSays(issue), toPath(issue.path));
     }
     return { project: null, problems, issues: parsed.error.issues, parsedFrom: migrated.json };
   }
@@ -399,7 +414,7 @@ function validateOnce(
     add(
       "warning",
       "invalid-prefs",
-      "\"prefs\" isn't an object, so project settings use their defaults and can't be saved. Change it to an object, such as {}.",
+      say`"prefs" isn't an object, so project settings use their defaults and can't be saved. Change it to an object, such as {}.`,
       ["prefs"],
     );
     delete project.prefs;
@@ -408,7 +423,7 @@ function validateOnce(
   // Rules pass: ids.
   const seen = new Set<string>();
   const checkId = (idv: string, path: Path, clipId?: string): void => {
-    if (seen.has(idv)) add("error", "duplicate-id", `Duplicate id "${idv}"`, path, clipId);
+    if (seen.has(idv)) add("error", "duplicate-id", say`Duplicate id ${quoted(idv)}`, path, clipId);
     seen.add(idv);
   };
   project.assets.forEach((a, i) => {
@@ -430,7 +445,7 @@ function validateOnce(
       add(
         "warning",
         "odd-size",
-        `Export needs an even width and height. Change ${v} to ${v > 1 ? `${v - 1} or ${v + 1}` : v + 1}.`,
+        say`Export needs an even width and height. Change ${v} to ${v > 1 ? say`${v - 1} or ${v + 1}` : v + 1}.`,
         ["settings", key],
       );
     }
@@ -460,8 +475,8 @@ function validateOnce(
           "clip-overlap",
           (place) =>
             place
-              ? `${place} overlaps an earlier clip`
-              : `Clip "${c.id}" overlaps an earlier clip on ${places?.get(t.id) ?? `track "${t.id}"`}`,
+              ? say`${place} overlaps an earlier clip`
+              : say`Clip ${quoted(c.id)} overlaps an earlier clip on ${places?.get(t.id) ?? say`track ${quoted(t.id)}`}`,
           ["tracks", ti, "clips", ci],
           c.id,
         );
@@ -476,7 +491,7 @@ function validateOnce(
           "warning",
           "clip-out-of-range",
           (place) =>
-            `${place ?? `Clip "${c.id}"`} ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
+            say`${place ?? say`Clip ${quoted(c.id)}`} ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
           cp,
           c.id,
         );
@@ -488,7 +503,8 @@ function validateOnce(
           add(
             "error",
             "unknown-asset",
-            (place) => `${place ?? `Audio clip "${c.id}"`} uses unknown asset "${ac.asset}"`,
+            (place) =>
+              say`${place ?? say`Audio clip ${quoted(c.id)}`} uses unknown asset ${quoted(ac.asset)}`,
             [...cp, "asset"],
             c.id,
           );
@@ -496,7 +512,7 @@ function validateOnce(
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${asset.id}" is ${asset.type}, not audio`,
+            say`Asset ${quoted(asset.id)} is ${asset.type}, not audio`,
             [...cp, "asset"],
             c.id,
           );
@@ -518,7 +534,7 @@ function validateOnce(
           "suggestion",
           "hidden-cuts",
           (place) =>
-            `${place ?? `Clip "${c.name ?? c.id}"`} seems to hide ${cuts.length} cuts: several of its values jump at once at ${firstPlaces(cuts.map((f) => `frame ${f}`))}. Give each shot its own clip, so it can be made longer, moved or swapped`,
+            say`${place ?? say`Clip ${quoted(c.name ?? c.id)}`} seems to hide ${cuts.length} cuts: several of its values jump at once at ${firstPlaces(cuts.map((f) => say`frame ${f}`))}. Give each shot its own clip, so it can be made longer, moved or swapped`,
           cp,
           c.id,
           cuts.map((f) => ({ what: `frame ${f}` })),
@@ -532,7 +548,7 @@ function validateOnce(
       add(
         "warning",
         "group-single-clip",
-        `Group "${group}" has only this clip. Give another clip the same group, or remove it.`,
+        say`Group ${quoted(group)} has only this clip. Give another clip the same group, or remove it.`,
         only.path,
         only.clipId,
       );
@@ -545,18 +561,18 @@ function validateOnce(
   project.checks?.muted?.forEach((m, i) => {
     if (clipIds.has(m.clip)) return;
     const g = goneMutes.get(m.clip) ?? { checks: [], at: i };
-    g.checks.push(`"${m.check}"`);
+    g.checks.push(m.check);
     goneMutes.set(m.clip, g);
   });
   for (const [clip, g] of goneMutes) {
     const what =
       g.checks.length === 1
-        ? `Muted check ${g.checks[0]} is`
-        : `Muted checks ${g.checks.join(", ")} are`;
+        ? say`Muted check ${quoted(g.checks[0])} is`
+        : say`Muted checks ${joined(g.checks.map(quoted), ", ")} are`;
     add(
       "warning",
       MUTED_CLIP_GONE,
-      `${what} for clip "${clip}", which is not in the project`,
+      say`${what} for clip ${quoted(clip)}, which is not in the project`,
       ["checks", "muted", g.at, "clip"],
       clip,
     );
@@ -572,12 +588,18 @@ function validateOnce(
     eachKeyframeId(clip, (kid, rel) => {
       const idPath = [...cp, ...rel];
       if (kid === undefined) {
-        add("error", "invalid-prop", 'Keyframe has no "id"', idPath, clipId);
+        add("error", "invalid-prop", say`Keyframe has no "id"`, idPath, clipId);
       } else if (typeof kid !== "string" || kid === "") {
-        add("error", "invalid-prop", 'A keyframe "id" must be a non-empty string', idPath, clipId);
+        add(
+          "error",
+          "invalid-prop",
+          say`A keyframe "id" must be a non-empty string`,
+          idPath,
+          clipId,
+        );
       } else {
         if (keyframeIds.has(kid))
-          add("error", "duplicate-id", `Duplicate keyframe id "${kid}"`, idPath, clipId);
+          add("error", "duplicate-id", say`Duplicate keyframe id ${quoted(kid)}`, idPath, clipId);
         keyframeIds.add(kid);
       }
     });
@@ -585,7 +607,7 @@ function validateOnce(
 
   /** The keyframe rule the value schema can't see: frames strictly increase. */
   function checkKeyframes(value: unknown, path: Path, clipId: string): void {
-    if (!isKeyframed(value as never)) return;
+    if (!isKeyframed(value)) return;
     const kfs = (value as { keyframes: unknown[] }).keyframes;
     let prev = Number.NEGATIVE_INFINITY;
     kfs.forEach((kf, i) => {
@@ -595,7 +617,7 @@ function validateOnce(
         add(
           "error",
           "keyframes-unordered",
-          `Keyframe frames must be strictly increasing (frame ${frame} follows ${prev})`,
+          say`Keyframe frames must be strictly increasing (frame ${frame} follows ${prev})`,
           [...path, "keyframes", i],
           clipId,
         );
@@ -619,21 +641,21 @@ function validateOnce(
         const keyframe = inKeyframes && issue.path.length === 2 && issue.path[0] === "keyframes";
         for (const key of issue.keys) {
           if (wrapper) {
-            const msg = `Unknown key "${key}" next to "keyframes"${didYouMean(key, KEYFRAMES_KEYS)}`;
+            const msg = say`Unknown key ${quoted(key)} next to "keyframes"${didYouMean(key, KEYFRAMES_KEYS)}`;
             add("error", "invalid-prop", msg, [...ip, key], clipId);
           } else if (keyframe) {
-            const msg = `Unknown keyframe key "${key}"${didYouMean(key, KEYFRAME_KEYS)}`;
+            const msg = say`Unknown keyframe key ${quoted(key)}${didYouMean(key, KEYFRAME_KEYS)}`;
             add("error", "invalid-prop", msg, [...ip, key], clipId);
           } else {
-            add("warning", "unknown-prop", `Unknown key "${key}"`, [...ip, key], clipId);
+            add("warning", "unknown-prop", say`Unknown key ${quoted(key)}`, [...ip, key], clipId);
           }
         }
         return;
       }
-      let message = issue.message;
+      let message = zodSays(issue);
       if (issue.code === "invalid_union") {
         const first = issue.errors[0]?.[0];
-        if (first) message = first.message;
+        if (first) message = zodSays(first);
       }
       add("error", "invalid-prop", message, ip, clipId);
     };
@@ -649,11 +671,11 @@ function validateOnce(
     for (const [key, value] of Object.entries(tr)) {
       const path = [...base, key];
       if (!(TRANSFORM_KEYS as readonly string[]).includes(key)) {
-        add("warning", "unknown-prop", `Unknown transform key "${key}"`, path, clipId);
+        add("warning", "unknown-prop", say`Unknown transform key ${quoted(key)}`, path, clipId);
         continue;
       }
       const r = numberAnimatable.safeParse(value);
-      if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value as never));
+      if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value));
       checkKeyframes(value, path, clipId);
     }
   }
@@ -667,7 +689,7 @@ function validateOnce(
         add(
           "error",
           "duplicate-id",
-          `Duplicate modifier id "${m.id}" in this clip`,
+          say`Duplicate modifier id ${quoted(m.id)} in this clip`,
           [...mp, "id"],
           clipId,
         );
@@ -676,7 +698,13 @@ function validateOnce(
         checkKeyframes(value, [...mp, "props", key], clipId);
       const def = modifiers.get(m.type);
       if (!def) {
-        add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
+        add(
+          "error",
+          "unknown-modifier",
+          say`Unknown modifier ${quoted(m.type)}`,
+          [...mp, "type"],
+          clipId,
+        );
         return;
       }
       checkValues(m.type, def.props, m.props, [...mp, "props"], clipId);
@@ -695,7 +723,7 @@ function validateOnce(
       add(
         "error",
         "unknown-component",
-        `Unknown component "${c.component}"`,
+        say`Unknown component ${quoted(c.component)}`,
         [...cp, "component"],
         clipId,
       );
@@ -707,7 +735,7 @@ function validateOnce(
     for (const [key, pd] of Object.entries(def.props)) {
       if (pd.kind !== "asset") continue;
       const value = Object.hasOwn(c.props, key) ? c.props[key] : pd.default;
-      const held = isKeyframed(value as never)
+      const held = isKeyframed(value)
         ? (value as { keyframes: ({ value?: unknown } | null)[] }).keyframes.map((k) => k?.value)
         : [value];
       // a warning: such a clip could always be added, and an edit may not add an error
@@ -734,23 +762,30 @@ function validateOnce(
       const path = [...base, key];
       const pd: PropDef | undefined = Object.hasOwn(defs, key) ? defs[key] : undefined;
       if (!pd) {
-        add("warning", "unknown-prop", `"${owner}" has no prop "${key}"`, path, clipId);
+        add(
+          "warning",
+          "unknown-prop",
+          say`${quoted(owner)} has no prop ${quoted(key)}`,
+          path,
+          clipId,
+        );
         continue;
       }
       const r = propValueSchema(pd).safeParse(value);
       if (!r.success) {
-        reportZod(r.error, path, clipId, isKeyframed(value as never));
+        reportZod(r.error, path, clipId, isKeyframed(value));
         continue;
       }
       for (const use of assetUses(pd, value, path)) {
         const asset = assetById.get(use.id);
         const want = use.def.meta.assetKind;
-        if (!asset) add("error", "unknown-asset", `Unknown asset "${use.id}"`, use.path, clipId);
+        if (!asset)
+          add("error", "unknown-asset", say`Unknown asset ${quoted(use.id)}`, use.path, clipId);
         else if (want && asset.type !== want)
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${use.id}" is ${asset.type}, expected ${want}`,
+            say`Asset ${quoted(use.id)} is ${asset.type}, expected ${want}`,
             use.path,
             clipId,
           );
@@ -758,11 +793,19 @@ function validateOnce(
     }
   }
 
+  // Stand-ins only help find other errors. Their synthetic positions are never played.
+  if (!places) {
+    const length = checkedProjectLength(project);
+    if (typeof length !== "number") {
+      add("error", "schema", length, ["tracks"]);
+      return { project: null, problems };
+    }
+  }
   return { project, problems };
 }
 
 /** ` (did you mean "x"?)` for the closest allowed key within 2 edits (or sharing its first 3 letters), else "". */
-function didYouMean(key: string, allowed: readonly string[]): string {
+function didYouMean(key: string, allowed: readonly string[]): Sentence {
   let best: string | undefined;
   let bestDistance = 3;
   for (const a of allowed) {
@@ -773,7 +816,7 @@ function didYouMean(key: string, allowed: readonly string[]): string {
       bestDistance = d;
     }
   }
-  return best === undefined ? "" : ` (did you mean "${best}"?)`;
+  return best === undefined ? say`` : say` (did you mean ${quoted(best)}?)`;
 }
 
 function editDistance(a: string, b: string): number {

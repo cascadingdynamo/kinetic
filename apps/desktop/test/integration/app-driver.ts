@@ -26,6 +26,8 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { type AXNode, auditNames } from "../helpers/accessible-names.js";
+import { appPids, reportDriverStart } from "../helpers/driver-start.js";
 import type { EditCommand } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
@@ -50,6 +52,7 @@ type Cmd =
   | { id: number; cmd: "closeWindow" }
   | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
+  | { id: number; cmd: "minimumSize" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
@@ -74,6 +77,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
+  | { id: number; cmd: "axNames" }
   | { id: number; cmd: "ime"; compose?: string; commit?: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
@@ -103,10 +107,12 @@ type WinOp =
   | { op: "prefs" }
   | { op: "zoom" }
   | { op: "axNode"; selector: string }
+  | { op: "axNames" }
   | { op: "ime"; compose?: string; commit?: string }
   | { op: "edit"; what: EditCommand };
 
 const send = (m: unknown) => process.send?.(m);
+reportDriverStart(send);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
 const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "eval",
@@ -116,6 +122,7 @@ const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "dragFiles",
   "reducedMotion",
   "axNode",
+  "axNames",
   "ime",
   "reload",
 ]);
@@ -226,6 +233,14 @@ async function axNodeOf(wc: Electron.WebContents, selector: string) {
         name: n.name?.value ?? null,
       }
     : null;
+}
+/** Keep large trees in the driver. Only names and findings travel over test IPC. */
+async function axNamesOf(wc: WebContents) {
+  attachDebugger(wc);
+  const { nodes } = (await wc.debugger.sendCommand("Accessibility.getFullAXTree")) as {
+    nodes: AXNode[];
+  };
+  return auditNames(nodes);
 }
 const errInfo = (e: unknown) =>
   e instanceof Error
@@ -429,18 +444,6 @@ trackMainWork(mainWork, ipcMain, StateStore);
 const snapshotWork = workTracker();
 trackSnapshots(snapshotWork, ProjectSnapshots);
 const letGoOfSnapshots = snapshotWaits(ProjectSnapshots);
-
-/**
- * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
- * crash handler, which keeps its database in the profile open and isn't in getAppMetrics. Its
- * pipe, named in the environment the browser hands its children, carries its pid.
- */
-function appPids(): number[] {
-  const pids = electronApp.getAppMetrics().map((m) => m.pid);
-  const handler = /crashpad_(\d+)_/.exec(process.env.CHROME_CRASHPAD_PIPE_NAME ?? "");
-  if (handler) pids.push(Number(handler[1]));
-  return pids;
-}
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
@@ -868,6 +871,8 @@ startWindowApp({
         return cwc.getZoomFactor();
       case "axNode":
         return await axNodeOf(cwc, o.selector);
+      case "axNames":
+        return await axNamesOf(cwc);
     }
   };
   const handle = async (c: Cmd): Promise<unknown> => {
@@ -963,6 +968,8 @@ startWindowApp({
         closeTextMenu?.();
         closeTextMenu = undefined;
         return { ok: true };
+      case "minimumSize":
+        return app.window.getMinimumSize();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "holdWrites":
@@ -1025,6 +1032,8 @@ startWindowApp({
         return await imeStep(wc, c);
       case "axNode":
         return await axNodeOf(wc, c.selector);
+      case "axNames":
+        return await axNamesOf(wc);
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
         // navigation, which the window refuses (will-navigate).

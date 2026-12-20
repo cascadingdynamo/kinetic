@@ -13,8 +13,15 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AGENT_NAME, CHANGE_BY } from "../shared/change-by.js";
-import { type FileIo, ioOf, parseJsonText, writeTextAtomic } from "./atomic-file.js";
-import { ensureLocalFolder, LOCAL_DIR } from "./project-local.js";
+import {
+  type FileIo,
+  ioOf,
+  MAX_SETTINGS_FILE_BYTES,
+  parseJsonText,
+  writeTextAtomic,
+} from "./atomic-file.js";
+import { readWithRetry } from "./keyed-file.js";
+import { ensureLocalFolder, kindOf, LOCAL_DIR } from "./project-local.js";
 import { hashOf, KEPT_REVISIONS, keepRevision, readRevision } from "./revisions.js";
 
 export const AGENT_WRITE = "agent-write.json";
@@ -69,7 +76,8 @@ export async function noteAgentWrite(
     ...(about.label ? { label: about.label.slice(0, MAX_LABEL) } : {}),
     ...(about.request ? { request: about.request } : {}),
   };
-  await writeNotes(dir, [...(await readAgentNotes(dir, io)), note].slice(-KEPT_NOTES), io);
+  const notes = await notesForUpdate(dir, io);
+  await writeNotes(dir, [...notes, note].slice(-KEPT_NOTES), io);
   return note.id;
 }
 
@@ -78,14 +86,43 @@ export async function noteAgentWrite(
 export async function dropAgentNotes(
   dir: string,
   ids: readonly string[],
-  io: Partial<FileIo> = {},
+  ioPart: Partial<FileIo> = {},
 ): Promise<void> {
-  const notes = await readAgentNotes(dir, io);
-  await writeNotes(
-    dir,
-    notes.filter((n) => !ids.includes(n.id)),
-    ioOf(io),
-  );
+  const drop = async (io: FileIo) => {
+    const notes = await notesForUpdate(dir, io);
+    const kept = notes.filter((n) => !ids.includes(n.id));
+    if (kept.length !== notes.length) await writeNotes(dir, kept, io);
+  };
+  // Retry a failed cleanup once, always from the current file. Don't restart the
+  // scanner wait if readWithRetry or writeTextAtomic already retried the file step.
+  const io = ioOf(ioPart);
+  let failedReads = 0;
+  let renames = 0;
+  try {
+    await drop({
+      ...io,
+      async readFile(...args) {
+        ++failedReads;
+        const bytes = await io.readFile(...args);
+        failedReads = 0;
+        return bytes;
+      },
+      rename(...args) {
+        ++renames;
+        return io.rename(...args);
+      },
+    });
+  } catch (e) {
+    if (e instanceof SyntaxError || failedReads > 1 || renames > 1) throw e;
+    await drop(io);
+  }
+}
+
+/** Only a missing file starts a new list. An observer's fallback must never reach disk (#428). */
+async function notesForUpdate(dir: string, io: FileIo): Promise<AgentNote[]> {
+  const path = join(dir, LOCAL_DIR, AGENT_WRITE);
+  if ((await kindOf(io, path)) === "missing") return [];
+  return notesOf(await readWithRetry(io, path));
 }
 
 /** Never through a link planted in .kinetic: the file goes in the folder itself. */
@@ -101,11 +138,19 @@ export async function readAgentNotes(
   ioPart: Partial<FileIo> = {},
 ): Promise<AgentNote[]> {
   try {
-    const file = parseJsonText(await ioOf(ioPart).readFile(join(dir, LOCAL_DIR, AGENT_WRITE)));
-    return (Array.isArray(file) ? file : [file]).map(noteOf).filter((n) => n !== null);
+    const io = ioOf(ioPart);
+    const folder = join(dir, LOCAL_DIR);
+    const file = join(folder, AGENT_WRITE);
+    if ((await kindOf(io, folder)) !== "dir" || (await kindOf(io, file)) !== "file") return [];
+    return notesOf(await io.readFile(file, MAX_SETTINGS_FILE_BYTES));
   } catch {
     return [];
   }
+}
+
+function notesOf(bytes: Buffer): AgentNote[] {
+  const file = parseJsonText(bytes);
+  return (Array.isArray(file) ? file : [file]).map(noteOf).filter((n) => n !== null);
 }
 
 function noteOf(note: unknown): AgentNote | null {

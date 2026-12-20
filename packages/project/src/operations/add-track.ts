@@ -1,3 +1,4 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
@@ -47,21 +48,25 @@ export const addTrack: Operation<AddTrackPayload> = {
   }) as z.ZodType<AddTrackPayload>,
 
   validate(doc, p) {
-    if (!Array.isArray(doc.tracks)) return "tracks in project.json is not a list";
+    if (!Array.isArray(doc.tracks)) return say`tracks in project.json is not a list`;
     const t = p.track;
-    if (t.kind !== "visual" && t.kind !== "audio") return "A track's kind must be visual or audio";
-    if (typeof t.name !== "string") return "A track needs a name (text)";
+    if (t.kind !== "visual" && t.kind !== "audio")
+      return say`A track's kind must be visual or audio`;
+    if (typeof t.name !== "string") return say`A track needs a name (text)`;
     if (t.id !== undefined) {
-      if (typeof t.id !== "string" || t.id === "") return "A track id must be a non-empty string";
-      if (takenIds(doc).has(t.id)) return `The id "${t.id}" is already used in this project`;
+      if (typeof t.id !== "string" || t.id === "")
+        return say`A track id must be a non-empty string`;
+      if (takenIds(doc).has(t.id))
+        return say`The id ${quoted(t.id)} is already used in this project`;
     }
-    if (t.clips !== undefined && !Array.isArray(t.clips)) return "A track's clips must be a list";
+    if (t.clips !== undefined && !Array.isArray(t.clips))
+      return say`A track's clips must be a list`;
     // its undo would remove clips under a lock, which the lock rule refuses
     if (t.locked === true && Array.isArray(t.clips) && t.clips.length > 0)
-      return "A new track can't be locked with clips on it. Add it unlocked, then lock it.";
+      return say`A new track can't be locked with clips on it. Add it unlocked, then lock it.`;
     const n = doc.tracks.length;
     if (p.index !== undefined && p.index > n)
-      return `index ${p.index} is past the end of the tracks (${n} tracks)`;
+      return say`index ${p.index} is past the end of the tracks (${n} tracks)`;
     return null;
   },
 

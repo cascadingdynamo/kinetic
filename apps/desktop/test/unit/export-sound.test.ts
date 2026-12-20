@@ -96,6 +96,6 @@ it("is said where an export is described, and nothing tells an agent to export a
 });
 
 it("is still true: once the encoder takes sound, export-sound.ts and its uses go (#435)", () => {
-  const encoder = fileURLToPath(new URL("../../src/worker/encoder.ts", import.meta.url));
+  const encoder = fileURLToPath(new URL("../../src/host/encoder.ts", import.meta.url));
   expect(readFileSync(encoder, "utf8")).not.toMatch(/audio/i);
 });

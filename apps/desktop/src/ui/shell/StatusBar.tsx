@@ -11,6 +11,7 @@ import {
 } from "./status-items.js";
 
 export interface StatusBarProps {
+  inert?: boolean;
   left?: ReactNode;
   right?: ReactNode;
   /** Show the items extensions registered (off in the #kit showcase). Default true. */
@@ -84,10 +85,10 @@ function Registered({ items }: { items: readonly StatusItemEntry[] }) {
 }
 
 /** Registered items follow each side's slot, so the app version stays last on the right. */
-export function StatusBar({ left, right, items = true }: StatusBarProps) {
+export function StatusBar({ left, right, items = true, inert }: StatusBarProps) {
   useSyncExternalStore(subscribeStatusItems, getStatusItemsVersion);
   return (
-    <footer className="k-statusbar">
+    <footer className="k-statusbar" inert={inert}>
       <div className="k-statusbar-left">
         {left}
         {items && <Registered items={statusItems("left")} />}

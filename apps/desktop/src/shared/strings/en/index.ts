@@ -28,6 +28,7 @@ import { timelineClips } from "./timeline-clips.js";
 import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
 import { videoSettings } from "./video-settings.js";
+import { zoneEditor } from "./zone-editor.js";
 
 /**
  * The English strings by area file: the file name to its table. A key must be in one file only
@@ -47,6 +48,7 @@ export const areas = {
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
+  "zone-editor": zoneEditor,
   layout: layout,
   "output-checks": outputChecks,
   kit: kit,
@@ -85,6 +87,7 @@ export const en = {
   ...dock,
   ...preview,
   ...safeZones,
+  ...zoneEditor,
   ...layout,
   ...outputChecks,
   ...kit,

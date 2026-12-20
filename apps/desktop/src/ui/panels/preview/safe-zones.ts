@@ -11,6 +11,7 @@
  *   has several (off unless that entry is chosen);
  * - `view.safeZones.crop` "Safe Zones: Crop Marks" and `view.safeZones.showOptional` "Safe Zones:
  *   Show Optional Areas" (off while None is chosen);
+ * - `view.safeZones.edit` "Edit Safe Zones…": opens a separate library draft in the main window;
  * - `view.safeZones.showFolder` "Show Safe Zones Folder": opens the library folder (made if
  *   missing) in the file manager.
  * The entry and viewer commands follow the library: they are registered again whenever it is read.
@@ -34,6 +35,7 @@ import {
   SAFE_ZONES_SHOW_OPTIONAL_ID,
 } from "../../../shared/settings/core.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
+import { setOverlay } from "../../commands/overlays.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { sendDiag } from "../../diagnostics.js";
 import { appendOutput } from "../../output/log.js";
@@ -49,6 +51,7 @@ import { saveSetting } from "../../settings/feedback.js";
 import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
+import { focusAppWindow, MAIN_WINDOW } from "../../window-scope.js";
 import { CMD } from "./safe-zones-menu.js";
 
 const s = () => useStore.getState();
@@ -279,6 +282,23 @@ export function registerSafeZoneCommands(): () => void {
       checked: () => getValue(SAFE_ZONES_SHOW_OPTIONAL_ID) === true,
       run: async () => {
         await toggleSafeZonesShowOptional();
+      },
+    },
+    {
+      id: CMD.edit,
+      get title() {
+        return t("command.safeZones.edit");
+      },
+      get does() {
+        return t("command.safeZones.edit.does");
+      },
+      opens: true,
+      category: "View",
+      menu: false,
+      needsProject: true,
+      run: () => {
+        setOverlay("zoneEditor", { in: MAIN_WINDOW });
+        focusAppWindow(MAIN_WINDOW);
       },
     },
     {

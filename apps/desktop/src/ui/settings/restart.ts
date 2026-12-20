@@ -17,10 +17,14 @@
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
+import { notifyAll } from "../listeners.js";
+import { holdClose } from "../look/kit/close-guard.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
+import { restoreFocus } from "../look/kit/focus-modality.js";
 import { onEnding, settleEndingInput } from "../shell/app-ending.js";
+import { blockingInput } from "../shell/unsaved-ending.js";
 import { useStore } from "../store.js";
-import { carryWindow } from "../window-scope.js";
+import { carryWindow, focusAppWindow, MAIN_WINDOW, windowDocument } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
 import { sayFollowUp } from "./feedback.js";
 import {
@@ -89,7 +93,8 @@ export function showRestartPrompt(): Promise<"failed" | undefined> {
     run: restartThenWait,
     busy: t("settings.restart.saving"),
   }).then(
-    () => undefined,
+    // Restart Now may have returned focus to invalid text. Keep its window open.
+    (yes) => (yes && blockingInput() ? ("failed" as const) : undefined),
     () => {
       back(sayRestartFailed);
       return "failed" as const;
@@ -149,7 +154,8 @@ export function restartAfterwards(
       // the change may have set everything back to what this run started with
       if (restartPending().length === 0) return;
       try {
-        await restartThenWait(handedOff);
+        const blocked = await restartThenWait(handedOff);
+        if (blocked) return blocked.say;
       } catch {
         return () => back(sayRestartFailed);
       }
@@ -163,38 +169,84 @@ export function restartAfterwards(
 
 /** Restarts, then never resolves: main exits once its restart has saved, and until it has the
     question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does.
-    Resolves false, closing the question quietly, when a launch turned the restart back (#147).
+    A launch that turns the restart back closes the question quietly (#147). Invalid input
+    returns a step for the kit to run once the question has released focus.
     `handedOff` once the request is sent: the restart is main's work from then on. */
-async function restartThenWait(handedOff: HandedOff): Promise<false> {
-  const restarted = restartKinetic();
+async function restartThenWait(handedOff: HandedOff) {
+  const restarted = startRestart("question");
+  if (typeof restarted === "function") return { changed: false, say: restarted };
   handedOff();
   // nothing restarted: the question closes, and nothing is said
   if ((await restarted) === "cancelled") return false;
   return new Promise<never>(() => {});
 }
 
-// a settings write not handed to main yet is part of what the page saves in every ending
-onEnding(settingsWritesHanded);
+onEnding(async () => {
+  await settingsWritesHanded();
+  // Main can wait on project writes before it hides the windows. Check any typing in that gap.
+  if (isRestarting() && blockingInput()) throw new Error("Unsaved input during restart");
+});
 
 /**
  * Restart now: main runs the one ending (`endRun`, strict, which asks the page to save what it
  * holds: shell/app-ending.ts) and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
  * saved; the caller says so (`sayRestartFailed`). "cancelled", still running, when a launch
- * turned it back (#147): nothing to say, the launch's folder opens.
+ * turned it back (#147) or a field needs correction (#286).
  */
-export function restartKinetic(): Promise<"cancelled" | undefined> {
+export async function restartKinetic(): Promise<"cancelled" | undefined> {
+  const restarted = startRestart("command");
+  if (typeof restarted === "function") {
+    restarted();
+    return "cancelled";
+  }
+  return restarted;
+}
+
+/** A question must close before its caller can return focus to the field. */
+function startRestart(from: "command" | "question") {
+  return blockingInput() ?? sendRestart(from === "command");
+}
+
+async function sendRestart(direct: boolean) {
+  const focused = direct ? windowDocument(SETTINGS_WINDOW)?.activeElement : undefined;
   // a value still being typed (Settings' field, never left) is sent before main refuses writes;
   // its write is then part of what the restart's ending waits for
   settleEndingInput();
-  restarting++;
-  return window.kinetic.app.restart().finally(() => {
-    restarting--;
-  });
+  // The question already blocks interaction. For the direct command, keep Settings inert too:
+  // search or a section change could unmount the field while main cannot accept its value.
+  // Main may never answer, so this hold must leave the OS free to end the app.
+  const release = direct
+    ? holdClose(() => focusAppWindow(MAIN_WINDOW), { in: MAIN_WINDOW, window: false })
+    : undefined;
+  if (++restarting === 1) notifyAll(restartListeners, "restart");
+  try {
+    return await window.kinetic.app.restart();
+  } finally {
+    release?.();
+    if (--restarting === 0) {
+      // Main has restored the windows. Already delivered input takes priority over the old focus.
+      const field = blockingInput();
+      notifyAll(restartListeners, "restart");
+      if (field) field();
+      else if (focused) restoreFocus(focused);
+    }
+  }
 }
 
 /** Restarts asked of main and not answered yet. */
 let restarting = 0;
+const isRestarting = () => restarting > 0;
+const restartListeners = new Set<() => void>();
+function watchRestart(listener: () => void): () => void {
+  restartListeners.add(listener);
+  return () => restartListeners.delete(listener);
+}
+
+/** Main refuses new settings writes while it prepares a restart. */
+export function useRestarting(): boolean {
+  return useSyncExternalStore(watchRestart, isRestarting, isRestarting);
+}
 
 /**
  * Whether main's once-a-session "Couldn't save settings" notice is the failure of a restart under
@@ -204,5 +256,5 @@ let restarting = 0;
  * while the restart is still under way. With Settings closed, the toast shows as before.
  */
 export function restartSaysSaveFailure(): boolean {
-  return restarting > 0 && getWindow(SETTINGS_WINDOW) !== undefined;
+  return isRestarting() && getWindow(SETTINGS_WINDOW) !== undefined;
 }

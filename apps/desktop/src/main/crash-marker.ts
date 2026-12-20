@@ -11,9 +11,10 @@
  * in a second file, `unseen-crash.json`, until the user dismisses the dialog about it. So the
  * next launch tells them even if they then quit normally, and keeps telling them until seen.
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type CrashSummary, WINDOW_PROCS } from "../diagnostics/index.js";
+import { writeJsonSync } from "./atomic-file.js";
 
 const FILE = "session.marker";
 const UNSEEN = "unseen-crash.json";
@@ -31,11 +32,11 @@ interface Unseen {
   at: string;
 }
 
-function write(dir: string, m: Marker | Unseen, name = FILE): void {
-  const file = join(dir, name);
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(m));
-  renameSync(tmp, file); // atomic: a kill never leaves half a marker
+/** Atomic (a kill never leaves half a marker), a busy file tried again, the temp file removed on
+    failure (`writeJsonSync`). Never throws: false when it couldn't be written (a full disk, a
+    read-only profile, a folder in its place). */
+function write(dir: string, m: Marker | Unseen, name = FILE): boolean {
+  return writeJsonSync(dir, name, m);
 }
 
 function read(dir: string): Marker | "unreadable" | undefined {
@@ -67,8 +68,10 @@ function readUnseen(dir: string): Unseen | undefined {
       return { since: u.since, at: u.at };
     return { since: new Date(0).toISOString(), at: new Date(0).toISOString() };
   } catch (e) {
-    // missing: nothing recorded; unreadable: still a crash the user hasn't seen
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    // missing: nothing recorded; unreadable: still a crash the user hasn't seen. A folder in its
+    // place was never written by Kinetic (and no dismissal could remove it): nothing recorded.
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "EISDIR") return undefined;
     return { since: new Date(0).toISOString(), at: new Date(0).toISOString() };
   }
 }
@@ -97,12 +100,16 @@ export function clearFatalCrash(dir: string): void {
   }
 }
 
-/** A window session starts. Synchronous, so it is on disk before anything can go wrong. */
-export function markRunning(dir: string, now: Date = new Date()): void {
-  write(dir, { state: "running", startedAt: now.toISOString() });
+/**
+ * A window session starts. Synchronous, so it is on disk before anything can go wrong. Never
+ * throws: false when the marker couldn't be written, so this session can't be told apart from a
+ * crash at the next start (the caller says so instead of the next start's crash dialog).
+ */
+export function markRunning(dir: string, now: Date = new Date()): boolean {
+  return write(dir, { state: "running", startedAt: now.toISOString() });
 }
 
-/** The window session is quitting normally. Safe to call more than once. */
+/** The window session is quitting normally. Safe to call more than once. Never throws. */
 export function markCleanExit(dir: string, now: Date = new Date()): void {
   const m = read(dir);
   if (m === undefined || m === "unreadable") return;

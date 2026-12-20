@@ -6,6 +6,7 @@ export {
   type BoundsEnv,
   type BoundsFn,
   type ComponentDef,
+  ComponentDefError,
   type ComponentRegistry,
   DRAW_HELPER_WORDS,
   DRAW_TIME_FIELDS,
@@ -28,6 +29,7 @@ export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export { exportWarnings, NO_SOUND_YET } from "./export-sound.js";
 export {
   copyJson,
+  jsonBytes,
   MAX_JSON_DEPTH,
   MAX_PAYLOAD_DEPTH,
   tooDeepAt,
@@ -77,9 +79,34 @@ export {
   propProblem,
   propValueSchema,
 } from "./props.js";
+export {
+  capitalized,
+  dotted,
+  fileNamed,
+  joined,
+  jsonOf,
+  listed,
+  named,
+  noHiddenBreaks,
+  oneLine,
+  pathText,
+  plain,
+  type Quoted,
+  quoted,
+  renamed,
+  type Sentence,
+  say,
+  sentences,
+  shortened,
+  sliced,
+  uncapitalized,
+  zodSays,
+} from "./quote.js";
 export { seededRandom } from "./random.js";
 export {
   type ClipError,
+  type ClipSaid,
+  clipErrorText,
   ERROR_PLACEHOLDER_COLOR,
   type RenderAssets,
   type RenderOptions,

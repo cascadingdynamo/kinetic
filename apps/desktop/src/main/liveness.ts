@@ -45,17 +45,23 @@ export class HeartbeatMonitor {
     this.coldLimit = Math.max(o.timeoutMs, o.coldTimeoutMs ?? o.timeoutMs);
   }
 
+  /** The latest a tick ran since the last beat, past `tickMs`: main's own event-loop lag, so a
+      stall report tells a blocked main from a blocked page (#570). */
+  lagMs = 0;
+
   /** A heartbeat (or any sign of life) arrived. */
   beat(): void {
     this.lastBeat = this.now();
+    this.lagMs = 0;
   }
 
   /**
-   * The host has drawn a frame, so the GPU process is up: the normal limit applies from now on,
-   * for every later page too (a new page does not restart the GPU process).
+   * Every frame is a sign of life. The first shows the GPU process is up, so the normal silence
+   * limit applies from then on, even across page restarts (the GPU process outlives the page).
    */
   warm(): void {
     this.warmed = true;
+    this.beat();
   }
 
   /**
@@ -74,6 +80,7 @@ export class HeartbeatMonitor {
   reset(): void {
     this.lastBeat = this.now();
     this.lastTick = this.lastBeat;
+    this.lagMs = 0;
   }
 
   /** Returns the silence in ms if the page should be considered frozen, else undefined. */
@@ -81,9 +88,11 @@ export class HeartbeatMonitor {
     const t = this.now();
     const gap = t - this.lastTick;
     this.lastTick = t;
+    this.lagMs = Math.max(this.lagMs, gap - this.o.tickMs);
     // The checker itself was late: we were not running, so the page could not be heard either.
     if (gap > Math.max(2000, this.o.tickMs * 4)) {
       this.lastBeat = t;
+      this.lagMs = 0;
       return undefined;
     }
     const silent = t - this.lastBeat;

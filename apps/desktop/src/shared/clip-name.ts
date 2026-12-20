@@ -2,7 +2,7 @@
 export const textOf = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() !== "" ? v : undefined;
 
-/** A clip's shown name, in the Timeline and in a question to the user: its own, else its component
-    or (an audio clip) its asset's id, else its id. */
+/** The Timeline, History and edit questions show an unnamed clip by its component
+    or audio asset id. The clip id is the last resort. */
 export const clipName = (c: Readonly<Record<string, unknown>>): string =>
   textOf(c.name) ?? textOf(c.component) ?? textOf(c.asset) ?? String(c.id);

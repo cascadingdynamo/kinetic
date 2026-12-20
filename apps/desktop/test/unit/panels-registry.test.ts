@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { MAIN_MIN } from "../../src/main/window-host.js";
+import { floorsFor, groupMin, layoutRects, leavesOf } from "../../src/ui/layout/dock-tree.js";
+import { BUILT_IN_PRESETS, presetTree } from "../../src/ui/layout/presets.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import {
   DEFAULT_PANEL_MIN,
@@ -9,6 +12,7 @@ import {
   registerPanel,
   subscribePanels,
 } from "../../src/ui/panels/registry.js";
+import { tokenPx } from "./look-scan.js";
 
 describe("panel registry", () => {
   it("the built-in panels appear in the registry with their default places", () => {
@@ -103,5 +107,27 @@ describe("panel registry: minimum sizes", () => {
   it("minOf is one stable function (the planner's cache keys on it)", async () => {
     const again = await import("../../src/ui/panels/registry.js");
     expect(again.minOf).toBe(minOf);
+  });
+});
+
+describe("the main window's minimum (#78)", () => {
+  it("holds every built-in layout's floor, with the shell's bars and the dock's gutter", () => {
+    registerBuiltInPanels();
+    const known = getPanels().map((p) => p.id);
+    const gap = tokenPx("--k-dock-gap");
+    const bars = tokenPx("--k-bar-h") + tokenPx("--k-status-h");
+    const area = { x: 0, y: 0, w: MAIN_MIN.width - 2 * gap, h: MAIN_MIN.height - 2 * gap - bars };
+    for (const name of BUILT_IN_PRESETS) {
+      const t = presetTree(name, known);
+      if (!t) throw new Error(name);
+      const boxes = layoutRects(t, area, gap, floorsFor(t, minOf, gap));
+      for (const group of leavesOf(t)) {
+        const box = boxes.get(group.id);
+        const min = groupMin(group, minOf);
+        const label = `${name} group ${group.id}`;
+        expect(box?.w, label).toBeGreaterThanOrEqual(min.width);
+        expect(box?.h, label).toBeGreaterThanOrEqual(min.height);
+      }
+    }
   });
 });

@@ -1,11 +1,13 @@
 /** `check`: what is wrong with the project, and with a range, which clips fail to draw. */
+
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, joined, named, quoted, type Sentence, say } from "@kinetic/engine";
 import { componentHints, isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
+import { runTool } from "../../src/main/mcp/run-tool.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
 import { check, MAX_CALL_MS, MAX_DRAW_MS } from "../../src/main/mcp/tools/check.js";
 import type { RenderHost } from "../../src/main/render-host.js";
@@ -24,7 +26,7 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-const failure = (frame: number, message = "values is empty") => ({
+const failure = (frame: number, message: Sentence = say`values is empty`) => ({
   clipId: "c1",
   component: "Badge",
   frame,
@@ -112,14 +114,21 @@ describe("without a range", () => {
   });
 
   it("gives each problem with its clip's name and where it is, errors first", async () => {
-    const at = { severity: "warning", message: "Odd.", path: [], file: "a.ts", line: 3, column: 2 };
+    const at = {
+      severity: "warning",
+      message: say`Odd.`,
+      path: [],
+      file: "a.ts",
+      line: 3,
+      column: 2,
+    };
     host.inspect.mockResolvedValueOnce({
       problems: [
         { ...at, code: "literal-in-draw" } as Problem,
         {
           severity: "error",
           code: "invalid-prop",
-          message: "Bad.",
+          message: say`Bad.`,
           path: ["tracks", 0, "clips", 0, "props", "size"],
           clipId: "c1",
         },
@@ -133,14 +142,14 @@ describe("without a range", () => {
       {
         severity: "error",
         code: "invalid-prop",
-        message: "Bad.",
+        message: say`Bad.`,
         clip: { id: "c1", name: "c1" },
         path: "tracks.0.clips.0.props.size",
       },
       {
         severity: "warning",
         code: "literal-in-draw",
-        message: "Odd.",
+        message: say`Odd.`,
         file: "a.ts",
         line: 3,
         column: 2,
@@ -153,7 +162,7 @@ describe("without a range", () => {
     const of = (code: "unknown-component" | "component-build" | "schema") => ({
       severity: "error" as const,
       code,
-      message: "No.",
+      message: say`No.`,
       path: [],
     });
     host.inspect.mockResolvedValueOnce({
@@ -179,7 +188,7 @@ describe("without a range", () => {
   });
 
   it("gives what blocks the drawing, not an error inside Kinetic", async () => {
-    const problems = [{ severity: "error", code: "schema", message: "No.", path: [] }];
+    const problems = [{ severity: "error", code: "schema", message: say`No.`, path: [] }];
     host.inspect.mockRejectedValueOnce(
       Object.assign(new Error("x"), { name: "RenderBlockedError", problems }),
     );
@@ -191,20 +200,33 @@ describe("without a range", () => {
     host.inspect.mockRejectedValueOnce(new Error("the window is gone"));
     await expect(call()).rejects.toThrow("the window is gone");
   });
+
+  it("sends an unidentified process loss to the user without starting another draw", async () => {
+    const problems = [{ severity: "error", code: "crashed", message: say`Paused.`, path: [] }];
+    host.inspect.mockRejectedValueOnce(
+      Object.assign(new Error("paused"), { name: "RenderBlockedError", problems }),
+    );
+    expect(await told({ from_frame: 0 })).toMatchObject({
+      ok: false,
+      drawn_frames: 0,
+      problems: [{ code: "crashed", fix: expect.stringMatching(/ask the user.*Preview/) }],
+    });
+    expect(host.checkFrames).not.toHaveBeenCalled();
+  });
 });
 
 describe("asked again in the same session", () => {
   const values = (...what: string[]): Problem => ({
     severity: "suggestion",
     code: "literal-in-draw",
-    message: `Card has ${what.length} fixed values.`,
+    message: say`Card has ${what.length} fixed values.`,
     path: [],
     file: "components/Card.ts",
     line: 4,
     places: what.map((w, i) => ({ what: w, line: 4 + i })),
   });
-  const warning: Problem = { severity: "warning", code: "odd-size", message: "Odd.", path: [] };
-  const broken: Problem = { severity: "error", code: "schema", message: "No.", path: [] };
+  const warning: Problem = { severity: "warning", code: "odd-size", message: say`Odd.`, path: [] };
+  const broken: Problem = { severity: "error", code: "schema", message: say`No.`, path: [] };
   const find = (...problems: Problem[]) =>
     host.inspect.mockResolvedValueOnce({ problems, components: {} });
   const codes = (a: Answer) => a.problems.map((p) => p.code);
@@ -264,7 +286,7 @@ describe("asked again in the same session", () => {
     const unknown = (path: Problem["path"], clipId = "c1"): Problem => ({
       severity: "warning",
       code: "unknown-prop",
-      message: '"Blur" has no prop "zap"',
+      message: say`"Blur" has no prop "zap"`,
       path: [...path, "props", "zap"],
       clipId,
     });
@@ -311,7 +333,7 @@ describe("asked again in the same session", () => {
       const cuts = (...frames: number[]): Problem => ({
         severity: "suggestion",
         code: "hidden-cuts",
-        message: `Cuts at frame ${frames.join()}`,
+        message: say`Cuts at frame ${joined(frames.map(named), ",")}`,
         path: at(0, 0),
         clipId: "c1",
         places: frames.map((f) => ({ what: `frame ${f}` })),
@@ -328,7 +350,7 @@ describe("asked again in the same session", () => {
   it("doesn't take for given what didn't fit", async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
       ...warning,
-      message: `${i} ${"x".repeat(300)}`,
+      message: `${i} ${"x".repeat(300)}` as Sentence,
     }));
     find(...many);
     const first = await told();
@@ -340,6 +362,41 @@ describe("asked again in the same session", () => {
   });
 
   describe("when not everything fits", () => {
+    it("counts escaped line breaks in the text sent to the agent", async () => {
+      const many = Array.from({ length: 6 }, (_, i) => ({
+        ...warning,
+        path: [i],
+        clipId: `c${i}`,
+        muted: { reason: `line one${"\u2028".repeat(290)}` },
+      }));
+      find(...many);
+      const answer = await runTool(
+        check,
+        {},
+        {
+          project: async () => project,
+          renderer: async () => ({ ...host, renderFrame: vi.fn() }),
+          signal: new AbortController().signal,
+          agent: "agent:test",
+          gate: async () => ({ access: "allowed" }),
+          powers: vi.fn(),
+          reads: vi.fn(),
+          settings: { list: vi.fn(), get: vi.fn() },
+          isOutside: vi.fn(),
+          report: (e) => {
+            throw e;
+          },
+        },
+      );
+      const text = answer.content.map((c) => ("text" in c ? c.text : "")).join("");
+      expect(text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      expect(text).not.toContain("\u2028");
+      const data = JSON.parse(text) as Answer;
+      expect(data).toEqual(answer.structuredContent);
+      expect(data.muted.map((p) => p.clip)).toMatchObject(many.map((p) => ({ id: p.clipId })));
+      for (const p of data.muted) expect(p.reason).toMatch(/^line one\u2028+…$/);
+    });
+
     it("tells that `more` needs the project when several are open", () => {
       expect(check.input.shape.more.description).toMatch(/`project` when several are open/);
     });
@@ -387,7 +444,7 @@ describe("asked again in the same session", () => {
     it("reaches what comes after many errors, and then looks at the project again", async () => {
       const many = Array.from({ length: 40 }, (_, i) => ({
         ...broken,
-        message: `${i} ${"x".repeat(400)}`,
+        message: `${i} ${"x".repeat(400)}` as Sentence,
       }));
       find(...many, warning);
       const seen = [...(await told()).problems];
@@ -407,6 +464,21 @@ describe("asked again in the same session", () => {
 });
 
 describe("with a range", () => {
+  it("closes quotes in both a project problem and a drawing failure", async () => {
+    const message = say`Bad ${quoted("x".repeat(600))}.`;
+    host.inspect.mockResolvedValueOnce({
+      problems: [{ severity: "warning", code: "invalid-prop", message, path: [] }],
+      components: {},
+    });
+    host.draw.mockResolvedValueOnce([failure(0, message)]);
+    const { problems } = await told({ from_frame: 0, to_frame: 0 });
+    expect(problems).toHaveLength(2);
+    for (const p of problems) {
+      expect(p.message).toMatch(/^Bad "x+"…$/);
+      expect(JSON.stringify(p.message).length - 2).toBeLessThanOrEqual(500);
+    }
+  });
+
   it("draws it, and names the clip and the first frame that failed", async () => {
     change((json) => {
       // clips have had names since version 2
@@ -426,7 +498,7 @@ describe("with a range", () => {
       {
         severity: "error",
         code: "draw-threw",
-        message: "values is empty",
+        message: say`values is empty`,
         clip: { id: "c1", name: "Badge A" },
         at_frame: 10,
         failed_frames: 3,
@@ -457,11 +529,11 @@ describe("with a range", () => {
   it("gives one problem for a clip that fails in one place, whatever its message says", async () => {
     const at = (line: number) => ({ location: { file: "components/Badge.ts", line, column: 3 } });
     const fails: object[] = [
-      { ...failure(0, "no value at 0"), ...at(5) },
-      { ...failure(1, "no value at 1"), ...at(5) },
-      { ...failure(2, "other"), ...at(9) },
-      { ...failure(3, "draw() took longer than 3000 ms"), kind: "timed-out" },
-      { ...failure(4, "draw() was disabled"), kind: "timed-out" },
+      { ...failure(0, say`no value at 0`), ...at(5) },
+      { ...failure(1, say`no value at 1`), ...at(5) },
+      { ...failure(2, say`other`), ...at(9) },
+      { ...failure(3, say`draw() took longer than 3000 ms`), kind: "timed-out" },
+      { ...failure(4, say`draw() was disabled`), kind: "timed-out" },
     ];
     host.draw.mockImplementation(async (frame) => [fails[frame]] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 4 });
@@ -478,6 +550,7 @@ describe("with a range", () => {
     ["missing-asset", /asset/],
     ["impure-call", /time\.random/],
     ["timed-out", /less work/],
+    ["crashed", /ask the user.*Live Checks/],
   ])("says what to do about %s", async (kind, fix) => {
     host.draw.mockResolvedValueOnce([{ ...failure(0), kind }] as never);
     const { problems } = await told({ from_frame: 0, to_frame: 0 });
@@ -514,7 +587,7 @@ describe("with a range", () => {
     for (const range of [{ from_frame: 9, to_frame: 3 }, { from_frame: 30 }, { to_frame: 30 }])
       expect(await call(range), JSON.stringify(range)).toMatchObject({
         code: "check.badRange",
-        fix: "Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.",
+        fix: say`Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.`,
       });
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
@@ -575,9 +648,11 @@ describe("with a range", () => {
   });
 
   it("says whose message a fault has when it differs on each frame", async () => {
-    host.draw.mockImplementation(async (frame) => [failure(frame, `no value at ${frame}`)]);
+    host.draw.mockImplementation(async (frame) => [failure(frame, say`no value at ${frame}`)]);
     const { problems } = await told({ from_frame: 4, to_frame: 6 });
-    expect(problems).toMatchObject([{ message: "no value at 4", at_frame: 4, failed_frames: 3 }]);
+    expect(problems).toMatchObject([
+      { message: say`no value at 4`, at_frame: 4, failed_frames: 3 },
+    ]);
     expect(check.description).toMatch(/`message` is from the first of them/);
   });
 
@@ -765,7 +840,7 @@ it("fits the budget with many long problems, and says how many it left out", asy
   const problem = {
     severity: "warning",
     code: "invalid-prop",
-    message: "m".repeat(3000),
+    message: say`m`.repeat(3000),
     path: [],
   };
   host.inspect.mockResolvedValueOnce({

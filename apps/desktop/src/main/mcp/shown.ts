@@ -263,7 +263,8 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
         const { path, value, as, text = "", last } = entries.shift() as (typeof entries)[number];
         if (as !== undefined) r.text += text;
         if (as !== undefined && !last) continue;
-        const whole = as === undefined ? value : as === "text" ? r.text : JSON.parse(r.text);
+        const whole =
+          as === undefined ? value : as === "text" ? r.text : (JSON.parse(r.text) as unknown);
         r.text = "";
         const [group = "", name = ""] = path;
         if (group === "modifiers" && name === "#order") r.order = whole as string[];

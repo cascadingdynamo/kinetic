@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj } from "./clips.js";
 import { createOperationContext } from "./context.js";
@@ -102,8 +103,8 @@ export const restoreValues: Operation<RestoreValuesPayload> = {
 
   validate(doc, p) {
     for (const v of p.values) {
-      if (v.path.some((k) => k.startsWith("#"))) return `${valueLabel(v)} is not a value`;
-      if (locateAt(doc, v) === null) return `${valueLabel(v)} is no longer in project.json`;
+      if (v.path.some((k) => k.startsWith("#"))) return say`${valueLabel(v)} is not a value`;
+      if (locateAt(doc, v) === null) return say`${valueLabel(v)} is no longer in project.json`;
     }
     return null;
   },

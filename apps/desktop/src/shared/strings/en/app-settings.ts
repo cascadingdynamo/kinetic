@@ -246,6 +246,11 @@ export const appSettings = {
     slot: "toast",
     note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
   },
+  "settings.notice.skipped": {
+    text: "{count, plural, one {# setting} other {# settings}} left in {kept} during upgrade",
+    slot: "toast",
+    note: "Warning on upgrading settings. {count} values were nested too deeply for the new file. {kept} names the original backup, such as settings.v1.json.",
+  },
   "settings.notice.badValues": {
     text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",
@@ -270,6 +275,16 @@ export const appSettings = {
     text: "The window stopped responding and was restarted",
     slot: "toast",
     note: "Warning toast after the app's window crashed and was reloaded; the open project comes back.",
+  },
+  "app.startFailed": {
+    text: "Kinetic couldn't start.",
+    slot: "errorWhat",
+    note: "Title of the system error box when the app can't open its window at all (a full disk, a folder it can't use). The system's own reason, in English, is shown under it.",
+  },
+  "app.notice.notLogged": {
+    text: "Couldn't write to Kinetic's folder; this run isn't logged",
+    slot: "toast",
+    note: "Warning toast at start: Kinetic's own folder (its settings and diagnostics folder) can't be written, for example a full disk or no permission. The app works, but this session keeps no log file, no crash reports, and the next start can't tell whether it closed unexpectedly.",
   },
   "settings.output.runsKept.title": {
     text: "Runs Kept",

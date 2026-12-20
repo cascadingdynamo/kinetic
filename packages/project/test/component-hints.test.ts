@@ -268,7 +268,7 @@ describe("componentHints", () => {
     const name = (file: string) =>
       componentHints("function f() { const size = 7; }", file)[0]?.message.split(" has ")[0];
     expect(name("components/Glow.ts")).toBe("Glow");
-    expect(name("components/lib/draw.ts")).toBe("lib/draw.ts");
+    expect(name("components/lib/draw.ts")).toBe('"lib/draw.ts"');
   });
 
   it("cuts a long text short", () => {

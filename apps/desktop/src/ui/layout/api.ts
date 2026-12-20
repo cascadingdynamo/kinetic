@@ -10,7 +10,13 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { commandStatesChanged, isTextEntry, runCommand } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
-import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
+import { TABBABLE } from "../look/kit/Dialog.js";
+import {
+  insideMenu,
+  isParkedFocus,
+  keepFocusAcross,
+  lastModality,
+} from "../look/kit/focus-modality.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
@@ -92,6 +98,37 @@ const changeListeners = new Set<() => void>();
 const screenListeners = new Set<() => void>();
 /** The panel covering the whole window (Preview fullscreen), or null. */
 let covering: string | null = null;
+/** A closed panel covers nothing. Keep its request while a layout closes and reopens it. */
+function coveringPanel(): string | null {
+  return covering !== null && dock?.api.getPanel(covering) ? covering : null;
+}
+let coveringBody: HTMLElement | null = null;
+
+function visibleStops(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.closest("[inert]") &&
+      !el.matches(":disabled") &&
+      el.checkVisibility({ visibilityProperty: true }),
+  );
+}
+
+/** Chromium visits the page itself when Tab wraps. Wrap at the window's visible ends instead.
+    The covered shell is inert, but notifications above the panel still take input. */
+function wrapTab(e: KeyboardEvent): void {
+  if (!coveringBody || e.key !== "Tab" || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
+    return;
+  const doc = coveringBody.ownerDocument;
+  if (insideMenu(e.target) || doc.querySelector("dialog:modal")) return;
+  const stops = visibleStops(doc);
+  const from = e.shiftKey ? stops[0] : stops.at(-1);
+  const to = e.shiftKey ? stops.at(-1) : stops[0];
+  if (e.target !== from || !to) return;
+  e.preventDefault();
+  to.focus();
+}
+
 /** Tells the UI's listeners, then the registries'. One that throws stops neither (reported once). */
 const fireScreen = () => {
   notifyAll(screenListeners, "layout.onScreenChange listener");
@@ -139,11 +176,14 @@ function holdsPanels(j: SerializedLayout): boolean {
   return any(j.grid.root as unknown as N);
 }
 
-/** Replaces the real layout with `j` (already validated, and from `prepared`). */
+/** Replaces the real layout with `j` (already validated, and from `prepared`). Every panel is
+    drawn anew, so the keyboard follows the control that had it (`keepFocusAcross`). */
 function load(j: SerializedLayout): void {
   const d = need();
-  if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
-  d.api.fromJSON(j);
+  keepFocusAcross(() => {
+    if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
+    d.api.fromJSON(j);
+  });
 }
 
 /** What `constrainGroups` last set on each group, so a group whose floor did not change is
@@ -231,11 +271,9 @@ function focusPanel(id: string): void {
   attempt(30);
 }
 
-/** Puts the keyboard in a panel's host: its first `[data-autofocus]`, else the host itself (made
-    focusable with tabIndex -1). Returns whether it took the focus. */
+/** Puts the keyboard on the first `[data-autofocus]`, else the panel host itself. */
 function focusHost(host: HTMLElement): boolean {
   const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
-  if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
   target.focus({ preventScroll: true });
   return document.activeElement === target;
 }
@@ -246,6 +284,11 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
   hosts.set(panelId, el);
   // names whose UI a press lands in (an extension's own: extension-host/user-action.ts)
   el.dataset.panelHost = panelId;
+  // A rebuild restores focus directly to the new host, without going through focusHost.
+  el.tabIndex = -1;
+  // Without a name Chromium reads the entire panel.
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", def.title);
   const root = createRoot(el);
   root.render(
     createElement(
@@ -841,6 +884,11 @@ export const layout = {
       take it (no project: the dock is inert). Where a closing dialog sends the keyboard when what
       opened it is gone. */
   focusActivePanel(): boolean {
+    if (coveringPanel() !== null) {
+      const first = coveringBody && visibleStops(coveringBody)[0];
+      first?.focus({ preventScroll: true });
+      return !!first && first.ownerDocument.activeElement === first;
+    }
     const id = dock?.api.activePanel?.id;
     const host = id ? hosts.get(id) : undefined;
     if (!host?.isConnected || host.getClientRects().length === 0) return false;
@@ -896,11 +944,25 @@ export const layout = {
     if (!dock) return false;
     const p = dock.api.getPanel(id);
     if (!p) return false;
-    // a closed panel covers nothing (a layout load closes and reopens panels, so the request
-    // stays until its owner clears it)
-    if (covering !== null && dock.api.getPanel(covering)) return id === covering;
+    const full = coveringPanel();
+    if (full !== null) return id === full;
     const away = dock.api.hasMaximizedGroup() && !p.group.api.isMaximized();
     return !away && p.api.isVisible && p.group.api.isVisible;
+  },
+
+  coveringPanel,
+
+  /** Ref for the panel's portal. The dock host underneath it is inert. */
+  mountCoveringBody(body: HTMLElement | null) {
+    if (!body) return;
+    coveringBody = body;
+    body.ownerDocument.addEventListener("keydown", wrapTab);
+    return () => {
+      if (coveringBody === body) coveringBody = null;
+      // A replacement may already be using the same document listener.
+      if (coveringBody?.ownerDocument === body.ownerDocument) return;
+      body.ownerDocument.removeEventListener("keydown", wrapTab);
+    };
   },
 
   /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)`: only it

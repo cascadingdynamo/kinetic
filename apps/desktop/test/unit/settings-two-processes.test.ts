@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storedUserSettings } from "../../src/main/agent-access.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { ProjectLocalPrefs } from "../../src/main/project-local.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
@@ -230,6 +231,131 @@ describe("settings.json and machine.json", () => {
     expect(app.values()).toEqual({ "a.b.both": 2, "a.b.cli": 2 });
   });
 
+  it("a reset queued during refresh survives the merge with a recreated file", async () => {
+    const app = await load();
+    await app.setMany({ "a.b.reset": 1, "a.b.keep": 1, "a.b.both": 1 });
+    rmSync(join(dir, "settings.json"));
+    await app.refresh();
+    await (await load()).setMany({ "a.b.cli": 2, "a.b.both": 2 });
+    await Promise.all([app.refresh(), app.remove("a.b.reset")]);
+    await app.whenWritten();
+    const expected = { "a.b.keep": 1, "a.b.cli": 2, "a.b.both": 2 };
+    expect(read("settings.json").values).toEqual(expected);
+    expect(app.values()).toEqual(expected);
+  });
+
+  it("a reset by another writer between the refresh and the merge stays reset", async () => {
+    const app = await load();
+    await app.setMany({ "a.b.keep": 1, "a.b.both": 1 });
+    rmSync(join(dir, "settings.json"));
+    await app.refresh();
+    put({ version: 2, values: { "a.b.cli": 2, "a.b.both": 2 } });
+    app.onReloaded = () => {
+      app.onReloaded = undefined;
+      put({ version: 2, values: { "a.b.new": 3 } });
+    };
+    await app.refresh();
+    await app.whenWritten();
+    const expected = { "a.b.keep": 1, "a.b.new": 3 };
+    expect(read("settings.json").values).toEqual(expected);
+    expect(app.values()).toEqual(expected);
+  });
+
+  it("an empty replacement still gets the values held by the app", async () => {
+    const app = await load();
+    await app.set("a.b.keep", 1);
+    const heard = vi.fn();
+    app.onReloaded = heard;
+    for (let i = 0; i < 2; i++) {
+      rmSync(join(dir, "settings.json"));
+      await app.refresh();
+      await app.refresh();
+      expect(existsSync(join(dir, "settings.json"))).toBe(false);
+      put({ version: 2, values: {} });
+      await app.refresh();
+      await app.whenWritten();
+      expect(read("settings.json").values).toEqual({ "a.b.keep": 1 });
+    }
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it.each(["restart", "watch", "last save"] as const)(
+    "a blocked merge keeps newer disk values and explicit edits on %s",
+    async (resume) => {
+      const { file } = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+      await file.setMany({ keep: 11, changes: 22, edited: 1, reset: 1 });
+      rmSync(join(dir, "settings.json"));
+      await file.refresh();
+      put({ version: 2, values: {} });
+      const free = stuckLock(dir);
+      try {
+        if (resume === "last save") {
+          // The session ends after the automatic write is queued, before it runs.
+          const refreshing = file.refresh();
+          const editing = file.setMany({ edited: 2 }, ["reset"]);
+          await refreshing;
+          expect(file.flushSync()).toBe(true);
+          expect(read("settings.json.pending")).toMatchObject({
+            fill: { keep: 11, changes: 22 },
+            set: { edited: 2 },
+            removed: ["reset"],
+          });
+          await editing;
+        } else {
+          await file.refresh();
+          await file.whenWritten();
+          await file.setMany({ edited: 2 }, ["reset"]);
+        }
+        // The writer that held the lock finishes after the app wrote its pending changes.
+        put({ version: 2, values: { changes: 33, edited: 3, reset: 4 } });
+        const expected = { keep: 11, changes: 33, edited: 2 };
+        expect(await storedUserSettings(dir)).toEqual({ values: expected });
+        if (resume !== "watch") {
+          file.stop();
+          free();
+          const next = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+          await whenBackupsWritten();
+          expect(next.file.values()).toEqual(expected);
+        } else {
+          const joined = new Promise<void>((resolve) => {
+            file.onReloaded = resolve;
+          });
+          free();
+          await joined;
+          expect(file.values()).toEqual(expected);
+        }
+        expect(read("settings.json").values).toEqual(expected);
+        expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+      } finally {
+        file.stop();
+      }
+    },
+  );
+
+  it("a blocked merge keeps only the app's missing values and reset in the pending file", async () => {
+    const { file } = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+    await file.setMany({ "a.b.keep": 1, "a.b.reset": 1 });
+    rmSync(join(dir, "settings.json"));
+    await file.refresh();
+    put({ version: 2, values: { "a.b.cli": 2 } });
+    const free = stuckLock(dir);
+    try {
+      await Promise.all([file.refresh(), file.remove("a.b.reset")]);
+      await file.whenWritten();
+      expect(read("settings.json.pending")).toMatchObject({
+        fill: { "a.b.keep": 1 },
+        removed: ["a.b.reset"],
+      });
+    } finally {
+      file.stop();
+      free();
+    }
+    await (await load()).remove("a.b.cli");
+    const next = await KeyedFile.load(dir, "settings.json", {}, { backup: true });
+    await whenBackupsWritten();
+    expect(next.file.values()).toEqual({ "a.b.keep": 1 });
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "a lock that can't be made: the save fails with the disk's own error",
     async () => {
@@ -246,14 +372,16 @@ describe("settings.json and machine.json", () => {
   );
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "a file that may no longer be read is replaced by the next save",
+    "a file that may no longer be written is never written over: the save is refused (#78)",
     async () => {
       const app = await load();
       await app.set("a.b.app", 1);
-      chmodSync(join(dir, "settings.json"), 0);
-      await app.set("a.b.more", 2);
-      chmodSync(join(dir, "settings.json"), 0o600); // the new file has the old one's mode
-      expect(read("settings.json").values).toEqual({ "a.b.app": 1, "a.b.more": 2 });
+      for (const mode of [0, 0o444]) {
+        chmodSync(join(dir, "settings.json"), mode);
+        await expect(app.set("a.b.more", 2)).rejects.toMatchObject({ code: "EACCES" });
+        chmodSync(join(dir, "settings.json"), 0o600);
+        expect(read("settings.json").values).toEqual({ "a.b.app": 1 });
+      }
     },
   );
 

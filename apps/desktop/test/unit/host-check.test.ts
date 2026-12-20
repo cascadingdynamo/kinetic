@@ -3,9 +3,15 @@
  * watchdog, the last frame or the time. With a stand-in for the worker; what a real one sends:
  * integration/render-host.test.ts.
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { FromWorker, HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
+import type {
+  FromWorker,
+  HostJob,
+  HostReply,
+  ToWorker,
+  WorkerClipError,
+} from "../../src/worker/protocol.js";
 
 class FakeWorker {
   onmessage: ((e: { data: FromWorker }) => void) | undefined;
@@ -22,7 +28,7 @@ class FakeWorker {
     this.onmessage?.({ data });
   }
   /** What a worker sends for one frame. */
-  checked(frame: number, clipErrors: ClipError[] = []) {
+  checked(frame: number, clipErrors: WorkerClipError[] = []) {
     this.say({ type: "drew", frame });
     this.say({ type: "checked", frame, clipErrors });
   }
@@ -55,18 +61,55 @@ afterEach(() => {
 });
 
 const start = (o: { first: number; last: number; until?: number; skip?: string[] }) => {
-  const load = { project: {}, componentCode: "", assets: [] };
+  const load = {
+    project: {
+      schemaVersion: 3,
+      settings: { width: 16, height: 16, fps: 30, durationFrames: 10, background: "#000000" },
+      assets: [],
+      tracks: [
+        {
+          id: "t",
+          kind: "visual",
+          name: "T",
+          clips: ["a", "b"].map((id) => ({ id, component: "C", from: 0, duration: 10, props: {} })),
+        },
+      ],
+    },
+    componentCode: "",
+    assets: [],
+  };
   const limits = { frameTimeoutMs: 3000, stallTimeoutMs: 30_000, loadTimeoutMs: 10_000 };
   give({ type: "check", jobId: 7, load, until: 1e9, skip: [], ...limits, ...o });
 };
 const checked = () => replies.filter((r) => r.type === "checked");
 const worker = (n = 0) => workers[n] as FakeWorker;
-const error = (clipId: string, frame: number, kind: ClipError["kind"] = "draw-threw") => ({
+/** What the worker sends: facts only. */
+const error = (
+  clipId: string,
+  frame: number,
+  kind: ClipError["kind"] = "draw-threw",
+): WorkerClipError => ({
   clipId,
   component: "C",
   frame,
   kind,
-  message: `${clipId} at ${frame}`,
+  said:
+    kind === "timed-out" ? { form: "disabled" } : { form: "threw", text: `${clipId} at ${frame}` },
+});
+/** What the page makes of it, in Kinetic's words. */
+const words = (
+  clipId: string,
+  frame: number,
+  kind: ClipError["kind"] = "draw-threw",
+): ClipError => ({
+  clipId,
+  component: "C",
+  frame,
+  kind,
+  message:
+    kind === "timed-out"
+      ? say`draw() was disabled after taking longer than 3000 ms; it runs again when its code or project.json changes`
+      : say`${quoted(`${clipId} at ${frame}`)}`,
 });
 
 it("draws the whole range in one worker, and tells each frame's errors", () => {
@@ -84,11 +127,48 @@ it("draws the whole range in one worker, and tells each frame's errors", () => {
   worker().checked(6, [error("a", 6)]);
   expect(checked()).toEqual([
     { type: "checked", jobId: 7, frame: 4, clipErrors: [], ended: false },
-    { type: "checked", jobId: 7, frame: 5, clipErrors: [error("a", 5)], ended: false },
-    { type: "checked", jobId: 7, frame: 6, clipErrors: [error("a", 6)], ended: true },
+    { type: "checked", jobId: 7, frame: 5, clipErrors: [words("a", 5)], ended: false },
+    { type: "checked", jobId: 7, frame: 6, clipErrors: [words("a", 6)], ended: true },
   ]);
   expect(workers).toHaveLength(1);
   expect(worker().terminate).toHaveBeenCalledOnce();
+});
+
+const drawing = (clipId: string) => ({ clipId, component: "C", frame: 1 });
+const notices = () => replies.filter((r) => r.type === "slow-draw");
+
+it("only reports a draw still running at 250 ms, clearing it at the next clip or end of drawing", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(249);
+  expect(notices()).toEqual([]);
+  vi.advanceTimersByTime(1000);
+  expect(notices()).toEqual([{ type: "slow-draw", jobId: 7, draw: drawing("a") }]);
+  worker().say({ type: "drawing", ...drawing("b") });
+  expect(notices().at(-1)).toEqual({ type: "slow-draw", jobId: 7, draw: null });
+  vi.advanceTimersByTime(250);
+  expect(notices().at(-1)?.draw).toEqual(drawing("b"));
+  worker().say({ type: "drew", frame: 1 });
+  expect(notices().at(-1)?.draw).toBeNull();
+});
+
+it("keeps normal draws silent, including cancellation just before the notice", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(249);
+  worker().say({ type: "drawing", ...drawing("b") });
+  vi.advanceTimersByTime(249);
+  give({ type: "cancel", jobId: 7 });
+  vi.advanceTimersByTime(1000);
+  expect(notices()).toEqual([]);
+});
+
+it("withdraws a draw notice on cancellation", () => {
+  start({ first: 1, last: 2 });
+  worker().say({ type: "drawing", ...drawing("a") });
+  vi.advanceTimersByTime(250);
+  give({ type: "cancel", jobId: 7 });
+  expect(notices().map((r) => r.draw)).toEqual([drawing("a"), null]);
 });
 
 it("goes on at the frame that froze, not from the start, with that clip left out", () => {
@@ -98,18 +178,22 @@ it("goes on at the frame that froze, not from the start, with that clip left out
   vi.advanceTimersByTime(3000);
   expect(worker().terminate).toHaveBeenCalledOnce();
   expect(replies).toContainEqual({ type: "skipped", jobId: 7, clipId: "a" });
+  expect(notices().map((r) => r.draw)).toEqual([drawing("a"), null]);
   expect(worker(1).got[1]).toMatchObject({ type: "check", first: 1, last: 3, skip: ["a"] });
 
   // the frame that froze says so once; each later one says that the clip stays disabled
   worker(1).checked(1, [error("a", 1, "timed-out"), error("b", 1)]);
   worker(1).checked(2, [error("a", 2, "timed-out")]);
   expect(checked().map((r) => r.clipErrors)).toEqual([
-    [error("b", 0)],
+    [words("b", 0)],
     [
-      { ...error("a", 1, "timed-out"), message: "draw() took longer than 3000 ms and was stopped" },
-      error("b", 1),
+      {
+        ...words("a", 1, "timed-out"),
+        message: say`draw() took longer than 3000 ms and was stopped`,
+      },
+      words("b", 1),
     ],
-    [error("a", 2, "timed-out")],
+    [words("a", 2, "timed-out")],
   ]);
 });
 
@@ -132,6 +216,7 @@ it("stops when it is cancelled", () => {
 it("passes on how long a frame took to draw", () => {
   start({ first: 0, last: 9 });
   const cost = { ms: 40, clips: [["a", 40]] as [string, number][] };
+  worker().say({ type: "drew", frame: 0 });
   worker().say({ type: "checked", frame: 0, clipErrors: [], cost });
   worker().checked(1);
   expect(checked()[0]).toMatchObject({ cost });

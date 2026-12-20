@@ -3,7 +3,7 @@
  * ids held inside list and object props (validation and removeAsset see them through one walker),
  * and the undo-impossible reason when the undo's own reason is a full sentence.
  */
-import { BUILTIN_MODIFIERS, defineComponent, p } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, defineComponent, p, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -130,7 +130,7 @@ describe("the undo-impossible reason", () => {
       internal: true,
       schema: z.object({ n: z.number() }) as z.ZodType<{ n: number }>,
       validate: (_d, q) =>
-        q.n === 2 ? 'Track "X" is locked. Unlock it to change its clips.' : null,
+        q.n === 2 ? say`Track "X" is locked. Unlock it to change its clips.` : null,
       apply: (d) => ({ ...d, touched: true }),
       invert: () => ({ type: "testUndoRefused", payload: { n: 2 } }),
     });

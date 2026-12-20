@@ -4,6 +4,7 @@
  * An edit does both once more under the write lock, an export right before its video gets its name.
  * Under Ask First the `Action` they hand over says exactly what they are about to do (run-tool.ts asks).
  */
+
 import { createHash, randomUUID } from "node:crypto";
 import { readlink } from "node:fs/promises";
 import path, { basename, relative } from "node:path";
@@ -12,6 +13,9 @@ import {
   BUILTIN_MODIFIERS,
   exportWarnings,
   projectLength,
+  quoted,
+  type Sentence,
+  say,
 } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -20,8 +24,10 @@ import {
   touchedValues,
   validateProject,
 } from "@kinetic/project";
+import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentOf } from "../../shared/change-by.js";
 import { clipName } from "../../shared/clip-name.js";
+import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -35,10 +41,10 @@ import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-ap
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
-import { hashOf } from "../revision-of.js";
+import { hashOf, revisionOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
 import { wayOut } from "../way-out.js";
-import { MAX_OLD_VALUE } from "./budgets.js";
+import { MAX_OLD_VALUE, sizeOf } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
 import {
   badName,
@@ -51,6 +57,7 @@ import {
   notAsAsked,
   noteMade,
 } from "./export-file.js";
+import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
 import { outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
@@ -67,17 +74,17 @@ export const settingsReader = (profile: Profile): SettingsReader => {
   return { list: (dir) => listSettings(at(dir)), get: (id, dir) => getSetting(id, at(dir)) };
 };
 
-const isLong = (value: unknown) => JSON.stringify(value).length > MAX_OLD_VALUE;
+const isLong = (value: unknown) => sizeOf(value) > MAX_OLD_VALUE;
 const VALUE_TOO_LONG = {
   code: "setting.valueTooLong",
-  message: `The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
+  message: say`The new value is longer than ${MAX_OLD_VALUE} characters of JSON: no tool here could read it back. Use a shorter value.`,
   field: "value",
-  fix: "Nothing was changed. Give a shorter value.",
+  fix: say`Nothing was changed. Give a shorter value.`,
 };
 const oldValueTooLong = (id: string) => ({
   code: "setting.oldValueTooLong",
-  message: `The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change "${id}".`,
-  fix: "Nothing was changed. Ask the user to change it in Kinetic.",
+  message: say`The value there is now is longer than ${MAX_OLD_VALUE} characters of JSON: this tool couldn't give it back, and Undo doesn't reach this setting. Use Kinetic itself to change ${quoted(id)}.`,
+  fix: say`Nothing was changed. Ask the user to change it in Kinetic.`,
 });
 
 /** Stops an export right before its video gets its name. */
@@ -87,14 +94,14 @@ class NotAllowed extends Error {
   }
 }
 
-const OUTDATED: Refusal & { fix: string } = {
+const OUTDATED: Refusal & { fix: Sentence } = {
   code: "approval.outdated",
-  message: "The project changed after Kinetic's question was answered. Nothing was changed.",
-  fix: "Call `find` again. If the edit still fits, make it again: Kinetic asks once more.",
+  message: say`The project changed after Kinetic's question was answered. Nothing was changed.`,
+  fix: say`Call \`find\` again. If the edit still fits, make it again: Kinetic asks once more.`,
 };
 
 /** Ends the question about an edit that changes nothing: its answer is ready. */
-const NOTHING: Refusal = { code: "approval.nothing", message: "The edit changes nothing." };
+const NOTHING: Refusal = { code: "approval.nothing", message: say`The edit changes nothing.` };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
@@ -172,7 +179,7 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
-  profile: Profile,
+  profile: Profile & { diagnostics?: Pick<Diagnostics, "log"> },
   platform: NodeJS.Platform = process.platform,
 ) {
   const made: Made = new Map();
@@ -248,28 +255,38 @@ export function powersOf(
         });
       });
     },
-    async exporting(dir, outFile, { overwrite = false, onProgress }) {
+    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
       const paths = platform === "win32" ? path.win32 : path.posix;
-      const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
-        const { json, bytes, componentCode: code, problems } = loaded;
+      let frames: number[] | undefined;
+      const lengthOf = ({ json, componentCode: code, problems }: LoadedProject) => {
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
         if (code === null || valid.project === null) {
           const why = [...(valid.project ? [] : valid.problems), ...problems].find(
             (p) => p.severity === "error",
           );
-          return blocked(why?.message ?? "It has errors.");
+          return blocked(why?.message ?? say`It has errors.`);
         }
-        if (projectLength(json) === 0) return NOTHING_TO_EXPORT;
+        return projectLength(valid.project) || NOTHING_TO_EXPORT;
+      };
+      const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
+        const { bytes, componentCode: code } = loaded;
+        if (!frames) {
+          const length = lengthOf(loaded);
+          if (typeof length !== "number") return length;
+        }
         const over = as === "replace" ? " and replace the video this server made there" : "";
         // the folder by itself, so that no long name hides it
         const where = outside
           ? `${quotePath(paths.basename(file))} in ${quotePath(paths.dirname(file), 300)}, a folder outside the project${over && ","}`
           : quotePath(relative(project, file));
+        const compare = frames
+          ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
+          : "";
         return {
-          wants: `export ${quote(basename(project))} to ${where}${over}`,
-          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite },
+          wants: `export ${quote(basename(project))} to ${where}${over}${compare}`,
+          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite, frames },
         };
       };
       // the same one at each look, so that one yes covers the last look too
@@ -277,7 +294,7 @@ export function powersOf(
       // the file outside the project that a question was about, as far as it was known then
       let asked: Target | undefined;
       /** The project and the file as they are now, and whether the call may still do this. */
-      const look = async (): Promise<(Refusal & { fix?: string }) | Target> => {
+      const look = async (): Promise<(Refusal & { fix?: Sentence }) | Target> => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
         const loaded = await loadProjectFolder(project);
@@ -287,9 +304,24 @@ export function powersOf(
         if (json === null)
           return {
             code: "export.blocked",
-            message: "project.json can't be read, so nothing can be exported.",
-            fix: "Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.",
+            message: say`project.json can't be read, so nothing can be exported.`,
+            fix: say`Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.`,
           };
+        // The final file check can see a different timeline. Sample only the one being exported.
+        if (compareFrames !== undefined && !frames) {
+          const length = lengthOf(loaded);
+          if (typeof length !== "number") return length;
+          try {
+            frames = exportFrames(compareFrames, length);
+          } catch {
+            return {
+              code: "export.badFrames",
+              message: say`Give 1 to ${MAX_CELLS / 2} different frames from 0 to ${length - 1}, in increasing order.`,
+              field: "compare_frames",
+              fix: say`Correct \`compare_frames\` or leave it out to export without a comparison.`,
+            };
+          }
+        }
         const bad = badName(outFile, platform);
         if (bad) return bad;
         const out = await wayOut(project, outFile, { path: paths, readlink });
@@ -327,21 +359,50 @@ export function powersOf(
       const { loaded, file } = first;
       try {
         if (first.as === "replace") await dropOwnSecondName(made, file);
-        const r = await host.exportMp4(loaded, file, onProgress, signal, async () => {
-          const last = await look();
-          if (isRefusal(last)) throw new NotAllowed(last);
-          if (last.file !== file) throw new Error(`cannot write ${file}: its folder was moved`);
-          // a new file was asked for and allowed: one put there since is never replaced.
-          // shortcut: a change to this server's own video between this and the rename is lost
-          return first.as === "new" ? "new" : last.as;
-        });
+        const r = await host.exportMp4(
+          loaded,
+          file,
+          onProgress,
+          signal,
+          async () => {
+            const last = await look();
+            if (isRefusal(last)) throw new NotAllowed(last);
+            if (last.file !== file) throw new Error(`cannot write ${file}: its folder was moved`);
+            // a new file was asked for and allowed: one put there since is never replaced.
+            // shortcut: a change to this server's own video between this and the rename is lost
+            return first.as === "new" ? "new" : last.as;
+          },
+          frames,
+        );
         await noteMade(made, file);
-        const { json } = loaded;
+        const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
+        let comparisonId: string | null = null;
+        if (r.comparison && frames && bytes) {
+          const unkept = (error: string) =>
+            profile.diagnostics?.log("warn", "export comparison not kept", { error });
+          try {
+            comparisonId = seen.keepComparison(loaded.dir, {
+              png: r.comparison,
+              frames,
+              fps,
+              projectRevision: revisionOf(bytes),
+              componentCode: inputsOf(loaded).code,
+              clipErrors: r.clipErrors.length,
+              problems: r.problems.length,
+            });
+            if (!comparisonId) unkept(`too large: ${r.comparison.byteLength} bytes`);
+          } catch (error) {
+            // The video is already saved even if its picture couldn't be kept.
+            unkept(String(error));
+          }
+        }
         return {
           seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as never),
-          ...r,
+          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
+          problems: r.problems,
+          clipErrors: r.clipErrors,
+          ...(frames ? { comparisonId, compareAgain: r.compareAgain ?? false } : {}),
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
@@ -439,7 +500,11 @@ export function powersOf(
           done = r;
           return r.change as ApplyResult;
         });
-      return r.ok ? (done as SettingWritten) : r.refusal;
+      if (!r.ok) return r.refusal;
+      const written = done as SettingWritten;
+      const note =
+        "This setting uses project.json only. Kinetic didn't check component code or asset files.";
+      return { ...written, note: written.note ? `${written.note} ${note}` : note };
     },
   });
 }
