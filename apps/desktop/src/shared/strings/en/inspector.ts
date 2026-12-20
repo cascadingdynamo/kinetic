@@ -156,7 +156,7 @@ export const inspector = {
   "inspector.field.stale.agent": {
     text: "{agent} set {value} as you typed. Enter keeps yours. Esc takes {value}",
     slot: "status",
-    note: "Tooltip and accessible name of the mark after an Inspector field whose value an AI agent changed while the user typed in it; nothing was written yet. {agent}: the agent's name as it gave it ('Claude'). {value}: the value it set, as the field shows it. Enter writes what the user typed, Esc drops it.",
+    note: "Tooltip and accessible name of the mark after an Inspector field whose value an AI agent changed while the user typed in it; nothing was written yet. {agent}: the agent's name as it gave it ('Helper'). {value}: the value it set, as the field shows it. Enter writes what the user typed, Esc drops it.",
   },
   "inspector.field.stale.someAgent": {
     text: "An agent set {value} as you typed. Enter keeps yours. Esc takes {value}",

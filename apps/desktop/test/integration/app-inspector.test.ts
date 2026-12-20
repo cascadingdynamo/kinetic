@@ -256,7 +256,7 @@ describe("the Inspector", () => {
       `${rowOf(input)}.querySelector(".k-insp-finding")?.textContent ?? ""`;
     const agentSets = (path: string[], value: unknown) =>
       a.ui(
-        `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ${JSON.stringify(path)}, value: ${JSON.stringify(value)} } }], { by: "agent:Claude" }).then(() => 0)`,
+        `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ${JSON.stringify(path)}, value: ${JSON.stringify(value)} } }], { by: "agent:Helper" }).then(() => 0)`,
       );
     await a.waitFor(`!!${ROT}`, { label: "Rotation" });
     // a number: typing 45 while the agent sets 30; Enter writes nothing and marks the row
@@ -268,7 +268,7 @@ describe("the Inspector", () => {
     press(a, "Enter");
     await a.waitFor(`${mark(ROT)} === "stale"`, { label: "the held mark" });
     expect(await a.ui(`${ROT}.value`)).toBe("45");
-    expect(await a.ui(words(ROT))).toContain("Claude set 30 as you typed");
+    expect(await a.ui(words(ROT))).toContain("Helper set 30 as you typed");
     await a.whenSettled();
     expect(clipOf(file, "cap1").transform.rotation).toBe(30);
     // Enter again keeps the typed value, knowingly; the mark goes
