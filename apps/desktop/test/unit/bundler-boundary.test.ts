@@ -123,6 +123,24 @@ describe("the bundler's boundary", () => {
   });
 });
 
+describe("the bundler's recovery", () => {
+  it("gives the next build a new bundler when one breaks esbuild's runtime", async () => {
+    // nesting deep enough to overflow the worker's stack inside esbuild
+    write(
+      join(proj, "deep.js"),
+      `export default ${"[".repeat(1_000_000)}${"]".repeat(1_000_000)};`,
+    );
+    try {
+      await build('import d from "./deep.js"; console.log(d);').catch(() => undefined);
+      const out = await build('import { tool } from "@lib/tool"; console.log(tool);');
+      expect(out.errors).toEqual([]);
+      expect(out.code).toContain("TOOL");
+    } finally {
+      rmSync(join(proj, "deep.js"));
+    }
+  });
+});
+
 describe("the bundler's speed", () => {
   // generous budgets, so a slow runner doesn't fail them: a regression is many times slower
 

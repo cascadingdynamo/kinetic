@@ -13,8 +13,9 @@ type Platform = NodeJS.Platform;
 type Readlink = (p: string) => Promise<string>;
 const pathsOf = (platform: Platform) => (platform === "win32" ? path.win32 : path.posix);
 
-/** One component that Windows reads as something else: a stream name, or a trailing dot or space. */
-const ODD_WINDOWS_PART = /:|[. ]$/;
+/** One component that Windows reads as something else: a stream name, a trailing dot or space, or
+    a device name (with an ending too). */
+const ODD_WINDOWS_PART = /:|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(?:\.|$)/i;
 
 /** A full local path on Windows, spelled one way only: a drive, backslashes, plain names. No UNC or
     device path, nothing relative to a drive or to its root. */

@@ -13,8 +13,13 @@ import type { BuildOutcome, Bundler, ComponentBuild } from "./types.js";
 /** How long a worker waits for another build before it ends (Go's memory never shrinks). */
 const IDLE_MS = 60_000;
 
-/** Messages from a worker. */
-export type FromWorker = { id: number; outcome: BuildOutcome } | { id: number; failure: string };
+/** Messages from a worker. `last`: it ends now, so no build goes to it any more. */
+export type FromWorker = (
+  | { id: number; outcome: BuildOutcome }
+  | { id: number; failure: string }
+) & {
+  last: boolean;
+};
 
 interface Pending {
   resolve(o: BuildOutcome): void;
@@ -48,6 +53,7 @@ export function guardedWasmBundler(workerFile: string): Bundler {
       pending.delete(m.id);
       if ("outcome" in m) p?.resolve(m.outcome);
       else p?.reject(new Error(m.failure));
+      if (m.last) return end(new Error("the bundler stopped"));
       if (pending.size > 0) return;
       // an idle worker keeps no process alive (the CLI, tests)
       worker.unref();

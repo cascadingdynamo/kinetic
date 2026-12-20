@@ -7,6 +7,7 @@ import { parentPort } from "node:worker_threads";
 import type { BuildFailure, Message } from "esbuild-wasm";
 import { projectFs } from "../project-boundary.js";
 import { componentsPlugin, PLUGIN_NAME, type Refusal } from "./components-plugin.js";
+import type { FromWorker } from "./esbuild-wasm-guarded.js";
 import type { BuildMessage, BuildOutcome, ComponentBuild } from "./types.js";
 
 interface Init {
@@ -107,11 +108,15 @@ port.once("message", (init: Init) => {
   port.on("message", async ({ id, request }: { id: number; request: ComponentBuild }) => {
     try {
       const outcome = await (await ready)(request);
-      port.postMessage({ id, outcome });
       // esbuild's Go runtime doesn't survive a panic: end, so the next build gets a new worker
-      if (outcome.errors.some((m) => m.text.startsWith("panic:"))) process.exit(1);
+      const last = outcome.errors.some((m) => m.text.startsWith("panic:"));
+      port.postMessage({ id, outcome, last } satisfies FromWorker);
+      if (last) process.exit(1);
     } catch (e) {
-      port.postMessage({ id, failure: e instanceof Error ? e.message : String(e) });
+      // nor a thrown error (a stack overflow in its code, a failed start)
+      const failure = e instanceof Error ? e.message : String(e);
+      port.postMessage({ id, failure, last: true } satisfies FromWorker);
+      process.exit(1);
     }
   });
 });

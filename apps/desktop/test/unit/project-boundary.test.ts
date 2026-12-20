@@ -92,6 +92,11 @@ describe("withinProject, Windows path forms as text", () => {
     ["C:\\Users\\u\\proj\\lib \\A.ts", false, "a trailing space"],
     ["C:\\Users\\u\\proj\\..\\x", false, "a climb"],
     ["C:/Users/u/proj/A.ts", false, "forward slashes"],
+    ["C:\\Users\\u\\proj\\node_modules\\x\\con", false, "a device name"],
+    ["C:\\Users\\u\\proj\\Aux.js", false, "a device name with an ending"],
+    ["C:\\Users\\u\\proj\\COM1\\A.ts", false, "a device name as a folder"],
+    ["C:\\Users\\u\\proj\\CONIN$", false, "a console name"],
+    ["C:\\Users\\u\\proj\\console.ts", true, "a name that only starts like one"],
   ])("%s: %s (%s)", async (target, ok) => {
     expect(await at(target)).toBe(ok);
   });
@@ -107,6 +112,7 @@ describe("withinProject, Windows path forms as text", () => {
     ["D:pkg", false, "drive-relative link text on another drive"],
     ["\\pkg", false, "root-relative link text"],
     ["..\\pkg.", false, "link text with a trailing dot"],
+    ["..\\nul", false, "link text naming a device"],
   ])("a link whose text is %s: %s (%s)", async (text, ok) => {
     const { asked, readlink } = disk({ "C:\\Users\\u\\proj\\node_modules\\pkg": text });
     const target = "C:\\Users\\u\\proj\\node_modules\\pkg\\index.js";
