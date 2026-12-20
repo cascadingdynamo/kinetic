@@ -135,7 +135,15 @@ describe("sections and rows", () => {
       CORE_SECTIONS.filter((s) => s.tab === "app"),
       CORE_SETTINGS,
     ).map((s) => s.id);
-    expect(app).toEqual(["appearance", "editing", "codeEditor", "preview", "agents", "output"]);
+    expect(app).toEqual([
+      "appearance",
+      "startup",
+      "editing",
+      "codeEditor",
+      "preview",
+      "agents",
+      "output",
+    ]);
     expect(app).not.toContain("layout");
   });
   it("only Agents offers an action, the one that copies the AI app setup", () => {

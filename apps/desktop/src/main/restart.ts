@@ -1,8 +1,8 @@
 /**
  * "Restart now" (the `app.restart` command): end this run the way every ending does (`endRun`,
- * strict), then start Kinetic again. The new run reopens what start-up always restores: the last
- * project (state.json's `lastProject`, set to the open project before the ending) and the saved
- * layout. Kept free of Electron, so the plan and the order are unit-tested; window-app.ts supplies
+ * strict), then start Kinetic again. The new run reopens the open project (state.json's
+ * `lastProject`, with `reopenAtStart`, both set before the ending) whatever "When Kinetic Starts"
+ * says, with the saved layout. Kept free of Electron, so the plan and the order are unit-tested; window-app.ts supplies
  * the real steps.
  */
 import type { EndRunCall } from "./end-run.js";

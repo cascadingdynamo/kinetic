@@ -5,17 +5,22 @@ import {
   type ClipAt,
   clipResultProblem,
   findClip,
+  findTrack,
   idField,
   indexProblem,
   isObj,
   noClip,
+  noTrack,
   type Obj,
   startOrderIndex,
   type Track,
+  takenIds,
   withClips,
 } from "./clips.js";
 import { moved } from "./move-clip.js";
-import type { Reason, Refusal } from "./refusal.js";
+import { clipPlace, neighbourFields, neighbourProblem, placeIn, UNDO_ONLY } from "./neighbours.js";
+import { asRefusal, type Reason, type Refusal } from "./refusal.js";
+import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export interface MoveClipsPayload {
@@ -30,6 +35,8 @@ export interface MoveClipsPayload {
    * was on its own track, in start order on another.
    */
   indexes?: number[];
+  /** Undo only. The track and neighbours each clip returns to, in insertion order. */
+  places?: ReturnType<typeof clipPlace>[];
 }
 
 /** The track at `ti` in the document's tracks, if it is one a clip can be on. */
@@ -80,13 +87,12 @@ const spanOf = (c: Obj) => ({ from: Number(c.from), end: Number(c.from) + Number
  */
 function groupsOf(doc: ProjectDoc, p: MoveClipsPayload): MoveGroup[] {
   const ids = new Set(p.clips);
-  const step = p.tracks ?? 0;
   const byTrack = new Map<
     number,
     { moved: { from: number; end: number }[]; others: { from: number; end: number }[] }
   >();
-  for (const at of placesOf(doc, p)) {
-    const to = trackAt(doc, at.ti + step);
+  for (const [i, at] of placesOf(doc, p).entries()) {
+    const to = destination(doc, p, at, i);
     if (!to) continue;
     let g = byTrack.get(to.ti);
     if (!g) {
@@ -99,16 +105,106 @@ function groupsOf(doc: ProjectDoc, p: MoveClipsPayload): MoveGroup[] {
   return [...byTrack.values()];
 }
 
+function destination(doc: ProjectDoc, p: MoveClipsPayload, at: ClipAt, i: number) {
+  const place = p.places?.[i];
+  return place ? findTrack(doc, place.track) : trackAt(doc, at.ti + (p.tracks ?? 0));
+}
+
 /** Each moved clip, shifted, with the track it goes on and its place there (null: the default). */
 function landings(doc: ProjectDoc, p: MoveClipsPayload) {
   const by = p.by ?? 0;
-  const step = p.tracks ?? 0;
-  return placesOf(doc, p).map((at, i) => ({
-    at,
-    to: at.ti + step,
-    clip: moved(at.clip, Number(at.clip.from) + by),
-    index: p.indexes?.[i] ?? (step === 0 ? at.ci : null),
-  }));
+  return placesOf(doc, p).map((at, i) => {
+    const to = destination(doc, p, at, i)?.ti ?? -1;
+    return {
+      at,
+      to,
+      clip: moved(at.clip, Number(at.clip.from) + by),
+      index: p.indexes?.[i] ?? (to === at.ti ? at.ci : null),
+      place: p.places?.[i],
+    };
+  });
+}
+
+/** Name the next clip outside a consecutive run. The previous one is already back by the
+    time we insert this clip, but the next one in the group won't be there yet. */
+function returnPlaces(was: ClipAt[]) {
+  const next = new Map<string, string | null>();
+  const ordered = was.toSorted((a, b) => b.ci - a.ci);
+  const places = ordered.map((at) => {
+    const place = clipPlace(at);
+    if (typeof place.before === "string" && next.has(place.before))
+      place.before = next.get(place.before) ?? null;
+    next.set(String(at.clip.id), place.before ?? null);
+    return place;
+  });
+  return { clips: ordered.map((at) => String(at.clip.id)).reverse(), places: places.reverse() };
+}
+
+function moveInto(
+  doc: ProjectDoc,
+  p: MoveClipsPayload,
+): { doc: ProjectDoc } | { problem: Refusal } {
+  const ids = new Set(p.clips);
+  const ts = doc.tracks as unknown[];
+  const all = landings(doc, p);
+  const changes = new Map<number, Obj[]>();
+  // every moved clip out first, so the ones moved together never meet half-way
+  const touched = new Set([...all.map((l) => l.at.ti), ...all.map((l) => l.to)]);
+  for (const ti of touched)
+    changes.set(
+      ti,
+      ((ts[ti] as Track).clips as unknown[]).filter(
+        (c) => !(isObj(c) && ids.has(String(c.id))),
+      ) as Obj[],
+    );
+  // A group's undo uses the current clips (including later edits) in the saved insertion order.
+  if (
+    p.places?.some(
+      (place) =>
+        place.repairIndex !== undefined || place.after !== undefined || place.before !== undefined,
+    )
+  ) {
+    const taken = takenIds(doc);
+    for (const l of all) {
+      const place = l.place as NonNullable<typeof l.place>;
+      const list = changes.get(l.to) as Obj[];
+      const problem = neighbourProblem(
+        "moveClips",
+        list,
+        place,
+        l.clip.id,
+        taken,
+        "clip",
+        say` on track ${quoted(place.track)}`,
+      );
+      if (problem) return { problem };
+      const index = placeIn(list, place);
+      if (index === undefined)
+        return {
+          problem: { code: "moveClips.refused", message: say`Give each clip its neighbours` },
+        };
+      if (index > list.length)
+        return {
+          problem: asRefusal("moveClips", indexProblem(index, ts[l.to] as Track, list.length)),
+        };
+      list.splice(index, 0, l.clip);
+    }
+    return { doc: withClips(doc, changes) };
+  }
+  // then each in: given places first, by place; the rest in start order
+  const placed = all
+    .filter((l) => l.index !== null)
+    .sort((a, b) => (a.index as number) - (b.index as number));
+  for (const l of placed) (changes.get(l.to) as Obj[]).splice(l.index as number, 0, l.clip);
+  const rest = all
+    .filter((l) => l.index === null)
+    .sort((a, b) => Number(a.clip.from) - Number(b.clip.from));
+  for (const l of rest) {
+    const list = changes.get(l.to) as Obj[];
+    list.splice(startOrderIndex(list, Number(l.clip.from)), 0, l.clip);
+  }
+
+  return { doc: withClips(doc, changes) };
 }
 
 /**
@@ -170,9 +266,15 @@ export const moveClips: Operation<MoveClipsPayload> = {
       .optional(),
     tracks: z.number().int().optional(),
     indexes: z.array(z.number().int().min(0)).optional(),
+    places: z
+      .array(z.object({ track: idField, ...neighbourFields }))
+      .optional()
+      .meta(UNDO_ONLY),
   }) as z.ZodType<MoveClipsPayload>,
 
   validate(doc, p): Reason {
+    if (p.places && (p.places.length !== p.clips.length || p.tracks !== undefined || p.indexes))
+      return say`Give one place per clip and no tracks or indexes`;
     if (p.by === undefined && p.tracks === undefined)
       return say`Give the clips a number of frames (by), of tracks (tracks), or both`;
     if (p.indexes && p.indexes.length !== p.clips.length)
@@ -192,6 +294,9 @@ export const moveClips: Operation<MoveClipsPayload> = {
       seen.add(id);
       const at = findClip(doc, id);
       if (!at) return noClip(doc, id, `clips.${i}`);
+      const place = p.places?.[i];
+      if (place && !findTrack(doc, place.track))
+        return noTrack(doc, place.track, `places.${i}.track`);
       if (p.tracks && !trackAt(doc, at.ti + p.tracks)) return trackProblem(doc, p, id, at.ti);
     }
     // a clip stays at frame 0 or later; its keys may go before it (placement.ts, ClipSpan)
@@ -221,36 +326,17 @@ export const moveClips: Operation<MoveClipsPayload> = {
         }
       }
     }
+    if (p.places) {
+      const r = moveInto(doc, p);
+      if ("problem" in r) return r.problem;
+    }
     return null;
   },
 
   apply(doc, p) {
-    const ids = new Set(p.clips);
-    const ts = doc.tracks as unknown[];
-    const all = landings(doc, p);
-    const changes = new Map<number, Obj[]>();
-    // every moved clip out first, so the ones moved together never meet half-way
-    const touched = new Set([...all.map((l) => l.at.ti), ...all.map((l) => l.to)]);
-    for (const ti of touched)
-      changes.set(
-        ti,
-        ((ts[ti] as Track).clips as unknown[]).filter(
-          (c) => !(isObj(c) && ids.has(String(c.id))),
-        ) as Obj[],
-      );
-    // then each in: given places first, by place; the rest in start order
-    const placed = all
-      .filter((l) => l.index !== null)
-      .sort((a, b) => (a.index as number) - (b.index as number));
-    for (const l of placed) (changes.get(l.to) as Obj[]).splice(l.index as number, 0, l.clip);
-    const rest = all
-      .filter((l) => l.index === null)
-      .sort((a, b) => Number(a.clip.from) - Number(b.clip.from));
-    for (const l of rest) {
-      const list = changes.get(l.to) as Obj[];
-      list.splice(startOrderIndex(list, Number(l.clip.from)), 0, l.clip);
-    }
-    return withClips(doc, changes);
+    const r = moveInto(doc, p);
+    if ("problem" in r) throw new Error(r.problem.message);
+    return r.doc;
   },
 
   check(before, p, after, ctx) {
@@ -271,17 +357,18 @@ export const moveClips: Operation<MoveClipsPayload> = {
     });
   },
 
-  invert(before, p): OperationCall {
+  invert(before, p, after): OperationCall {
     const by = p.by ?? 0;
     const step = p.tracks ?? 0;
-    return {
-      type: "moveClips",
-      payload: {
-        clips: p.clips,
-        by: by === 0 ? 0 : -by,
-        ...(step !== 0 ? { tracks: -step } : {}),
-        indexes: placesOf(before, p).map((at) => at.ci),
-      },
-    };
+    const was = placesOf(before, p);
+    // each kept between the same clips: their places need no undo, and an index could go stale
+    const kept =
+      step === 0 &&
+      was.every((at) => {
+        const now = findClip(after, String(at.clip.id));
+        return now?.ti === at.ti && sameDocument(clipPlace(now), clipPlace(at));
+      });
+    const back = kept ? { clips: p.clips } : returnPlaces(was);
+    return { type: "moveClips", payload: { ...back, by: by === 0 ? 0 : -by } };
   },
 };

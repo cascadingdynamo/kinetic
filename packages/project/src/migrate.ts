@@ -85,36 +85,40 @@ export function migrate(
   json: unknown,
   newId: () => string = newKeyframeId,
 ): { json: unknown; fromVersion: number; problems: Problem[] } | { problem: Problem } {
-  if (!isObj(json)) {
-    return { problem: bad("schema", say`Project must be a JSON object`, []) };
-  }
-  const v = json.schemaVersion;
-  if (typeof v !== "number" || !Number.isInteger(v)) {
-    return { problem: bad("schema", say`Missing integer "schemaVersion"`, ["schemaVersion"]) };
-  }
-  if (v > CURRENT_SCHEMA_VERSION) {
-    return {
-      problem: bad(
-        "newer-version",
-        say`schemaVersion ${v} is newer than this app reads (version ${CURRENT_SCHEMA_VERSION}). Update Kinetic to edit this project.`,
-        ["schemaVersion"],
-      ),
-    };
-  }
-  if (v < 1) {
-    return {
-      problem: bad(
-        "unsupported-version",
-        say`schemaVersion ${v} is not supported (this app reads versions 1 to ${CURRENT_SCHEMA_VERSION})`,
-        ["schemaVersion"],
-      ),
-    };
-  }
+  const problem = versionProblem(json);
+  if (problem !== null) return { problem };
+  const obj = json as Obj; // versionProblem refuses anything else
+  const v = obj.schemaVersion as number;
   const problems: Problem[] = [];
   let doc: unknown = json;
-  if (v === 1) doc = v1ToV2(json, newId, problems);
+  if (v === 1) doc = v1ToV2(obj, newId, problems);
   if (v <= 2) doc = v2ToV3(doc, problems);
   return { json: doc, fromVersion: v, problems };
+}
+
+/**
+ * Why parsed project content can't be read as a project at all, or null: not an object, no whole
+ * schemaVersion, one below 1, or one newer than this app (`newer-version`: read-only). The one
+ * version rule: `migrate` (so the reader) and the writer both refuse by it (#78 P3).
+ */
+export function versionProblem(json: unknown): Problem | null {
+  if (!isObj(json)) return bad("schema", say`Project must be a JSON object`, []);
+  const v = json.schemaVersion;
+  if (typeof v !== "number" || !Number.isInteger(v))
+    return bad("schema", say`Missing integer "schemaVersion"`, ["schemaVersion"]);
+  if (v > CURRENT_SCHEMA_VERSION)
+    return bad(
+      "newer-version",
+      say`schemaVersion ${v} is newer than this app reads (version ${CURRENT_SCHEMA_VERSION}). Update Kinetic to edit this project.`,
+      ["schemaVersion"],
+    );
+  if (v < 1)
+    return bad(
+      "unsupported-version",
+      say`schemaVersion ${v} is not supported (this app reads versions 1 to ${CURRENT_SCHEMA_VERSION})`,
+      ["schemaVersion"],
+    );
+  return null;
 }
 
 /** A copy of `o` with `map(key, value)` per own key, in order; an own "__proto__" stays data. */

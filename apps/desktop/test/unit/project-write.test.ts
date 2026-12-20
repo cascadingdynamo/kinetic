@@ -1,6 +1,6 @@
 /**
  * Writing project.json (plan Task 10): `applyProjectOperation` reads the file fresh, refuses a
- * file with errors, writes only what the operation changed, never overwrites an edit made on disk
+ * change that adds errors, writes only what the operation changed, never overwrites an edit made on disk
  * meanwhile, and replaces the file atomically (temp file, flush, rename) through a symlink with its
  * mode kept. Every test works in its own temp folder.
  */
@@ -23,8 +23,11 @@ import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/eng
 import {
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
+  MAX_PREF_BYTES,
   migrateText,
+  prefCallOf,
   validateProject,
+  versionProblem,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
@@ -42,7 +45,7 @@ import {
   rememberBytes,
   writeDocumentOf,
 } from "../../src/main/project-write.js";
-import { checkScopedWrite } from "../../src/main/settings.js";
+import { checkScopedWrite, projectPrefProblem } from "../../src/main/settings.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
@@ -104,6 +107,163 @@ function errorsOn(text: string): string[] {
 }
 
 describe("applyProjectOperation", () => {
+  it.each(["undo", "redo", "change"] as const)(
+    "keeps an inverse per call for History flips only (%s)",
+    async (step) => {
+      writeFileSync(file(), SAMPLE);
+      const flag = "test.prefs.flag";
+      const other = "test.prefs.other";
+      const r = await applyProjectBatch(
+        dir,
+        [set(flag, true), set(other), set(flag)],
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { step, flip: true },
+      );
+      if ("problem" in r) throw new Error(r.reason);
+      expect(read()).toBe(SAMPLE);
+      expect(r.exact).toBeUndefined();
+      // Retry Save also checks for outside saves, but is still a new change.
+      if (step === "change") return expect(r.inverse).toEqual([]);
+      expect(r.inverse).toHaveLength(3);
+      await applyProjectOperation(dir, set(other, 7));
+      for (const [i, call] of r.inverse.entries()) {
+        expect(await applyProjectOperation(dir, call)).toHaveProperty("inverse");
+        const prefs = JSON.parse(read()).prefs;
+        expect(prefs[flag]).toBe(i < 2 ? true : undefined);
+        expect(prefs[other]).toBe(7);
+      }
+    },
+  );
+
+  it("a single unchanged write still returns an executable, harmless inverse", async () => {
+    writeFileSync(file(), SAMPLE);
+    const same = await applyProjectOperation(dir, set("test.prefs.flag"));
+    if (!("inverse" in same)) throw new Error(same.reason);
+    expect(same.inverse).toBeDefined();
+    expect(same.exact).toBeUndefined();
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    const latest = read();
+    const back = await applyProjectOperation(dir, same.inverse);
+    expect(back).toHaveProperty("inverse");
+    expect(read()).toBe(latest);
+  });
+
+  it.each([false, true])(
+    "attributes a refused inverse before a no-op to its original call (leading change %s)",
+    async (leading) => {
+      const doc = JSON.parse(SAMPLE);
+      doc.prefs = { "test.prefs.big": "x".repeat(65_537) };
+      const text = JSON.stringify(doc);
+      writeFileSync(file(), text);
+      const { id, name } = doc.tracks[0];
+      const result = await applyProjectBatch(
+        dir,
+        [
+          ...(leading ? [set("test.prefs.other", 1)] : []),
+          set("test.prefs.big", 5),
+          { type: "setTrackMeta", payload: { track: id, name } },
+        ],
+        {},
+        projectPrefProblem,
+      );
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: "test.prefs.big" },
+        at: { index: leading ? 1 : 0 },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(read()).toBe(text);
+    },
+  );
+
+  describe("a single value inverse for a mixed batch", () => {
+    const track = { id: "t2", name: "Before", kind: "visual", clips: [] };
+    const rename = [
+      { type: "removeTrack", payload: { track: track.id } },
+      { type: "addTrack", payload: { track: { ...track, name: "After" } } },
+    ];
+    const big = "test.prefs.big";
+    const flag = "test.prefs.flag";
+    const project = (prefs: Record<string, unknown>) =>
+      JSON.stringify({ ...JSON.parse(SAMPLE), tracks: [track], prefs });
+    const oversized = "x".repeat(MAX_PREF_BYTES + 1);
+    const half = "x".repeat(MAX_PREF_BYTES / 2);
+
+    it.each([
+      ["a replacement", oversized, [set(big, 5)]],
+      ["removal of the last pref", oversized, [set(big)]],
+      ["repeated writes", oversized, [set(big, 5), set(big, 6)]],
+      ["a nested edit", { a: half, b: half }, [set(big, { a: half, b: 5 })]],
+    ] as const)("checks the original pref before %s", async (_name, original, edits) => {
+      const text = project({ [big]: original });
+      writeFileSync(file(), text);
+      const calls = [...rename, ...edits];
+      const plan = planWrite(
+        Buffer.from(text),
+        calls,
+        createOperationContext(),
+        projectPrefProblem,
+      );
+      const result = await applyProjectBatch(dir, calls, {}, projectPrefProblem);
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: big },
+        at: { index: rename.length },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(plan).toEqual(result);
+      expect(read()).toBe(text);
+    });
+
+    it("attributes a refused removal to the first write after an absent pref's no-op", async () => {
+      const text = project({ [big]: oversized });
+      writeFileSync(file(), text);
+      const calls = [...rename, set(flag), set(flag, 1), set(flag, 2)];
+      const result = await applyProjectBatch(dir, calls, {}, (inv) =>
+        prefCallOf(inv)?.id === flag ? say`no` : projectPrefProblem(inv),
+      );
+      expect(result).toMatchObject({
+        problem: { key: "project.write.undoImpossible", id: flag },
+        at: { index: rename.length + 1 },
+        refusal: { code: "setProjectPref.undoImpossible" },
+      });
+      expect(read()).toBe(text);
+    });
+
+    it("leaves an oversized sibling, no-op and cancelled pref alone through Undo and Redo", async () => {
+      const other = "test.prefs.other";
+      const original = { on: true };
+      const text = project({ [big]: oversized, [other]: original, [flag]: 1 });
+      writeFileSync(file(), text);
+      const calls = [
+        ...rename,
+        set(other, original),
+        set(other, 2),
+        set(other, original),
+        set(flag, 3),
+      ];
+      const result = await applyProjectBatch(dir, calls, {}, (inv) =>
+        prefCallOf(inv)?.id === other ? say`no` : projectPrefProblem(inv),
+      );
+      if ("problem" in result) throw new Error(result.reason);
+      expect(result.inverse.map((c) => c.type)).toEqual(["restoreValues"]);
+      const changed = read();
+      expect(JSON.parse(changed).prefs).toEqual({ [big]: oversized, [other]: original, [flag]: 3 });
+      const flip = (inverse: typeof result.inverse, step: "undo" | "redo") =>
+        applyProjectBatch(dir, inverse, {}, projectPrefProblem, undefined, undefined, undefined, {
+          step,
+          flip: true,
+        });
+      const back = await flip(result.inverse, "undo");
+      if ("problem" in back) throw new Error(back.reason);
+      expect(read()).toBe(text);
+      expect(await flip(back.inverse, "redo")).toHaveProperty("inverse");
+      expect(read()).toBe(changed);
+    });
+  });
+
   it("keeps fitted ends in range through a dry run, save, Undo and rebased Redo", async () => {
     const doc = JSON.parse(SAMPLE);
     doc.settings.durationFrames = "fit";
@@ -197,6 +357,32 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
     expect(read()).toBe(broken);
   });
+
+  it.each([
+    ["0", 0],
+    ["-1", -1],
+    ["2.5", 2.5],
+    ['"3"', "3"],
+    ["null", null],
+    ["missing", undefined],
+  ])(
+    "refuses a schemaVersion the reader refuses (%s), as the reader does (#78 P3)",
+    async (_n, v) => {
+      const doc = JSON.parse(SAMPLE) as Record<string, unknown>;
+      if (v === undefined) delete doc.schemaVersion;
+      else doc.schemaVersion = v;
+      const text = `${JSON.stringify(doc, null, 2)}\n`;
+      writeFileSync(file(), text);
+      const readerSays = versionProblem(JSON.parse(text));
+      expect(readerSays).not.toBeNull();
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect(r).toMatchObject({
+        problem: { key: "project.write.hasErrors" },
+        reason: expect.stringContaining(readerSays?.message ?? ""),
+      });
+      expect(read()).toBe(text);
+    },
+  );
 
   it("writes a change to a project.json with errors when it adds none (#259)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');

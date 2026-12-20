@@ -860,12 +860,12 @@ describe("applyBatch", () => {
       before,
       [
         { type: "moveClip", payload: { clip: "c1", from: 30 } },
-        { type: "trimClip", payload: { clip: "c1", edge: "end", frame: 60 } },
+        { type: "trimClip", payload: { clip: "c1", edge: "end", frame: 50 } },
       ],
       ctx(),
     );
     if ("problem" in r) throw new Error(r.problem);
-    expect(clipIn(r.doc, "c1")).toMatchObject({ from: 30, duration: 30 });
+    expect(clipIn(r.doc, "c1")).toMatchObject({ from: 30, duration: 20 });
     expect(r.inverse.map((c) => c.type)).toEqual(["trimClip", "moveClip"]);
     const undone = applyBatch(r.doc, r.inverse, ctx());
     if ("problem" in undone) throw new Error(undone.problem);
