@@ -13,6 +13,7 @@ import { agentBy } from "../../shared/change-by.js";
 import { CodedError } from "../../shared/coded-error.js";
 import { userDataFromEnv } from "../launch-args.js";
 import { isInside } from "../library.js";
+import { wayOut } from "../way-out.js";
 import { quote, quotePath } from "./quote.js";
 
 /** A seam for tests: Windows paths on any computer. */
@@ -88,7 +89,10 @@ export async function resolveProject(
     };
   // the command line follows these links; what an agent does stays in the folder the user named
   for (const name of ["project.json", ".kinetic"] as const)
-    if (typeof (await confine(project, name, "project", o)) !== "string")
+    if (
+      (await wayOut(project, name, { path: o.path })) !== null ||
+      typeof (await confine(project, name, "project", o)) !== "string"
+    )
       return {
         code: "project.linksOut",
         message: say`${name} in ${quotePath(project)} is a link that doesn't lead to a place inside the project folder.`,
