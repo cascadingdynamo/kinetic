@@ -150,6 +150,14 @@ it("offers the exact signed package for each install without fetching an install
   }
 });
 
+it("offers nothing when the signed package has another name", async () => {
+  github();
+  const verify = verified();
+  const packages = [{ ...win, name: "Kinetic-0.10.0-other.exe" }, linux, deb];
+  verify.mockReturnValue({ tag, commit, packages } as ReturnType<typeof proof.verifyUpdateProof>);
+  expect(await createUpdateCheck(installed)()).toEqual({ kind: "unavailable" });
+});
+
 it("requires a direct commit for the exact release tag", async () => {
   const check = createUpdateCheck(installed);
   for (const bad of [
