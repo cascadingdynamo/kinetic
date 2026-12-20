@@ -7,7 +7,8 @@
  * badge on its row and a count on its section's header. The Modifiers section (Task 32, I3 A):
  * one clip's modifiers as blocks in order, each with its switch and a ⋯ menu (Move Up, Move Down,
  * Reset, Remove), and Add Modifier at the end; every action one change of yours. An extension's
- * section sits among them by order and folds the same way.
+ * section sits among them by order and folds the same way. A typed value over a change someone
+ * else made while it was typed is held and marked, until Enter keeps it or Esc drops it (#663).
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -242,6 +243,56 @@ describe("the Inspector", () => {
     expect(
       await a.ui(`document.getElementById(${PAD}.getAttribute("aria-describedby"))?.textContent`),
     ).toBe("The space between the words and the edge of the box.");
+  });
+
+  it("a typed value over an agent's change made meanwhile is held, marked, then kept or dropped (#663)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    const rowOf = (input: string) => `(${input}).closest(".k-insp-row")`;
+    const mark = (input: string) =>
+      `${rowOf(input)}.querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null`;
+    const words = (input: string) =>
+      `${rowOf(input)}.querySelector(".k-insp-finding")?.textContent ?? ""`;
+    const agentSets = (path: string[], value: unknown) =>
+      a.ui(
+        `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ${JSON.stringify(path)}, value: ${JSON.stringify(value)} } }], { by: "agent:Claude" }).then(() => 0)`,
+      );
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    // a number: typing 45 while the agent sets 30; Enter writes nothing and marks the row
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    typeText(a, "45");
+    await agentSets(["transform", "rotation"], 30);
+    await a.whenSettled();
+    press(a, "Enter");
+    await a.waitFor(`${mark(ROT)} === "stale"`, { label: "the held mark" });
+    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    expect(await a.ui(words(ROT))).toContain("Claude set 30 as you typed");
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+    // Enter again keeps the typed value, knowingly; the mark goes
+    press(a, "Enter");
+    await a.waitFor(`${mark(ROT)} !== "stale"`, { label: "the mark gone" });
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(45);
+    press(a, "Escape");
+    // text: Esc takes the agent's value
+    const TEXT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Text")?.querySelector("input")`;
+    await a.waitFor(`!!${TEXT}`, { label: "the Text field" });
+    await clickOn(a, { js: TEXT });
+    typeText(a, "Opening");
+    await agentSets(["props", "text"], "Intro v2");
+    await a.whenSettled();
+    press(a, "Enter");
+    await a.waitFor(`${mark(TEXT)} === "stale"`, { label: "the text's held mark" });
+    expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
+    press(a, "Escape");
+    await a.waitFor(`${TEXT}.value === "Intro v2" && ${mark(TEXT)} !== "stale"`, {
+      label: "the agent's text shown, the mark gone",
+    });
+    await a.whenSettled();
+    expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
   });
 
   it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {

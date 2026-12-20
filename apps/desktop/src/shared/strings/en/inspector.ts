@@ -153,6 +153,31 @@ export const inspector = {
     slot: "status",
     note: "Tooltip of the badge after an Inspector field with a Live Checks finding: {severity} is Error or Warning (translated here), {message} the check's own text. Change the colon or the order if your language needs to.",
   },
+  "inspector.field.stale.agent": {
+    text: "{agent} set {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "Tooltip and accessible name of the mark after an Inspector field whose value an AI agent changed while the user typed in it; nothing was written yet. {agent}: the agent's name as it gave it ('Claude'). {value}: the value it set, as the field shows it. Enter writes what the user typed, Esc drops it.",
+  },
+  "inspector.field.stale.someAgent": {
+    text: "An agent set {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "As inspector.field.stale.agent, for an agent that gave no name. {value}: the value it set, as the field shows it.",
+  },
+  "inspector.field.stale.outside": {
+    text: "Another program set {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "As inspector.field.stale.agent, when another program saved project.json with the new value. {value}: the value, as the field shows it.",
+  },
+  "inspector.field.stale.extension": {
+    text: "{extension} set {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "As inspector.field.stale.agent, for an extension. {extension}: the extension's id ('align-tools'). {value}: the value it set, as the field shows it.",
+  },
+  "inspector.field.stale.unknown": {
+    text: "Changed to {value} as you typed. Enter keeps yours. Esc takes {value}",
+    slot: "status",
+    note: "As inspector.field.stale.agent, when the app can't tell who changed the value (several wrote meanwhile). {value}: the new value, as the field shows it.",
+  },
   "inspector.number.what": {
     text: "Not a number.",
     slot: "errorWhat",

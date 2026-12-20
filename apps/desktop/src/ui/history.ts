@@ -3288,6 +3288,17 @@ export function lastChangeTo(
   return best && { by: best.by, undone: best.undone };
 }
 
+/**
+ * Who wrote anything after `since` (the history's clock): each author once, of every change or
+ * undo written after it. The Inspector names who changed a value while it was typed only when
+ * one author wrote since (#663); it can't tell which of several did.
+ */
+export function changersSince(since: number): ChangeBy[] {
+  const by = new Set<ChangeBy>();
+  for (const e of known.values()) if (Math.max(e.seq, e.undoneSeq ?? 0) > since) by.add(e.by);
+  return [...by];
+}
+
 // ---- the History's preview (re-review 3, N3) ----
 
 /** The preview made last: the plan, the row's `others`, and how much of `heard` it has seen. */

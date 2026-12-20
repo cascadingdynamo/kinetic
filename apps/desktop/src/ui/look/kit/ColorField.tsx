@@ -11,9 +11,10 @@
  * focus; until then it is a draft. Esc puts back the last kept colour. A code that is not a
  * colour, on Enter, keeps the draft, rings the box and shows InlineNumber's floating error tip
  * (what is wrong, what to type), so nothing moves; leaving the box with one drops the draft
- * quietly, as InlineNumber's blur does. A change of `value` from outside (undo) drops the
- * draft. `mixed` (several clips, different RGB) shows a split swatch and an empty box with a
- * dash; `alphaMixed` (different alphas) a dash in the alpha box. Every change says which part it
+ * quietly, as InlineNumber's blur does. A code typed over a colour someone else changed meanwhile
+ * is held, not written (`watch`, `draft-guard.ts`): Enter again writes it, Esc takes the newer
+ * colour; the alpha's typed entry does the same. `mixed` (several clips, different RGB) shows a
+ * split swatch and an empty box with a dash; `alphaMixed` (different alphas) a dash in the alpha box. Every change says which part it
  * is (`onChange(value, part)`): a typed code or a pick is the RGB, the % field the alpha, so the
  * caller sets that part alone on each clip and keeps the other its own; a step or scrub of mixed
  * alphas also gives how far it moved (`alphaBy`).
@@ -39,6 +40,7 @@ import {
   withAlphaPercent,
   withPicked,
 } from "./color-field-logic.js";
+import { type DraftWatch, useDraftGuard } from "./draft-guard.js";
 import { errorTip, type FieldError } from "./error-tip.js";
 import { InlineNumber } from "./InlineNumber.js";
 import { idList } from "./ids.js";
@@ -69,6 +71,8 @@ export interface ColorFieldProps {
   disabled?: boolean;
   onGestureStart?: () => void;
   onGestureEnd?: (committed: boolean) => void;
+  /** Told when a typed colour is held over a newer one (InlineNumber's `watch`); none: never held. */
+  watch?: DraftWatch;
   /** Placement only. */
   className?: string;
 }
@@ -83,6 +87,7 @@ export function ColorField({
   disabled,
   onGestureStart,
   onGestureEnd,
+  watch,
   className,
 }: ColorFieldProps) {
   const id = useId();
@@ -96,14 +101,24 @@ export function ColorField({
   const nameEl = useRef<HTMLSpanElement>(null);
   const nameCut = useIsCut(nameEl, [name]);
 
-  // A new value from outside (an undo): what was being typed no longer applies.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the value changes
-  useEffect(() => setHex(HEX_IDLE), [value]);
-
+  const guard = useDraftGuard<string | null>(watch);
+  const shownRgb = mixed ? null : rgbHex(color);
+  const toHex = (next: HexState) => {
+    if (next.draft === null) guard.end();
+    else if (hex.draft === null) guard.begin(shownRgb);
+    setHex(next);
+  };
   const settle = (leaving: boolean) => {
-    const r = (leaving ? blurHex : settleHex)(hex, value, mixed);
-    setHex(r.state);
+    const r = (leaving ? blurHex : settleHex)(hex, value, mixed, () =>
+      guard.mayWrite(shownRgb, () => rgbHex(color)),
+    );
+    toHex(r.state);
     if (r.commit !== undefined) onChange(r.commit, "rgb");
+  };
+  // the alpha's mark names the whole colour, as the row shows it
+  const alphaWatch: DraftWatch | undefined = watch && {
+    ...(watch.began ? { began: watch.began } : {}),
+    stale: (newer) => watch.stale(newer === null ? null : value),
   };
 
   // The picker's session; the callbacks it calls are always the latest.
@@ -181,7 +196,7 @@ export function ColorField({
           aria-describedby={idList(bad && errorId, mixed && mixedNoteId(nameId))}
           disabled={disabled}
           value={shown}
-          onChange={(e) => setHex(typeHex(e.target.value))}
+          onChange={(e) => toHex(typeHex(e.target.value))}
           onBlur={() => settle(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter") settle(false);
@@ -190,7 +205,7 @@ export function ColorField({
               if (!r.handled) return; // not ours: a dialog's
               e.preventDefault();
               e.stopPropagation();
-              setHex(r.state);
+              toHex(r.state);
             }
           }}
         />
@@ -210,6 +225,7 @@ export function ColorField({
           {...(onGestureStart ? { onGestureStart } : {})}
           onGestureEnd={(kept) => onGestureEnd?.(kept)}
           error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}
+          {...(alphaWatch ? { watch: alphaWatch } : {})}
         />
       </span>
       {errorTip(
