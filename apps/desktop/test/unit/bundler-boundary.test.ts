@@ -1,0 +1,145 @@
+/**
+ * The component bundler reaches the disk only inside the project folder (#514, ADR 0019): fixture
+ * projects sit in a parent folder full of settings and packages esbuild would read, and the build's
+ * trace lists every path the disk was asked about. Runs on every OS, without Electron.
+ */
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bundleComponents } from "../../src/main/bundle-components.js";
+import { bundler } from "../../src/main/bundler/index.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const SECRET = "SECRET-OUTSIDE";
+let base: string;
+let proj: string;
+const write = (file: string, text: string) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+/** A folder link: a junction on Windows, which needs no more rights. */
+const link = (to: string, at: string) => {
+  mkdirSync(dirname(at), { recursive: true });
+  symlinkSync(to, at, "junction");
+};
+
+beforeAll(() => {
+  base = realTempDir("kinetic-boundary-");
+  // decoys: what esbuild would read in the folders above the project
+  write(
+    join(base, "tsconfig.json"),
+    '{"compilerOptions":{"jsxFactory":"OUTER_H","paths":{"*":["decoy/*"]}}}',
+  );
+  write(join(base, "jsconfig.json"), '{"compilerOptions":{"baseUrl":"decoy"}}');
+  write(
+    join(base, "package.json"),
+    JSON.stringify({
+      workspaces: ["proj"],
+      browser: { dep: "./decoy/x.js" },
+      imports: { "#x": "./decoy/x.js" },
+    }),
+  );
+  write(join(base, ".pnp.cjs"), "throw new Error('read');");
+  write(join(base, ".pnp.data.json"), "{}");
+  write(join(base, "node_modules", "only-outside", "index.js"), `export const o = "${SECRET}";`);
+  write(join(base, "decoy", "x.js"), `export const dep = "${SECRET}";`);
+  // the project: its own packages, a workspace link, a pnpm link and its own settings
+  proj = join(base, "proj");
+  write(join(proj, "node_modules", "dep", "index.js"), 'export const dep = "INSIDE";');
+  write(join(proj, "packages", "ws", "package.json"), '{"name":"ws","sideEffects":false}');
+  write(
+    join(proj, "packages", "ws", "index.js"),
+    'export const ws = "WORKSPACE"; export const unused = "UNUSED";',
+  );
+  link(join(proj, "packages", "ws"), join(proj, "node_modules", "ws"));
+  const store = join(proj, "node_modules", ".pnpm", "p@1.0.0", "node_modules", "p");
+  write(join(store, "package.json"), '{"name":"p","exports":{".":"./main.js"}}');
+  write(join(store, "main.js"), 'export const p = "PNPM";');
+  link(store, join(proj, "node_modules", "p"));
+  write(
+    join(proj, "tsconfig.json"),
+    '{"compilerOptions":{"jsxFactory":"h","paths":{"@lib/*":["./shared/*"]}}}',
+  );
+  write(join(proj, "shared", "tool.ts"), 'export const tool = "TOOL";');
+  write(join(proj, "components", "lib", "one.ts"), 'export const one = "ONE";');
+  // links out, judged from their text: a folder outside, and a network share or a far place
+  link(join(base, "decoy"), join(proj, "components", "far"));
+  try {
+    const share =
+      process.platform === "win32" ? "\\\\127.0.0.1\\nonexistent" : "/nonexistent-kinetic";
+    symlinkSync(share, join(proj, "components", "share"), "dir");
+  } catch {
+    // creating this link on Windows needs more rights than a test has; the junction stands in
+  }
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const build = (entry: string) =>
+  bundler().build({ root: proj, projectDir: proj, entry, trace: true });
+const inside = (p: string) => p === proj || p.startsWith(proj + sep);
+
+describe("the bundler's boundary", () => {
+  it("keeps every project feature, and asks the disk about nothing outside", async () => {
+    const out = await build(
+      [
+        'import { dep } from "dep";',
+        'import { ws } from "ws";',
+        'import { p } from "p";',
+        'import { tool } from "@lib/tool";',
+        'const load = (n) => import("./components/lib/" + n + ".ts");',
+        "console.log(dep, ws, p, tool, load);",
+      ].join("\n"),
+    );
+    expect(out.errors).toEqual([]);
+    for (const word of ["INSIDE", "WORKSPACE", "PNPM", "TOOL", "ONE"])
+      expect(out.code).toContain(word);
+    expect(out.code).not.toContain(SECRET);
+    // a package's sideEffects counts again: its unused export is left out
+    expect(out.code).not.toContain("UNUSED");
+    expect(out.touched?.length).toBeGreaterThan(0);
+    expect(out.touched?.filter((p) => !inside(p))).toEqual([]);
+  });
+
+  it.each([
+    ['import { o } from "only-outside"; console.log(o);', "a package only in a parent folder"],
+    ['import { dep } from "../decoy/x.js"; console.log(dep);', "a file above the project"],
+    ['import { dep } from "#x"; console.log(dep);', "a parent folder's imports"],
+    [
+      'import { dep } from "./components/far/x.js"; console.log(dep);',
+      "a link to a folder outside",
+    ],
+    ['import { dep } from "./components/share/x.js"; console.log(dep);', "a link to a share"],
+    ['const f = (n) => import("../decoy/" + n); console.log(f);', "a pattern above the project"],
+  ])("refuses %s unseen: %s", async (entry) => {
+    const out = await build(entry);
+    expect(out.code ?? "").not.toContain(SECRET);
+    expect(out.touched?.filter((p) => !inside(p))).toEqual([]);
+    // a link is read, never what lies past it
+    for (const at of ["far", "share"]) {
+      const past = join(proj, "components", at) + sep;
+      expect(out.touched?.filter((p) => p.startsWith(past))).toEqual([]);
+    }
+  });
+});
+
+describe("the bundler's speed", () => {
+  // generous budgets, so a slow runner doesn't fail them: a regression is many times slower
+
+  it("builds the example within budget, cold and warm", async () => {
+    // timing-budget: a generous ceiling many times today's time, against a gross regression
+    let t = performance.now();
+    expect((await bundleComponents(EXAMPLE_SOURCE)).code).not.toBeNull();
+    // timing-budget: the first build starts the bundler, a ceiling many times today's
+    expect(performance.now() - t).toBeLessThan(15_000);
+    const warm: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      // timing-budget: a warm build, measured to compare with a generous ceiling
+      t = performance.now();
+      await bundleComponents(EXAMPLE_SOURCE);
+      // timing-budget: a warm build, measured to compare with a generous ceiling
+      warm.push(performance.now() - t);
+    }
+    expect(warm.sort((a, b) => a - b)[2]).toBeLessThan(2_000);
+  });
+});

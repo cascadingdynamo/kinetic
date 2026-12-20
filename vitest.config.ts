@@ -22,8 +22,14 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          // every run gets its own temp folder; a test that leaves anything there fails the run
-          globalSetup: ["scripts/test/teardown-done.ts", "scripts/test/tmp-guard.ts"],
+          // every run gets its own temp folder; a test that leaves anything there fails the run.
+          // Components bundle with a worker built from source (apps/desktop/test/helpers/).
+          globalSetup: [
+            "scripts/test/teardown-done.ts",
+            "scripts/test/tmp-guard.ts",
+            "apps/desktop/test/helpers/bundler-worker-build.mjs",
+          ],
+          setupFiles: ["apps/desktop/test/helpers/bundler-from-source.ts"],
           // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,
@@ -58,7 +64,12 @@ export default defineConfig({
         test: {
           // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
           name: "contract",
-          globalSetup: ["scripts/test/teardown-done.ts", "scripts/test/tmp-guard.ts"],
+          globalSetup: [
+            "scripts/test/teardown-done.ts",
+            "scripts/test/tmp-guard.ts",
+            "apps/desktop/test/helpers/bundler-worker-build.mjs",
+          ],
+          setupFiles: ["apps/desktop/test/helpers/bundler-from-source.ts"],
           // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,

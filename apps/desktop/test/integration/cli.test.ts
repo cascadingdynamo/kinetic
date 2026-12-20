@@ -300,6 +300,28 @@ describe("validate", () => {
     expect(r.code).toBe(1);
     expect(r.stdout).toMatch(/components\/Bad\.ts:1:\d+/);
   });
+
+  // the packaged way of bundling: the worker beside main.cjs, esbuild.wasm read by main (ADR 0019)
+  it("bundles with the project's own packages, never one in a folder above it (#514)", async () => {
+    const base = mkdtempSync(join(tmpRoot, "boundary-"));
+    const dir = join(base, "project");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const dep = (at: string) => {
+      mkdirSync(join(at, "node_modules", "dep"), { recursive: true });
+      writeFileSync(join(at, "node_modules", "dep", "index.js"), 'export const word = "dep";');
+    };
+    writeFileSync(
+      join(dir, "components", "Dep.ts"),
+      'import { defineComponent } from "kinetic";\nimport { word } from "dep";\nexport default defineComponent({ name: "Dep", props: {}, draw(ctx) { ctx.fillText(word, 0, 0); } });\n',
+    );
+    dep(base);
+    const above = await cli("validate", dir);
+    expect(above.code).toBe(1);
+    expect(above.stdout).toContain("Install it in the project's node_modules folder");
+    dep(dir);
+    const own = await cli("validate", dir);
+    expect(own.code, own.stdout).toBe(0);
+  });
 });
 
 describe("inspect", () => {

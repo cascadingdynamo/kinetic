@@ -1,7 +1,8 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
 // (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), window.html
 // (every extra window's empty page), render-worker.js (module worker), code-view.js (the code
-// view, a module the page loads on first use), mcp-bridge.cjs (MCP's go-between on Windows).
+// view, a module the page loads on first use), mcp-bridge.cjs (MCP's go-between on Windows),
+// bundler-worker.cjs (the component bundler's worker thread, which main starts from its text).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildRefusal, IN_USE_EXIT } from "./bin/dist-use.mjs";
 import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
-import { browserNodeEnv, strictStrings } from "./build-defines.mjs";
+import { BUNDLER_WORKER, browserNodeEnv, strictStrings } from "./build-defines.mjs";
 import { copyLocales } from "./build-locales.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,7 @@ const nodeCjs = {
   platform: "node",
   format: "cjs",
   target: "node22",
-  external: ["electron", "esbuild"],
+  external: ["electron"],
   sourcemap: "inline",
   logLevel: "warning",
   define: { ...define, "import.meta.url": "__kinetic_import_meta_url" },
@@ -128,6 +129,11 @@ await Promise.all([
     banner: {},
     entryPoints: [join(root, "src/host/preload.ts")],
     outfile: join(dist, "preload.cjs"),
+  }),
+  build({
+    ...BUNDLER_WORKER.options,
+    entryPoints: [join(root, BUNDLER_WORKER.entry)],
+    outfile: join(dist, "bundler-worker.cjs"),
   }),
   build({
     ...browser,

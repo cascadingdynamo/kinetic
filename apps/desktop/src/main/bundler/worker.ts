@@ -1,0 +1,117 @@
+/**
+ * The bundler's worker (esbuild-wasm-guarded.ts): esbuild-wasm whose Go runtime reaches the disk only
+ * through the project boundary. Main sends the project folder and the compiled esbuild.wasm once,
+ * then builds.
+ */
+import { parentPort } from "node:worker_threads";
+import type { BuildFailure, Message } from "esbuild-wasm";
+import { projectFs } from "../project-boundary.js";
+import { componentsPlugin, PLUGIN_NAME, type Refusal } from "./components-plugin.js";
+import type { BuildMessage, BuildOutcome, ComponentBuild } from "./types.js";
+
+interface Init {
+  root: string;
+  platform: NodeJS.Platform;
+  wasm: WebAssembly.Module;
+}
+
+const port = parentPort;
+if (!port) throw new Error("the bundler runs in a worker");
+
+const wire = (m: Message): BuildMessage => {
+  const own = m.pluginName === PLUGIN_NAME ? (m.detail as { kinetic?: Refusal } | null) : null;
+  const l = m.location;
+  return {
+    text: m.text,
+    pluginName: m.pluginName,
+    location: l && { file: l.file, line: l.line, column: l.column, lineText: l.lineText },
+    ...(own?.kinetic && { kinetic: own.kinetic }),
+  };
+};
+
+async function start({ root, platform, wasm }: Init) {
+  const refused: string[] = [];
+  const touched: string[] = [];
+  let tracing = 0;
+  const fs = projectFs(root, {
+    platform,
+    refused: (p) => refused.push(p),
+    touched: (p) => tracing > 0 && touched.push(p),
+  });
+  const g = globalThis as { fs?: unknown; self?: unknown };
+  g.fs = fs;
+  g.self ??= globalThis; // browser.js looks for it
+  const esbuild = await import("esbuild-wasm/lib/browser.js");
+  await esbuild.initialize({ wasmModule: wasm, worker: false });
+  let active = 0;
+
+  return async (request: ComponentBuild): Promise<BuildOutcome> => {
+    if (active++ === 0) {
+      fs.resetLinks();
+      refused.length = touched.length = 0;
+    }
+    if (request.trace) tracing++;
+    const from = { refused: refused.length, touched: touched.length };
+    const reads: BuildOutcome["reads"] = [];
+    const { projectDir, entry, openingMaxBytes } = request;
+    try {
+      const outcome = {
+        code: null as string | null,
+        inputs: [] as string[],
+        errors: [] as BuildMessage[],
+      };
+      try {
+        const result = await esbuild.build({
+          stdin: { contents: entry, resolveDir: projectDir, sourcefile: "<stdin>", loader: "js" },
+          absWorkingDir: projectDir,
+          platform: "browser",
+          format: "esm",
+          bundle: true,
+          sourcemap: "inline",
+          write: false,
+          metafile: true,
+          logLevel: "silent",
+          plugins: [
+            componentsPlugin({
+              root,
+              projectDir,
+              platform,
+              ...(openingMaxBytes !== undefined && {
+                opening: { maxBytes: openingMaxBytes, reads },
+              }),
+            }),
+          ],
+        });
+        outcome.code = result.outputFiles?.[0]?.text ?? null;
+        outcome.inputs = Object.keys(result.metafile.inputs);
+      } catch (e) {
+        const errors = (e as Partial<BuildFailure>).errors;
+        if (!errors) throw e;
+        outcome.errors = errors.map(wire);
+      }
+      return {
+        ...outcome,
+        reads,
+        refused: refused.slice(from.refused),
+        ...(request.trace && { touched: touched.slice(from.touched) }),
+      };
+    } finally {
+      active--;
+      if (request.trace) tracing--;
+    }
+  };
+}
+
+port.once("message", (init: Init) => {
+  const ready = start(init);
+  port.on("message", async ({ id, request }: { id: number; request: ComponentBuild }) => {
+    try {
+      const outcome = await (await ready)(request);
+      port.postMessage({ id, outcome });
+      // esbuild's Go runtime doesn't survive a panic: end, so the next build gets a new worker
+      if (outcome.errors.some((m) => m.text.startsWith("panic:"))) process.exit(1);
+    } catch (e) {
+      port.postMessage({ id, failure: e instanceof Error ? e.message : String(e) });
+    }
+  });
+});

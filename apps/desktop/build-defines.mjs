@@ -21,6 +21,23 @@ export function browserNodeEnv(env) {
 }
 
 /**
+ * The component bundler's worker (src/main/bundler/worker.ts): plain Node code in one file, with
+ * esbuild-wasm's browser.js inside, so it needs nothing from the app's archive. build.mjs puts it
+ * beside main.cjs; the unit tests build it the same way (apps/desktop/test/helpers/).
+ */
+export const BUNDLER_WORKER = {
+  entry: "src/main/bundler/worker.ts",
+  options: {
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    sourcemap: "inline",
+    logLevel: "warning",
+  },
+};
+
+/**
  * Everything about a build that comes from the environment, not from the sources. build.mjs
  * records it in dist/build-mode.json, and bin/stale.mjs rebuilds when it differs from what a
  * build would have now (issue #75: a package build left in dist kept running in dev). A new
