@@ -31,7 +31,8 @@ export async function mainProject(): Promise<Project | null> {
     const tmp = `${dir}.${pid}.${Date.now()}`;
     mkdirSync(tmp, { recursive: true });
     const tar = git(["-C", root, "archive", ORACLE_COMMIT, "packages/project/src"]);
-    execFileSync("tar", ["-x", "-C", tmp], { input: tar });
+    // cwd, not -C: Windows GNU tar reads "D:\..." as a remote host; -f - reads stdin on any tar
+    execFileSync("tar", ["-xf", "-"], { input: tar, cwd: tmp });
     try {
       renameSync(tmp, dir);
     } catch {
