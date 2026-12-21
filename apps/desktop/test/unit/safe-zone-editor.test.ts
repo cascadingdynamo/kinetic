@@ -135,8 +135,9 @@ describe("Safe Zones editor drafts", () => {
       h: { edge: "right", near: 35, far: 65 },
       v: { edge: "top", near: 15, far: 35 },
     });
-    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 50, far: 70 });
-    expect(fields(anchor(shifted, "left")).h).toEqual({ edge: "left", near: 135, far: 165 });
+    // Each side moves the area there. What shows keeps its size, system bar included.
+    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 0, far: 15 });
+    expect(fields(anchor(shifted, "left")).h).toEqual({ edge: "left", near: 0, far: 30 });
     expect(fields(anchor(shifted, "width")).h).toBeNull();
     expect(fields(anchor(shifted, "height")).v).toBeNull();
     expect(fields(moveArea(d, "nw", -1000, -1000))).toMatchObject({
@@ -211,12 +212,27 @@ describe("Safe Zones editor drafts", () => {
     const d = editArea(openDraft(fixture, size), { h, v: null });
     expect(anchor(d, "top").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "top", near: 0, far: 90 },
+      v: { edge: "top", near: 0, far: 23 },
     });
     expect(anchor(d, "bottom").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "bottom", near: 0, far: 95 },
+      v: { edge: "bottom", near: 0, far: 28 },
     });
+  });
+  it.each([
+    ["left", "width", { x0: 0, x1: 67 }],
+    ["right", "width", { x0: 133, x1: 200 }],
+    ["top", "height", { y0: 0, y1: 33 }],
+    ["bottom", "height", { y0: 67, y1: 100 }],
+  ] as const)("takes a third of the screen at the %s after Full", (edge, full, expected) => {
+    const d = anchor(anchor(openDraft(fixture, size), full), edge);
+    expect(preview(d, size, true).areas[0]).toMatchObject(expected);
+    expect(writeZoneSetFile(d.set, DEVICES).ok).toBe(true);
+  });
+  it("rests an area thinner than the system bar just inside it, at its own height", () => {
+    const d = editArea(openDraft(fixture, size), { v: { edge: "bottom", near: 40, far: 46.5 } });
+    expect(anchor(d, "top").set.regions[0]?.v).toEqual({ edge: "top", near: 1, far: 7.5 });
+    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 11, y1: 17.5 });
   });
   it("restores a responsive full axis after shrinking and resizing back to the edge", () => {
     const d = anchor(openDraft(fixture, size), "height");
@@ -364,8 +380,14 @@ function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
       button: 0,
       preventDefault: vi.fn(),
     } as unknown as PointerEvent<HTMLDivElement>);
-    return (type: string, clientX = 170, clientY = 10) =>
-      port.dispatchEvent(Object.assign(new Event(type), { ...point, clientX, clientY }));
+    return (type: string, clientX = 170, clientY = 10, buttons = 1) =>
+      type === "Escape"
+        ? port.ownerDocument.defaultView.dispatchEvent(
+            Object.assign(new Event("keydown", { cancelable: true }), { key: type }),
+          )
+        : port.dispatchEvent(
+            Object.assign(new Event(type), { ...point, clientX, clientY, buttons }),
+          );
   } finally {
     view.mockRestore();
   }
@@ -526,17 +548,76 @@ describe("editor input and pointer capture", () => {
     expect(editor.draft().set).toEqual(initial.set);
     expect(editor.read().edits.past).toHaveLength(0);
   });
-  it("cannot apply a provisional area's label to the previous area", () => {
+  it.each(["pointercancel", "lostpointercapture", "a release out of reach", "window blur"])(
+    "keeps a drawn area as one undoable change after %s",
+    (interruption) => {
+      const original = openDraft(null, size);
+      const editor = session(original);
+      const send = pressStage(editor);
+      send("pointermove", 90, 60);
+      send("pointermove", 100, 70);
+      if (interruption === "window blur") editor.interruptDrag();
+      else if (interruption === "a release out of reach") send("pointermove", 150, 90, 0);
+      else send(interruption);
+      send("pointermove", 180, 90);
+      send("pointerup", 180, 90);
+      send("Escape");
+      expect(editor.dragging).toBe(false);
+      expect(preview(editor.draft(), size, true).areas).toMatchObject([
+        { x0: 50, x1: 100, y0: 10, y1: 70 },
+      ]);
+      expect(editor.read().edits.past).toHaveLength(1);
+      editor.change("undo");
+      expect(editor.draft()).toEqual(original);
+    },
+  );
+  it("cancels a drawn area only on Escape", () => {
+    const original = openDraft(null, size);
+    const editor = session(original);
+    const send = pressStage(editor);
+    send("pointermove", 100, 70);
+    expect(editor.draft().set.regions).toHaveLength(1);
+    send("Escape");
+    send("pointerup", 100, 70);
+    expect(editor.draft()).toEqual(original);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("adds nothing when a press is interrupted before it draws", () => {
+    const original = openDraft(null, size);
+    const editor = session(original);
+    pressStage(editor)("pointercancel");
+    expect(editor.draft()).toEqual(original);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("saves an area still being drawn", async () => {
+    const editor = session(openDraft(null, size));
+    pressStage(editor)("pointermove", 100, 70);
+    const library = host();
+    await editor.run("save", library);
+    expect(library.onSave.mock.calls[0]?.[0].regions).toHaveLength(1);
+  });
+  it.each(["pointercancel", "Escape"])("puts a moved area back after %s", (interruption) => {
+    const editor = session(openDraft(fixture, size));
+    const send = pressStage(editor);
+    send("pointermove");
+    send(interruption);
+    expect(editor.draft().set).toEqual(fixture);
+    expect(editor.read().edits.past).toHaveLength(0);
+  });
+  it("applies a label typed over a drawing to the new area, never the previous one", () => {
     const original = openDraft(fixture, size);
     const editor = session(original);
     const drag = editor.beginDrag();
     drag?.(addArea(original));
     const { label } = areaControls(editor);
-    label.onChange("Provisional");
+    label.onChange("Drawn");
     label.onEnter?.();
     drag?.("cancel");
-    expect(editor.draft()).toEqual(original);
-    expect(editor.read().edits.past).toHaveLength(0);
+    expect(editor.draft().set.regions).toMatchObject([
+      { ...fixture.regions[0] },
+      { label: "Drawn" },
+    ]);
+    expect(editor.read().edits.past).toHaveLength(2);
   });
   it("keeps just the name if typing interrupts a width scrub", () => {
     const editor = session(openDraft(fixture, size));
@@ -554,7 +635,7 @@ describe("editor input and pointer capture", () => {
     editor.change("undo");
     expect(editor.draft().set).toEqual(fixture);
   });
-  it("does not apply a provisional area's numeric entry to the previous area", () => {
+  it("applies a number typed over a drawing to the new area, never the previous one", () => {
     const original = openDraft(fixture, size);
     const editor = session(original);
     const drag = editor.beginDrag();
@@ -564,8 +645,10 @@ describe("editor input and pointer capture", () => {
     width.onCommit(75, "typed");
     width.onDraftChange?.(null);
     drag?.("cancel");
-    expect(editor.draft()).toEqual(original);
-    expect(editor.read().edits.past).toHaveLength(0);
+    expect(editor.draft().set.regions[0]).toEqual(fixture.regions[0]);
+    const { near = 0, far = 0 } = editor.draft().set.regions[1]?.h ?? {};
+    expect(far - near).toBe(75);
+    expect(editor.read().edits.past).toHaveLength(2);
   });
   it("keeps the committed width when a step on the same axis interrupts its scrub", () => {
     const editor = session(openDraft(fixture, size));

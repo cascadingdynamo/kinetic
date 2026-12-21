@@ -1839,3 +1839,17 @@ describe("the error tone has one shape", () => {
       expect(f(ok), ok).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Text in dialogs is not selectable
+
+describe("text in dialogs", () => {
+  // Every in-window dialog is the kit's (the interactive elements guard above). Chromium's own
+  // style for an open modal gives it `user-select: text`, which undoes the page's `none`.
+  it("the kit's dialog turns selection off again", () => {
+    const rule = /^\.k-dialog \{([^}]*)\}/m.exec(
+      stripComments(readFileSync(join(UI_DIR, "look/kit.css"), "utf8"), "css"),
+    );
+    expect(rule?.[1]).toMatch(/\buser-select: none;/);
+  });
+});

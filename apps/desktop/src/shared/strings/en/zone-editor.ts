@@ -288,9 +288,9 @@ export const zoneEditor = {
     note: "Span the full width or height of the screen.",
   },
   "zoneEditor.anchorInset": {
-    text: "Anchoring here would move or resize the area.",
+    text: "Moving here would resize the area.",
     slot: "tooltip",
-    note: "An inset prevents anchoring to this edge without changing the visible area.",
+    note: "Why a side is disabled: the system bar there is thicker than what shows of the area.",
   },
   "zoneEditor.x": {
     text: "X Offset",

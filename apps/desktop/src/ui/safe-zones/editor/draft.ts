@@ -160,18 +160,16 @@ function span<E extends Horizontal | Vertical>(
   from: E,
   to: E,
   previous?: { edge: E; near: number; far: number } | null,
-  pinned?: E,
 ) {
-  if (!pinned && start === 0 && end === length) return null;
+  if (start === 0 && end === length) return null;
   const exactFrom = start > insets[from] || (start === 0 && end >= insets[from]);
   const exactTo = length - end > insets[to] || (end === length && length - start >= insets[to]);
   const edge =
-    pinned ??
-    (exactFrom === exactTo
+    exactFrom === exactTo
       ? (previous?.edge ?? (start <= length - end ? from : to))
       : exactFrom
         ? from
-        : to);
+        : to;
   // A new drawing can snap to a bar. Never stretch an existing area to reach one.
   if (previous !== undefined && !(edge === from ? exactFrom : exactTo)) return previous;
   const inset = insets[edge];
@@ -182,6 +180,7 @@ function span<E extends Horizontal | Vertical>(
   };
 }
 
+/** Moves the area to that side at the size it shows. A full axis takes a third of the screen. */
 export function anchor(d: Draft, edge: Anchor): Draft {
   const old = areaOf(d);
   if (!old || old.h?.edge === edge || old.v?.edge === edge) return d;
@@ -197,10 +196,26 @@ export function anchor(d: Draft, edge: Anchor): Draft {
     if (!horizontal && old.v) return editArea(d, { v: { ...old.v, edge } });
     return d;
   }
+  const axis = horizontal ? old.h : old.v;
   const { w, h, insets } = screen;
-  return horizontal
-    ? editArea(d, { h: span(box.x0, box.x1, w, insets, "left", "right", old.h, edge) })
-    : editArea(d, { v: span(box.y0, box.y1, h, insets, "top", "bottom", old.v, edge) });
+  const length = horizontal ? w : h;
+  const inset = insets[edge];
+  const size = !axis
+    ? Math.max(Math.min(1, length), Math.round(length / 3))
+    : horizontal
+      ? box.x1 - box.x0
+      : box.y1 - box.y0;
+  // Zero reaches the screen's edge and includes the system bar.
+  let near = 0;
+  let far = size - inset;
+  if (far < 0) {
+    // Too thin to cover the bar: rest just inside it. Never stretch a clipped area to do so.
+    const clipped = axis && insets[axis.edge] + axis.far > length;
+    if (clipped || inset + 1 + size > length) return d;
+    near = 1;
+    far = 1 + size;
+  }
+  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near, far } });
 }
 
 export function addArea(d: Draft, a?: Point, b?: Point): Draft {

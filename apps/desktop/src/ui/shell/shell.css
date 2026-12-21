@@ -309,6 +309,7 @@
   gap: var(--k-space-4);
 }
 .k-report-section {
+  user-select: text;
   display: flex;
   flex-direction: column;
   gap: var(--k-space-2);
