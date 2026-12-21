@@ -12,7 +12,8 @@ import type { DraftKey } from "../agent-drafts.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
-import type { RenderHost } from "../render-host.js";
+import type { LoadedProject } from "../project-folder.js";
+import type { FullPairs, RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
 import type { InputEvidence } from "./input-evidence.js";
 
@@ -94,10 +95,13 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     },
   ): Promise<
     | Refusal
-    | ({ seconds: number; warnings: string[]; comparisonId?: string | null } & Omit<
-        Awaited<ReturnType<RenderHost["exportMp4"]>>,
-        "comparison"
-      >)
+    | ({
+        seconds: number;
+        warnings: string[];
+        comparisonId?: string | null;
+        /** Whether `look` can show parts of the comparison at full size. */
+        atFullSize?: boolean;
+      } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full">)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
@@ -146,6 +150,10 @@ export interface ExportComparison {
   componentCode: string | null;
   clipErrors: number;
   problems: number;
+  /** For parts at full size. Only the server's latest comparison that has them keeps them. */
+  full?: FullPairs | undefined;
+  /** The project as exported, without its files: what a job of the render window is about. */
+  loaded: LoadedProject;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */

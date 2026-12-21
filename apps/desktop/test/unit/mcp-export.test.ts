@@ -5,8 +5,10 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { quoted, type Sentence, say } from "@kinetic/engine";
 import { exampleProject } from "@kinetic/project";
+import { PNG } from "pngjs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
+import { type Box, layoutOf, stripOf } from "../../src/main/frame-strip.js";
 import {
   MAX_ANSWER,
   MAX_COMPARISON_BYTES,
@@ -20,9 +22,11 @@ import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
 import { input as contactSheet, look } from "../../src/main/mcp/tools/look.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
 import { revisionOf } from "../../src/main/revision-of.js";
 import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
+import type { StripPicture } from "../../src/worker/protocol.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { McpAgent } from "./helpers/mcp-agent.js";
 
@@ -125,6 +129,163 @@ it("keeps the export answer and shows the captured frames even when the project 
   });
   expect(told).not.toHaveProperty("read_id");
   expect(exportMp4).toHaveBeenCalledTimes(2);
+});
+
+const gray = (png: PNG, x: number, y: number, level: number) =>
+  png.data.writeUInt32BE(level * 0x01010100 + 255, (y * png.width + x) * 4);
+
+/** Draws a strip as the render window does: each cell's part of its picture, made smaller by averages. */
+function paint({ width, height, crop, cells }: StripPicture): Uint8Array {
+  const out = new PNG({ width, height });
+  const read = new Map<Uint8Array, PNG>();
+  for (const cell of cells) {
+    const from = read.get(cell.png) ?? PNG.sync.read(Buffer.from(cell.png));
+    read.set(cell.png, from);
+    const part = cell.crop ?? crop;
+    for (let y = 0; y < cell.height; y++)
+      for (let x = 0; x < cell.width; x++) {
+        const [x0, x1] = [x, x + 1].map((n) => Math.floor((n * part.width) / cell.width));
+        const [y0, y1] = [y, y + 1].map((n) => Math.floor((n * part.height) / cell.height));
+        let [sum, n] = [0, 0];
+        for (let v = y0 as number; v < (y1 as number); v++)
+          for (let u = x0 as number; u < (x1 as number); u++, n++)
+            sum += from.data[((part.y + v) * from.width + part.x + u) * 4] as number;
+        gray(out, cell.x + x, cell.y + y, Math.round(sum / n));
+      }
+  }
+  return PNG.sync.write(out);
+}
+
+/** A comparison of flat gray frames whose decoded side has fine blocks of damage at 400, 800. */
+function damaged(frames: number[], size = { width: 1080, height: 1920 }) {
+  const picture = (off: number) => {
+    const png = new PNG(size);
+    for (let at = 0; at < png.data.length; at += 4) png.data.writeUInt32BE(0x808080ff, at);
+    for (let y = 800; y < 1000; y++)
+      for (let x = 400; x < 600; x++) gray(png, x, y, 128 + ((x + y) % 2 ? off : -off));
+    return PNG.sync.write(png);
+  };
+  const [drawn, decoded] = [picture(0), picture(24)];
+  const pairs = frames.map(() => ({ drawn, decoded }));
+  const cells = frames.flatMap((f) => [
+    { png: drawn, label: `${f}` },
+    { png: decoded, label: `${f}` },
+  ]);
+  const { scale: _, ...small } = stripOf(cells, { x: 0, y: 0, ...size }, { together: 2 });
+  return { comparison: paint(small), full: { ...size, pairs }, problems: [], clipErrors: [] };
+}
+
+/** The largest difference between the two sides of each pair in a picture. */
+function differs(png: Uint8Array, cells: readonly Box[]): number {
+  const { data, width } = PNG.sync.read(Buffer.from(png));
+  let most = 0;
+  for (let i = 0; i < cells.length; i += 2) {
+    const [a, b] = [cells[i] as Box, cells[i + 1] as Box];
+    for (let y = 0; y < a.height; y++)
+      for (let x = 0; x < a.width; x++) {
+        const at = (c: Box) => data[((c.y + y) * width + c.x + x) * 4] as number;
+        most = Math.max(most, Math.abs(at(a) - at(b)));
+      }
+  }
+  return most;
+}
+
+/** A server whose exports give `damaged` frames, and `look` on it. */
+async function compared(frames: number[], seen = new SeenProjects()) {
+  const strip = vi.fn(async (_: unknown, picture: StripPicture) => paint(picture));
+  const server = { ...context({}, [dir], seen), renderer: async () => ({ strip }) as never };
+  exportMp4.mockResolvedValue(damaged(frames));
+  const saved = await runTool(exportTool, { out_file: "a.mp4", compare_frames: frames }, server);
+  const comparison_id = saved.structuredContent?.comparison_id;
+  const view = async (more: object) => {
+    const { content, isError } = await runTool(look, { comparison_id, ...more }, server);
+    const [first, second] = content;
+    const png = first?.type === "image" ? Buffer.from(first.data, "base64") : Buffer.alloc(0);
+    const text = isError ? first : second;
+    return { png, text: text?.type === "text" ? text.text : "" };
+  };
+  return { view, strip, server, saved: saved.structuredContent };
+}
+
+it("shows damage in a crop at full size that the smaller pair hides, also after the file was replaced", async () => {
+  const { view, strip, saved } = await compared([0, 60, 299]);
+  expect(saved?.note).toContain("crop");
+  const whole = { width: 1080, height: 1920 };
+  const small = await view({});
+  expect(strip).not.toHaveBeenCalled();
+  expect(differs(small.png, layoutOf(6, whole, 2).cells)).toBeLessThanOrEqual(6);
+
+  writeFileSync(join(dir, "a.mp4"), "another video");
+  writeFileSync(join(dir, "project.json"), "{");
+  const crop = { x: 380, y: 790, width: 200, height: 160 };
+  const seen = await view({ crop, frames: [60] });
+  const { cells, scale } = layoutOf(2, crop, 2);
+  expect(scale).toBe(1);
+  expect(differs(seen.png, cells)).toBe(24);
+  // pixel for pixel: the damage starts 20 pixels in and 10 down
+  const { data, width } = PNG.sync.read(seen.png);
+  const cell = cells[1] as Box;
+  const at = (x: number, y: number) => data[((cell.y + y) * width + cell.x + x) * 4];
+  expect([at(19, 10), at(20, 9), at(20, 10), at(21, 10), at(20, 11)]).toEqual([
+    128, 128, 104, 152, 152,
+  ]);
+  const told = JSON.parse(seen.text);
+  expect(told.frames).toEqual([{ at_frame: 60, seconds: 2 }]);
+  for (const words of [
+    "x 380, y 790, 200 by 160 pixels of the 1080 by 1920 frame",
+    "at full size",
+    "as they were then",
+    "doesn't judge",
+  ])
+    expect(told.note).toContain(words);
+  expect(JSON.parse((await view({ crop })).text).frames).toHaveLength(3);
+});
+
+it("refuses a crop it can't show at full size and says what fits", async () => {
+  const { view, strip } = await compared([0, 60, 299]);
+  const crop = { x: 0, y: 0, width: 700, height: 700 };
+  const outside = await view({ crop: { ...crop, x: 381 } });
+  expect(outside.text).toContain("look.badCrop");
+  expect(outside.text).toContain("1080 by 1920");
+  const none = await view({ crop, frames: [0, 61] });
+  expect(none.text).toContain("look.badFrame");
+  expect(none.text).toMatch(/no frame 61.*0, 60, 299/);
+  expect((await view({ frames: [0] })).text).toContain("look.comparisonAlone");
+  const large = await view({ crop });
+  expect(large.text).toContain("look.cropTooLarge");
+  expect(strip).not.toHaveBeenCalled();
+  // both ways out work
+  expect(large.text).toContain("one alone fits");
+  expect((await view({ crop, frames: [0] })).png.length).toBeGreaterThan(0);
+  const [, width, height] = /at most (\d+) by (\d+)/.exec(large.text) ?? [];
+  const less = { x: 0, y: 0, width: Number(width), height: Number(height) };
+  expect((await view({ crop: less })).png.length).toBeGreaterThan(0);
+});
+
+it("keeps the pairs at full size for the server's latest comparison only", async () => {
+  const seen = new SeenProjects();
+  const { view } = await compared([0], seen);
+  const crop = { x: 0, y: 0, width: 50, height: 50 };
+  const next = {
+    png: Uint8Array.of(1),
+    frames: [0],
+    fps: 30,
+    projectRevision: "r",
+    componentCode: null,
+    clipErrors: 0,
+    problems: 0,
+    loaded: {} as LoadedProject,
+  };
+  // one without them takes nothing away
+  seen.keepComparison(join(base, "small"), next);
+  expect((await view({ crop })).png.length).toBeGreaterThan(0);
+  seen.keepComparison(join(base, "other"), { ...next, full: damaged([0]).full });
+  expect((await view({ crop })).text).toContain("look.noFullSize");
+  expect((await view({})).png.length).toBeGreaterThan(0);
+
+  exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
+  const saved = await call({ out_file: "b.mp4", compare_frames: [0] });
+  expect(saved.data).toMatchObject({ note: expect.stringContaining("fewer compare_frames") });
 });
 
 it.each([

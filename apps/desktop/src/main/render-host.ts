@@ -67,6 +67,7 @@ import {
   decodesEvery,
   exportFrames,
   JOB_CHANNEL,
+  MAX_FULL_BYTES,
   REPLY_CHANNEL,
   SAMPLE_CHANNEL,
 } from "../worker/protocol.js";
@@ -174,7 +175,43 @@ interface ExportStream {
 interface Comparison {
   comparison: Uint8Array | null;
   compareAgain?: boolean;
+  /** The same pairs at the video's own size. None when they were too large to keep, or lost. */
+  full?: FullPairs;
 }
+
+/** Each compared frame at the video's own size, as PNG, in the order of the frames asked for. */
+export interface FullPairs {
+  width: number;
+  height: number;
+  pairs: { drawn: Uint8Array; decoded: Uint8Array }[];
+}
+
+/** Collects the pairs as the page sends them, up to `MAX_FULL_BYTES`. */
+function fullPairs(frames: readonly number[], { width, height }: VideoSpec) {
+  const sides = { drawn: new Map<number, Uint8Array>(), decoded: new Map<number, Uint8Array>() };
+  let bytes = 0;
+  const keep = (side: keyof typeof sides) => (frame: number, png: Uint8Array) => {
+    if (!frames.includes(frame) || !validPng(png, { width, height })) return;
+    bytes += png.byteLength;
+    if (bytes <= MAX_FULL_BYTES) sides[side].set(frame, new Uint8Array(png));
+    else for (const kept of Object.values(sides)) kept.clear();
+  };
+  return {
+    keep,
+    get bytes() {
+      return bytes;
+    },
+    /** All of them, or none. */
+    all(): FullPairs | undefined {
+      const pairs = frames.flatMap((frame) => {
+        const [drawn, decoded] = [sides.drawn.get(frame), sides.decoded.get(frame)];
+        return drawn && decoded ? [{ drawn, decoded }] : [];
+      });
+      return pairs.length === frames.length ? { width, height, pairs } : undefined;
+    },
+  };
+}
+type OnFull = ReturnType<ReturnType<typeof fullPairs>["keep"]>;
 const TOO_LARGE = "The video is too large to decode every frame";
 
 /** The frames of the file unlike the drawn ones (`unlikeFrames`); null: not checked. */
@@ -206,6 +243,7 @@ interface Pending {
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
   onChecked?: OnChecked;
+  onFull?: OnFull;
 }
 /** `moved`: as the check's reply gives it (worker/protocol.ts), with `motion` only. */
 type OnChecked = (
@@ -400,15 +438,18 @@ export class RenderHost {
         return;
       }
       const png =
-        (msg.type === "frame" || msg.type === "strip") && msg.png instanceof Uint8Array
+        (msg.type === "frame" || msg.type === "strip" || msg.type === "full") &&
+        msg.png instanceof Uint8Array
           ? msg.png
           : undefined;
       const prints =
         msg.type === "strip" && msg.prints instanceof Uint8Array ? msg.prints : undefined;
       const rest = png || prints ? { ...msg, png: null, prints: null } : msg;
       const bytes = (png?.byteLength ?? 0) + (prints?.byteLength ?? 0);
-      if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) this.tooLarge(msg);
-      else this.onReply(msg);
+      if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) {
+        // a picture nothing depends on: never at the export's cost
+        if (msg.type !== "full") this.tooLarge(msg);
+      } else this.onReply(msg);
     });
     wc.ipc.handle(
       CHUNK_CHANNEL,
@@ -635,6 +676,10 @@ export class RenderHost {
     }
     const p = this.pending.get(msg.jobId);
     if (!p) return;
+    if (msg.type === "full") {
+      p.onFull?.(msg.frame, msg.png);
+      return;
+    }
     if (p.reader && msg.type !== "fatal" && (msg.type !== "strip" || !p.reader.complete())) {
       this.stop(msg.jobId, new Error("Incomplete export comparison"));
       return;
@@ -807,6 +852,7 @@ export class RenderHost {
       reader?: ReturnType<typeof sampleReader>;
       onProgress?: ((done: number, total: number) => void) | undefined;
       onChecked?: OnChecked;
+      onFull?: OnFull | undefined;
     } = {},
   ): Promise<{ result: Promise<Result>; problems: Problem[] }> {
     if (this.closed) throw new Error("render host is closed");
@@ -870,6 +916,7 @@ export class RenderHost {
         ...(o.reader ? { reader: o.reader } : {}),
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
+        ...(o.onFull ? { onFull: o.onFull } : {}),
       });
     });
     signal?.addEventListener("abort", stop, { once: true });
@@ -1012,6 +1059,7 @@ export class RenderHost {
     stream: ExportStream,
     asked: { pairs?: ExportPairs; drawn?: Uint8Array; prints?: Uint8Array },
     signal?: AbortSignal,
+    onFull?: OnFull,
   ): Promise<Partial<Comparison> & FrameCheck> {
     const { handle, bytes: size, spec: video } = stream;
     const { pairs, drawn, prints } = asked;
@@ -1033,7 +1081,11 @@ export class RenderHost {
     const cancel = new AbortController();
     const every = !checked;
     // shortcut: a fixed allowance per decoded frame; measure real exports before tightening it
-    const allowed = this.limits.stallTimeoutMs + (every ? 20 * video.total : 0);
+    const allowed =
+      this.limits.stallTimeoutMs +
+      (every ? 20 * video.total : 0) +
+      // each pair is also made a picture at full size
+      1000 * (draws.pairs?.frames.length ?? 0);
     const timer = setTimeout(() => cancel.abort(), allowed);
     const stop = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
     const { win } = this;
@@ -1044,7 +1096,7 @@ export class RenderHost {
         load,
         (jobId) => ({ type: "compare", jobId, every, video, size, ...draws }),
         stop,
-        { reader },
+        { reader, onFull },
       );
       const reply = await result;
       if (reply.type !== "strip") throw new Error("render host sent an unexpected reply");
@@ -1122,6 +1174,7 @@ export class RenderHost {
     const video = { width, height, fps, total };
     const frames = compare === undefined ? undefined : exportFrames(compare, total);
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
+    const full = frames && fullPairs(frames, video);
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
@@ -1181,7 +1234,7 @@ export class RenderHost {
           ...(pairs ? { pairs } : {}),
         }),
         signal,
-        { onProgress, stream },
+        { onProgress, stream, onFull: full?.keep("drawn") },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
@@ -1208,7 +1261,14 @@ export class RenderHost {
               ...(pairs ? { pairs, ...(r.drawn ? { drawn: r.drawn } : {}) } : {}),
               ...(r.prints ? { prints: r.prints } : {}),
             };
-            compared = await this.compareExport(p, load, stream, asked, signal);
+            compared = await this.compareExport(
+              p,
+              load,
+              stream,
+              asked,
+              signal,
+              full?.keep("decoded"),
+            );
           }
         : undefined;
       const untouched = await claimed.finish(out, signal, verify, sample);
@@ -1217,11 +1277,15 @@ export class RenderHost {
         if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
         if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
       }
+      const kept = compared.comparison ? full?.all() : undefined;
+      if (compared.comparison && !kept)
+        this.diag.log("warn", "export comparison: not kept at full size", { bytes: full?.bytes });
       return {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
         video: { ...video, bytes: stream.bytes },
         ...compared,
+        ...(kept ? { full: kept } : {}),
       };
     } catch (e) {
       // removes <out>.partial only if it is still our file

@@ -575,6 +575,8 @@ export function powersOf(
               componentCode: inputsOf(loaded).code,
               clipErrors: r.clipErrors.length,
               problems: r.problems.length,
+              full: r.full,
+              loaded: { ...loaded, assetFiles: new Map() },
             });
             if (!comparisonId) unkept(`too large: ${r.comparison.byteLength} bytes`);
           } catch (error) {
@@ -589,7 +591,13 @@ export function powersOf(
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),
           ...(r.unlikeFrames !== undefined ? { unlikeFrames: r.unlikeFrames } : {}),
-          ...(frames ? { comparisonId, compareAgain: r.compareAgain ?? false } : {}),
+          ...(frames
+            ? {
+                comparisonId,
+                compareAgain: r.compareAgain ?? false,
+                atFullSize: r.full !== undefined,
+              }
+            : {}),
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {

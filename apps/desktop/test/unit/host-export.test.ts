@@ -160,12 +160,25 @@ it("captures only the selected bitmap before encoding and closing it", async () 
     getImageData: () => ({ data }),
     isContextLost: () => false,
   };
+  const bytes = Uint8Array.of(5, 6);
+  const own = {
+    drawImage: vi.fn(),
+    isContextLost: () => false,
+    canvas: { convertToBlob: async () => ({ arrayBuffer: async () => bytes.buffer }) },
+  };
+  const getContext = vi.fn();
   vi.stubGlobal(
     "OffscreenCanvas",
     class {
-      constructor(readonly width: number) {}
-      getContext() {
-        return this.width === PRINT_CANVAS ? printContext() : ctx;
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {}
+      getContext(...args: unknown[]) {
+        if (this.width === PRINT_CANVAS) return printContext();
+        if (this.width !== video.width || this.height !== video.height) return ctx;
+        getContext(...args);
+        return own;
       }
     },
   );
@@ -185,6 +198,13 @@ it("captures only the selected bitmap before encoding and closing it", async () 
   expect(ctx.drawImage).toHaveBeenCalledBefore(picked.close);
   const result = replies.at(-1);
   expect(result?.type === "done" && result.drawn?.[0]).toBe(17);
+  // and once at the video's own size, over black as the encoder flattens it
+  expect(getContext).toHaveBeenCalledExactlyOnceWith("2d", { alpha: false });
+  expect(own.drawImage).toHaveBeenCalledExactlyOnceWith(picked, 0, 0);
+  expect(own.drawImage).toHaveBeenCalledBefore(picked.close);
+  expect(replies.filter((r) => r.type === "full")).toEqual([
+    { type: "full", jobId: 1, frame: 1, png: bytes },
+  ]);
 });
 
 /** A print canvas whose every pixel has the brightness of the number of frames drawn into it. */

@@ -98,7 +98,7 @@ export const exportTool = defineTool({
     "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
     `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
-    "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4. A null id means the video was saved but the comparison is unavailable.",
+    "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
     "- `video` is read back from the saved file. `frames_unlike_drawn`: frames whose decoded picture isn't the one drawn for them (missing, doubled or broken), checked at low resolution; null if unchecked.",
@@ -145,7 +145,7 @@ export const exportTool = defineTool({
         ? {
             comparison_id: r.comparisonId ?? null,
             note: r.comparisonId
-              ? "Call look with comparison_id to see the frame pairs. This server keeps only the latest comparison per project and can drop older pictures for space."
+              ? `Call look with comparison_id to see the frame pairs, made smaller to fit. ${r.atFullSize ? "Add crop to see a part at full size, with any compression damage." : "They couldn't be kept at full size: for crop, export again with fewer compare_frames."} This server keeps only the latest comparison per project and can drop older pictures for space.`
               : r.compareAgain
                 ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
                 : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",

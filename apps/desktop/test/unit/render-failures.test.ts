@@ -20,6 +20,7 @@ import {
   EXPORT_READS,
   type HostJob,
   type HostReply,
+  MAX_FULL_BYTES,
   REPLY_CHANNEL,
   SAMPLE_CHANNEL,
 } from "../../src/worker/protocol.js";
@@ -687,6 +688,63 @@ it("gives only the checked video range to a separate comparison job before the f
   expect(result.comparison).toEqual(new Uint8Array(png));
   expect(readFileSync(out, "utf8")).toBe("video");
 });
+
+/** A picture of a frame at its own size (16 × 16), `bytes` long. */
+function fullBytes(bytes = 24) {
+  const png = Buffer.alloc(bytes);
+  png.set(stripBytes());
+  png.writeUInt32BE(16, 16);
+  png.writeUInt32BE(16, 20);
+  return png;
+}
+
+it.each([
+  ["both sides", fullBytes(30), fullBytes(40), true],
+  ["one side too large together with the other", fullBytes(), fullBytes(), false],
+  ["one over the size of a reply", fullBytes(), new Uint8Array(MAX_REPLY_BYTES + 1), false],
+  ["one of another size", fullBytes(), stripBytes(), false],
+  ["one that never came", fullBytes(), undefined, false],
+])(
+  "keeps the pairs at full size, or none, never at the export's cost: %s",
+  async (what, drawnFull, decoded, kept) => {
+    const out = join(page.profile, "out.mp4");
+    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+    comparisonPage(async ({ jobId }) => {
+      await page.sample(jobId, 0, 5);
+      if (decoded) page.says({ type: "full", jobId, frame: 0, png: decoded });
+      page.says({ type: "strip", jobId, png: stripBytes() });
+    });
+    const { run } = page;
+    page.run = (jobId, job) => {
+      if (job.type === "export") {
+        const times = what.includes("together") ? MAX_FULL_BYTES / (16 * 1024 * 1024) : 0;
+        const large = times ? fullBytes(16 * 1024 * 1024) : undefined;
+        for (let i = 0; i < times; i++) page.says({ type: "full", jobId, frame: 0, png: large });
+        page.says({ type: "full", jobId, frame: 0, png: drawnFull });
+        // not asked for
+        page.says({ type: "full", jobId, frame: 7, png: drawnFull });
+      }
+      run?.(jobId, job);
+    };
+    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
+    expect(result.comparison).toEqual(new Uint8Array(stripBytes()));
+    expect(readFileSync(out, "utf8")).toBe("video");
+    if (kept)
+      expect(result.full).toEqual({
+        width: 16,
+        height: 16,
+        pairs: [{ drawn: new Uint8Array(drawnFull), decoded: new Uint8Array(decoded ?? []) }],
+      });
+    else {
+      expect(result).not.toHaveProperty("full");
+      expect(diagLog).toHaveBeenCalledWith(
+        "warn",
+        "export comparison: not kept at full size",
+        expect.anything(),
+      );
+    }
+  },
+);
 
 it.each(["bad pixels", "marker", "short picture", "decoder error", "no read"])(
   "keeps a verified export and reports its unavailable comparison on %s",
