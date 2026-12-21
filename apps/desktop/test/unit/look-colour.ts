@@ -67,7 +67,7 @@ export function tokensOf(css: string): Map<string, string> {
 export type Tokens = (name: string) => string | undefined;
 
 /** `value` with every `var()` written out. */
-function written(value: string, token: Tokens): string {
+export function written(value: string, token: Tokens): string {
   return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
     const at = token(name);
     if (at === undefined) throw new Error(`no token ${name}`);

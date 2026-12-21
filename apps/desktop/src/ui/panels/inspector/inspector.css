@@ -83,20 +83,20 @@
   .k-insp-namecell {
     grid-column: 1 / -1;
   }
-  /* an on/off value takes one line: its switch starts where the section headers' do */
-  .k-insp-row--switch {
-    grid-template-columns:
-      minmax(var(--k-num-name-min-w), var(--k-insp-name-w-narrow)) minmax(var(--k-toggle-w), 1fr)
-      var(--k-keybutton-w) var(--k-badge-icon-slot-w);
-    align-items: center;
-  }
+  /* an on/off value takes one line: its switch starts where the section headers' do. It is never
+     keyframed, so it gives up the key column, which would cut its name and pull the switch left */
+  .k-insp-row--switch,
   .k-insp-row--switch.k-insp-row--bare {
     grid-template-columns:
       minmax(var(--k-num-name-min-w), var(--k-insp-name-w-narrow)) minmax(var(--k-toggle-w), 1fr)
       var(--k-badge-icon-slot-w);
+    align-items: center;
   }
   .k-insp-row--switch .k-insp-namecell {
     grid-column: auto;
+  }
+  .k-insp-row--switch .k-insp-key {
+    display: none;
   }
   /* Indent group headings only. Stacked values start at the panel edge at every depth. */
   .k-insp-group .k-insp-row {
@@ -119,18 +119,9 @@
   .k-insp-key:empty {
     display: none;
   }
-  /* an on/off value keeps its line; its keys go under it, in the other rows' key column */
-  .k-insp-row--switch {
-    grid-template-columns:
-      minmax(var(--k-num-name-min-w), var(--k-insp-name-w-narrow)) minmax(0, 1fr)
-      var(--k-badge-icon-slot-w);
-  }
+  /* an on/off value keeps its line */
   .k-insp-row--switch > :has(+ .k-insp-key) {
     grid-column: 2;
-  }
-  .k-insp-row--switch .k-insp-key {
-    grid-row: 2;
-    justify-self: end;
   }
 }
 .k-insp-name {

@@ -2,8 +2,8 @@
  * The cascade over static markup, without a window: React's own HTML parsed into elements, a
  * stylesheet into rules, and what an element computes to while some elements are pointed at or
  * pressed. For the look guards that ask "does anything change?" of the real stylesheet and the
- * real components (look-feedback.test.ts); layout and inherited custom properties are out of
- * reach. A selector it can't read throws, so a guard never passes on a rule it skipped.
+ * real components (look-feedback.test.ts, look-narrow.test.ts); layout and inherited custom
+ * properties are out of reach. A selector it can't read throws, so a guard never passes on a rule it skipped.
  */
 import { stripComments } from "./look-scan.js";
 
@@ -61,7 +61,7 @@ export const classesOf = (el: El): string[] =>
   (el.attrs.get("class") ?? "").split(/\s+/).filter(Boolean);
 
 /** `text` cut at each `sep` outside brackets. */
-function cut(text: string, sep: RegExp): string[] {
+export function cut(text: string, sep: RegExp): string[] {
   const parts = [""];
   let depth = 0;
   for (const c of text) {
@@ -205,9 +205,15 @@ export interface Rule {
 }
 
 /** A stylesheet's plain rules in order: no @-rules (reduced motion, narrow containers) and no
-    pseudo-elements. */
-export function rulesOf(css: string): Rule[] {
+    pseudo-elements. With `within`, also the rules of the containers it says are at most that wide
+    ("42ch"). */
+export function rulesOf(css: string, within?: (maxWidth: string) => boolean): Rule[] {
   let text = stripComments(css, "css");
+  if (within)
+    text = text.replace(
+      /@container[^{]*\(max-width:\s*([^)]+)\)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g,
+      (_, width: string, rules: string) => (within(width) ? rules : ""),
+    );
   for (let i = text.indexOf("@"); i >= 0; i = text.indexOf("@")) {
     let end = text.indexOf("{", i);
     const semi = text.indexOf(";", i);
