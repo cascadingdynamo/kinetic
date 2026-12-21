@@ -2,7 +2,7 @@
 
 Research record, 2026-12-21. Part of [#550](https://github.com/cascadingdynamo/kinetic/issues/550). It approves nothing, and no product code changed.
 
-**Recommendation: don't speed up saving now.** On this Mac's own disk a save took 13 ms for the example project. Slow disks only matter when many edits follow each other quickly, when Undo has to wait for them, or when an agent edits. A small safe change exists, but it cuts about a fifth where every file step is slow and nothing on a normal disk. It wouldn't turn a slow save into a fast one.
+**Recommendation, drafted by the model and not a decision I have made: don't speed up saving now.** On this Mac's own disk a save took 13 ms for the example project. Slow disks only matter when many edits follow each other quickly, when Undo has to wait for them, or when an agent edits. A small safe change exists, but it cuts about a fifth where every file step is slow and nothing on a normal disk. It wouldn't turn a slow save into a fast one.
 
 | Kind of statement | Where it comes from |
 |---|---|
@@ -138,6 +138,8 @@ Checking write access while the notes are read, and looking at `.kinetic` during
 
 ## Is it worth doing?
 
+The answers here are part of the recommendation. The decision is open in #550.
+
 | For whom | Now | Worth it? |
 |---|---|---|
 | Projects on the computer's own SSD | 11 to 18 ms, at most about 50 ms on a slow one | **No.** Nobody notices it, and the four changes made no difference |
@@ -146,7 +148,7 @@ Checking write access while the notes are read, and looking at `.kinetic` during
 | Network folders | 0.1 to 0.5 s nearby, estimated | **Only if someone reports it.** The four changes save about 20% |
 | Agents on slow disks | 2.3 s with 20 ms a step | **Best target**, through #284 and not through the save itself |
 
-**The smallest useful change** is the four above: about 0.1 s of a 0.5 s save, estimated for a network folder. I'd make it only if a report from a slow disk comes in, or together with other work on the write lock. It touches code that protects people's projects, for a gain most of them can't notice.
+**The smallest useful change** is the four above: about 0.1 s of a 0.5 s save, estimated for a network folder. The recommendation is to make it only if a report from a slow disk comes in, or together with other work on the write lock. It touches code that protects people's projects, for a gain most of them can't notice.
 
 **What would change this:** a real report, or a save measured at over a second on a real disk.
 
