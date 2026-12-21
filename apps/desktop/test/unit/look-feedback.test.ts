@@ -1,7 +1,8 @@
 /**
  * Pointing at a control and pressing it always shows. The kit showcase holds every kit primitive
  * (look-css-entry.test.ts), so this renders it, finds everything that can be pressed, puts each in
- * its states (off, on, disabled) and asks the real stylesheet what changes under the pointer. A
+ * its states (off, on, disabled, each with and without the keyboard's focus) and asks the real
+ * stylesheet what changes under the pointer. A
  * new control without feedback fails here, and so does a rule for "on" that wins over the one for
  * hover (the Preview's Loop button, once). It also fails a colour that changes at once beside one
  * that fades: the two read as a flicker.
@@ -51,19 +52,30 @@ afterAll(() => vi.unstubAllGlobals());
 const SEEN = 0.015;
 
 const role = (el: El) => el.attrs.get("role") ?? "";
-const off = (el: El) => el.attrs.has("disabled") || el.attrs.get("aria-disabled") === "true";
+const isBox = (el: El) =>
+  el.tag === "input" && /^(checkbox|radio)$/.test(el.attrs.get("type") ?? "");
+/** The native box a label holds: the label takes the press, the box the focus. */
+const boxOf = (el: El) => (el.tag === "label" ? all(el).find(isBox) : undefined);
+const off = (el: El): boolean =>
+  el.attrs.has("disabled") ||
+  el.attrs.get("aria-disabled") === "true" ||
+  boxOf(el)?.attrs.has("disabled") === true;
 /** The one chosen of a group: pressing it again does nothing, so it answers nothing. */
 const chosen = (el: El) =>
   (role(el) === "radio" && el.attrs.get("aria-checked") === "true") ||
   (role(el) === "tab" && el.attrs.get("aria-selected") === "true");
 
-/** Everything a press does something to. Typing boxes, and what is only dragged (a slider, the
-    scrubber's brackets), show the cursor and the focus instead. */
+const PRESSED_ROLES =
+  /^(button|link|checkbox|switch|radio|tab|option|treeitem|menuitem(checkbox|radio)?)$/;
+/** Everything a press does something to, by its tag or its role, whatever the tag. Typing boxes,
+    and what is only dragged (a slider, the scrubber's brackets), show the cursor and the focus
+    instead. */
 const pressable = (el: El) =>
-  el.tag === "button" ||
-  el.tag === "select" ||
+  ["button", "select", "summary", "a"].includes(el.tag) ||
   (el.tag === "input" && el.attrs.get("type") === "color") ||
-  role(el) === "option";
+  boxOf(el) !== undefined ||
+  (isBox(el) && !lineage(el).some((e) => e.tag === "label")) ||
+  PRESSED_ROLES.test(role(el));
 
 /** `el` with its on and off values swapped, as it is after a press; null when it has none. */
 function flipped(el: El): (() => void) | null {
@@ -92,6 +104,7 @@ const nameOf = (el: El) =>
         /^(aria-(pressed|checked|selected|expanded|disabled)|disabled|data-state)$/.test(k),
       )
       .map(([k, v]) => (v === "" ? k : `${k}=${v}`)),
+    ...(boxOf(el)?.attrs.has("disabled") ? ["disabled"] : []),
   ].join(" ");
 
 const COLOURS = ["background-color", "color", "border-color"] as const;
@@ -182,6 +195,8 @@ interface Case {
   chosen: boolean;
   /** Whether pointing at it shows the arrow, as for what can't be pressed. */
   arrow: boolean;
+  /** The keyboard's focus lights it already (a menu's item), so pointing at it adds nothing. */
+  lit: boolean;
   rest: Look;
   hover: Look;
   press: Look;
@@ -204,15 +219,37 @@ function cases(root: El, rules: readonly Rule[]): Case[] {
     el.attrs.set("class", plain);
     const rest = look(el, rules, {});
     if (lit) el.attrs.set("class", `${plain} k-menu-row--active`);
-    seen.set(name, {
-      name,
+    const state = {
       off: off(el),
       chosen: chosen(el),
       arrow: declared(el, rules, { hover: at }).get("cursor") === "default",
+    };
+    seen.set(name, {
+      name,
+      ...state,
+      lit: false,
       rest,
       hover: look(el, rules, { hover: at }),
       press: look(el, rules, { hover: at, active: at }),
     });
+    // the focus stays in a list's search box, never on its rows
+    if (role(el) !== "option") {
+      const focus = boxOf(el) ?? el;
+      // a menu used from the keyboard says so (Menu.tsx)
+      const menu = lineage(el).find((e) => classesOf(e).includes("k-menu"));
+      const keys = menu?.attrs.has("data-keys");
+      menu?.attrs.set("data-keys", "");
+      const focused = look(el, rules, { focus });
+      seen.set(`${name} focused`, {
+        name: `${name} focused`,
+        ...state,
+        lit: most(changes(rest, focused)) >= SEEN,
+        rest: focused,
+        hover: look(el, rules, { focus, hover: at }),
+        press: look(el, rules, { focus, hover: at, active: at }),
+      });
+      if (!keys) menu?.attrs.delete("data-keys");
+    }
     el.attrs.set("class", was);
   };
   for (const el of all(root).filter(pressable)) {
@@ -244,7 +281,7 @@ function silent(list: readonly Case[]): string[] {
   return list
     .filter((c) => !c.off && !c.chosen)
     .flatMap((c) => [
-      ...(most(changes(c.rest, c.hover)) < SEEN ? [`${c.name}: pointing`] : []),
+      ...(!c.lit && most(changes(c.rest, c.hover)) < SEEN ? [`${c.name}: pointing`] : []),
       ...(most(changes(c.hover, c.press)) < SEEN && !answered(c) ? [`${c.name}: pressing`] : []),
     ]);
 }
@@ -278,6 +315,9 @@ describe("pointing and pressing show", () => {
       "k-fold-btn aria-expanded=true",
       "k-seg-item aria-checked=false",
       "k-colorfield-pick",
+      "k-checkbox",
+      "k-checkbox disabled",
+      "k-menu-item focused",
     ])
       expect(names).toContain(some);
   });
@@ -327,11 +367,35 @@ describe("the check finds what it is for", () => {
     ".a:hover { background: var(--k-press); } .a:active { background: var(--k-panel-2); }";
 
   it("a control with no feedback, and one whose on state wins over it", () => {
-    expect(silent(of(".a { color: var(--k-dim); }"))).toHaveLength(4);
+    // off and on, with and without the focus, pointing and pressing
+    expect(silent(of(".a { color: var(--k-dim); }"))).toHaveLength(8);
     expect(silent(of(HOVER))).toEqual([]);
     expect(
       silent(of(`${HOVER} .a[aria-pressed="true"] { background: var(--k-accent-fill); }`)),
-    ).toEqual(["a aria-pressed=true: pointing", "a aria-pressed=true: pressing"]);
+    ).toEqual(
+      ["a aria-pressed=true", "a aria-pressed=true focused"].flatMap((n) => [
+        `${n}: pointing`,
+        `${n}: pressing`,
+      ]),
+    );
+  });
+
+  it("whatever its tag: a div that acts as a button, a box in its label", () => {
+    for (const html of [
+      '<div role="button" class="a">x</div>',
+      '<div role="menuitem" class="a">x</div>',
+      '<label class="a"><input type="checkbox"/>x</label>',
+    ]) {
+      expect(silent(of(".a { color: var(--k-dim); }", html))).toHaveLength(4);
+      expect(silent(of(HOVER, html))).toEqual([]);
+    }
+  });
+
+  it("a focus rule that wins over the one for a press", () => {
+    const html = '<button class="a">x</button>';
+    expect(
+      silent(of(`${HOVER} button.a:focus { background: var(--k-accent-fill); }`, html)),
+    ).toEqual(["a focused: pressing"]);
   });
 
   it("a part that changes at once beside one that fades, and one that only stops inheriting", () => {
@@ -341,12 +405,13 @@ describe("the check finds what it is for", () => {
     expect(jumps(of(fade, html))).toEqual([]);
     expect(jumps(of(`${fade} .a:not(:hover) .b { color: var(--k-faint); }`, html))).toEqual([
       "a: pointing: color of b",
+      "a focused: pointing: color of b",
     ]);
     expect(
       jumps(
         of(`${fade} .b { color: var(--k-faint); } .a:hover .b { color: var(--k-text); }`, html),
       ),
-    ).toEqual(["a: pointing: color of b"]);
+    ).toEqual(["a: pointing: color of b", "a focused: pointing: color of b"]);
   });
 
   it("the cascade: specificity, order, :not, :has and :where", () => {

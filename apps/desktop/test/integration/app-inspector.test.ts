@@ -607,14 +607,33 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
   };
   const fits = { scroll: 0, out: [], thin: [] };
 
-  it("at 240 px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)", async () => {
-    const { a } = await openCopy(withColour);
-    // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
-    await a.ui(
-      `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "240px"; p.style.flex = "none"; return 0; })()`,
-    );
-    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
-  });
+  it.each([240, 200])(
+    "at %i px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)",
+    async (width) => {
+      const { a } = await openCopy(withColour);
+      // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
+      await a.ui(
+        `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "${width}px"; p.style.flex = "none"; return 0; })()`,
+      );
+      expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+      // a header's switch, badges and menu button are apart, inside the band and under the pointer
+      await select(a, ["underline"]);
+      const MOD = `document.querySelector('${PANEL} [data-modifier="m1"] .k-fold')`;
+      await a.waitFor(`!!${MOD}`, { label: "the modifier" });
+      for (const fold of [`document.querySelector('${section("inspector.clip")} .k-fold')`, MOD]) {
+        await reveal(a, fold);
+        expect(
+          await a.ui(`(() => {
+          const f = ${fold}, end = f.getBoundingClientRect().right;
+          const parts = [".k-toggle", ".k-fold-badges", ".k-fold-more button"].map((s) => f.querySelector(s)).filter(Boolean);
+          const at = parts.map((e) => e.getBoundingClientRect());
+          const hit = (e, r) => { const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && f.contains(x) && (e.matches(".k-fold-badges") || e.contains(x)); };
+          return at.every((r, i) => r.right <= end + 0.5 && (i === 0 || r.left >= at[i - 1].right - 0.5) && (r.width === 0 || hit(parts[i], r)));
+        })()`),
+        ).toBe(true);
+      }
+    },
+  );
 
   it.each(inspectorWindows)(
     "$width px: at 200% Interface Size in the default window, names stack over their values (R3)",

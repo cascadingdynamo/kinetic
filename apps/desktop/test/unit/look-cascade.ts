@@ -20,6 +20,8 @@ export interface El {
 export interface Pointing {
   hover?: ReadonlySet<El>;
   active?: ReadonlySet<El>;
+  /** The one that has the keyboard's focus (not its ancestors). */
+  focus?: El;
 }
 
 const VOID = new Set(["input", "br", "hr", "img", "path", "circle", "rect", "line", "meta"]);
@@ -149,10 +151,9 @@ function simple(part: string): { test: Test; spec: Spec } {
     empty: (el) => el.children.length === 0 && !el.text,
     "first-child": (el) => el.parent?.children[0] === el,
     "last-child": (el) => el.parent?.children.at(-1) === el,
-    // the guards look at what the pointer does
-    focus: () => false,
-    "focus-visible": () => false,
-    "focus-within": () => false,
+    focus: (el, on) => on.focus === el,
+    "focus-visible": (el, on) => on.focus === el,
+    "focus-within": (el, on) => on.focus !== undefined && lineage(on.focus).includes(el),
   };
   const test = name === undefined ? undefined : states[name];
   if (!test || pseudo[2] !== undefined) throw new Error(`can't read the pseudo-class ${part}`);
