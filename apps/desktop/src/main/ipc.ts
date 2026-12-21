@@ -74,6 +74,8 @@ import {
   discardForCreator,
   draftAcceptanceOf,
   draftKeyOf,
+  draftVersionOf,
+  previewForCreator,
   reviewAskOf,
   reviewForCreator,
 } from "./draft-review.js";
@@ -1447,6 +1449,24 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       reviewForCreator(dir, key, ask.revision, ask.choices, ctx, services.io ?? {}),
     );
   });
+  handle(
+    "drafts:preview",
+    (e, agent: unknown, id: unknown, revision: unknown, choices: unknown, version: unknown) => {
+      requireUi(e, "drafts:preview");
+      const key = draftKeyOf(agent, id);
+      const ask = reviewAskOf(revision, choices);
+      const shown = draftVersionOf(version);
+      const ctx = createOperationContext(components.get());
+      return forDraft(async (dir) => {
+        const turn = preview?.askDraft(shown);
+        const io = services.io ?? {};
+        const p = await previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, io);
+        if (!preview || turn === undefined || !p.load) return p;
+        const load = preview.prepareDraft(shown, turn, dir, p.load);
+        return load ? { ...p, load } : { ...p, load, superseded: true as const };
+      });
+    },
+  );
   handle("drafts:discard", (e, agent: unknown, id: unknown, revision: unknown) => {
     requireUi(e, "drafts:discard");
     const key = draftKeyOf(agent, id);

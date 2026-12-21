@@ -1,0 +1,215 @@
+/** Drawing an agent's draft for the creator (#401): the read-only call behind the review's picture
+    draws exactly what Accept writes, checks its caller and input as drafts:review does, and keeps
+    one render of each version. */
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createOperationContext, type OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { previewForCreator } from "../../src/main/draft-review.js";
+import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
+import type {
+  DraftChoice,
+  DraftPreview,
+  DraftReview,
+  DraftVersion,
+} from "../../src/shared/bridge.js";
+import { acceptIn, draftApi, stage, title, width, writeProject } from "../helpers/drafts.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+type Handler = (e: unknown, ...args: unknown[]) => unknown;
+const handlers = new Map<string, Handler>();
+const listeners = new Map<string, Handler>();
+vi.mock("electron", () => ({
+  app: undefined,
+  ipcMain: {
+    handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
+    removeHandler: (channel: string) => handlers.delete(channel),
+    on: (channel: string, fn: Handler) => listeners.set(channel, fn),
+    removeAllListeners: (channel: string) => listeners.delete(channel),
+  },
+  BrowserWindow: { fromWebContents: () => undefined },
+  clipboard: { writeText: () => {} },
+  dialog: {},
+  shell: {},
+}));
+vi.mock("../../src/main/project-session.js", () => {
+  class FakeSession {
+    constructor(readonly dir: string) {}
+    static async open(dir: string, send: (p: unknown) => void) {
+      send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      return new FakeSession(dir);
+    }
+    close() {}
+    async whenRead() {}
+  }
+  return { ProjectSession: FakeSession };
+});
+const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
+const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+
+const ctx = createOperationContext();
+const split: OperationCall = { type: "splitClip", payload: { clip: "title", at: 45 } };
+let dir: string;
+let home: string;
+beforeEach(() => {
+  dir = realTempDir("kinetic-draft-preview-");
+  home = realTempDir("kinetic-draft-preview-home-");
+  writeProject(dir);
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+/** Every file of the project with its bytes and the time it was written: the draft and project.json. */
+const files = () =>
+  readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .sort()
+    .filter((f) => statSync(join(dir, f)).isFile())
+    .map((f) => [f, readFileSync(join(dir, f), "base64"), statSync(join(dir, f)).mtimeMs]);
+const onDisk = () => JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+const reviewed = async (id: string, revision: string, choices: DraftChoice[]) => {
+  const r = await draftApi(dir).reviewDraft("Agent", id, revision, choices);
+  if ("refusal" in r) throw new Error(r.refusal.code);
+  return r;
+};
+const drawn = (id: string, revision: string, choices: DraftChoice[], version: DraftVersion) =>
+  previewForCreator(dir, { agent: "Agent", id }, revision, choices, ctx, version);
+
+it.each([
+  ["all rows", undefined, () => []],
+  ["a skipped row", undefined, () => [null, "skip", null]],
+  [
+    "a conflict taken as Proposed",
+    "Creator",
+    (r: DraftReview) => {
+      const { change } = r.steps[0] as DraftReview["steps"][number];
+      if (change.status !== "conflict") throw new Error("no conflict");
+      return [change.field];
+    },
+  ],
+] as [string, string | undefined, (r: DraftReview) => DraftChoice[]][])(
+  "draws what Accept writes, and writes nothing itself: %s",
+  async (_, creators, choose) => {
+    const revision = await stage(dir, "a", null, title("Proposal"), width(340), split);
+    if (creators) writeProject(dir, creators);
+    const choices = choose(await reviewed("a", revision, []));
+    const review = await reviewed("a", revision, choices);
+    const before = files();
+    const now = onDisk();
+    const draft = await drawn("a", revision, choices, "draft");
+    const current = await drawn("a", revision, choices, "current");
+    expect(files()).toEqual(before);
+    expect(current.load?.project).toEqual(now);
+    expect(draft).toMatchObject({ revision, project: review.project, components: 0 });
+
+    const accepted = await acceptIn(dir, review.calls, review.ids, {
+      agent: "Agent",
+      id: "a",
+      revision,
+      project: review.project,
+      choices,
+    });
+    if ("problem" in accepted) throw new Error(accepted.reason);
+    expect(onDisk()).not.toEqual(now);
+    expect(draft.load?.project).toEqual(onDisk());
+  },
+);
+
+it("says why a version can't be drawn", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  mkdirSync(join(dir, "components"), { recursive: true });
+  writeFileSync(join(dir, "components", "Broken.ts"), "export default {");
+  expect(await drawn("a", revision, [], "draft")).toMatchObject({
+    load: null,
+    problem: expect.stringMatching(/./),
+  });
+});
+
+const mainFrame = {};
+const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+const ui = { sender: wc, senderFrame: mainFrame };
+async function bridge() {
+  const h = registerBridgeHandlers({
+    recovery: new RenderRecovery(home),
+    settings: new SettingsService(await SettingsStores.load(home, {})),
+    settingsNotices: [],
+    getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+    restart: async () => undefined,
+    diagnostics: { log: () => {}, recordOperation: () => {} } as never,
+  });
+  const from = (e: unknown, channel: string, ...args: unknown[]) =>
+    Promise.resolve().then(() => (handlers.get(channel) as Handler)(e, ...args));
+  const call = (channel: string, ...args: unknown[]) => from(ui, channel, ...args);
+  return { h, from, call };
+}
+
+it("checks its caller and input as drafts:review does", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const { h, from, call } = await bridge();
+  try {
+    const good = ["Agent", "a", revision, [], "draft"] as const;
+    expect(await call("drafts:preview", ...good)).toHaveProperty("refusal");
+    await call("project:open", dir);
+    expect(await call("drafts:preview", ...good)).toMatchObject({ revision, load: {} });
+    const subframe = { sender: wc, senderFrame: {} };
+    await expect(from(subframe, "drafts:preview", ...good)).rejects.toThrow("only available");
+    for (const [at, bad] of [
+      [0, "../x/y"],
+      [1, 7],
+      [2, "short"],
+      [3, Array(10_001).fill(null)],
+      [3, ["other"]],
+      [4, "other"],
+    ] as const)
+      await expect(
+        call("drafts:preview", ...good.map((v, i) => (i === at ? bad : v))),
+      ).rejects.toThrow();
+    expect(await call("drafts:preview", "Agent", "a", "0".repeat(64), [], "draft")).toMatchObject({
+      refusal: { code: "draft.changed" },
+    });
+  } finally {
+    await h.finishSnapshots();
+    h.dispose();
+  }
+});
+
+it("keeps the newest render of each version, and none once the project closed", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const { h, call } = await bridge();
+  const ask = (version: DraftVersion, choices: DraftChoice[] = []) =>
+    call("drafts:preview", "Agent", "a", revision, choices, version) as Promise<DraftPreview>;
+  const begin = (p: DraftPreview, frame: number) =>
+    call("project:beginSnapshot", p.load?.previewId, frame);
+  try {
+    await call("project:open", dir);
+    const first = await ask("draft");
+    const current = await ask("current");
+    expect(await begin(first, 3)).toBe(true);
+    const older = ask("draft", ["skip"]);
+    // asked for: the picture before it is over, even while this one is read
+    await vi.waitFor(async () => expect(await begin(first, 3)).toBe(false));
+    const newest = await ask("draft");
+    expect(await older).toMatchObject({ load: null, superseded: true });
+    expect([await begin(newest, 3), await begin(newest, 60), await begin(current, 9)]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    // a lost renderer is laid to the clip the draft was drawing, at whatever frame it had reached
+    const slow = { clipId: "title", component: "Text", frame: 31 };
+    (listeners.get("project:slowDraw") as Handler)(ui, newest.load?.previewId, slow);
+    await h.rendererGone(false);
+    const file = recoveryFile(dir, newest.load?.componentCode ?? "");
+    expect(new RenderRecovery(home).read(file)?.crashes).toEqual([slow]);
+
+    const last = await ask("draft");
+    const late = ask("current");
+    await call("project:close");
+    expect(await begin(last, 3)).toBe(false);
+    expect((await late).load ?? null).toBeNull();
+  } finally {
+    await h.finishSnapshots();
+    h.dispose();
+  }
+});

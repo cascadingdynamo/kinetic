@@ -123,6 +123,18 @@ export interface DraftReview {
   calls: OperationCall[];
   ids: string[];
 }
+/** What the review's picture shows: the project as it is, or as accepting would leave it. */
+export type DraftVersion = "current" | "draft";
+/** A version of a reviewed draft to draw, and what it was made of, as in `DraftReview`. */
+export interface DraftPreview {
+  revision: string;
+  project: string;
+  components: number;
+  /** Null when it can't be drawn (`problem` says why) or a newer ask took its place. */
+  load: LoadPayload | null;
+  problem?: string;
+  superseded?: true;
+}
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
     was written, its number within the open project and its bytes' hashes. A batch that changed
@@ -594,6 +606,15 @@ export interface KineticBridge {
       revision: string,
       choices: DraftChoice[],
     ): Promise<DraftReview | { refusal: DraftRefusal }>;
+    /** Reads what the review of the same draft and choices draws. Writes nothing. Its render is
+        bracketed by `beginSnapshot` and `endSnapshot`; a new ask for a `version` ends its older one. */
+    previewDraft(
+      agent: string,
+      id: string,
+      revision: string,
+      choices: DraftChoice[],
+      version: DraftVersion,
+    ): Promise<DraftPreview | { refusal: DraftRefusal }>;
     /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
     discardDraft(
       agent: string,
@@ -603,7 +624,8 @@ export interface KineticBridge {
     /** Discards a draft Kinetic can't read, by its `file` from `drafts()`. */
     discardUnreadableDraft(file: string): Promise<{ ok: true } | { refusal: ShownRefusal }>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
-    /** Bracket the one-frame worker, independently of the token for Restore. */
+    /** Bracket the worker, independently of the token for Restore: a snapshot draws one frame, a
+        draft's version any (begin it once for its load). */
     beginSnapshot(previewId: number, frame: number): Promise<boolean>;
     endSnapshot(previewId: number): void;
     restoreSnapshot(request: { token: string }): Promise<SnapshotAnswer>;

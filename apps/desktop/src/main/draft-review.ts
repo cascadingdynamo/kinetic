@@ -11,7 +11,13 @@ import type { OperationCall, OperationContext } from "@kinetic/project";
 import { sameDocument } from "@kinetic/project";
 import { z } from "zod";
 import { agentAccess, type StoredSettings } from "../shared/agent-access.js";
-import type { DraftAcceptance, DraftChoice, DraftReview } from "../shared/bridge.js";
+import type {
+  DraftAcceptance,
+  DraftChoice,
+  DraftPreview,
+  DraftReview,
+  DraftVersion,
+} from "../shared/bridge.js";
 import {
   DraftError,
   type DraftKey,
@@ -25,6 +31,8 @@ import {
 import { validRequest } from "./agent-requests.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { reviewDraft } from "./draft-view.js";
+import { buildEditorLoad } from "./load-payload.js";
+import { loadProjectFolder } from "./project-folder.js";
 import type { WriteGuard } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
@@ -64,6 +72,8 @@ export function reviewAskOf(revision: unknown, choices: unknown) {
     choices: DraftChoice[];
   };
 }
+
+export const draftVersionOf = (v: unknown): DraftVersion => z.enum(["current", "draft"]).parse(v);
 
 const choicesOf = (choices: readonly DraftChoice[]) =>
   choices.map((c) => c ?? undefined) as Parameters<typeof reviewDraft>[4] extends infer O
@@ -113,6 +123,31 @@ export async function reviewForCreator(
     })),
     calls: r.calls,
     ids: [...r.ids],
+  };
+}
+
+/** What the review's picture draws: project.json as reviewed, or the document that accepting the
+    same review writes. Reads only. */
+export async function previewForCreator(
+  dir: string,
+  key: DraftKey,
+  revision: string,
+  choices: readonly DraftChoice[],
+  ctx: OperationContext,
+  version: DraftVersion,
+  io: Partial<FileIo> = {},
+): Promise<DraftPreview> {
+  const r = await reviewDraft(dir, key, revision, ctx, { choices: choicesOf(choices), io });
+  const bytes = version === "current" ? r.project : Buffer.from(JSON.stringify(r.doc));
+  const loaded = await loadProjectFolder(dir, { bytes, io });
+  const load = await buildEditorLoad(loaded);
+  const problem = load ? undefined : loaded.problems.find((p) => p.severity === "error")?.message;
+  return {
+    revision,
+    project: hashOf(r.project),
+    components: tableOf(ctx),
+    load,
+    ...(problem ? { problem } : {}),
   };
 }
 

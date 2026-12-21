@@ -12,7 +12,7 @@ import {
 import { validateProject } from "@kinetic/project";
 import { z } from "zod";
 import type { Diagnostics } from "../diagnostics/index.js";
-import type { ProjectPayload } from "../shared/bridge.js";
+import type { DraftVersion, ProjectPayload } from "../shared/bridge.js";
 import { disabledClips, type RenderState, retryTarget } from "../shared/render-recovery.js";
 import type { DrawNotice, LoadPayload } from "../worker/protocol.js";
 import { parseJsonText, writeJsonSync } from "./atomic-file.js";
@@ -233,8 +233,11 @@ interface PreviewLoad {
   draw?: DrawNotice | undefined;
 }
 
-/** The editor and its one-frame snapshot worker share a renderer, but only the
-    editor can retry. Main supplies the folder, component code and project. */
+/** A document drawn beside the editor's. `frame`: its worker began. */
+type Copy = PreviewLoad & { revision: string | undefined; frame?: number };
+
+/** The editor, its one-frame snapshot worker and the workers of a draft's review share a
+    renderer, but only the editor can retry. Main supplies the folder, component code and project. */
 export class PreviewRecovery {
   private next = 0;
   private current:
@@ -242,7 +245,10 @@ export class PreviewRecovery {
     | undefined;
   /** The worker can still be drawing an earlier document while reloads queue behind it. */
   private drawing: PreviewLoad | undefined;
-  private snapshot: (PreviewLoad & { revision: string | undefined; frame?: number }) | undefined;
+  private snapshot: Copy | undefined;
+  /** The reviewed draft's versions, and the newest ask for each: an older one's answer is late. */
+  private readonly drafts = new Map<DraftVersion, Copy>();
+  private readonly asked = new Map<DraftVersion, number>();
 
   constructor(
     private readonly storage: RenderRecovery,
@@ -277,16 +283,49 @@ export class PreviewRecovery {
 
   /** Selection alone doesn't mean the page is running this build. */
   prepareSnapshot(dir: string, load: LoadPayload): LoadPayload {
+    const { copy, payload } = this.copyOf(dir, load);
+    this.snapshot = copy;
+    return payload;
+  }
+
+  /** Ends the version's render; the answer to this ask goes to `prepareDraft` with its number. */
+  askDraft(version: DraftVersion): number {
+    const turn = ++this.next;
+    this.drafts.delete(version);
+    this.asked.set(version, turn);
+    return turn;
+  }
+
+  /** Null once a newer ask, or another project, took its place. */
+  prepareDraft(
+    version: DraftVersion,
+    turn: number,
+    dir: string,
+    load: LoadPayload,
+  ): LoadPayload | null {
+    if (this.asked.get(version) !== turn) return null;
+    const { copy, payload } = this.copyOf(dir, load);
+    this.drafts.set(version, copy);
+    return payload;
+  }
+
+  private copyOf(dir: string, load: LoadPayload): { copy: Copy; payload: LoadPayload } {
     const file = recoveryFile(dir, load.componentCode);
     const recovery = this.storage.read(file);
     const id = ++this.next;
-    this.snapshot = { id, file, project: load.project, revision: recovery?.revision };
-    return { ...load, previewId: id, recovery };
+    return {
+      copy: { id, file, project: load.project, revision: recovery?.revision },
+      payload: { ...load, previewId: id, recovery },
+    };
+  }
+
+  private copies(): Copy[] {
+    return [...(this.snapshot ? [this.snapshot] : []), ...this.drafts.values()];
   }
 
   beginSnapshot(id: unknown, frame: unknown): boolean {
-    const copy = this.snapshot;
-    if (!copy || copy.id !== id || copy.frame !== undefined) return false;
+    const copy = this.copies().find((c) => c.id === id);
+    if (!copy || (copy === this.snapshot && copy.frame !== undefined)) return false;
     if (
       typeof frame !== "number" ||
       !Number.isSafeInteger(frame) ||
@@ -302,6 +341,7 @@ export class PreviewRecovery {
 
   endSnapshot(id: unknown): void {
     if (this.snapshot?.id === id) this.snapshot = undefined;
+    for (const [version, copy] of this.drafts) if (copy.id === id) this.drafts.delete(version);
   }
 
   /** A queued reload may already have been superseded before its first frame reaches main. */
@@ -314,25 +354,27 @@ export class PreviewRecovery {
   }
 
   slow(id: unknown, value: unknown): void {
-    const copy = this.snapshot;
-    const target = copy?.frame !== undefined && copy.id === id ? copy : this.drawing;
+    const copy = this.copies().find((c) => c.frame !== undefined && c.id === id);
+    const target = copy ?? this.drawing;
     if (!target || target.id !== id) return;
     const draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
-    target.draw = target === copy && draw?.frame !== copy.frame ? undefined : draw;
+    // a snapshot draws the one frame it began with, a draft's version any
+    const other = copy && copy === this.snapshot && draw?.frame !== copy.frame;
+    target.draw = other ? undefined : draw;
   }
 
   lost(): void {
-    // A snapshot can start while Preview is still drawing in the same renderer.
-    const copy = this.snapshot?.frame !== undefined ? this.snapshot : undefined;
+    // A snapshot or a draft can start while Preview is still drawing in the same renderer.
+    const copies = this.copies().filter((c) => c.frame !== undefined);
     let known = false;
-    for (const load of [this.drawing, copy]) {
+    for (const load of [this.drawing, ...copies]) {
       if (!load?.draw) continue;
       const draw = verifiedDraw(load.project, load.draw);
       if (!draw) continue;
       this.storage.lost(load.file, draw, true);
       known = true;
     }
-    const active = copy ?? this.current;
+    const active = copies[0] ?? this.current;
     if (!known && active) this.storage.lost(active.file, undefined, true);
     this.clear();
   }
@@ -341,6 +383,8 @@ export class PreviewRecovery {
     this.current = undefined;
     this.drawing = undefined;
     this.snapshot = undefined;
+    this.drafts.clear();
+    this.asked.clear();
   }
 
   refresh(name: string | null, requested = false): void {
