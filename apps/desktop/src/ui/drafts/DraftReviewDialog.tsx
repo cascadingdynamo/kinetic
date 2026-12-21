@@ -53,6 +53,8 @@ function explain(code: string, item: string): NoticeError {
       what: t("project.asar.what"),
       fix: item ? t("project.asar.fix", { item: userText(item) }) : undefined,
     };
+  if (code === "draft.linked")
+    return { what: t("drafts.error.linked"), fix: t("drafts.error.linked.fix") };
   return { what: whatFailed(code) };
 }
 function whatFailed(code: string) {

@@ -2,7 +2,9 @@
 
 **Decided.** The creator chooses per request whether the same agent edits directly or prepares a draft. Kinetic remembers a user-configurable default. Accepting a draft makes one undoable History entry for the request.
 
-**Proposal.** Everything below describes a possible implementation. It builds on [overlapping edits](2026-12-15-overlapping-edits-design.md). In all three [baseline rounds](../../../evals/mcp/baseline.json), `keep-the-users-change` passed with one refusal each. That tests a concurrent edit during direct work. It leaves open what happens when the creator edits again during review.
+**Built in v0.57.0.** The default in Settings > Agents, an agent's own choice of a draft, staging and replay, and the review with one History entry. New installations start with Edit Directly. A project keeps up to 8 drafts of at most 8 MiB each. **Not built yet:** the creator's choice for a single request. The [user guide](../../guide/mcp.md) describes what works today.
+
+**Proposal.** Everything below is the design from before the build, so it also describes the parts that are missing. It builds on [overlapping edits](2026-12-15-overlapping-edits-design.md). In all three [baseline rounds](../../../evals/mcp/baseline.json), `keep-the-users-change` passed with one refusal each. That tests a concurrent edit during direct work. It leaves open what happens when the creator edits again during review.
 
 Suppose a draft changes the title and its size. You rewrite the title while the agent works. Review starts with your words and the proposed size. Preview shows that combination. Accepting it and then choosing Undo Agent Change leaves your words intact both times.
 
@@ -34,4 +36,4 @@ Use one pure replay in `packages/project` for the draft view, review and accepta
 
 Exercise both modes with one agent, a changed default, denied access, a partial read and a dry run. Extend the concurrent-title case through Preview, partial acceptance, Undo and Redo. Test a second edit during acceptance, two reviewers, a failed save and an interrupted acceptance. Verify keyboard focus and that only the reviewed selection reaches disk.
 
-Still open are the initial default, how a pending request appears when the editor is closed, and limits on draft count and size.
+Still open is how a pending request appears when the editor is closed. The initial default and the limits on draft count and size are settled (see the top).

@@ -3,7 +3,7 @@
  * and write. There is no DOM here: React's hooks are replaced by a small stand-in, and the dialog's
  * elements are read and pressed as it returns them.
  */
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, linkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -690,3 +690,20 @@ it("writes only what was on screen and seen, whatever happens in between", async
   // each of these did happen
   expect(Math.min(...Object.values(count))).toBeGreaterThan(0);
 }, 600_000);
+
+it("names a second hard link of project.json as the cause, and how to go on", async () => {
+  await two();
+  const before = valuesIn(dir);
+  const copy = join(dir, "copy.json");
+  linkSync(join(dir, "project.json"), copy);
+  await reopen();
+  const words = { what: t("drafts.error.linked"), fix: t("drafts.error.linked.fix") };
+  expect(marked("data-draft-error")?.props.text).toEqual(words);
+  expect(urgent()?.children).toBe(t("app.error.toast", words));
+  expect(off("data-draft-accept")).toBe(true);
+  expect(valuesIn(dir)).toEqual(before);
+  rmSync(copy);
+  press("data-draft-retry");
+  await settled();
+  expect(on()).toEqual([true, true]);
+});
