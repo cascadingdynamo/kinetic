@@ -438,7 +438,7 @@ describe("an import", () => {
       link(outside, join(dir, "node_modules", "@own", "pkg"));
       const { there, gone } = await both(`import { a } from "${spec}"; a;`);
       const name = spec.startsWith("@") ? "@own/pkg" : "pkg";
-      const said = `"${name}" is installed outside the project folder. Keep its files inside, in the project's node_modules folder`;
+      const said = `The link to "${name}" doesn't lead to a place inside the project folder. Keep its files in the project's node_modules folder`;
       expect(there).toEqual([[said, "components/X.ts", 1]]);
       expect(gone).toEqual(there);
     },

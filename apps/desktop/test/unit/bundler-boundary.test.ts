@@ -3,12 +3,15 @@
  * projects sit in a parent folder full of settings and packages esbuild would read, and the build's
  * trace lists every path the disk was asked about. Runs on every OS, without Electron.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build as bundle } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
 import { bundler } from "../../src/main/bundler/index.js";
+import { asarRefusal } from "../../src/shared/asar-name.js";
 import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -80,6 +83,17 @@ const build = (entry: string) =>
   bundler().build({ root: proj, projectDir: proj, entry, trace: true });
 const inside = (p: string) => p === proj || p.startsWith(proj + sep);
 
+/** The problems of a component that imports `spec`. */
+const problems = async (spec: string) => {
+  const file = join(proj, "components", "X.ts");
+  write(file, `import x from "${spec}"; export default x;`);
+  try {
+    return (await bundleComponents(proj)).problems.map((p) => p.message);
+  } finally {
+    rmSync(file);
+  }
+};
+
 describe("the bundler's boundary", () => {
   it("keeps every project feature, and asks the disk about nothing outside", async () => {
     const out = await build(
@@ -133,17 +147,6 @@ describe("the bundler and pnpm's folders", () => {
     link(to, join(home, needs));
     link(join(home, name), nm(name));
   };
-  /** The problems of a component that imports `spec`. */
-  const problems = async (spec: string) => {
-    const file = join(proj, "components", "X.ts");
-    write(file, `import x from "${spec}"; export default x;`);
-    try {
-      return (await bundleComponents(proj)).problems.map((p) => p.message);
-    } finally {
-      rmSync(file);
-    }
-  };
-
   it("finds what a package itself needs, and asks the disk about nothing outside", async () => {
     const inner = nm(".pnpm", "inner@2.0.0", "node_modules", "inner");
     write(join(inner, "index.js"), 'export default "INNER-2";');
@@ -196,9 +199,85 @@ describe("the bundler and pnpm's folders", () => {
       expect(out.touched?.filter((p) => !inside(p))).toEqual([]);
       expect(out.touched?.filter((p) => p.startsWith(nm(".pnpm", "mid") + sep))).toEqual([]);
       expect(await problems(spec)).toEqual([
-        `"${said}" is installed outside the project folder. Keep its files inside, in the project's node_modules folder`,
+        `The link to "${said}" doesn't lead to a place inside the project folder. Keep its files in the project's node_modules folder`,
       ]);
     }
+  });
+});
+
+describe("a package that can't be resolved", () => {
+  it("is only to be renamed when its name, or its folder's, ends in .asar", async () => {
+    write(join(proj, "node_modules", "x.asar", "index.js"), "export default 1;");
+    write(join(proj, "packages", "st.asar", "index.js"), "export default 1;");
+    link(join(proj, "packages", "st.asar"), join(proj, "node_modules", "stored"));
+    for (const [spec, item] of [
+      ["x.asar", "node_modules/x.asar"],
+      ["stored", "packages/st.asar"],
+    ] as const)
+      expect(await problems(spec)).toEqual([asarRefusal(item)]);
+  });
+
+  it("is not called outside for a link in a circle", async () => {
+    const at = join(proj, "node_modules", "circle");
+    link(at, at);
+    expect(await problems("circle")).toEqual([
+      "The link to \"circle\" doesn't lead to a place inside the project folder. Keep its files in the project's node_modules folder",
+    ]);
+  });
+
+  // in a process of its own: an endless loop there would hold this one, and its time limit, too
+  it.each([
+    ["/", "posix"],
+    ["Z:\\", "win32"],
+    ["\\\\host\\share\\", "win32"],
+  ])("gives its problem when the project is the root %s", async (root, rules) => {
+    const out = join(base, `root-${rules}.cjs`);
+    const main = fileURLToPath(new URL("../../src/main", import.meta.url));
+    // a disk where every path is real and nothing is a link or a component
+    const disk = `const gone = () => Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+      module.exports = { ...require("node:fs/promises"), realpath: async (p) => p, readdir: async () => [], readlink: gone };`;
+    const stand: Record<string, string> = {
+      "node:path": `module.exports = require("node:path").${rules};`,
+      "node:fs/promises": disk,
+      electron: "module.exports = {};",
+    };
+    await bundle({
+      stdin: {
+        contents: `import { bundleComponents } from "./bundle-components.js";
+          import { chooseBundler } from "./bundler/index.js";
+          const error = { text: 'Could not resolve "gone"', pluginName: "", location: null };
+          chooseBundler({ build: async () => ({ code: null, inputs: [], errors: [error], reads: [], refused: [], asar: [] }) });
+          bundleComponents(process.argv[2]).then((r) => console.log(JSON.stringify(r.problems.map((p) => p.message))));`,
+        resolveDir: main,
+      },
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      logLevel: "error",
+      define: { "import.meta.url": JSON.stringify(import.meta.url) },
+      outfile: out,
+      plugins: [
+        {
+          name: "stand-ins",
+          setup(b) {
+            b.onResolve({ filter: /^(node:path|node:fs\/promises|electron)$/ }, (a) =>
+              a.namespace === "stand-in"
+                ? { path: a.path, external: true }
+                : { path: a.path, namespace: "stand-in" },
+            );
+            b.onLoad({ filter: /.*/, namespace: "stand-in" }, (a) => ({
+              contents: stand[a.path] as string,
+            }));
+          },
+        },
+      ],
+    });
+    const run = spawnSync(process.execPath, [out, root], { encoding: "utf8", timeout: 10_000 });
+    expect(run.error).toBeUndefined();
+    expect(run.stderr).toBe("");
+    expect(JSON.parse(run.stdout)).toEqual([
+      'Could not resolve "gone" from the project folder. Install it in the project\'s node_modules folder',
+    ]);
   });
 });
 

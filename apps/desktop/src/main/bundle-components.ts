@@ -53,17 +53,18 @@ function unresolved(
   if (isBare(spec)) {
     const parts = spec.split("/", spec.startsWith("@") ? 2 : 1);
     const name = parts.join(sep);
-    const why = rename((p) => p.includes(`${sep}node_modules${sep}${name}${sep}`));
+    const why = rename((p) => (p + sep).includes(`${sep}node_modules${sep}${name}${sep}`));
     if (why) return why;
-    // a link where esbuild looks for it, from the importing file's folder up, leads outside
+    // a link where esbuild looks for it, from the importing file's folder up, leads nowhere inside
     let linkedOut = false;
     for (let at = from; at === root || isInside(root, at); at = dirname(at)) {
       const folder = join(at, "node_modules");
       const pkg = join(folder, name);
       linkedOut ||= refused.some((p) => p === folder || p === pkg || p.startsWith(pkg + sep));
+      if (at === root) break; // a drive's root is its own dirname
     }
     if (linkedOut)
-      return say`${quoted(parts.join("/"))} is installed outside the project folder. Keep its files inside, in the project's node_modules folder`;
+      return say`The link to ${quoted(parts.join("/"))} doesn't lead to a place inside the project folder. Keep its files in the project's node_modules folder`;
     return spec.startsWith("#")
       ? say`Could not resolve ${quoted(spec)} from the project folder`
       : say`Could not resolve ${quoted(spec)} from the project folder. Install it in the project's node_modules folder`;
