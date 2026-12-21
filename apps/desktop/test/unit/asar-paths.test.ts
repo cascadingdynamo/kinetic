@@ -5,9 +5,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
 import { applyCodeChange, hashOf, listCodeFiles, readCodeFile } from "../../src/main/code-files.js";
+import { discardForCreator, reviewForCreator } from "../../src/main/draft-review.js";
+import { readDraftView, readViewOf } from "../../src/main/draft-view.js";
 import { resolveInProject } from "../../src/main/editor.js";
 import { exportFile } from "../../src/main/mcp/export-file.js";
 import {
@@ -136,6 +139,36 @@ describe("a path through a name ending in .asar is refused", () => {
       }
     },
   );
+
+  it.skipIf(!FILE_LINKS)("a draft of a project whose project.json became such a link", async () => {
+    write("project.json", JSON.stringify(exampleProject()));
+    const key = { agent: "Agent", id: "request" };
+    const ctx = createOperationContext();
+    const call = {
+      type: "setProp",
+      payload: { clip: "title", path: ["props", "text"], value: "A" },
+    };
+    const allowed = async () => true;
+    const staged = await (await readDraftView(dir, key, null, ctx)).stage([call], { allowed });
+    if ("problem" in staged || !staged.revision) throw new Error("not staged");
+    const { revision } = staged;
+    write("x.asar/project.json", readFileSync(join(dir, "project.json"), "utf8"));
+    rmSync(join(dir, "project.json"));
+    symlinkSync("x.asar/project.json", join(dir, "project.json"));
+    touched.length = 0;
+    for (const use of [
+      () => readViewOf(dir, key),
+      () => readDraftView(dir, { ...key, id: "new" }, null, ctx),
+      () => reviewForCreator(dir, key, revision, [], ctx),
+    ])
+      await expect(use()).rejects.toMatchObject({
+        item: "x.asar",
+        why: expect.stringContaining(rename("x.asar")),
+      });
+    // the project isn't needed for this
+    await discardForCreator(dir, key, revision);
+    untouched("x.asar");
+  });
 
   it("code files: list, read, write, create, rename and delete", async () => {
     write("components/x.asar/a.ts", "// a");

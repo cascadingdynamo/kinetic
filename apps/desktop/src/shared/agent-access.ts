@@ -39,7 +39,7 @@ const CATEGORIES = {
 export type AgentAccessCategory = keyof typeof CATEGORIES;
 export const AGENT_ACCESS_CATEGORIES = Object.keys(CATEGORIES) as AgentAccessCategory[];
 
-/** The Settings section that holds the categories and nothing else. */
+/** The Settings section that holds the categories, and how agents' requests run (#401). */
 export const AGENTS_SECTION = "agents";
 
 const OPTIONS: { value: AgentAccess; title: StringKey }[] = [

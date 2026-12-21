@@ -1,6 +1,7 @@
 /**
  * SectionList: a vertical list of sections where one is shown in a pane beside it (the Settings
- * dialog's sections). A `tablist` (vertical) of tabs: the shown one is the one Tab stop;
+ * dialog's sections). A `tablist` (vertical) of tabs: the shown one is the one Tab stop (the first
+ * while `value` is none of them);
  * Up/Down move to the previous or next section, wrapping, and show it; Home and End go to the
  * first and last. Arrows with a modifier are left alone.
  * Each item is its title (one line, an ellipsis when cut) and one badge slot at its end, always
@@ -87,11 +88,12 @@ export function SectionList<V extends string>({
       className={className ? `k-seclist ${className}` : "k-seclist"}
       onKeyDown={onKeyDown}
     >
-      {items.map((item) => (
+      {items.map((item, i) => (
         <SectionTab
           key={item.value}
           item={item}
           chosen={item.value === value}
+          tabStop={item.value === value || (i === 0 && !items.some((x) => x.value === value))}
           panel={panel}
           onChoose={() => {
             if (item.value !== value) onChange(item.value);
@@ -115,11 +117,13 @@ export function SectionList<V extends string>({
 function SectionTab<V extends string>({
   item,
   chosen,
+  tabStop,
   panel,
   onChoose,
 }: {
   item: SectionListItem<V>;
   chosen: boolean;
+  tabStop: boolean;
   panel: string | undefined;
   onChoose: () => void;
 }) {
@@ -139,7 +143,7 @@ function SectionTab<V extends string>({
       aria-selected={chosen}
       aria-controls={panel}
       aria-description={words || undefined}
-      tabIndex={chosen ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       className="k-seclist-item"
       data-value={item.value}
       onClick={onChoose}

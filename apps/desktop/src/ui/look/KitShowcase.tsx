@@ -765,6 +765,7 @@ export function KitShowcase({
               ]}
               value={quality}
               onChange={setQuality}
+              onRepeat={setQuality}
             />
           </span>
           {/* the same choice as a settings row shows it when its titles would be cut

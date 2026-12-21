@@ -163,7 +163,7 @@ describe("Timeline keys, Task 34", () => {
   it("resolves each expanded value, including discrete and modifier paths, after a zoom and pan", () => {
     const { clip, hit, scene } = draw(true, 12, -135);
     expect(scene.height).toBe(114);
-    expect(clip.keyRows.map((row) => row.map((k) => k.id))).toEqual([
+    expect(clip.keyRows.map((row) => row?.map((k) => k.id))).toEqual([
       ["a", "b"],
       ["c"],
       ["d"],
@@ -177,7 +177,7 @@ describe("Timeline keys, Task 34", () => {
   });
   it("keeps each row after the leftmost keys scroll out of the window", () => {
     const { clip, hit } = draw(true, 40, -760);
-    expect(clip.keyRows.map((row) => row.map((k) => k.id))).toEqual([["b"], ["c"], ["d"], ["e"]]);
+    expect(clip.keyRows.map((row) => row?.map((k) => k.id))).toEqual([["b"], ["c"], ["d"], ["e"]]);
     expect(hit(0, 64)).toMatchObject({ key: "c" });
     expect(hit(40, 104)).toMatchObject({ key: "e" });
   });

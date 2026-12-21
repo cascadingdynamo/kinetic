@@ -1390,6 +1390,23 @@ describe("usage and diagnostics", () => {
     expect(r.stderr).toContain("render-frame <dir> --frame <n> --out <file.png> [--json]");
   });
 
+  it("ends in Electron's main loop, also when it waited for nothing (#695)", async () => {
+    // Electron says `quit` only when it ends there; an exit inside `ready` skips it. On a Mac
+    // `ready` comes from the main loop, so there this passes either way.
+    const entry = join(tmpRoot, "says-quit.cjs");
+    const main = JSON.stringify(join(desktopDir, "dist", "main.cjs"));
+    writeFileSync(
+      entry,
+      `require("electron").app.on("quit", (_e, code) => require("node:fs").writeSync(2, "quit " + code + "\\n"));
+      require(${main});`,
+    );
+    const env = { KINETIC_DIAGNOSTICS_DIR: diagDir };
+    const r = await runCli(["mcp"], { cwd: tmpRoot, env, entry });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("missing <folder>");
+    expect(r.stderr).toMatch(/^quit 2$/m);
+  });
+
   it.runIf(process.platform === "linux")(
     "keeps diagnostics in the Kinetic user-data folder, not Electron's",
     async () => {

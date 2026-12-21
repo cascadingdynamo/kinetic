@@ -43,6 +43,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "look.badFrame": { frames: [900_000] },
     "look.badRange": { from_frame: 9, to_frame: 3 },
     "look.noChanges": { at: "changes", from_frame: 1, to_frame: 2 },
+    "look.noMotion": { at: "motion", from_frame: 1, to_frame: 2 },
+    "look.motionBefore": { at: "motion", before: "<before>" },
     "look.badCrop": { crop: { x: 0, y: 0, width: 5000, height: 5 } },
     "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
     "look.cantDraw": { project: "broken" },
@@ -156,9 +158,16 @@ const context = (dir = base): CallContext => ({
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
       return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
     },
-    checkFrames: async () => {
+    checkFrames: async (
+      _: unknown,
+      { first, last }: { first: number; last: number },
+      onChecked: (frame: number, errors: [], cost?: undefined, moved?: null) => void,
+    ) => {
       if (dir.endsWith("stalls"))
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+      // every frame drawn alike
+      for (let f = first; f <= last; f++)
+        onChecked(f, [], undefined, f === first ? undefined : null);
     },
     strip: async () => new Uint8Array(),
     componentTable: () => null,
@@ -294,9 +303,10 @@ it("no description sends an agent to a tool that isn't there", () => {
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts, mcp-seen.test.ts and
+    mcp-edit-draft.test.ts (an edit's, and a draft's reads) have them. */
 const OF_THE_SERVER =
-  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
+  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh|draft|draftChanged|draftView|otherDraft)$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));
