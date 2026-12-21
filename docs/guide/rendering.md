@@ -35,7 +35,7 @@ Component code runs in the worker. The host runs the encoder and reports progres
 ## What component code can still influence
 Component code and Kinetic's own drawing code share the worker, so a component can change what the worker sends. The checks above limit what that can do; they don't make the worker trustworthy.
 
-**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and problems and clip errors show a component's text as quoted data. Log lines are the exception: a crash report shows them as they were written, without saying which came from a component.
+**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and problems and clip errors show a component's text as quoted data. Log lines are the exception: they are shown as they were written. The crash report window doesn't say which came from a component; the text version of a report names the process each line came from.
 
 **What it can still do:**
 - draw any picture, including over other clips
