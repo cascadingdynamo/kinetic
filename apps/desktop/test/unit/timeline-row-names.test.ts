@@ -4,9 +4,19 @@
  * draws. Clips on one track share a value's row, and one without the value leaves it empty.
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import {
+  applyOperation,
+  createOperationContext,
+  type OperationCall,
+  type ProjectDoc,
+} from "@kinetic/project";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { componentTable } from "../../src/shared/component-table.js";
+import { pruneSelection } from "../../src/shared/selection.js";
+import { inspectorSections } from "../../src/ui/inspector/sections.js";
+import { registerBuiltInInspectorSections } from "../../src/ui/panels/inspector/builtin-sections.js";
 import { clipValues, shownSections } from "../../src/ui/panels/inspector/clip-values.js";
 import { ValueRows } from "../../src/ui/panels/inspector/fields.js";
 import { TRANSFORM_FIELDS } from "../../src/ui/panels/inspector/inspector-model.js";
@@ -17,6 +27,7 @@ import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
 import { alignRows, litRows } from "../../src/ui/panels/timeline/model/value-rows.js";
 import { TIMELINE_DIMS, timelineScene } from "../../src/ui/panels/timeline/scene.js";
+import { useStore } from "../../src/ui/store.js";
 
 type Clip = Record<string, unknown> & { id: string };
 const valuesOf = (c: Readonly<Record<string, unknown>>) => clipValues(c, null);
@@ -223,5 +234,136 @@ describe("a chosen key", () => {
     expect(inspectorRows(c).some((r) => r.lit)).toBe(false);
     expect(inspectorRows(c, ["elsewhere"]).some((r) => r.lit)).toBe(false);
     expect(litRows(open(doc(c), "c").model, new Set(["c"]), new Set()).size).toBe(0);
+  });
+
+  it("lights its row in the Inspector's own Transform section", () => {
+    const off = registerBuiltInInspectorSections({} as never);
+    // a server render reads the store's first state
+    const first = useStore.getInitialState();
+    const was = { ...first };
+    try {
+      const [id] = ids({ x: (c.transform as Record<string, unknown>).x });
+      const selection = { clips: ["c"], keyframes: [id as string] };
+      Object.assign(first, {
+        project: { load: { project: doc(c) }, fps: 30, length: 20 },
+        selection,
+      });
+      const Body = inspectorSections().find((s) => s.id === "inspector.transform")?.component;
+      if (!Body) throw new Error("no Transform section");
+      const rows = drawn(renderToStaticMarkup(h(Body, { api: {} as never, selection })));
+      expect(rows).toHaveLength(TRANSFORM_FIELDS.length);
+      expect(rows.filter((r) => r.lit).map((r) => r.name)).toEqual(["X"]);
+    } finally {
+      Object.assign(first, was);
+      off();
+    }
+  });
+
+  it("outside the clip after a trim lights its value's row, not the row it was stored in", () => {
+    const trimmed = clip("a", 0, { transform: { opacity: key(90, "late"), x: key(1) } });
+    const { model, rows } = open(doc(trimmed), "a");
+    expect(rows.get(0)).toEqual(["X", "Opacity"]);
+    expect(litRows(model, new Set(["a"]), new Set(["late"])).get(0)).toEqual(new Set([1]));
+  });
+
+  it("lights a project component's value, under the title its code gives", () => {
+    const table = componentTable({
+      Gauge: {
+        source: "project",
+        props: {
+          needle: { kind: "number", default: 0, animatable: true, title: "Needle Angle" },
+          barGrow: { kind: "number", default: 0, animatable: true },
+        },
+      },
+    } as never);
+    const gauge = {
+      ...clip("a", 0, { props: { barGrow: key(1, "g"), needle: key(1, "n") } }),
+      component: "Gauge",
+    };
+    const all = new Set(["a"]);
+    const { model, rows } = alignRows(buildTimeline(doc(gauge)), all, (x) => clipValues(x, table));
+    expect(rows.get(0)).toEqual(["Needle Angle", "Bar Grow"]);
+    expect(litRows(model, all, new Set(["n"])).get(0)).toEqual(new Set([0]));
+    const ctx = context(gauge, ["n"]);
+    const lit = shownSections(gauge, table).content.flatMap((s) =>
+      s.fields.flatMap((f) =>
+        drawn(renderToStaticMarkup(h(ValueRows, { def: f, prop: f.path, ctx }))),
+      ),
+    );
+    expect(lit).toEqual([
+      { name: "Needle Angle", lit: true },
+      { name: "Bar Grow", lit: false },
+    ]);
+  });
+});
+
+describe("a chosen key after an edit", () => {
+  const start = {
+    schemaVersion: 1,
+    name: "p",
+    settings: { width: 1920, height: 1080, fps: 30 },
+    assets: [],
+    tracks: [
+      {
+        id: "t",
+        kind: "visual",
+        name: "T",
+        clips: [
+          clip("a", 0, {
+            props: {},
+            transform: {
+              x: {
+                keyframes: [
+                  { id: "early", frame: 2, value: 0 },
+                  { id: "late", frame: 15, value: 9 },
+                ],
+              },
+            },
+          }),
+        ],
+      },
+    ],
+  } as unknown as ProjectDoc;
+  const run = (d: ProjectDoc, call: OperationCall) => {
+    const r = applyOperation(d, call, createOperationContext(null));
+    if ("problem" in r) throw new Error(JSON.stringify(r));
+    return r;
+  };
+  /** What is lit once the store has dropped the ids the document lost: [Timeline, Inspector]. */
+  const lit = (d: ProjectDoc, chosen: string) => {
+    const s = pruneSelection({ clips: ["a"], keyframes: [chosen] }, d);
+    const { model, rows } = open(d, "a");
+    const names = [...(litRows(model, new Set(["a"]), new Set(s.keyframes)).get(0) ?? [])].map(
+      (i) => rows.get(0)?.[i],
+    );
+    const clips = (d.tracks as { clips: Clip[] }[]).flatMap((t) => t.clips);
+    const chosenClips = clips.filter((x) => s.clips.includes(x.id));
+    return [
+      names,
+      chosenClips.flatMap((x) =>
+        inspectorRows(x, [...s.keyframes])
+          .filter((r) => r.lit)
+          .map((r) => r.name),
+      ),
+    ];
+  };
+
+  it("Split: the first half's key stays lit, one that went to the second half lights nothing", () => {
+    const { doc: after } = run(start, { type: "splitClip", payload: { clip: "a", at: 10 } });
+    expect(lit(after, "early")).toEqual([["X"], ["X"]]);
+    expect(lit(after, "late")).toEqual([[], []]);
+  });
+
+  it("delete: nothing is lit, and Undo brings the key back unlit until it is chosen again", () => {
+    const gone = run(start, {
+      type: "removeKeyframe",
+      payload: { clip: "a", path: ["transform", "x"], key: "late" },
+    });
+    const kept = pruneSelection({ clips: ["a"], keyframes: ["late"] }, gone.doc);
+    expect(kept.keyframes).toEqual([]);
+    expect(lit(gone.doc, "late")).toEqual([[], []]);
+    const back = run(gone.doc, gone.inverse).doc;
+    expect(pruneSelection(kept, back).keyframes).toEqual([]);
+    expect(lit(back, "late")).toEqual([["X"], ["X"]]);
   });
 });

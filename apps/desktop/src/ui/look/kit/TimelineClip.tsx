@@ -124,7 +124,7 @@ export const TimelineClip = memo(function TimelineClip({
           aria-label={label}
           aria-pressed={selected}
           aria-description={
-            keys.length || keyRowNames?.length
+            keys.length || keyRows?.some(Boolean)
               ? listText([
                   t("timeline.key.step"),
                   ...(keyRowNames ?? []).filter((_, i) => keyRows?.[i]),

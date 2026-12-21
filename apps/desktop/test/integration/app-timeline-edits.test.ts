@@ -937,10 +937,10 @@ describe("Timeline keyframes", () => {
           clips: [
             {
               ...rect("a", 0, 30),
-              // stored out of the Inspector's order
+              // out of the Inspector's order; no key at frame 15, where a click on the clip lands
               transform: { opacity: key("kO", 5), x: key("kX", 10) },
               modifiers: [
-                { id: "m1", type: "Shadow", props: { blur: key("kS", 15) } },
+                { id: "m1", type: "Shadow", props: { blur: key("kS", 25) } },
                 { id: "m2", type: "Blur", props: { radius: key("kB", 20) } },
               ],
             },
