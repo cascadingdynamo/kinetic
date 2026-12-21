@@ -149,8 +149,8 @@ describe("Safe Zones editor drafts", () => {
       h: { edge: "right", near: 35, far: 65 },
       v: { edge: "top", near: 15, far: 35 },
     });
-    // Each side moves the area there. The screens' bars differ, so it rests just inside them.
-    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 1, far: 21 });
+    // Each side moves the area there. What shows keeps its size, system bar included.
+    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 0, far: 15 });
     expect(fields(anchor(shifted, "left")).h).toEqual({ edge: "left", near: 0, far: 30 });
     expect(fields(anchor(shifted, "width")).h).toBeNull();
     expect(fields(anchor(shifted, "height")).v).toBeNull();
@@ -199,94 +199,92 @@ describe("Safe Zones editor drafts", () => {
     expect(preview(moved, size, true).areas[0]).toMatchObject({ x0: 151, y0: 0, y1: 98 });
     expect(moved.set.regions[0]?.v).toEqual(d.set.regions[0]?.v);
   });
-  it("brings back the part of an area the screen clipped, at its full size", () => {
-    const d = editArea(openDraft(fixture, size), {
-      h: { edge: "left", near: 150, far: 300 },
-      v: { edge: "bottom", near: 90, far: 110 },
-    });
-    expect(anchor(d, "right").set.regions[0]?.h).toEqual({ edge: "right", near: 0, far: 150 });
-    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 11, y1: 31 });
-  });
-  it.each([
-    // the same bar on every screen: at the edge, bar included
-    [[34, 34], { near: 10, far: 60 }, { near: 0, far: 16 }, [50, 50]],
-    [[34, 34], { near: 10, far: 44 }, { near: 0, far: 0 }, [34, 34]],
-    [[0, 0], { near: 10, far: 60 }, { near: 0, far: 50 }, [50, 50]],
-    // different bars, or one thicker than the area: just inside the bar
-    [[34, 0], { near: 10, far: 60 }, { near: 1, far: 51 }, [50, 50]],
-    [[34, 0], { near: 10, far: 44 }, { near: 1, far: 35 }, [34, 34]],
-    [[34, 34], { near: 10, far: 20 }, { near: 1, far: 11 }, [10, 10]],
-    // no room for that: over the bar, never smaller
-    [[34, 0], { near: 10, far: 780 }, { near: 0, far: 770 }, [800, 770]],
-    [[795, 795], { near: 10, far: 20 }, { near: 0, far: 0 }, [795, 795]],
-    // it covered the top bar, so its size there differed: the larger one everywhere
-    [[34, 34], { near: 0, far: 50 }, { near: 0, far: 36 }, [70, 70], [20, 0]],
-  ] as const)(
-    "never makes an area smaller on any screen: bottom bars %j, %j",
-    (bars, span, v, sizes, top: readonly number[] = [0, 0]) => {
-      const blank = openDraft(null, { w: 400, h: 800 });
-      const devices = bars.map((bottom, i) => ({
-        ...screenOf(blank),
-        id: `s${i}`,
-        name: `S${i}`,
-        insets: { top: top[i] ?? 0, bottom, left: 0, right: 0 },
-      }));
-      const set = { ...blank.set, devices, screens: devices.map((s) => s.id) };
-      const d = editArea(addArea({ ...blank, set, screen: "s0" }), { v: { edge: "top", ...span } });
-      const heights = (state: typeof d) =>
-        devices.map((s) => {
-          const [box] = preview({ ...state, screen: s.id }, size, true).areas;
-          return box ? box.y1 - box.y0 : 0;
-        });
-      const moved = anchor(d, "bottom");
-      expect(moved.set.regions[0]?.v).toEqual({ edge: "bottom", ...v });
-      expect(heights(moved)).toEqual(sizes);
-      for (const [i, height] of heights(d).entries())
-        expect(heights(moved)[i]).toBeGreaterThanOrEqual(height);
-      expect(anchor(moved, "bottom").set).toEqual(moved.set);
-      expect(writeZoneSetFile(moved.set, DEVICES).ok).toBe(true);
+  it.each(BUILTIN_SETS.map((set) => [set.name, set] as const))(
+    "moves to the real edge of every screen, at one size on the current one: %s",
+    (_name, builtIn) => {
+      const opened = openDraft(builtIn, size);
+      const screens = opened.set.screens.map((id) => screenOf({ ...opened, screen: id }));
+      const box = (d: typeof opened, id: string) => {
+        const regions = d.set.regions.filter((a) => a.id === d.selected);
+        return itemAt(preview({ ...d, screen: id, set: { ...d.set, regions } }, size, true).areas);
+      };
+      for (const { id, w, h: tall } of screens) {
+        const full = anchor(anchor({ ...opened, screen: id }, "width"), "height");
+        for (const edge of ["left", "right", "top", "bottom"] as const) {
+          const d = anchor(full, edge);
+          for (const s of screens) {
+            const { x0, x1, y0, y1 } = box(d, s.id);
+            expect({ left: x0, right: s.w - x1, top: y0, bottom: s.h - y1 }[edge]).toBe(0);
+          }
+        }
+        let d = anchor(anchor(full, "top"), "left");
+        for (let i = 0; i < 10; i++) {
+          d = anchor(anchor(d, i % 2 ? "top" : "bottom"), i % 2 ? "left" : "right");
+          const { x0, x1, y0, y1 } = box(d, id);
+          expect([x1 - x0, y1 - y0]).toEqual([Math.round(w / 3), Math.round(tall / 3)]);
+        }
+        expect(writeZoneSetFile(d.set, DEVICES).ok).toBe(true);
+      }
     },
   );
-  it("stays inside the format's limit when the largest area changes side", () => {
-    const d = editArea(openDraft(fixture, size), {
-      v: { edge: "top", near: 0, far: ZONE_LIMITS.points },
+  it.each([
+    [90, 0, 56, [90, 56]], // taller than the bar: its exact size here
+    [35, 0, 1, [35, 1]],
+    [34, 0, 1, [35, 1]], // no taller: the bar and 1 pt, so it still shows without a bar
+    [10, 0, 1, [35, 1]],
+    [50, 1, 50, [84, 50]], // the screen without a bar is the current one
+  ])("never vanishes: %i pt high, on screen %i", (height, current, far, sizes) => {
+    const { set, ...blank } = openDraft(null, { w: 400, h: 800 });
+    const screens = ["bar", "none"];
+    const devices = screens.map((id, i) => ({
+      ...screenOf({ set, ...blank }),
+      id,
+      name: id,
+      insets: { top: 0, bottom: i ? 0 : 34, left: 0, right: 0 },
+    }));
+    const d = { ...blank, set: { ...set, screens, devices }, screen: itemAt(screens, current) };
+    const moved = anchor(addArea(d, { x: 40, y: 100 }, { x: 140, y: 100 + height }), "bottom");
+    expect(moved.set.regions[0]?.v).toEqual({ edge: "bottom", near: 0, far });
+    const heights = screens.map((screen) => {
+      const { y0, y1 } = itemAt(preview({ ...moved, screen }, size, true).areas);
+      return y1 - y0;
     });
-    expect(writeZoneSetFile(anchor(d, "bottom").set, DEVICES).ok).toBe(true);
+    expect(heights).toEqual(sizes);
+    expect(writeZoneSetFile(moved.set, DEVICES).ok).toBe(true);
+  });
+  it("keeps what shows of an area the screen clips", () => {
+    const d = editArea(openDraft(fixture, size), { h: { edge: "left", near: 150, far: 300 } });
+    expect(anchor(d, "right").set.regions[0]?.h).toEqual({ edge: "right", near: 0, far: 50 });
   });
   it("leaves no rounding noise in a fractional area", () => {
     const d = editArea(openDraft(fixture, size), {
       h: { edge: "left", near: 10.1, far: 20.3 },
-      v: { edge: "top", near: 10.1, far: 20.3 },
+      v: { edge: "top", near: 10.1, far: 60.3 },
     });
     expect(anchor(d, "right").set.regions[0]?.h).toEqual({ edge: "right", near: 0, far: 10.2 });
-    expect(anchor(d, "bottom").set.regions[0]?.v).toEqual({ edge: "bottom", near: 1, far: 11.2 });
+    expect(anchor(d, "bottom").set.regions[0]?.v).toEqual({ edge: "bottom", near: 0, far: 45.2 });
   });
   it("changes the vertical anchor even when the horizontal span is off screen", () => {
     const h = { edge: "left" as const, near: 250, far: 270 };
     const d = editArea(openDraft(fixture, size), { h, v: null });
     expect(anchor(d, "top").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "top", near: 1, far: 34 },
+      v: { edge: "top", near: 0, far: 23 },
     });
     expect(anchor(d, "bottom").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "bottom", near: 1, far: 34 },
+      v: { edge: "bottom", near: 0, far: 28 },
     });
   });
   it.each([
     ["left", "width", { x0: 0, x1: 67 }],
     ["right", "width", { x0: 133, x1: 200 }],
-    ["top", "height", { y0: 11, y1: 44 }],
-    ["bottom", "height", { y0: 61, y1: 94 }],
+    ["top", "height", { y0: 0, y1: 33 }],
+    ["bottom", "height", { y0: 67, y1: 100 }],
   ] as const)("takes a third of the screen at the %s after Full", (edge, full, expected) => {
     const d = anchor(anchor(openDraft(fixture, size), full), edge);
     expect(preview(d, size, true).areas[0]).toMatchObject(expected);
     expect(writeZoneSetFile(d.set, DEVICES).ok).toBe(true);
-  });
-  it("rests an area thinner than the system bar just inside it, at its own height", () => {
-    const d = editArea(openDraft(fixture, size), { v: { edge: "bottom", near: 40, far: 46.5 } });
-    expect(anchor(d, "top").set.regions[0]?.v).toEqual({ edge: "top", near: 1, far: 7.5 });
-    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 11, y1: 17.5 });
   });
   it("restores a responsive full axis after shrinking and resizing back to the edge", () => {
     const d = anchor(openDraft(fixture, size), "height");

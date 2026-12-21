@@ -182,9 +182,8 @@ function span<E extends Horizontal | Vertical>(
 }
 
 /**
- * Moves the area to that side, never smaller than it was on any of the set's screens. Where their
- * system bars match, it reaches the edge, bar included. Otherwise, or when it is thinner than the
- * bar, it rests just inside the bar at its own size. A full axis takes a third of this screen.
+ * Moves the area to that side's real edge, over the system bar, at the size it shows on this screen.
+ * Other screens follow their own bar. A full axis takes a third of this screen.
  */
 export function anchor(d: Draft, edge: Anchor): Draft {
   const old = areaOf(d);
@@ -194,22 +193,20 @@ export function anchor(d: Draft, edge: Anchor): Draft {
   const horizontal = edge === "left" || edge === "right";
   const axis = horizontal ? old.h : old.v;
   if (axis?.edge === edge && axis.near === 0) return d;
-  const side = horizontal ? "w" : "h";
-  const length = screenOf(d)[side];
-  const screens = screensOf(d.set, DEVICES);
-  const bars = screens.map((s) => s.insets[edge]);
-  // An area at the edge also covers the bar there, so it is largest on the screen with the largest.
+  const screen = screenOf(d);
+  const { w, h, insets } = screen;
+  // Project only this axis. The other one can be entirely off the current screen.
+  const [box] = screenAreas({ regions: [{ ...old, [horizontal ? "v" : "h"]: null }] }, screen);
   const size = !axis
-    ? Math.max(Math.min(1, length), Math.round(length / 3))
-    : axis.near === 0
-      ? axis.far + Math.max(...screens.map((s) => s.insets[axis.edge]))
-      : axis.far - axis.near;
-  const bar = Math.min(...bars);
-  const exact = size >= bar && bars.every((b) => b === bar);
-  const inside = !exact && screens.every((s) => s.insets[edge] + 1 + size <= s[side]);
-  const near = inside ? 1 : 0;
-  const far = inside ? 1 + size : clamp(size - bar, 0, ZONE_LIMITS.points);
-  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near, far: roundTo(far, 4) } });
+    ? Math.round((horizontal ? w : h) / 3)
+    : !box
+      ? axis.far - axis.near
+      : horizontal
+        ? box.x1 - box.x0
+        : box.y1 - box.y0;
+  // At least 1, so it still shows on a screen without a bar.
+  const far = Math.max(1, roundTo(size - insets[edge], 4));
+  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near: 0, far } });
 }
 
 export function addArea(d: Draft, a?: Point, b?: Point): Draft {
