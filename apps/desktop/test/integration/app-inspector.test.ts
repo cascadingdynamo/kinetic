@@ -607,14 +607,33 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
   };
   const fits = { scroll: 0, out: [], thin: [] };
 
-  it("at 240 px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)", async () => {
-    const { a } = await openCopy(withColour);
-    // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
-    await a.ui(
-      `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "240px"; p.style.flex = "none"; return 0; })()`,
-    );
-    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
-  });
+  it.each([240, 200])(
+    "at %i px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)",
+    async (width) => {
+      const { a } = await openCopy(withColour);
+      // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
+      await a.ui(
+        `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "${width}px"; p.style.flex = "none"; return 0; })()`,
+      );
+      expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+      // a header's switch, badges and menu button are apart, inside the band and under the pointer
+      await select(a, ["underline"]);
+      const MOD = `document.querySelector('${PANEL} [data-modifier="m1"] .k-fold')`;
+      await a.waitFor(`!!${MOD}`, { label: "the modifier" });
+      for (const fold of [`document.querySelector('${section("inspector.clip")} .k-fold')`, MOD]) {
+        await reveal(a, fold);
+        expect(
+          await a.ui(`(() => {
+          const f = ${fold}, end = f.getBoundingClientRect().right;
+          const parts = [".k-toggle", ".k-fold-badges", ".k-fold-more button"].map((s) => f.querySelector(s)).filter(Boolean);
+          const at = parts.map((e) => e.getBoundingClientRect());
+          const hit = (e, r) => { const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && f.contains(x) && (e.matches(".k-fold-badges") || e.contains(x)); };
+          return at.every((r, i) => r.right <= end + 0.5 && (i === 0 || r.left >= at[i - 1].right - 0.5) && (r.width === 0 || hit(parts[i], r)));
+        })()`),
+        ).toBe(true);
+      }
+    },
+  );
 
   it.each(inspectorWindows)(
     "$width px: at 200% Interface Size in the default window, names stack over their values (R3)",
@@ -984,6 +1003,118 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         `[...document.querySelectorAll('${PANEL} [data-inspector-section] > .k-fold .k-fold-btn')].map((b) => b.getAttribute("aria-expanded"))`,
       ),
     ).toEqual(["false", "false", "false", "false"]);
+  });
+
+  it.each([640, 360, 280, 240])(
+    "at %i px every switch starts one column, the diamonds keep another, and a new key moves neither",
+    async (width) => {
+      const FLAG = `import { defineComponent, p } from "kinetic";
+export default defineComponent<{ on: boolean; size: number }>({
+  name: "Flag",
+  props: { on: p.boolean({ default: false }), size: p.number({ default: 4 }) },
+  draw() {},
+});
+`;
+      const { a } = await openCopy(
+        (doc) => {
+          (doc.tracks as unknown[]).push({
+            id: "flags",
+            name: "Flags",
+            kind: "visual",
+            clips: [
+              {
+                id: "f1",
+                component: "Flag",
+                from: 0,
+                duration: 30,
+                props: {},
+                modifiers: [
+                  { id: "m1", type: "Shadow", props: {} },
+                  { id: "m2", type: "Blur", props: {}, enabled: false },
+                ],
+              },
+            ],
+          });
+        },
+        [1400, 1000],
+        { Flag: FLAG },
+      );
+      await a.ui(
+        `(() => { const p = document.querySelector('${PANEL}'); p.style.width = "${width}px"; p.style.flex = "none"; return 0; })()`,
+      );
+      await select(a, ["f1"]);
+      const CONTENT = section("inspector.content");
+      const KEYS = `document.querySelectorAll('${CONTENT} .k-keybutton-key')`;
+      // Size's alone: an on/off value is never keyframed
+      await a.waitFor(
+        `${KEYS}.length === 1 && !!document.querySelector('${PANEL} [data-modifier="m2"]')`,
+        { label: "the Flag's rows and the modifiers" },
+      );
+      await a.settle();
+      // from the panel's edge, for a click may scroll a wide panel sideways; a colour's alpha
+      // (compact) has no name column and sits after the colour
+      const columns = () =>
+        a.ui(`(() => {
+          const all = (s) => [...document.querySelectorAll('${PANEL} ' + s)].map((e) => e.getBoundingClientRect());
+          const left = document.querySelector('${PANEL}').getBoundingClientRect().left;
+          const nums = [...document.querySelectorAll('${PANEL} .k-insp-row .k-inline-num:not(.k-inline-num--compact)')].map((f) => ({
+            name: f.querySelector(".k-inline-num-name").getBoundingClientRect(),
+            box: f.querySelector(".k-inline-num-box").getBoundingClientRect() }));
+          return {
+            switches: all(".k-toggle-track").map((r) => r.left - left),
+            tops: all(".k-toggle-track").map((r) => r.top),
+            keys: all(".k-keybutton-key").map((r) => r.left - left + r.width / 2),
+            values: nums.filter((n) => n.box.top < n.name.bottom - 1).map((n) => n.box.left - left),
+            badges: all("[data-inspector-section] > .k-fold .k-fold-badges").map((r) => r.right - left) };
+        })()`) as Promise<Record<"switches" | "tops" | "keys" | "values" | "badges", number[]>>;
+      const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+      const was = await columns();
+      // Clip's, the two modifiers' and the On row's
+      expect(was.switches).toHaveLength(4);
+      expect(was.keys.length).toBeGreaterThan(4);
+      expect(spread(was.switches)).toBeLessThanOrEqual(1);
+      expect(spread(was.keys)).toBeLessThanOrEqual(1);
+      expect(spread(was.badges)).toBeLessThanOrEqual(1);
+      // a number beside its name starts there too (narrow panels stack it under its name)
+      if (width === 640) expect(was.values.length).toBeGreaterThan(0);
+      if (was.values.length > 0)
+        expect(spread([...was.values, was.switches[0] as number])).toBeLessThanOrEqual(1);
+
+      // a key at the playhead: its arrows and the header's count come in, nothing moves
+      await clickOn(a, { js: `${KEYS}[0]` });
+      await a.waitFor(
+        `!!document.querySelector('${CONTENT} .k-fold [data-badge="animated"] .k-badge-count')`,
+        { label: "the header counts the animated value" },
+      );
+      await a.whenSettled();
+      const now = await columns();
+      // the click may have scrolled the panel: heights are compared from the first switch
+      const down = (c: { tops: number[] }) => c.tops.map((t) => t - (c.tops[0] as number));
+      expect({ ...now, tops: down(now) }).toEqual({ ...was, tops: down(was) });
+    },
+  );
+
+  it("the free space beside a header's switch folds the section too", async () => {
+    const { a } = await openCopy();
+    await select(a, ["underline"]);
+    const FOLD = `document.querySelector('${section("inspector.clip")} .k-fold')`;
+    await a.waitFor(`!!${FOLD}`, { label: "Clip's header" });
+    await reveal(a, FOLD);
+    const at = (await a.ui(`(() => {
+      const s = ${FOLD}.querySelector(".k-toggle-track").getBoundingClientRect();
+      const b = ${FOLD}.querySelector(".k-fold-badges").getBoundingClientRect();
+      return { x: Math.round((s.right + b.left) / 2), y: Math.round(s.top + s.height / 2), room: b.left - s.right };
+    })()`)) as { x: number; y: number; room: number };
+    expect(at.room).toBeGreaterThan(8);
+    const { x, y } = at;
+    a.input({ type: "mouseMove", x, y });
+    // raw-click: the free space beside the switch, which is no element's centre
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.waitFor(
+      `${FOLD}.querySelector(".k-fold-btn").getAttribute("aria-expanded") === "false"`,
+      { label: "the section folded" },
+    );
   });
 
   it("a Live Checks finding at a value: a badge on its row, a count on its section's header", async () => {

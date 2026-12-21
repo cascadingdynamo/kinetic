@@ -68,8 +68,10 @@ export interface TimelineClipProps {
   /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
   tint?: string | undefined;
   keys: readonly TimelineClipKey[];
+  /** The value rows under an open clip and their names: null where this clip leaves its track's
+      row empty. */
   keyRowNames?: readonly Text<"tooltip">[] | undefined;
-  keyRows?: readonly (readonly TimelineClipKey[])[];
+  keyRows?: readonly (readonly TimelineClipKey[] | null)[];
   /** The frame of the key the playhead is on, if it is on one (its diamond is filled). */
   now?: number | null;
   /** The keyboard chose it (Enter or Space on the focused clip): its id and the keys held. Keep
@@ -122,8 +124,11 @@ export const TimelineClip = memo(function TimelineClip({
           aria-label={label}
           aria-pressed={selected}
           aria-description={
-            keys.length || keyRowNames?.length
-              ? listText([t("timeline.key.step"), ...(keyRowNames ?? [])])
+            keys.length || keyRows?.some(Boolean)
+              ? listText([
+                  t("timeline.key.step"),
+                  ...(keyRowNames ?? []).filter((_, i) => keyRows?.[i]),
+                ])
               : undefined
           }
           aria-keyshortcuts={keys.length ? "ArrowUp ArrowDown Shift+F10" : undefined}
@@ -152,14 +157,19 @@ export const TimelineClip = memo(function TimelineClip({
           aria-hidden="true"
           style={{ "--k-tlclip-row-height": KEY_ROW_HEIGHT } as CSSProperties}
         >
-          {keyRows.map((row, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
-            <Tooltip key={i} title={keyRowNames?.[i] ?? name}>
-              <span className="k-tlclip-row" data-key-row={i}>
-                <Marks keys={row} now={now} />
-              </span>
-            </Tooltip>
-          ))}
+          {keyRows.map((row, i) =>
+            row ? (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
+              <Tooltip key={i} title={keyRowNames?.[i] ?? name}>
+                <span className="k-tlclip-row" data-key-row={i}>
+                  <Marks keys={row} now={now} />
+                </span>
+              </Tooltip>
+            ) : (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the lane slot itself is its row number
+              <span key={i} className="k-tlclip-row k-tlclip-row--none" />
+            ),
+          )}
         </div>
       )}
     </div>

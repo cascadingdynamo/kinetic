@@ -49,7 +49,6 @@ import {
   onTrackLockRefused,
   subscribeGesture,
 } from "../../history.js";
-import { valueName } from "../../history-names.js";
 import {
   EyeIcon,
   EyeOffIcon,
@@ -69,6 +68,8 @@ import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
+import { KEY_ROW_HEIGHT } from "../../look/kit/timeline-geometry.js";
+import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
@@ -77,6 +78,7 @@ import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
+import { type ClipValue, clipValues } from "../inspector/clip-values.js";
 import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
@@ -90,6 +92,7 @@ import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edit
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
+import { alignRows, litRows, type ValuesOf, valueNameAt } from "./model/value-rows.js";
 import {
   type DrawnClip,
   type DrawnLane,
@@ -122,6 +125,8 @@ export function TimelinePanel() {
   return <TimelineBody key={opens} />;
 }
 
+const NO_ROWS: ReadonlySet<number> = new Set();
+
 const keyAnnouncement = (name: string, frame: number) =>
   t("timeline.key.selected", { name, frame });
 
@@ -134,27 +139,23 @@ function TimelineBody() {
   const selection = useStore((s) => s.selection);
   const format = useTimeFormat();
 
-  const model = useTimelineModel(doc);
+  const saved = useTimelineModel(doc);
   const components = useSyncExternalStore(subscribePageComponents, pageComponents);
   const schema = useMemo(() => keySchema(components), [components]);
   const selectedKeys = useMemo(() => new Set(selection.keyframes), [selection.keyframes]);
   // Expansion is a view choice. Selecting a different clip should never move a lane.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // the Inspector's values name the rows and order them
+  const valuesOf = useCallback<ValuesOf>((clip) => clipValues(clip, components), [components]);
+  const { model, rows } = useMemo(
+    () => alignRows(saved, expanded, valuesOf),
+    [saved, expanded, valuesOf],
+  );
   const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS, expanded), [model, expanded]);
-  const rowNames = useMemo(() => {
-    const names = new Map<string, ReturnType<typeof userText>[]>();
-    for (const id of expanded) {
-      const box = model.clips.get(id);
-      if (box)
-        names.set(
-          id,
-          box.rows.map((path) =>
-            userText(valueName(path, id, { doc, components }) ?? path.at(-1) ?? id),
-          ),
-        );
-    }
-    return names;
-  }, [model, doc, components, expanded]);
+  const lit = useMemo(
+    () => litRows(model, expanded, selectedKeys),
+    [model, expanded, selectedKeys],
+  );
   const keyed = selection.clips.filter((id) => model.clips.get(id)?.rows.length);
   const showing = keyed.length > 0 && keyed.every((id) => expanded.has(id));
   const toggleRows = () => {
@@ -401,12 +402,7 @@ function TimelineBody() {
       );
       const x = frameX(view, mark.frame);
       if (x < 0 || x > vp.size.w) vp.panBy(vp.size.w / 2 - x, 0);
-      announce(
-        keyAnnouncement(
-          valueName(path, box.id, { doc, components }) ?? path.at(-1) ?? box.id,
-          mark.frame,
-        ),
-      );
+      announce(keyAnnouncement(valueNameAt(valuesOf(box.source), path), mark.frame));
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -509,6 +505,20 @@ function TimelineBody() {
                 silenced={silencedWords(l.kind, soloRead.get(l.id)?.by ?? [])}
               />
             ))}
+            {scene.lanes.map((l) => {
+              const names = rows.get(l.index);
+              return (
+                names && (
+                  <RowNames
+                    key={l.id}
+                    y={l.y}
+                    names={names}
+                    lit={lit.get(l.index) ?? NO_ROWS}
+                    shown={soloRead.get(l.id)?.shown ?? true}
+                  />
+                )
+              );
+            })}
           </div>
           <span className="k-tl-divider" aria-hidden="true" />
           <Viewport
@@ -527,7 +537,7 @@ function TimelineBody() {
               <Clip
                 key={c.id}
                 clip={c}
-                rowNames={rowNames.get(c.id)}
+                rowNames={rows.get(model.clips.get(c.id)?.track ?? -1)}
                 fps={fps}
                 format={format}
                 onSelect={onClipKey}
@@ -639,7 +649,8 @@ const Clip = memo(function Clip({
   onHover,
 }: {
   clip: DrawnClip;
-  rowNames: readonly ReturnType<typeof userText>[] | undefined;
+  /** Its track's row names, while any of the track's clips is open. */
+  rowNames: readonly ClipValue["name"][] | undefined;
   fps: number;
   format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
@@ -697,6 +708,53 @@ function silencedWords(kind: string, by: readonly string[]): string {
   return kind === "audio"
     ? t("timeline.track.silenced.audio", v)
     : t("timeline.track.silenced.visual", v);
+}
+
+/**
+ * The names of a track's value rows (#685), in the header beside the marks, so they stay in view
+ * whatever the lanes show. A chosen key's row is lit. A picture for a screen reader: each open
+ * clip's description already says the values it animates.
+ */
+const RowNames = memo(function RowNames({
+  y,
+  names,
+  lit,
+  shown,
+}: {
+  /** The track's top. */
+  y: number;
+  names: readonly ClipValue["name"][];
+  lit: ReadonlySet<number>;
+  shown: boolean;
+}) {
+  return (
+    <div
+      className="k-tl-rownames"
+      aria-hidden="true"
+      data-shown={shown ? undefined : "off"}
+      style={{ "--k-tl-y": y, "--k-tl-row-h": KEY_ROW_HEIGHT } as CSSProperties}
+    >
+      {names.map((name, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two rows can share a name; the place is the row
+        <RowName key={i} name={name} lit={lit.has(i)} />
+      ))}
+    </div>
+  );
+});
+
+function RowName({ name, lit }: { name: ClipValue["name"]; lit: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const cut = useIsCut(ref, [name]);
+  return (
+    <span className="k-tl-rowname" data-lit={lit || undefined}>
+      <Tooltip title={name} disabled={!cut} describe={false} shrink>
+        {/* a right-to-left name starts, and is cut, at its own sides */}
+        <span ref={ref} className="k-tl-rowname-text" dir="auto">
+          {name}
+        </span>
+      </Tooltip>
+    </span>
+  );
 }
 
 /**

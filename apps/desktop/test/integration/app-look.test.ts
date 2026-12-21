@@ -981,6 +981,74 @@ const RESOLVE = `((prop, value) => { const p = document.createElement('div'); do
   p.style[prop] = value; const v = getComputedStyle(p)[prop]; p.remove(); return v; })`;
 const DOCK_READY = "document.querySelectorAll('[data-dock] .dv-groupview').length > 0";
 
+describe("the Preview's toolbar buttons answer a real pointer, off and on", () => {
+  const STORE = "window.__kineticPreview.store.getState()";
+  it.each([
+    [
+      "Loop",
+      `document.querySelector('.k-transport [aria-label="Loop Playback"]')`,
+      `${STORE}.setLoop(false)`,
+      `${STORE}.setLoop(true)`,
+    ],
+    [
+      "Safe Zones",
+      `document.querySelector('[aria-haspopup=menu][aria-label^="Safe Zones"]')`,
+      null, // off in a new profile
+      "reels",
+    ],
+  ] as const)("%s: pointing and pressing each change it", async (name, button, off, on) => {
+    const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    app = a;
+    await a.waitFor(`!!${button} && !${button}.disabled`, { label: `the ${name} button` });
+    await a.settle();
+    // the button's fill, its picture's colour and its caption's, once every fade has ended
+    const look = async () => {
+      await a.settle();
+      await a.waitFor(ANIMATIONS_DONE, { label: "the fades ended" });
+      return (await a.ui(`(() => { const b = ${button}, c = b.querySelector(".k-iconbtn-caption");
+        return [getComputedStyle(b).backgroundColor, getComputedStyle(b).color, c && getComputedStyle(c).color].join(" | "); })()`)) as string;
+    };
+    const at = (await a.ui(`(() => { const r = ${button}.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as {
+      x: number;
+      y: number;
+    };
+    const away = { x: 640, y: 790 };
+    const three = async () => {
+      a.input({ type: "mouseMove", ...away });
+      await a.waitFor(`!${button}.matches(":hover")`, { label: "the pointer is away" });
+      const rest = await look();
+      a.input({ type: "mouseMove", ...at });
+      await a.waitFor(`${button}.matches(":hover")`, { label: "pointed at" });
+      const over = await look();
+      // raw-click: held down to read the pressed look, then let go elsewhere
+      a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+      await a.waitFor(`${button}.matches(":active")`, { label: "pressed" });
+      const down = await look();
+      // let go elsewhere: a press that ends off the button does nothing
+      a.input({ type: "mouseMove", ...away });
+      a.input({ type: "mouseUp", ...away, button: "left", clickCount: 1 });
+      await a.waitFor(`!${button}.matches(":active")`, { label: "let go" });
+      return new Set([rest, over, down]).size;
+    };
+    if (off) await a.ui(`(${off}, 0)`);
+    expect(await three(), `${name} off`).toBe(3);
+    if (on === "reels") {
+      await clickOn(a, { js: button });
+      const ITEM = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((i) => i.querySelector(".k-menu-label")?.textContent === "Reels")`;
+      await a.waitFor(`!!${ITEM}`, { label: "the Safe Zones menu" });
+      await clickOn(a, { js: ITEM });
+      await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
+    } else await a.ui(`(${on}, 0)`);
+    expect(await three(), `${name} on`).toBe(3);
+    // the caption fades with the rest of the button instead of jumping
+    expect(
+      await a.ui(`(() => { const c = ${button}.querySelector(".k-iconbtn-caption");
+        return !c || getComputedStyle(c).transitionProperty.split(", ").includes("color"); })()`),
+    ).toBe(true);
+  });
+});
+
 describe.each([
   [1280, 800],
   [2259, 1271], // a 4K screen at the OS's 1.7 scale

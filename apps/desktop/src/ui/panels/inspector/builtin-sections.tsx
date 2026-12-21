@@ -17,14 +17,14 @@ import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
-import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
-import { clipSectionsOf } from "../../extension-host/clip-sections.js";
+import type { ApiClipSections, KineticApi } from "../../extension-api/index.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
 import { SectionSwitch } from "../../look/kit/SectionSwitch.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
+import { shownSections } from "./clip-values.js";
 import {
   ChoiceRow,
   ColorLabelRow,
@@ -54,6 +54,7 @@ import {
 import { KeyCell } from "./key-cell.js";
 import { indexPath } from "./modifiers-model.js";
 import { ModifiersBody } from "./modifiers-section.js";
+import { litBy } from "./row-context.js";
 
 /** Section ids, also each one's fold memory. */
 export const BUILTIN_SECTIONS = {
@@ -79,21 +80,15 @@ function oneComponent(c: readonly SelectedClip[]): string | undefined {
   return allVisual(c) && names.size === 1 && typeof only === "string" ? only : undefined;
 }
 
-/** Words as the host shows them (no owner to remember them for). */
-const shownWords = (w: { title: string; description?: string; unit?: string }) =>
-  w as unknown as ApiWords;
-
 /** The content section's fields of the first selected clip (all share one component). */
 function contentOf(c: readonly SelectedClip[]): ApiClipSections["content"] {
   const first = c[0];
-  if (!first) return [];
-  return clipSectionsOf(first.clip as Record<string, unknown>, pageComponents(), shownWords)
-    .content;
+  return first ? shownSections(first.clip, pageComponents()).content : [];
 }
 
 /** The modifier sections of one clip (its modifiers' values, by modifier id). */
 const modifierSectionsOf = (c: SelectedClip): ApiClipSections["modifiers"] =>
-  clipSectionsOf(c.clip as Record<string, unknown>, pageComponents(), shownWords).modifiers;
+  shownSections(c.clip, pageComponents()).modifiers;
 
 const playhead = () => useStore.getState().playback.frame;
 
@@ -116,7 +111,8 @@ function useRowContext(selection: ProjectSelection): RowContext {
     typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
   );
   const length = useStore((s) => s.project?.length ?? 0);
-  return { clips, frame, length, problems, assets, playhead, focus: focusValue };
+  const lit = litBy(clips, selection.keyframes);
+  return { clips, frame, length, problems, assets, playhead, focus: focusValue, lit };
 }
 
 /** The live selection: a section's own prop is the API's frozen copy, the store's is the same. */
@@ -253,6 +249,7 @@ function TransformSection() {
             keys={
               <KeyCell ctx={ctx} path={["transform", f.key]} interp="number" name={f.title()} />
             }
+            lit={ctx.lit(["transform", f.key])}
             onFocus={() => ctx.focus(["transform", f.key])}
             callsFor={(next) => {
               const frame = ctx.playhead();
