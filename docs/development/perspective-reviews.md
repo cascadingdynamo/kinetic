@@ -23,6 +23,8 @@ Not all three at every checkpoint. Use a fresh, independent reviewer where pract
 - **Periodic:** after about 20 substantive merged PRs since the last review, consider another. Docs-only, release housekeeping and routine dependency updates count for less; it is a reminder, not a quota. `npm run docs:size` (also in each PR's release preview comment) prints the count of merges since the commit in [Status](#status).
 - **Milestone:** when a product milestone nears completion, consider a broader experience review of what it was meant to enable, with the real app where practical. M4: can a person complete a production from creation to export? Agents, round 2: can agents create, inspect and revise sophisticated productions? M5: can users discover, install, configure and reuse creative capabilities? M6: does Kinetic stay responsive in demanding real work? M7: does native human-agent collaboration feel like one experience?
 
+The owner can also schedule a dedicated review on one question; it is listed in Status and doesn't replace a checkpoint.
+
 At a checkpoint, either run a review that fits, or record a deferral below with the reason and when to reconsider. A deferral doesn't reset the count; only a completed review moves the commit. Findings never block a milestone by themselves.
 
 ## Findings
@@ -48,6 +50,7 @@ The record a fresh session reads. After a review, replace the last-review lines 
 - **Limitations:** one tester and one session. Safe Zones, export and hover feedback were not covered. Dragging, scrubbing and dragging keyframes could not be tested fairly, because of a window targeting problem in the testing tool. Frame pacing and input delay could not be judged. The review's scores are impressions. I don't plan to repeat the whole audit after these fixes.
 - **Relevant changes since:** the fixes for #683 and #684 came with this record.
 - **Next checkpoint:** about 20 substantive merged PRs after that commit; and the milestone checkpoints at the end of Pre-M4 and of M4 (M4's question: can a person complete a production from creation to export?).
+- **Scheduled review, in addition to M4's milestone checkpoint:** Settings and User Preferences ([#710](https://github.com/cascadingdynamo/kinetic/issues/710)), toward the end of M4, once its major media, audio and export workflows are in place. Not during Pre-M4. I committed to the review, not to building what it finds; the findings come to me before substantial additions. Neither this review nor the M4 checkpoint stands in for the other.
 - **Deferrals:** none.
 
 ### History
