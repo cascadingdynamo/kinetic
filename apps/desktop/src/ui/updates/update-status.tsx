@@ -1,21 +1,20 @@
 /**
  * Newer releases of Kinetic in the page (#27): the status bar's badge while main knows a verified
- * newer release, and the answers to a check the user asked for. Main checks
- * (main/update-checks.ts); nothing here downloads or installs anything.
+ * newer release or downloads it, and the answers to a check the user asked for. Main checks
+ * (main/update-checks.ts) and downloads (main/update-download.ts); the badge opens Settings, whose
+ * row (UpdateRow.tsx) holds the actions.
  */
-import { useEffect, useState } from "react";
-import {
-  type CheckResult,
-  checkAnswerText,
-  type UpdateNotice,
-  updateBadgeText,
-} from "../../shared/update-notice.js";
+import { AUTOMATIC_UPDATES_ID } from "../../shared/settings/core.js";
+import { type CheckResult, checkAnswerText, updateBadgeText } from "../../shared/update-notice.js";
+import { openSettings } from "../commands/overlays.js";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
-import { BellIcon } from "../look/icons.js";
+import { BellIcon, CheckIcon, ErrorIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
+import { useUpdateNotice } from "./use-update-notice.js";
 
 /** Says a check's answer where it was asked for (none for a check that ended without one). */
 async function say(asked: Promise<CheckResult>): Promise<void> {
@@ -32,7 +31,7 @@ export function checkForUpdates(): Promise<void> {
   return say(window.kinetic.updates.check());
 }
 
-/** The badge's click: main checks again and opens the release's page only if that verifies it;
+/** Release Notes: main checks again and opens the release's page only if that verifies it;
     otherwise the answer is said (the badge goes when the release is no longer newer). */
 export async function openUpdatePage(): Promise<void> {
   const back = carryWindow();
@@ -40,24 +39,40 @@ export async function openUpdatePage(): Promise<void> {
   if (result.kind !== "verified") await back(() => say(Promise.resolve(result)));
 }
 
+/** Downloads the offered release: main checks again first, and that answer is said when it is why
+    nothing is downloaded. How the download goes is in the notice. */
+export async function downloadUpdate(): Promise<void> {
+  const back = carryWindow();
+  const result = await window.kinetic.updates.download();
+  if (result) await back(() => say(Promise.resolve(result)));
+}
+
+const BADGES = {
+  offer: { tone: "ok", icon: <BellIcon /> },
+  running: { tone: "dim", icon: <BellIcon /> },
+  failed: { tone: "bad", icon: <ErrorIcon /> },
+  done: { tone: "ok", icon: <CheckIcon /> },
+} as const;
+
 /** A quiet state badge while there is a verified newer release; its empty slot otherwise. */
 function UpdateStatus() {
-  const [notice, setNotice] = useState<UpdateNotice | null>(null);
-  useEffect(() => {
-    const updates = window.kinetic?.updates;
-    if (!updates) return;
-    const off = updates.onNotice(setNotice);
-    void updates.notice().then(setNotice, () => {});
-    return off;
-  }, []);
+  const notice = useUpdateNotice();
+  const state = notice?.download?.kind ?? "offer";
   return (
-    <span data-status="update" data-version={notice?.version}>
+    <span
+      data-status="update"
+      data-version={notice?.version}
+      data-state={notice ? state : undefined}
+    >
       <BadgeGroup
         label={notice ? updateBadgeText(notice) : ""}
-        onClick={() => void openUpdatePage()}
+        onClick={() => openSettings({ settingId: AUTOMATIC_UPDATES_ID })}
         slots="icon"
-        badges={[notice && <Badge key="update" name="update" tone="ok" icon={<BellIcon />} />]}
+        announce={false}
+        badges={[notice && <Badge key="update" name="update" {...BADGES[state]} />]}
       />
+      {/* each state once, never the percentages */}
+      <Announce>{notice ? updateBadgeText(notice, false) : ""}</Announce>
     </span>
   );
 }

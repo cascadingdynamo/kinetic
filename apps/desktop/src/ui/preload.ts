@@ -54,6 +54,9 @@ const bridge: KineticBridge = {
     },
     check: () => ipcRenderer.invoke("updates:check"),
     open: () => ipcRenderer.invoke("updates:open"),
+    download: () => ipcRenderer.invoke("updates:download"),
+    cancelDownload: () => ipcRenderer.invoke("updates:cancelDownload"),
+    showDownload: () => ipcRenderer.invoke("updates:showDownload"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),

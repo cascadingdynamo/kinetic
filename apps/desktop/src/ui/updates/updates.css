@@ -1,0 +1,15 @@
+/* A newer release: the next step at the start and its release notes at the end, so a button that
+   changes its words moves nothing; how it goes is under them. */
+.k-update {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-1);
+  width: 100%;
+}
+.k-update-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}

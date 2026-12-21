@@ -4,10 +4,20 @@
  * it turns the ending back and the app runs on: later-launch.ts). Closing the window quits.
  */
 
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { quoted, say } from "@kinetic/engine";
-import { app, type BrowserWindow, dialog, ipcMain, Menu, powerMonitor, screen } from "electron";
+import {
+  app,
+  type BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  powerMonitor,
+  screen,
+  shell,
+} from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import { type Notice, restartFailure } from "../shared/notices.js";
@@ -84,6 +94,7 @@ import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow, PARTITION } from "./ui-window.js";
 import { createUpdateChecks } from "./update-checks.js";
+import { createUpdateDownload } from "./update-download.js";
 import {
   createWindowHost,
   type HostWindowLike,
@@ -274,10 +285,30 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     o.testHooks === true,
     app.isPackaged,
   );
-  // Update checks (#27): they only tell; the page shows the badge. Tests give the answer instead.
+  // Update checks (#27): they only tell; the page shows the badge, and the user may download the
+  // release. Tests give the check's answer and the file instead, in a folder of their own.
   const testCheck = o.testHooks === true ? process.env.KINETIC_TEST_UPDATE_CHECK : undefined;
   const notify = () => settings.value(AUTOMATIC_UPDATES) === "notify";
   let updateNotice: UpdateNotice | undefined;
+  const updateDownload = createUpdateDownload({
+    check: () => updates.check(),
+    folder: o.testHooks ? join(userData, "downloads") : app.getPath("downloads"),
+    show: (path) => {
+      // tests never open a file manager
+      if (!o.testHooks) shell.showItemInFolder(path);
+    },
+    publish: (notice) => {
+      updateNotice = notice;
+      const win = currentWindow;
+      if (win && !win.isDestroyed()) win.webContents.send("updates:notice", notice ?? null);
+    },
+    ...(o.testHooks
+      ? {
+          request: async () =>
+            new Response(await readFile(String(process.env.KINETIC_TEST_UPDATE_FILE))),
+        }
+      : {}),
+  });
   const { os, install } = machineFacts();
   const updates = createUpdateChecks(
     { os, install, arch: process.arch, version: appVersion },
@@ -285,11 +316,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       automatic: notify(),
       timing: stores.updateTiming,
       save: (updateChecks) => settings.state.update({ updateChecks }),
-      publish: (notice) => {
-        updateNotice = notice;
-        const win = currentWindow;
-        if (win && !win.isDestroyed()) win.webContents.send("updates:notice", notice ?? null);
-      },
+      publish: (notice) => updateDownload.offer(notice),
       ...(testCheck ? { look: async () => JSON.parse(testCheck) as CheckResult } : {}),
     },
   );
@@ -301,6 +328,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     stopWatch();
     updates.stop();
   });
+  // everything is saved by now; also reached by a restart, which skips will-quit
+  app.on("quit", () => updateDownload.stop());
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
   // Linux and macOS shutdown or logout that arrives as a power event rather than a signal
@@ -417,7 +446,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsFiles: dialogs,
     safeZoneFiles: dialogs,
     appVersion,
-    updates: { check: () => updates.check(), notice: () => updateNotice },
+    updates: {
+      check: () => updates.check(),
+      notice: () => updateNotice,
+      download: updateDownload,
+    },
     safeZonesDir: safeZonesDir(userData),
     documentsDir: app.getPath("documents"),
     resourceRoot: resourceRoot({

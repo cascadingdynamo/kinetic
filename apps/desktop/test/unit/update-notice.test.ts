@@ -3,7 +3,7 @@ import { checkAnswerText, updateBadgeText } from "../../src/shared/update-notice
 
 it("names the version found", () => {
   const words = "Verified release 0.60.0 is available";
-  expect(updateBadgeText({ version: "0.60.0", url: "" })).toBe(words);
+  expect(updateBadgeText({ version: "0.60.0", bytes: 1 })).toBe(words);
   const found = {
     tag: "v0.60.0",
     commit: "",
@@ -14,6 +14,19 @@ it("names the version found", () => {
     url: "",
   };
   expect(checkAnswerText({ kind: "verified", arch: "x64", ...found })).toBe(words);
+});
+
+it("says how the download goes; aloud, without the percentages", () => {
+  const at = { version: "0.60.0", bytes: 1 };
+  const running = { ...at, download: { kind: "running", percent: 42 } } as const;
+  expect(updateBadgeText(running)).toBe("Downloading release 0.60.0, 42%");
+  expect(updateBadgeText(running, false)).toBe("Downloading release 0.60.0");
+  expect(updateBadgeText({ ...at, download: { kind: "failed", problem: "space" } })).toBe(
+    "Release 0.60.0 wasn't downloaded",
+  );
+  expect(updateBadgeText({ ...at, download: { kind: "done" } })).toBe(
+    "Release 0.60.0 downloaded and verified",
+  );
 });
 
 it("promises neither that this is the newest release nor that a failed check found none", () => {

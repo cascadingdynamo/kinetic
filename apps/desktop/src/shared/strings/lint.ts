@@ -505,6 +505,8 @@ export const BUTTON_VERBS: readonly string[] = [
   "Locate",
   "Go",
   "Cancel",
+  // a newer release's file (#27)
+  "Download",
   "View",
   "Dismiss",
   "Pin",

@@ -1,6 +1,8 @@
 # Verified updates on restart
 
-Design proposal for [#27](https://github.com/cascadingdynamo/kinetic/issues/27). The agreed behavior is to offer stable releases, notify by default, verify downloads and require explicit approval to install on restart. Preserve unsaved work. The mechanics below are proposed.
+Status (2026-12-20): the daily check, the signed release proof, the offer and the verified download are built ([#27](https://github.com/cascadingdynamo/kinetic/issues/27)); [settings.md](../../guide/settings.md#automatic-update-checks) describes them as they are. The owner installs the downloaded file themselves, on every system. There is no Download automatically setting. The file goes to the Downloads folder, not private storage, because the user opens it. Everything about installing on restart below, and the evidence it needs, is still a proposal and belongs to [#694](https://github.com/cascadingdynamo/kinetic/issues/694).
+
+The agreed behavior is to offer stable releases, notify by default, verify downloads and require explicit approval to install on restart. Preserve unsaved work.
 
 ## What happens while editing
 
@@ -9,8 +11,7 @@ A badge in a reserved status slot opens update actions in Settings. Its tooltip 
 | Setting | When a newer release is available |
 |---|---|
 | Notify (default) | Check in the background. Wait for **Download** before fetching the package. |
-| Download automatically | Also fetch and verify the package where Kinetic can install it. Approval is still required. |
-| Off | Cancel pending checks and downloads, clear approval and make no background requests. An explicit check runs once. |
+| Off | Cancel automatic checks, clear approval and make no background requests. An explicit check runs once; a download the user started goes on. |
 
 **Install on next restart** applies to the displayed, verified version only. The user can cancel until they choose Restart. Quitting, closing the app, system shutdown and crashes clear approval without installing. A newer offer cannot inherit approval.
 
@@ -21,7 +22,7 @@ One service in desktop main owns checking, download, verification and approval. 
 1. Check this repository’s [public release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) over HTTPS at most daily in the background. Respect retry limits. Send no credentials, telemetry, project details or installation ID. Require a published stable `vX.Y.Z` release strictly newer than the running version. Reject drafts, prereleases and development builds.
 2. Extend the [release gate](../../decisions/0008-packaging-and-release.md). After both smoke jobs pass, attest a small manifest containing the tag, tested commit and each tested package’s exact name, platform, architecture, byte length and SHA-256. Capture digests at build and smoke time and require agreement before publishing. Use `workflow_run.head_sha` for the tested commit. [The workflow’s own SHA can differ](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run). Dry runs produce no release proofs.
 3. Before offering an update, verify the [artifact attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) with an in-app verifier and trusted roots. Require the expected issuer, repository, release workflow on main, signed manifest digest, and a tested commit matching the release tag’s resolved commit. Require one matching asset. The [separate Mac workflow](../../../.github/workflows/release-mac.yml) adds its own proof after its smoke test, tied to the same tag and commit. Wait for both proofs and the DMG on Mac.
-4. Download the full package to private storage within size and time limits. Restrict redirects to approved HTTPS release hosts. Check length and digest before offering installation. Bind approval to the version, commit, platform and digest. Discard incomplete or altered files. On an offline check, missing proof or withdrawn release, keep running and offer a retry. Never report a failed check as up to date.
+4. Download the full package to the Downloads folder within size and time limits. Restrict redirects to approved HTTPS release hosts. Check length and digest before the file gets its name. Bind approval to the version, commit, platform and digest. Discard incomplete or altered files. On an offline check, missing proof or withdrawn release, keep running and offer a retry. Never report a failed check as up to date.
 
 ## Restart and recovery
 

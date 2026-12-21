@@ -19,7 +19,7 @@ const verified = {
   arch: "x64",
   url: "https://example.org/setup.exe",
 } as const;
-const notice = { version: "0.10.0", url: verified.url };
+const notice = { version: "0.10.0", bytes: verified.bytes };
 const failed = { kind: "unavailable" } as const;
 
 function editor(change: { automatic?: boolean; timing?: UpdateTiming | undefined } = {}) {
