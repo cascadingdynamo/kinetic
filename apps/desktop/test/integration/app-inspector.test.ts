@@ -295,7 +295,8 @@ describe("the Inspector", () => {
     expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
   });
 
-  it("a held value stays with its clip: selecting another clip drops it and its mark (#663)", async () => {
+  /** Types 45 in cap1's Rotation while an agent sets 30, then commits: Enter, or a click away. */
+  async function heldRotation(firstCommit: "enter" | "blur") {
     const { a, file } = await openCopy();
     await select(a, ["cap1"]);
     const ROT = numberInput("inspector.transform", "Rotation");
@@ -311,12 +312,14 @@ describe("the Inspector", () => {
       `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ["transform", "rotation"], value: 30 } }], { by: "agent:Helper" }).then(() => 0)`,
     );
     await a.whenSettled();
-    // the focus leaves (a click away commits as Enter does): held, the typed value stays to be
-    // seen; a second commit here would write it knowingly, as Enter again does
-    await a.ui(`(${ROT}.blur(), 0)`);
+    if (firstCommit === "enter") press(a, "Enter");
+    else await a.ui(`(${ROT}.blur(), 0)`);
     await a.waitFor(`${mark} === "stale"`, { label: "the held mark" });
-    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    // a click away (after Enter, a second commit) writes nothing: only Enter writes a held value
+    await a.ui(`(${ROT}.blur(), 0)`);
     await a.whenSettled();
+    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    expect(await a.ui(`${mark} === "stale"`)).toBe(true);
     expect(clipOf(file, "cap1").transform.rotation).toBe(30);
     // another clip: its own value, no mark; Enter there writes nothing
     await select(a, ["cap2"]);
@@ -329,6 +332,14 @@ describe("the Inspector", () => {
     await a.whenSettled();
     expect(clipOf(file, "cap2").transform?.rotation).toBe(before);
     expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+  }
+
+  it("held by Enter, a click away writes nothing; selecting another clip drops it and its mark (#663)", async () => {
+    await heldRotation("enter");
+  });
+
+  it("held by a click away, it stays held; selecting another clip drops it and its mark (#663)", async () => {
+    await heldRotation("blur");
   });
 
   it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {

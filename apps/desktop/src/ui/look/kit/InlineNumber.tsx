@@ -572,7 +572,9 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const now = useRef({ value, mixed, onCommit, formatted });
   now.current = { value, mixed, onCommit, formatted };
   /** True when a typed value must wait: someone else wrote the value since typing began. */
-  const held = () => !guard.mayWrite(() => now.current.formatted);
+  /** The typed value is committed by leaving the field (a blur, a press that scrubs). */
+  const leaving = useRef(false);
+  const held = () => !guard.mayWrite(() => now.current.formatted, leaving.current);
   const commits = useRef<ReturnType<typeof fieldCommits> | null>(null);
   commits.current ??= fieldCommits(() => now.current, held);
   const commit = commits.current;
@@ -585,7 +587,10 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       if (!quiet) setInvalid(true);
       return false;
     }
-    return commit.typed(n) ? n : "held";
+    leaving.current = quiet;
+    const kept = commit.typed(n);
+    leaving.current = false;
+    return kept ? n : "held";
   };
 
   // --- the scrub -------------------------------------------------------------------------------

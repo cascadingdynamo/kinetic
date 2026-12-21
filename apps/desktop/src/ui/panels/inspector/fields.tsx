@@ -383,8 +383,8 @@ export function TextRow({
     guard.end();
     setDraft(null);
   };
-  const write = () => {
-    const w = typedWrite(draft, value, mixed, () => guard.mayWrite(() => value));
+  const write = (leaving: boolean) => {
+    const w = typedWrite(draft, value, mixed, () => guard.mayWrite(() => value, leaving));
     if (w === "held") return;
     if (w === "write" && draft !== null) commitCalls(callsFor(draft));
     drop();
@@ -402,8 +402,8 @@ export function TextRow({
           if (draft === null) guard.begin();
           setDraft(v);
         }}
-        onEnter={write}
-        onBlur={write}
+        onEnter={() => write(false)}
+        onBlur={() => write(true)}
         onEscape={() => {
           if (draft === null) return false;
           drop();

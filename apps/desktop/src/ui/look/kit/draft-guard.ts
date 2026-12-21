@@ -3,7 +3,9 @@
  * began (`begin`, on the first keystroke). At a commit that would write, `mayWrite` asks the row's
  * watch whether someone wrote this value since: when so, nothing is written, the field keeps the
  * draft and `watch.stale` gets the newer value's text for the row's mark; the hold restarts the
- * count, so the next commit (Enter again) writes the person's value knowingly. `end` (the draft was
+ * count, so Enter again writes the person's value knowingly. Once marked, leaving the field (a
+ * blur, Tab, a click away) writes nothing: the draft stays held until Enter, Esc or a selection
+ * change. `end` (the draft was
  * written or dropped: Esc takes the newer value) clears the mark. Staleness is a write to the value,
  * never a change of what the field shows: an animated value moves with the playhead, and a commit
  * then keys it at the playhead as before.
@@ -32,8 +34,10 @@ export interface DraftWatch {
 export interface DraftGuard {
   /** A keystroke: the first of a draft notes the start. */
   begin(): void;
-  /** A commit that would write: true to write; false holds it (`newer` is told to the watch). */
-  mayWrite(newer: () => string): boolean;
+  /** A commit that would write: true to write; false holds it (`newer` is told to the watch).
+      `leaving` (a blur, Tab, click away): once held and marked, only an explicit commit (Enter)
+      writes, so leaving keeps the draft held. */
+  mayWrite(newer: () => string, leaving?: boolean): boolean;
   /** The draft was written or dropped. */
   end(): void;
   /** The field now edits `target`: true when its held draft must go (it has no focus). */
@@ -56,9 +60,10 @@ export function draftGuard(watch: () => DraftWatch | undefined): DraftGuard {
       started = true;
       watch()?.began?.();
     },
-    mayWrite(newer) {
+    mayWrite(newer, leaving = false) {
       const w = watch();
-      if (w === undefined || !started || !w.written()) return true;
+      if (w === undefined || !started) return true;
+      if (!w.written()) return !(leaving && marked);
       marked = true;
       w.stale(newer());
       w.began?.();

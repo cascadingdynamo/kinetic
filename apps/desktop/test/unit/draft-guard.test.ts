@@ -67,6 +67,24 @@ describe("draftGuard", () => {
     expect(said).toEqual(["2", "3"]);
   });
 
+  it("once held and marked, only an explicit commit writes: a blur or click away keeps it held", () => {
+    const { watch, said, write } = watcher();
+    const g = draftGuard(() => watch);
+    g.begin();
+    write();
+    expect(g.mayWrite(() => "30", true)).toBe(false); // the first commit, a blur: held, marked
+    expect(g.mayWrite(() => "30", true)).toBe(false); // a click away again: still held, no write
+    expect(said).toEqual(["30"]); // said once: nothing new to say
+    expect(g.mayWrite(() => "30")).toBe(true); // Enter: written knowingly
+  });
+
+  it("before any mark, a blur commits as Enter does", () => {
+    const { watch } = watcher();
+    const g = draftGuard(() => watch);
+    g.begin();
+    expect(g.mayWrite(() => "1", true)).toBe(true);
+  });
+
   it("a shown value that moved with nobody writing it (an animated value in playback) writes", () => {
     const { watch, said } = watcher();
     const g = draftGuard(() => watch);

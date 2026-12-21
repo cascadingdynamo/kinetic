@@ -109,7 +109,7 @@ export function ColorField({
   };
   const settle = (leaving: boolean) => {
     const r = (leaving ? blurHex : settleHex)(hex, value, mixed, () =>
-      guard.mayWrite(() => rgbHex(color)),
+      guard.mayWrite(() => rgbHex(color), leaving),
     );
     toHex(r.state);
     if (r.commit !== undefined) onChange(r.commit, "rgb");
